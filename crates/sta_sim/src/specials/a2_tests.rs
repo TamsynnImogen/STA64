@@ -125,6 +125,10 @@ fn world() -> Sim {
         .weapon(unknown)
         .build()
         .unwrap();
+    setup(db)
+}
+
+fn setup(db: ContentDb) -> Sim {
     let seat = |p| PlayerSetup {
         id: PlayerId(p),
         team: TeamId(p),
@@ -156,6 +160,90 @@ fn cast(player: u8, id: EntityId, slot: u8, target: Target) -> Command {
             target,
         }),
     }
+}
+
+#[test]
+fn plasma_overload_delays_only_the_selected_caster_mount_at_launch() {
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = fixed(200);
+    gun.refire = 1;
+    let mut plasma = special(
+        "overload", A2Effect::PlasmaOverload { mount: 1, delay: 5 }, A2Target::Entity, true,
+    );
+    plasma.damage = fixed(60);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["gun", "gun", "overload"]))
+        .unit(ship("target", &["gun"]))
+        .weapon(gun).weapon(plasma).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 100);
+    let fire = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    let fired = |events: &[SimEvent], ship, mount| events.iter().any(|e| matches!(e,
+        SimEvent::Fired { shooter, hardpoint, .. } if *shooter == ship && *hardpoint == mount));
+    assert!(fired(&fire.events, caster, 2));
+    assert!(fired(&fire.events, caster, 0));
+    assert!(!fired(&fire.events, caster, 1));
+    assert!(fired(&fire.events, target, 0));
+    assert!(sim.subsystem_state(target, Subsystem::Weapons).unwrap().0);
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for tick in 1..=5 {
+        let a = sim.step(&[]);
+        let b = restored.step(&[]);
+        assert_eq!(a.events, b.events);
+        assert_eq!(a.view.digest, b.view.digest);
+        assert_eq!(fired(&a.events, caster, 1), tick == 5);
+    }
+}
+
+#[test]
+fn transwarp_drive_jumps_to_empty_space_after_its_delay_in_both_games() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive, A2Target::Point, false);
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drive"]))
+            .weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let at = pos(150);
+        let fire = sim.step(&[cast(0, caster, 0, Target::Point(at))]);
+        assert!(fire.events.iter().any(|e| matches!(e,
+            SimEvent::Fired { shooter, target: Target::Point(p), .. } if *shooter == caster && *p == at)));
+        assert_eq!(fire.view.unit(caster).unwrap().pos, Vec3::ZERO);
+        assert_eq!(fire.view.unit(caster).unwrap().energy.unwrap()[0], fixed(170));
+
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for tick in 1..=3 {
+            let a = sim.step(&[]);
+            let b = restored.step(&[]);
+            assert_eq!(a.view.digest, b.view.digest);
+            assert_eq!(a.view.unit(caster).unwrap().pos, if tick == 3 { at } else { Vec3::ZERO });
+        }
+    }
+}
+
+#[test]
+fn targeted_special_phaser_fires_only_on_a_valid_cast() {
+    let mut beam = special("special_beam", A2Effect::Damage, A2Target::Entity, false);
+    beam.damage = fixed(25);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["special_beam"]))
+        .unit(ship("target", &[]))
+        .weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let ally = spawn(&mut sim, "target", 0, -100);
+    let enemy = spawn(&mut sim, "target", 1, 100);
+    let rejected = sim.step(&[cast(0, caster, 0, Target::Entity(ally))]);
+    assert!(!rejected.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })));
+    assert_eq!(rejected.view.unit(caster).unwrap().energy.unwrap()[0], fixed(200));
+    assert_eq!(rejected.view.unit(enemy).unwrap().hull[0], fixed(200));
+
+    let accepted = sim.step(&[cast(0, caster, 0, Target::Entity(enemy))]);
+    assert_eq!(accepted.view.unit(caster).unwrap().energy.unwrap()[0], fixed(170));
+    assert_eq!(accepted.view.unit(enemy).unwrap().hull[0], fixed(175));
 }
 
 #[test]

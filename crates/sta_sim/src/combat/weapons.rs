@@ -292,7 +292,7 @@ impl Weapons {
 
     /// Make a unit's mounts with their initial reload when any of its weapons
     /// uses `weapon_shot_timing` and it has none yet.
-    fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
+    pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
         if self.mounts.get(id).is_some() {
             return;
         }
@@ -309,6 +309,18 @@ impl Weapons {
             .map(|hp| Mount { ready: tick + timed(hp).map_or(0, |w| initial_reload(w, rng)) })
             .collect();
         self.mounts.insert(id, ready);
+    }
+
+    pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        if index >= mount_count {
+            return;
+        }
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; mount_count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|mounts| mounts.get_mut(index)) {
+            mount.ready = mount.ready.max(tick).saturating_add(delay);
+        }
     }
 
     /// Is the PD weapon at hardpoint `i` of `unit` switched on (energy model)?

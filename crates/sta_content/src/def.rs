@@ -880,7 +880,7 @@ pub enum A2Target {
     Point,
 }
 
-/// Special effects with confirmed stock Armada II class behavior.
+/// Stock special effects shared by the Armada I and II order paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum A2Effect {
     Myotron,
@@ -895,11 +895,14 @@ pub enum A2Effect {
     Commando(Fixed),
     Regeneration(Fixed),
     Plasma,
+    PlasmaOverload { mount: u32, delay: Tick },
+    Damage,
     HoldingBeam { delay: sta_core::Tick, interval: sta_core::Tick, party: Fixed },
     AutoAssimilator(Fixed),
     ShieldProjector(Fixed),
     ShieldInversion(Fixed),
     TranswarpGate,
+    TranswarpDrive,
     GalaxySeparate,
     GalaxyIntegrate { initial: Fixed, final_distance: Fixed },
     HoloGenerator,

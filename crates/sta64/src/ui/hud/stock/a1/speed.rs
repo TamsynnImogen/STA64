@@ -18,7 +18,7 @@
 //! - The T hotkey remains the client's own `select_type` default.
 
 use bevy::prelude::*;
-use sta_content::{A2Effect, A2Target};
+use sta_content::A2Target;
 use sta_sim::specials::SpecialKind;
 
 use super::{super::layout::StockLayout, panel_origin};
@@ -88,8 +88,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
                 SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis) => true,
                 SpecialKind::PointDefence if weapon.a1_special.is_some() => false,
                 SpecialKind::A1(_) => false,
-                SpecialKind::A2(target) if weapon.a2_special.is_some_and(|rule|
-                    matches!(rule.effect, A2Effect::TranswarpGate | A2Effect::TractorBeam(_))) => {
+                SpecialKind::A2(target) => {
                     !channel_on && matches!(target, A2Target::Entity | A2Target::Point)
                 }
                 _ => continue,

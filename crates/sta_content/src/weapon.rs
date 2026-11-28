@@ -345,10 +345,8 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 data.reflect_chance = Some((chance(&mut l, "reflectionRatio"), chance(&mut l, "reflectHitOwnerRatio")));
             }
         }
-        if a2 || a1 && matches!((own.as_str(), ord_class.as_deref()),
-            ("selfdestruct" | "wormholegen", _) | ("toggleweapon", Some("tractor_bm")))
-        {
-            d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), &file, warnings);
+        if d.a1_special.is_none() {
+            d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, &file, warnings);
             if let Some(special) = d.a2_special.filter(|s| s.effect.sustained_beam()) {
                 d.kind = WeaponKind::Beam;
                 d.duration = special.flight;
@@ -378,15 +376,16 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     (d, arc)
 }
 
-fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, file: &str, warnings: &mut Vec<Warning>) -> Option<A2SpecialDef> {
+fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, file: &str, warnings: &mut Vec<Warning>) -> Option<A2SpecialDef> {
     let mut l = Reader { odf: launch, file, warnings };
     if l.flag("special") != Some(true) {
         return None;
     }
     let effect = match (own, ord_class) {
         ("wormholegen", _) if launch.str("wormholeID").is_some() => A2Effect::TranswarpGate,
-        ("separatingweapon", _) => A2Effect::GalaxySeparate,
-        ("fusingweapon", _) if l.flag("saucerFormation") == Some(true)
+        ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive,
+        ("separatingweapon", _) if !a1 => A2Effect::GalaxySeparate,
+        ("fusingweapon", _) if !a1 && l.flag("saucerFormation") == Some(true)
             && launch.str("fusedClass").is_some()
             && launch.str("multiReqClass0").is_some()
             && launch.str("multiReqClass1").is_some()
@@ -396,7 +395,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                 initial: l.fixed("initialDistance").max(Fixed::ONE),
                 final_distance: l.fixed("finalDistance").max(Fixed::ONE),
             },
-        ("hologen_weapon", Some("hologenerator")) => A2Effect::HoloGenerator,
+        ("hologen_weapon", Some("hologenerator")) if !a1 => A2Effect::HoloGenerator,
         ("toggleweapon", Some("tractor_bm")) => A2Effect::TractorBeam(Fixed::ZERO),
         ("selfdestruct", _) => A2Effect::SelfDestruct(l.fixed("radius").max(Fixed::ZERO)),
         ("regeneration", _) => A2Effect::Regeneration(Fixed::from_f64(
@@ -404,6 +403,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         )),
         (_, Some("klingoncommandoteam")) => A2Effect::Commando(Fixed::ZERO),
         (_, Some("plasmacannon")) => A2Effect::Plasma,
+        ("cannon", Some("phaser")) if l.flag("needTarget") == Some(true) => A2Effect::Damage,
         ("toggleweapon", Some("holding_bm")) => A2Effect::HoldingBeam { delay: 0, interval: 0, party: Fixed::ZERO },
         ("toggleweapon", Some("borgbore")) => A2Effect::AutoAssimilator(Fixed::ZERO),
         ("toggleweapon", Some("esconverter")) => A2Effect::ShieldProjector(Fixed::ZERO),
@@ -421,8 +421,8 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         (_, Some("myotron")) => A2Effect::Myotron,
         (_, Some("posijammer")) => A2Effect::SensorJammer,
         (_, Some("polerontorpedo")) => A2Effect::Polaron,
-        (_, Some("fedshieldemitter")) => A2Effect::RestoreShields(Fixed::from_int(100)),
-        (_, Some("borgenergyemitter")) => A2Effect::RestoreEnergy(Fixed::ZERO),
+        (_, Some("fedshieldemitter")) if !a1 => A2Effect::RestoreShields(Fixed::from_int(100)),
+        (_, Some("borgenergyemitter")) if !a1 => A2Effect::RestoreEnergy(Fixed::ZERO),
         (_, Some("remodulation")) => A2Effect::Remodulate,
         (_, Some("psychonicblast")) => A2Effect::PsychonicBlast(Fixed::ZERO),
         (_, Some("micro")) => A2Effect::MicroDrain { system: 0, per_second: Fixed::ZERO },
@@ -458,6 +458,17 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                 o.fixed("percentage").max(Fixed::ZERO).min(Fixed::ONE),
             ),
             A2Effect::Commando(_) => data.effect = A2Effect::Commando(o.fixed("partySize").max(Fixed::ZERO)),
+            A2Effect::Plasma if !a1 => {
+                // The ordnance initializer adds disableTime to the caster's
+                // weapon timer. disableWeapon is the one-based weapon slot.
+                // Read from the executable, static.
+                let mount = ord.i64("disableWeapon").and_then(|n| u32::try_from(n).ok())
+                    .and_then(|n| n.checked_sub(1));
+                let delay = o.ticks("disableTime");
+                if let Some(mount) = mount.filter(|_| delay > 0) {
+                    data.effect = A2Effect::PlasmaOverload { mount, delay };
+                }
+            }
             A2Effect::HoldingBeam { .. } => {
                 data.effect = A2Effect::HoldingBeam {
                     delay: o.ticks("boardingDelay"), interval: o.ticks("boardingInterval").max(1),
@@ -473,18 +484,30 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::ShieldProjector(_) => data.effect = A2Effect::ShieldProjector(o.fixed("specialValue").max(Fixed::ZERO)),
             A2Effect::ShieldInversion(_) => data.effect = A2Effect::ShieldInversion(o.fixed("drainRate").max(Fixed::ZERO)),
             A2Effect::MicroDrain { .. } => {
-                let seconds = o.num("DrainTime").filter(|s| *s > 0.0).unwrap_or(0.0);
+                // Armada I passes special energy as the system and reads its
+                // own duration and total. Armada II chooses the system in ODF.
+                // Read from data and the executables, static.
+                let (time_key, total_key) = if a1 {
+                    ("specialEnergyDelay", "specialEnergyDrainRate")
+                } else {
+                    ("DrainTime", "DrainRate")
+                };
+                let seconds = o.num(time_key).filter(|s| *s > 0.0).unwrap_or(0.0);
                 data.duration = sta_core::seconds_to_ticks(seconds);
-                let total = o.num("DrainRate").unwrap_or(0.0).max(0.0);
+                let total = o.num(total_key).unwrap_or(0.0).max(0.0);
+                let system = if a1 { 9 } else {
+                    o.num("affectedSystem").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32)
+                };
                 data.effect = A2Effect::MicroDrain {
-                    system: o.num("affectedSystem").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32),
+                    system,
                     // TimedDrain divides the authored total by its duration.
                     per_second: Fixed::from_f64(if seconds > 0.0 { total / seconds } else { 0.0 }),
                 };
             }
             A2Effect::TractorBeam(_) => data.effect = A2Effect::TractorBeam(o.fixed("targetRange").max(Fixed::ONE)),
-            A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_) | A2Effect::Plasma
-            | A2Effect::TranswarpGate | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
+            A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
+            | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
+            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
             | A2Effect::HoloGenerator => {}
         }
     }
@@ -734,7 +757,7 @@ mod look_tests {
     }
 
     #[test]
-    fn a2_area_special_reads_ordnance_cost_and_effect_without_changing_a1() {
+    fn shared_area_special_reads_ordnance_cost_and_effect_in_both_games() {
         let launcher = sta_odf::resolve("gmyotron", &mut |_| Some(
             "classLabel = \"areamissile\"\nspecial = 1\nordName = \"myotron\"\nmaxTargets = 4\nhitCondition = 2\nrange = 400\n".to_owned()
         )).unwrap();
@@ -756,7 +779,24 @@ mod look_tests {
             projectile: true,
         }));
         let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), true, false, &mut Vec::new()).0;
-        assert_eq!(a1.a2_special, None);
+        assert_eq!(a1.a2_special, a2.a2_special);
+        assert_eq!(a1.energy_cost, a2.energy_cost);
+    }
+
+    #[test]
+    fn micro_drain_uses_the_keys_from_its_game() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some(
+            "classLabel = \"areamissile\"\nspecial = 1\n".to_owned()
+        )).unwrap();
+        let ordnance = sta_odf::resolve("shot", &mut |_| Some(
+            "classLabel = \"micro\"\nspecialEnergyDelay = 4\nspecialEnergyDrainRate = 40\nDrainTime = 5\nDrainRate = 100\naffectedSystem = 7\n".to_owned()
+        )).unwrap();
+        for (a1, seconds, system, rate) in [(true, 4.0, 9, 10), (false, 5.0, 7, 20)] {
+            let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), a1, !a1, &mut Vec::new());
+            let rule = weapon.a2_special.unwrap();
+            assert_eq!(rule.duration, sta_core::seconds_to_ticks(seconds));
+            assert_eq!(rule.effect, A2Effect::MicroDrain { system, per_second: Fixed::from_int(rate) });
+        }
     }
 
     #[test]

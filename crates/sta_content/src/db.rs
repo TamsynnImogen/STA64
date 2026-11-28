@@ -1303,12 +1303,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
             crate::A2Effect::Commando(_) => "commando",
             crate::A2Effect::Regeneration(_) => "regeneration",
             crate::A2Effect::Plasma => "plasma",
+            crate::A2Effect::PlasmaOverload { .. } => "plasma_overload",
+            crate::A2Effect::Damage => "damage",
             crate::A2Effect::HoldingBeam { .. } => "holding_beam",
             crate::A2Effect::AutoAssimilator(_) => "auto_assimilator",
             crate::A2Effect::ShieldProjector(_) => "shield_projector",
             crate::A2Effect::ShieldInversion(_) => "shield_inversion",
             crate::A2Effect::DeathChant { .. } => "death_chant",
             crate::A2Effect::TranswarpGate => "transwarp_gate",
+            crate::A2Effect::TranswarpDrive => "transwarp_drive",
             crate::A2Effect::GalaxySeparate => "galaxy_separate",
             crate::A2Effect::GalaxyIntegrate { .. } => "galaxy_integrate",
             crate::A2Effect::HoloGenerator => "holo_generator",
@@ -1337,6 +1340,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
             }
             crate::A2Effect::MicroDrain { system, per_second } => {
                 special.int("system", system).fixed("per_second", per_second);
+            }
+            crate::A2Effect::PlasmaOverload { mount, delay } => {
+                special.int("disable_mount", mount).int("disable_ticks", delay);
             }
             _ => {}
         }

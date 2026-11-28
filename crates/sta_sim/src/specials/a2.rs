@@ -1,4 +1,4 @@
-//! Armada II special ordnance and timed effects. Casts, impacts and status
+//! Shared Armada I and II special ordnance and timed effects. Casts, impacts and status
 //! durations are deterministic sim state, separate from ordinary gun fire.
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,8 @@ struct Shot {
     owner: PlayerId,
     target: EntityId,
     weapon: ContentKey,
+    // A transwarp drive targets its caster. Its point and completion tick
+    // occupy the same fields as a travelling shot's position and expiry.
     at: Vec3,
     expires: Tick,
 }
@@ -275,7 +277,11 @@ impl State {
                 units.contains(s.target)
                     && s.expires >= tick
                     && by_key(s.weapon)
-                        .is_some_and(|w| !matches!(w.effect, A2Effect::SelfDestruct(_)))
+                        .is_some_and(|w| match w.effect {
+                            A2Effect::SelfDestruct(_) => false,
+                            A2Effect::TranswarpDrive => s.source == s.target,
+                            _ => true,
+                        })
             })
             && self.channels.iter().all(|c| {
                 c.until >= tick
@@ -524,6 +530,21 @@ impl Sim {
         {
             return Some(false);
         }
+        if rule.effect == A2Effect::TranswarpDrive {
+            if caster.kind != EntityKind::Craft || !matches!(target, Target::Point(_))
+                || self.specials.a2.shots.iter().any(|s| s.source == id && s.target == id && s.weapon == w.key)
+            {
+                return Some(false);
+            }
+            self.charge_a2_special(id, def, w, slot, cooldown);
+            self.stop_for_transwarp(caster.owner, id);
+            self.specials.a2.shots.push(Shot {
+                source: id, owner: caster.owner, target: id, weapon: w.key, at,
+                expires: self.tick.saturating_add(rule.flight.max(1)),
+            });
+            self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+            return Some(true);
+        }
         if rule.effect.sustained_beam() && !matches!(target, Target::Entity(t) if t != id) {
             return Some(false);
         }
@@ -568,6 +589,9 @@ impl Sim {
         }
 
         self.charge_a2_special(id, def, w, slot, cooldown);
+        if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
+            self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
+        }
         if let Some(status) = toggle {
             self.specials.a2.record_effect(Effect {
                 target: id,
@@ -625,6 +649,30 @@ impl Sim {
         Some(true)
     }
 
+    fn delay_plasma_mount(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, delay: Tick) {
+        let slot = specials_indexed(db, def)
+            .position(|(index, kind, _)| index == mount && matches!(kind, SpecialKind::A2(_)))
+            .and_then(|slot| u8::try_from(slot).ok());
+        if let Some(slot) = slot {
+            let cooling = &mut self.specials.a2.cooling;
+            match cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1)) {
+                Ok(index) => cooling[index].2 = cooling[index].2.max(self.tick).saturating_add(delay),
+                Err(index) => cooling.insert(index, (caster.id, slot, self.tick.saturating_add(delay))),
+            }
+        } else {
+            self.weapons.init_mounts(self.tick, db, caster.id, def, &mut self.rng);
+            self.weapons.delay_mount(self.tick, caster.id, def.hardpoints.len(), mount, delay);
+        }
+    }
+
+    fn stop_for_transwarp(&mut self, player: PlayerId, id: EntityId) {
+        self.apply_command(&crate::command::Command {
+            player,
+            seq: 0,
+            kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+        });
+    }
+
     fn tractor_target_disabled(&self, w: &WeaponDef, target: EntityId) -> bool {
         matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
@@ -677,13 +725,26 @@ impl Sim {
             }
         }
         for mut shot in std::mem::take(&mut self.specials.a2.shots) {
-            if shot.expires <= self.tick {
-                continue;
-            }
             let Some(w) = db.weapon(shot.weapon) else {
                 continue;
             };
             let Some(rule) = w.a2_special else { continue };
+            if rule.effect == A2Effect::TranswarpDrive {
+                if self.tick < shot.expires {
+                    self.specials.a2.shots.push(shot);
+                } else if self.units.get(shot.source)
+                    .is_some_and(|u| u.owner == shot.owner && u.hull[0] > Fixed::ZERO)
+                    && self.edit_position(shot.source, shot.at)
+                {
+                    // The native drive sets a movement command at launch and
+                    // stops on arrival. Use Stop for charge-up in STA64.
+                    self.stop_for_transwarp(shot.owner, shot.source);
+                }
+                continue;
+            }
+            if shot.expires <= self.tick {
+                continue;
+            }
             let Some(t) = self
                 .units
                 .get(shot.target)
@@ -718,7 +779,7 @@ impl Sim {
         let status = match rule.effect {
             A2Effect::Myotron => Some(Status::Disable(Subsystem::Weapons)),
             A2Effect::DeathChant { .. } => Some(Status::Chant),
-            A2Effect::Plasma => None,
+            A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage => None,
             A2Effect::Commando(size) => {
                 let party = crate::combat::boarding::Party {
                     arrive: self.tick,
@@ -770,6 +831,7 @@ impl Sim {
             | A2Effect::ShieldProjector(_)
             | A2Effect::ShieldInversion(_)
             | A2Effect::TranswarpGate
+            | A2Effect::TranswarpDrive
             | A2Effect::GalaxySeparate
             | A2Effect::GalaxyIntegrate { .. }
             | A2Effect::HoloGenerator
