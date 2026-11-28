@@ -137,8 +137,9 @@ impl Movement {
 
 /// Slot offsets `(forward, lateral)` for `n` units of formation `kind`,
 /// centred on the destination. `lateral` is to the unit's right (+X when
-/// facing +Z).
-fn slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
+/// facing +Z). Used as the SIM-02 fallback when content ships no formation
+/// data (ADR 0011 G3).
+pub(crate) fn fallback_slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
     let gap = spacing();
     let half = Fixed::from_int(n as i32 - 1) / Fixed::from_int(2);
     (0..n)
@@ -185,7 +186,7 @@ impl Sim {
         // Players order their own units; scripts and the bench any unit.
         // Units that are gone, not the player's or unable to move are
         // skipped; the order is rejected only when none is left.
-        // (`movers` in `move_mode.rs` is this filter, shared with the move-mode record.)
+        // (`movers` in `group.rs` is this filter.)
         let ids = self.movers(player, units, matches!(order, Order::Stop { .. }));
         if ids.is_empty() {
             return false;
@@ -196,7 +197,7 @@ impl Sim {
             self.watchdog.remove(id);
         }
         match *order {
-            Order::Move { to, queue, .. } => self.move_group(&ids, to, queue),
+            Order::Move { to, queue, mode, .. } => self.move_group(&ids, to, queue, mode),
             Order::Stop { .. } => {
                 for &id in &ids {
                     self.set_target(id, None);
@@ -204,7 +205,7 @@ impl Sim {
                 }
             }
             Order::Formation { kind, .. } => {
-                if kind > FORM_WEDGE {
+                if !self.formation_kind_valid(kind) {
                     return false;
                 }
                 for &id in &ids {
@@ -230,16 +231,14 @@ impl Sim {
                 unit.omega = Fixed::ZERO;
             }
             self.movement.clear(id);
+            self.groups.leave(id, &self.units);
         }
     }
 
-    fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool) {
-        let kind = self
-            .movement
-            .course(ids[0])
-            .map_or(FORM_NONE, |c| c.formation);
-        let dests = self.destinations(ids, to, kind);
-        for (&id, dest) in ids.iter().zip(dests) {
+    fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool, mode: Option<crate::command::MoveMode>) {
+        // SIM-76 (ADR 0011 G1-G4): build movement group(s) and compute each craft's destination.
+        let targets = self.plan_group_move(ids, to, queue, mode);
+        for (id, dest) in targets {
             // An attacking craft is busy: a queued leg waits for the attack (SIM-36).
             let idle = self.unit(id).is_some_and(|u| u.target.is_none()) && self.weapons.attack_of(id).is_none();
             if queue && !idle {
@@ -249,35 +248,6 @@ impl Sim {
                 self.movement.edit(id, |c| c.waypoints.clear());
             }
         }
-    }
-
-    /// Where each of `ids` (ascending, all present) goes for a move to `to`.
-    fn destinations(&self, ids: &[EntityId], to: Vec3, kind: u8) -> Vec<Vec3> {
-        if kind == FORM_NONE || ids.len() < 2 {
-            return vec![to; ids.len()];
-        }
-        let n = Fixed::from_int(ids.len() as i32);
-        let (mut sx, mut sz) = (Fixed::ZERO, Fixed::ZERO);
-        for &id in ids {
-            let p = self.unit(id).map_or(Vec3::ZERO, |u| u.pos);
-            sx = sx + p.x;
-            sz = sz + p.z;
-        }
-        let (dx, dz) = (to.x - sx / n, to.z - sz / n);
-        let len = (dx * dx + dz * dz).sqrt();
-        let (fx, fz) = if len == Fixed::ZERO {
-            (Fixed::ZERO, Fixed::ONE)
-        } else {
-            (dx / len, dz / len)
-        };
-        slots(kind, ids.len())
-            .into_iter()
-            .map(|(fwd, lat)| Vec3 {
-                x: to.x + fx * fwd + fz * lat,
-                y: to.y,
-                z: to.z + fz * fwd - fx * lat,
-            })
-            .collect()
     }
 
     /// After the units have stepped: units that reached their leg take the
@@ -563,10 +533,10 @@ mod tests {
 
     #[test]
     fn formation_layouts() {
-        let col = slots(FORM_COLUMN, 3);
+        let col = fallback_slots(FORM_COLUMN, 3);
         assert_eq!(col[0].0, spacing());
         assert_eq!(col[2].0, -spacing());
-        let wedge = slots(FORM_WEDGE, 3);
+        let wedge = fallback_slots(FORM_WEDGE, 3);
         assert_eq!(wedge[0], (Fixed::ZERO, Fixed::ZERO));
         assert_eq!(wedge[1].1, -wedge[2].1);
         assert_eq!(wedge[1].0, wedge[2].0);

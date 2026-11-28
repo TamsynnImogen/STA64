@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, move_modes: _, dying: _,
+        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _,
     } = s;
 }
 
@@ -172,8 +172,8 @@ impl Sim {
             }
         }
         self.movement.hash_into(&mut h);
-        // SIM-76: the move modes move orders named (nothing is hashed without any).
-        self.hash_move_modes(&mut h);
+        // SIM-76: movement groups (nothing is hashed before any group is created).
+        self.groups.hash_into(&mut h);
         // SIM-36: crafts in warp on an attack approach.
         if !self.approach_warp.is_empty() {
             self.approach_warp.hash_into(&mut h);
@@ -376,8 +376,30 @@ impl Sim {
                     row(Some(id), "formation", course.formation.to_string());
                     row(Some(id), "waypoints", course.waypoints.iter().map(|w| v3(*w).map(fx).join(", ")).collect::<Vec<_>>().join("; "));
                 }
-                for (id, mode) in self.move_mode_rows() {
-                    row(Some(id), "move mode", format!("{mode:?}"));
+                let mut group_rows: Vec<(EntityId, String)> = Vec::new();
+                for g in self.groups.iter() {
+                    let dest = v3(g.destination).map(fx).join(", ");
+                    for m in &g.members {
+                        let off = v3(m.offset).map(fx).join(", ");
+                        group_rows.push((
+                            m.entity,
+                            format!(
+                                "id={} form={:?} leader={} mode={:?} slot={} rank={} dest=({dest}) offset=({off}) pace=({}, {})",
+                                g.id.0,
+                                g.formation,
+                                g.leader.0,
+                                g.mode,
+                                m.slot,
+                                m.rank,
+                                fx(g.min_cruise_speed),
+                                fx(g.min_warp_speed),
+                            ),
+                        ));
+                    }
+                }
+                group_rows.sort_by_key(|(id, _)| *id);
+                for (id, value) in group_rows {
+                    row(Some(id), "group", value);
                 }
                 row(None, "map confinement (hash)", block("confinement", &|h| self.confinement.hash_into(h)));
             }

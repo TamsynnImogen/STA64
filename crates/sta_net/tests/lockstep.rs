@@ -1201,7 +1201,9 @@ fn a_dropped_order_is_localised_to_tick_section_entity_and_command() {
     assert_eq!(d.detected_at, Some(applied + 3));
     assert_eq!(d.sections.iter().map(|s| s.section).collect::<Vec<_>>(), ["movement"]);
     let rows = &d.sections[0].rows;
-    assert!(rows.iter().all(|x| x.entity == Some(unit)), "{rows:?}");
+    // Every non-group row belongs to `unit`; a sibling in `unit`'s movement group may also
+    // differ on its `"group"` row once `unit` leaves (SIM-76, ADR 0011 G9, G10).
+    assert!(rows.iter().all(|x| x.entity == Some(unit) || x.field == "group"), "{rows:?}");
     // Peer 0 (a) heads for the order's destination (-400, 300); the victim (b) does not.
     let row = rows.iter().find(|x| x.field == "target").expect("the target differs");
     assert!(row.values[0].as_deref().is_some_and(|v| v.starts_with("-400.0000") && v.contains("300.0000 ")), "{row:?}");

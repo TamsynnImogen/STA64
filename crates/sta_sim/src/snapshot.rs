@@ -90,8 +90,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 59 appends the flights of the torpedoes under `ordnance_flight` (#1068): their heading and the tick
 /// their life ends; 50 to 58 still load, a torpedo in flight in one of them gets its heading toward its target and
 /// a life counted from the load (INTERIM: its launch is not known). (57 is neither written nor read.)
+/// Format 60 appends the movement group record (SIM-76, ADR 0011 G1-G4) and retires the interim
+/// move-mode rows (the format-52 slot stays as an empty record so 50 to 59 remain prefixes and load
+/// with no groups).
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 59;
+pub const FORMAT_VERSION: u16 = 60;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -113,6 +116,9 @@ pub const PRE_WARP_OPTION_FORMAT: u16 = 56;
 /// The last format without the flights of torpedoes (still loads).
 #[doc(hidden)]
 pub const PRE_FLIGHT_FORMAT: u16 = 58;
+/// The last format without the movement groups record (still loads).
+#[doc(hidden)]
+pub const PRE_GROUPS_FORMAT: u16 = 59;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -162,7 +168,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -297,8 +303,9 @@ struct WatchRec {
     rows: Vec<(EntityId, crate::watchdog::Row)>,
 }
 
-/// Format 52 (SIM-76): the move mode each unit's last move order named, by unit id.
-/// INTERIM: the group record replaces this record (see `move_mode.rs`).
+/// Format 52 (SIM-76 seam): retired per-unit move-mode record. Format 60 keeps
+/// this slot empty so formats 50 to 59 remain strict prefixes; move modes live
+/// in [`crate::group::GroupsRec`].
 #[derive(Serialize, Deserialize)]
 struct MoveModeRec {
     version: u8,
@@ -606,12 +613,13 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.production.officer_upgrade_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.trade_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.directors_cut).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&MoveModeRec { version: 1, rows: self.move_mode_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&MoveModeRec { version: 1, rows: Vec::new() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&BeamsRec { version: 1, rows: self.weapons.beams_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&DyingRec { version: 1, rows: self.dying.to_rows() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&WarpRampRec { version: 1, rows: self.approach_warp.ramps_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&!self.match_warp_off).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: self.weapons.flights_rec() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -753,6 +761,13 @@ impl Sim {
             if record.version != 1 { return Err(SnapshotError::Corrupt("unknown flight record version".into())); }
             (record.rows, rest)
         };
+        // Formats 50 to 59 carry no movement groups (SIM-76).
+        let (groups_rec, rest): (Option<crate::group::GroupsRec>, _) = if format <= PRE_GROUPS_FORMAT {
+            (None, rest)
+        } else {
+            let (record, rest): (crate::group::GroupsRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(record), rest)
+        };
         if !allow_warp && !content.as_deref().is_some_and(crate::setup::GameOptions::warp_option_counts) {
             return Err(SnapshotError::Corrupt("the warp option is off for content it does not count for".into()));
         }
@@ -839,7 +854,17 @@ impl Sim {
         if move_mode_rows.iter().any(|(id, _)| units.get(*id).is_none()) {
             return Err(corrupt("move mode unit"));
         }
-        let move_modes = crate::move_mode::MoveModes::from_rows(move_mode_rows).ok_or_else(|| corrupt("move modes"))?;
+        // Formats 52 to 59 carried per-unit move-mode rows from the interim SIM-76 seam;
+        // once validated they are intentionally discarded because format 60 stores move
+        // modes in the movement group record (every pre-60 snapshot loads with no groups).
+        if format > PRE_GROUPS_FORMAT && !move_mode_rows.is_empty() {
+            return Err(SnapshotError::Corrupt("format 60 carries move modes in the groups record".into()));
+        }
+        let groups = match groups_rec {
+            Some(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
+                .map_err(|why| SnapshotError::Corrupt(why.into()))?,
+            None => crate::group::Groups::default(),
+        };
         {
             let v = attrs.view();
             if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))) {
@@ -995,7 +1020,7 @@ impl Sim {
             recycles,
             nebula_shields,
             mission_switches,
-            move_modes,
+            groups,
             dying,
         };
         sim.refresh_seat_rules();
