@@ -204,6 +204,9 @@ fn straight_leg_slot_error_and_arrival_on_last_waypoint_plus_offsets() {
         order(0, Order::Formation { units: vec![a, b, c], kind: FORM_LINE }),
         mv(1, &[a, b, c], v(0, 3000), Some(MoveMode::Formation)),
     ]);
+    let view = sim.view();
+    assert_eq!(view.attrs.group_targets.len(), 3, "view exposes assigned slot targets");
+    assert_ne!(view.attrs.group_targets[0].1, view.attrs.group_targets[1].1);
     let g = sim.group_of(a).unwrap().clone();
     let off_b = g.offset_from_leader(b).unwrap();
     let off_c = g.offset_from_leader(c).unwrap();

@@ -69,9 +69,14 @@ pub struct AttrsView {
     pub match_warp_off: bool,
     /// The move mode each live unit's last move order named (SIM-76, ADR 0011 G4),
     /// ascending id; absence means the order took the content's default
-    /// ([`crate::Sim::move_mode`] resolves it). Not a rule yet: nothing steers by it.
+    /// ([`crate::Sim::move_mode`] resolves it).
     #[serde(default)]
     pub move_modes: Vec<(EntityId, crate::command::MoveMode)>,
+    /// Each active movement group member's assigned slot destination (SIM-77,
+    /// ADR 0011 G3/G8), ascending by `EntityId`, so the client's waypoint line
+    /// can draw the slot the sim assigned.
+    #[serde(default)]
+    pub group_targets: Vec<(EntityId, sta_core::Vec3)>,
 }
 
 /// One seat's derived team numbers.
@@ -144,6 +149,7 @@ impl Attrs {
             mission_switches: Default::default(),
             match_warp_off: false,
             move_modes: Vec::new(),
+            group_targets: Vec::new(),
         }
     }
 

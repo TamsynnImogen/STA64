@@ -319,6 +319,50 @@ impl Groups {
         rows
     }
 
+    /// Active group members' assigned slot targets, ascending by [`EntityId`],
+    /// so the client can draw each ship's sim-assigned waypoint line.
+    pub(crate) fn target_rows(&self, units: &Entities) -> Vec<(EntityId, Vec3)> {
+        let mut rows = Vec::new();
+        for g in &self.groups {
+            if g.mode == MoveMode::Formation {
+                let leader_u = units.get(g.leader);
+                let anchor = leader_u
+                    .and_then(|u| u.target)
+                    .unwrap_or_else(|| leader_destination_target(g, leader_u.map_or(g.destination, |u| u.pos)));
+                let heading = leader_u.map_or((Fixed::ZERO, Fixed::ONE), |u| u.heading);
+                let leader_offset = g.leader_member().offset;
+                for m in &g.members {
+                    let target = if m.entity == g.leader {
+                        anchor
+                    } else {
+                        let rel = Vec3 {
+                            x: m.offset.x - leader_offset.x,
+                            y: m.offset.y - leader_offset.y,
+                            z: m.offset.z - leader_offset.z,
+                        };
+                        let rot = rotate_offset(rel, heading);
+                        Vec3 {
+                            x: anchor.x + rot.x,
+                            y: anchor.y + rot.y,
+                            z: anchor.z + rot.z,
+                        }
+                    };
+                    rows.push((m.entity, target));
+                }
+            } else {
+                for m in &g.members {
+                    let target = units
+                        .get(m.entity)
+                        .and_then(|u| u.target)
+                        .unwrap_or(g.destination);
+                    rows.push((m.entity, target));
+                }
+            }
+        }
+        rows.sort_by_key(|(id, _)| *id);
+        rows
+    }
+
     fn alloc_id(&self) -> GroupId {
         let next = self
             .groups
