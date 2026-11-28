@@ -128,6 +128,20 @@ fn main() {
     println!("{} craft, {ticks} ticks", 2 * per_side);
     println!("per tick:        {}", summary(&times));
     println!("last third:      {}", summary(&times[times.len() * 2 / 3..]));
+    // where the cost goes over the run: the mean of each tenth, in order (growth at a constant
+    // unit count shows as a rising row)
+    let tenth = (times.len() / 10).max(1);
+    let means: Vec<String> = times.chunks(tenth).take(10).map(|c| format!("{:.2}", ms(c.iter().sum::<Duration>() / c.len() as u32))).collect();
+    println!("mean per tenth:  {} ms", means.join(" "));
+    // the slowest ticks, with what was special about them: orders go out every 240 ticks
+    let mut slowest: Vec<(usize, Duration)> = times.iter().copied().enumerate().collect();
+    slowest.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+    let worst: Vec<String> = slowest.iter().take(8).map(|(t, d)| format!("{t}{}: {:.1}", if t % 240 == 0 { "*" } else { "" }, ms(*d))).collect();
+    println!("slowest ticks:   {} ms (* = a tick on which orders went out)", worst.join(", "));
+    // the ticks on which orders went out against all the others
+    let (with, without): (Vec<_>, Vec<_>) = times.iter().copied().enumerate().partition(|(t, _)| t % 240 == 0);
+    let mean_of = |v: &[(usize, Duration)]| ms(v.iter().map(|(_, d)| *d).sum::<Duration>() / v.len().max(1) as u32);
+    println!("order ticks:     mean {:.3} ms over {} ticks; all other ticks: mean {:.3} ms", mean_of(&with), with.len(), mean_of(&without));
     let (div, div_sum) = per_call(200, |a, b| a / b);
     let (whole, whole_sum) = per_call(200, |a, b| a / Fixed::from_int(((b.to_bits() >> 40) | 1) as i32));
     let (root, root_sum) = per_call(200, |a, _| a.abs().sqrt());
