@@ -329,7 +329,10 @@ impl Sim {
 
     fn apply_command(&mut self, c: &command::Command) -> bool {
         use command::{CommandKind, Order};
-        if self.victory.is_eliminated(c.player) {
+        if self.victory.is_eliminated(c.player)
+            || self.ai_seats.contains(&c.player) && matches!(&c.kind, CommandKind::Order(_))
+                && self.specials.command_jammed(c.player, self.tick)
+        {
             return false;
         }
         let order = match &c.kind {
@@ -614,10 +617,12 @@ impl Sim {
             combat::casualty::nebula_life_support(&mut self.units, &db, &mut casualties, &life_support_off);
             for (id, by) in killed {
                 lost.extend(self.units.get(id).map(|u| u.owner));
+                lost.extend(self.units.get(id).and_then(|u| self.specials.temporarily_controlled_by(u, self.tick)));
                 self.despawn(id, by);
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from);
-            self.victory.step(&self.units, &mut lost, &mut self.events);
+            self.victory.step(&self.units, &mut lost, &mut self.events,
+                |u| self.specials.temporarily_controlled_by(u, self.tick));
         }
         self.step_colonies();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
@@ -960,7 +965,8 @@ impl WorldSource for Sim {
         }
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
-        self.victory.step(&self.units, &mut captured, &mut self.events);
+        self.victory.step(&self.units, &mut captured, &mut self.events,
+            |u| self.specials.temporarily_controlled_by(u, self.tick));
         self.advance()
     }
 

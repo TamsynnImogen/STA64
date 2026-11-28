@@ -60,7 +60,7 @@ pub(super) fn rows(economy: &Economy, db: &ContentDb, units: &Entities) -> Vec<C
             Some(CargoView {
                 entity: unit.id,
                 amount,
-                capacity: cfg.capacity,
+                capacity: miner.map_or(cfg.capacity, |m| super::capacity_for(db, unit.def, m.res, cfg.capacity)),
                 resource: miner.filter(|_| amount > Fixed::ZERO).map(|m| m.res),
             })
         })

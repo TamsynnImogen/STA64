@@ -76,9 +76,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 45 appends cargo routes and holds.
 /// Format 46 stores build queue job identities and the last allocated id.
 /// Format 50 is the last without the Director's Cut match option; format 51 appends it
-/// and 50 still loads with it off. Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 51;
-const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
+/// and 50 still loads with it off. Format 60 adds stock special-effect record
+/// tags. Formats 50 and 51 remain readable.
+pub const FORMAT_VERSION: u16 = 60;
+pub(crate) const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
+const DIRECTORS_CUT_FORMAT: u16 = 51;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -128,7 +130,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | DIRECTORS_CUT_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -159,7 +161,7 @@ impl std::fmt::Display for SnapshotError {
         match self {
             SnapshotError::BadMagic => write!(f, "not a snapshot"),
             SnapshotError::FormatVersion { found } if *found < FORMAT_VERSION => {
-                write!(f, "snapshot format {found} is from an older STA64 and cannot be read (this build reads formats {PRE_DIRECTORS_CUT_FORMAT} and {FORMAT_VERSION})")
+                write!(f, "snapshot format {found} is from an older STA64 and cannot be read (this build reads formats {PRE_DIRECTORS_CUT_FORMAT}, {DIRECTORS_CUT_FORMAT} and {FORMAT_VERSION})")
             }
             SnapshotError::FormatVersion { found } => {
                 write!(f, "snapshot format {found}, expected {FORMAT_VERSION}")
@@ -760,7 +762,7 @@ impl Sim {
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let specials = crate::specials::Specials::from_rec(b.specials)
-            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref()) && s.a2.valid(b.tick, &units, content.as_deref()))
+            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref(), s) && s.a2.valid(b.tick, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;

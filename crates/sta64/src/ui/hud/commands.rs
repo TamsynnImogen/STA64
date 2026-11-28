@@ -3,7 +3,7 @@
 //! are available; these rules describe sim support, not native grid parity.
 
 use sta_content::ContentDb;
-use sta_sim::specials::{SpecialKind, specials_of};
+use sta_sim::specials::{SpecialKind, specials_in_view};
 use sta_sim::view::UnitFlags;
 use sta_sim::world::EntityKind;
 use sta_sim::{EntityId, Fixed, UnitView};
@@ -53,7 +53,7 @@ pub struct Capabilities {
     pub specials: Vec<(u8, SpecialKind)>,
 }
 
-fn one(db: &ContentDb, u: &UnitView) -> Capabilities {
+fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities {
     let Some(def) = db.unit(u.def) else {
         return Capabilities::default();
     };
@@ -77,7 +77,7 @@ fn one(db: &ContentDb, u: &UnitView) -> Capabilities {
                     && !w.raw.bool("special").unwrap_or(false)
                     && !sta_sim::specials::is_special(w))
         });
-    let specials = specials_of(db, def)
+    let specials = specials_in_view(db, def, view, u.id)
         .enumerate()
         .filter_map(|(slot, (kind, weapon))| {
             // A1's speed rail has five authored places. A2's palette includes
@@ -145,9 +145,9 @@ pub fn shared(feed: &HudFeed) -> Capabilities {
     let Some(first) = own.next() else {
         return Capabilities::default();
     };
-    let mut common = one(db, first);
+    let mut common = one(db, &feed.view, first);
     for u in own {
-        let next = one(db, u);
+        let next = one(db, &feed.view, u);
         common.stop &= next.stop;
         common.move_order &= next.move_order;
         common.attack &= next.attack;
@@ -178,7 +178,7 @@ pub fn recrew_stations(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     ids.iter().copied().filter(|id| {
         feed.view.unit(*id).is_some_and(|u| {
-            u.owner == feed.player && !u.flags.contains(UnitFlags::DYING) && one(db, u).recrew_ready
+            u.owner == feed.player && !u.flags.contains(UnitFlags::DYING) && one(db, &feed.view, u).recrew_ready
         })
     }).collect()
 }
@@ -186,26 +186,26 @@ pub fn recrew_stations(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
 /// The members of `ids` that can take a Mine order (the rest of a mixed selection do not receive it).
 pub fn miners(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, u).mine)).collect()
+    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).mine)).collect()
 }
 
 /// The members of `ids` that can take a Repair order (the rest of a mixed selection do not receive it).
 pub fn repairers(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, u).repair)).collect()
+    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).repair)).collect()
 }
 
 /// The members of `ids` that can take a Colonize order (the rest of a mixed selection do not receive it).
 pub fn colony_ships(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, u).colonize)).collect()
+    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).colonize)).collect()
 }
 
 /// Ready carriers for the selected transport command, including the extra Roots attack gate.
 pub fn transporters(feed: &HudFeed, ids: &[EntityId], attack: bool) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| {
-        let caps = one(db, u);
+        let caps = one(db, &feed.view, u);
         if attack { caps.transport_attack_ready } else { caps.transport_ready }
     })).collect()
 }
@@ -233,10 +233,10 @@ mod tests {
             crew: None, energy: None, autonomy: None,
             flags: UnitFlags::SELECTABLE, progress: None,
         };
-        let idle = one(&db, &unit);
+        let idle = one(&db, &Default::default(), &unit);
         assert!(idle.stop && idle.move_order && idle.mine && idle.build);
         unit.flags = unit.flags.with(UnitFlags::BUILDING, true);
-        let welding = one(&db, &unit);
+        let welding = one(&db, &Default::default(), &unit);
         assert!(welding.stop);
         assert!(!welding.move_order && !welding.mine && !welding.build);
     }
@@ -256,8 +256,8 @@ mod tests {
             crew: None, energy: None, autonomy: None,
             flags: UnitFlags::SELECTABLE, progress: None,
         };
-        assert!(!one(&db, &unit("test_data")).mine);
-        assert!(one(&db, &unit("test_freight")).mine);
+        assert!(!one(&db, &Default::default(), &unit("test_data")).mine);
+        assert!(one(&db, &Default::default(), &unit("test_freight")).mine);
     }
 
     #[test]
@@ -372,10 +372,10 @@ mod tests {
         };
         let producer_view = make(1, "test_producer");
         let background_view = make(2, "test_background");
-        let producer_caps = one(&db, &producer_view);
+        let producer_caps = one(&db, &Default::default(), &producer_view);
         assert!(producer_caps.stop && producer_caps.build);
         assert!(!producer_caps.move_order && !producer_caps.mine);
-        let background_caps = one(&db, &background_view);
+        let background_caps = one(&db, &Default::default(), &background_view);
         assert!(!background_caps.stop && !background_caps.build);
 
         let mut feed = HudFeed {
@@ -417,7 +417,7 @@ mod tests {
         yard.build.list=vec![DefRef::new("normal")];
         let db=ContentDb::builder().weapon(gun).weapon(pd).weapon(special)
             .unit(normal).unit(disabled).unit(enabled).unit(pd_only).unit(special_only).unit(builder).unit(yard).build().unwrap();
-        let cap=|name| one(&db,&UnitView {
+        let cap=|name| one(&db, &Default::default(), &UnitView {
             id:EntityId(1),def:db.key(name).unwrap(),owner:PlayerId(0),pos:Vec3::ZERO,
             heading:(Fixed::ZERO,Fixed::ONE),speed:Fixed::ZERO,hull:[Fixed::ONE;2],
             shields:[[Fixed::ZERO;2];4],crew:None,energy: None, autonomy: None,flags:UnitFlags::SELECTABLE,progress:None,

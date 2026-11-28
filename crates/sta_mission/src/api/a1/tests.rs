@@ -314,7 +314,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsYellowAlert", "assert(A1.IsYellowAlert(a) == false)", Fine),
     ("IsGreenAlert", "assert(A1.IsGreenAlert(a) == false)", Fine),
     ("IsDerelict", "assert(A1.IsDerelict(a) == false and A1.IsDerelict(0) == true)", Fine),
-    ("IsThereARomulanSpyOnShip", "A1.IsThereARomulanSpyOnShip(a)", Fail),
+    ("IsThereARomulanSpyOnShip", "assert(not A1.IsThereARomulanSpyOnShip(a))", Fine),
     ("GetTranswarpExitWormhole", "A1.GetTranswarpExitWormhole(a)", Fail),
     ("AddTransporterEffect", "A1.AddTransporterEffect(a)", Fine),
     ("ClearRestrictions", "A1.ClearRestrictions(f)", Fine),
@@ -801,8 +801,7 @@ fn seam_gap_queries_name_what_is_missing() {
     let message = fails(&s, "A1.InStopMode(a)");
     assert!(message.contains("not available") && message.contains("order state"), "{message}");
     let rt = runtime(&s);
-    let _ = rt.eval::<()>("A1.IsThereARomulanSpyOnShip(a)");
-    assert!(rt.unsupported().iter().any(|(k, _)| k.starts_with("A1.IsThereARomulanSpyOnShip")));
+    assert!(!rt.eval::<bool>("return A1.IsThereARomulanSpyOnShip(a)").unwrap());
 }
 
 #[test]

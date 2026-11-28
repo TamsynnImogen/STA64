@@ -69,13 +69,30 @@ pub fn compute(
         })
         .collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
+    let cloak_aura: Vec<_> = content.map_or_else(Vec::new, |db| {
+        units.iter().filter(|u| u.kind == EntityKind::Craft && specials.auras(db, units, tick, u, dip)
+            .any(|aura| aura == sta_content::stock_special::Aura::Cloak))
+            .map(|u| u.id).collect()
+    });
 
     // What each seat's own units and their sensors cover.
     let own: Vec<(PlayerId, Vec<EntityId>)> = players
         .iter()
         .map(|&(owner, _)| {
             let mut ids: Vec<EntityId> = Vec::new();
-            for e in units.iter().filter(|e| e.owner == owner) {
+            let mut scout_ids = Vec::new();
+            for (target, fleet) in specials.intel(owner, tick) {
+                if let Some(target) = units.get(target) {
+                    if fleet {
+                        scout_ids.extend(units.iter().filter(|e| e.owner == target.owner).map(|e| e.id));
+                    } else {
+                        scout_ids.push(target.id);
+                    }
+                }
+            }
+            scout_ids.sort_unstable();
+            scout_ids.dedup();
+            for e in units.iter().filter(|e| e.owner == owner || scout_ids.binary_search(&e.id).is_ok()) {
                 ids.push(e.id);
                 let r = if specials.a2_held(e.id, Subsystem::Sensors, tick) {
                     Fixed::ZERO
@@ -97,7 +114,8 @@ pub fn compute(
                         .filter(|&id| {
                             units
                                 .get(id)
-                                .is_some_and(|t| detector || !t.flags.contains(UnitFlags::CLOAKED))
+                                .is_some_and(|t| detector || !t.flags.contains(UnitFlags::CLOAKED)
+                                    && cloak_aura.binary_search(&id).is_err())
                         }),
                     );
                 }

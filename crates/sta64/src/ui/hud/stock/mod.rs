@@ -634,6 +634,7 @@ pub(super) fn refresh(
         hud.page = Page::Top;
         next = buttons(&feed, hud.page, &state.native);
     }
+    model::scramble_buttons(&feed, &mut next);
     if state.page != hud.page {
         state.build_page = 0;
     }

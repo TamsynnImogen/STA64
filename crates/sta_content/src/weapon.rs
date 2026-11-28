@@ -335,6 +335,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.duration = ticks;
     }
     if a1 || a2 {
+        use crate::stock_special::{FieldKind, StockSpecial};
         if a1 || d.base.special == Some(true) || own == "detectcloak" {
             d.a1_special = a1_special(odf, ordnance, &own, ord_class.as_deref(), &file, warnings);
             if a2 && let Some(data) = d.a1_special.as_mut().filter(|s| s.kind == A1SpecialKind::Reflector) {
@@ -352,10 +353,33 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 d.duration = special.flight;
             }
         }
-        d.federation = match d.a2_special.map(|s| s.effect) {
+        let effect = d.a2_special.map(|s| s.effect);
+        if a2 {
+            d.assimilatable = odf.str("assimilatable").map(str::trim)
+                .filter(|value| !value.is_empty() && *value != "0").map(stem);
+        }
+        d.stock_object = match effect {
+            Some(A2Effect::Stock(StockSpecial::Field { kind, .. })) => ordnance.and_then(|o| {
+                o.str(if kind == FieldKind::Nebula { "nebulaID" } else { "objectName" }).map(stem)
+            }),
+            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("fusedClass").map(stem),
+            Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass0").map(stem),
+            Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("wormholeID").map(stem),
+            _ => None,
+        };
+        d.stock_secondary = match effect {
+            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("multiReqClass0").map(stem),
+            Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass1").map(stem),
+            Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("shipID").map(stem),
+            _ => None,
+        };
+        d.federation = match effect {
             Some(A2Effect::TranswarpGate) => Some(crate::def::FederationWeaponDef::Gate {
                 portal: stem(odf.str("wormholeID").unwrap_or_default()),
             }),
+            Some(A2Effect::Stock(StockSpecial::TransientRift)) => ordnance
+                .and_then(|o| o.str("objectName"))
+                .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal) }),
             Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")) == Some(1) => {
                 Some(crate::def::FederationWeaponDef::OmegaTractor)
             }
@@ -381,6 +405,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     if l.flag("special") != Some(true) {
         return None;
     }
+    let mut duration = 0;
     let effect = match (own, ord_class) {
         ("wormholegen", _) if launch.str("wormholeID").is_some() => A2Effect::TranswarpGate,
         ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive,
@@ -426,7 +451,11 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         (_, Some("remodulation")) => A2Effect::Remodulate,
         (_, Some("psychonicblast")) => A2Effect::PsychonicBlast(Fixed::ZERO),
         (_, Some("micro")) => A2Effect::MicroDrain { system: 0, per_second: Fixed::ZERO },
-        _ => return None,
+        _ => {
+            let (stock, ticks) = crate::stock_special::parse(&mut l, ordnance, own, ord_class, a1)?;
+            duration = ticks;
+            A2Effect::Stock(stock)
+        }
     };
     let target = if l.flag("targetLocation") == Some(true) {
         A2Target::Point
@@ -437,8 +466,11 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     };
     let max_targets = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(u32::MAX, |n| n.min(u32::MAX as f64) as u32);
     let hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
-    let projectile = matches!(own, "launcher" | "areamissile");
-    let mut data = A2SpecialDef { target, effect, duration: 0, flight: 0, max_targets, hit_condition, projectile };
+    let projectile = matches!(own, "launcher" | "areamissile") || matches!(effect,
+        A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. }
+            | crate::stock_special::StockSpecial::ComputerOverride
+            | crate::stock_special::StockSpecial::Nanites { .. }));
+    let mut data = A2SpecialDef { target, effect, duration, flight: 0, max_targets, hit_condition, projectile };
     if matches!(effect, A2Effect::SelfDestruct(_)) {
         data.duration = l.ticks("timer");
     }
@@ -508,8 +540,11 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
             | A2Effect::TranswarpGate | A2Effect::TranswarpDrive | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
-            | A2Effect::HoloGenerator => {}
+            | A2Effect::HoloGenerator | A2Effect::Stock(_) => {}
         }
+    }
+    if matches!(effect, A2Effect::Stock(crate::stock_special::StockSpecial::Beam { .. })) {
+        data.flight = data.duration.max(1);
     }
     Some(data)
 }

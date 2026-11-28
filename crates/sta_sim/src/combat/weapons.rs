@@ -521,7 +521,20 @@ impl Weapons {
                     .find(|(player, _)| *player == u.owner)
                     .map_or(&[][..], |(_, ids)| ids.as_slice()));
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
-                let Some(t) = self.pick(db, u, w.range, arc, units, teams, perception, seen, switches, opportunity, masked) else {
+                use sta_content::stock_special::Aura;
+                let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
+                    .find_map(|aura| match aura {
+                        Aura::Weapons { damage, range } => Some((damage, range)),
+                        _ => None,
+                    }).unwrap_or((Fixed::ONE, Fixed::ONE));
+                let target = if specials.rogue(u.id, tick) {
+                    self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
+                        target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
+                            && in_arc(u.heading, arc, u.pos, target.pos))
+                } else {
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, opportunity, masked)
+                };
+                let Some(t) = target else {
                     continue;
                 };
                 if self.mounts.get(u.id).is_none() {
@@ -561,12 +574,20 @@ impl Weapons {
                     Some(sta_content::A2Effect::DeathChant { hit, .. }) if hit > Fixed::ZERO => hit,
                     _ => Fixed::ONE,
                 };
-                if features.weapon_hit_roll && !super::hit_roll::will_hit(db, w, u, t, || draw(rng) / hit) {
+                let interference = specials.auras(db, units, tick, t, teams)
+                    .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
+                    .max().unwrap_or(Fixed::ZERO);
+                let chance = if features.weapon_hit_roll {
+                    super::hit_roll::hit_chance(db, w, u, t)
+                } else {
+                    (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
+                };
+                if chance.is_some_and(|chance| draw(rng) / hit > chance - interference) {
                     // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                     continue;
                 }
                 let damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
-                let damage = damage * upgrades.multiplier(u.owner, Effect::WeaponDamage);
+                let damage = damage * upgrades.multiplier(u.owner, Effect::WeaponDamage) * damage_factor;
                 let damage = match chant {
                     Some(sta_content::A2Effect::DeathChant { damage: factor, .. }) => damage * factor,
                     _ => damage,

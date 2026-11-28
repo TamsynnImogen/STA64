@@ -36,6 +36,16 @@ fn the_installed_stock_specials_resolve_to_mounted_abilities() {
         assert!(weapons.iter().any(|(_, rule)| matches!(rule.effect, A2Effect::PlasmaOverload { delay, .. } if delay > 0)));
         assert!(weapons.iter().any(|(w, rule)| rule.effect == A2Effect::Damage && w.damage > Fixed::ZERO));
     }
+
+    let mut unsupported: Vec<_> = db.units().flat_map(|u| &u.hardpoints)
+        .filter_map(|mount| db.weapon(mount.weapon.key))
+        .filter(|w| w.base.special == Some(true) && w.a1_special.is_none() && w.a2_special.is_none()
+            && w.colonize.is_none() && w.replace.is_none() && w.kind != sta_content::WeaponKind::PointDefence
+            && !matches!(w.class.0.as_str(), "cloakingdevice" | "cloakingdeviceimp" | "phasecloakdevice" | "minebm"))
+        .map(|w| (w.odf.as_str(), w.class.0.as_str())).collect();
+    unsupported.sort_unstable();
+    unsupported.dedup();
+    assert!(unsupported.is_empty(), "{profile:?}: missing handlers for {unsupported:?}");
 }
 
 #[test]
@@ -89,6 +99,12 @@ fn the_installed_a2_specials_resolve_their_launcher_and_ordnance_keys() {
             Fixed::from_f64(f64::from(0.3_f32))
         ))
     );
+    use sta_content::stock_special::{Beam, StockSpecial};
+    assert!(matches!(weapon("gbiopulse").a2_special.unwrap().effect,
+        A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { min: 4, max: 8, .. }, .. })));
+    let collector = db.unit(db.key("8472_collector").unwrap()).unwrap();
+    assert!(collector.mines());
+    assert_eq!(collector.max_biomatter, Some(Fixed::from_int(150)));
     let ship = db.unit(db.key("fbattle").unwrap()).unwrap();
     assert_eq!(
         ship.self_destruct_blast.unwrap().damage,

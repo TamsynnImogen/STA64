@@ -542,6 +542,8 @@ pub struct UnitDef {
     pub miner_off: bool,
     /// Hold size (`maxdilithium`); zero: not set, the consumer's default.
     pub max_dilithium: Fixed,
+    /// Armada II Collector hold capacity for extracted biomatter.
+    pub max_biomatter: Option<Fixed>,
     /// Units mined per second (`miningRate`); zero: not set.
     pub mining_rate: Fixed,
     /// Units unloaded per second (`dilithiumTransferRate`); zero: not set.
@@ -564,6 +566,7 @@ pub struct UnitDef {
     /// What a `nebula_obj` does to the craft inside it (SIM-75); `None` for
     /// every other class.
     pub nebula_effects: Option<NebulaEffects>,
+    pub special_hazard: Option<crate::stock_special::Hazard>,
     /// `avoidMe = 1`: other units steer around and keep out of this one
     /// (moons and balls in Fleet Operations, SIM-21).
     pub avoid_me: bool,
@@ -816,6 +819,7 @@ impl UnitDef {
             miner: false,
             miner_off: false,
             max_dilithium: Fixed::ZERO,
+            max_biomatter: None,
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
@@ -824,6 +828,7 @@ impl UnitDef {
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
             nebula_effects: None,
+            special_hazard: None,
             avoid_me: false,
             hidden: false,
             invalid_as_target: false,
@@ -908,11 +913,13 @@ pub enum A2Effect {
     HoloGenerator,
     TractorBeam(Fixed),
     DeathChant { fire: Fixed, repair: Fixed, turn: Fixed, damage: Fixed, speed: Fixed, hit: Fixed },
+    Stock(crate::stock_special::StockSpecial),
 }
 
 impl A2Effect {
     pub fn sustained_beam(self) -> bool {
-        matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator(_) | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_))
+        matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator(_) | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_)
+            | Self::Stock(crate::stock_special::StockSpecial::Beam { .. }))
     }
 }
 
@@ -983,6 +990,11 @@ pub struct WeaponDef {
     /// Typed Armada II special class parameters.
     pub a2_special: Option<A2SpecialDef>,
     pub federation: Option<FederationWeaponDef>,
+    /// ODF reference authored by a stock special that creates a map object.
+    pub stock_object: Option<String>,
+    pub stock_secondary: Option<String>,
+    /// Armada II's `assimilatable` technology identifier.
+    pub assimilatable: Option<String>,
     /// Cloak: weapons are off while cloaked (`disableWeapons`, default on).
     pub disable_weapons: bool,
     /// Cloak: a hit decloaks (`decloakOnHit`, default off).
@@ -1369,6 +1381,9 @@ impl WeaponDef {
             a1_special: None,
             a2_special: None,
             federation: None,
+            stock_object: None,
+            stock_secondary: None,
+            assimilatable: None,
             disable_weapons: true,
             decloak_on_hit: false,
             initial_shot_delay_modifier: None,

@@ -294,6 +294,13 @@ pub struct EconomyRec {
     pub miners: Vec<(u32, u32, u8, i64, i64, u8)>,
 }
 
+pub(super) fn capacity_for(db: &ContentDb, def: ContentKey, resource: u8, default: Fixed) -> Fixed {
+    if usize::from(resource) == sta_content::resources::BIOMATTER {
+        return db.unit(def).and_then(|d| d.max_biomatter).unwrap_or(default);
+    }
+    default
+}
+
 impl Economy {
     /// Store a validated paused-editor resource amount.
     pub(crate) fn edit_node_amount(&mut self, id: EntityId, amount: Fixed) {
@@ -332,6 +339,32 @@ impl Economy {
     /// What `id` carries, including while idle.
     pub fn cargo(&self, id: EntityId) -> Option<Fixed> {
         self.miners.get(id).map(|m| m.cargo)
+    }
+
+    /// The resource-extraction beam fills the Collector's normal hold.
+    /// The existing mining unload path converts the delivered biomatter.
+    pub(crate) fn collect_extracted(&mut self, db: &ContentDb, source: &crate::world::Entity,
+        target: &crate::world::Entity, amount: Fixed,
+    ) -> Fixed {
+        let Some(cfg) = cfg_of(db, source.def) else { return Fixed::ZERO };
+        let resource = sta_content::resources::BIOMATTER as u8;
+        let mut row = self.miners.get(source.id).copied().unwrap_or(Miner {
+            node: target.id, res: resource, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::Idle,
+        });
+        let capacity = capacity_for(db, source.def, resource, cfg.capacity);
+        if amount <= Fixed::ZERO || row.phase != Phase::Idle || row.cargo >= capacity
+            || row.cargo > Fixed::ZERO && row.res != resource {
+            return Fixed::ZERO;
+        }
+        row.node = target.id;
+        row.res = resource;
+        let taken = amount.min(capacity - row.cargo);
+        row.cargo = row.cargo + taken;
+        if row.cargo >= capacity {
+            row.phase = Phase::ToDock;
+        }
+        self.miners.insert(source.id, row);
+        taken
     }
 
     fn slot(&mut self, p: PlayerId) -> &mut [Fixed; RESOURCES] {

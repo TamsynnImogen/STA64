@@ -92,6 +92,10 @@ impl Inside {
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    pub(crate) fn contains(&self, id: EntityId) -> bool {
+        self.rows.binary_search_by_key(&id, |row| row.0).is_ok()
+    }
 }
 
 /// Whether the cell of `p` is covered by a nebula at `centre` of `radius`.
@@ -178,20 +182,28 @@ pub(crate) struct Holds {
 }
 
 impl Sim {
+    fn nebula_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
+        self.regions.iter().filter(|r| r.kind == RegionKind::Nebula).filter_map(move |r| {
+            let RegionShape::Sphere { centre, radius } = r.shape else { return None };
+            let key = db.key(&r.odf)?;
+            effects(db, key)?;
+            Some(Field { key, centre, radius })
+        }).chain(self.specials.generated_nebulae(db, &self.units, self.tick).filter_map(move |(key, centre, radius)| {
+            effects(db, key)?;
+            (radius > Fixed::ZERO).then_some(Field { key, centre, radius })
+        }))
+    }
+
+    pub(crate) fn in_nebula_at(&self, at: Vec3) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        let (origin, end) = self.bounds.map_or((Vec3::ZERO, None), |(lo, hi)| (lo, Some(hi)));
+        self.nebula_fields(db).any(|f| covers(at, origin, end, f.centre, f.radius))
+    }
+
     /// Who is in which kind of nebula, from the current positions.
     pub(crate) fn nebula_contents(&self) -> Inside {
         let Some(db) = self.content.as_deref() else { return Inside::default() };
-        let fields: Vec<Field> = self
-            .regions
-            .iter()
-            .filter(|r| r.kind == RegionKind::Nebula)
-            .filter_map(|r| {
-                let RegionShape::Sphere { centre, radius } = r.shape else { return None };
-                let key = db.key(&r.odf)?;
-                effects(db, key)?;
-                Some(Field { key, centre, radius })
-            })
-            .collect();
+        let fields: Vec<Field> = self.nebula_fields(db).collect();
         if fields.is_empty() {
             return Inside::default();
         }

@@ -252,7 +252,7 @@ pub(crate) fn spawn_fx(
                 let sustained_slot = def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
                     let unit = link.curr().unit(*shooter)?;
                     let craft = content.0.unit(unit.def)?;
-                    sta_sim::specials::specials_indexed(&content.0, craft)
+                    sta_sim::specials::specials_indexed_in_view(&content.0, craft, link.curr(), *shooter)
                         .position(|(index, _, _)| index == usize::from(*hardpoint))
                         .and_then(|slot| u8::try_from(slot).ok())
                 });

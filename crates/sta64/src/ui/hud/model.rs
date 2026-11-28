@@ -953,7 +953,7 @@ fn selected_special_weapon(feed: &HudFeed, slot: u8) -> Option<&sta_content::Wea
         .filter(|u| u.owner == feed.player)
         .map(|u| {
             let def = feed.def(u)?;
-            let (_, weapon) = sta_sim::specials::specials_of(db, def).nth(slot as usize)?;
+            let (_, weapon) = sta_sim::specials::specials_in_view(db, def, &feed.view, u.id).nth(slot as usize)?;
             Some(weapon)
         });
     let weapon = weapons.next()??;
@@ -1119,7 +1119,28 @@ pub struct Models {
 }
 
 pub fn models(feed: &HudFeed, page: Page, no: [bool; 4], no_personnel: [bool; 2]) -> Models {
-    Models { info: info(feed), grid: grid(feed, page), resources: resources(feed, no, no_personnel) }
+    let mut grid = grid(feed, page);
+    scramble_buttons(feed, &mut grid);
+    Models { info: info(feed), grid, resources: resources(feed, no, no_personnel) }
+}
+
+/// Nanites rearrange controls while their commands remain usable.
+pub(super) fn scramble_buttons(feed: &HudFeed, buttons: &mut [Button]) {
+    let Some(until) = feed.view.a1_specials.scrambled_until(feed.player) else { return };
+    let phase = feed.view.tick / (2 * u64::from(sta_core::TICK_HZ)) + until;
+    // Rotate only occupied positions, keeping the Armada I control grid and
+    // speed rail in their own groups.
+    for rail in [false, true] {
+        let is_rail = |button: &Button| (button.cell >= 100) == rail;
+        let mut cells: Vec<_> = buttons.iter().filter(|b| is_rail(b)).map(|b| b.cell).collect();
+        if cells.len() > 1 {
+            let shift = 1 + (phase % (cells.len() as u64 - 1)) as usize;
+            cells.rotate_left(shift);
+            for (button, cell) in buttons.iter_mut().filter(|b| is_rail(b)).zip(cells) {
+                button.cell = cell;
+            }
+        }
+    }
 }
 
 /// Counts by def name of a player's finished units, for the tests and the

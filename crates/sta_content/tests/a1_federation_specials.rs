@@ -2,6 +2,7 @@
 use sta_content::{
     A1SpecialDef, A1SpecialKind as K, ContentDb, Fixed, Overrides, Profile, odf::load_with,
 };
+use sta_content::stock_special::StockSpecial;
 
 fn load(profile: Profile, launch: &str, ordnance: Option<&str>) -> ContentDb {
     let launch = format!("wpnName = \"Fixture\"\n{launch}");
@@ -33,6 +34,32 @@ fn payload(db: &ContentDb) -> A1SpecialDef {
 
 fn ticks(seconds: f64) -> u32 {
     sta_core::seconds_to_ticks(seconds) as u32
+}
+
+#[test]
+fn shared_specials_load_with_armada_i_keys_and_optional_armada_ii_fields() {
+    use sta_content::A2Effect;
+    let launch = "classLabel = \"minelayer\"\nspecial = 1\nordName = \"shot\"\n";
+    let ordnance = "classLabel = \"gravmine\"\nslowPercent = 37\ndetectRadius = 86\nlifeSpan = 4\n";
+    let a1 = load(Profile::Sta1Classic, launch, Some(ordnance));
+    let a2 = load(Profile::Sta2Classic, launch, Some(&format!("{ordnance}canAttackStations = 1\n")));
+    let weapon = |db: &ContentDb| db.key("fixture").unwrap();
+    let original = a1.weapon(weapon(&a1)).unwrap();
+    let extended = a2.weapon(weapon(&a2)).unwrap();
+    assert!(matches!(original.a2_special.unwrap().effect, A2Effect::Stock(StockSpecial::GravityMine { .. })));
+    assert_eq!(original.a2_special, extended.a2_special);
+    assert_eq!(original.base.can_attack_stations, None);
+    assert_eq!(extended.base.can_attack_stations, Some(true));
+
+    let launch = "classLabel = \"cannon\"\nspecial = 1\nneedTarget = 1\nordName = \"shot\"\n";
+    let ordnance = "classLabel = \"nanitesordnance\"\nspecialValue = 11\nlifeSpan = 2\n";
+    let a1 = load(Profile::Sta1Classic, launch, Some(ordnance));
+    let a2 = load(Profile::Sta2Classic, launch, Some(&format!("{ordnance}AIeffectTime = 3\n")));
+    let a1 = a1.weapon(weapon(&a1)).unwrap().a2_special.unwrap();
+    let a2 = a2.weapon(weapon(&a2)).unwrap().a2_special.unwrap();
+    assert_eq!(a1.duration, a2.duration);
+    assert_eq!(a1.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(10.0)) }));
+    assert_eq!(a2.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(3.0)) }));
 }
 
 #[test]
