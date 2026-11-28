@@ -115,8 +115,8 @@ fn a_named_mode_changes_no_movement_only_the_digest() {
     let (plain, plain_digest) = moves(None);
     let (formation, formation_digest) = moves(Some(MoveMode::Formation));
     let (group, group_digest) = moves(Some(MoveMode::Group));
-    assert_eq!(plain, formation, "no behaviour change: positions and speeds are the same");
-    assert_eq!(plain, group);
+    assert_eq!(plain, formation, "absent mode resolves to Formation on Native defaults");
+    assert_ne!(formation, group, "SIM-77 steers Formation followers relative to the leader");
     // `fake::db_with_formations` uses Native defaults (`default_to_formation_move == true`),
     // so `None` resolves identically to `Some(MoveMode::Formation)`.
     assert_eq!(plain_digest, formation_digest, "absent mode resolves to the content's default");
@@ -265,9 +265,9 @@ fn a_replay_with_named_modes_plays_back_to_the_same_digests() {
     rec.step(&[]);
     let mine: Vec<EntityId> = rec.sim().view().units.iter().filter(|u| u.owner == PlayerId(0)).map(|u| u.id).collect();
     assert_eq!(mine.len(), 2);
-    rec.step(&[go(0, &mine, v(900, 400), false, Some(MoveMode::Group))]);
+    rec.step(&[go(0, &mine, v(3000, 400), false, Some(MoveMode::Group))]);
     rec.step(&[go(1, &mine, v(-300, 100), true, Some(MoveMode::Formation))]);
-    for _ in 0..90 {
+    for _ in 0..30 {
         rec.step(&[]);
     }
     let expected = modes(rec.sim());

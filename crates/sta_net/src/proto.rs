@@ -61,7 +61,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// `ordnance_flight` (#1068), for the same reason.
 /// 33 replaces the interim move-mode rows with the movement group record in the transferred
 /// snapshot (SIM-76, ADR 0011 G1-G4).
-pub const PROTOCOL_VERSION: u16 = 33;
+/// 34 adds per-follower G6 watch state to the movement group record in the transferred snapshot
+/// and marks the formation-move steering rule change (SIM-77, ADR 0011 G5, G6, G8, G10).
+pub const PROTOCOL_VERSION: u16 = 34;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2184,7 +2186,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 33);
+        assert_eq!(PROTOCOL_VERSION, 34);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2192,9 +2194,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 33 (SIM-76): the header carries the number, so a new number
+    /// Pinned with protocol 34 (SIM-77): the header carries the number, so a new number
     /// changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 15782459019781190992;
+    const GOLDEN: u64 = 4378184297322566840;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

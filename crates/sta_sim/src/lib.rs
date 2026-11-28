@@ -568,7 +568,9 @@ impl Sim {
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         let gate_goers = self.wormhole_goers();
+        self.update_formation_watches();
         let routed = self.route_orders(&gravity_wells, &plans);
+        self.steer_formation_followers();
         let held = self.steer_around();
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
@@ -962,7 +964,7 @@ impl WorldSource for Sim {
                 unit.speed = Fixed::ZERO;
                 unit.omega = Fixed::ZERO;
                 self.movement.clear(id);
-                self.groups.leave(id, &self.units);
+                self.leave_group(id);
                 id
             }
             PlacementEdit::Inspect(inspection) => {

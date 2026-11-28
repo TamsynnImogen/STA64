@@ -282,8 +282,8 @@ fn a_beam_in_flight_is_in_the_digest_and_an_empty_list_is_not() {
     let bytes = g.sim.snapshot();
     // The beams record, the dying record after it (#1100) and the warp ramp record after that
     // (#1102): version 1, no rows, each; then the warp option's byte (on), the empty flights
-    // record and the empty groups record (version 1, no groups; SIM-76).
-    assert_eq!(&bytes[bytes.len() - 11..], [1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0], "the records: version 1, no rows; the option");
+    // record and the empty groups record (version 2, no groups; SIM-77).
+    assert_eq!(&bytes[bytes.len() - 11..], [1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0], "the records: version 1, no rows; the option");
     let mut old = bytes[..bytes.len() - 11].to_vec();
     old[4..6].copy_from_slice(&crate::snapshot::PRE_BEAMS_FORMAT.to_le_bytes());
     let previous = Sim::from_snapshot(&old, Some(g.db.clone())).unwrap();

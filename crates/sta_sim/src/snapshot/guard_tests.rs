@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 60);
+    assert_eq!(FORMAT_VERSION, 61);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -110,7 +110,13 @@ fn forged_groups_records_are_refused_through_the_chain() {
         min_cruise_speed: Fixed::from_int(100),
         min_warp_speed: Fixed::ZERO,
     };
-    let m = |entity, slot| Member { entity, slot, rank: i32::from(slot), offset: Vec3::ZERO };
+    let m = |entity, slot| Member {
+        entity,
+        slot,
+        rank: i32::from(slot),
+        offset: Vec3::ZERO,
+        state: crate::group::FollowerState::default(),
+    };
     let cases = [
         // Unknown content formation id (content here has no formation files).
         base_group(GroupFormation::Content(0), vec![m(a, 0), m(b, 1)], a),
@@ -126,7 +132,7 @@ fn forged_groups_records_are_refused_through_the_chain() {
         base_group(GroupFormation::Fallback(1), Vec::new(), a),
     ];
     for g in cases {
-        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 1, groups: vec![g] }));
+        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 2, groups: vec![g] }));
         assert!(!chain::corrupt(&bad, content.clone()).is_empty());
     }
 }

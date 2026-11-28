@@ -22,9 +22,9 @@
 //!   of its members' headings, and each slot's offset (stored in multiples of
 //!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
 //!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
-//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is read from
-//!   the executable, static, not measured, and stays in `sta_sim` until moved
-//!   into `GroupRules` under G12). Each slot goes to the nearest unassigned
+//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is STA64's
+//!   own interim value and stays in `sta_sim` until moved into `GroupRules`
+//!   under G12). Each slot goes to the nearest unassigned
 //!   craft whose `shipType` letter appears earliest in the slot's priority list
 //!   (`?` matches any craft). Content without formation files falls back to
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
@@ -43,6 +43,8 @@
 //!   the lowest-rank remaining member takes over without recomputing offsets
 //!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
 
+pub mod formation_move;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -54,10 +56,9 @@ use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
 use crate::world::{Entities, Fnv};
 use crate::Sim;
 
-/// Minimum formation scale radius, world units (SIM-32 / ADR 0011 G3; read
-/// from the executable, static, not measured). INTERIM: uses `UnitDef::radius`
-/// floored here until SIM-32 lands and until this constant moves into
-/// `sta_content::GroupRules` under G12.
+/// Minimum formation scale radius, world units (STA64's own interim floor on
+/// `UnitDef::radius` until SIM-32 lands and until this constant moves into
+/// `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
@@ -130,6 +131,23 @@ pub enum GroupFormation {
     Fallback(u8),
 }
 
+/// Per-follower G6 stuck-slot watch and solo-planning state (SIM-77,
+/// ADR 0011 G6; evidence: read from the executable, static, not measured).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FollowerState {
+    /// Ticks spent farther than `stuck_far_distance` without `stuck_far_progress`.
+    pub far_ticks: u32,
+    /// Distance to the live slot point at the start of the current far window.
+    pub far_dist: Fixed,
+    /// Ticks spent farther than `stuck_near_distance` without any progress.
+    pub near_ticks: u32,
+    /// Distance to the live slot point at the start of the current near window.
+    pub near_dist: Fixed,
+    /// When `Some(p)`, this follower could not hold its slot and is planning
+    /// its own route to `p` until it catches up or `p` moves > `replan_distance`.
+    pub solo_target: Option<Vec3>,
+}
+
 /// One member of a movement [`Group`] (ADR 0011 G1, G2, G3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
@@ -142,6 +160,8 @@ pub struct Member {
     /// Scaled slot offset in formation-local space (`+Z` forward, `+X` right,
     /// `+Y` up), world units.
     pub offset: Vec3,
+    /// Per-follower G6 stuck-slot watch and solo-planning state (SIM-77).
+    pub state: FollowerState,
 }
 
 /// One active movement group in simulation state (ADR 0011 G1).
@@ -214,10 +234,43 @@ impl Group {
         if let Some(best) = self.members.iter().min_by_key(|m| (m.rank, m.slot)) {
             self.leader = best.entity;
         }
+        let leader = self.leader;
+        if let Some(m) = self.members.iter_mut().find(|m| m.entity == leader) {
+            m.state = FollowerState::default();
+        }
     }
 }
 
-/// Wire form of [`Groups`] in snapshots (format 60, SIM-76).
+/// Format-60 member record (pre-SIM-77, without [`FollowerState`]).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MemberV1 {
+    pub entity: EntityId,
+    pub slot: u16,
+    pub rank: i32,
+    pub offset: Vec3,
+}
+
+/// Format-60 group record (pre-SIM-77).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GroupV1 {
+    pub id: GroupId,
+    pub formation: GroupFormation,
+    pub leader: EntityId,
+    pub members: Vec<MemberV1>,
+    pub destination: Vec3,
+    pub mode: MoveMode,
+    pub min_cruise_speed: Fixed,
+    pub min_warp_speed: Fixed,
+}
+
+/// Format-60 wire form of [`Groups`] in snapshots (SIM-76).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GroupsRecV1 {
+    pub version: u8,
+    pub groups: Vec<GroupV1>,
+}
+
+/// Wire form of [`Groups`] in snapshots (format 61, SIM-77).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct GroupsRec {
     pub version: u8,
@@ -277,31 +330,112 @@ impl Groups {
     }
 
     /// Remove `id` from its group, if any. If the leader left, the lowest-rank
-    /// remaining member takes over (G9); pace speeds are recomputed (G7, G10).
-    /// An empty group is dropped.
-    pub(crate) fn leave(&mut self, id: EntityId, units: &Entities) {
-        let Some(pos) = self.groups.iter().position(|g| g.contains(id)) else {
-            return;
-        };
+    /// remaining member takes over (G9) and `Some((new_leader, dest))` is
+    /// returned for a `MoveMode::Formation` group so it takes over the stored
+    /// destination; pace speeds are recomputed (G7, G10). An empty group is dropped.
+    pub(crate) fn leave(&mut self, id: EntityId, units: &Entities) -> Option<(EntityId, Vec3)> {
+        let pos = self.groups.iter().position(|g| g.contains(id))?;
         let g = &mut self.groups[pos];
         if let Ok(idx) = g.members.binary_search_by_key(&id, |m| m.entity) {
             g.members.remove(idx);
         }
         if g.members.is_empty() {
             self.groups.remove(pos);
-        } else {
-            if g.leader == id {
-                g.elect_leader();
-            }
-            g.recompute_pace(units);
+            return None;
         }
+        let mut takeover = None;
+        if g.leader == id {
+            g.elect_leader();
+            if g.mode == MoveMode::Formation {
+                let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
+                takeover = Some((g.leader, leader_destination_target(g, leader_pos)));
+            }
+        }
+        g.recompute_pace(units);
+        takeover
     }
 
     pub(crate) fn to_rec(&self) -> GroupsRec {
         GroupsRec {
-            version: 1,
+            version: 2,
             groups: self.groups.clone(),
         }
+    }
+
+    #[doc(hidden)]
+    pub fn to_v1_bytes(&self) -> Vec<u8> {
+        let rec = GroupsRecV1 {
+            version: 1,
+            groups: self
+                .groups
+                .iter()
+                .map(|g| GroupV1 {
+                    id: g.id,
+                    formation: g.formation,
+                    leader: g.leader,
+                    members: g
+                        .members
+                        .iter()
+                        .map(|m| MemberV1 {
+                            entity: m.entity,
+                            slot: m.slot,
+                            rank: m.rank,
+                            offset: m.offset,
+                        })
+                        .collect(),
+                    destination: g.destination,
+                    mode: g.mode,
+                    min_cruise_speed: g.min_cruise_speed,
+                    min_warp_speed: g.min_warp_speed,
+                })
+                .collect(),
+        };
+        postcard::to_allocvec(&rec).expect("v1 groups serialise")
+    }
+
+    #[doc(hidden)]
+    pub fn to_v2_bytes_len(&self) -> usize {
+        postcard::to_allocvec(&self.to_rec()).expect("v2 groups serialise").len()
+    }
+
+    /// Upgrade a format-60 `GroupsRecV1` (pre-SIM-77) by giving every member
+    /// a fresh [`FollowerState::default()`] (G6 watches start anew on load).
+    pub(crate) fn from_rec_v1(
+        rec: GroupsRecV1,
+        units: &Entities,
+        content: Option<&ContentDb>,
+    ) -> Result<Groups, &'static str> {
+        if rec.version != 1 {
+            return Err("unknown groups record version");
+        }
+        let upgraded = GroupsRec {
+            version: 2,
+            groups: rec
+                .groups
+                .into_iter()
+                .map(|g| Group {
+                    id: g.id,
+                    formation: g.formation,
+                    leader: g.leader,
+                    members: g
+                        .members
+                        .into_iter()
+                        .map(|m| Member {
+                            entity: m.entity,
+                            slot: m.slot,
+                            rank: m.rank,
+                            offset: m.offset,
+                            state: FollowerState::default(),
+                        })
+                        .collect(),
+                    destination: g.destination,
+                    mode: g.mode,
+                    min_cruise_speed: g.min_cruise_speed,
+                    min_warp_speed: g.min_warp_speed,
+                })
+                .collect(),
+        };
+        Self::from_rec(upgraded, units, content)
     }
 
     pub(crate) fn from_rec(
@@ -309,7 +443,7 @@ impl Groups {
         units: &Entities,
         content: Option<&ContentDb>,
     ) -> Result<Groups, &'static str> {
-        if rec.version != 1 {
+        if rec.version != 2 {
             return Err("unknown groups record version");
         }
         let has_formations = content.is_some_and(|db| !db.formations().is_empty());
@@ -360,6 +494,9 @@ impl Groups {
                 if !seen_slots.insert(m.slot) {
                     return Err("duplicate slot in group");
                 }
+                if m.state.far_dist < Fixed::ZERO || m.state.near_dist < Fixed::ZERO {
+                    return Err("negative follower watch distance");
+                }
             }
             if !g.contains(g.leader) {
                 return Err("group leader is not a member");
@@ -372,7 +509,7 @@ impl Groups {
         if self.groups.is_empty() {
             return;
         }
-        h.str("groups-v1");
+        h.str("groups-v2");
         h.u64(self.groups.len() as u64);
         for g in &self.groups {
             h.u64(u64::from(g.id.0));
@@ -412,8 +549,36 @@ impl Groups {
                 for f in [m.offset.x, m.offset.y, m.offset.z] {
                     h.fixed(f);
                 }
+                h.u64(u64::from(m.state.far_ticks));
+                h.fixed(m.state.far_dist);
+                h.u64(u64::from(m.state.near_ticks));
+                h.fixed(m.state.near_dist);
+                match m.state.solo_target {
+                    Some(p) => {
+                        h.u64(1);
+                        for f in [p.x, p.y, p.z] {
+                            h.fixed(f);
+                        }
+                    }
+                    None => h.u64(0),
+                }
             }
         }
+    }
+}
+
+/// Target for a newly promoted leader taking over `g`'s stored destination (G9).
+fn leader_destination_target(g: &Group, leader_pos: Vec3) -> Vec3 {
+    if matches!(g.formation, GroupFormation::Fallback(FORM_NONE)) {
+        return g.destination;
+    }
+    let bearing = unit_vec_xz(g.destination.x - leader_pos.x, g.destination.z - leader_pos.z)
+        .unwrap_or((Fixed::ZERO, Fixed::ONE));
+    let rot = rotate_offset(g.leader_member().offset, bearing);
+    Vec3 {
+        x: g.destination.x + rot.x,
+        y: g.destination.y + rot.y,
+        z: g.destination.z + rot.z,
     }
 }
 
@@ -430,7 +595,7 @@ pub fn rotate_offset(offset: Vec3, heading: (Fixed, Fixed)) -> Vec3 {
 }
 
 /// Squared XZ distance in raw fixed-point bits, exact and overflow-free.
-fn dist_sq_xz(a: Vec3, b: Vec3) -> u128 {
+pub(crate) fn dist_sq_xz(a: Vec3, b: Vec3) -> u128 {
     let dx = a.x.to_bits().abs_diff(b.x.to_bits()) as u128;
     let dz = a.z.to_bits().abs_diff(b.z.to_bits()) as u128;
     dx.saturating_mul(dx).saturating_add(dz.saturating_mul(dz))
@@ -696,6 +861,7 @@ fn assign_content_slots(
             slot: slot_idx as u16,
             rank,
             offset: local_offset,
+            state: FollowerState::default(),
         });
     }
 
@@ -718,6 +884,13 @@ impl Sim {
     /// The movement group `id` belongs to, if any.
     pub fn group_of(&self, id: EntityId) -> Option<&Group> {
         self.groups.of_entity(id)
+    }
+
+    /// Resolved group-movement rules for the mounted content (or Native defaults).
+    pub(crate) fn group_rules(&self) -> GroupRules {
+        self.content
+            .as_deref()
+            .map_or_else(|| GroupRules::defaults(Profile::Native), ContentDb::group_rules)
     }
 
     /// The units a move, stop or formation order of `player` takes, ascending:
@@ -770,6 +943,17 @@ impl Sim {
         moving.then(|| MoveMode::resolve(None, &db.group_rules()))
     }
 
+    /// Remove `id` from its group, and if a new leader takes over a formation
+    /// group, give it the stored destination (G9).
+    pub(crate) fn leave_group(&mut self, id: EntityId) {
+        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units)
+            && formation_move::is_formation_move_profile(self.content.as_deref())
+            && let Some(u) = self.units.get_mut(new_leader)
+        {
+            u.target = Some(dest);
+        }
+    }
+
     /// Create movement group(s) for a move order to `ids` (ascending, non-empty)
     /// and return each craft's initial target `(id, dest)`.
     ///
@@ -792,7 +976,7 @@ impl Sim {
         if ids.len() < 2 {
             let id = ids[0];
             if !queue || is_idle(self, id) {
-                self.groups.leave(id, &self.units);
+                self.leave_group(id);
             }
             return vec![(id, to)];
         }
@@ -804,21 +988,18 @@ impl Sim {
         let start_now = !queue || ids.iter().all(|&id| is_idle(self, id));
         if start_now {
             for &id in ids {
-                self.groups.leave(id, &self.units);
+                self.leave_group(id);
             }
         } else {
             // Queued move on a mixed batch: any idle craft starts now and leaves its old group.
             for &id in ids {
                 if is_idle(self, id) {
-                    self.groups.leave(id, &self.units);
+                    self.leave_group(id);
                 }
             }
         }
 
-        let rules = self
-            .content
-            .as_deref()
-            .map_or_else(|| GroupRules::defaults(Profile::Native), ContentDb::group_rules);
+        let rules = self.group_rules();
         let resolved_mode = MoveMode::resolve(mode, &rules);
         let has_formations = self.content.as_deref().is_some_and(|db| !db.formations().is_empty());
 
@@ -879,6 +1060,7 @@ impl Sim {
                         slot: i as u16,
                         rank: i as i32,
                         offset: Vec3 { x: lat, y: Fixed::ZERO, z: fwd },
+                        state: FollowerState::default(),
                     })
                     .collect();
                 let leader = members[0].entity;
@@ -961,22 +1143,22 @@ impl Sim {
         };
         for &id in units {
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.groups.leave(id, &self.units);
+                self.leave_group(id);
             }
         }
     }
 
-    /// Drop members that are gone or dying, and dissolve groups whose members
-    /// have all finished moving (run once per tick).
-    ///
-    /// INTERIM (SIM-76): dissolving only when every member is idle is a
-    /// temporary cleanup until SIM-77 implements ADR 0011 G10 (dissolving once
-    /// `dissolve_share_percent` of members are within `dissolve_distance` of
-    /// the destination).
+    /// Drop members that are gone or dying, and dissolve groups once the
+    /// rule's share of members (`dissolve_share_percent`) is within
+    /// `dissolve_distance` of the destination (ADR 0011 G10; evidence: read
+    /// from the executable, static, not measured; Roots interim uses the
+    /// Armada II rule). Empty or all-idle groups are also dropped.
     pub(crate) fn prune_groups(&mut self) {
         if self.groups.is_empty() {
             return;
         }
+        let rules = self.group_rules();
+        let formation_profile = formation_move::is_formation_move_profile(self.content.as_deref());
         let mut i = 0;
         while i < self.groups.groups.len() {
             let mut changed = false;
@@ -990,26 +1172,56 @@ impl Sim {
                     changed = true;
                 }
             }
-            let empty_or_idle = {
+            let dissolved = {
                 let g = &self.groups.groups[i];
-                g.members.is_empty()
-                    || g.members.iter().all(|m| {
+                let total = g.members.len();
+                if total == 0 {
+                    true
+                } else {
+                    let near = g
+                        .members
+                        .iter()
+                        .filter(|m| {
+                            self.units.get(m.entity).is_some_and(|u| {
+                                formation_move::within_xz(u.pos, g.destination, rules.dissolve_distance)
+                            })
+                        })
+                        .count();
+                    let by_share = near * 100 >= total * (rules.dissolve_share_percent as usize);
+                    let all_idle = g.members.iter().all(|m| {
                         self.units.get(m.entity).is_none_or(|u| u.target.is_none())
                             && self
                                 .movement
                                 .course(m.entity)
                                 .is_none_or(|c| c.waypoints.is_empty())
-                    })
+                    });
+                    by_share || all_idle
+                }
             };
-            if empty_or_idle {
+            if dissolved {
                 self.groups.groups.remove(i);
             } else {
                 if changed {
-                    let g = &mut self.groups.groups[i];
-                    if !g.contains(g.leader) {
-                        g.elect_leader();
+                    let takeover = {
+                        let g = &mut self.groups.groups[i];
+                        let mut takeover = None;
+                        if !g.contains(g.leader) {
+                            g.elect_leader();
+                            if formation_profile && g.mode == MoveMode::Formation {
+                                let leader_pos =
+                                    self.units.get(g.leader).map_or(g.destination, |u| u.pos);
+                                takeover =
+                                    Some((g.leader, leader_destination_target(g, leader_pos)));
+                            }
+                        }
+                        g.recompute_pace(&self.units);
+                        takeover
+                    };
+                    if let Some((new_leader, dest)) = takeover
+                        && let Some(u) = self.units.get_mut(new_leader)
+                    {
+                        u.target = Some(dest);
                     }
-                    g.recompute_pace(&self.units);
                 }
                 i += 1;
             }
