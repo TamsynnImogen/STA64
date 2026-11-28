@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 59);
+    assert_eq!(FORMAT_VERSION, 60);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,31 +42,35 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
-    // Format 58 is the same record chain before the final torpedo flights record (two bytes, no
-    // rows); format 56 also lacks the warp option before it (one byte); format 54 also lacks the
-    // warp ramp record before that (two bytes, no rows); format 53 also lacks the dying record
+    // Format 59 is the same record chain before the final groups record (two bytes: version 1,
+    // no groups); format 58 also lacks the torpedo flights record before it (two bytes,
+    // no rows); format 56 also lacks the warp option before it (one byte); format 54 also lacks
+    // the warp ramp record before that (two bytes, no rows); format 53 also lacks the dying record
     // before that (two bytes, no rows); format 52 also lacks the beams record before that (two
     // bytes, no rows); format 51 also lacks the move-mode record before that (two bytes, no
     // rows); format 50 also lacks the Director's Cut field before that (one byte).
     let mut old = bytes[..bytes.len() - 2].to_vec();
+    old[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
+    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
+    let mut old = bytes[..bytes.len() - 4].to_vec();
     old[4..6].copy_from_slice(&PRE_FLIGHT_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 3].to_vec();
+    let mut old = bytes[..bytes.len() - 5].to_vec();
     old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 5].to_vec();
+    let mut old = bytes[..bytes.len() - 7].to_vec();
     old[4..6].copy_from_slice(&PRE_WARP_RAMP_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 7].to_vec();
+    let mut old = bytes[..bytes.len() - 9].to_vec();
     old[4..6].copy_from_slice(&PRE_DYING_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 9].to_vec();
+    let mut old = bytes[..bytes.len() - 11].to_vec();
     old[4..6].copy_from_slice(&PRE_BEAMS_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 11].to_vec();
+    let mut old = bytes[..bytes.len() - 13].to_vec();
     old[4..6].copy_from_slice(&PRE_MOVE_MODE_FORMAT.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 12].to_vec();
+    let mut old = bytes[..bytes.len() - 14].to_vec();
     old[4..6].copy_from_slice(&PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
     let previous = Sim::from_snapshot(&old, sim.content.clone()).unwrap();
     assert!(!previous.directors_cut);
@@ -84,5 +88,45 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     // Truncation anywhere is refused.
     for cut in [bytes.len() - 1, bytes.len() / 2, HEADER + 1] {
         assert!(Sim::from_snapshot(&bytes[..cut], sim.content.clone()).is_err(), "cut at {cut}");
+    }
+}
+
+#[test]
+fn forged_groups_records_are_refused_through_the_chain() {
+    use crate::command::MoveMode;
+    use crate::group::{BuiltInFormation, Group, GroupFormation, GroupId, GroupsRec, Member};
+    let sim = guarded();
+    let bytes = sim.snapshot();
+    let content = sim.content.clone();
+    let entities: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+    let (a, b) = (entities[0], entities[1]);
+    let base_group = |formation, members: Vec<Member>, leader| Group {
+        id: GroupId(1),
+        formation,
+        leader,
+        members,
+        destination: Vec3::ZERO,
+        mode: MoveMode::Formation,
+        min_cruise_speed: Fixed::from_int(100),
+        min_warp_speed: Fixed::ZERO,
+    };
+    let m = |entity, slot| Member { entity, slot, rank: i32::from(slot), offset: Vec3::ZERO };
+    let cases = [
+        // Unknown content formation id (content here has no formation files).
+        base_group(GroupFormation::Content(0), vec![m(a, 0), m(b, 1)], a),
+        // BuiltIn formation without formation content.
+        base_group(GroupFormation::BuiltIn(BuiltInFormation::Sheet), vec![m(a, 0), m(b, 1)], a),
+        // Fallback kind beyond FORM_WEDGE.
+        base_group(GroupFormation::Fallback(4), vec![m(a, 0), m(b, 1)], a),
+        // Duplicate slot index inside one group.
+        base_group(GroupFormation::Fallback(1), vec![m(a, 0), m(b, 0)], a),
+        // Leader is not a member.
+        base_group(GroupFormation::Fallback(1), vec![m(a, 0)], b),
+        // Empty group.
+        base_group(GroupFormation::Fallback(1), Vec::new(), a),
+    ];
+    for g in cases {
+        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 1, groups: vec![g] }));
+        assert!(!chain::corrupt(&bad, content.clone()).is_empty());
     }
 }
