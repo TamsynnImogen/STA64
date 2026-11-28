@@ -39,7 +39,7 @@ const FLASH_RADII: f32 = 2.5;
 const EXIT_PULSE_SECONDS: f64 = 0.45;
 
 #[derive(Component)]
-struct WarpFlash {
+pub(super) struct WarpFlash {
     ship: EntityId,
     anchor: Vec3,
     reach: f32,

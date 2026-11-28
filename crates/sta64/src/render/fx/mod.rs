@@ -21,6 +21,9 @@ pub mod stock_shots;
 pub mod weapons;
 pub(crate) mod warp_flash;
 
+#[cfg(test)]
+mod battle_smoke_tests;
+
 use bevy::prelude::*;
 
 /// The one check "the client draws this unit" the effects of units use (#1145): with a fog grid, a unit is drawn
