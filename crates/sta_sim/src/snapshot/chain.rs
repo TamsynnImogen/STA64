@@ -26,7 +26,6 @@ pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns (header plus forty-one records).
 pub(super) const LEN: usize = 42;
-#[allow(dead_code)]
 pub(super) const GROUPS: usize = 41;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {

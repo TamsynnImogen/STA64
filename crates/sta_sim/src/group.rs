@@ -17,15 +17,20 @@
 //!   `FORMATION_SPACING * ceil(sqrt(n))`.
 //! - **Formations and slot assignment (G3).** When the content ships formation
 //!   files (`!db.formations().is_empty()`), slots are taken in file order from
-//!   the chosen formation (or [`BuiltIn::Sheet`] if the craft's formation id is
-//!   absent from the files). The formation is centred on the cluster's
-//!   centroid, oriented along the mean of its members' headings, and scaled by
-//!   `max(largest_member_radius, 28) / (m_shipRadius * FORMATION_SPACING)`
-//!   (INTERIM: uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is
-//!   read from the executable, static). Each slot goes to the nearest
-//!   unassigned craft whose `shipType` letter appears earliest in the slot's
-//!   priority list (`?` matches any craft). Content without formation files
-//!   falls back to SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`).
+//!   the chosen formation (or [`BuiltIn::Sheet`] if no `.frm` matches). The
+//!   formation is centred on the cluster's centroid, oriented along the mean
+//!   of its members' headings, and each slot's offset (stored in multiples of
+//!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
+//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
+//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is read from
+//!   the executable, static, not measured, and stays in `sta_sim` until moved
+//!   into `GroupRules` under G12). Each slot goes to the nearest unassigned
+//!   craft whose `shipType` letter appears earliest in the slot's priority list
+//!   (`?` matches any craft). Content without formation files falls back to
+//!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
+//!   explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`) stay
+//!   valid and keep their SIM-02 layout on all content until UI-54 replaces
+//!   the HUD formations page.
 //! - **Leader (G2).** Armada II family: the member in the lowest-rank slot
 //!   taken (first in file order on a tie; STA64's tie-break).
 //! - **Move mode (G4).** Resolved from `Order::Move`'s `mode` or the content's
@@ -50,14 +55,37 @@ use crate::world::{Entities, Fnv};
 use crate::Sim;
 
 /// Minimum formation scale radius, world units (SIM-32 / ADR 0011 G3; read
-/// from the executable, static, not measured). INTERIM until SIM-32 lands:
-/// `UnitDef::radius` is floored at this value so authored fake units without
-/// model radii still scale cleanly.
+/// from the executable, static, not measured). INTERIM: uses `UnitDef::radius`
+/// floored here until SIM-32 lands and until this constant moves into
+/// `sta_content::GroupRules` under G12.
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
-/// Stable identifier of an active movement group (ADR 0011 G1). Allocated
-/// monotonically and never reused, so iteration and snapshot order are
-/// deterministic across every peer.
+/// First `Order::Formation::kind` value reserved for content formation file ids
+/// (`m_formationID = kind - FORM_CONTENT_BASE`, for ids `0..=127`). Values
+/// `0..=3` remain SIM-02's `FORM_NONE`..`FORM_WEDGE` so the existing HUD
+/// buttons keep working on every profile until UI-54 lands (STA64's own
+/// encoding on seam S2).
+pub const FORM_CONTENT_BASE: u8 = 128;
+
+/// Encode a content formation's `m_formationID` (`0..=127`) as an
+/// `Order::Formation::kind` byte.
+pub fn content_formation_kind(id: i32) -> Option<u8> {
+    u8::try_from(id)
+        .ok()
+        .filter(|&v| v < 128)
+        .map(|v| FORM_CONTENT_BASE + v)
+}
+
+/// Decode a content formation `m_formationID` from `Order::Formation::kind`;
+/// returns `None` for SIM-02 kinds (`0..=3`) and unassigned values (`4..128`).
+pub fn decode_content_formation_kind(kind: u8) -> Option<i32> {
+    kind.checked_sub(FORM_CONTENT_BASE).map(i32::from)
+}
+
+/// Identifier of an active movement group (ADR 0011 G1). Allocated as the
+/// highest active id plus one (starting at 1), so active groups are ordered
+/// deterministically across every peer and ids may be reused once all active
+/// groups have dissolved (leaving zero state behind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct GroupId(pub u32);
 
@@ -276,10 +304,15 @@ impl Groups {
         }
     }
 
-    pub(crate) fn from_rec(rec: GroupsRec, units: &Entities) -> Result<Groups, &'static str> {
+    pub(crate) fn from_rec(
+        rec: GroupsRec,
+        units: &Entities,
+        content: Option<&ContentDb>,
+    ) -> Result<Groups, &'static str> {
         if rec.version != 1 {
             return Err("unknown groups record version");
         }
+        let has_formations = content.is_some_and(|db| !db.formations().is_empty());
         let mut seen_entities = BTreeSet::new();
         let mut prev_id: Option<GroupId> = None;
         for g in &rec.groups {
@@ -290,6 +323,23 @@ impl Groups {
                 return Err("groups out of order");
             }
             prev_id = Some(g.id);
+            match g.formation {
+                GroupFormation::Content(id) => {
+                    if !content.is_some_and(|db| db.formations().by_id(id).is_some()) {
+                        return Err("unknown content formation id");
+                    }
+                }
+                GroupFormation::BuiltIn(_) => {
+                    if !has_formations {
+                        return Err("built-in formation without formation content");
+                    }
+                }
+                GroupFormation::Fallback(k) => {
+                    if k > FORM_WEDGE {
+                        return Err("unknown fallback formation kind");
+                    }
+                }
+            }
             if g.members.is_empty() {
                 return Err("empty group");
             }
@@ -299,12 +349,16 @@ impl Groups {
             if g.members.windows(2).any(|w| w[0].entity >= w[1].entity) {
                 return Err("group members out of order");
             }
+            let mut seen_slots = BTreeSet::new();
             for m in &g.members {
                 if units.get(m.entity).is_none() {
                     return Err("group member does not exist");
                 }
                 if !seen_entities.insert(m.entity) {
                     return Err("entity belongs to more than one group");
+                }
+                if !seen_slots.insert(m.slot) {
+                    return Err("duplicate slot in group");
                 }
             }
             if !g.contains(g.leader) {
@@ -576,10 +630,19 @@ fn assign_content_slots(
         spacing
     };
 
-    // Overflow sheet if a cluster has more craft than the formation defines slots.
-    let overflow = (members_ids.len() > formation.slots.len())
-        .then(|| Formation::built_in(BuiltIn::Sheet, members_ids.len()));
+    // Overflow grid placed strictly behind every defined slot (`z <= min_slot_z - 1`)
+    // so an overflow craft can never share coordinates with a defined formation slot
+    // (STA64's own overflow rule; INTERIM, not measured).
+    let overflow_count = members_ids.len().saturating_sub(formation.slots.len());
+    let overflow_cols = ceil_sqrt(overflow_count).max(1) as usize;
+    let back_z = formation
+        .slots
+        .iter()
+        .map(|s| s.offset.z)
+        .fold(Fixed::ZERO, Fixed::min)
+        - Fixed::ONE;
     let max_defined_rank = formation.slots.iter().map(|s| s.rank).max().unwrap_or(0);
+    let any_type = ['?', '-', '-', '-', '-', '-', '-'];
 
     let mut remaining: Vec<(EntityId, Vec3, Option<char>)> = members_ids
         .iter()
@@ -597,10 +660,15 @@ fn assign_content_slots(
             let s = &formation.slots[slot_idx];
             (s.rank, s.offset, s.ship_types)
         } else {
-            let ov = overflow.as_ref().expect("overflow built when needed");
-            let s = &ov.slots[slot_idx];
-            let extra = (slot_idx - formation.slots.len()) as i32 + 1;
-            (max_defined_rank.saturating_add(extra), s.offset, s.ship_types)
+            let k = slot_idx - formation.slots.len();
+            let row = k / overflow_cols;
+            let col = k % overflow_cols;
+            let row_len = (overflow_count - row * overflow_cols).min(overflow_cols);
+            let half = Fixed::from_int(row_len as i32 - 1) / Fixed::from_int(2);
+            let ox = Fixed::from_int(col as i32) - half;
+            let oz = back_z - Fixed::from_int(row as i32);
+            let extra = k as i32 + 1;
+            (max_defined_rank.saturating_add(extra), Vec3 { x: ox, y: Fixed::ZERO, z: oz }, any_type)
         };
         let local_offset = Vec3 {
             x: raw_offset.x * scale,
@@ -672,15 +740,20 @@ impl Sim {
     }
 
     /// Whether `Order::Formation { kind }` is valid for the mounted content
-    /// (ADR 0011 G3): formation ids from `ContentDb::formations()` when present,
-    /// else SIM-02's `FORM_NONE`..`FORM_WEDGE`.
+    /// (ADR 0011 G3): SIM-02's `FORM_NONE`..`FORM_WEDGE` (`0..=3`) stay valid
+    /// on every profile until UI-54 replaces the HUD formations page; values
+    /// `>= FORM_CONTENT_BASE` select a content `.frm` formation by its
+    /// `m_formationID` when the content ships formation files.
     pub(crate) fn formation_kind_valid(&self, kind: u8) -> bool {
-        match self.content.as_deref() {
-            Some(db) if !db.formations().is_empty() => {
-                kind == FORM_NONE || db.formations().by_id(i32::from(kind)).is_some()
-            }
-            _ => kind <= FORM_WEDGE,
+        if kind <= FORM_WEDGE {
+            return true;
         }
+        let Some(fid) = decode_content_formation_kind(kind) else {
+            return false;
+        };
+        self.content
+            .as_deref()
+            .is_some_and(|db| !db.formations().is_empty() && db.formations().by_id(fid).is_some())
     }
 
     /// The move mode `id`'s current move runs under: its group's mode if it is
@@ -724,6 +797,10 @@ impl Sim {
             return vec![(id, to)];
         }
 
+        // INTERIM / known gap (SIM-76): a queued multi-craft move appends
+        // shifted destinations to each craft's waypoints without creating a
+        // queued group record; in a mixed batch (some busy, some idle), idle
+        // craft start moving immediately without forming a new group.
         let start_now = !queue || ids.iter().all(|&id| is_idle(self, id));
         if start_now {
             for &id in ids {
@@ -754,9 +831,16 @@ impl Sim {
             let bearing = unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z)
                 .unwrap_or((Fixed::ZERO, Fixed::ONE));
 
-            let (formation_tag, members, leader) = if has_formations {
+            // Explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`)
+            // keep their SIM-02 layout on every profile until UI-54 replaces
+            // the HUD formations page. `FORM_NONE` (0) uses content formation 0
+            // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
+            // unspread move otherwise.
+            let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
+            let (formation_tag, members, leader) = if has_formations && !explicit_sim02 {
                 let db = self.content.as_deref().expect("checked above");
-                if let Some(f) = db.formations().by_id(i32::from(cluster.formation)) {
+                let requested_id = decode_content_formation_kind(cluster.formation).unwrap_or(0);
+                if let Some(f) = db.formations().by_id(requested_id) {
                     let (members, leader) = assign_content_slots(
                         self,
                         db,
@@ -781,8 +865,10 @@ impl Sim {
                     (GroupFormation::BuiltIn(BuiltInFormation::Sheet), members, leader)
                 }
             } else {
-                // Content without formation data: SIM-02's hard-coded kinds as fallback (G3).
-                let raw = fallback_slots(cluster.formation, cluster.members.len());
+                // Content without formation data, or explicit SIM-02 kind (1..=3):
+                // SIM-02's hard-coded kinds as fallback (G3).
+                let kind = if cluster.formation <= FORM_WEDGE { cluster.formation } else { FORM_NONE };
+                let raw = fallback_slots(kind, cluster.members.len());
                 let members: Vec<Member> = cluster
                     .members
                     .iter()
@@ -796,7 +882,7 @@ impl Sim {
                     })
                     .collect();
                 let leader = members[0].entity;
-                (GroupFormation::Fallback(cluster.formation), members, leader)
+                (GroupFormation::Fallback(kind), members, leader)
             };
 
             for m in &members {
@@ -835,13 +921,27 @@ impl Sim {
     }
 
     /// A member given another order leaves its group (ADR 0011 G1, G10).
-    /// Called after any accepted order in `Sim::apply`.
+    /// Called after any accepted order in `Sim::apply`. Exhaustive over `Order`
+    /// so every new order variant must explicitly decide whether it leaves or
+    /// keeps a movement group.
     pub(crate) fn groups_after_order(&mut self, player: PlayerId, order: &Order) {
         if self.groups.is_empty() {
             return;
         }
         let units: &[EntityId] = match order {
+            // Handled by `plan_group_move` before targets are written.
             Order::Move { .. } => return,
+            // Non-movement toggles, formation preference, and station-only orders
+            // do not interrupt an active movement group.
+            Order::Formation { .. }
+            | Order::Cloak { .. }
+            | Order::Special { .. }
+            | Order::Autonomy { .. }
+            | Order::Rally { .. }
+            | Order::Recrew { .. }
+            | Order::Alert { .. }
+            | Order::CancelBuild { .. } => return,
+            // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -858,7 +958,6 @@ impl Sim {
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
             Order::Build { builder, .. } => std::slice::from_ref(builder),
-            _ => return,
         };
         for &id in units {
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
@@ -869,6 +968,11 @@ impl Sim {
 
     /// Drop members that are gone or dying, and dissolve groups whose members
     /// have all finished moving (run once per tick).
+    ///
+    /// INTERIM (SIM-76): dissolving only when every member is idle is a
+    /// temporary cleanup until SIM-77 implements ADR 0011 G10 (dissolving once
+    /// `dissolve_share_percent` of members are within `dissolve_distance` of
+    /// the destination).
     pub(crate) fn prune_groups(&mut self) {
         if self.groups.is_empty() {
             return;

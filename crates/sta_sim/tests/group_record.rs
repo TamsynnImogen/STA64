@@ -10,7 +10,9 @@ use std::sync::Arc;
 use sta_content::{ContentDb, Formations, MapDef, MoveStats, Profile, Rules, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, Edit, MoveMode, Order};
-use sta_sim::group::{FORMATION_RADIUS_FLOOR, GroupFormation, GroupId, rotate_offset};
+use sta_sim::group::{
+    FORMATION_RADIUS_FLOOR, GroupFormation, GroupId, content_formation_kind, rotate_offset,
+};
 use sta_sim::movement::{FORM_COLUMN, FORM_LINE, FORM_NONE, FORM_WEDGE};
 use sta_sim::replay::{Recorder, Replay};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -140,8 +142,8 @@ fn different_formations_split_even_within_cluster_radius() {
     let d = spawn(&mut sim, "fx_cruiser", 0, v(50, 100), ahead);
 
     sim.step(&[
-        order(0, Order::Formation { units: vec![a, b], kind: 0 }),
-        order(1, Order::Formation { units: vec![c, d], kind: 1 }),
+        order(0, Order::Formation { units: vec![a, b], kind: content_formation_kind(0).unwrap() }),
+        order(1, Order::Formation { units: vec![c, d], kind: content_formation_kind(1).unwrap() }),
         mv(2, &[a, b, c, d], v(0, 3000), None),
     ]);
     assert_eq!(sim.groups().len(), 2, "craft with different formations never share a cluster");
@@ -258,19 +260,19 @@ fn leader_is_lowest_rank_slot_taken_and_first_in_file_order_on_tie() {
     let c = spawn(&mut sim, "fx_type_c", 0, v(-100, 0), ahead);
 
     sim.step(&[
-        order(0, Order::Formation { units: vec![a, b, c], kind: 0 }),
+        order(0, Order::Formation { units: vec![a, b, c], kind: content_formation_kind(0).unwrap() }),
         mv(1, &[a, b, c], v(0, 2000), None),
     ]);
     assert_eq!(sim.group_of(a).unwrap().leader, b, "rank 0 (slot 1) beats rank 2 (slot 0) and rank 1 (slot 2)");
 
     sim.step(&[
-        order(2, Order::Formation { units: vec![a, b, c], kind: 1 }),
+        order(2, Order::Formation { units: vec![a, b, c], kind: content_formation_kind(1).unwrap() }),
         mv(3, &[a, b, c], v(0, 3000), None),
     ]);
     assert_eq!(sim.group_of(a).unwrap().leader, b, "first rank 0 in file order wins a tie");
 
     sim.step(&[
-        order(4, Order::Formation { units: vec![a, b], kind: 2 }),
+        order(4, Order::Formation { units: vec![a, b], kind: content_formation_kind(2).unwrap() }),
         mv(5, &[a, b], v(0, 4000), None),
     ]);
     assert_eq!(sim.group_of(a).unwrap().leader, a, "unfilled slot 2 (rank 0) cannot lead");
@@ -441,7 +443,7 @@ fn group_record_round_trips_through_snapshot_and_continues_on_same_digests() {
     let c = spawn(&mut sim, "fx_type_b", 0, v(1400, 0), ahead);
     let d = spawn(&mut sim, "fx_type_c", 0, v(1500, 0), ahead);
 
-    // Create two clusters, then dissolve one so `next_id` > groups.len().
+    // Create two clusters, then dissolve one so active group ids stay compact.
     sim.step(&[mv(0, &[a, b, c, d], v(0, 3000), Some(MoveMode::Group))]);
     assert_eq!(sim.groups().len(), 2);
     sim.step(&[order(1, Order::Stop { units: vec![c, d] })]);
@@ -510,4 +512,99 @@ fn rotate_offset_matches_left_handed_xz_convention() {
     assert_eq!(rotate_offset(v(10, -20), (Fixed::ZERO, Fixed::ONE)), v(10, -20));
     // Facing +X: +Z forward maps to +X, +X right maps to -Z.
     assert_eq!(rotate_offset(v(10, 20), (Fixed::ONE, Fixed::ZERO)), v(20, -10));
+}
+
+#[test]
+fn sim02_hud_formations_keep_working_with_formation_content() {
+    // F1: until UI-54 replaces the HUD formations page, the client still sends
+    // SIM-02's FORM_LINE/FORM_COLUMN/FORM_WEDGE (1..=3) even on content that
+    // ships `.frm` files. They must be accepted and lay out as before.
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    assert!(!db.formations().is_empty());
+    let mut sim = sim_with(db);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let a = spawn(&mut sim, "fx_frigate", 0, v(-100, 0), ahead);
+    let b = spawn(&mut sim, "fx_frigate", 0, v(0, 0), ahead);
+    let c = spawn(&mut sim, "fx_frigate", 0, v(100, 0), ahead);
+    sim.step(&[]);
+
+    // FORM_WEDGE (3) is accepted and lays out apex + flanks at 60 spacing.
+    let out = sim.step(&[
+        order(0, Order::Formation { units: vec![a, b, c], kind: FORM_WEDGE }),
+        mv(1, &[a, b, c], v(0, 1000), None),
+    ]);
+    assert!(out.events.is_empty(), "FORM_WEDGE accepted: {:?}", out.events);
+    let g = sim.group_of(a).expect("group exists");
+    assert_eq!(g.formation, GroupFormation::Fallback(FORM_WEDGE));
+    assert_eq!(sim.unit(a).unwrap().target, Some(v(0, 1000)));
+    assert_eq!(sim.unit(b).unwrap().target, Some(v(-60, 940)));
+    assert_eq!(sim.unit(c).unwrap().target, Some(v(60, 940)));
+
+    // FORM_LINE (1) and FORM_COLUMN (2) likewise; unassigned range 4..128 is rejected.
+    let out = sim.step(&[
+        order(2, Order::Formation { units: vec![a, b, c], kind: FORM_LINE }),
+        order(3, Order::Formation { units: vec![a, b, c], kind: FORM_COLUMN }),
+        order(4, Order::Formation { units: vec![a, b, c], kind: 9 }),
+    ]);
+    assert_eq!(out.events, [SimEvent::Rejected { player: PlayerId(0), seq: 4 }]);
+}
+
+#[test]
+fn format_59_snapshot_with_valid_move_mode_row_loads_without_groups_and_steps_on() {
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    let mut sim = sim_with(Arc::clone(&db));
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let a = spawn(&mut sim, "fx_cruiser", 0, v(0, 0), ahead);
+    sim.step(&[mv(0, &[a], v(0, 2000), None)]);
+    let bytes = sim.snapshot();
+    // Build a format 59 snapshot whose format-52 MoveModeRec has a valid row `(a, MoveMode::Group)`.
+    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60).
+    let mut v59 = bytes[..bytes.len() - 13].to_vec();
+    v59[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
+    v59.extend_from_slice(&[1, 1, a.0 as u8, 1]); // MoveModeRec: version 1, 1 row (a, Group)
+    v59.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]); // beams, dying, ramps, warp_on, flights
+
+    let mut loaded = Sim::from_snapshot(&v59, Some(Arc::clone(&db))).expect("format 59 loads");
+    assert!(loaded.groups().is_empty(), "interim move-mode rows are discarded on load");
+    assert_eq!(loaded.digest(), sim.digest());
+    for tick in 0..30 {
+        let x = sim.step(&[]);
+        let y = loaded.step(&[]);
+        assert_eq!(x.view.digest, y.view.digest, "tick {tick}");
+    }
+}
+
+#[test]
+fn overflow_craft_beyond_formation_slots_get_distinct_offsets_behind_formation() {
+    // FxBox (m_formationID = 1) defines 4 slots; order 7 craft so 3 overflow.
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    let mut sim = sim_with(db);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let ids: Vec<EntityId> = (0..7)
+        .map(|i| spawn(&mut sim, "fx_cruiser", 0, v((i - 3) * 80, 0), ahead))
+        .collect();
+    sim.step(&[
+        order(0, Order::Formation { units: ids.clone(), kind: content_formation_kind(1).unwrap() }),
+        mv(1, &ids, v(0, 2500), None),
+    ]);
+    let g = sim.group_of(ids[0]).expect("group exists");
+    assert_eq!(g.formation, GroupFormation::Content(1));
+    assert_eq!(g.members.len(), 7);
+
+    // Every member has a distinct offset and overflow slots (slot >= 4) lie strictly behind the defined slots.
+    let mut offsets = std::collections::BTreeSet::new();
+    let max_defined_min_z = g
+        .members
+        .iter()
+        .filter(|m| m.slot < 4)
+        .map(|m| m.offset.z)
+        .min()
+        .unwrap();
+    for m in &g.members {
+        let key = (m.offset.x.to_bits(), m.offset.y.to_bits(), m.offset.z.to_bits());
+        assert!(offsets.insert(key), "duplicate slot offset {:?}", m.offset);
+        if m.slot >= 4 {
+            assert!(m.offset.z < max_defined_min_z, "overflow slot {} should lie behind defined slots", m.slot);
+        }
+    }
 }

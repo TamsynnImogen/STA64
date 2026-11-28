@@ -90,3 +90,43 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
         assert!(Sim::from_snapshot(&bytes[..cut], sim.content.clone()).is_err(), "cut at {cut}");
     }
 }
+
+#[test]
+fn forged_groups_records_are_refused_through_the_chain() {
+    use crate::command::MoveMode;
+    use crate::group::{BuiltInFormation, Group, GroupFormation, GroupId, GroupsRec, Member};
+    let sim = guarded();
+    let bytes = sim.snapshot();
+    let content = sim.content.clone();
+    let entities: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+    let (a, b) = (entities[0], entities[1]);
+    let base_group = |formation, members: Vec<Member>, leader| Group {
+        id: GroupId(1),
+        formation,
+        leader,
+        members,
+        destination: Vec3::ZERO,
+        mode: MoveMode::Formation,
+        min_cruise_speed: Fixed::from_int(100),
+        min_warp_speed: Fixed::ZERO,
+    };
+    let m = |entity, slot| Member { entity, slot, rank: i32::from(slot), offset: Vec3::ZERO };
+    let cases = [
+        // Unknown content formation id (content here has no formation files).
+        base_group(GroupFormation::Content(0), vec![m(a, 0), m(b, 1)], a),
+        // BuiltIn formation without formation content.
+        base_group(GroupFormation::BuiltIn(BuiltInFormation::Sheet), vec![m(a, 0), m(b, 1)], a),
+        // Fallback kind beyond FORM_WEDGE.
+        base_group(GroupFormation::Fallback(4), vec![m(a, 0), m(b, 1)], a),
+        // Duplicate slot index inside one group.
+        base_group(GroupFormation::Fallback(1), vec![m(a, 0), m(b, 0)], a),
+        // Leader is not a member.
+        base_group(GroupFormation::Fallback(1), vec![m(a, 0)], b),
+        // Empty group.
+        base_group(GroupFormation::Fallback(1), Vec::new(), a),
+    ];
+    for g in cases {
+        let bad = chain::with(&bytes, chain::GROUPS, chain::enc(&GroupsRec { version: 1, groups: vec![g] }));
+        assert!(!chain::corrupt(&bad, content.clone()).is_empty());
+    }
+}

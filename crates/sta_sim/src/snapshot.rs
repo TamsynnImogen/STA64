@@ -854,11 +854,15 @@ impl Sim {
         if move_mode_rows.iter().any(|(id, _)| units.get(*id).is_none()) {
             return Err(corrupt("move mode unit"));
         }
+        // Formats 52 to 59 carried per-unit move-mode rows from the interim SIM-76 seam;
+        // once validated they are intentionally discarded because format 60 stores move
+        // modes in the movement group record (every pre-60 snapshot loads with no groups).
         if format > PRE_GROUPS_FORMAT && !move_mode_rows.is_empty() {
             return Err(SnapshotError::Corrupt("format 60 carries move modes in the groups record".into()));
         }
         let groups = match groups_rec {
-            Some(rec) => crate::group::Groups::from_rec(rec, &units).map_err(|why| SnapshotError::Corrupt(why.into()))?,
+            Some(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
+                .map_err(|why| SnapshotError::Corrupt(why.into()))?,
             None => crate::group::Groups::default(),
         };
         {
