@@ -281,9 +281,10 @@ fn a_beam_in_flight_is_in_the_digest_and_an_empty_list_is_not() {
     assert_eq!(g.beams(), 0);
     let bytes = g.sim.snapshot();
     // The beams record, the dying record after it (#1100) and the warp ramp record after that
-    // (#1102): version 1, no rows, each; then the warp option's byte (on) and the empty flights record.
-    assert_eq!(&bytes[bytes.len() - 9..], [1, 0, 1, 0, 1, 0, 1, 1, 0], "the records: version 1, no rows; the option");
-    let mut old = bytes[..bytes.len() - 9].to_vec();
+    // (#1102): version 1, no rows, each; then the warp option's byte (on), the empty flights
+    // record and the empty groups record (version 1, no groups; SIM-76).
+    assert_eq!(&bytes[bytes.len() - 11..], [1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0], "the records: version 1, no rows; the option");
+    let mut old = bytes[..bytes.len() - 11].to_vec();
     old[4..6].copy_from_slice(&crate::snapshot::PRE_BEAMS_FORMAT.to_le_bytes());
     let previous = Sim::from_snapshot(&old, Some(g.db.clone())).unwrap();
     assert_eq!(previous.digest(), g.sim.digest());
@@ -391,16 +392,16 @@ fn a_beam_row_with_an_unknown_weapon_is_corrupt_and_one_with_a_removed_unit_is_n
     assert!(!weapons.set_beams(Some(&g.db), vec![row(sta_core::ContentKey(60_000))]), "a weapon the content does not have");
     // Through a snapshot: the last record, forged with that key, is refused.
     let good = g.sim.snapshot();
-    // The beams record, then the empty dying record (#1100) and the empty warp ramp record
-    // (#1102), version 1 and no rows each, the warp option's byte and the empty flights record close the file.
+    // The beams record, then the empty dying record (#1100), empty warp ramp record (#1102),
+    // the warp option's byte, empty flights record and empty groups record (SIM-76) close the file.
     let record = postcard::to_allocvec(&(1u8, g.sim.weapons.beams_rec())).unwrap();
-    let tail = record.len() + 7;
-    assert_eq!(&good[good.len() - tail..good.len() - 7], &record[..], "the beams record is the last but four");
+    let tail = record.len() + 9;
+    assert_eq!(&good[good.len() - tail..good.len() - 9], &record[..], "the beams record is the last but five");
     let mut forged_rows = g.sim.weapons.beams_rec();
     forged_rows[0].weapon = sta_core::ContentKey(60_000);
     let mut forged = good[..good.len() - tail].to_vec();
     forged.extend(postcard::to_allocvec(&(1u8, forged_rows)).unwrap());
-    forged.extend_from_slice(&[1, 0]);
+    forged.extend_from_slice(&[1, 0, 1, 0, 1, 1, 0, 1, 0]);
     assert!(matches!(Sim::from_snapshot(&forged, Some(g.db.clone())), Err(crate::snapshot::SnapshotError::Corrupt(_))));
 }
 

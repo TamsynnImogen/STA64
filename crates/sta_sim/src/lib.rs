@@ -32,8 +32,8 @@ pub mod digest;
 pub mod economy;
 pub mod event;
 pub mod fake;
+pub mod group;
 pub mod kinematics;
-pub mod move_mode;
 pub mod movement;
 mod ownership;
 pub mod speed_override;
@@ -239,9 +239,8 @@ pub struct Sim {
     nebula_shields: nebula::NebulaShields,
     /// Mission-wide switches (LUA-41), saved; hashed only when not the default.
     mission_switches: mission_switches::MissionSwitches,
-    /// The move mode each unit's last move order named (SIM-76); saved, and in the
-    /// digest once any exists. No rule reads it yet.
-    move_modes: move_mode::MoveModes,
+    /// Movement groups (SIM-76, ADR 0011 G1-G4); saved, and in the digest once any has been created.
+    groups: group::Groups,
     /// Units in their dying phase (#1100, `dying_phase`); saved, and in the digest once any is.
     dying: combat::dying::Dying,
 }
@@ -294,7 +293,7 @@ impl Sim {
             recycles: Default::default(),
             nebula_shields: Default::default(),
             mission_switches: Default::default(),
-            move_modes: Default::default(),
+            groups: Default::default(),
             dying: Default::default(),
         }
     }
@@ -349,6 +348,7 @@ impl Sim {
             self.transports_after_order(c.player, o);
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
+            self.groups_after_order(c.player, o);
         }
         ok
     }
@@ -404,7 +404,6 @@ impl Sim {
                 }
                 let taken = self.apply_movement(c.player, &Order::Move { units: unlocked.clone(), to: *to, queue: *queue, mode: *mode });
                 if taken {
-                    self.record_move_mode(c.player, &unlocked, *mode);
                     self.auto_warp_moves(c.player, &unlocked);
                 }
                 taken
@@ -445,7 +444,6 @@ impl Sim {
                 }
                 // Immobile actors have no course to stop; their accepted
                 // cleanup must not be reported as a rejected movement order.
-                self.clear_move_modes(&eligible);
                 self.apply_movement(c.player, &Order::Stop { units: eligible });
                 true
             }
@@ -690,7 +688,7 @@ impl Sim {
         }
         self.hold_welding_builders();
         self.advance_courses();
-        self.prune_move_modes();
+        self.prune_groups();
         self.constrain_targets();
         self.refresh_ship_upgrades();
         self.tick += 1;
@@ -792,7 +790,7 @@ impl Sim {
         }
         let perceived_owners = self.perception.iter().map(|(id, &owner)| (id, owner)).collect();
         let active_point_defence = self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.active_point_defence(db, &self.units));
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.move_mode_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content
@@ -824,7 +822,7 @@ impl Sim {
         }
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);
-        self.hash_move_modes(&mut h);
+        self.groups.hash_into(&mut h);
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
         if !self.approach_warp.is_empty() {
@@ -964,6 +962,7 @@ impl WorldSource for Sim {
                 unit.speed = Fixed::ZERO;
                 unit.omega = Fixed::ZERO;
                 self.movement.clear(id);
+                self.groups.leave(id, &self.units);
                 id
             }
             PlacementEdit::Inspect(inspection) => {

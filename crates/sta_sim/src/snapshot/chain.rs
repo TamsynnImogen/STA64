@@ -24,8 +24,10 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns (header plus thirty-eight records).
-pub(super) const LEN: usize = 41;
+/// Number of segments [`split`] returns (header plus forty-one records).
+pub(super) const LEN: usize = 42;
+#[allow(dead_code)]
+pub(super) const GROUPS: usize = 41;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -77,6 +79,7 @@ pub(super) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<WarpRampRec>(&mut rest, &mut out);
     cut::<bool>(&mut rest, &mut out);
     cut::<FlightRec>(&mut rest, &mut out);
+    cut::<crate::group::GroupsRec>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out
