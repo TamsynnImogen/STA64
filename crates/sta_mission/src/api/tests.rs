@@ -1008,6 +1008,125 @@ fn a_gap_that_is_not_a_world_effect_taints_no_unrelated_read() {
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
 }
 
+/// #1435: a rule that fires every tick calls the end again each tick with the time of that tick. The end must
+/// not be pushed out for good: it is due once time is past the end that stood when the tick began.
+#[test]
+fn an_end_called_again_every_tick_with_the_current_time_ends_a_tick_later() {
+    let call = |what: &str, time: &str| format!("Monitor('again', false, nil, function() A2.{what}({time}, 0) return false end, nil)");
+    let mut g = game_flagged(&call("SucceedMission", "A2.GetTime()"));
+    g.run(5);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: true }, "called again at every tick, due on the next");
+    // The same for a loss, and the outcome latches.
+    let mut g = game_flagged(&call("FailMission", "A2.GetTime()"));
+    g.run(4);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: false });
+    g.run(3);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: false }, "an ended mission stays ended");
+    // A time still ahead is pushed out by every call, as the original pushes it: it never comes due while re-called.
+    let mut g = game_flagged(&call("SucceedMission", "A2.GetTime() + 100"));
+    g.run(6);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Pending);
+}
+
+/// #1435: the shape of the won mission that did not end: an object the view showed is gone (FOE here),
+/// the script removes it again (the call raises: it is not alive), and later a team-wide count decides the win.
+const COUNT_WIN: &str = "if A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(0, 0) end";
+
+#[test]
+fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
+    // The failed call names a formerly live object that is gone: no effect was lost, the win stands.
+    let after = format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}");
+    assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+    // A loss decided by a count the same way.
+    let after = "pcall(A2.RemoveObject, 4)\nif A2.CountUnits(-1, 0) > 0 then A2.FailMission(0, 0) end";
+    assert_eq!(end_state_after_removal("", after), MissionEndState::Ended { won: false });
+    // Repeated, the same.
+    let after = format!("pcall(A2.RemoveObject, 4)\npcall(A2.RemoveObject, 4)\n{COUNT_WIN}");
+    assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+}
+
+#[test]
+fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
+    // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
+    // gone object holds back a team-wide count, by default.
+    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "pcall(A2.Special_Attack, 4, 5, 'gtracbm')"] {
+        let after = format!("{call}\n{COUNT_WIN}");
+        assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
+    }
+}
+
+#[test]
+fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
+    // Alive when the call fails (a real gap): blocked, though the object is gone by the time of the end.
+    let after = COUNT_WIN.to_owned();
+    match end_state_after_removal("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", &after) {
+        MissionEndState::Blocked(why) => assert!(why.contains("failed call"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // A dying object is still in the view: the refused call taints it with its owner.
+    let mut g = game_flagged("");
+    g.run(2);
+    let mut v = (*g.view).clone();
+    for u in v.units.iter_mut().filter(|u| u.id == FOE) {
+        u.flags = u.flags.with(sta_sim::view::UnitFlags::DYING, true);
+    }
+    let v = Arc::new(v);
+    g.rt.think(&v, &[], &mut Vec::new());
+    g.rt.eval::<()>(&format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}")).unwrap();
+    assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
+}
+
+#[test]
+fn a_call_that_makes_something_or_changes_who_fights_taints_even_when_it_names_a_gone_object() {
+    // Only a removal or an edit OF the gone object is skipped (STA64's own reasoning, INTERIM): a failed spawn or
+    // build anchored on it, or a world effect, lost an effect that shows in a team count.
+    for call in ["A2.NoteGap('SpawnShip', 4)", "A2.NoteGap('BuildObject', 4)", "A2.NoteGap('SetRelation', 4)"] {
+        let after = format!("{call}\n{COUNT_WIN}");
+        assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
+    }
+}
+
+#[test]
+fn an_object_that_is_hidden_or_cloaked_but_alive_still_taints_and_so_does_one_removed_in_the_same_tick() {
+    // Hidden or cloaked: still in the sim's own list of units (visibility is separate data), so a failed call taints it.
+    let mut g = game_flagged("");
+    g.run(2);
+    let mut v = (*g.view).clone();
+    for u in v.units.iter_mut().filter(|u| u.id == FOE) {
+        u.flags = u.flags.with(sta_sim::view::UnitFlags::CLOAKED, true);
+    }
+    v.visibility = vec![(PlayerId(0), vec![EntityId(2)])];
+    let v = Arc::new(v);
+    g.rt.think(&v, &[], &mut Vec::new());
+    g.rt.eval::<()>(&format!("pcall(A2.Special_Attack, 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
+    assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
+    // Removed earlier in the same tick: the view is fixed for the tick and still shows it, so a later failed call taints.
+    let s = "A2.RemoveObject(4)\npcall(A2.Special_Attack, 4, 5, 'gtracbm')";
+    let mut g = game_flagged(s);
+    g.run(2);
+    g.rt.eval::<()>(COUNT_WIN).unwrap();
+    assert!(matches!(g.rt.mission_end(g.view.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(g.view.tick));
+}
+
+#[test]
+fn an_end_from_an_earlier_tick_that_is_due_beats_a_call_made_now() {
+    // Precedence of the tick-start rule (grade: the original checks before its rules run, read from the executable,
+    // static; INTERIM): a win called at one tick is due at the next, and a loss called later at that tick does not
+    // replace it first. On the older rule the later call replaced it and nothing was due.
+    let script = "local n = 0\nMonitor('p', false, nil, function()\n n = n + 1\n if n == 3 then A2.SucceedMission(A2.GetTime(), 0) end\n if n == 4 then A2.FailMission(A2.GetTime() + 100, 0) end\n return false\nend, nil)";
+    let mut g = game_flagged(script);
+    // The host scans every tick and the first scan that finds the end due latches it.
+    let mut last = MissionEndState::None;
+    for _ in 0..8 {
+        g.run(1);
+        last = g.rt.mission_end(g.view.tick);
+        if matches!(last, MissionEndState::Ended { .. }) {
+            break;
+        }
+    }
+    assert_eq!(last, MissionEndState::Ended { won: true });
+}
+
 // ---- SIM-54: team crew and officer calls with the engine's clamps ----
 
 fn pooled(g: &mut Game) {

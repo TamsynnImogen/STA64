@@ -297,6 +297,35 @@ pub struct MissionEnd {
     pub failed: bool,
     /// Why the end cannot be taken as the mission's own decision.
     pub blocked: Option<String>,
+    /// The tick of the view the call was made on.
+    pub call_tick: u64,
+    /// The end that stood before the calls of `call_tick` (a call overwrites the one before it). A
+    /// rule that fires every tick calls again and again with the time of that tick, so a time
+    /// "not yet past" would never pass: the check is made against the end that stood when the
+    /// tick began, as the original's tick does (it checks before the rules run; read from the
+    /// executable, static; #1435).
+    pub standing: Option<Box<MissionEnd>>,
+}
+
+impl MissionEnd {
+    /// The end a call at `call_tick` leaves, over the `old` one.
+    pub fn called(old: Option<MissionEnd>, time: f64, failed: bool, blocked: Option<String>, call_tick: u64) -> MissionEnd {
+        let standing = match old {
+            None => None,
+            Some(o) if o.call_tick < call_tick => Some(Box::new(MissionEnd { standing: None, ..o })),
+            Some(o) => o.standing,
+        };
+        MissionEnd { time, failed, blocked, call_tick, standing }
+    }
+
+    /// The end that counts at `tick`: the call itself, or, when it was made at `tick` or later and replaced an end
+    /// from an earlier tick, that earlier one.
+    pub fn at(&self, tick: u64) -> &MissionEnd {
+        match &self.standing {
+            Some(s) if self.call_tick >= tick => s.at(tick),
+            _ => self,
+        }
+    }
 }
 
 pub(crate) type Shared = Rc<RefCell<Ctx>>;
