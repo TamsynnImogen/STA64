@@ -1,0 +1,90 @@
+//! Group pace rules (SIM-78, ADR 0011 G7; Armada II family).
+//!
+//! Evidence: read from the executable, static; `FORMATION_LEADER_SLOWDOWN` read
+//! from data (CON-59); not measured (TOOL-26).
+
+use sta_core::{EntityId, Fixed, Vec3};
+
+use crate::Sim;
+use crate::command::MoveMode;
+use crate::group::formation_move::is_formation_move_profile;
+use crate::group::rotate_offset;
+
+impl Sim {
+    /// Per-member cruise speed caps `(EntityId, max_speed)` for active movement
+    /// groups under the Armada II family rules (ADR 0011 G7), ascending by
+    /// `EntityId`.
+    ///
+    /// - In both move modes, the leader is capped at
+    ///   `group.min_cruise_speed * rules.leader_slowdown`.
+    /// - In `MoveMode::Formation`, a follower behind its live slot is uncapped
+    ///   and catches up at its own speed; one level with or ahead of its slot
+    ///   (not in G6 solo-plan mode) is capped at `leader_speed * (0.8 * f + 0.2)`,
+    ///   where `f` falls linearly from `1` at the slot to `0` one leader lead
+    ///   (`path_lead.max(arrive_distance)`) ahead of it.
+    /// - In `MoveMode::Group`, followers are not paced (inferred).
+    pub(crate) fn group_pace_caps(
+        &self,
+        nebula_caps: &[(EntityId, (Fixed, Fixed))],
+    ) -> Vec<(EntityId, Fixed)> {
+        if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
+            return Vec::new();
+        }
+        let rules = self.group_rules();
+        let slowdown = rules.leader_slowdown.max(Fixed::ZERO);
+        let arrive_floor = crate::kinematics::arrive_distance();
+        let scale_8 = Fixed::from_f64(0.8);
+        let floor_2 = Fixed::from_f64(0.2);
+        let mut out = Vec::new();
+
+        for g in &self.groups.groups {
+            let Some(leader_u) = self.units.get(g.leader) else {
+                continue;
+            };
+            let group_cap = (g.min_cruise_speed * slowdown).max(Fixed::ZERO);
+            let leader_neb = nebula_caps
+                .binary_search_by_key(&g.leader, |c| c.0)
+                .ok()
+                .map_or(Fixed::from_bits(i64::MAX), |i| nebula_caps[i].1.0);
+            let leader_speed = leader_u.stats.max_speed.min(leader_neb).min(group_cap);
+            out.push((g.leader, group_cap));
+
+            if g.mode != MoveMode::Formation {
+                continue;
+            }
+            let lead = leader_u.stats.path_lead.max(arrive_floor);
+            let leader_offset = g.leader_member().offset;
+            let fwd = leader_u.heading;
+
+            for m in &g.members {
+                if m.entity == g.leader || m.state.solo_target.is_some() {
+                    continue;
+                }
+                let Some(u) = self.units.get(m.entity) else {
+                    continue;
+                };
+                let rel = Vec3 {
+                    x: m.offset.x - leader_offset.x,
+                    y: m.offset.y - leader_offset.y,
+                    z: m.offset.z - leader_offset.z,
+                };
+                let rot = rotate_offset(rel, fwd);
+                let slot_now = Vec3 {
+                    x: leader_u.pos.x + rot.x,
+                    y: leader_u.pos.y + rot.y,
+                    z: leader_u.pos.z + rot.z,
+                };
+                let dx = u.pos.x - slot_now.x;
+                let dz = u.pos.z - slot_now.z;
+                let ahead = dx * fwd.0 + dz * fwd.1;
+                if ahead >= Fixed::ZERO {
+                    let f = (Fixed::ONE - ahead / lead).max(Fixed::ZERO).min(Fixed::ONE);
+                    let factor = scale_8 * f + floor_2;
+                    out.push((m.entity, (leader_speed * factor).max(Fixed::ZERO)));
+                }
+            }
+        }
+        out.sort_by_key(|(id, _)| *id);
+        out
+    }
+}
