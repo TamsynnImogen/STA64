@@ -13,6 +13,7 @@ pub mod recipe;
 pub mod shield;
 pub mod specials;
 pub mod stock_explosions;
+pub mod stock_chunks;
 pub mod stock_flares;
 pub mod stock_hull_hits;
 pub mod stock_shield_hits;

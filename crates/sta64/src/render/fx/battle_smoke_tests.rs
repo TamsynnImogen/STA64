@@ -342,6 +342,8 @@ fn timeline(db: &ContentDb) -> String {
         fire(torp, at::SECOND_TORPEDO),
         format!("{{ at: {}, event: {{ ShieldsDown: {{ id: 2, facing: 0 }} }} }},", at::SHIELDS_DOWN),
         format!("{{ at: {}, event: {{ Dying: {{ id: 3, by: 1 }} }} }},", at::DYING),
+        // The removal by weapons: the scripted source's own removal names no killer, this event does (the hull pieces).
+        format!("{{ at: {}, event: {{ Destroyed: {{ id: 3, by: 1 }} }} }},", at::DESTROYED),
     ]
     .concat();
     format!(
@@ -406,6 +408,7 @@ struct Seen {
     fireballs: usize,
     fireball_sprites: usize,
     rings: usize,
+    hull_pieces: usize,
     ring_meshes: usize,
     warp_flashes: usize,
     stretch_max: f32,
@@ -440,6 +443,8 @@ fn tally(app: &mut App, seen: &mut Seen) {
     count(n, &mut seen.fireballs);
     let n = w.query::<&super::stock_explosions::ExplosionSprite>().iter(w).count();
     count(n, &mut seen.fireball_sprites);
+    let n = w.query::<&super::stock_chunks::HullPiece>().iter(w).count();
+    count(n, &mut seen.hull_pieces);
     let n = w.query::<&StockRing>().iter(w).count();
     count(n, &mut seen.rings);
     let n = w.query::<(&StockRing, &Mesh3d)>().iter(w).count();
@@ -566,6 +571,7 @@ fn battle_smoke_the_stock_battle_effects_run_on_meshes_the_renderer_has_taken() 
     assert!(seen.shields_down >= 1 && seen.band_meshes >= 1, "the pool at zero drew the shields-down bands");
     assert!(seen.dying_flares >= 1, "the dying hull raised death sparks");
     assert!(seen.fireballs >= 1 && seen.fireball_sprites >= 1, "the destroyed craft's fireball was drawn");
+    assert!(seen.hull_pieces >= 1, "pieces of the dead craft's hull flew off");
     assert!(seen.rings >= 1 && seen.ring_meshes >= 1, "its shockwave ring was drawn");
     assert!(seen.warp_flashes >= 1, "the warp entry's flash was made");
     assert!(seen.stretch_max > 1.5 && (seen.stretch_end - 1.0).abs() < 1e-3, "the hull stretched at warp and came back: {} to {}", seen.stretch_max, seen.stretch_end);

@@ -162,7 +162,7 @@ pub struct ImpactFxPlugin;
 
 impl Plugin for ImpactFxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((super::stock_explosions::StockExplosionsPlugin, super::stock_hull_hits::StockHullHitsPlugin));
+        app.add_plugins((super::stock_explosions::StockExplosionsPlugin, super::stock_hull_hits::StockHullHitsPlugin, super::stock_chunks::StockHullPiecesPlugin));
         app.init_resource::<Seen>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)
