@@ -44,6 +44,7 @@
 //!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
 
 pub mod formation_move;
+pub mod group_move;
 
 use std::collections::BTreeSet;
 
@@ -999,20 +1000,22 @@ impl Sim {
     }
 
     /// Create movement group(s) for a move order to `ids` (ascending, non-empty)
-    /// and return each craft's initial target `(id, dest)`.
+    /// and return each craft's initial route `(id, waypoints)` (non-empty).
     ///
     /// - One craft (`ids.len() == 1`) leaves any old group (when starting
     ///   immediately) and gets no group (G1).
     /// - More than one craft clusters by formation and `cluster_radius`,
     ///   assigns side-by-side destinations and formation slots (G1, G2, G3, G4),
     ///   and records each cluster as a [`Group`] when the move starts now.
+    /// - In `MoveMode::Group` (Armada II family), followers receive the leader's
+    ///   captured route shifted by each leg's rotated offset (G5, SIM-79).
     pub(crate) fn plan_group_move(
         &mut self,
         ids: &[EntityId],
         to: Vec3,
         queue: bool,
         mode: Option<MoveMode>,
-    ) -> Vec<(EntityId, Vec3)> {
+    ) -> Vec<(EntityId, Vec<Vec3>)> {
         let is_idle = |sim: &Sim, id: EntityId| {
             sim.unit(id).is_some_and(|u| u.target.is_none()) && sim.weapons.attack_of(id).is_none()
         };
@@ -1022,7 +1025,7 @@ impl Sim {
             if !queue || is_idle(self, id) {
                 self.leave_group(id);
             }
-            return vec![(id, to)];
+            return vec![(id, vec![to])];
         }
 
         // INTERIM / known gap (SIM-76): a queued multi-craft move appends
@@ -1050,7 +1053,7 @@ impl Sim {
         let clusters = build_clusters(self, ids, rules.cluster_radius);
         let dests = cluster_destinations(&clusters, to, rules.formation_spacing);
 
-        let mut targets: Vec<(EntityId, Vec3)> = Vec::with_capacity(ids.len());
+        let mut targets: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(ids.len());
         for (cluster, cluster_dest) in clusters.into_iter().zip(dests) {
             let centroid = cluster.centroid();
             let bearing = unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z)
@@ -1111,18 +1114,43 @@ impl Sim {
                 (GroupFormation::Fallback(kind), members, leader)
             };
 
-            for m in &members {
-                let target = if matches!(formation_tag, GroupFormation::Fallback(FORM_NONE)) {
-                    cluster_dest
-                } else {
-                    let rot = rotate_offset(m.offset, bearing);
+            let has_offsets = !matches!(formation_tag, GroupFormation::Fallback(FORM_NONE));
+            if resolved_mode == MoveMode::Group && start_now {
+                let leader_offset = members
+                    .iter()
+                    .find(|m| m.entity == leader)
+                    .map_or(Vec3::ZERO, |m| m.offset);
+                let leader_dest = if has_offsets {
+                    let rot = rotate_offset(leader_offset, bearing);
                     Vec3 {
                         x: cluster_dest.x + rot.x,
                         y: cluster_dest.y + rot.y,
                         z: cluster_dest.z + rot.z,
                     }
+                } else {
+                    cluster_dest
                 };
-                targets.push((m.entity, target));
+                targets.extend(self.group_move_routes(
+                    &members,
+                    leader,
+                    leader_dest,
+                    cluster_dest,
+                    has_offsets,
+                ));
+            } else {
+                for m in &members {
+                    let target = if !has_offsets {
+                        cluster_dest
+                    } else {
+                        let rot = rotate_offset(m.offset, bearing);
+                        Vec3 {
+                            x: cluster_dest.x + rot.x,
+                            y: cluster_dest.y + rot.y,
+                            z: cluster_dest.z + rot.z,
+                        }
+                    };
+                    targets.push((m.entity, vec![target]));
+                }
             }
 
             if start_now {
