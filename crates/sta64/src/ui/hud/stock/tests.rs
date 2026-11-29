@@ -1410,6 +1410,41 @@ fn native_formation_choices_keep_odf_identity_and_cannot_queue_orders() {
 }
 
 #[test]
+fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
+    let db = std::sync::Arc::new(sta_content::fake::db_with_formations());
+    let f = feed(&db);
+    let mut native = NativeCommands::default();
+    for (odf, param, preferred) in [("wall", Some(1), [0, 0]), ("xform", Some(9), [1, 0])] {
+        native.commands.insert(odf.into(), NativeCommand {
+            odf: format!("{odf}.odf"),
+            command: "SET_FORMATION".into(),
+            button: odf.into(),
+            preferred: Some(preferred),
+            menu: None,
+            source: Vec::new(),
+            param,
+            tooltip: Some(format!("{odf}_TIP")),
+            verbose: None,
+            normal: None,
+            hovered: None,
+            pressed: None,
+            disabled: None,
+            active: None,
+        });
+    }
+    let shown = buttons(&f, Page::Formations, &native);
+    let wall = shown.iter().find(|b| b.sprite_names == ["b_wall"]).unwrap();
+    assert_eq!(wall.act, Act::Formation(sta_sim::group::content_formation_kind(0).unwrap()));
+    assert_eq!(wall.look, Look::Ready);
+    assert!(!wall.keep_label);
+
+    let xform = shown.iter().find(|b| b.sprite_names == ["b_xform"]).unwrap();
+    assert_eq!(xform.act, Act::NativeFormation("xform".into()));
+    assert_eq!(xform.look, Look::Locked);
+    assert!(!xform.keep_label);
+}
+
+#[test]
 fn palette_cells_and_input_regions_use_cfg_geometry() {
     let app = app();
     let state = app.world().resource::<StockState>();
