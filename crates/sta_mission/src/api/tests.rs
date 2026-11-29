@@ -1040,9 +1040,19 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
     // A loss decided by a count the same way.
     let after = "pcall(A2.RemoveObject, 4)\nif A2.CountUnits(-1, 0) > 0 then A2.FailMission(0, 0) end";
     assert_eq!(end_state_after_removal("", after), MissionEndState::Ended { won: false });
-    // Repeated, and on several gone objects, the same.
-    let after = format!("pcall(A2.RemoveObject, 4)\npcall(A2.RemoveObject, 4)\npcall(A2.SetCurrentHealth, 4, 1)\n{COUNT_WIN}");
+    // Repeated, the same.
+    let after = format!("pcall(A2.RemoveObject, 4)\npcall(A2.RemoveObject, 4)\n{COUNT_WIN}");
     assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+}
+
+#[test]
+fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
+    // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
+    // gone object holds back a team-wide count, by default.
+    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "pcall(A2.Special_Attack, 4, 5, 'gtracbm')"] {
+        let after = format!("{call}\n{COUNT_WIN}");
+        assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
+    }
 }
 
 #[test]
