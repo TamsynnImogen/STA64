@@ -7,13 +7,14 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::command::MoveMode;
+use crate::group::a1::is_a1_profile;
 use crate::group::formation_move::is_formation_move_profile;
 use crate::group::rotate_offset;
 
 impl Sim {
     /// Per-member cruise speed caps `(EntityId, max_speed)` for active movement
     /// groups under the Armada II family rules (ADR 0011 G7), ascending by
-    /// `EntityId`.
+    /// `EntityId` (Armada I delegates to [`Sim::a1_group_pace_caps`]).
     ///
     /// - In both move modes, the leader is capped at
     ///   `group.min_cruise_speed * rules.leader_slowdown`.
@@ -29,6 +30,9 @@ impl Sim {
     ) -> Vec<(EntityId, Fixed)> {
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
+        }
+        if is_a1_profile(self.content.as_deref()) {
+            return self.a1_group_pace_caps(nebula_caps);
         }
         let rules = self.group_rules();
         let slowdown = rules.leader_slowdown.max(Fixed::ZERO);
