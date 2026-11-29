@@ -44,6 +44,7 @@
 //!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
 
 pub mod formation_move;
+pub mod pace;
 
 use std::collections::BTreeSet;
 
