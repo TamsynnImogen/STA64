@@ -609,7 +609,7 @@ impl Sim {
             self.weapons.hold_fire(held);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &mut self.rng, &self.switches, &self.alerts, &mut self.events);
+            self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &mut self.rng, &self.switches, &self.alerts, &mut self.events, &mut self.nav.sight);
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -692,7 +692,10 @@ impl Sim {
         self.constrain_targets();
         self.refresh_ship_upgrades();
         self.tick += 1;
-        TickOutput { view: Arc::new(self.build_view()), events: std::mem::take(&mut self.events) }
+        // The view's sight, from the memo where nothing the sensor pass reads has changed since
+        // the weapons step of this tick (#1017).
+        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick);
+        TickOutput { view: Arc::new(self.build_view_with(sight)), events: std::mem::take(&mut self.events) }
     }
 
     /// Live actors plus the officers reserved by admitted, unfinished builds
@@ -726,6 +729,11 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
+        self.build_view_with(sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick))
+    }
+
+    /// The view of the present state, given what each seat sees (the sensor pass on this state).
+    fn build_view_with(&self, mut visibility: sensors::Sight) -> WorldView {
         // `hidden = 1` objects (start pods, faction objects, map markers) stay in
         // `units` for scripts, but no player sees or picks them (`EntityKind::hidden`).
         // Only the view changes: state and digest do not.
@@ -781,7 +789,6 @@ impl Sim {
                     .collect(),
             })
             .collect();
-        let mut visibility = sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick);
         if !hidden.is_empty() {
             // Both lists ascend by id.
             for (_, seen) in &mut visibility {
