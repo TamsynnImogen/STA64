@@ -19,11 +19,6 @@ use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selectio
 #[derive(Resource, Default)]
 pub struct OrderTargets(pub BTreeMap<EntityId, SimVec3>);
 
-/// Each unit's move target: the group keeps its offsets from `centre`.
-pub(crate) fn formation_moves(picked: &[(EntityId, Vec3)], centre: Vec3, target: Vec3) -> Vec<(EntityId, Vec3)> {
-    picked.iter().map(|&(id, p)| (id, target + (p - centre))).collect()
-}
-
 /// The cursor, its ray and the camera projection this frame, shared by
 /// selection and orders. Filled by [`aim`]; tests set it.
 #[derive(Resource, Default, Clone, Copy)]
@@ -156,8 +151,9 @@ pub(crate) struct OrderOut<'a> {
     pub issued: &'a mut Vec<OrderIssued>,
 }
 
-/// The order a right-click on the ground gives: a formation move to the point (a warp move when
-/// `warp`), and nothing for a selection of stationary builders: a rally point is set only by the
+/// The order a right-click on the ground gives: ONE move order for the whole selection to the point (a warp
+/// move when `warp`), which the sim's group record turns into slots (`sta_sim::group`; the client sends no
+/// offsets of its own), and nothing for a selection of stationary builders: a rally point is set only by the
 /// armed Rally command, never by a plain right-click (rule stated by a player, not measured;
 /// Armada I and the Fleet Operations family follow it until shown otherwise). The one path of the
 /// main view's click and of the minimap's, so the queue modifier, the formation and the
@@ -176,17 +172,20 @@ pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
     if picked.is_empty() {
         return;
     }
-    let centre = picked.iter().fold(Vec3::ZERO, |a, (_, p)| a + *p) / picked.len() as f32;
-    let Some(target) = at.on_plane(centre.y) else { return };
-    for (id, to) in formation_moves(&picked, centre, target) {
-        let to = SimVec3::from_f32(to.to_array());
-        if !shift {
-            out.targets.0.insert(id, to);
+    let centre_y = picked.iter().map(|(_, p)| p.y).sum::<f32>() / picked.len() as f32;
+    let Some(target) = at.on_plane(centre_y) else { return };
+    let to = SimVec3::from_f32(target.to_array());
+    let units: Vec<EntityId> = picked.iter().map(|p| p.0).collect();
+    // INTERIM: the waypoint line of each ship ends at the order point; the view does not yet carry the slot the
+    // group gave each member.
+    if !shift {
+        for id in &units {
+            out.targets.0.insert(*id, to);
         }
-        let order = if warp { Order::MoveWarp { units: vec![id], to, queue: shift } } else { Order::Move { units: vec![id], to, queue: shift, mode: None } };
-        out.queue.0.push(CommandKind::Order(order));
     }
-    out.issued.push(OrderIssued { units: picked.iter().map(|p| p.0).collect(), kind: OrderKind::Move });
+    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode: None } };
+    out.queue.0.push(CommandKind::Order(order));
+    out.issued.push(OrderIssued { units, kind: OrderKind::Move });
 }
 
 /// The minimap's right-click gives a plain move, not a warp move: Alt is held (read from the
@@ -583,11 +582,28 @@ mod tests {
     }
 
     #[test]
-    fn formation_keeps_offsets_from_the_centre() {
-        let picked = [(EntityId(1), Vec3::new(0.0, 0.0, 0.0)), (EntityId(2), Vec3::new(100.0, 0.0, 50.0))];
-        let centre = Vec3::new(50.0, 0.0, 25.0);
-        let moves = formation_moves(&picked, centre, Vec3::new(1000.0, 0.0, 0.0));
-        assert_eq!(moves, [(EntityId(1), Vec3::new(950.0, 0.0, -25.0)), (EntityId(2), Vec3::new(1050.0, 0.0, 25.0))]);
+    fn a_selection_of_several_gets_one_move_order_and_no_offsets_of_the_clients() {
+        let (mut app, [a, b, _]) = app();
+        app.insert_resource(Selection(vec![a, b]));
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, msgs) = click(&mut app, false);
+        let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: None })]);
+        assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a, b]));
+        // INTERIM: every ship's line ends at the point the player clicked.
+        let targets = &app.world().resource::<OrderTargets>().0;
+        assert_eq!((targets.get(&a), targets.get(&b)), (Some(&to), Some(&to)));
+    }
+
+    #[test]
+    fn a_queued_move_of_several_is_one_queued_order_and_leaves_the_lines_alone() {
+        let (mut app, [a, b, _]) = app();
+        app.insert_resource(Selection(vec![a, b]));
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, _) = click(&mut app, true);
+        let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: true, mode: None })]);
+        assert!(app.world().resource::<OrderTargets>().0.is_empty());
     }
 
     // ---- The minimap's right click (`radar_order`) and the shared ground-order path.
@@ -821,14 +837,57 @@ mod tests {
     }
 
     #[test]
-    fn a_group_keeps_its_offsets_on_a_minimap_move() {
+    fn a_group_move_on_the_minimap_is_one_order_plain_or_warp() {
         let (mut app, [a, b, _]) = radar_app();
         app.insert_resource(Selection(vec![a, b]));
+        let to = SimVec3::from_f32([1000.0, 0.0, 1000.0]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[]);
-        // a at x 0, b at x 500: the centre is x 250.
-        let want = |id, x| CommandKind::Order(Order::MoveWarp { units: vec![id], to: SimVec3::from_f32([x, 0.0, 1000.0]), queue: false });
-        assert_eq!(cmds, [want(a, 750.0), want(b, 1250.0)]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
+        let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: None })]);
+        let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
+    }
+
+    /// End to end on the fake sim with authored formation files: the one order of a selection forms a group, and the
+    /// craft end in distinct slots round the point, not on one spot.
+    #[test]
+    fn a_selection_move_forms_a_group_and_the_craft_end_in_distinct_slots() {
+        use sta_content::fake;
+        use sta_core::TeamId;
+        use sta_sim::command::Command;
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::WorldSource;
+        let db = std::sync::Arc::new(fake::db_with_formations());
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: std::sync::Arc::new(fake::two_bases()), content: db.clone(), players: vec![seat(0, Control::Human), seat(1, Control::Idle)], options: GameOptions::default() });
+        let ids: Vec<EntityId> = (0..4)
+            .map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), SimVec3::from_f32([5000.0 + 80.0 * i as f32, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE)).unwrap())
+            .collect();
+        let view = sim.view();
+        let ground = Ground { content: Some(&*db), view: &view, me: PlayerId(0), own: &ids, queue_mod: false, warp: false };
+        let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
+        ground_order(&ground, GroundAt::Map(Vec2::new(5000.0, 7000.0)), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        assert_eq!(queue.0.len(), 1, "one order for the selection");
+        let cmds: Vec<Command> = queue.0.into_iter().enumerate().map(|(i, kind)| Command { player: PlayerId(0), seq: i as u32, kind }).collect();
+        WorldSource::step(&mut sim, &cmds);
+        assert_eq!(sim.groups().len(), 1, "the one order formed a group");
+        assert!(ids.iter().all(|id| sim.group_of(*id).is_some()));
+        for _ in 0..6000 {
+            WorldSource::step(&mut sim, &[]);
+            if ids.iter().all(|id| sim.unit(*id).is_some_and(|u| u.target.is_none())) {
+                break;
+            }
+        }
+        let end: Vec<Vec2> = ids.iter().map(|id| { let p = sim.unit(*id).unwrap().pos.to_f32(); Vec2::new(p[0], p[2]) }).collect();
+        for i in 0..end.len() {
+            for j in i + 1..end.len() {
+                assert!(end[i].distance(end[j]) > 20.0, "craft {i} and {j} ended on one spot: {end:?}");
+            }
+        }
+        let centre = end.iter().sum::<Vec2>() / end.len() as f32;
+        assert!(centre.distance(Vec2::new(5000.0, 7000.0)) < 600.0, "the group ended near the point: {centre}");
     }
 
     #[test]

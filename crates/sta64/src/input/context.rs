@@ -694,8 +694,7 @@ mod tests {
         let (mut app, ids) = app(5);
         app.world_mut().insert_resource(Selection(vec![ids[5], ids[1]]));
         let cmds = right_click_at(&mut app, 10000.0);
-        assert_eq!(cmds.len(), 2);
-        assert!(cmds.iter().all(|c| matches!(c, CommandKind::Order(Order::Move { .. }))));
+        assert!(matches!(&cmds[..], [CommandKind::Order(Order::Move { units, .. })] if units.len() == 2), "one move for the whole selection: {cmds:?}");
         // The cursor agrees: the ships of a mixed selection are moved, so the move cursor shows.
         app.init_resource::<crate::ui::cursor::WantedCursor>();
         app.world_mut().run_system_once(cursor).unwrap();
