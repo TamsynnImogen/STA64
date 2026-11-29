@@ -1221,13 +1221,33 @@ impl Sim {
             };
 
             let has_offsets = !gate_dest;
+            // Content `.frm` files can define dozens of slots centred across the full
+            // table, leaving the first few taken slots far behind `(0, 0, 0)`. Centre
+            // the taken slots' layout on `cluster_dest` (G3) so the group moves to the
+            // clicked destination instead of stopping short or flying backwards.
+            let layout_centre = if matches!(formation_tag, GroupFormation::Content(_)) && !members.is_empty() {
+                let n = Fixed::from_int(members.len() as i32);
+                let sum = members.iter().fold(Vec3::ZERO, |acc, m| Vec3 {
+                    x: acc.x + m.offset.x,
+                    y: acc.y + m.offset.y,
+                    z: acc.z + m.offset.z,
+                });
+                Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n }
+            } else {
+                Vec3::ZERO
+            };
+            let leader_offset = members
+                .iter()
+                .find(|m| m.entity == leader)
+                .map_or(Vec3::ZERO, |m| m.offset);
             if resolved_mode == MoveMode::Group && start_now {
-                let leader_offset = members
-                    .iter()
-                    .find(|m| m.entity == leader)
-                    .map_or(Vec3::ZERO, |m| m.offset);
                 let leader_dest = if has_offsets {
-                    let rot = rotate_offset(leader_offset, bearing);
+                    let rel = Vec3 {
+                        x: leader_offset.x - layout_centre.x,
+                        y: leader_offset.y - layout_centre.y,
+                        z: leader_offset.z - layout_centre.z,
+                    };
+                    let rot = rotate_offset(rel, bearing);
                     Vec3 {
                         x: cluster_dest.x + rot.x,
                         y: cluster_dest.y + rot.y,
@@ -1248,7 +1268,12 @@ impl Sim {
                     let target = if !has_offsets {
                         cluster_dest
                     } else {
-                        let rot = rotate_offset(m.offset, bearing);
+                        let rel = Vec3 {
+                            x: m.offset.x - layout_centre.x,
+                            y: m.offset.y - layout_centre.y,
+                            z: m.offset.z - layout_centre.z,
+                        };
+                        let rot = rotate_offset(rel, bearing);
                         Vec3 {
                             x: cluster_dest.x + rot.x,
                             y: cluster_dest.y + rot.y,

@@ -192,20 +192,29 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     }
-    if page == Page::Formations
-        && buttons.iter().any(|b| matches!(b.act, Act::Formation(_)))
-        && feed.content.as_deref().is_none_or(|db| db.formations().is_empty())
-    {
+    if page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_))) {
         let formations: Vec<_> = native.formations().collect();
         if !formations.is_empty() {
             buttons.retain(|b| !matches!(b.act, Act::Formation(_)));
+            let content_formations = feed.content.as_deref().map(|db| db.formations());
             for (cell, record) in formations.into_iter().enumerate() {
                 let stem = record.odf.trim_end_matches(".odf");
+                // Stock SET_FORMATION command ODFs pass 1-based `param` (`m_formationID + 1`).
+                let mapped = content_formations.and_then(|fs| {
+                    let id = record.param?.checked_sub(1)?;
+                    let f = fs.by_id(id)?;
+                    let kind = f.id.and_then(sta_sim::group::content_formation_kind)?;
+                    Some((f.name.to_uppercase(), kind))
+                });
+                let (label, act, look) = match mapped {
+                    Some((name, kind)) => (name, Act::Formation(kind), Look::Ready),
+                    None => (stem.to_uppercase(), Act::NativeFormation(stem.to_owned()), Look::Locked),
+                };
                 buttons.push(Button {
                     cell,
-                    label: stem.to_uppercase(),
-                    act: Act::NativeFormation(stem.to_owned()),
-                    look: Look::Locked,
+                    label,
+                    act,
+                    look,
                     tip: record.tooltip.clone().unwrap_or_else(|| stem.to_owned()),
                     verbose: record.verbose.clone(),
                     sprite_names: record.formation_sprite_names(),

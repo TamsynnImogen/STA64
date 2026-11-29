@@ -637,3 +637,27 @@ fn overflow_craft_beyond_formation_slots_get_distinct_offsets_behind_formation()
         }
     }
 }
+
+#[test]
+fn formation_with_nonzero_leader_slot_offset_still_routes_leader_to_destination() {
+    let frm = "char formationName[16] = \"BackRow\";\nint m_formationID = 0;\nfloat m_shipRadius = 0.5;\nRow formationSpec[4] = {\n  0, 0.0, 0.0, -4.0, 'B', 'C', '?', '-', '-', '-', '-',\n  1, 1.0, 0.0, -4.0, 'B', 'C', '?', '-', '-', '-', '-',\n};\n";
+    let (formations, warnings) = sta_content::Formations::from_texts([("ai/formations/backrow.frm", frm)]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let db = Arc::new(sta_content::fake::db().with_formations(formations));
+    for mode in [MoveMode::Formation, MoveMode::Group] {
+        let mut sim = sim_with(db.clone());
+        let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(-50, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let b = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(50, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let dest = v(0, 1500);
+        sim.step(&[Command {
+            player: PlayerId(0),
+            seq: 0,
+            kind: CommandKind::Order(Order::Move { units: vec![a, b], to: dest, queue: false, mode: Some(mode) }),
+        }]);
+        let g = sim.group_of(a).expect("group formed");
+        let leader_target = sim.unit(g.leader).unwrap().target.expect("leader has target");
+        assert_eq!(leader_target.z, dest.z, "{mode:?}: taken slots centred on dest.z, not shifted by -4 spacings");
+        let follower = g.members.iter().find(|m| m.entity != g.leader).unwrap().entity;
+        assert_ne!(sim.unit(follower).unwrap().target, Some(leader_target), "{mode:?}: follower keeps relative offset");
+    }
+}
