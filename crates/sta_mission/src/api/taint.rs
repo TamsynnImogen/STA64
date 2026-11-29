@@ -16,9 +16,11 @@
 //!   are team numbers), and no small integer of a call that takes a team
 //!   first (`Count...`, `SetRelation`, resource calls). The owner each had at that time is kept.
 //!   A handle of an object that the view showed earlier and that is gone when the call is made is
-//!   not tainted (#1435): a call that names nothing alive has lost no effect, and a handle with no
-//!   owner would taint every team-wide count (a `RemoveObject` of an object already gone is the
-//!   usual case; it blocked a won mission's end).
+//!   not tainted when the call only acts ON it (a removal, an edit; #1435): no effect was lost, and a
+//!   handle with no owner would taint every team-wide count (a `RemoveObject` of an object already
+//!   gone is the usual case; it blocked a won mission's end). A call that yields a handle or is a
+//!   world effect (a spawn, a build, `SetRelation`, ...) anchored on a gone object still taints. STA64's
+//!   own reasoning, INTERIM, not measured on the original.
 //! * A read (`Is...`, `Count...`, `Get...`, `Does...`) that is itself a gap call
 //!   gave no answer, so it is a tainted read.
 //! * A gap call that should have returned a handle (`BuildObject`,
@@ -145,13 +147,16 @@ impl Ctx {
             if !self.seen.contains(&id) && n < 0x4000_0000 {
                 continue;
             }
-            // An object the view showed earlier that has left it: a call naming it now acts on nothing,
-            // in the original as here, so it cannot have lost an effect (the usual case is a
-            // `RemoveObject` of an object that is already gone). Such a handle must not taint: it has
-            // no owner, and an ownerless handle taints every team-wide count, which blocked the win of
-            // a real mission (#1435). An object that is still in the view (a dying one included) taints
-            // as before.
-            if self.seen.contains(&id) && self.unit(id).is_none() {
+            // An object the view showed earlier that has left it, named by a call that only acts ON it
+            // (a removal or an edit of that object): the effect asked for is already true or cannot be
+            // done to nothing, so no effect was lost and a team count cannot be wrong because of it.
+            // Such a handle has no owner, and an ownerless handle taints every team-wide count, which
+            // blocked the win of a real mission (#1435). A call that makes something new or changes who
+            // fights whom (a spawn, a build, a world effect), anchored on a gone object, lost an effect
+            // that does show in a count: it taints as before. An object still in the view (a dying one
+            // included) taints as before. Evidence: STA64's own reasoning, INTERIM (not measured on the
+            // original).
+            if self.seen.contains(&id) && self.unit(id).is_none() && !yields_handle(name) && !world_effect(name) {
                 continue;
             }
             let owner = self.unit(id).map(|u| u.owner);

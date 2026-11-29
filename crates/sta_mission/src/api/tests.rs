@@ -817,7 +817,7 @@ fn end_state(script: &str) -> MissionEndState {
 fn an_end_with_no_gap_on_its_path_stands_even_with_unsupported_calls_elsewhere() {
     // A gap call on foe (4) and far (5), then a real loss decided on the hero
     // (2) and a count over the hero's team, which has nothing tainted.
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(0, 0) end";
+    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(A2.GetTime(), 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
     let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
@@ -1064,6 +1064,57 @@ fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
     g.rt.think(&v, &[], &mut Vec::new());
     g.rt.eval::<()>(&format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}")).unwrap();
     assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
+}
+
+#[test]
+fn a_call_that_makes_something_or_changes_who_fights_taints_even_when_it_names_a_gone_object() {
+    // Only a removal or an edit OF the gone object is skipped (STA64's own reasoning, INTERIM): a failed spawn or
+    // build anchored on it, or a world effect, lost an effect that shows in a team count.
+    for call in ["A2.NoteGap('SpawnShip', 4)", "A2.NoteGap('BuildObject', 4)", "A2.NoteGap('SetRelation', 4)"] {
+        let after = format!("{call}\n{COUNT_WIN}");
+        assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
+    }
+}
+
+#[test]
+fn an_object_that_is_hidden_or_cloaked_but_alive_still_taints_and_so_does_one_removed_in_the_same_tick() {
+    // Hidden or cloaked: still in the sim's own list of units (visibility is separate data), so a failed call taints it.
+    let mut g = game_flagged("");
+    g.run(2);
+    let mut v = (*g.view).clone();
+    for u in v.units.iter_mut().filter(|u| u.id == FOE) {
+        u.flags = u.flags.with(sta_sim::view::UnitFlags::CLOAKED, true);
+    }
+    v.visibility = vec![(PlayerId(0), vec![EntityId(2)])];
+    let v = Arc::new(v);
+    g.rt.think(&v, &[], &mut Vec::new());
+    g.rt.eval::<()>(&format!("pcall(A2.Special_Attack, 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
+    assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
+    // Removed earlier in the same tick: the view is fixed for the tick and still shows it, so a later failed call taints.
+    let s = "A2.RemoveObject(4)\npcall(A2.Special_Attack, 4, 5, 'gtracbm')";
+    let mut g = game_flagged(s);
+    g.run(2);
+    g.rt.eval::<()>(COUNT_WIN).unwrap();
+    assert!(matches!(g.rt.mission_end(g.view.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(g.view.tick));
+}
+
+#[test]
+fn an_end_from_an_earlier_tick_that_is_due_beats_a_call_made_now() {
+    // Precedence of the tick-start rule (grade: the original checks before its rules run, read from the executable,
+    // static; INTERIM): a win called at one tick is due at the next, and a loss called later at that tick does not
+    // replace it first. On the older rule the later call replaced it and nothing was due.
+    let script = "local n = 0\nMonitor('p', false, nil, function()\n n = n + 1\n if n == 3 then A2.SucceedMission(A2.GetTime(), 0) end\n if n == 4 then A2.FailMission(A2.GetTime() + 100, 0) end\n return false\nend, nil)";
+    let mut g = game_flagged(script);
+    // The host scans every tick and the first scan that finds the end due latches it.
+    let mut last = MissionEndState::None;
+    for _ in 0..8 {
+        g.run(1);
+        last = g.rt.mission_end(g.view.tick);
+        if matches!(last, MissionEndState::Ended { .. }) {
+            break;
+        }
+    }
+    assert_eq!(last, MissionEndState::Ended { won: true });
 }
 
 // ---- SIM-54: team crew and officer calls with the engine's clamps ----

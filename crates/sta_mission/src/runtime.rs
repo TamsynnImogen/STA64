@@ -595,6 +595,11 @@ impl MissionRuntime {
             // rule that fires every tick re-calls with the time of that tick and must not push it out for good.
             Some(e) => {
                 let due = e.at(tick);
+                // The record that decides is the one that stood when the tick began: if it was held back, so is the end
+                // (today a tainted read never clears, so it equals the newest record's flag; kept for when that changes).
+                if let Some(why) = &due.blocked {
+                    return MissionEndState::Blocked(why.clone());
+                }
                 if tick as f64 / sta_core::TICK_HZ as f64 > due.time { MissionEndState::Ended { won: !due.failed } } else { MissionEndState::Pending }
             }
         };

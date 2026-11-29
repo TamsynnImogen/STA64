@@ -594,6 +594,30 @@ fn a_blocked_end_warns_in_the_log_and_the_player_and_the_mission_goes_on() {
 struct Told(Vec<String>);
 
 #[test]
+fn a_held_back_end_is_told_once_per_kind_in_a_run_and_again_in_the_next_run() {
+    // A script that alternates win and loss calls over a tainted read: one notice for each kind, not one per switch.
+    let script = "local n, gap = 0, false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap then n = n + 1\n  if A2.CountUnits(-1, 0) >= 0 then if n % 2 == 0 then A2.SucceedMission(0, 0) else A2.FailMission(0, 0) end end end\nend)\n";
+    let mut app = app(with_tutorial_script(script));
+    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
+    let held = |app: &App| app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
+    start_direct(&mut app);
+    for _ in 0..300 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::InGame);
+    assert_eq!(held(&app), 2, "one for the win calls and one for the loss calls");
+    // Leave and play the mission again: the new run is told as well.
+    app.world_mut().write_message(LeaveMatch);
+    until(&mut app, 300, |a| state(a) == AppState::FrontEnd);
+    settle(&mut app, 4);
+    start_direct(&mut app);
+    for _ in 0..300 {
+        app.update();
+    }
+    assert_eq!(held(&app), 4, "a retry is told again");
+}
+
+#[test]
 fn a_loss_after_an_unsupported_name_is_not_counted_as_a_loss() {
     // The script touches a name STA64 does not bind, then loses.
     let script = "local gap = NoSuchBinding.x\nMMM.register(function(t) if t >= 0.2 then Mission:finish(false, 0) end end)\n";
