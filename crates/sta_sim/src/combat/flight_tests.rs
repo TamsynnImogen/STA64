@@ -394,7 +394,7 @@ fn a_malformed_flights_record_is_refused() {
         let record = postcard::to_allocvec(&(1u8, g.sim.weapons.flights_rec())).unwrap();
         let mut forged = bytes[..bytes.len() - record.len() - 2].to_vec();
         forged.extend(postcard::to_allocvec(&(1u8, rows)).unwrap());
-        forged.extend_from_slice(&[1, 0]);
+        forged.extend_from_slice(&[2, 0]);
         Sim::from_snapshot(&forged, g.sim.content.clone()).map(|_| ())
     };
     assert!(with(vec![good]).is_ok());

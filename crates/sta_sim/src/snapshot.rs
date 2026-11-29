@@ -93,8 +93,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 60 appends the movement group record (SIM-76, ADR 0011 G1-G4) and retires the interim
 /// move-mode rows (the format-52 slot stays as an empty record so 50 to 59 remain prefixes and load
 /// with no groups).
+/// Format 61 adds per-follower G6 stuck-slot watch and solo-planning state to the movement group
+/// record (SIM-77, ADR 0011 G6); format 60 still loads with fresh watches on every member.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 60;
+pub const FORMAT_VERSION: u16 = 61;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -119,6 +121,9 @@ pub const PRE_FLIGHT_FORMAT: u16 = 58;
 /// The last format without the movement groups record (still loads).
 #[doc(hidden)]
 pub const PRE_GROUPS_FORMAT: u16 = 59;
+/// The last format without per-follower G6 watch state in movement groups (still loads).
+#[doc(hidden)]
+pub const PRE_FOLLOWER_STATE_FORMAT: u16 = 60;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -168,7 +173,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -761,12 +766,21 @@ impl Sim {
             if record.version != 1 { return Err(SnapshotError::Corrupt("unknown flight record version".into())); }
             (record.rows, rest)
         };
-        // Formats 50 to 59 carry no movement groups (SIM-76).
-        let (groups_rec, rest): (Option<crate::group::GroupsRec>, _) = if format <= PRE_GROUPS_FORMAT {
-            (None, rest)
+        // Formats 50 to 59 carry no movement groups (SIM-76); format 60 carries
+        // version-1 groups without G6 follower watch state (SIM-77).
+        enum LoadedGroups {
+            None,
+            V1(crate::group::GroupsRecV1),
+            V2(crate::group::GroupsRec),
+        }
+        let (groups_rec, rest): (LoadedGroups, _) = if format <= PRE_GROUPS_FORMAT {
+            (LoadedGroups::None, rest)
+        } else if format <= PRE_FOLLOWER_STATE_FORMAT {
+            let (record, rest): (crate::group::GroupsRecV1, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (LoadedGroups::V1(record), rest)
         } else {
             let (record, rest): (crate::group::GroupsRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
-            (Some(record), rest)
+            (LoadedGroups::V2(record), rest)
         };
         if !allow_warp && !content.as_deref().is_some_and(crate::setup::GameOptions::warp_option_counts) {
             return Err(SnapshotError::Corrupt("the warp option is off for content it does not count for".into()));
@@ -861,9 +875,11 @@ impl Sim {
             return Err(SnapshotError::Corrupt("format 60 carries move modes in the groups record".into()));
         }
         let groups = match groups_rec {
-            Some(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
+            LoadedGroups::None => crate::group::Groups::default(),
+            LoadedGroups::V1(rec) => crate::group::Groups::from_rec_v1(rec, &units, content.as_deref())
                 .map_err(|why| SnapshotError::Corrupt(why.into()))?,
-            None => crate::group::Groups::default(),
+            LoadedGroups::V2(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
+                .map_err(|why| SnapshotError::Corrupt(why.into()))?,
         };
         {
             let v = attrs.view();

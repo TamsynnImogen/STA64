@@ -494,15 +494,15 @@ fn corrupt_groups_snapshot_records_are_refused() {
     assert!(back.groups().is_empty());
     assert_eq!(back.snapshot(), bytes);
 
-    // Unknown GroupsRec version (2) is refused.
+    // Unknown GroupsRec version (3) is refused.
     let mut bad_ver = prefix.to_vec();
-    bad_ver.extend_from_slice(&[2, 0]);
+    bad_ver.extend_from_slice(&[3, 0]);
     assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 
-    // Non-empty MoveModeRec in format 60 is refused.
+    // Non-empty MoveModeRec in format 61 is refused.
     let mut bad_mm = bytes[..bytes.len() - 13].to_vec();
     bad_mm.extend_from_slice(&[1, 1, 1, 0]); // MoveModeRec: version 1, 1 row (unit 1, Formation)
-    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0]); // beams..groups
+    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0]); // beams..groups
     assert!(matches!(Sim::from_snapshot(&bad_mm, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 }
 

@@ -498,5 +498,5 @@ fn with_the_switch_off_a_unit_at_zero_hull_is_removed_at_once() {
     // (the empty warp ramp record, the warp option's byte, the empty flights record and the empty
     // groups record follow it).
     let bytes = g.sim.snapshot();
-    assert_eq!(&bytes[bytes.len() - 9..], [1, 0, 1, 0, 1, 1, 0, 1, 0]);
+    assert_eq!(&bytes[bytes.len() - 9..], [1, 0, 1, 0, 1, 1, 0, 2, 0]);
 }

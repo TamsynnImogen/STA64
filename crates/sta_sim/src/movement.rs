@@ -231,7 +231,7 @@ impl Sim {
                 unit.omega = Fixed::ZERO;
             }
             self.movement.clear(id);
-            self.groups.leave(id, &self.units);
+            self.leave_group(id);
         }
     }
 
@@ -525,10 +525,19 @@ mod tests {
             (1..=3).all(|i| s.unit(EntityId(i)).unwrap().target.is_none())
         })
         .expect("never arrived");
-        assert_eq!(
-            [pos(&sim, 1), pos(&sim, 2), pos(&sim, 3)],
-            [t[0], t[1], t[2]]
-        );
+        let leader_h = sim.unit(EntityId(1)).unwrap().heading;
+        let rot = |lat: i32| crate::group::rotate_offset(v(lat, 0, 0), leader_h);
+        let expected = [
+            t[0],
+            Vec3 { x: t[0].x + rot(60).x, y: t[0].y, z: t[0].z + rot(60).z },
+            Vec3 { x: t[0].x + rot(120).x, y: t[0].y, z: t[0].z + rot(120).z },
+        ];
+        assert_eq!(pos(&sim, 1), t[0]);
+        for (i, exp) in expected.iter().enumerate().skip(1) {
+            let p = pos(&sim, i as u32 + 1);
+            let err = ((p.x - exp.x) * (p.x - exp.x) + (p.z - exp.z) * (p.z - exp.z)).sqrt();
+            assert!(err < Fixed::from_f64(0.01), "unit {} slot error {err:?}", i + 1);
+        }
     }
 
     #[test]
