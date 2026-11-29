@@ -449,3 +449,16 @@ fn a_snapshot_on_the_way_round_reloads_and_runs_on_identically() {
         assert_eq!(back.digest(), sim.digest(), "tick {tick}");
     }
 }
+
+#[test]
+fn capture_leader_route_uses_warp_routing_layer_when_on() {
+    let db = db(true, None);
+    let mut sim = game(&db, &[v(0, 0)]);
+    // Planet at (0, 0) has warp-suppression field radius 1200; a leg at x = 600
+    // clears the solid body (radius ~300) for plain moves but crosses the warp field.
+    let s = craft(&mut sim, v(350, -3000));
+    let plain = sim.capture_leader_route(s, v(350, 3000), n(20), false);
+    let warp = sim.capture_leader_route(s, v(350, 3000), n(20), true);
+    assert_eq!(plain.len(), 1, "plain route clears planet solid at x = 600");
+    assert!(warp.len() >= 2, "warp route captures detour around warp-suppression field: {warp:?}");
+}
