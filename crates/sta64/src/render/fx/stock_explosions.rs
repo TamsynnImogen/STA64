@@ -264,6 +264,19 @@ pub struct ExplosionAssets {
     quad: Option<Handle<Mesh>>,
 }
 
+#[cfg(test)]
+impl ExplosionAssets {
+    /// The assets of authored content, for a scene without mounted files: the cluster of `model` is one sprite node
+    /// (`sprite`, drawn with `texture`), and the shockwave texture `ring_texture` is `texture` too.
+    pub(crate) fn authored(model: &str, sprite: &str, ring_texture: &str, texture: Handle<Image>) -> Self {
+        let node = ClusterNode { sprite: sprite.into(), offset: Vec3::ZERO, size: Vec2::splat(8.0), colour: Vec3::ONE, billboard: true, texture: Some(texture.clone()) };
+        let mut assets = Self::default();
+        assets.clusters.insert(model.to_ascii_lowercase(), Some(Arc::new(vec![node])));
+        assets.textures.insert(ring_texture.to_ascii_lowercase(), Some(texture));
+        assets
+    }
+}
+
 fn secs_since(clock: &AnimClock, born: f64) -> f32 {
     ((clock.now() * TICK_HZ as f64 - born) / TICK_HZ as f64) as f32
 }
