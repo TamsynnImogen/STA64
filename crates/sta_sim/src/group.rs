@@ -406,8 +406,8 @@ impl Groups {
         }
     }
 
-    #[doc(hidden)]
-    pub fn to_v1_bytes(&self) -> Vec<u8> {
+    #[cfg(test)]
+    pub(crate) fn to_v1_bytes(&self) -> Vec<u8> {
         let rec = GroupsRecV1 {
             version: 1,
             groups: self
@@ -437,8 +437,8 @@ impl Groups {
         postcard::to_allocvec(&rec).expect("v1 groups serialise")
     }
 
-    #[doc(hidden)]
-    pub fn to_v2_bytes_len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn to_v2_bytes_len(&self) -> usize {
         postcard::to_allocvec(&self.to_rec()).expect("v2 groups serialise").len()
     }
 

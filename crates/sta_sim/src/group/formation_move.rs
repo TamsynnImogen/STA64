@@ -69,9 +69,33 @@ impl Sim {
             && g.member(id).is_some_and(|m| m.state.solo_target.is_none())
     }
 
-    /// Update G6 stuck-follower watches before `nav::route_orders` runs, and
-    /// apply `solo_target` to any follower currently planning for itself.
-    pub(crate) fn update_formation_watches(&mut self) {
+    /// Apply `solo_target` for followers already in G6 solo-plan mode before
+    /// `nav::route_orders` runs, so the planner routes them to their held slot
+    /// target while skipping followers still steering in formation.
+    pub(crate) fn apply_formation_solo_targets(&mut self) {
+        if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
+            return;
+        }
+        for g in &self.groups.groups {
+            if g.mode != MoveMode::Formation {
+                continue;
+            }
+            for m in &g.members {
+                if m.entity != g.leader
+                    && let Some(solo) = m.state.solo_target
+                    && let Some(u) = self.units.get_mut(m.entity)
+                {
+                    u.target = Some(solo);
+                }
+            }
+        }
+    }
+
+    /// Update G6 stuck-follower watches against the leader's live slot point
+    /// (after `nav::route_orders` has set the leader's aim point, or using the
+    /// leader's position when idle) and steer every `MoveMode::Formation`
+    /// follower. Runs after `nav::route_orders` and before `avoid::steer_around`.
+    pub(crate) fn update_and_steer_formation_followers(&mut self) {
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return;
         }
@@ -112,6 +136,9 @@ impl Sim {
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
 
+                // INTERIM (STA64's own G6 return rule): rejoin formation
+                // following once back within `stuck_near_distance` of the live
+                // slot point or upon reaching the planned solo point.
                 if let Some(planned) = m.state.solo_target {
                     if dist <= rules.stuck_near_distance || flat_dist_xz(u.pos, planned) <= arrive {
                         m.state = FollowerState::default();
@@ -153,50 +180,9 @@ impl Sim {
                     }
                 }
 
-                if let Some(solo) = m.state.solo_target
+                if m.state.solo_target.is_none()
                     && let Some(u) = self.units.get_mut(m.entity)
                 {
-                    u.target = Some(solo);
-                }
-            }
-        }
-    }
-
-    /// Steer every `MoveMode::Formation` follower (not in G6 solo-plan mode)
-    /// toward the leader's aim point (or position when the leader has no move
-    /// order) plus its slot offset rotated by the leader's heading (G5, G8).
-    /// Runs after `nav::route_orders` and before `avoid::steer_around`.
-    pub(crate) fn steer_formation_followers(&mut self) {
-        if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
-            return;
-        }
-        for g in &self.groups.groups {
-            if g.mode != MoveMode::Formation {
-                continue;
-            }
-            let Some(leader) = self.units.get(g.leader) else {
-                continue;
-            };
-            let leader_anchor = leader.target.unwrap_or(leader.pos);
-            let leader_heading = leader.heading;
-            let leader_offset = g.leader_member().offset;
-
-            for m in &g.members {
-                if m.entity == g.leader || m.state.solo_target.is_some() {
-                    continue;
-                }
-                let rel = Vec3 {
-                    x: m.offset.x - leader_offset.x,
-                    y: m.offset.y - leader_offset.y,
-                    z: m.offset.z - leader_offset.z,
-                };
-                let rot = rotate_offset(rel, leader_heading);
-                let slot_point = Vec3 {
-                    x: leader_anchor.x + rot.x,
-                    y: leader_anchor.y + rot.y,
-                    z: leader_anchor.z + rot.z,
-                };
-                if let Some(u) = self.units.get_mut(m.entity) {
                     u.target = Some(slot_point);
                 }
             }

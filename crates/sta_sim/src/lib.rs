@@ -568,9 +568,9 @@ impl Sim {
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         let gate_goers = self.wormhole_goers();
-        self.update_formation_watches();
+        self.apply_formation_solo_targets();
         let routed = self.route_orders(&gravity_wells, &plans);
-        self.steer_formation_followers();
+        self.update_and_steer_formation_followers();
         let held = self.steer_around();
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including

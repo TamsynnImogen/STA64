@@ -136,3 +136,50 @@ fn forged_groups_records_are_refused_through_the_chain() {
         assert!(!chain::corrupt(&bad, content.clone()).is_empty());
     }
 }
+
+#[test]
+fn format_60_snapshot_upgrades_with_fresh_watches() {
+    use sta_content::MapDef;
+    use sta_core::TeamId;
+    use crate::WorldSource;
+    use crate::command::MoveMode;
+    use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    let content = Arc::new(sta_content::fake::db_with_formations());
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 11,
+        map: Arc::new(MapDef::empty()),
+        content: content.clone(),
+        players: vec![seat(0), seat(1)],
+        options: GameOptions::default(),
+    });
+    let key = content.key("fx_cruiser").unwrap();
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let a = sim.spawn_def(key, PlayerId(0), Vec3 { x: Fixed::from_int(-40), y: Fixed::ZERO, z: Fixed::ZERO }, ahead).unwrap();
+    let b = sim.spawn_def(key, PlayerId(0), Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::ZERO }, ahead).unwrap();
+    sim.step(&[Command {
+        player: PlayerId(0),
+        seq: 0,
+        kind: CommandKind::Order(Order::Move {
+            units: vec![a, b],
+            to: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(3000) },
+            queue: false,
+            mode: Some(MoveMode::Formation),
+        }),
+    }]);
+    let bytes61 = sim.snapshot();
+    let v2_len = sim.groups().to_v2_bytes_len();
+    let mut v60 = bytes61[..bytes61.len() - v2_len].to_vec();
+    v60[4..6].copy_from_slice(&crate::snapshot::PRE_FOLLOWER_STATE_FORMAT.to_le_bytes());
+    v60.extend_from_slice(&sim.groups().to_v1_bytes());
+
+    let mut loaded = Sim::from_snapshot(&v60, Some(content)).expect("format 60 loads");
+    let g = loaded.group_of(a).expect("group preserved from format 60");
+    assert_eq!(g.leader, a);
+    for m in &g.members {
+        assert_eq!(m.state, Default::default(), "format 60 gets fresh G6 watches");
+    }
+    for _ in 0..30 {
+        loaded.step(&[]);
+    }
+}

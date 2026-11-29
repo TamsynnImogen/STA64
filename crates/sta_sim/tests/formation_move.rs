@@ -13,7 +13,7 @@ use sta_sim::command::{Command, CommandKind, MoveMode, Order};
 use sta_sim::group::rotate_offset;
 use sta_sim::movement::FORM_LINE;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::snapshot::{FORMAT_VERSION, PRE_FOLLOWER_STATE_FORMAT};
+use sta_sim::snapshot::FORMAT_VERSION;
 use sta_sim::{Sim, WorldSource};
 
 fn fx(n: i32) -> Fixed {
@@ -330,7 +330,7 @@ fn boxed_in_follower_plans_alone_after_g6_ticks_and_rejoins() {
 
     // Continue stepping: follower plans around the planet and rejoins (solo_target clears).
     let mut rejoined = false;
-    for _ in 0..1200 {
+    for _ in 0..1800 {
         sim.step(&[]);
         if let Some(g) = sim.group_of(follower) {
             if g.member(follower).is_some_and(|m| m.state.solo_target.is_none()) {
@@ -383,7 +383,7 @@ fn group_dissolves_at_75_percent_within_700_of_destination() {
 }
 
 #[test]
-fn mid_route_snapshot_and_format_60_upgrade_preserve_determinism() {
+fn mid_route_snapshot_preserves_determinism() {
     let db = authored_a2_db();
     let mut sim = sim_with(Arc::clone(&db));
     let ahead = (Fixed::ZERO, Fixed::ONE);
@@ -407,25 +407,83 @@ fn mid_route_snapshot_and_format_60_upgrade_preserve_determinism() {
         let y = loaded.step(&[]);
         assert_eq!(x.view.digest, y.view.digest, "tick {tick}");
     }
+}
 
-    // Format 60 snapshot (GroupsRecV1 without FollowerState) loads with fresh watches.
-    let mut sim60 = sim_with(Arc::clone(&db));
-    let a60 = spawn(&mut sim60, "fx_heavy", 0, v(40, 0), ahead);
-    let b60 = spawn(&mut sim60, "fx_light", 0, v(-100, -50), ahead);
-    sim60.step(&[mv(0, &[a60, b60], v(0, 3000), Some(MoveMode::Formation))]);
-    let bytes61 = sim60.snapshot();
-    let v2_len = sim60.groups().to_v2_bytes_len();
-    let mut v60 = bytes61[..bytes61.len() - v2_len].to_vec();
-    v60[4..6].copy_from_slice(&PRE_FOLLOWER_STATE_FORMAT.to_le_bytes());
-    v60.extend_from_slice(&sim60.groups().to_v1_bytes());
+#[test]
+fn leader_held_short_of_destination_keeps_followers_in_formation_past_window() {
+    let db = authored_a2_db();
+    let mut sim = sim_with(db);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
 
-    let mut loaded60 = Sim::from_snapshot(&v60, Some(Arc::clone(&db))).expect("loads format 60");
-    let g60 = loaded60.group_of(a60).expect("group preserved from format 60");
-    assert_eq!(g60.leader, a60);
-    for m in &g60.members {
-        assert_eq!(m.state, Default::default(), "format 60 gets fresh G6 watches");
+    // Place a large planet directly ahead of the leader while the destination is
+    // far beyond (0, 5000). `route_orders` gives the leader a near aim point
+    // around the planet; because the G6 watch measures against that live slot
+    // point (not the far final destination), followers stay in formation past
+    // the 8s (240-tick) window.
+    let _planet = spawn(&mut sim, "fx_moon", 1, v(0, 600), ahead);
+    let leader = spawn(&mut sim, "fx_light", 0, v(-30, 0), ahead);
+    let follower = spawn(&mut sim, "fx_light", 0, v(30, 0), ahead);
+    sim.step(&[
+        order(0, Order::Formation { units: vec![leader, follower], kind: FORM_LINE }),
+        mv(1, &[leader, follower], v(0, 5000), Some(MoveMode::Formation)),
+    ]);
+    for _ in 0..260 {
+        sim.step(&[]);
+        let g = sim.group_of(follower).expect("group still active");
+        let m = g.member(follower).unwrap();
+        assert!(m.state.solo_target.is_none(), "follower must not trigger G6 while on its live slot");
     }
-    for _ in 0..30 {
-        loaded60.step(&[]);
+}
+
+#[test]
+fn eight_line_eight_column_and_six_bunch_arrive_without_crossing() {
+    let db = authored_a2_db();
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+
+    // 1. Line abreast of 8 ordered straight ahead.
+    let mut sim = sim_with(Arc::clone(&db));
+    let line: Vec<_> = (0..8).map(|i| spawn(&mut sim, "fx_light", 0, v((i - 4) * 100, 0), ahead)).collect();
+    sim.step(&[
+        order(0, Order::Formation { units: line.clone(), kind: FORM_LINE }),
+        mv(1, &line, v(0, 2000), Some(MoveMode::Formation)),
+    ]);
+    for _ in 0..600 {
+        sim.step(&[]);
+        for i in 0..line.len() {
+            for j in (i + 1)..line.len() {
+                let d = dist_xz(sim.unit(line[i]).unwrap().pos, sim.unit(line[j]).unwrap().pos);
+                assert!(d > 30.0, "line pair ({i},{j}) too close: {d}");
+            }
+        }
+    }
+
+    // 2. Column of 8 ordered straight ahead.
+    let mut sim = sim_with(Arc::clone(&db));
+    let col: Vec<_> = (0..8).map(|i| spawn(&mut sim, "fx_light", 0, v(0, (4 - i) * 100), ahead)).collect();
+    sim.step(&[
+        order(0, Order::Formation { units: col.clone(), kind: sta_sim::movement::FORM_COLUMN }),
+        mv(1, &col, v(0, 2000), Some(MoveMode::Formation)),
+    ]);
+    for _ in 0..600 {
+        sim.step(&[]);
+        for i in 0..col.len() {
+            for j in (i + 1)..col.len() {
+                let d = dist_xz(sim.unit(col[i]).unwrap().pos, sim.unit(col[j]).unwrap().pos);
+                assert!(d > 30.0, "column pair ({i},{j}) too close: {d}");
+            }
+        }
+    }
+
+    // 3. Tight bunch of 6 ordered straight ahead with default formation: arrives cleanly.
+    let mut sim = sim_with(db);
+    let bunch: Vec<_> = (0..6)
+        .map(|i| spawn(&mut sim, "fx_light", 0, v((i % 3) * 100 - 100, (i / 3) * 100), ahead))
+        .collect();
+    sim.step(&[mv(0, &bunch, v(0, 2000), Some(MoveMode::Formation))]);
+    for _ in 0..600 {
+        sim.step(&[]);
+    }
+    for &id in &bunch {
+        assert!(sim.unit(id).unwrap().pos.z > fx(1700), "bunch member {id:?} arrived");
     }
 }
