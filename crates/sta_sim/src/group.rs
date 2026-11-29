@@ -45,6 +45,7 @@
 
 pub mod formation_move;
 pub mod group_move;
+pub mod pace;
 
 use std::collections::BTreeSet;
 

@@ -500,6 +500,7 @@ impl Sim {
         };
         let flows = model.flows_through_waypoints();
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
+        let pace_caps = self.group_pace_caps(caps);
         self.step_drifting_spin();
         let db = self.content.as_deref();
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
@@ -557,6 +558,9 @@ impl Sim {
             {
                 u.stats.max_speed = (own.0 * speed).min(cap.map_or(Fixed::from_bits(i64::MAX), |v| v.0));
                 u.stats.turn_omega = own.2 * turn;
+            }
+            if let Ok(i) = pace_caps.binary_search_by_key(&u.id, |c| c.0) {
+                u.stats.max_speed = u.stats.max_speed.min(pace_caps[i].1);
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.
