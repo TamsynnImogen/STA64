@@ -441,8 +441,20 @@ fn run_mission(
     log: Option<Res<MissionMovieLog>>,
     mut leave: MessageWriter<LeaveMatch>,
     mut notices: MessageWriter<Notice>,
+    mut told_blocked: Local<Option<String>>,
 ) {
     let tick = link.curr().tick;
+    // An end the script asked for that STA64 holds back (it rests on a gap, `sta_mission::api::taint`) is
+    // neither a win nor a loss: the mission goes on. Never silent (#1435): the log has it, the player a notice
+    // (once per reason; the win or the loss path below raises its own for a blocked loss).
+    if run.outcome.is_none()
+        && let sta_mission::runtime::MissionEndState::Blocked(why) = handle.with(|rt| rt.mission_end(tick))
+        && told_blocked.as_deref() != Some(why.as_str())
+    {
+        warn!("mission: {}: the script's end is held back, the mission goes on ({why})", run.campaign);
+        notices.write(Notice::new(Severity::Warn, "The mission's end was held back because it rests on something STA64 does not do yet; the mission goes on. See the log."));
+        *told_blocked = Some(why);
+    }
     // A script that faults may have lost the callback that ends its cineractive: give the player
     // the camera back (the camera, the presentation state and the script hear the same reply).
     let faults = handle.with(|rt| {
