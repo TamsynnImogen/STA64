@@ -583,7 +583,7 @@ impl Weapons {
         events: &mut Vec<SimEvent>,
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &mut rng, &Default::default(), &Default::default(), events);
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &mut rng, &Default::default(), &Default::default(), events, &mut Default::default());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -599,6 +599,7 @@ impl Weapons {
         switches: &crate::switches::SwitchTable,
         alerts: &crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
+        sight: &mut crate::sensors::Memo,
     ) {
         use crate::ship_upgrades::{Effect, ShipUpgrades};
         let upgrades = ShipUpgrades::collect(db, units);
@@ -700,7 +701,7 @@ impl Weapons {
         // as WorldView (which then also leaves out `hidden = 1` units).
         // `invalidAsTarget = 1` units are never picked automatically (SIM-28); an explicit order is not refused (unmeasured).
         // Do not use last tick's view or explored fog.
-        let visibility = crate::sensors::compute(units, Some(db), teams, specials, tick);
+        let visibility = crate::sensors::compute_memo(sight, units, Some(db), teams, specials, tick);
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             // Effect objects (`u_ball_obj`) carry effect spawners, not guns (SIM-28).
