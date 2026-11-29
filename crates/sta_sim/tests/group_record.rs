@@ -340,6 +340,35 @@ fn content_without_formation_data_falls_back_to_sim02_kinds() {
 }
 
 #[test]
+fn plain_move_without_frm_files_and_multi_craft_move_warp_spread_into_groups() {
+    // 1. Non-A1 content without formation files spreads FORM_NONE via BuiltIn::Sheet.
+    let db = Arc::new(sta_content::fake::db());
+    assert!(db.formations().is_empty());
+    let mut sim = sim_with(Arc::clone(&db));
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let a = spawn(&mut sim, "fx_frigate", 0, v(-100, 0), ahead);
+    let b = spawn(&mut sim, "fx_frigate", 0, v(0, 0), ahead);
+    let c = spawn(&mut sim, "fx_frigate", 0, v(100, 0), ahead);
+    sim.step(&[mv(0, &[a, b, c], v(0, 1500), None)]);
+    let g = sim.group_of(a).expect("group created");
+    assert_ne!(g.member(a).unwrap().offset, g.member(b).unwrap().offset);
+    assert_ne!(g.member(b).unwrap().offset, g.member(c).unwrap().offset);
+
+    // 2. Multi-craft Order::MoveWarp creates a group with distinct slot targets.
+    let mut sim_w = sim_with(db);
+    let wa = spawn(&mut sim_w, "fx_cruiser", 0, v(-100, 0), ahead);
+    let wb = spawn(&mut sim_w, "fx_cruiser", 0, v(100, 0), ahead);
+    sim_w.step(&[order(0, Order::MoveWarp { units: vec![wa, wb], to: v(0, 4000), queue: false })]);
+    let gw = sim_w.group_of(wa).expect("MoveWarp creates a group");
+    assert_eq!(gw.members.len(), 2);
+    assert_ne!(
+        sim_w.unit(wa).unwrap().target,
+        sim_w.unit(wb).unwrap().target,
+        "MoveWarp group members must not stack on one point"
+    );
+}
+
+#[test]
 fn member_given_another_order_or_destroyed_leaves_group_and_updates_leader_and_pace() {
     let db = custom_db(Profile::Sta2Classic, "", &sta_content::fake::FORMATION_FILES);
     let mut sim = sim_with(db);

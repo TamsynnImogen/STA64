@@ -1110,8 +1110,28 @@ impl Sim {
             // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
             // unspread move otherwise. Under Armada I (`Sta1Classic`), G3
             // uses a square grid of `ceil(sqrt(n))` cells aligned to map axes.
+            let gate_dest = self.is_gate_destination(cluster_dest);
             let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
-            let (formation_tag, members, leader) = if is_a1 {
+            let (formation_tag, members, leader) = if gate_dest {
+                // A group ordered onto a wormhole gate must target the gate's
+                // centre so every member enters the gate (wormholes.rs).
+                let raw = fallback_slots(FORM_NONE, cluster.members.len());
+                let members: Vec<Member> = cluster
+                    .members
+                    .iter()
+                    .zip(raw)
+                    .enumerate()
+                    .map(|(i, (&entity, (fwd, lat)))| Member {
+                        entity,
+                        slot: i as u16,
+                        rank: i as i32,
+                        offset: Vec3 { x: lat, y: Fixed::ZERO, z: fwd },
+                        state: FollowerState::default(),
+                    })
+                    .collect();
+                let leader = members[0].entity;
+                (GroupFormation::Fallback(FORM_NONE), members, leader)
+            } else if is_a1 {
                 let (members, leader) =
                     a1::assign_a1_slots(self, &cluster.members, centroid, rules.formation_spacing);
                 (GroupFormation::Fallback(FORM_NONE), members, leader)
@@ -1142,10 +1162,46 @@ impl Sim {
                     );
                     (GroupFormation::BuiltIn(BuiltInFormation::Sheet), members, leader)
                 }
+            } else if !explicit_sim02 {
+                // Non-A1 content without formation files and no explicit SIM-02
+                // kind: spread with `BuiltIn::Sheet` so a group never stacks on
+                // one point (stored as `Fallback(FORM_NONE)` to keep snapshot compatibility).
+                let built = Formation::built_in(BuiltIn::Sheet, cluster.members.len());
+                let (members, leader) = if let Some(db) = self.content.as_deref() {
+                    assign_content_slots(
+                        self,
+                        db,
+                        &built,
+                        &cluster.members,
+                        centroid,
+                        cluster_dest,
+                        rules.formation_spacing,
+                    )
+                } else {
+                    let members: Vec<Member> = cluster
+                        .members
+                        .iter()
+                        .zip(built.slots.iter())
+                        .enumerate()
+                        .map(|(i, (&entity, s))| Member {
+                            entity,
+                            slot: i as u16,
+                            rank: s.rank,
+                            offset: Vec3 {
+                                x: s.offset.x * rules.formation_spacing,
+                                y: s.offset.y * rules.formation_spacing,
+                                z: s.offset.z * rules.formation_spacing,
+                            },
+                            state: FollowerState::default(),
+                        })
+                        .collect();
+                    let leader = members[0].entity;
+                    (members, leader)
+                };
+                (GroupFormation::Fallback(FORM_NONE), members, leader)
             } else {
-                // Content without formation data, or explicit SIM-02 kind (1..=3):
-                // SIM-02's hard-coded kinds as fallback (G3).
-                let kind = if cluster.formation <= FORM_WEDGE { cluster.formation } else { FORM_NONE };
+                // Explicit SIM-02 kind (1..=3) on content without formation data.
+                let kind = cluster.formation;
                 let raw = fallback_slots(kind, cluster.members.len());
                 let members: Vec<Member> = cluster
                     .members
@@ -1164,7 +1220,7 @@ impl Sim {
                 (GroupFormation::Fallback(kind), members, leader)
             };
 
-            let has_offsets = is_a1 || !matches!(formation_tag, GroupFormation::Fallback(FORM_NONE));
+            let has_offsets = !gate_dest;
             if resolved_mode == MoveMode::Group && start_now {
                 let leader_offset = members
                     .iter()
@@ -1234,7 +1290,7 @@ impl Sim {
         }
         let units: &[EntityId] = match order {
             // Handled by `plan_group_move` before targets are written.
-            Order::Move { .. } => return,
+            Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders
             // do not interrupt an active movement group.
             Order::Formation { .. }
@@ -1247,7 +1303,6 @@ impl Sim {
             | Order::CancelBuild { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
-            | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
