@@ -59,10 +59,13 @@ pub enum Action {
     GridToggle,
     /// Toggle the cinematic view (stock `Input.map` binds it to CapsLock).
     ToggleTactical,
+    /// Held while giving a group move order to flip between formation and group move
+    /// (ADR 0011 G4; `Input.map` binds `control` to Control in all four games).
+    MoveModeModifier,
 }
 
 impl Action {
-    pub const ALL: [Action; 27] = [
+    pub const ALL: [Action; 28] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -90,6 +93,7 @@ impl Action {
         Action::PointDefence,
         Action::GridToggle,
         Action::ToggleTactical,
+        Action::MoveModeModifier,
     ];
 
     pub fn name(self) -> String {
@@ -113,6 +117,7 @@ impl Action {
             Action::SelectNextShip => "select_next_ship".into(),
             Action::GridToggle => "grid_toggle".into(),
             Action::ToggleTactical => "toggle_tactical".into(),
+            Action::MoveModeModifier => "move_mode_modifier".into(),
         }
     }
 
@@ -158,6 +163,7 @@ impl Default for KeyBindings {
         m.insert(Action::SelectNextShip, vec![KeyCode::BracketLeft]);
         m.insert(Action::GridToggle, vec![KeyCode::KeyG]);
         m.insert(Action::ToggleTactical, vec![KeyCode::CapsLock]);
+        m.insert(Action::MoveModeModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
@@ -314,5 +320,18 @@ mod tests {
         );
         b.rebind(Action::ToggleTactical, KeyCode::KeyZ);
         assert_eq!(KeyBindings::from_text(&b.to_text()), b);
+    }
+
+    #[test]
+    fn move_mode_modifier_defaults_and_rebinding_survive_settings_text() {
+        let mut b = KeyBindings::default();
+        assert_eq!(b.keys(Action::MoveModeModifier), [KeyCode::ControlLeft, KeyCode::ControlRight]);
+        assert_eq!(Action::from_name("move_mode_modifier"), Some(Action::MoveModeModifier));
+        assert_eq!(
+            KeyBindings::from_text("stop = KeyS\n").keys(Action::MoveModeModifier),
+            [KeyCode::ControlLeft, KeyCode::ControlRight]
+        );
+        b.rebind(Action::MoveModeModifier, KeyCode::KeyM);
+        assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::MoveModeModifier), [KeyCode::KeyM]);
     }
 }
