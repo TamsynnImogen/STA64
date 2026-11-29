@@ -637,7 +637,7 @@ mod tests {
         }
         assert_eq!(sim.tick, 300);
         assert_eq!(sim.units.len(), 6);
-        assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0xe6a7_176c_1878_2b08);
+        assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0x386c_1715_06df_f9f3);
         (sim.digest(), log)
     }
 
@@ -668,7 +668,7 @@ mod tests {
                 .any(|(_, e)| matches!(e, SimEvent::Rejected { .. })),
             "{log:?}"
         );
-        assert_eq!(digest, 0x550e_ebd8_751d_8ed5);
+        assert_eq!(digest, 0x4341_939d_e9ba_c1de);
     }
 
     #[test]

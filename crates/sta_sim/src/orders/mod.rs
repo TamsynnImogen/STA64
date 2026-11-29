@@ -310,7 +310,10 @@ impl Sim {
             }
             // Not queued (the queued one was appended above): the course is replaced.
             Order::MoveWarp { to, .. } => {
-                for &id in &ids {
+                let mut warp_ids = ids.clone();
+                warp_ids.sort();
+                warp_ids.dedup();
+                for &id in &warp_ids {
                     // Not under `warp_shape`: a craft at warp follows the new order at warp
                     // (measured), so nothing ends here.
                     if self.approach_warp.contains(id)
@@ -325,8 +328,14 @@ impl Sim {
                             self.approach_warp.end(id);
                         }
                     }
-                    self.set_target(id, Some(*to));
                     self.scripted.rows.insert(id, Job::Warp);
+                }
+                let routes = self.plan_group_move(&warp_ids, *to, false, None);
+                for (id, pts) in routes {
+                    if let Some(&first) = pts.first() {
+                        self.set_target(id, Some(first));
+                        self.movement.set_waypoints(id, pts[1..].to_vec());
+                    }
                 }
             }
             Order::Guard { ward, .. } => {
