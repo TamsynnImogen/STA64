@@ -43,7 +43,10 @@
 //!   the lowest-rank remaining member takes over without recomputing offsets
 //!   (G9, INTERIM for all profiles until TOOL-26/TOOL-27).
 
+pub mod a1;
 pub mod formation_move;
+pub mod group_move;
+pub mod pace;
 
 use std::collections::BTreeSet;
 
@@ -281,9 +284,15 @@ pub(crate) struct GroupsRec {
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
     groups: Vec<Group>,
+    warned_relative_to_ship: bool,
 }
 
 impl Groups {
+    /// Whether this simulation has logged the once-per-run warning for
+    /// `FORMATIONS_RELATIVE_TO_SHIP = 1` under Armada I (SIM-80, ADR 0011 G8).
+    pub fn warned_a1_relative_to_ship(&self) -> bool {
+        self.warned_relative_to_ship
+    }
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
@@ -321,15 +330,25 @@ impl Groups {
 
     /// Active group members' assigned slot targets, ascending by [`EntityId`],
     /// so the client can draw each ship's sim-assigned waypoint line.
-    pub(crate) fn target_rows(&self, units: &Entities) -> Vec<(EntityId, Vec3)> {
+    pub(crate) fn target_rows(&self, units: &Entities, is_a1: bool) -> Vec<(EntityId, Vec3)> {
         let mut rows = Vec::new();
         for g in &self.groups {
             if g.mode == MoveMode::Formation {
                 let leader_u = units.get(g.leader);
                 let anchor = leader_u
                     .and_then(|u| u.target)
-                    .unwrap_or_else(|| leader_destination_target(g, leader_u.map_or(g.destination, |u| u.pos)));
-                let heading = leader_u.map_or((Fixed::ZERO, Fixed::ONE), |u| u.heading);
+                    .unwrap_or_else(|| {
+                        leader_destination_target(
+                            g,
+                            leader_u.map_or(g.destination, |u| u.pos),
+                            is_a1,
+                        )
+                    });
+                let heading = if is_a1 {
+                    (Fixed::ZERO, Fixed::ONE)
+                } else {
+                    leader_u.map_or((Fixed::ZERO, Fixed::ONE), |u| u.heading)
+                };
                 let leader_offset = g.leader_member().offset;
                 for m in &g.members {
                     let target = if m.entity == g.leader {
@@ -377,7 +396,12 @@ impl Groups {
     /// remaining member takes over (G9) and `Some((new_leader, dest))` is
     /// returned for a `MoveMode::Formation` group so it takes over the stored
     /// destination; pace speeds are recomputed (G7, G10). An empty group is dropped.
-    pub(crate) fn leave(&mut self, id: EntityId, units: &Entities) -> Option<(EntityId, Vec3)> {
+    pub(crate) fn leave(
+        &mut self,
+        id: EntityId,
+        units: &Entities,
+        is_a1: bool,
+    ) -> Option<(EntityId, Vec3)> {
         let pos = self.groups.iter().position(|g| g.contains(id))?;
         let g = &mut self.groups[pos];
         if let Ok(idx) = g.members.binary_search_by_key(&id, |m| m.entity) {
@@ -389,10 +413,14 @@ impl Groups {
         }
         let mut takeover = None;
         if g.leader == id {
-            g.elect_leader();
+            if is_a1 {
+                a1::elect_a1_leader(g, units);
+            } else {
+                g.elect_leader();
+            }
             if g.mode == MoveMode::Formation {
                 let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
-                takeover = Some((g.leader, leader_destination_target(g, leader_pos)));
+                takeover = Some((g.leader, leader_destination_target(g, leader_pos, is_a1)));
             }
         }
         g.recompute_pace(units);
@@ -546,7 +574,7 @@ impl Groups {
                 return Err("group leader is not a member");
             }
         }
-        Ok(Groups { groups: rec.groups })
+        Ok(Groups { groups: rec.groups, warned_relative_to_ship: false })
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -612,12 +640,16 @@ impl Groups {
 }
 
 /// Target for a newly promoted leader taking over `g`'s stored destination (G9).
-fn leader_destination_target(g: &Group, leader_pos: Vec3) -> Vec3 {
-    if matches!(g.formation, GroupFormation::Fallback(FORM_NONE)) {
+fn leader_destination_target(g: &Group, leader_pos: Vec3, is_a1: bool) -> Vec3 {
+    if !is_a1 && matches!(g.formation, GroupFormation::Fallback(FORM_NONE)) {
         return g.destination;
     }
-    let bearing = unit_vec_xz(g.destination.x - leader_pos.x, g.destination.z - leader_pos.z)
-        .unwrap_or((Fixed::ZERO, Fixed::ONE));
+    let bearing = if is_a1 {
+        (Fixed::ZERO, Fixed::ONE)
+    } else {
+        unit_vec_xz(g.destination.x - leader_pos.x, g.destination.z - leader_pos.z)
+            .unwrap_or((Fixed::ZERO, Fixed::ONE))
+    };
     let rot = rotate_offset(g.leader_member().offset, bearing);
     Vec3 {
         x: g.destination.x + rot.x,
@@ -990,7 +1022,8 @@ impl Sim {
     /// Remove `id` from its group, and if a new leader takes over a formation
     /// group, give it the stored destination (G9).
     pub(crate) fn leave_group(&mut self, id: EntityId) {
-        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units)
+        let is_a1 = a1::is_a1_profile(self.content.as_deref());
+        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units, is_a1)
             && formation_move::is_formation_move_profile(self.content.as_deref())
             && let Some(u) = self.units.get_mut(new_leader)
         {
@@ -999,20 +1032,22 @@ impl Sim {
     }
 
     /// Create movement group(s) for a move order to `ids` (ascending, non-empty)
-    /// and return each craft's initial target `(id, dest)`.
+    /// and return each craft's initial route `(id, waypoints)` (non-empty).
     ///
     /// - One craft (`ids.len() == 1`) leaves any old group (when starting
     ///   immediately) and gets no group (G1).
     /// - More than one craft clusters by formation and `cluster_radius`,
     ///   assigns side-by-side destinations and formation slots (G1, G2, G3, G4),
     ///   and records each cluster as a [`Group`] when the move starts now.
+    /// - In `MoveMode::Group` (Armada II family), followers receive the leader's
+    ///   captured route shifted by each leg's rotated offset (G5, SIM-79).
     pub(crate) fn plan_group_move(
         &mut self,
         ids: &[EntityId],
         to: Vec3,
         queue: bool,
         mode: Option<MoveMode>,
-    ) -> Vec<(EntityId, Vec3)> {
+    ) -> Vec<(EntityId, Vec<Vec3>)> {
         let is_idle = |sim: &Sim, id: EntityId| {
             sim.unit(id).is_some_and(|u| u.target.is_none()) && sim.weapons.attack_of(id).is_none()
         };
@@ -1022,7 +1057,7 @@ impl Sim {
             if !queue || is_idle(self, id) {
                 self.leave_group(id);
             }
-            return vec![(id, to)];
+            return vec![(id, vec![to])];
         }
 
         // INTERIM / known gap (SIM-76): a queued multi-craft move appends
@@ -1047,22 +1082,60 @@ impl Sim {
         let resolved_mode = MoveMode::resolve(mode, &rules);
         let has_formations = self.content.as_deref().is_some_and(|db| !db.formations().is_empty());
 
+        let is_a1 = a1::is_a1_profile(self.content.as_deref());
+        if is_a1 && rules.formations_relative_to_ship && !self.groups.warned_relative_to_ship {
+            self.groups.warned_relative_to_ship = true;
+            eprintln!(
+                "warning: FORMATIONS_RELATIVE_TO_SHIP = 1 is not measured for Armada I; \
+                 keeping axis-aligned offsets (behaviour of 0)"
+            );
+        }
+
         let clusters = build_clusters(self, ids, rules.cluster_radius);
         let dests = cluster_destinations(&clusters, to, rules.formation_spacing);
 
-        let mut targets: Vec<(EntityId, Vec3)> = Vec::with_capacity(ids.len());
+        let mut targets: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(ids.len());
         for (cluster, cluster_dest) in clusters.into_iter().zip(dests) {
             let centroid = cluster.centroid();
-            let bearing = unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z)
-                .unwrap_or((Fixed::ZERO, Fixed::ONE));
+            let bearing = if is_a1 {
+                (Fixed::ZERO, Fixed::ONE)
+            } else {
+                unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z)
+                    .unwrap_or((Fixed::ZERO, Fixed::ONE))
+            };
 
             // Explicit SIM-02 kinds (`FORM_LINE`, `FORM_COLUMN`, `FORM_WEDGE`)
             // keep their SIM-02 layout on every profile until UI-54 replaces
             // the HUD formations page. `FORM_NONE` (0) uses content formation 0
             // (else BuiltIn::Sheet) when formation files exist, or SIM-02's
-            // unspread move otherwise.
+            // unspread move otherwise. Under Armada I (`Sta1Classic`), G3
+            // uses a square grid of `ceil(sqrt(n))` cells aligned to map axes.
+            let gate_dest = self.is_gate_destination(cluster_dest);
             let explicit_sim02 = cluster.formation > FORM_NONE && cluster.formation <= FORM_WEDGE;
-            let (formation_tag, members, leader) = if has_formations && !explicit_sim02 {
+            let (formation_tag, members, leader) = if gate_dest {
+                // A group ordered onto a wormhole gate must target the gate's
+                // centre so every member enters the gate (wormholes.rs).
+                let raw = fallback_slots(FORM_NONE, cluster.members.len());
+                let members: Vec<Member> = cluster
+                    .members
+                    .iter()
+                    .zip(raw)
+                    .enumerate()
+                    .map(|(i, (&entity, (fwd, lat)))| Member {
+                        entity,
+                        slot: i as u16,
+                        rank: i as i32,
+                        offset: Vec3 { x: lat, y: Fixed::ZERO, z: fwd },
+                        state: FollowerState::default(),
+                    })
+                    .collect();
+                let leader = members[0].entity;
+                (GroupFormation::Fallback(FORM_NONE), members, leader)
+            } else if is_a1 {
+                let (members, leader) =
+                    a1::assign_a1_slots(self, &cluster.members, centroid, rules.formation_spacing);
+                (GroupFormation::Fallback(FORM_NONE), members, leader)
+            } else if has_formations && !explicit_sim02 {
                 let db = self.content.as_deref().expect("checked above");
                 let requested_id = decode_content_formation_kind(cluster.formation).unwrap_or(0);
                 if let Some(f) = db.formations().by_id(requested_id) {
@@ -1089,10 +1162,46 @@ impl Sim {
                     );
                     (GroupFormation::BuiltIn(BuiltInFormation::Sheet), members, leader)
                 }
+            } else if !explicit_sim02 {
+                // Non-A1 content without formation files and no explicit SIM-02
+                // kind: spread with `BuiltIn::Sheet` so a group never stacks on
+                // one point (stored as `Fallback(FORM_NONE)` to keep snapshot compatibility).
+                let built = Formation::built_in(BuiltIn::Sheet, cluster.members.len());
+                let (members, leader) = if let Some(db) = self.content.as_deref() {
+                    assign_content_slots(
+                        self,
+                        db,
+                        &built,
+                        &cluster.members,
+                        centroid,
+                        cluster_dest,
+                        rules.formation_spacing,
+                    )
+                } else {
+                    let members: Vec<Member> = cluster
+                        .members
+                        .iter()
+                        .zip(built.slots.iter())
+                        .enumerate()
+                        .map(|(i, (&entity, s))| Member {
+                            entity,
+                            slot: i as u16,
+                            rank: s.rank,
+                            offset: Vec3 {
+                                x: s.offset.x * rules.formation_spacing,
+                                y: s.offset.y * rules.formation_spacing,
+                                z: s.offset.z * rules.formation_spacing,
+                            },
+                            state: FollowerState::default(),
+                        })
+                        .collect();
+                    let leader = members[0].entity;
+                    (members, leader)
+                };
+                (GroupFormation::Fallback(FORM_NONE), members, leader)
             } else {
-                // Content without formation data, or explicit SIM-02 kind (1..=3):
-                // SIM-02's hard-coded kinds as fallback (G3).
-                let kind = if cluster.formation <= FORM_WEDGE { cluster.formation } else { FORM_NONE };
+                // Explicit SIM-02 kind (1..=3) on content without formation data.
+                let kind = cluster.formation;
                 let raw = fallback_slots(kind, cluster.members.len());
                 let members: Vec<Member> = cluster
                     .members
@@ -1111,18 +1220,43 @@ impl Sim {
                 (GroupFormation::Fallback(kind), members, leader)
             };
 
-            for m in &members {
-                let target = if matches!(formation_tag, GroupFormation::Fallback(FORM_NONE)) {
-                    cluster_dest
-                } else {
-                    let rot = rotate_offset(m.offset, bearing);
+            let has_offsets = !gate_dest;
+            if resolved_mode == MoveMode::Group && start_now {
+                let leader_offset = members
+                    .iter()
+                    .find(|m| m.entity == leader)
+                    .map_or(Vec3::ZERO, |m| m.offset);
+                let leader_dest = if has_offsets {
+                    let rot = rotate_offset(leader_offset, bearing);
                     Vec3 {
                         x: cluster_dest.x + rot.x,
                         y: cluster_dest.y + rot.y,
                         z: cluster_dest.z + rot.z,
                     }
+                } else {
+                    cluster_dest
                 };
-                targets.push((m.entity, target));
+                targets.extend(self.group_move_routes(
+                    &members,
+                    leader,
+                    leader_dest,
+                    cluster_dest,
+                    has_offsets,
+                ));
+            } else {
+                for m in &members {
+                    let target = if !has_offsets {
+                        cluster_dest
+                    } else {
+                        let rot = rotate_offset(m.offset, bearing);
+                        Vec3 {
+                            x: cluster_dest.x + rot.x,
+                            y: cluster_dest.y + rot.y,
+                            z: cluster_dest.z + rot.z,
+                        }
+                    };
+                    targets.push((m.entity, vec![target]));
+                }
             }
 
             if start_now {
@@ -1156,7 +1290,7 @@ impl Sim {
         }
         let units: &[EntityId] = match order {
             // Handled by `plan_group_move` before targets are written.
-            Order::Move { .. } => return,
+            Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders
             // do not interrupt an active movement group.
             Order::Formation { .. }
@@ -1169,7 +1303,6 @@ impl Sim {
             | Order::CancelBuild { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
-            | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
@@ -1202,6 +1335,7 @@ impl Sim {
             return;
         }
         let rules = self.group_rules();
+        let is_a1 = a1::is_a1_profile(self.content.as_deref());
         let formation_profile = formation_move::is_formation_move_profile(self.content.as_deref());
         let mut i = 0;
         while i < self.groups.groups.len() {
@@ -1250,12 +1384,18 @@ impl Sim {
                         let g = &mut self.groups.groups[i];
                         let mut takeover = None;
                         if !g.contains(g.leader) {
-                            g.elect_leader();
+                            if is_a1 {
+                                a1::elect_a1_leader(g, &self.units);
+                            } else {
+                                g.elect_leader();
+                            }
                             if formation_profile && g.mode == MoveMode::Formation {
                                 let leader_pos =
                                     self.units.get(g.leader).map_or(g.destination, |u| u.pos);
-                                takeover =
-                                    Some((g.leader, leader_destination_target(g, leader_pos)));
+                                takeover = Some((
+                                    g.leader,
+                                    leader_destination_target(g, leader_pos, is_a1),
+                                ));
                             }
                         }
                         g.recompute_pace(&self.units);

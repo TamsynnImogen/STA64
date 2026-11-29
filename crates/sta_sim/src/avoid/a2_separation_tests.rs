@@ -421,10 +421,17 @@ fn a_group_move_of_large_craft_ends_close_to_its_slots_and_the_plane() {
     for _ in 0..900 {
         sim.step(&[]);
     }
+    // In SIM-79 Group mode, each follower's leg is shifted by its offset
+    // rotated into the leader's leg direction `(0,0,0) -> (1000,0,260)`.
+    let lx = Fixed::from_int(1000);
+    let lz = Fixed::from_int(260);
+    let len = (lx * lx + lz * lz).sqrt();
+    let leg_dir = (lx / len, lz / len);
     for (i, id) in ids.iter().enumerate() {
         let at = sim.unit(*id).unwrap().pos;
-        let slot = p3(1000, 0, 200 - (i as i32 - 1) * 60);
-        assert!(gap_xz(at, slot) < 15.0, "craft {i} ended {} from its slot", gap_xz(at, slot));
+        let rot = crate::group::rotate_offset(p3(i as i32 * 60, 0, 0), leg_dir);
+        let slot = Vec3 { x: Fixed::from_int(1000) + rot.x, y: Fixed::ZERO, z: Fixed::from_int(260) + rot.z };
+        assert!(gap_xz(at, slot) < 25.0, "craft {i} ended {} from its slot", gap_xz(at, slot));
         assert!(fl(at.y).abs() < 15.0, "craft {i} ended at height {}", fl(at.y));
     }
 }

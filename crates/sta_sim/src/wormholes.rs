@@ -103,6 +103,14 @@ impl Sim {
         pairs
     }
 
+    /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
+    pub(crate) fn is_gate_destination(&self, dest: Vec3) -> bool {
+        let on_gate = Fixed::from_int(ON_GATE);
+        self.gate_pairs()
+            .into_iter()
+            .any(|(gate, _)| self.units.get(gate).is_some_and(|g| flat_distance(g.pos, dest) <= on_gate))
+    }
+
     /// Craft flying their last leg onto a paired gate: `(craft, gate, partner)`. Asked before
     /// the tick's routing and movement, while the target is still the ordered one.
     pub(crate) fn wormhole_goers(&self) -> Vec<(EntityId, EntityId, EntityId)> {

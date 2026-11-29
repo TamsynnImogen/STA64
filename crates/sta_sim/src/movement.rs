@@ -161,6 +161,11 @@ pub(crate) fn fallback_slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
 }
 
 impl Sim {
+    /// Queued course (waypoints and formation preference) of `id`, if any.
+    pub fn course(&self, id: EntityId) -> Option<&Course> {
+        self.movement.course(id)
+    }
+
     /// Run after the whole command batch and after late target writers. A later
     /// ForceOntoMap edit in the same batch therefore governs every resolved leg.
     pub(crate) fn constrain_targets(&mut self) {
@@ -236,16 +241,17 @@ impl Sim {
     }
 
     fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool, mode: Option<crate::command::MoveMode>) {
-        // SIM-76 (ADR 0011 G1-G4): build movement group(s) and compute each craft's destination.
-        let targets = self.plan_group_move(ids, to, queue, mode);
-        for (id, dest) in targets {
+        // SIM-76..SIM-79 (ADR 0011 G1-G5): build movement group(s) and compute each craft's route.
+        let routes = self.plan_group_move(ids, to, queue, mode);
+        for (id, pts) in routes {
+            let Some(&first) = pts.first() else { continue };
             // An attacking craft is busy: a queued leg waits for the attack (SIM-36).
             let idle = self.unit(id).is_some_and(|u| u.target.is_none()) && self.weapons.attack_of(id).is_none();
             if queue && !idle {
-                self.movement.edit(id, |c| c.waypoints.push(dest));
+                self.movement.edit(id, |c| c.waypoints.extend(pts));
             } else {
-                self.set_target(id, Some(dest));
-                self.movement.edit(id, |c| c.waypoints.clear());
+                self.set_target(id, Some(first));
+                self.movement.set_waypoints(id, pts[1..].to_vec());
             }
         }
     }
