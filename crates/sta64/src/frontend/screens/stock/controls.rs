@@ -85,6 +85,7 @@ fn action_label(action: Action) -> String {
         Action::SelectNextShip => tr("Select damaged ships (Roots) / next ship"),
         Action::GridToggle => tr("Cycle map grid (with reveal modifier)"),
         Action::ToggleTactical => tr("Toggle cinematic view"),
+        Action::MoveModeModifier => tr("Move-mode modifier"),
     }
 }
 

@@ -192,7 +192,10 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     }
-    if page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_))) {
+    if page == Page::Formations
+        && buttons.iter().any(|b| matches!(b.act, Act::Formation(_)))
+        && feed.content.as_deref().is_none_or(|db| db.formations().is_empty())
+    {
         let formations: Vec<_> = native.formations().collect();
         if !formations.is_empty() {
             buttons.retain(|b| !matches!(b.act, Act::Formation(_)));
