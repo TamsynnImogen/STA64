@@ -143,6 +143,10 @@ pub(crate) struct Cache {
     next: u64,
     /// Grids built (not found), for the tests.
     builds: u64,
+    /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
+    /// memos that is outside the digest and the snapshot and is built empty on load; it has
+    /// nothing to do with path planning.
+    pub(crate) sight: crate::sensors::Memo,
 }
 
 impl std::fmt::Debug for Cache {
