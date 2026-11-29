@@ -185,7 +185,7 @@ impl Sim {
         self.switches.remove(id);
         self.alerts.remove(id);
         self.dying.remove(id);
-        self.groups.leave(id, &self.units);
+        self.leave_group(id);
         if let Some(by) = destroyed_by {
             self.events.push(SimEvent::Destroyed { id, by });
         }

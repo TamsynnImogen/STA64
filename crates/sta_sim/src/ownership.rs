@@ -61,7 +61,7 @@ impl Sim {
         self.weapons.stop_attack(&self.units, from, &[id]);
         self.economy.cancel(&self.units, from, &[id]);
         self.movement.clear(id);
-        self.groups.leave(id, &self.units);
+        self.leave_group(id);
         self.production.clear_builder_rally(id);
         if perceived == to {
             self.perception.remove(id);

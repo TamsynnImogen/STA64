@@ -4,17 +4,18 @@
 //! Evidence: read from the executable, static, not measured (TOOL-26); the
 //! leader's grid-radius choice (largest body radius in the group) is STA64's.
 
-use sta_content::{ContentDb, Profile};
+use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
 use crate::Sim;
 use crate::command::MoveMode;
+use crate::group::a1::is_a1_profile;
 use crate::group::{FollowerState, dist_sq_xz, rotate_offset};
 
-/// Whether `db` uses the Armada II family formation-move rules (Armada I has
-/// its own rules in SIM-80).
-pub(crate) fn is_formation_move_profile(db: Option<&ContentDb>) -> bool {
-    db.is_none_or(|d| d.profile() != Profile::Sta1Classic)
+/// Whether `db` runs in-transit formation following (Armada II family,
+/// Native, and Armada I under SIM-80 with G6 as STA64's own).
+pub(crate) fn is_formation_move_profile(_db: Option<&ContentDb>) -> bool {
+    true
 }
 
 /// Exact horizontal XZ distance between `a` and `b`, overflow-free on large maps.
@@ -100,6 +101,7 @@ impl Sim {
             return;
         }
         let rules = self.group_rules();
+        let is_a1 = is_a1_profile(self.content.as_deref());
         let far_limit = rules.stuck_far_seconds.saturating_mul(TICK_HZ).max(1);
         let near_limit = rules.stuck_near_seconds.saturating_mul(TICK_HZ).max(1);
         let arrive_floor = crate::kinematics::arrive_distance();
@@ -112,7 +114,11 @@ impl Sim {
                 continue;
             };
             let leader_anchor = leader.target.unwrap_or(leader.pos);
-            let leader_heading = leader.heading;
+            let leader_heading = if is_a1 {
+                (Fixed::ZERO, Fixed::ONE)
+            } else {
+                leader.heading
+            };
             let leader_offset = g.leader_member().offset;
 
             for m in &mut g.members {
