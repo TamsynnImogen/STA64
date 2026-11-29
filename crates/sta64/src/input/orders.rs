@@ -94,6 +94,7 @@ pub fn order(
         me,
         own: &own,
         queue_mod: bindings.pressed(Action::AddModifier, &keys),
+        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
         warp: world_warp(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(view, content.as_deref().map(|c| &*c.0)),
     };
     let mut acks = Vec::new();
@@ -139,8 +140,30 @@ pub(crate) struct Ground<'a> {
     pub own: &'a [EntityId],
     /// The queue modifier is held.
     pub queue_mod: bool,
+    /// The move-mode modifier is held (flips between formation and group move, ADR 0011 G4).
+    pub mode_flip: bool,
     /// A plain move goes out as a warp move (the minimap's rule).
     pub warp: bool,
+}
+
+/// Move mode for a ground move order (ADR 0011 G4): `None` for a single unit, otherwise the
+/// content's default mode flipped when the move-mode modifier is held.
+pub(crate) fn group_move_mode(
+    content: Option<&sta_content::ContentDb>,
+    unit_count: usize,
+    mode_flip: bool,
+) -> Option<sta_sim::command::MoveMode> {
+    if unit_count <= 1 {
+        return None;
+    }
+    let default_formation = content
+        .map_or_else(|| sta_content::GroupRules::defaults(sta_content::Profile::Native), sta_content::ContentDb::group_rules)
+        .default_to_formation_move;
+    Some(if default_formation ^ mode_flip {
+        sta_sim::command::MoveMode::Formation
+    } else {
+        sta_sim::command::MoveMode::Group
+    })
 }
 
 /// Where a ground order goes.
@@ -159,7 +182,7 @@ pub(crate) struct OrderOut<'a> {
 /// main view's click and of the minimap's, so the queue modifier, the formation and the
 /// acknowledgement are alike.
 pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
-    let Ground { content, view, me, own, queue_mod: shift, warp } = *g;
+    let Ground { content, view, me, own, queue_mod: shift, mode_flip, warp } = *g;
     if super::context::rally_builders(content, view, me, own) {
         return;
     }
@@ -183,7 +206,8 @@ pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
             out.targets.0.insert(*id, to);
         }
     }
-    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode: None } };
+    let mode = group_move_mode(content, units.len(), mode_flip);
+    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
     out.queue.0.push(CommandKind::Order(order));
     out.issued.push(OrderIssued { units, kind: OrderKind::Move });
 }
@@ -265,6 +289,7 @@ pub fn radar_order(
         me: link.player(),
         own: &own,
         queue_mod: bindings.pressed(Action::AddModifier, &keys),
+        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
         warp: !minimap_plain(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
     };
     let mut acks = Vec::new();
@@ -588,7 +613,7 @@ mod tests {
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, msgs) = click(&mut app, false);
         let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: None })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a, b]));
         // INTERIM: every ship's line ends at the point the player clicked.
         let targets = &app.world().resource::<OrderTargets>().0;
@@ -602,7 +627,7 @@ mod tests {
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, _) = click(&mut app, true);
         let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: true, mode: None })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: true, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         assert!(app.world().resource::<OrderTargets>().0.is_empty());
     }
 
@@ -845,7 +870,7 @@ mod tests {
         assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: None })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
         assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
     }
@@ -866,7 +891,7 @@ mod tests {
             .map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), SimVec3::from_f32([5000.0 + 80.0 * i as f32, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE)).unwrap())
             .collect();
         let view = sim.view();
-        let ground = Ground { content: Some(&*db), view: &view, me: PlayerId(0), own: &ids, queue_mod: false, warp: false };
+        let ground = Ground { content: Some(&*db), view: &view, me: PlayerId(0), own: &ids, queue_mod: false, mode_flip: false, warp: false };
         let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
         ground_order(&ground, GroundAt::Map(Vec2::new(5000.0, 7000.0)), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
         assert_eq!(queue.0.len(), 1, "one order for the selection");
@@ -963,7 +988,7 @@ mod tests {
         let (app, [a, ..]) = app();
         let view = app.world().resource::<SimLink>().curr().clone();
         let own = [a];
-        let ground = Ground { content: None, view: &view, me: PlayerId(0), own: &own, queue_mod: false, warp: false };
+        let ground = Ground { content: None, view: &view, me: PlayerId(0), own: &own, queue_mod: false, mode_flip: false, warp: false };
         let mut orders = Vec::new();
         for at in [GroundAt::Ray(Ray3d::new(Vec3::new(200.0, 1000.0, -300.0), Dir3::NEG_Y)), GroundAt::Map(Vec2::new(200.0, 300.0))] {
             let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
@@ -1009,5 +1034,39 @@ mod tests {
         // Without a rectangle the whole square is the map.
         let whole = RadarState { map: Some(map), ..default() };
         assert!(click_at(&whole, map, Vec2::new(0.0, 0.4), SEC).inside_map);
+    }
+
+    #[test]
+    fn group_move_mode_follows_content_default_and_flips_while_modifier_is_held() {
+        use sta_sim::command::MoveMode;
+        for (profile, default_mode, flipped_mode) in [
+            (sta_content::Profile::Sta2Classic, MoveMode::Formation, MoveMode::Group),
+            (sta_content::Profile::Fo3, MoveMode::Group, MoveMode::Formation),
+            (sta_content::Profile::Sta1Classic, MoveMode::Group, MoveMode::Formation),
+        ] {
+            let (mut app, [a, b, _]) = app();
+            let db = sta_content::ContentDb::builder()
+                .profile(profile)
+                .build()
+                .unwrap()
+                .with_formations(sta_content::fake::formations());
+            app.insert_resource(ContentRes(std::sync::Arc::new(db)));
+            app.insert_resource(Selection(vec![a, b]));
+            aim_at(&mut app, 200.0, -300.0);
+            let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(default_mode) })], "{profile:?}");
+
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(flipped_mode) })], "{profile:?} held");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ControlLeft);
+
+            app.world_mut().resource_mut::<KeyBindings>().rebind(Action::MoveModeModifier, KeyCode::KeyM);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyM);
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(flipped_mode) })], "{profile:?} rebound");
+        }
     }
 }

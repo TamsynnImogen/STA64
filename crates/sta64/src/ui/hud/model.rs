@@ -786,6 +786,24 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     let caps = commands::shared(feed);
     let builder = build_enabled(feed, &caps).then(|| builder(feed)).flatten();
     if page == Page::Formations && caps.move_order {
+        if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            return vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back"))];
+        }
+        if let Some(db) = feed.content.as_deref().filter(|db| !db.formations().is_empty()) {
+            let mut out = Vec::new();
+            for (slot, (f, kind)) in db
+                .formations()
+                .iter()
+                .filter_map(|f| f.id.and_then(sta_sim::group::content_formation_kind).map(|k| (f, k)))
+                .enumerate()
+            {
+                let Some(cell) = (0..capacity).filter(|c| *c != BACK_CELL).nth(slot) else { continue };
+                out.push(button(cell, &f.name, Act::Formation(kind), &tooltip_key("Choose formation")));
+            }
+            out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back")));
+            out.sort_by_key(|b| b.cell);
+            return out;
+        }
         return vec![
             button(0, &tr("Line"), Act::Formation(FORM_LINE), &tooltip_key("Formation: line")),
             button(1, &tr("Column"), Act::Formation(FORM_COLUMN), &tooltip_key("Formation: column")),
@@ -895,7 +913,9 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     }
     if caps.move_order {
         out.push(button(2, &tr("Move"), Act::Target(TargetMode::Move), &tooltip_key("Move")));
-        out.push(button(7, &tr("Formations"), Act::OpenFormations, &tooltip_key("Choose formation")));
+        if !feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            out.push(button(7, &tr("Formations"), Act::OpenFormations, &tooltip_key("Choose formation")));
+        }
     }
     if caps.stop {
         out.push(button(6, &tr("Stop"), Act::Stop, &tooltip_key("Stop")));
@@ -2541,6 +2561,102 @@ mod tests {
             .collect();
         for name in ["b_build", "b_research", "b_evolve"] {
             assert!(tables.iter().any(|t| t.sprite(name).is_some() || t.sprite(&format!("{name}.0")).is_some()), "{name} resolves");
+        }
+    }
+
+    #[test]
+    fn formations_page_lists_content_formations_by_name_and_hides_on_armada_one() {
+        use sta_core::TeamId;
+        use sta_sim::command::Command;
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::{Sim, WorldSource};
+
+        let db = sta_content::fake::db_with_formations();
+        let expected: Vec<_> = db
+            .formations()
+            .iter()
+            .filter_map(|f| Some((f.name.to_uppercase(), sta_sim::group::content_formation_kind(f.id?)?)))
+            .collect();
+        assert!(!expected.is_empty());
+
+        let f = feed(db.clone(), vec![unit(&db, 1, "fx_cruiser", 1, 100.0, None), unit(&db, 2, "fx_cruiser", 1, 100.0, None)], &[1, 2]);
+        let shown = grid(&f, Page::Formations);
+        let items: Vec<_> = shown
+            .iter()
+            .filter_map(|b| match b.act {
+                Act::Formation(kind) => Some((b.label.clone(), kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, expected);
+        assert!(shown.iter().any(|b| b.act == Act::Back));
+
+        // Clicking a listed formation emits `Order::Formation` and updates the sim's group.
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let db = std::sync::Arc::new(db);
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 1,
+            map: std::sync::Arc::new(sta_content::fake::two_bases()),
+            content: db.clone(),
+            players: vec![seat(0, Control::Human), seat(1, Control::Idle)],
+            options: GameOptions::default(),
+        });
+        let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), sta_core::Vec3::from_f32([5000.0, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let b = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), sta_core::Vec3::from_f32([5080.0, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let (target_name, target_kind) = items.last().unwrap();
+        let f_sim = feed((*db).clone(), vec![unit(&db, a.0, "fx_cruiser", 1, 100.0, None), unit(&db, b.0, "fx_cruiser", 1, 100.0, None)], &[a.0, b.0]);
+        let btn = grid(&f_sim, Page::Formations).into_iter().find(|btn| btn.label == *target_name).unwrap();
+        let (cmd, _) = command(&f_sim, &btn.act).unwrap();
+        assert_eq!(cmd, CommandKind::Order(Order::Formation { units: vec![a, b], kind: *target_kind }));
+        WorldSource::step(&mut sim, &[
+            Command { player: PlayerId(0), seq: 0, kind: cmd },
+            Command {
+                player: PlayerId(0),
+                seq: 1,
+                kind: CommandKind::Order(Order::Move {
+                    units: vec![a, b],
+                    to: sta_core::Vec3::from_f32([5000.0, 0.0, 6000.0]),
+                    queue: false,
+                    mode: None,
+                }),
+            },
+        ]);
+        let group = sim.group_of(a).expect("move formed a group");
+        assert_eq!(group.formation, sta_sim::group::GroupFormation::Content(sta_sim::group::decode_content_formation_kind(*target_kind).unwrap()));
+
+        // Armada I shows no formations and hides the Formations opener.
+        let a1 = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).unit(sta_content::UnitDef::new("a1_ship", "craft")).build().unwrap();
+        let f_a1 = feed(a1.clone(), vec![unit(&a1, 1, "a1_ship", 1, 100.0, None)], &[1]);
+        assert!(!grid(&f_a1, Page::Top).iter().any(|b| b.act == Act::OpenFormations));
+        assert!(!grid(&f_a1, Page::Formations).iter().any(|b| matches!(b.act, Act::Formation(_))));
+    }
+
+    #[test]
+    fn install_formations_page_lists_installed_formations_and_none_for_armada_one() {
+        use crate::testsupport::{Kind, find};
+        for kind in [Kind::StockSecond, Kind::Fo327, Kind::ModFamily, Kind::FirstGame] {
+            let Some(found) = find(kind) else {
+                sta_testkit::skip(&format!("set {} (needs {})", kind.variable(), kind.needs()));
+                continue;
+            };
+            let Some(vfs) = found.mount() else { continue };
+            let (index, _) = sta_content::OdfIndex::build(&vfs);
+            let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+            let Some(f) = db.units().find_map(|d| {
+                let f = feed(db.clone(), vec![unit(&db, 1, &d.odf, 1, 100.0, None)], &[1]);
+                commands::shared(&f).move_order.then_some(f)
+            }) else {
+                continue;
+            };
+            let shown = grid(&f, Page::Formations);
+            let count = shown.iter().filter(|b| matches!(b.act, Act::Formation(_))).count();
+            if kind == Kind::FirstGame {
+                assert_eq!(count, 0, "Armada I lists no formations");
+            } else {
+                let expected = db.formations().iter().filter(|fm| fm.id.and_then(sta_sim::group::content_formation_kind).is_some()).count();
+                assert_eq!(count, expected, "{kind:?}: {expected} formations");
+                assert!(count > 0, "{kind:?} should have at least one formation");
+            }
         }
     }
 }
