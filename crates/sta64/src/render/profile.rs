@@ -117,6 +117,9 @@ pub enum Effect {
     /// which is never registered as stock: under Stock there is no exit pulse and the hull's stretch follows the
     /// stored ramp of the view's warp row; the Refit look keeps the pulse and the speed-driven stretch.
     Warp,
+    /// The pieces of hull that fly off a destroyed unit (#1433, `fx/stock_chunks.rs`). The Refit look's debris of
+    /// `Effect::Impacts` is plain spheres; under Stock those are not drawn for a unit whose pieces are.
+    HullPieces,
 }
 
 /// What stays in the repository under Refit: each effect, its package, and the
@@ -143,6 +146,8 @@ pub const REFIT_EFFECTS: &[(Effect, &str, &[&str])] = &[
     (Effect::DamageSmoke, "RND-10", &[]),
     // The Refit look of warp is `Effect::Specials`' (pulse, speed-driven stretch); `Warp` adds the stock one.
     (Effect::Warp, "RND-11", &[]),
+    // The Refit look of a destroyed unit's debris is `Effect::Impacts`' spheres; `HullPieces` adds the stock pieces of hull.
+    (Effect::HullPieces, "RND-10", &[]),
 ];
 
 /// Original, profile-independent presentation shaders. These are available
