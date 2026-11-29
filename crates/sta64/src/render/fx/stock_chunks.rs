@@ -6,10 +6,15 @@
 //! measured: on the original in a bench session; the notes are kept outside the repository):
 //!
 //! - **When.** At `SimEvent::Destroyed` that names a killer, on the removal tick, not during the dying phase (read from
-//!   the executable, static; measured for the tick). INTERIM: the original's rule is "the player can see the craft and it
-//!   is not being decommissioned"; the event names a killer for a destruction by weapons and none for a removal by other
-//!   causes, so a removal that is neither (a scripted one, a self-destruct) draws none here: the cause is not stored
-//!   (a stored cause is a later slice). "The player can see the craft" is that the unit has a drawn entity.
+//!   the executable, static; measured for the tick). The original's rule is "the player can see the craft and it is not
+//!   being decommissioned"; "the player can see the craft" is that the unit has a drawn entity here. The event names a
+//!   killer for a destruction by weapons and combat, and for a self-destruct (the craft names itself), so those throw
+//!   pieces; a decommission names none and throws none (as the original). INTERIM, where this stand-in differs from the
+//!   original: a self-destruct throws pieces with the larger chunk factor the original uses for it, not applied here (the
+//!   factor is not modelled); a script's lethal damage edit names no killer, so it throws none, where the original's
+//!   scripted damage gives the full death sequence; a death whose killer the sim does not know throws none; a mine
+//!   destroyed by weapons throws pieces, where the original's mines throw none (the client does not tell a mine from the
+//!   data it holds here). A stored cause of destruction is a later slice.
 //! - **Where from.** Each hull part of the unit as drawn: its triangles are cut into patches, each patch one piece (read
 //!   from the executable, static: a seed triangle and the triangles within `ST3D_CHUNK_SIZE_FACTOR` times the mesh's
 //!   radius of it). INTERIM: the client keeps at most [`HULL_TRIANGLES_MAX`](crate::render::hulls::HULL_TRIANGLES_MAX)
@@ -26,8 +31,8 @@
 //! - **Keys.** [`Settings`]: `ST3D_CHUNK_*` of `ART_CFG.h` as parsed with the explosion definitions (`ChunkCfg`, #1279),
 //!   the executable's defaults for absent keys (read from the executable, static). `ST3D_CHUNK_DENSITY` and
 //!   `ST3D_CHUNK_MAX_LIFETIME` are read but not applied: their rule is not checked.
-//! - **Cap.** At most `ST3D_CHUNK_MANAGER_MAX_CHUNKS` pieces live at once. INTERIM: a piece that would pass the cap is not
-//!   made (what the original does at the cap is not established).
+//! - **Cap.** At most `ST3D_CHUNK_MANAGER_MAX_CHUNKS` pieces live at once: over the cap the oldest live piece is freed and
+//!   the new one is still made (read from the executable, static).
 //! - **Look.** Each piece is drawn with the `StandardMaterial` of the part it was cut from (its texture and team colour),
 //!   lit by the scene. INTERIM: the original draws chunks with the hull materials, lit on the CPU; STA64's hull look is not
 //!   applied to them (its shader reads more of the mesh than the pieces carry). No smoke from the pieces (INTERIM).
@@ -35,7 +40,8 @@
 //!   them); Armada I has other chunk keys (`ST3D_CHUNK_DENSITY`, `ST3D_CHUNK_MAX_LIFETIME`) and its rules were not checked:
 //!   it follows the same reading with the keys it has. STA64's own content is not under the Stock look by default.
 //!
-//! The meshes of the pieces are made for the renderer alone and carry position, normal and texture coordinates, which is
+//! Each distinct part's cut is made once, on its first destruction, and its piece meshes are kept for the session
+//! ([`PieceCache`]): a later death of the same hull only spawns entities. The meshes of the pieces are made for the renderer alone and carry position, normal and texture coordinates, which is
 //! all `StandardMaterial` needs; nothing reads them after they are made.
 
 use bevy::asset::RenderAssetUsages;
@@ -155,6 +161,42 @@ pub fn piece_mesh(tris: &[HullTriangle], patch: &[usize]) -> (Mesh, Vec3) {
     (mesh, centre)
 }
 
+/// One piece of a cut: its mesh (about its own centre), the centre in the part's space and the piece's radius there.
+struct CachedPiece {
+    mesh: Handle<Mesh>,
+    centre: Vec3,
+    radius: f32,
+}
+
+/// The cut of one distinct hull part: the part's radius and its pieces.
+struct CachedCut {
+    /// Keeps the triangles alive, so the address that keys the cache is never reused.
+    _triangles: std::sync::Arc<[HullTriangle]>,
+    radius: f32,
+    pieces: Vec<CachedPiece>,
+}
+
+/// The cuts made so far, by the part's triangles (their address) and the size factor. The cut does not depend on the
+/// unit, so a hull destroyed again takes the meshes it made the first time. Grows by the distinct parts destroyed in a
+/// session, each at most one small mesh asset per triangle kept (at most [`HULL_TRIANGLES_MAX`](crate::render::hulls::HULL_TRIANGLES_MAX)).
+#[derive(Resource, Default)]
+pub struct PieceCache(std::collections::HashMap<(usize, u32), CachedCut>);
+
+fn cached_cut<'a>(cache: &'a mut PieceCache, tris: &std::sync::Arc<[HullTriangle]>, size_factor: f32, meshes: &mut Assets<Mesh>) -> &'a CachedCut {
+    cache.0.entry((std::sync::Arc::as_ptr(tris) as *const HullTriangle as usize, size_factor.to_bits())).or_insert_with(|| {
+        let (patches, radius) = cut(tris, size_factor);
+        let pieces = patches
+            .iter()
+            .map(|patch| {
+                let (mesh, centre) = piece_mesh(tris, patch);
+                let radius = patch.iter().flat_map(|&i| tris[i].positions.iter()).map(|p| (Vec3::from(*p) - centre).length()).fold(0.0, f32::max);
+                CachedPiece { mesh: meshes.add(mesh), centre, radius }
+            })
+            .collect();
+        CachedCut { _triangles: tris.clone(), radius, pieces }
+    })
+}
+
 /// One piece in flight. Its place at age `t` seconds is `origin + velocity * t`, turned about `axis` by `spin * t`.
 #[derive(Component, Debug, Clone)]
 pub struct HullPiece {
@@ -206,7 +248,8 @@ fn spawn_pieces(
     ents: Option<Res<SimEntities>>,
     children: Query<&Children>,
     parts: Query<(&HullTriangles, &GlobalTransform, Option<&HullSource>, Option<&MeshMaterial3d<StandardMaterial>>), With<HullPart>>,
-    live: Query<(), With<HullPiece>>,
+    live: Query<(Entity, &HullPiece)>,
+    mut cache: ResMut<PieceCache>,
     meshes: Option<ResMut<Assets<Mesh>>>,
 ) {
     let stock = stock_pieces(profile.as_deref(), effects.as_deref());
@@ -216,11 +259,15 @@ fn spawn_pieces(
     };
     let settings = Settings::from_cfg(content.0.explosions().chunks());
     let tick = (clock.now() * TICK_HZ as f64).max(0.0) as u64;
-    let mut made = live.iter().count();
+    let born = clock.now() * TICK_HZ as f64;
+    // The live pieces, oldest first; the ones made in this frame join the end.
+    let mut alive: Vec<(f64, Entity)> = live.iter().map(|(e, p)| (p.born, e)).collect();
+    alive.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut alive: std::collections::VecDeque<(f64, Entity)> = alive.into();
     for SimMsg(ev) in msgs.read() {
-        // A removal that names no killer (a decommission, a scripted removal) draws none.
+        // A removal that names no killer draws none (the module header lists what that leaves out).
         let SimEvent::Destroyed { id, by: Some(_) } = ev else { continue };
-        if !stock {
+        if !stock || settings.max_chunks == 0 {
             continue;
         }
         // A unit without a drawn entity is one the player cannot see.
@@ -230,24 +277,28 @@ fn spawn_pieces(
             let Ok((tris, at, source, standard)) = parts.get(e) else { continue };
             let Some(material) = source.map(|s| s.source.clone()).or_else(|| standard.map(|m| m.0.clone())) else { continue };
             let (scale, rotation, _) = at.to_scale_rotation_translation();
-            let (patches, radius) = cut(&tris.0, settings.size_factor);
-            let part_radius = radius * scale.max_element();
-            for patch in patches {
-                if made >= settings.max_chunks as usize {
-                    break;
+            let cutting = cached_cut(&mut cache, &tris.0, settings.size_factor, &mut meshes);
+            let part_radius = cutting.radius * scale.max_element();
+            for piece in &cutting.pieces {
+                // Over the cap the oldest live piece is freed and this one is still made.
+                while alive.len() >= settings.max_chunks as usize {
+                    let Some((_, oldest)) = alive.pop_front() else { break };
+                    cmds.entity(oldest).try_despawn();
                 }
-                let (mesh, centre) = piece_mesh(&tris.0, &patch);
-                let patch_radius = patch.iter().flat_map(|&i| tris.0[i].positions.iter()).map(|p| (Vec3::from(*p) - centre).length()).fold(0.0, f32::max) * scale.max_element();
+                let patch_radius = piece.radius * scale.max_element();
                 let (velocity, axis, spin, life) = motion(*id, tick, index, &settings, part_radius, patch_radius);
-                cmds.spawn((
-                    HullPiece { born: clock.now() * TICK_HZ as f64, life, origin: at.transform_point(centre), velocity, rotation, axis, spin },
-                    Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(material.clone()),
-                    Transform { translation: at.transform_point(centre), rotation, scale },
-                    Visibility::default(),
-                ));
+                let origin = at.transform_point(piece.centre);
+                let spawned = cmds
+                    .spawn((
+                        HullPiece { born, life, origin, velocity, rotation, axis, spin },
+                        Mesh3d(piece.mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform { translation: origin, rotation, scale },
+                        Visibility::default(),
+                    ))
+                    .id();
+                alive.push_back((born, spawned));
                 index += 1;
-                made += 1;
             }
         }
     }
@@ -271,7 +322,7 @@ pub struct StockHullPiecesPlugin;
 
 impl Plugin for StockHullPiecesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ProfileEffects>();
+        app.init_resource::<ProfileEffects>().init_resource::<PieceCache>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::HullPieces);
         // Before the unit sync: the frame a unit leaves the view its drawn entity is still there to cut from.
         app.add_systems(Update, (spawn_pieces.before(crate::render::units::sync_units), update_pieces.after(spawn_pieces)).in_set(GameSet::Interpolate));

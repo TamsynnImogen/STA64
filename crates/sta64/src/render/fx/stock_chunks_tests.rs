@@ -82,11 +82,16 @@ fn a_piece_is_a_patch_about_its_own_centre_with_every_attribute_the_material_rea
 
 /// A scene of unit 5 (drawn, with one hull part at x 1000) and the events; `drawn` has the unit's entity in the table.
 fn scene(events: &str, chunks: ChunkCfg, profile: Profile, look: Option<RenderProfile>, drawn: bool) -> App {
+    scene_until(events, chunks, profile, look, drawn, "")
+}
+
+/// [`scene`] with `until` as the rest of unit 5's rail (its removal from the view, `", until: 8"`).
+fn scene_until(events: &str, chunks: ChunkCfg, profile: Profile, look: Option<RenderProfile>, drawn: bool, until: &str) -> App {
     let db = ContentBuilder::default().profile(profile).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap().with_explosions(ExplosionTable::from_parts(std::iter::empty(), std::iter::empty(), chunks));
     let text = format!(
         "{{ units: [
             {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
-            {{ id: 5, def: \"t_ship\", owner: 1, hull: 800, rails: [{{ at: 0, pos: {{ x: 1000, y: 0, z: 0 }} }}] }},
+            {{ id: 5, def: \"t_ship\", owner: 1, hull: 800, rails: [{{ at: 0, pos: {{ x: 1000, y: 0, z: 0 }} }}]{until} }},
         ], events: [{events}] }}"
     );
     let src = ScriptedSource::from_json5(&text, &db).unwrap();
@@ -197,11 +202,52 @@ fn a_removal_that_names_no_killer_or_of_a_unit_not_drawn_or_under_the_remaster_l
 }
 
 #[test]
-fn the_cap_on_live_pieces_is_kept() {
+fn over_the_cap_the_oldest_piece_is_freed_and_the_new_one_is_still_made() {
     let mut chunks = cfg(50.0);
     chunks.max_chunks = Some(3);
     assert!(cut(&grid(8, 10.0), 0.5).0.len() > 3);
-    assert_eq!(most_pieces(&mut scene(&destroyed(5, "1"), chunks, Profile::Sta2Classic, Some(RenderProfile::Stock), true), 20), 3);
+    // Two removals of the same hull, seven ticks apart: never more than the cap alive, and after the second only its pieces.
+    let mut app = scene(&(destroyed(5, "1") + &destroyed(12, "1")), chunks, Profile::Sta2Classic, Some(RenderProfile::Stock), true);
+    let (mut most, mut first_born, mut last) = (0, None, Vec::new());
+    for _ in 0..30 {
+        app.update();
+        let now = pieces(&mut app);
+        most = most.max(now.len());
+        if first_born.is_none() && !now.is_empty() {
+            first_born = Some(now[0].born);
+        }
+        last = now;
+    }
+    assert_eq!(most, 3, "never over the cap, and it is reached");
+    let first_born = first_born.unwrap();
+    assert_eq!(last.len(), 3);
+    assert!(last.iter().all(|p| p.born > first_born), "the oldest are gone, the newest are there: {:?}", last.iter().map(|p| p.born).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_hull_destroyed_again_takes_the_piece_meshes_made_the_first_time() {
+    let mut app = scene(&(destroyed(5, "1") + &destroyed(40, "1")), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Stock), true);
+    let mut counts = Vec::new();
+    for _ in 0..70 {
+        app.update();
+        counts.push((pieces(&mut app).len(), app.world().resource::<Assets<Mesh>>().len()));
+    }
+    let after_first = counts.iter().find(|c| c.0 > 0).unwrap().1;
+    let second = counts.iter().rev().find(|c| c.0 > 0).unwrap();
+    assert!(second.0 > 0 && second.1 == after_first, "the second death spawned pieces without new meshes: {counts:?}");
+}
+
+/// The real unit sync removes the unit's entity the frame it leaves the view: the pieces must be cut before that, so the
+/// two systems stay in this order (a test that fails if they are ever reordered).
+#[test]
+fn the_pieces_are_cut_before_the_unit_sync_removes_the_unit() {
+    use crate::app::GameSet;
+    let mut app = scene_until(&destroyed(8, "1"), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Stock), true, ", until: 8");
+    app.init_resource::<crate::render::units::LocalPlayer>().add_systems(Update, crate::render::units::sync_units.in_set(GameSet::Interpolate));
+    let most = most_pieces(&mut app, 20);
+    assert!(most > 0, "pieces were cut although the sync removed the unit in the same frame");
+    // The unit really did leave: its entity is gone from the table.
+    assert!(app.world().resource::<SimEntities>().0.get(&EntityId(5)).is_none());
 }
 
 /// The reading for the other families is Armada II's (INTERIM, not read for them): the same pieces under each content
