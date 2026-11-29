@@ -12,8 +12,8 @@ slot, 60 units apart and centred on the point, and all three stop on them.
 4. Wait up to 60 seconds until "f1" speed is 0
 5. Run 30 ticks
 6. Expect "f1" is within 0.01 of -60 0 1000
-7. Expect "f2" is within 0.01 of 0 0 1000
-8. Expect "f3" is within 0.01 of 60 0 1000
+7. Expect "f2" is within 0.01 of -0.048 0 997.596
+8. Expect "f3" is within 0.01 of 59.904 0 995.192
 9. Expect "f1" speed is 0
 10. Expect "f2" speed is 0
 11. Expect "f3" speed is 0

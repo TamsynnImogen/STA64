@@ -421,12 +421,21 @@ impl Sim {
             .collect();
         let mut held = Vec::new();
         for id in movers {
+            // ADR 0011 G5: in a formation move only the leader plans (unless a
+            // follower is in G6 solo-plan mode), on the grid of the largest
+            // body radius in the group.
+            if self.is_formation_follower_following(id) {
+                continue;
+            }
             let Some(u) = self.units.get(id) else {
                 continue;
             };
             let Some(t) = u.target else { continue };
             let p = u.pos;
-            let body = whole(self.body_radius(u.def));
+            let body = whole(
+                self.group_max_body_radius(id)
+                    .unwrap_or_else(|| self.body_radius(u.def)),
+            );
             let dock = self.economy.trade_dock_of(id);
             let solids: Vec<Solid> = obstacles
                 .iter()
