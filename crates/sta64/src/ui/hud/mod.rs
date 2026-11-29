@@ -62,7 +62,7 @@ use super::notices::{Notice, NoticePlugin, NoticeRoot, Severity};
 use super::radar::{RadarPlugin, RadarRoot};
 use super::theme::{ButtonClicked, Theme, ThemePlugin};
 use crate::app::GameSet;
-use crate::input::orders::{Aim, OrderTargets, formation_moves};
+use crate::input::orders::{Aim, OrderTargets};
 use crate::input::select::{Targetable, pickable, unit_under_where};
 use crate::ui::i18n::{tr, trf};
 use sta_sim::view::UnitFlags;
@@ -934,11 +934,10 @@ fn target_order(
     let mut ids = feed.own_selection();
     let orders = match mode {
         TargetMode::Move => {
-            let picked: Vec<(EntityId, Vec3)> = ids.iter().filter_map(|id| feed.view.unit(*id).map(|u| (*id, Vec3::from(u.pos.to_f32())))).collect();
+            // One order for the whole selection: the sim's group record places the craft (the client sends no offsets).
+            let picked: Vec<EntityId> = ids.iter().copied().filter(|id| feed.view.unit(*id).is_some()).collect();
             if picked.is_empty() { return None; }
-            let centre = picked.iter().fold(Vec3::ZERO, |a, (_, pos)| a + *pos) / picked.len() as f32;
-            let dest = Vec3::from(point?.to_f32());
-            formation_moves(&picked, centre, dest).into_iter().map(|(id, to)| Order::Move { units: vec![id], to: SimVec3::from_f32(to.to_array()), queue: false, mode: None }).collect()
+            vec![Order::Move { units: picked, to: point?, queue: false, mode: None }]
         }
         TargetMode::Attack => {
             let id = target?;
@@ -1385,19 +1384,17 @@ mod target_tests {
     }
 
     #[test]
-    fn move_keeps_offsets_and_updates_and_clears_waypoint_cache() {
+    fn a_move_of_several_is_one_order_and_updates_and_clears_waypoint_cache() {
         let mut f = feed(&[1, 2]);
         Arc::make_mut(&mut f.view).units[1].pos = SimVec3::from_f32([100.0, 0.0, 0.0]);
-        let (orders, ids) = target_order(&f, TargetMode::Move, None, Some(SimVec3::from_f32([1000.0, 0.0, 0.0]))).unwrap();
+        let to = SimVec3::from_f32([1000.0, 0.0, 0.0]);
+        let (orders, ids) = target_order(&f, TargetMode::Move, None, Some(to)).unwrap();
         assert_eq!(ids, [EntityId(1), EntityId(2)]);
-        assert_eq!(orders, [
-            Order::Move { units: vec![EntityId(1)], to: SimVec3::from_f32([950.0, 0.0, 0.0]), queue: false, mode: None },
-            Order::Move { units: vec![EntityId(2)], to: SimVec3::from_f32([1050.0, 0.0, 0.0]), queue: false, mode: None },
-        ]);
+        assert_eq!(orders, [Order::Move { units: vec![EntityId(1), EntityId(2)], to, queue: false, mode: None }]);
         let mut cache = OrderTargets::default();
         for order in &orders { record_move_target(&mut cache, order); }
-        assert_eq!(cache.0.get(&EntityId(1)), Some(&SimVec3::from_f32([950.0, 0.0, 0.0])));
-        assert_eq!(cache.0.get(&EntityId(2)), Some(&SimVec3::from_f32([1050.0, 0.0, 0.0])));
+        assert_eq!(cache.0.get(&EntityId(1)), Some(&to));
+        assert_eq!(cache.0.get(&EntityId(2)), Some(&to));
         clear_order_targets(&mut cache, &ids);
         assert!(cache.0.is_empty());
     }
