@@ -817,7 +817,7 @@ fn end_state(script: &str) -> MissionEndState {
 fn an_end_with_no_gap_on_its_path_stands_even_with_unsupported_calls_elsewhere() {
     // A gap call on foe (4) and far (5), then a real loss decided on the hero
     // (2) and a count over the hero's team, which has nothing tainted.
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(A2.GetTime(), 0) end";
+    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
     let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
@@ -1006,6 +1006,64 @@ fn a_raised_ai_switch_is_a_gap_call_but_blocks_no_end_by_its_name() {
 fn a_gap_that_is_not_a_world_effect_taints_no_unrelated_read() {
     let s = "A2.NoteGap('CollisionPrevention', 1)\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
+}
+
+/// #1435: a rule that fires every tick calls the end again each tick with the time of that tick. The end must
+/// not be pushed out for good: it is due once time is past the end that stood when the tick began.
+#[test]
+fn an_end_called_again_every_tick_with_the_current_time_ends_a_tick_later() {
+    let call = |what: &str, time: &str| format!("Monitor('again', false, nil, function() A2.{what}({time}, 0) return false end, nil)");
+    let mut g = game_flagged(&call("SucceedMission", "A2.GetTime()"));
+    g.run(5);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: true }, "called again at every tick, due on the next");
+    // The same for a loss, and the outcome latches.
+    let mut g = game_flagged(&call("FailMission", "A2.GetTime()"));
+    g.run(4);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: false });
+    g.run(3);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Ended { won: false }, "an ended mission stays ended");
+    // A time still ahead is pushed out by every call, as the original pushes it: it never comes due while re-called.
+    let mut g = game_flagged(&call("SucceedMission", "A2.GetTime() + 100"));
+    g.run(6);
+    assert_eq!(g.rt.mission_end(g.view.tick), MissionEndState::Pending);
+}
+
+/// #1435: the shape of the won mission that did not end: an object the view showed is gone (FOE here),
+/// the script removes it again (the call raises: it is not alive), and later a team-wide count decides the win.
+const COUNT_WIN: &str = "if A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(0, 0) end";
+
+#[test]
+fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
+    // The failed call names a formerly live object that is gone: no effect was lost, the win stands.
+    let after = format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}");
+    assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+    // A loss decided by a count the same way.
+    let after = "pcall(A2.RemoveObject, 4)\nif A2.CountUnits(-1, 0) > 0 then A2.FailMission(0, 0) end";
+    assert_eq!(end_state_after_removal("", after), MissionEndState::Ended { won: false });
+    // Repeated, and on several gone objects, the same.
+    let after = format!("pcall(A2.RemoveObject, 4)\npcall(A2.RemoveObject, 4)\npcall(A2.SetCurrentHealth, 4, 1)\n{COUNT_WIN}");
+    assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+}
+
+#[test]
+fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
+    // Alive when the call fails (a real gap): blocked, though the object is gone by the time of the end.
+    let after = COUNT_WIN.to_owned();
+    match end_state_after_removal("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", &after) {
+        MissionEndState::Blocked(why) => assert!(why.contains("failed call"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // A dying object is still in the view: the refused call taints it with its owner.
+    let mut g = game_flagged("");
+    g.run(2);
+    let mut v = (*g.view).clone();
+    for u in v.units.iter_mut().filter(|u| u.id == FOE) {
+        u.flags = u.flags.with(sta_sim::view::UnitFlags::DYING, true);
+    }
+    let v = Arc::new(v);
+    g.rt.think(&v, &[], &mut Vec::new());
+    g.rt.eval::<()>(&format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}")).unwrap();
+    assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
 }
 
 // ---- SIM-54: team crew and officer calls with the engine's clamps ----

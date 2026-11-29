@@ -15,6 +15,10 @@
 //!   positive integer, later arguments only above 8 (small integers there
 //!   are team numbers), and no small integer of a call that takes a team
 //!   first (`Count...`, `SetRelation`, resource calls). The owner each had at that time is kept.
+//!   A handle of an object that the view showed earlier and that is gone when the call is made is
+//!   not tainted (#1435): a call that names nothing alive has lost no effect, and a handle with no
+//!   owner would taint every team-wide count (a `RemoveObject` of an object already gone is the
+//!   usual case; it blocked a won mission's end).
 //! * A read (`Is...`, `Count...`, `Get...`, `Does...`) that is itself a gap call
 //!   gave no answer, so it is a tainted read.
 //! * A gap call that should have returned a handle (`BuildObject`,
@@ -139,6 +143,15 @@ impl Ctx {
             // Only an object the view has shown, or a pending `BuildObject`
             // token, is a handle; any other integer is a value.
             if !self.seen.contains(&id) && n < 0x4000_0000 {
+                continue;
+            }
+            // An object the view showed earlier that has left it: a call naming it now acts on nothing,
+            // in the original as here, so it cannot have lost an effect (the usual case is a
+            // `RemoveObject` of an object that is already gone). Such a handle must not taint: it has
+            // no owner, and an ownerless handle taints every team-wide count, which blocked the win of
+            // a real mission (#1435). An object that is still in the view (a dying one included) taints
+            // as before.
+            if self.seen.contains(&id) && self.unit(id).is_none() {
                 continue;
             }
             let owner = self.unit(id).map(|u| u.owner);

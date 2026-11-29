@@ -35,7 +35,8 @@ fn end(ctx: &Shared, name: &'static str, failed: bool, args: &MultiValue) -> mlu
     }
     let mut c = ctx.borrow_mut();
     let blocked = c.taint.reason().map(|why| format!("{name} after {why}"));
-    c.mission_end = Some(MissionEnd { time, failed, blocked });
+    let tick = c.view.tick;
+    c.mission_end = Some(MissionEnd::called(c.mission_end.take(), time, failed, blocked, tick));
     Ok(())
 }
 
