@@ -591,8 +591,17 @@ impl MissionRuntime {
         let state = match &c.mission_end {
             None => MissionEndState::None,
             Some(e) if e.blocked.is_some() => MissionEndState::Blocked(e.blocked.clone().unwrap_or_default()),
-            Some(e) if tick as f64 / sta_core::TICK_HZ as f64 > e.time => MissionEndState::Ended { won: !e.failed },
-            Some(_) => MissionEndState::Pending,
+            // Due once mission time is past the end that stood when this tick began (`MissionEnd::at`): a
+            // rule that fires every tick re-calls with the time of that tick and must not push it out for good.
+            Some(e) => {
+                let due = e.at(tick);
+                // The record that decides is the one that stood when the tick began: if it was held back, so is the end
+                // (today a tainted read never clears, so it equals the newest record's flag; kept for when that changes).
+                if let Some(why) = &due.blocked {
+                    return MissionEndState::Blocked(why.clone());
+                }
+                if tick as f64 / sta_core::TICK_HZ as f64 > due.time { MissionEndState::Ended { won: !due.failed } } else { MissionEndState::Pending }
+            }
         };
         if let MissionEndState::Ended { won } = state {
             c.ended = Some(won);
@@ -621,7 +630,7 @@ impl MissionRuntime {
             return false;
         }
         let mut c = self.inner.ctx.borrow_mut();
-        c.mission_end = Some(api::MissionEnd { time: tick as f64 / sta_core::TICK_HZ as f64, failed: !won, blocked: None });
+        c.mission_end = Some(api::MissionEnd { time: tick as f64 / sta_core::TICK_HZ as f64, failed: !won, blocked: None, call_tick: tick, standing: None });
         c.ended = Some(won);
         c.mission_end_forced = true;
         true
