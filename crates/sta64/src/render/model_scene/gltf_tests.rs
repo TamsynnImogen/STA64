@@ -479,5 +479,7 @@ fn hull_parts_carry_a_vertex_sample_on_the_first_build_and_on_a_cache_hit() {
     let first = parts_of(&mut world, roots[0]);
     assert!(!first.is_empty() && first.iter().all(|&(hull, points, full)| hull && points == full && full > 0), "the first build: {first:?}");
     assert_eq!(parts_of(&mut world, roots[1]), first, "a part-cache hit");
+    // The triangles the pieces of a destroyed unit are cut from are kept the same way: on both hull copies, on no other.
+    assert_eq!(world.query::<&crate::render::hulls::HullTriangles>().iter(&world).count(), 2, "the first build and the cache hit");
     assert_eq!(parts_of(&mut world, roots[2]), vec![(false, 0, 0)], "an unlit part is no hull part and has no sample");
 }

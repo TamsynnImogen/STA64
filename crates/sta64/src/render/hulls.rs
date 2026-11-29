@@ -80,6 +80,49 @@ pub fn hull_sample(positions: &[[f32; 3]]) -> HullSample {
     HullSample { points, full: positions.len() }
 }
 
+/// The most triangles kept per hull part for the pieces that fly off a destroyed unit (see [`HullTriangles`]).
+pub const HULL_TRIANGLES_MAX: usize = 256;
+
+/// One triangle of a hull part, in the part's own space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HullTriangle {
+    pub positions: [[f32; 3]; 3],
+    pub normals: [[f32; 3]; 3],
+    pub uvs: [[f32; 2]; 3],
+}
+
+/// Some of a hull part's triangles, kept by the client in a form of its own for the pieces that fly off a destroyed
+/// unit (#1433): the part's mesh is handed to the renderer and cannot be read at run time (#1426). An even stride
+/// through the part's triangles, at most [`HULL_TRIANGLES_MAX`] (96 bytes each, so about 24 KB per distinct part at
+/// most, shared by every copy through the part cache; the vertex sample of [`HullSample`] costs 3 KB).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct HullTriangles(pub std::sync::Arc<[HullTriangle]>);
+
+/// The kept triangles of a part's mesh, read off the local mesh before it is handed to the renderer. `None` for a mesh
+/// without positions, normals, texture coordinates or triangles.
+pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
+    let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
+    let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)?.as_float3()?;
+    let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { return None };
+    let corners: Vec<usize> = match mesh.indices() {
+        Some(indices) => indices.iter().collect(),
+        None => (0..positions.len()).collect(),
+    };
+    let total = corners.len() / 3;
+    if total == 0 {
+        return None;
+    }
+    let kept = total.min(HULL_TRIANGLES_MAX);
+    let triangles: Vec<HullTriangle> = (0..kept)
+        .filter_map(|k| {
+            let t = k * total / kept;
+            let c = [corners[3 * t], corners[3 * t + 1], corners[3 * t + 2]];
+            Some(HullTriangle { positions: [*positions.get(c[0])?, *positions.get(c[1])?, *positions.get(c[2])?], normals: [*normals.get(c[0])?, *normals.get(c[1])?, *normals.get(c[2])?], uvs: [*uvs.get(c[0])?, *uvs.get(c[1])?, *uvs.get(c[2])?] })
+        })
+        .collect();
+    (!triangles.is_empty()).then(|| HullTriangles(triangles.into()))
+}
+
 /// Marks a mesh part of a hull (set by `model_scene`), with what the material alone
 /// does not say about it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
