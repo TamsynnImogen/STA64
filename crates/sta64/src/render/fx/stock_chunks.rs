@@ -158,7 +158,6 @@ pub fn piece_mesh(tris: &[HullTriangle], patch: &[usize]) -> (Mesh, Vec3) {
 /// One piece in flight. Its place at age `t` seconds is `origin + velocity * t`, turned about `axis` by `spin * t`.
 #[derive(Component, Debug, Clone)]
 pub struct HullPiece {
-    pub unit: EntityId,
     /// Game time in ticks.
     pub born: f64,
     /// Seconds.
@@ -241,7 +240,7 @@ fn spawn_pieces(
                 let patch_radius = patch.iter().flat_map(|&i| tris.0[i].positions.iter()).map(|p| (Vec3::from(*p) - centre).length()).fold(0.0, f32::max) * scale.max_element();
                 let (velocity, axis, spin, life) = motion(*id, tick, index, &settings, part_radius, patch_radius);
                 cmds.spawn((
-                    HullPiece { unit: *id, born: clock.now() * TICK_HZ as f64, life, origin: at.transform_point(centre), velocity, rotation, axis, spin },
+                    HullPiece { born: clock.now() * TICK_HZ as f64, life, origin: at.transform_point(centre), velocity, rotation, axis, spin },
                     Mesh3d(meshes.add(mesh)),
                     MeshMaterial3d(material.clone()),
                     Transform { translation: at.transform_point(centre), rotation, scale },
