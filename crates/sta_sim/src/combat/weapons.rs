@@ -730,6 +730,8 @@ impl Weapons {
             {
                 continue;
             }
+            // The unit's best-scoring target, found once for all its mounts (see `pick`).
+            let mut scored = None;
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
                     continue;
@@ -759,7 +761,7 @@ impl Weapons {
                     .find(|(player, _)| *player == u.owner)
                     .map_or(&[][..], |(_, ids)| ids.as_slice()));
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
-                let Some(t) = self.pick(db, u, w.range, arc, units, teams, perception, seen, switches, opportunity, masked) else {
+                let Some(t) = self.pick(db, u, w.range, arc, units, teams, perception, seen, switches, opportunity, masked, &mut scored) else {
                     continue;
                 };
                 if self.mounts.get(u.id).is_none() {
@@ -975,6 +977,9 @@ impl Weapons {
         switches: &crate::switches::SwitchTable,
         opportunity: bool,
         masked: Option<&sta_content::WeaponDef>,
+        // `(reach, best)` of an earlier mount of `u` this tick: the best-scoring candidate
+        // depends on the unit and the reach only, not on the mount.
+        scored: &mut Option<(Fixed, Option<EntityId>)>,
     ) -> Option<&'a Entity> {
         // A cloaked unit is only a target for mutual allies (SIM-63).
         let unseen = |t: &Entity| seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !teams.confirmed_ally(t.owner, u.owner);
@@ -1018,8 +1023,16 @@ impl Weapons {
         // when it can (see `targeting`).
         if db.unit(u.def).is_some_and(|d| db.unit_features(d).target_score) {
             let reach = db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).unwrap_or(range);
-            let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)));
-            return super::targeting::best(db, u, reach, candidates).filter(|t| hittable(t));
+            let best = match *scored {
+                Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
+                _ => {
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)));
+                    let best = super::targeting::best(db, u, reach, candidates);
+                    *scored = Some((reach, best.map(|t| t.id)));
+                    best
+                }
+            };
+            return best.filter(|t| hittable(t));
         }
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
