@@ -8,7 +8,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{SpecialKind, Specials, a1, specials_indexed};
 use crate::Sim;
-use crate::combat::weapons::{facing, flat};
+use crate::combat::weapons::{facing, flat, shot_reload};
 use crate::command::{Subsystem, Target};
 use crate::event::SimEvent;
 use crate::relations::Diplomacy;
@@ -610,7 +610,7 @@ impl Sim {
             {
                 return Some(false);
             }
-            self.charge_a2_special(id, def, w, slot, cooldown);
+            self.charge_a2_special(db, &caster, def, w, slot, cooldown);
             self.stop_for_transwarp(caster.owner, id);
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,
@@ -624,7 +624,7 @@ impl Sim {
         {
             if accepted {
                 if self.units.contains(id) {
-                    self.charge_a2_special(id, def, w, slot, cooldown);
+                    self.charge_a2_special(db, &caster, def, w, slot, cooldown);
                 }
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             }
@@ -644,7 +644,7 @@ impl Sim {
         if let Some(accepted) = self.activate_federation(db, &caster, w, rule, slot, target) {
             if accepted {
                 if self.units.contains(id) {
-                    self.charge_a2_special(id, def, w, slot, cooldown);
+                    self.charge_a2_special(db, &caster, def, w, slot, cooldown);
                 }
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             }
@@ -673,7 +673,7 @@ impl Sim {
             return Some(false);
         }
 
-        self.charge_a2_special(id, def, w, slot, cooldown);
+        self.charge_a2_special(db, &caster, def, w, slot, cooldown);
         if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
             self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
         }
@@ -764,7 +764,8 @@ impl Sim {
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
     }
 
-    fn charge_a2_special(&mut self, id: EntityId, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
+    fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
+        let id = caster.id;
         self.specials.ensure_pool(id, def);
         if !matches!(w.a2_special.expect("A2 special").effect,
             A2Effect::Regeneration(_) | A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))
@@ -774,7 +775,15 @@ impl Sim {
             *energy = *energy - w.energy_cost;
         }
         if w.refire > 0 {
-            let row = (id, slot, self.tick.saturating_add(w.refire));
+            let features = db.weapon_features(w);
+            let upgrade = if db.profile().is_armada2() && features.weapon_shot_timing {
+                use crate::ship_upgrades::{Effect, ShipUpgrades};
+                ShipUpgrades::collect(db, &self.units).multiplier(caster.owner, Effect::WeaponReload)
+            } else {
+                Fixed::ONE
+            };
+            let delay = if upgrade == Fixed::ONE { w.refire } else { shot_reload(true, w, upgrade, &mut self.rng) };
+            let row = (id, slot, self.tick.saturating_add(delay));
             match cooldown {
                 Ok(i) => self.specials.a2.cooling[i] = row,
                 Err(i) => self.specials.a2.cooling.insert(i, row),

@@ -96,6 +96,10 @@ impl Profile {
     /// Every profile, for tables and tests.
     pub const ALL: [Profile; 5] = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic];
 
+    pub fn is_armada2(self) -> bool {
+        matches!(self, Self::Sta2Classic | Self::Fo3 | Self::Fo4)
+    }
+
     /// Canonical lower-case name.
     pub fn name(self) -> &'static str {
         match self {

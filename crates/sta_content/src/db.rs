@@ -563,6 +563,12 @@ impl ContentDb {
             }).cloned().collect()).hash64() == hash
     }
 
+    /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
+    pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
+        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64() == hash
+    }
+
     /// The keyed digest of every resolved sim-visible rule (D10): what
     /// peers compare, and what names the first differing key when they
     /// disagree. See [`crate::digest`].
@@ -1476,6 +1482,16 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
     out.push(DigestEntry::new("content:profile", db.lineage()));
     out.push(DigestEntry::new("content:features", features_text(&db.features)));
+    if db.profile.is_armada2() {
+        let ranges: Vec<_> = db.defs.iter().filter_map(|(name, def)| match def {
+            Def::Unit(u) => u.stats.damaged_scan.filter(|&range| range != Fixed::ZERO)
+                .map(|range| format!("{}:{}", quoted(name), fixed_text(range))),
+            _ => None,
+        }).collect();
+        if !ranges.is_empty() {
+            out.push(DigestEntry::new("content:damaged-scan", ranges.join(",")));
+        }
+    }
     if db.a1_officers() {
         out.push(DigestEntry::new("content:a1-officer-progression", "enabled"));
     }

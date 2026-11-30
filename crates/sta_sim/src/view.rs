@@ -33,6 +33,10 @@ pub struct WorldView {
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
     pub visibility: Vec<(PlayerId, Vec<EntityId>)>,
+    /// Temporary base sensor ranges, ascending entity id. Apply the owning
+    /// team's research multiplier to these just as for a definition's range.
+    #[serde(default)]
+    pub sensor_range_overrides: Vec<(EntityId, Fixed)>,
     /// Global perceived-owner overrides, ascending entity id. Absence means
     /// real owner; this never grants command authority or sensor sharing.
     #[serde(default)]

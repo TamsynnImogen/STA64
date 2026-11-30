@@ -22,6 +22,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
+use crate::combat::damage::Subsystems;
 use crate::command::Subsystem;
 use crate::relations::Diplomacy;
 use crate::specials::Specials;
@@ -46,6 +47,27 @@ pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
     }
 }
 
+/// Armada II uses `damagedScan` both when sensors fail and during timed
+/// disables such as the Positronic Jammer.
+pub(crate) fn range_override(
+    e: &Entity,
+    content: Option<&ContentDb>,
+    subsystems: &Subsystems,
+    specials: &Specials,
+    tick: Tick,
+) -> Option<Fixed> {
+    let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
+    let Some(def) = content.filter(|db| db.profile().is_armada2()).and_then(|db| db.unit(e.def)) else {
+        return held.then_some(Fixed::ZERO);
+    };
+    let n = crate::combat::damage::system(Subsystem::Sensors);
+    let hp = def.system_hit_points[n];
+    let failed = subsystems.get(e.id).is_some_and(|row| {
+        row.off & (1 << n) != 0 || hp > Fixed::ZERO && row.damage[n] >= hp.to_bits()
+    });
+    (held || failed).then_some(def.stats.damaged_scan.unwrap_or(Fixed::ZERO))
+}
+
 /// What each seat sees: `(player, entity ids ascending)`, ascending player.
 /// Seats with no mission override share sight with their team; a mission
 /// relation shares it only between mutual allies (SIM-63, read from the
@@ -55,6 +77,7 @@ pub fn compute(
     content: Option<&ContentDb>,
     dip: Diplomacy<'_>,
     specials: &Specials,
+    subsystems: &Subsystems,
     tick: Tick,
 ) -> Vec<(PlayerId, Vec<EntityId>)> {
     let players = dip.players;
@@ -94,11 +117,8 @@ pub fn compute(
             scout_ids.dedup();
             for e in units.iter().filter(|e| e.owner == owner || scout_ids.binary_search(&e.id).is_ok()) {
                 ids.push(e.id);
-                let r = if specials.a2_held(e.id, Subsystem::Sensors, tick) {
-                    Fixed::ZERO
-                } else {
-                    range(e, content) * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(owner))
-                };
+                let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
+                let r = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
                 if r > Fixed::ZERO {
                     let detector = content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                     ids.extend(

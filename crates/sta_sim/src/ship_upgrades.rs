@@ -1,15 +1,16 @@
 //! Ship research effects derive from live completed pods. The stock shield
-//! and weapon tiers feed different stats. Extended tiers replace the tier-3
-//! value for that system, using the highest live level.
+//! and weapon tiers feed different stats. Roots shield research can improve
+//! capacity at both tiers. Extended tiers replace the tier-3 value for that
+//! system, using the highest live level.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sta_content::{ContentDb, UpgradeSystem};
+use sta_content::{ContentDb, Profile, UpgradeSystem};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId};
 
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
-use crate::world::{Entities, EntityKind};
+use crate::world::{Entities, Entity, EntityKind};
 use crate::Sim;
 
 #[derive(Clone, Copy)]
@@ -35,11 +36,16 @@ impl ShipUpgrades {
     pub fn from_defs(db: &ContentDb, units: impl Iterator<Item = (PlayerId, ContentKey)>) -> Self {
         let mut upgrades = Self::default();
         let max = db.rules().upgrade_pod_maximum_tier();
+        // Roots and Fleet Ops 4 describe both levels as increases over base
+        // shield strength. Classic mods on the same engine use partial shield
+        // protection, so level 2 can still improve stock A2 absorption there.
+        let shield_capacity_at_level_two = db.profile() == Profile::Fo4
+            && db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE) >= Fixed::ONE;
         for (owner, def) in units {
             let Some(pod) = db.unit(def).and_then(|d| d.system_upgrade) else { continue };
             let tier = if pod.tier > max { 3 } else { pod.tier };
             let effect = match pod.system {
-                UpgradeSystem::Shields if tier == 2 => Effect::ShieldAbsorption,
+                UpgradeSystem::Shields if tier == 2 && !shield_capacity_at_level_two => Effect::ShieldAbsorption,
                 UpgradeSystem::Shields => Effect::ShieldCapacity,
                 UpgradeSystem::Engines => Effect::Engines,
                 UpgradeSystem::Weapons if tier == 2 => Effect::WeaponDamage,
@@ -51,7 +57,7 @@ impl ShipUpgrades {
             // The native replacement keeps the first shield/weapon upgrade's
             // separate stat while the later pod in that chain remains held.
             let earlier_effect = match effect {
-                Effect::ShieldCapacity => Some(Effect::ShieldAbsorption),
+                Effect::ShieldCapacity if !shield_capacity_at_level_two => Some(Effect::ShieldAbsorption),
                 Effect::WeaponReload => Some(Effect::WeaponDamage),
                 _ => None,
             };
@@ -104,6 +110,13 @@ impl Default for Stats {
     }
 }
 
+fn apply_shield_capacity(ship: &mut Entity, max: Fixed, fill: bool) {
+    for now in &mut ship.shields.now[..if ship.shields.directional { 4 } else { 1 }] {
+        *now = if fill && *now == ship.shields.max { max } else { (*now).min(max) };
+    }
+    ship.shields.max = max;
+}
+
 impl Sim {
     pub(crate) fn refresh_ship_upgrades(&mut self) {
         let Some(db) = self.content.as_deref() else { return };
@@ -121,18 +134,18 @@ impl Sim {
             let old = self.ship_upgrades.0.get(&ship.id).copied().unwrap_or_default();
             let new = upgrades.ship_stats(ship.owner);
             if old.engines != new.engines && ship.kind == EntityKind::Craft {
-                if ship.stats.max_speed == def.movement.max_speed * old.engines {
+                let stock_mobile = db.profile().is_armada2() && def.movement.combat_speed * new.engines > Fixed::ZERO;
+                if stock_mobile || ship.stats.max_speed == def.movement.max_speed * old.engines {
                     ship.stats.max_speed = def.movement.max_speed * new.engines;
+                }
+                if stock_mobile {
+                    ship.stats.warp_speed = def.movement.warp_speed;
                 }
                 ship.stats.combat_speed = def.movement.combat_speed * new.engines;
             }
             if old.shields != new.shields {
-                let max = def.shields.max * new.shields;
                 let initial = spawned.contains(&ship.id) && def.initial_shields.is_none() && old == Stats::default();
-                for now in &mut ship.shields.now[..if ship.shields.directional { 4 } else { 1 }] {
-                    *now = if initial && *now == ship.shields.max { max } else { (*now).min(max) };
-                }
-                ship.shields.max = max;
+                apply_shield_capacity(ship, def.shields.max * new.shields, initial);
             }
             if new != Stats::default() {
                 self.ship_upgrades.0.insert(ship.id, new);
@@ -142,13 +155,21 @@ impl Sim {
         }
     }
 
-    pub(crate) fn restore_ship_upgrade_memo(&mut self) {
+    pub(crate) fn restore_ship_upgrade_memo(&mut self, legacy_shield_research: bool) {
         let Some(db) = self.content.as_deref() else { return };
         let upgrades = ShipUpgrades::collect(db, &self.units);
-        self.ship_upgrades.0 = self.units.iter()
+        self.ship_upgrades.0 = self.units.iter_mut()
             .filter(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
             .filter_map(|u| {
                 let stats = upgrades.ship_stats(u.owner);
+                if legacy_shield_research && stats.shields != Fixed::ONE
+                    && upgrades.0.get(&u.owner).is_some_and(|row| {
+                        matches!(row[Effect::ShieldCapacity as usize], Some((2, _)))
+                    })
+                    && let Some(def) = db.unit(u.def).filter(|def| u.shields.max == def.shields.max)
+                {
+                    apply_shield_capacity(u, def.shields.max * stats.shields, false);
+                }
                 (stats != Stats::default()).then_some((u.id, stats))
             })
             .collect();
@@ -162,7 +183,200 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::{SystemUpgrade, UnitDef};
+    use crate::{WorldSource, command::Subsystem, setup::{Control, GameOptions, GameSetup, PlayerSetup}};
+    use sta_content::{DefRef, Hardpoint, MapDef, SystemUpgrade, UnitDef, WeaponDef, WeaponKind};
+    use sta_core::{TeamId, Vec3};
+    use std::sync::Arc;
+
+    fn pod(name: &str, system: UpgradeSystem, tier: u32, factor: f64) -> UnitDef {
+        let mut pod = UnitDef::new(name, "pod");
+        pod.hull = Fixed::from_int(10);
+        pod.system_upgrade = Some(SystemUpgrade { system, tier, multiplier: Fixed::from_f64(factor) });
+        pod
+    }
+
+    fn stock_sim(content: Arc<ContentDb>) -> Sim {
+        Sim::from_setup(&GameSetup {
+            seed: 7,
+            map: Arc::new(MapDef::empty()),
+            content,
+            players: (0..2).map(|p| PlayerSetup {
+                id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Human,
+            }).collect(),
+            options: GameOptions::default(),
+        })
+    }
+
+    fn spawn(sim: &mut Sim, name: &str, player: u8, x: i32) -> EntityId {
+        let key = sim.content().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    }
+
+    #[test]
+    fn weapon_damage_research_is_read_at_impact_and_legacy_shots_keep_launch_damage() {
+        let n = Fixed::from_int;
+        let mut gun = WeaponDef::new("gun", "photontorpedo", WeaponKind::Projectile);
+        gun.range = n(450);
+        gun.damage = n(10);
+        gun.refire = 500;
+        gun.ignore_shot_delay_effects = true;
+        gun.initial_shot_delay_modifier = Some(Fixed::ZERO);
+        gun.shot_speed = n(300);
+        let mut features = Profile::Sta2Classic.features();
+        features.weapon_hit_roll = false;
+        features.crew_loss_on_hit = false;
+        gun.features = Some(features);
+        let mut shooter = UnitDef::new("shooter", "craft");
+        shooter.hull = n(100);
+        shooter.sensor = n(500);
+        shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("gun"), node: String::new(), arc: None });
+        let mut target = UnitDef::new("target", "craft");
+        target.hull = n(100);
+        let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).weapon(gun)
+            .unit(shooter).unit(target).unit(pod("damage", UpgradeSystem::Weapons, 2, 1.5))
+            .unit(pod("reload", UpgradeSystem::Weapons, 3, 0.75)).build().unwrap());
+        let mut sim = stock_sim(db.clone());
+        let shooter = spawn(&mut sim, "shooter", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 300);
+        spawn(&mut sim, "reload", 0, 800);
+        assert!((0..150).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e,
+            SimEvent::Fired { shooter: id, .. } if *id == shooter
+        ))));
+        assert_eq!(sim.weapons.shots_in_flight(), 1);
+        spawn(&mut sim, "damage", 0, 800);
+        let bytes = sim.snapshot();
+        let mut restored = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
+        let mut old = bytes;
+        assert_eq!(old.pop(), Some(0));
+        old[4..6].copy_from_slice(&61u16.to_le_bytes());
+        let legacy = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
+        let mut legacy = Sim::from_snapshot(&legacy.snapshot(), Some(db)).unwrap();
+        sim.despawn(shooter, None);
+        for branch in [&mut restored, &mut legacy, &mut sim] {
+            for _ in 0..40 { branch.step(&[]); }
+        }
+        assert_eq!(restored.unit(target).unwrap().hull[0], n(85));
+        assert_eq!(legacy.unit(target).unwrap().hull[0], n(90));
+        assert_eq!(sim.unit(target).unwrap().hull[0], n(90));
+        let until_refire = (1..=500).find(|_| restored.step(&[]).events.iter().any(|e| matches!(e,
+            SimEvent::Fired { shooter: id, .. } if *id == shooter
+        )));
+        assert_eq!(until_refire, Some(375 - 40));
+    }
+
+    #[test]
+    fn sensor_tiers_apply_to_the_working_and_failed_ranges_and_to_rendering() {
+        let n = Fixed::from_int;
+        let mut sensor = UnitDef::new("sensor", "craft");
+        sensor.hull = n(100);
+        sensor.sensor = n(100);
+        sensor.stats.damaged_scan = Some(n(40));
+        let mut target = UnitDef::new("target", "craft");
+        target.hull = n(100);
+        let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).unit(sensor).unit(target)
+            .unit(pod("sensors2", UpgradeSystem::Sensors, 2, 1.25))
+            .unit(pod("sensors3", UpgradeSystem::Sensors, 3, 1.5)).build().unwrap());
+        let mut sim = stock_sim(db.clone());
+        let observer = spawn(&mut sim, "sensor", 0, 0);
+        let near = spawn(&mut sim, "target", 1, 55);
+        let far = spawn(&mut sim, "target", 1, 120);
+        let sees = |sim: &Sim, id| sim.view().visible_to(PlayerId(0)).iter().any(|u| u.id == id);
+        assert!(!sees(&sim, far));
+        spawn(&mut sim, "sensors2", 0, -500);
+        assert!(sees(&sim, far));
+        assert!(sim.edit_subsystem_switch(observer, Subsystem::Sensors, false));
+        assert!(!sees(&sim, near));
+        let high = spawn(&mut sim, "sensors3", 0, -500);
+        assert!(sees(&sim, near));
+        assert!(!sees(&sim, far));
+        assert_eq!(sim.view().sensor_range_overrides, [(observer, n(40))]);
+        sim.despawn(high, None);
+        assert!(!sees(&sim, near));
+        assert!(sim.edit_subsystem_switch(observer, Subsystem::Sensors, true));
+        assert!(sees(&sim, far));
+
+        let mut legacy = sim.snapshot();
+        legacy.pop();
+        legacy[4..6].copy_from_slice(&61u16.to_le_bytes());
+        let old_hash = sta_content::ContentDigest::from_entries(db.digest().entries().iter()
+            .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64();
+        legacy[10..18].copy_from_slice(&old_hash.to_le_bytes());
+        assert!(Sim::from_snapshot(&legacy, Some(db)).is_ok());
+    }
+
+    #[test]
+    fn life_support_tiers_reduce_the_percent_of_crew_lost_and_zero_rate_stops_drain() {
+        let n = Fixed::from_int;
+        let mut ship = UnitDef::new("ship", "craft");
+        ship.hull = n(100);
+        ship.crew = n(100);
+        ship.casualty.life_support_loss = n(20);
+        let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(ship)
+            .unit(pod("life2", UpgradeSystem::LifeSupport, 2, 0.5))
+            .unit(pod("life3", UpgradeSystem::LifeSupport, 3, 0.25))
+            .unit(pod("life3_zero", UpgradeSystem::LifeSupport, 3, 0.0)).build().unwrap());
+        for (upgrade, rate) in [(None, 21), (Some("life2"), 11), (Some("life3"), 6), (Some("life3_zero"), 0)] {
+            let mut sim = stock_sim(db.clone());
+            let ship = spawn(&mut sim, "ship", 0, 0);
+            if let Some(upgrade) = upgrade { spawn(&mut sim, upgrade, 0, 100); }
+            assert!(sim.edit_subsystem_switch(ship, Subsystem::LifeSupport, false));
+            sim.step(&[]);
+            let loss = n(100) - sim.unit(ship).unwrap().crew.unwrap()[0];
+            let expected = n(rate) / n(sta_core::TICK_HZ as i32);
+            assert!((loss - expected).abs() < Fixed::from_f64(0.00001), "{upgrade:?}: lost {loss:?}, expected {expected:?}");
+        }
+    }
+
+    #[test]
+    fn roots_shield_capacity_advances_at_both_tiers_and_migrates_old_saves() {
+        let n = Fixed::from_int;
+        let pod = |name, tier, multiplier| {
+            let mut def = UnitDef::new(name, "pod");
+            def.hull = n(10);
+            def.system_upgrade = Some(SystemUpgrade { system: UpgradeSystem::Shields, tier, multiplier });
+            def
+        };
+        let mut ship = UnitDef::new("ship", "craft");
+        ship.hull = n(100);
+        ship.shields.max = n(100);
+        let db = ContentDb::builder().profile(Profile::Fo4)
+            .unit(ship)
+            .unit(pod("shields2", 2, Fixed::from_f64(1.25)))
+            .unit(pod("shields3", 3, Fixed::from_f64(1.5)))
+            .build().unwrap();
+        let owner = PlayerId(0);
+
+        let (classic_rules, _) = sta_content::Rules::from_header("float SHIELD_DAMAGE_PROTECTION = 0.8;");
+        let classic = db.clone().with_rules(classic_rules);
+        let upgrades = ShipUpgrades::from_defs(&classic, [(owner, classic.key("shields2").unwrap())].into_iter());
+        assert_eq!(upgrades.multiplier(owner, Effect::ShieldAbsorption), Fixed::from_f64(1.25));
+        assert_eq!(upgrades.multiplier(owner, Effect::ShieldCapacity), Fixed::ONE);
+
+        let db = Arc::new(db);
+        let mut sim = Sim::new(1);
+        sim.content = Some(db.clone());
+        let spawn = |sim: &mut Sim, name| {
+            sim.spawn_def(db.key(name).unwrap(), owner, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap()
+        };
+        let ship = spawn(&mut sim, "ship");
+        spawn(&mut sim, "shields2");
+        assert_eq!(sim.unit(ship).unwrap().shields.max, n(125));
+
+        // The old build stored the base capacity when only the level-2 pod was held.
+        sim.units.get_mut(ship).unwrap().shields.max = n(100);
+        let mut old = sim.snapshot();
+        let current = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
+        assert_eq!(current.unit(ship).unwrap().shields.max, n(100), "preserve authored changes in current saves");
+        old[4..6].copy_from_slice(&60u16.to_le_bytes());
+        old.pop(); // Format 60 predates the in-flight weapon damage cutoff.
+        let mut restored = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
+        assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
+
+        let later = spawn(&mut restored, "shields3");
+        assert_eq!(restored.unit(ship).unwrap().shields.max, n(150));
+        restored.despawn(later, None);
+        assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
+    }
 
     #[test]
     fn later_pods_at_the_same_fleet_ops_tier_take_effect() {

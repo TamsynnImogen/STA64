@@ -77,8 +77,12 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 46 stores build queue job identities and the last allocated id.
 /// Format 50 is the last without the Director's Cut match option; format 51 appends it
 /// and 50 still loads with it off. Format 60 adds stock special-effect record
-/// tags. Formats 50 and 51 remain readable.
-pub const FORMAT_VERSION: u16 = 60;
+/// tags. Format 61 records the new Roots level-2 shield capacity behaviour.
+/// Format 62 distinguishes projectiles already scaled by weapon research.
+/// Formats 50, 51, 60 and 61 remain readable.
+pub const FORMAT_VERSION: u16 = 62;
+const PRE_WEAPON_IMPACT_FORMAT: u16 = 61;
+const PRE_SHIELD_RESEARCH_FORMAT: u16 = 60;
 pub(crate) const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
 const DIRECTORS_CUT_FORMAT: u16 = 51;
 
@@ -130,7 +134,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | DIRECTORS_CUT_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | DIRECTORS_CUT_FORMAT | PRE_SHIELD_RESEARCH_FORMAT | PRE_WEAPON_IMPACT_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -161,7 +165,7 @@ impl std::fmt::Display for SnapshotError {
         match self {
             SnapshotError::BadMagic => write!(f, "not a snapshot"),
             SnapshotError::FormatVersion { found } if *found < FORMAT_VERSION => {
-                write!(f, "snapshot format {found} is from an older STA64 and cannot be read (this build reads formats {PRE_DIRECTORS_CUT_FORMAT}, {DIRECTORS_CUT_FORMAT} and {FORMAT_VERSION})")
+                write!(f, "snapshot format {found} is from an older STA64 and cannot be read (this build reads formats {PRE_DIRECTORS_CUT_FORMAT}, {DIRECTORS_CUT_FORMAT}, {PRE_SHIELD_RESEARCH_FORMAT}, {PRE_WEAPON_IMPACT_FORMAT} and {FORMAT_VERSION})")
             }
             SnapshotError::FormatVersion { found } => {
                 write!(f, "snapshot format {found}, expected {FORMAT_VERSION}")
@@ -538,6 +542,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.production.officer_upgrade_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.trade_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.directors_cut).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
         out
     }
 
@@ -550,9 +555,11 @@ impl Sim {
     ) -> Result<Sim, SnapshotError> {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
-        if saved != given && !(format == PRE_DIRECTORS_CUT_FORMAT
-            && content.as_ref().is_some_and(|db| db.matches_pre_directors_cut_hash(saved)))
-        {
+        let legacy_hash = || content.as_ref().is_some_and(|db| {
+            format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
+                || format < FORMAT_VERSION && db.matches_pre_damaged_scan_hash(saved)
+        });
+        if saved != given && !legacy_hash() {
             return Err(SnapshotError::ContentMismatch { saved, given });
         }
         let corrupt_postcard = |e: postcard::Error| SnapshotError::Corrupt(e.to_string());
@@ -636,6 +643,12 @@ impl Sim {
         if directors_cut && !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
             return Err(SnapshotError::Corrupt("Director's Cut requires Armada I content".into()));
         }
+        let (legacy_damage_through, rest) = if format >= FORMAT_VERSION {
+            let (through, rest) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(through), rest)
+        } else {
+            (None, rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -722,7 +735,12 @@ impl Sim {
                 return Err(SnapshotError::Corrupt("attribute seat does not exist".into()));
             }
         }
-        let weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
+            weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
+        } else if legacy_damage_through.is_some_and(|through| through != 0) {
+            return Err(corrupt("legacy weapon damage"));
+        }
         let autonomy = crate::autonomy::Autonomy::from_rec(autonomy_rows).ok_or_else(|| corrupt("autonomy"))?;
         if autonomy.to_rec().iter().any(|(id, _)| {
             units.get(*id).is_none_or(|u| !matches!(u.kind, EntityKind::Craft | EntityKind::Station))
@@ -848,7 +866,8 @@ impl Sim {
             mission_switches,
         };
         sim.refresh_seat_rules();
-        sim.restore_ship_upgrade_memo();
+        // Format 61 stores the same fields, with Roots level-2 shield capacity applied.
+        sim.restore_ship_upgrade_memo(format <= PRE_SHIELD_RESEARCH_FORMAT);
         Ok(sim)
     }
 }

@@ -5,11 +5,9 @@
 //! value fills at spawn, so there is no separate cap and no new state: the
 //! override lives in `stats.max_speed`, which is already saved and digested.
 //! Absolute world units per second, no range check beyond `>= 0`; orders do
-//! not touch it. It is reset to the definition's impulse (STA64 has no team
-//! engine upgrades, multiplier 1) by `Edit::MaxSpeed(id, None)`, by a change
-//! of owner, and by the end of any cineractive for every craft. STA64 has no
-//! engine-upgrade research, slowing effect or speed boost; those resets of
-//! the executable have nothing to attach to. Warp speed is left alone.
+//! not touch it. `Edit::MaxSpeed(id, None)`, ownership changes, cineractive
+//! end, and Armada II engine research all restore the team-adjusted class
+//! impulse. Engine research also reapplies the class warp speed.
 //!
 //! Deviations (STA64's, not read from the executable): the value is kept
 //! between [`HELD_SPEED`] and [`MAX_OVERRIDE`]. A script that sets 0 holds a
