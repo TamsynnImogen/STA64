@@ -799,6 +799,138 @@ mod json {
     }
 }
 
+/// Frame-time logging in the real game (measurement tooling of the fed10 120 fps work).
+/// `STA64_FRAMELOG=<out>`: each time the file `<out>.go` appears it is deleted and the next
+/// `STA64_FRAMELOG_SECS` (default 10) seconds are measured and written to `<out>.<n>.json`.
+pub mod framelog {
+    use super::*;
+
+    pub fn path() -> Option<PathBuf> {
+        std::env::var_os("STA64_FRAMELOG").filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+
+    /// The game's log layer plus, with a framelog and a `perf-trace` build, the span timer.
+    pub fn layer(app: &mut App) -> Option<BoxedLayer> {
+        let diag = crate::diagnostics::layer(app);
+        if path().is_none() || !cfg!(feature = "perf-trace") {
+            return diag;
+        }
+        let mut v: Vec<BoxedLayer> = diag.into_iter().collect();
+        v.push(Box::new(span_layer::SpanTimes));
+        Some(Box::new(v))
+    }
+
+    #[derive(Resource)]
+    struct Log {
+        out: PathBuf,
+        secs: f64,
+        n: u32,
+        frame: u64,
+        until: Option<Instant>,
+        started: Option<Instant>,
+        first: Option<Instant>,
+        last: Option<Instant>,
+        frames: Vec<f64>,
+        main: Vec<f64>,
+        gpu: BTreeMap<String, (f64, u32)>,
+        seen: BTreeMap<String, Instant>,
+    }
+
+    pub fn add(app: &mut App) {
+        let Some(out) = path() else { return };
+        let secs = std::env::var("STA64_FRAMELOG_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(10.0);
+        if std::env::var_os("STA64_FRAMELOG_GPU").is_some() {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
+        app.insert_resource(Log { out, secs, n: 0, frame: 0, until: None, started: None, first: None, last: None, frames: vec![], main: vec![], gpu: BTreeMap::new(), seen: BTreeMap::new() })
+            .add_systems(First, |mut l: ResMut<Log>| l.first = Some(Instant::now()))
+            .add_systems(Last, tick);
+    }
+
+    fn tick(mut l: ResMut<Log>, diagnostics: Res<DiagnosticsStore>, all: Query<Entity>, meshes: Query<&ViewVisibility, With<Mesh3d>>) {
+        l.frame += 1;
+        let now = Instant::now();
+        let dt = l.last.map(|t| now.duration_since(t).as_secs_f64() * 1e3);
+        let main = l.first.map(|t| now.duration_since(t).as_secs_f64() * 1e3);
+        l.last = Some(now);
+        let Some(until) = l.until else {
+            if l.frame % 15 == 0 {
+                let go = l.out.with_extension("go");
+                if go.exists() {
+                    let _ = std::fs::remove_file(&go);
+                    l.until = Some(now + std::time::Duration::from_secs_f64(l.secs));
+                    l.started = Some(now);
+                    l.frames.clear();
+                    l.main.clear();
+                    l.gpu.clear();
+                    l.seen.clear();
+                    if let Ok(mut t) = TOTALS.lock() {
+                        t.clear();
+                    }
+                    RECORDING.store(true, Ordering::Relaxed);
+                }
+            }
+            return;
+        };
+        if let (Some(dt), Some(m)) = (dt, main) {
+            l.frames.push(dt);
+            l.main.push(m);
+        }
+        let mut fresh = Vec::new();
+        for d in diagnostics.iter() {
+            let p = d.path().as_str();
+            if let Some(pass) = p.strip_suffix("/elapsed_gpu")
+                && let Some(m) = d.measurement()
+                && l.seen.get(pass) != Some(&m.time)
+            {
+                fresh.push((pass.trim_start_matches("render/").to_owned(), m.time, m.value));
+            }
+        }
+        for (pass, t, v) in fresh {
+            l.seen.insert(pass.clone(), t);
+            let e = l.gpu.entry(pass).or_default();
+            e.0 += v;
+            e.1 += 1;
+        }
+        if now < until {
+            return;
+        }
+        RECORDING.store(false, Ordering::Relaxed);
+        l.until = None;
+        let frames = l.frames.len().max(1) as f64;
+        let wall = l.started.map_or(0.0, |s| now.duration_since(s).as_secs_f64());
+        let mut systems = json::Obj::new();
+        if let Ok(t) = TOTALS.lock() {
+            let mut v: Vec<_> = t.iter().map(|((k, n), (ns, c))| (format!("{k}: {n}"), *ns as f64 / 1e6 / frames, *c as f64 / frames)).collect();
+            v.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (n, ms, c) in v.into_iter().take(120) {
+                systems = systems.raw(&n, json::Obj::new().num("ms_per_frame", ms).num("calls_per_frame", c).done());
+            }
+        }
+        let mut gpu = json::Obj::new();
+        for (p, (s, n)) in &l.gpu {
+            gpu = gpu.num(p, s / f64::from((*n).max(1)));
+        }
+        let visible = meshes.iter().filter(|v| v.get()).count();
+        let doc = json::Obj::new()
+            .num("wall_s", wall)
+            .int("frames", l.frames.len() as u64)
+            .num("fps", l.frames.len() as f64 / wall.max(1e-9))
+            .raw("frame_ms", stats(&l.frames))
+            .raw("main_cpu_ms", stats(&l.main))
+            .raw("gpu_pass_ms", gpu.done())
+            .int("entities", all.iter().count() as u64)
+            .int("visible_meshes", visible as u64)
+            .str("load_avg", &loadavg())
+            .raw("systems", systems.done())
+            .done();
+        l.n += 1;
+        let p = l.out.with_extension(format!("{}.json", l.n));
+        let _ = std::fs::write(&p, doc);
+        eprintln!("framelog: wrote {}", p.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
