@@ -191,7 +191,7 @@ fn the_beam_grows_stands_and_retracts_without_a_fade() {
 }
 
 fn body(centre: Vec3) -> Body {
-    Body { centre, heading: Vec3::NEG_Z, radius: 10.0, shields_up: false, planet: false, hardpoint: None }
+    Body { centre, heading: Vec3::NEG_Z, radius: 10.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
 }
 
 #[test]
@@ -310,7 +310,10 @@ fn the_material_adds_exactly_and_writes_no_depth() {
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");
-    super::super::validate_wgsl(src);
+    super::super::validate_wgsl(&src.replace(
+        "import bevy_pbr::render::mesh_view_bindings::view;",
+        "struct TestView { world_position: vec4<f32> }; @group(0) @binding(0) var<uniform> view: TestView;",
+    ));
     assert!(src.contains("let emission = texel.rgb * in.color.rgb * k.tint.rgb;"));
     assert!(src.contains("vec4<f32>(emission, 0.0)"));
 }

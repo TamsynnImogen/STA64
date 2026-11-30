@@ -7,10 +7,12 @@
 // sprite's texture rectangle, flipbook frame included, is one uniform per sprite, so all
 // shots of a sprite show the same frame. No fog, no lighting, no tone shaping.
 
+import bevy_pbr::render::mesh_view_bindings::view;
+
 struct Params {
     // Texture rectangle u, v, width, height in texture space.
     rect: vec4<f32>,
-    // x: 1 when u repeats inside the rectangle (a tiled sprite).
+    // x: 1 when u repeats. y: 1 for a textured cap, 2 for a smooth ripple. z: ripple age (0..1).
     flags: vec4<f32>,
     // rgb multiplies the texture and the vertex colour (white for a shot; the shield cap's colour and gain).
     tint: vec4<f32>,
@@ -30,6 +32,23 @@ struct FragIn {
 
 @fragment
 fn fragment(in: FragIn) -> @location(0) vec4<f32> {
+    if k.flags.y > 1.5 {
+        // Axial falloff is proportional to the squared chord distance from the cap's pole.
+        let radial = sqrt(max(0.0, 1.0 - in.color.r));
+        let phase = k.flags.z;
+        let ring_radius = mix(0.10, 0.94, phase);
+        let ring_width = mix(0.14, 0.09, phase);
+        let width = max(ring_width, 0.5 * fwidth(radial));
+        let band = (radial - ring_radius) / width;
+        let ring = exp(-band * band) * (ring_width / width);
+        let centre = exp(-26.0 * radial * radial) * (1.0 - smoothstep(0.03, 0.34, phase));
+        let strength = max(0.48 * ring * smoothstep(0.02, 0.23, phase), 0.46 * centre);
+        let to_eye = normalize(view.world_position.xyz - in.world_position.xyz);
+        let facing = abs(dot(normalize(in.world_normal), to_eye));
+        let rim = 1.0 - smoothstep(0.78, 1.0, radial);
+        let fade = rim * smoothstep(0.0, 0.30, facing) * (1.0 - smoothstep(0.52, 1.0, phase));
+        return vec4<f32>(k.tint.rgb * strength * fade, 0.0);
+    }
     // The derivatives come from the unwrapped coordinate, so a repeat's seam does not pick a coarse mip.
     let dx = dpdx(in.uv) * k.rect.zw;
     let dy = dpdy(in.uv) * k.rect.zw;
@@ -39,6 +58,16 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     }
     let uv = k.rect.xy + local * k.rect.zw;
     let texel = textureSampleGrad(shot_texture, shot_sampler, uv, dx, dy);
+    if k.flags.y > 0.5 {
+        let size = vec2<f32>(textureDimensions(shot_texture));
+        let footprint = max(length(dx * size), length(dy * size));
+        let softened = textureSampleLevel(shot_texture, shot_sampler, uv, 1.5).rgb;
+        let light = mix(softened, texel.rgb, smoothstep(0.35, 0.9, footprint));
+        let to_eye = normalize(view.world_position.xyz - in.world_position.xyz);
+        let facing = abs(dot(normalize(in.world_normal), to_eye));
+        let fade = smoothstep(0.0, 0.24, in.color.r) * smoothstep(0.0, 0.22, facing);
+        return vec4<f32>(light * k.tint.rgb * fade, 0.0);
+    }
     let emission = texel.rgb * in.color.rgb * k.tint.rgb;
     return vec4<f32>(emission, 0.0);
 }

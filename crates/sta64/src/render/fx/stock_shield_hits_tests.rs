@@ -232,6 +232,7 @@ fn the_database_radius_is_the_farthest_vertex_from_the_centre_of_the_bounding_bo
 #[test]
 fn the_cap_is_drawn_from_the_finest_level_of_detail_only_in_render_space_with_its_texture_and_flipbook() {
     let geo = cap_geometry(&authored_model()).unwrap();
+    assert!(!geo.smooth_ripple);
     // One level: the pole and the rim, one triangle per rim edge.
     let positions = geo.mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
     assert_eq!(geo.mesh.indices().unwrap().len(), 3 * RIM);
@@ -240,6 +241,14 @@ fn the_cap_is_drawn_from_the_finest_level_of_detail_only_in_render_space_with_it
     // The model's z is mirrored with the rest of the render space: the pole is at -z, which is the pole's axis.
     assert_eq!(Vec3::from(positions[0]), POLE * 5.0);
     assert!(positions[1..].iter().all(|p| p[2] == -2.5));
+    let normals = geo.mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+    assert_eq!(normals[0], POLE.to_array());
+    assert!(normals[1..].iter().all(|n| (n[2] + 0.5).abs() < 1e-5));
+    let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = geo.mesh.attribute(Mesh::ATTRIBUTE_COLOR) else {
+        panic!("missing rim distance");
+    };
+    assert_eq!(colours[0][0], 1.0);
+    assert!(colours[1..].iter().all(|c| c[0] == 0.0));
     assert_eq!(geo.texture.as_deref(), Some("authored_cap"));
     assert_eq!(geo.flipbook, Some(("cells".to_owned(), 0.0)));
     // The radius is the whole model's, the coarser levels included (they are meshes of the model).
@@ -247,6 +256,55 @@ fn the_cap_is_drawn_from_the_finest_level_of_detail_only_in_render_space_with_it
     // The vertex colour is white, so the tint alone colours the cap.
     let col = geo.mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap();
     assert_eq!(col.len(), positions.len());
+}
+
+#[test]
+fn the_stock_flipbook_is_rebuilt_as_a_dense_round_cap_at_the_authored_scale() {
+    let mut model = authored_model();
+    let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { unreachable!() };
+    mesh.groups[0].maps.diffuse = Some("Xshldx01".into());
+    model.flipbooks[0].1 = "tex4x4".into();
+
+    let geo = cap_geometry(&model).unwrap();
+    assert!(geo.smooth_ripple);
+    let positions = geo.mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+    assert_eq!(Vec3::from(positions[0]), POLE * geo.r_db);
+    assert!(geo.mesh.indices().unwrap().len() > 3 * RIM * 32);
+    assert!(positions.iter().all(|p| (Vec3::from(*p).length() - geo.r_db).abs() < 1e-5));
+    let rim = positions.iter().map(|p| -p[2]).fold(f32::INFINITY, f32::min);
+    assert!((rim - geo.r_db * 0.5).abs() < 1e-5);
+    assert!(positions.iter().filter(|p| (-p[2] - rim).abs() < 1e-5).count() > RIM);
+    assert_eq!(geo.r_db, database_radius(&model).unwrap());
+}
+
+#[test]
+fn the_hull_fitted_cap_and_beam_share_the_scaled_and_offset_shield_surface() {
+    use super::super::impacts::ShieldHull;
+    use super::super::stock_shots::{Body, beam_end};
+
+    let mut model = authored_model();
+    model.nodes.truncate(2);
+    model.nodes[0].children = vec![1];
+    let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { unreachable!() };
+    let centre = Vec3::new(10.0, 2.0, 6.0);
+    mesh.positions = [Vec3::X * 4.0, Vec3::Y * 2.0, Vec3::Z]
+        .into_iter().flat_map(|v| [(centre + v).to_array(), (centre - v).to_array()]).collect();
+    let hull = ShieldHull::from_model(&model, model.bounds().unwrap()).unwrap().scaled(2.0, Some(1.0));
+    let mut body = Body::point(Vec3::new(50.0, 0.0, 100.0));
+    body.heading = Vec3::X;
+    body.radius = 20.0;
+    body.shields_up = true;
+    body.shield_hull = Some(hull);
+    let (centre, rot, axes) = body.shield_frame();
+    assert!(centre.distance(body.centre + rot * Vec3::new(20.0, 4.0, -12.0)) < 1e-5);
+    assert_eq!(axes, Vec3::new(9.0, 4.5, 2.25));
+    let surface = centre + rot * (POLE * axes);
+    let end = beam_end(centre + rot * (POLE * 60.0), &body, false);
+    assert!(end.distance(surface) < 1e-5);
+    let direction = dir_toward(rot, axes, end - centre);
+    let (frame, turn) = cap_frame(centre, rot, axes, 5.0, direction);
+    let cap_pole = frame.transform_point(turn.transform_point(POLE * 5.0));
+    assert!(cap_pole.distance(end) < 1e-5);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -628,7 +686,7 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
         .init_resource::<CapLoadState>();
     app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
     app.update();
-    let assets = ShieldCapAssets { mesh: default(), texture: default(), flipbook: None, r_db: 4.0 };
+    let assets = ShieldCapAssets { mesh: default(), texture: default(), flipbook: None, r_db: 4.0, smooth_ripple: false };
     app.insert_resource(assets);
     app.world_mut().resource_mut::<CapLoadState>().tried = true;
     app.update();
@@ -667,6 +725,23 @@ fn the_remaster_look_still_spawns_its_shield_shell_and_no_stock_cap_and_stock_th
     let (cap, shell, stock_spark) = one_hit(Some(RenderProfile::Stock));
     assert_eq!((cap, shell), (1, 0), "under Stock one cap and no Refit shell");
     assert_eq!(stock_spark, spark, "the hull sparks are the same in both looks");
+}
+
+#[test]
+fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
+    let scene = Scene::new(1).fire(4, "w_torp").hit(10, "w_torp", 20, 0);
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .init_resource::<crate::render::textures::TextureCache>()
+        .init_resource::<Assets<Image>>();
+    let mut saw_ripple = false;
+    for _ in 0..40 {
+        app.update();
+        assert!(caps(&mut app).is_empty());
+        saw_ripple |= shells(&mut app) > 0;
+    }
+    assert!(app.world().resource::<CapLoadState>().unavailable());
+    assert!(saw_ripple);
 }
 
 #[test]
@@ -769,7 +844,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     let geo = cap_geometry(&authored_model()).unwrap();
     let r_db = geo.r_db;
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geo.mesh);
-    app.insert_resource(ShieldCapAssets { mesh, texture, flipbook: geo.flipbook, r_db });
+    app.insert_resource(ShieldCapAssets { mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
     app.insert_resource(SpriteTables(Arc::new(flipbook_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     // The production visual spawn and flipbook, and the production frame and cut (`cap_frame`, `cap_live`).

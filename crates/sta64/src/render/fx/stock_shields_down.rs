@@ -45,7 +45,6 @@ use sta_assets::model::{Model, NodeKind};
 use sta_sim::{EntityId, Fixed, SimEvent};
 use std::collections::{BTreeSet, HashMap};
 
-use super::impacts::shield_axes;
 use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
 use super::stock_shots::{ShotParams, StockShotMaterial, StockShots};
 use crate::app::GameSet;
@@ -259,8 +258,8 @@ pub(super) fn place(
             *vis = want;
         }
         let Some(r_db) = assets.as_ref().map(|a| a.r_db) else { continue };
-        let (rot, axes) = shield_axes(body.heading, body.radius);
-        *tf = Transform { translation: body.centre, rotation: rot, scale: axes / r_db.max(1e-3) };
+        let (centre, rot, axes) = body.shield_frame();
+        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) };
     }
 }
 

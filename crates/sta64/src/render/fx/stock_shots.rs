@@ -38,8 +38,7 @@
 //!   unit's centre (INTERIM).
 //! - **Beam end**, per tick (measured): a planet's bounding sphere towards the muzzle; a craft with
 //!   shields up whose ordnance does not `ignoreShield` the shield ellipsoid, found with the shield
-//!   hit's own ellipsoid ([`super::impacts::shield_axes`]; INTERIM, until one shared helper
-//!   exists); a craft otherwise a hull hardpoint of the target, chosen at fire from its
+//!   hit's own ellipsoid ([`Body::shield_frame`]); a craft otherwise a hull hardpoint of the target, chosen at fire from its
 //!   `hullTargetHardpoints` by the shot's hash (INTERIM: the original chooses per shot, the rule
 //!   is not determined), the centre without one.
 //! - **Early ends** (read from the executable, static): the owner gone ends a beam at once (a shot in
@@ -82,6 +81,7 @@ use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::units::{SelectRadius, to_bevy};
+use super::impacts::{ShieldHull, shield_ellipsoid};
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
 // ---------------------------------------------------------------------------------------------
@@ -314,8 +314,9 @@ pub struct Body {
     pub centre: Vec3,
     /// Unit heading in render space, the shield ellipsoid's long axis.
     pub heading: Vec3,
-    /// The unit's selection radius, the shield ellipsoid's unit.
+    /// Selection radius for planets and for craft whose model is unavailable.
     pub radius: f32,
+    pub shield_hull: Option<ShieldHull>,
     pub shields_up: bool,
     pub planet: bool,
     /// The chosen hull hardpoint, where the model has it.
@@ -325,7 +326,11 @@ pub struct Body {
 impl Body {
     /// A bare point (a shot at a place): the beam ends there.
     pub fn point(at: Vec3) -> Body {
-        Body { centre: at, heading: Vec3::NEG_Z, radius: 0.0, shields_up: false, planet: false, hardpoint: None }
+        Body { centre: at, heading: Vec3::NEG_Z, radius: 0.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+    }
+
+    pub(super) fn shield_frame(&self) -> (Vec3, Quat, Vec3) {
+        shield_ellipsoid(self.centre, self.heading, self.radius, self.shield_hull)
     }
 }
 
@@ -337,12 +342,12 @@ pub fn beam_end(start: Vec3, body: &Body, ignore_shield: bool) -> Vec3 {
         return body.centre + (start - body.centre).try_normalize().unwrap_or(Vec3::Y) * body.radius;
     }
     if body.shields_up && !ignore_shield && body.radius > 0.0 {
-        let (rot, scale) = super::impacts::shield_axes(body.heading, body.radius);
+        let (centre, rot, scale) = body.shield_frame();
         // On the line to the centre the hit is the ellipsoid's surface point in the direction of the start.
-        let p = (rot.inverse() * (start - body.centre)) / scale;
+        let p = (rot.inverse() * (start - centre)) / scale;
         let n = p.length();
         // A muzzle inside the ellipsoid has nothing to cross: the beam is as short as it can be.
-        return if n <= 1.0 { start } else { body.centre + rot * (p / n * scale) };
+        return if n <= 1.0 { start } else { centre + rot * (p / n * scale) };
     }
     body.hardpoint.unwrap_or(body.centre)
 }
@@ -432,7 +437,7 @@ pub struct StockShots<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
-    radii: Query<'w, 's, &'static SelectRadius>,
+    geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
 }
 
 impl StockShots<'_, '_> {
@@ -483,10 +488,11 @@ impl StockShots<'_, '_> {
         let u = link.curr().unit(id)?;
         let centre = point(link, id, alpha)? + shifted(offsets, id);
         let heading = Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z);
-        let radius = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| self.radii.get(*e).ok()).map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
+        let (radius, shield_hull) = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| self.geometry.get(*e).ok()).unwrap_or_default();
+        let radius = radius.map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
         let planet = self.content.as_ref().and_then(|c| c.0.unit(u.def)).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
         let hardpoint = hardpoint.and_then(|n| self.node_offset(id, n)).map(|o| centre + o);
-        Some(Body { centre, heading, radius, shields_up: u.shields.iter().any(|s| s[0].to_f32() > 0.0), planet, hardpoint })
+        Some(Body { centre, heading, radius, shield_hull: shield_hull.copied(), shields_up: u.shields.iter().any(|s| s[0].to_f32() > 0.0), planet, hardpoint })
     }
 
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
@@ -713,12 +719,12 @@ pub(super) fn update_shots(
                             store.spawn(&mut cmds, flare);
                         }
                     } else if ctx.shield_hits_stock() {
-                        let (rot, axes) = super::impacts::shield_axes(body.heading, body.radius);
+                        let (centre, rot, axes) = body.shield_frame();
                         caps.0.push(CapRequest {
                             target: id,
                             weapon: s.weapon,
                             shooter: s.shooter,
-                            dir: stock_shield_hits::dir_toward(rot, axes, s.shield_end - body.centre),
+                            dir: stock_shield_hits::dir_toward(rot, axes, s.shield_end - centre),
                             born: now_ticks,
                             origin: CapOrigin::Beam { fired: s.fired },
                             fraction: None,
@@ -759,7 +765,8 @@ pub(super) fn update_shots(
 pub struct ShotParams {
     /// The texture rectangle `u, v, w, h`.
     pub rect: Vec4,
-    /// x: the sprite repeats in u inside its rectangle.
+    /// x: the sprite repeats in u. y: 1 for a textured cap, 2 for a smooth ripple.
+    /// z: the ripple's elapsed fraction of its life.
     pub flags: Vec4,
     /// Multiplies the texture and the vertex colour (rgb): white for the shots, the shield cap's colour and gain.
     pub tint: Vec4,
