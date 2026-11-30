@@ -651,12 +651,12 @@ impl Grid {
         let mut sum: i128 = 0;
         // The sample points along the leg: 64-bit steps where the leg's extent fits (every leg
         // on a map does), the wide form otherwise; the same points bit for bit (#1017).
-        let (walk_x, walk_z) = (Along::new(ax, bx - ax, n), Along::new(az, bz - az, n));
+        let (mut walk_x, mut walk_z) = (Along::new(ax, bx - ax, n).steps(), Along::new(az, bz - az, n).steps());
         // Samples are a quarter cell apart, so most fall in the cell of the one before.
         let mut column = AxisCell::new(self.spec.origin.0, self.spec.cell, self.spec.width);
         let mut row = AxisCell::new(self.spec.origin.1, self.spec.cell, self.spec.height);
-        for s in 1..=n {
-            let (x, z) = (walk_x.at(s), walk_z.at(s));
+        for _ in 1..=n {
+            let (x, z) = (walk_x.next_point(), walk_z.next_point());
             let k = self.index((column.of(x), row.of(z)));
             sum += match self.cost(k) {
                 BLOCKED if k == first => self.spec.default_cost as i128,
@@ -780,6 +780,50 @@ impl RadixHeap {
     }
 }
 
+/// [`Along::at`] for `s` = 1, 2, ... in turn: the narrow form carries `r * s` as a quotient and
+/// a remainder by `n` from one point to the next instead of dividing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AlongSteps {
+    along: Along,
+    s: i128,
+    /// `start + q * s` (wrapping), `|r| * s / n` and `|r| * s % n`.
+    base: i64,
+    whole: i64,
+    part: i64,
+}
+
+impl Along {
+    pub(crate) fn steps(self) -> AlongSteps {
+        let base = match self {
+            Along::Narrow { start, .. } => start,
+            Along::Wide { .. } => 0,
+        };
+        AlongSteps { along: self, s: 0, base, whole: 0, part: 0 }
+    }
+}
+
+impl AlongSteps {
+    /// The next point: `at(1)` first.
+    #[inline]
+    pub(crate) fn next_point(&mut self) -> i64 {
+        self.s += 1;
+        match self.along {
+            Along::Narrow { q, r, n, .. } => {
+                self.base = self.base.wrapping_add(q);
+                // `|r| < n`, so the remainder carries at most once.
+                self.part += r.abs();
+                if self.part >= n {
+                    self.part -= n;
+                    self.whole += 1;
+                }
+                // `r * s / n` truncates toward zero: the quotient of `|r| * s` with `r`'s sign.
+                self.base.wrapping_add(if r < 0 { -self.whole } else { self.whole })
+            }
+            Along::Wide { .. } => self.along.at(self.s),
+        }
+    }
+}
+
 /// Cost-to-go to one goal cell, searched as far as the cells asked about need.
 ///
 /// The search pops cells in order of cost, so once every key left in its queue is at least a
@@ -847,6 +891,28 @@ mod along_tests {
         samples.retain(|s| (1..=n).contains(s));
         for s in samples {
             assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+        }
+        if n <= 1000 {
+            stepped(start, extent, n);
+        }
+    }
+
+    /// Stepped in turn ([`Along::steps`]), every point equals the wide form's.
+    fn stepped(start: i128, extent: i128, n: i128) {
+        let mut steps = Along::new(start, extent, n).steps();
+        for s in 1..=n {
+            assert_eq!(steps.next_point(), reference(start, extent, s, n), "stepped: start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+        }
+    }
+
+    #[test]
+    fn long_stepped_walks_equal_the_wide_form() {
+        for n in [4097, 65_535, 65_536] {
+            for extent in [(1i128 << 47) + 1, -((1i128 << 33) - 1), 12_345_678_901, -n * 7 - 3, 1 << 70] {
+                for start in [0, (1i128 << 40) + 5, -(1i128 << 62)] {
+                    stepped(start, extent, n);
+                }
+            }
         }
     }
 
