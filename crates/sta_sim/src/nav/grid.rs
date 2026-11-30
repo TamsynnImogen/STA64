@@ -633,9 +633,12 @@ impl Grid {
         // The sample points along the leg: 64-bit steps where the leg's extent fits (every leg
         // on a map does), the wide form otherwise; the same points bit for bit (#1017).
         let (walk_x, walk_z) = (Along::new(ax, bx - ax, n), Along::new(az, bz - az, n));
+        // Samples are a quarter cell apart, so most fall in the cell of the one before.
+        let mut column = AxisCell::new(self.spec.origin.0, self.spec.cell, self.spec.width);
+        let mut row = AxisCell::new(self.spec.origin.1, self.spec.cell, self.spec.height);
         for s in 1..=n {
             let (x, z) = (walk_x.at(s), walk_z.at(s));
-            let k = self.index(self.spec.cell_of_bits(x, z));
+            let k = self.index((column.of(x), row.of(z)));
             sum += match self.cost(k) {
                 BLOCKED if k == first => self.spec.default_cost as i128,
                 BLOCKED => return None,
@@ -680,6 +683,36 @@ impl Along {
             Along::Narrow { start, q, r, n } => start.wrapping_add(q.wrapping_mul(s as i64)).wrapping_add(r * s as i64 / n),
             Along::Wide { start, extent, n } => (start + extent * s / n) as i64,
         }
+    }
+}
+
+/// [`Spec::cell_of_bits`] along one axis, remembering the last cell's span so a coordinate in
+/// the same cell needs no division.
+struct AxisCell {
+    origin: i64,
+    cell: i64,
+    cells: u32,
+    /// Whole units from the origin of the last cell's span, `[lo, hi)`, and its clamped index.
+    lo: i64,
+    hi: i64,
+    index: i64,
+}
+
+impl AxisCell {
+    fn new(origin: i64, cell: i64, cells: u32) -> AxisCell {
+        AxisCell { origin, cell, cells, lo: 0, hi: 0, index: 0 }
+    }
+
+    /// The clamped cell index of Fixed bits `v`, as `cell_of_bits` gives it.
+    fn of(&mut self, v: i64) -> i64 {
+        let u = (v >> FRAC) - self.origin;
+        if u < self.lo || u >= self.hi {
+            let q = u.div_euclid(self.cell);
+            self.lo = q * self.cell;
+            self.hi = self.lo + self.cell;
+            self.index = q.clamp(0, self.cells as i64 - 1);
+        }
+        self.index
     }
 }
 
@@ -922,6 +955,22 @@ mod search_tests {
                     assert_eq!(g.nearest_in(c, t, from), reference_nearest(&g, c, t, from), "seed {seed}, component {c}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_remembered_axis_cell_is_the_divided_one() {
+        let g = grid(40, 30, 7);
+        let mut column = AxisCell::new(g.spec.origin.0, g.spec.cell, g.spec.width);
+        let mut row = AxisCell::new(g.spec.origin.1, g.spec.cell, g.spec.height);
+        let mut s = 99u64;
+        let mut v: i64 = -5000 << 32;
+        for step in 0..20000u32 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            // Mostly small steps either way (as along a leg), now and then a jump.
+            v = if step.is_multiple_of(97) { ((s >> 16) as i64 % 8000 - 4000) << 32 } else { v + ((s >> 40) as i64 % (60 << 20)) * 1024 - (30 << 30) };
+            let (x, z) = (v, v.wrapping_neg() / 3);
+            assert_eq!((column.of(x), row.of(z)), g.spec.cell_of_bits(x, z), "step {step}: {x:#x}, {z:#x}");
         }
     }
 }
