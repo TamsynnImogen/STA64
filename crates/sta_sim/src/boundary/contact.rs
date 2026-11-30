@@ -128,10 +128,6 @@ fn visible(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> bool {
     checked().unwrap_or(false)
 }
 
-fn endpoint_clear(volume: &BoundaryVolume, target: Vec3, radius: Fixed, solids: &[Solid]) -> bool {
-    !volume.check(target, false).outside && solids.iter().all(|solid| clear(target, solid, radius))
-}
-
 /// Whether a target is in the volume, physically clear and reached by a free
 /// XZ leg. The origin itself need not be inside the volume or clear of solids.
 pub(crate) fn legal_target(
@@ -141,11 +137,60 @@ pub(crate) fn legal_target(
     radius: Fixed,
     solids: &[Solid],
 ) -> bool {
-    radius >= Fixed::ZERO
-        && endpoint_clear(volume, target, radius, solids)
-        && solids
-            .iter()
-            .all(|solid| visible(origin, target, solid, radius))
+    if radius < Fixed::ZERO || volume.check(target, false).outside {
+        return false;
+    }
+    let checked = |solid: &Solid| clear(target, solid, radius) && visible(origin, target, solid, radius);
+    match Leg::new(origin, target, radius) {
+        Some(leg) => solids.iter().all(|solid| leg.far(solid) || checked(solid)),
+        None => solids.iter().all(checked),
+    }
+}
+
+/// A leg's XZ bounds and the actor's radius, raw, for [`Leg::far`].
+struct Leg {
+    lo: (i64, i64),
+    hi: (i64, i64),
+    radius: i64,
+}
+
+impl Leg {
+    /// Raw values up to which the shortcut is taken: legs and radii within `SAFE`, solids
+    /// within twice that. There none of the checked steps of `clear` and `visible` overflow.
+    const SAFE: u64 = 1 << 59;
+
+    /// `None` when the leg or the radius lies beyond [`Leg::SAFE`].
+    fn new(a: Vec3, b: Vec3, radius: Fixed) -> Option<Leg> {
+        let (ax, az, bx, bz) = (a.x.to_bits(), a.z.to_bits(), b.x.to_bits(), b.z.to_bits());
+        if [ax, az, bx, bz, radius.to_bits()].iter().any(|v| v.unsigned_abs() > Self::SAFE) {
+            return None;
+        }
+        Some(Leg { lo: (ax.min(bx), az.min(bz)), hi: (ax.max(bx), az.max(bz)), radius: radius.to_bits() + Fixed::ONE.to_bits() })
+    }
+
+    /// Whether `solid` lies beyond the radius and a unit from the whole leg along X or along
+    /// Z: then `clear` holds at its end and `visible` along it (both strictly separated on that
+    /// axis), so their answer is known without their arithmetic. False for a solid they would
+    /// refuse as malformed, or beyond twice [`Leg::SAFE`].
+    fn far(&self, solid: &Solid) -> bool {
+        let big = |v: Fixed| v.to_bits().unsigned_abs() > 2 * Self::SAFE;
+        let (lo, hi) = match *solid {
+            Solid::Sphere { centre, radius } => {
+                if radius < Fixed::ZERO || radius.to_bits().unsigned_abs() > Self::SAFE || big(centre.x) || big(centre.z) {
+                    return false;
+                }
+                let reach = radius.to_bits() + self.radius;
+                ((centre.x.to_bits() - reach, centre.z.to_bits() - reach), (centre.x.to_bits() + reach, centre.z.to_bits() + reach))
+            }
+            Solid::Box { min, max } => {
+                if min.x > max.x || min.z > max.z || [min.x, min.z, max.x, max.z].into_iter().any(big) {
+                    return false;
+                }
+                ((min.x.to_bits() - self.radius, min.z.to_bits() - self.radius), (max.x.to_bits() + self.radius, max.z.to_bits() + self.radius))
+            }
+        };
+        self.hi.0 < lo.0 || self.lo.0 > hi.0 || self.hi.1 < lo.1 || self.lo.1 > hi.1
+    }
 }
 
 fn point(x: i128, z: i128, y: Fixed) -> Option<Vec3> {
