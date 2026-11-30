@@ -845,6 +845,37 @@ pub mod framelog {
         app.insert_resource(Log { out, secs, n: 0, frame: 0, until: None, started: None, first: None, last: None, frames: vec![], main: vec![], gpu: BTreeMap::new(), seen: BTreeMap::new() })
             .add_systems(First, |mut l: ResMut<Log>| l.first = Some(Instant::now()))
             .add_systems(Last, tick);
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            use bevy::render::{Render, RenderSystems};
+            render.add_systems(
+                Render,
+                (
+                    (|| mark(0)).in_set(RenderSystems::ExtractCommands),
+                    (|| mark(1)).in_set(RenderSystems::Render).before(bevy::render::renderer::render_system),
+                    (|| mark(2)).in_set(RenderSystems::Cleanup),
+                ),
+            );
+        }
+    }
+
+    /// The render schedule's wall times this frame: start, start of the graph and submit, cleanup.
+    static RENDER_MARKS: Mutex<[Option<Instant>; 2]> = Mutex::new([None, None]);
+    /// Per recorded render frame: (prepare..queue ms, graph+submit+present ms).
+    static RENDER_TIMES: Mutex<Vec<(f64, f64)>> = Mutex::new(Vec::new());
+
+    fn mark(i: usize) {
+        let now = Instant::now();
+        let Ok(mut m) = RENDER_MARKS.lock() else { return };
+        if i < 2 {
+            m[i] = Some(now);
+            return;
+        }
+        if let ([Some(a), Some(b)], true) = (*m, RECORDING.load(Ordering::Relaxed))
+            && let Ok(mut t) = RENDER_TIMES.lock()
+        {
+            t.push((b.duration_since(a).as_secs_f64() * 1e3, now.duration_since(b).as_secs_f64() * 1e3));
+        }
+        *m = [None, None];
     }
 
     /// The cameras the frame renders (active ones), one line each, and the lights that reach the clusters.
@@ -908,6 +939,9 @@ pub mod framelog {
                     if let Ok(mut t) = TOTALS.lock() {
                         t.clear();
                     }
+                    if let Ok(mut t) = RENDER_TIMES.lock() {
+                        t.clear();
+                    }
                     RECORDING.store(true, Ordering::Relaxed);
                 }
             }
@@ -953,12 +987,16 @@ pub mod framelog {
             gpu = gpu.num(p, s / f64::from((*n).max(1)));
         }
         let visible = meshes.iter().filter(|v| v.get()).count();
+        let render = RENDER_TIMES.lock().map(|t| t.clone()).unwrap_or_default();
         let doc = json::Obj::new()
             .num("wall_s", wall)
             .int("frames", l.frames.len() as u64)
             .num("fps", l.frames.len() as f64 / wall.max(1e-9))
             .raw("frame_ms", stats(&l.frames))
             .raw("main_cpu_ms", stats(&l.main))
+            .raw("render_prepare_ms", stats(&render.iter().map(|r| r.0).collect::<Vec<_>>()))
+            .raw("render_submit_ms", stats(&render.iter().map(|r| r.1).collect::<Vec<_>>()))
+            .raw("render_ms", stats(&render.iter().map(|r| r.0 + r.1).collect::<Vec<_>>()))
             .raw("gpu_pass_ms", gpu.done())
             .int("entities", all.iter().count() as u64)
             .int("visible_meshes", visible as u64)
