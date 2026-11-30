@@ -69,75 +69,81 @@ pub(crate) fn range_override(
 }
 
 /// What each seat sees: `(player, entity ids ascending)`, ascending player.
-/// Seats with no mission override share sight with their team; a mission
-/// relation shares it only between mutual allies (SIM-63, read from the
-/// executable: confirmed Ally).
-pub fn compute(
-    units: &Entities,
-    content: Option<&ContentDb>,
-    dip: Diplomacy<'_>,
-    specials: &Specials,
-    subsystems: &Subsystems,
-    tick: Tick,
-) -> Vec<(PlayerId, Vec<EntityId>)> {
-    let players = dip.players;
-    let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
-    let bodies: Vec<Body> = units
-        .iter()
-        .map(|e| Body {
-            id: e.id,
-            pos: e.pos,
-            radius: Fixed::ZERO,
-            movable: false,
-        })
-        .collect();
+pub type Sight = Vec<(PlayerId, Vec<EntityId>)>;
+
+/// One entity as the sensor pass reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seer {
+    id: EntityId,
+    owner: PlayerId,
+    pos: Vec3,
+    /// Hidden from sensors without a detector.
+    cloaked: bool,
+    /// How far it sees this tick: its definition's range times its owner's upgrades, zero for
+    /// a projectile, a blind definition or a sensor system that is held.
+    range: Fixed,
+    /// It sees cloaked entities (only asked of an entity that sees at all).
+    detector: bool,
+}
+
+/// Everything the sensor pass reads, and nothing else: [`sight`] computes from this value alone,
+/// so two passes with equal inputs give equal results. That is what makes [`Memo`] exact: it
+/// needs no claim about which systems ran between two passes.
+///
+/// Read from the world to build it ([`Inputs::read`]): per entity its id, owner, position, the
+/// cloaked flag, its definition's sensor range (or the default without one), its owner's sensor
+/// upgrades, whether its sensor system is held on this tick, and for one that sees at all the
+/// detector test (hull, construction state, its weapons' definitions and research). Of the
+/// seats: their order and who is a confirmed ally of whom (teams and mission relations).
+/// Nothing else is read: not the fog a client draws, no nebula, no mission switch, no dying or
+/// hidden state (the callers filter those from the result themselves).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Inputs {
+    /// Ascending id, as [`Entities`] iterates.
+    seers: Vec<Seer>,
+    players: Vec<PlayerId>,
+    /// `allies[p * players.len() + q]`: seat `p` shares the sight of seat `q`.
+    allies: Vec<bool>,
+}
+
+impl Inputs {
+    fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, tick: Tick) -> Inputs {
+        let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
+        let seers = units
+            .iter()
+            .map(|e| {
+                let range = if specials.a2_held(e.id, Subsystem::Sensors, tick) {
+                    Fixed::ZERO
+                } else {
+                    range(e, content) * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner))
+                };
+                let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
+                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED), range, detector }
+            })
+            .collect();
+        let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
+        let allies = players.iter().flat_map(|&p| players.iter().map(move |&q| dip.confirmed_ally(p, q))).collect();
+        Inputs { seers, players, allies }
+    }
+}
+
+/// The sensor pass on its inputs alone.
+fn sight(inputs: &Inputs) -> Sight {
+    let bodies: Vec<Body> = inputs.seers.iter().map(|e| Body { id: e.id, pos: e.pos, radius: Fixed::ZERO, movable: false }).collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
-    let cloak_aura: Vec<_> = content.map_or_else(Vec::new, |db| {
-        units.iter().filter(|u| u.kind == EntityKind::Craft && specials.auras(db, units, tick, u, dip)
-            .any(|aura| aura == sta_content::stock_special::Aura::Cloak))
-            .map(|u| u.id).collect()
-    });
+    // the ids of the cloaked entities, ascending (the seers are)
+    let cloaked: Vec<EntityId> = inputs.seers.iter().filter(|e| e.cloaked).map(|e| e.id).collect();
 
     // What each seat's own units and their sensors cover.
-    let own: Vec<(PlayerId, Vec<EntityId>)> = players
+    let own: Vec<(PlayerId, Vec<EntityId>)> = inputs
+        .players
         .iter()
-        .map(|&(owner, _)| {
+        .map(|&owner| {
             let mut ids: Vec<EntityId> = Vec::new();
-            let mut scout_ids = Vec::new();
-            for (target, fleet) in specials.intel(owner, tick) {
-                if let Some(target) = units.get(target) {
-                    if fleet {
-                        scout_ids.extend(units.iter().filter(|e| e.owner == target.owner).map(|e| e.id));
-                    } else {
-                        scout_ids.push(target.id);
-                    }
-                }
-            }
-            scout_ids.sort_unstable();
-            scout_ids.dedup();
-            for e in units.iter().filter(|e| e.owner == owner || scout_ids.binary_search(&e.id).is_ok()) {
+            for e in inputs.seers.iter().filter(|e| e.owner == owner) {
                 ids.push(e.id);
-                let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let r = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
-                if r > Fixed::ZERO {
-                    let detector = content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                    ids.extend(
-                        grid.query(
-                            Vec3 {
-                                x: e.pos.x,
-                                y: e.pos.y,
-                                z: e.pos.z,
-                            },
-                            r,
-                        )
-                        .into_iter()
-                        .filter(|&id| {
-                            units
-                                .get(id)
-                                .is_some_and(|t| detector || !t.flags.contains(UnitFlags::CLOAKED)
-                                    && cloak_aura.binary_search(&id).is_err())
-                        }),
-                    );
+                if e.range > Fixed::ZERO {
+                    ids.extend(grid.query(e.pos, e.range).into_iter().filter(|id| e.detector || cloaked.binary_search(id).is_err()));
                 }
             }
             ids.sort();
@@ -146,20 +152,92 @@ pub fn compute(
         })
         .collect();
 
-    players
+    let n = inputs.players.len();
+    inputs
+        .players
         .iter()
-        .map(|&(p, _)| {
+        .enumerate()
+        .map(|(p, &player)| {
             let mut ids: Vec<EntityId> = Vec::new();
-            for (q, seen) in &own {
-                if dip.confirmed_ally(p, *q) {
+            for (q, (_, seen)) in own.iter().enumerate() {
+                if inputs.allies[p * n + q] {
                     ids.extend_from_slice(seen);
                 }
             }
             ids.sort();
             ids.dedup();
-            (p, ids)
+            (player, ids)
         })
         .collect()
+}
+
+/// What each seat sees ([`Sight`]). Seats with no mission override share sight with their
+/// team; a mission relation shares it only between mutual allies (SIM-63, read from the
+/// executable: confirmed Ally).
+pub fn compute(
+    units: &Entities,
+    content: Option<&ContentDb>,
+    dip: Diplomacy<'_>,
+    specials: &Specials,
+    tick: Tick,
+) -> Sight {
+    sight(&Inputs::read(units, content, dip, specials, tick))
+}
+
+/// The last sensor pass with the inputs it read (#1017). The sim asks for the same sight up to
+/// three times a tick (the attack approach, the weapons step, the view); where the inputs of a
+/// pass equal the stored ones, value for value, the stored result is that pass's result.
+///
+/// Never wrong, at worst unused: it holds no claim about the world, only a value and the value
+/// it was computed from. A sim rebuilt from a snapshot starts with an empty memo; a cloned sim
+/// carries a memo that is as true for the clone as for the original. It is outside the digest
+/// and the snapshot. Its size is that of one pass: an [`Inputs`] row per entity and the ids
+/// each seat sees.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Memo {
+    last: Option<(Inputs, Sight)>,
+    /// Passes answered from the memo and passes computed, for the tests.
+    #[cfg(test)]
+    pub(crate) counts: (u64, u64),
+    /// Never answer from the memo: the tests' run to compare a memoised one with.
+    #[cfg(test)]
+    pub(crate) off: bool,
+}
+
+/// [`compute`], answered from `memo` where the inputs are the ones of its last pass.
+pub(crate) fn compute_memo(
+    memo: &mut Memo,
+    units: &Entities,
+    content: Option<&ContentDb>,
+    dip: Diplomacy<'_>,
+    specials: &Specials,
+    tick: Tick,
+) -> Sight {
+    let inputs = Inputs::read(units, content, dip, specials, tick);
+    #[cfg(test)]
+    if memo.off {
+        memo.counts.1 += 1;
+        return sight(&inputs);
+    }
+    if let Some((had, seen)) = &memo.last
+        && *had == inputs
+    {
+        // In test builds every answer from the memo is checked against a fresh pass, so every
+        // test that steps a sim guards the memo.
+        #[cfg(test)]
+        {
+            assert_eq!(*seen, sight(&inputs), "the sensor memo answered differently from a fresh pass");
+            memo.counts.0 += 1;
+        }
+        return seen.clone();
+    }
+    let seen = sight(&inputs);
+    memo.last = Some((inputs, seen.clone()));
+    #[cfg(test)]
+    {
+        memo.counts.1 += 1;
+    }
+    seen
 }
 
 #[cfg(test)]
@@ -200,6 +278,116 @@ mod tests {
             options: GameOptions::default(),
         };
         Sim::from_setup(&setup)
+    }
+
+    /// The memo against a run that never uses it, tick for tick, through everything that
+    /// changes what the sensor pass reads: craft that move, craft destroyed by fire inside a
+    /// step (between the weapons step and the view), craft killed and spawned by a command
+    /// (between the view and the next step), a craft that cloaks and uncloaks, and a snapshot
+    /// loaded in the middle. Every answer from the memo is also checked against a fresh pass by
+    /// `compute_memo` itself in test builds.
+    #[test]
+    fn the_memo_changes_nothing_through_moves_deaths_spawns_cloaks_and_a_snapshot_load() {
+        use crate::command::Edit;
+        let mut memoised = sim();
+        let db = Arc::clone(memoised.content.as_ref().unwrap());
+        let spawn = |seq: u32, odf: &str, player: u8, pos: Vec3| Command {
+            player: PlayerId::BENCH,
+            seq,
+            kind: CommandKind::Edit(Edit::Spawn { odf: db.key(odf).unwrap(), player: PlayerId(player), pos, heading: (Fixed::ZERO, Fixed::ONE) }),
+        };
+        let mut first = Vec::new();
+        for i in 0..6 {
+            first.push(spawn(i, "fx_cruiser", 0, at(-600 + 60 * i as i32, 8000)));
+            first.push(spawn(10 + i, "fx_frigate", 2, at(-600 + 60 * i as i32, 8500)));
+        }
+        first.push(spawn(30, "fx_frigate", 1, at(3000, 9000)));
+        memoised.step(&first);
+        let ids = |sim: &Sim, p: u8| -> Vec<EntityId> { sim.view().units.iter().filter(|u| u.owner == PlayerId(p)).map(|u| u.id).collect() };
+        let (ours, theirs, ally) = (ids(&memoised, 0), ids(&memoised, 2), ids(&memoised, 1)[0]);
+        assert_eq!((ours.len(), theirs.len()), (6, 6));
+        let mut plain = memoised.clone();
+        plain.nav.sight = Memo { off: true, ..Memo::default() };
+
+        let order = |player: u8, o: Order| Command { player: PlayerId(player), seq: 0, kind: CommandKind::Order(o) };
+        let bench = |e: Edit| Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(e) };
+        let mut loaded = false;
+        for t in 0..500u32 {
+            let cmds = match t {
+                // both sides attack; the ally flies across
+                0 => vec![
+                    order(0, Order::Attack { units: ours.clone(), target: theirs[0] }),
+                    order(2, Order::Attack { units: theirs.clone(), target: ours[0] }),
+                    order(1, Order::Move { units: vec![ally], to: at(-600, 8200), queue: false, mode: None }),
+                ],
+                // the enemy is left with little hull: fire destroys it inside later steps
+                20 => theirs.iter().map(|id| bench(Edit::Damage(*id, Fixed::from_int(100_000)))).collect(),
+                // a command kills one craft and spawns another between two steps
+                150 => vec![bench(Edit::Kill(ours[5])), spawn(40, "fx_cruiser", 2, at(0, 8600))],
+                _ => Vec::new(),
+            };
+            // a craft cloaks, and later uncloaks, between two steps
+            if t == 80 || t == 260 {
+                for sim in [&mut memoised, &mut plain] {
+                    let u = sim.units.get_mut(ally).unwrap();
+                    if t == 80 { u.flags.0 |= UnitFlags::CLOAKED.0 } else { u.flags.0 &= !UnitFlags::CLOAKED.0 }
+                }
+            }
+            // a snapshot loaded mid-game: the rebuilt sim starts with an empty memo
+            if t == 300 {
+                memoised = Sim::from_snapshot(&memoised.snapshot(), Some(Arc::clone(&db))).unwrap();
+                assert!(memoised.nav.sight.last.is_none() && memoised.nav.sight.counts == (0, 0));
+                loaded = true;
+            }
+            let (a, b) = (memoised.step(&cmds), plain.step(&cmds));
+            assert_eq!(a.view, b.view, "tick {t}: the same view, sight included");
+            assert_eq!(memoised.digest(), plain.digest(), "tick {t}");
+        }
+        assert!(loaded);
+        // the scene did what it is for: craft died by fire and by command, and both paths ran
+        let left = ids(&memoised, 2).len();
+        assert!(left < 7, "enemy craft were destroyed ({left} left of 7)");
+        assert!(!ids(&memoised, 0).contains(&ours[5]));
+        let (hits, misses) = memoised.nav.sight.counts;
+        assert!(hits > 100 && misses > 100, "answered {hits} from the memo, computed {misses}");
+        assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
+    }
+
+    /// The inputs are everything the pass reads: two worlds that differ in something it does not
+    /// read (a craft's hull, its target, its speed) have equal inputs, and each thing it does
+    /// read makes them differ.
+    #[test]
+    fn the_inputs_hold_exactly_what_the_pass_reads() {
+        let mut sim = sim();
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), at(0, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), at(300, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, sim.tick);
+        let base = read(&sim);
+        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, sim.tick));
+        // not read: equal inputs
+        let mut other = sim.clone();
+        let u = other.units.get_mut(a).unwrap();
+        u.target = Some(at(5, 5));
+        u.speed = Fixed::ONE;
+        u.hull[0] = u.hull[0] - Fixed::ONE;
+        assert_eq!(read(&other), base);
+        // read: each one alone changes the inputs
+        let changed = |edit: &dyn Fn(&mut Sim)| {
+            let mut other = sim.clone();
+            edit(&mut other);
+            read(&other) != base
+        };
+        assert!(changed(&|s| s.units.get_mut(a).unwrap().pos.x = Fixed::ONE), "a position");
+        assert!(changed(&|s| s.units.get_mut(a).unwrap().owner = PlayerId(1)), "an owner");
+        assert!(changed(&|s| s.units.get_mut(a).unwrap().flags.0 |= UnitFlags::CLOAKED.0), "the cloaked flag");
+        assert!(changed(&|s| {
+            s.units.remove(a);
+        }), "an entity gone");
+        assert!(changed(&|s| s.players[1].1 = TeamId(1)), "who is allied with whom");
+        assert!(changed(&|s| {
+            s.players.pop();
+        }), "the seats");
     }
 
     fn sees(v: &WorldView, p: u8, id: EntityId) -> bool {
@@ -261,6 +449,7 @@ mod tests {
                 units: vec![cruiser],
                 to: at(92_000, 90_000),
                 queue: false,
+                mode: None,
             }),
         };
         let mut cmds = vec![go];

@@ -586,10 +586,12 @@ impl Grid {
         let n = (span / step.max(1) + 1).min(1 << 16);
         let first = self.cell_of(a);
         let mut sum: i128 = 0;
+        // The sample points along the leg: 64-bit steps where the leg's extent fits (every leg
+        // on a map does), the wide form otherwise; the same points bit for bit (#1017).
+        let (walk_x, walk_z) = (Along::new(ax, bx - ax, n), Along::new(az, bz - az, n));
         for s in 1..=n {
-            let x = ax + (bx - ax) * s / n;
-            let z = az + (bz - az) * s / n;
-            let k = self.index(self.spec.cell_of_bits(x as i64, z as i64));
+            let (x, z) = (walk_x.at(s), walk_z.at(s));
+            let k = self.index(self.spec.cell_of_bits(x, z));
             sum += match self.cost(k) {
                 BLOCKED if k == first => self.spec.default_cost as i128,
                 BLOCKED => return None,
@@ -599,6 +601,41 @@ impl Grid {
         let len = ((sq(bx - ax) + sq(bz - az)) as u128).isqrt() as i128;
         let cost = ORTHOGONAL as i128 * len * sum / (n * ((self.spec.cell as i128) << FRAC));
         Some(cost.clamp(0, u64::MAX as i128) as u64)
+    }
+}
+
+/// The points `start + extent * s / n` for `s` in `1..=n`, each truncated toward zero and cast
+/// to 64 bits as the wide form `(start + extent * s / n) as i64` gives it.
+///
+/// Where the extent fits 64 bits it is split once into `extent = q * n + r` (`r` with the
+/// extent's sign, smaller than `n`). Then `extent * s / n = q * s + r * s / n`: both terms have
+/// the extent's sign, so truncating the second alone truncates the sum, and both stay within
+/// 64 bits (`|q * s| <= |extent|` because `s <= n`; `|r * s| < n * n` and `n` is at most 2^16).
+/// So a point costs two multiplications and one small 64-bit division instead of a 128-bit
+/// multiplication and division.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Along {
+    Narrow { start: i64, q: i64, r: i64, n: i64 },
+    Wide { start: i128, extent: i128, n: i128 },
+}
+
+impl Along {
+    /// `n` is at least 1 and at most 2^16 (the caller's bound on the number of samples).
+    pub(crate) fn new(start: i128, extent: i128, n: i128) -> Along {
+        match (i64::try_from(start), i64::try_from(extent), i64::try_from(n)) {
+            (Ok(start), Ok(extent), Ok(n)) if (1..=1 << 16).contains(&n) && extent != i64::MIN => Along::Narrow { start, q: extent / n, r: extent % n, n },
+            _ => Along::Wide { start, extent, n },
+        }
+    }
+
+    /// The point for sample `s` (`1..=n`).
+    #[inline]
+    pub(crate) fn at(&self, s: i128) -> i64 {
+        match *self {
+            // wrapping, as the wide form's cast wraps: within a map nothing wraps
+            Along::Narrow { start, q, r, n } => start.wrapping_add(q.wrapping_mul(s as i64)).wrapping_add(r * s as i64 / n),
+            Along::Wide { start, extent, n } => (start + extent * s / n) as i64,
+        }
     }
 }
 
@@ -621,5 +658,79 @@ impl Field {
 
     pub(crate) fn len(&self) -> usize {
         self.dist.len()
+    }
+}
+
+#[cfg(test)]
+mod along_tests {
+    use super::Along;
+
+    /// The form before #1017, as `line_cost` wrote it: it defines the points.
+    fn reference(start: i128, extent: i128, s: i128, n: i128) -> i64 {
+        (start + extent * s / n) as i64
+    }
+
+    fn check(start: i128, extent: i128, n: i128) {
+        let walk = Along::new(start, extent, n);
+        let mut samples = vec![1, 2, 3, n / 2, n - 1, n];
+        samples.retain(|s| (1..=n).contains(s));
+        for s in samples {
+            assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+        }
+    }
+
+    /// Every sample point equals the wide form's, bit for bit: at the edges of what fits 64
+    /// bits (both signs), for extents around multiples of the sample count (where the split
+    /// into quotient and remainder changes), for every size of sample count, and beyond 64
+    /// bits, where the wide form itself runs.
+    #[test]
+    fn the_sample_points_equal_the_wide_form_bit_for_bit() {
+        let counts: [i128; 12] = [1, 2, 3, 4, 5, 7, 255, 256, 257, 65_535, 65_536, 1000];
+        let mut extents: Vec<i128> = vec![0, 1, -1, i64::MAX as i128, i64::MIN as i128, i64::MIN as i128 + 1, i64::MAX as i128 + 1, i64::MIN as i128 - 1, 1 << 70, -(1 << 70)];
+        for bit in [1, 8, 15, 16, 17, 31, 32, 33, 47, 48, 61, 62] {
+            for d in [-1i128, 0, 1] {
+                extents.push((1i128 << bit) + d);
+                extents.push(-((1i128 << bit) + d));
+            }
+        }
+        // starts a map can hold (the grid spans at most 2^30 units either way), and zero
+        let starts: [i128; 7] = [0, 1, -1, 1 << 40, -(1 << 40), (1 << 62) - 1, -(1 << 62)];
+        for &n in &counts {
+            // around multiples of the count, both signs
+            let mut around = extents.clone();
+            for k in [1i128, 2, 1000, 1 << 30] {
+                for d in [-1, 0, 1] {
+                    around.push(k * n + d);
+                    around.push(-(k * n + d));
+                }
+            }
+            for &extent in &around {
+                for &start in &starts {
+                    check(start, extent, n);
+                }
+            }
+        }
+        // the narrow form is the one in use for everything a map can hold, the wide one beyond
+        assert!(matches!(Along::new(-(1 << 62), (1 << 63) - 1, 65_536), Along::Narrow { .. }));
+        assert!(matches!(Along::new(0, 1 << 63, 4), Along::Wide { .. }));
+        assert!(matches!(Along::new(0, i64::MIN as i128, 4), Along::Wide { .. }));
+        assert!(matches!(Along::new(1 << 63, 5, 4), Along::Wide { .. }));
+        // a fixed sequence of random legs of every size (the same on every run and platform)
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as i64
+        };
+        for i in 0..60_000 {
+            let start = (next() >> (2 + i % 40)) as i128;
+            let extent = (next() >> (i % 61)) as i128;
+            let n = ((next().unsigned_abs() % 65_536) + 1) as i128;
+            let walk = Along::new(start, extent, n);
+            let s = ((next().unsigned_abs() as i128) % n) + 1;
+            assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+            assert_eq!(walk.at(n), reference(start, extent, n, n));
+        }
     }
 }

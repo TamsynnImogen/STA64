@@ -10,7 +10,7 @@ use sta_sim::{EntityId, Vec3 as SimVec3};
 
 use super::Pointer;
 use super::keys::{Action, KeyBindings};
-use super::select::{AimState, Targetable, own_selection, target_seen, unit_under_where};
+use super::select::{AimState, Targetable, own_selection, pickable, unit_under_where};
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
 
 /// Where each ship was last ordered to go, until it arrives or is stopped,
@@ -18,11 +18,6 @@ use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selectio
 /// and SIM-02 replace this.
 #[derive(Resource, Default)]
 pub struct OrderTargets(pub BTreeMap<EntityId, SimVec3>);
-
-/// Each unit's move target: the group keeps its offsets from `centre`.
-pub(crate) fn formation_moves(picked: &[(EntityId, Vec3)], centre: Vec3, target: Vec3) -> Vec<(EntityId, Vec3)> {
-    picked.iter().map(|&(id, p)| (id, target + (p - centre))).collect()
-}
 
 /// The cursor, its ray and the camera projection this frame, shared by
 /// selection and orders. Filled by [`aim`]; tests set it.
@@ -79,7 +74,7 @@ pub fn order(
     let view = link.curr();
     // Right-click on a resource or an enemy gives a context order; on
     // anything else it moves.
-    if let Some(order) = unit_under_where(cursor, ray, &units, |t| target_seen(view, local.as_deref().and_then(|l| l.0), t))
+    if let Some(order) = unit_under_where(cursor, ray, &units, |t| pickable(view, local.as_deref().and_then(|l| l.0), t))
         .and_then(|t| super::context::context_order(content.as_deref().map(|c| &*c.0), view, me, &own, t))
     {
         let kind = OrderKind::of(&order);
@@ -99,7 +94,8 @@ pub fn order(
         me,
         own: &own,
         queue_mod: bindings.pressed(Action::AddModifier, &keys),
-        warp: world_warp(&keys, &bindings, content.as_deref().map(|c| &*c.0)),
+        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
+        warp: world_warp(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(view, content.as_deref().map(|c| &*c.0)),
     };
     let mut acks = Vec::new();
     ground_order(&ground, GroundAt::Ray(ray), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
@@ -144,8 +140,30 @@ pub(crate) struct Ground<'a> {
     pub own: &'a [EntityId],
     /// The queue modifier is held.
     pub queue_mod: bool,
+    /// The move-mode modifier is held (flips between formation and group move, ADR 0011 G4).
+    pub mode_flip: bool,
     /// A plain move goes out as a warp move (the minimap's rule).
     pub warp: bool,
+}
+
+/// Move mode for a ground move order (ADR 0011 G4): `None` for a single unit, otherwise the
+/// content's default mode flipped when the move-mode modifier is held.
+pub(crate) fn group_move_mode(
+    content: Option<&sta_content::ContentDb>,
+    unit_count: usize,
+    mode_flip: bool,
+) -> Option<sta_sim::command::MoveMode> {
+    if unit_count <= 1 {
+        return None;
+    }
+    let default_formation = content
+        .map_or_else(|| sta_content::GroupRules::defaults(sta_content::Profile::Native), sta_content::ContentDb::group_rules)
+        .default_to_formation_move;
+    Some(if default_formation ^ mode_flip {
+        sta_sim::command::MoveMode::Formation
+    } else {
+        sta_sim::command::MoveMode::Group
+    })
 }
 
 /// Where a ground order goes.
@@ -156,14 +174,15 @@ pub(crate) struct OrderOut<'a> {
     pub issued: &'a mut Vec<OrderIssued>,
 }
 
-/// The order a right-click on the ground gives: a formation move to the point (a warp move when
-/// `warp`), and nothing for a selection of stationary builders: a rally point is set only by the
+/// The order a right-click on the ground gives: ONE move order for the whole selection to the point (a warp
+/// move when `warp`), which the sim's group record turns into slots (`sta_sim::group`; the client sends no
+/// offsets of its own), and nothing for a selection of stationary builders: a rally point is set only by the
 /// armed Rally command, never by a plain right-click (rule stated by a player, not measured;
 /// Armada I and the Fleet Operations family follow it until shown otherwise). The one path of the
 /// main view's click and of the minimap's, so the queue modifier, the formation and the
 /// acknowledgement are alike.
 pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
-    let Ground { content, view, me, own, queue_mod: shift, warp } = *g;
+    let Ground { content, view, me, own, queue_mod: shift, mode_flip, warp } = *g;
     if super::context::rally_builders(content, view, me, own) {
         return;
     }
@@ -176,28 +195,32 @@ pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
     if picked.is_empty() {
         return;
     }
-    let centre = picked.iter().fold(Vec3::ZERO, |a, (_, p)| a + *p) / picked.len() as f32;
-    let Some(target) = at.on_plane(centre.y) else { return };
-    for (id, to) in formation_moves(&picked, centre, target) {
-        let to = SimVec3::from_f32(to.to_array());
-        if !shift {
-            out.targets.0.insert(id, to);
+    let centre_y = picked.iter().map(|(_, p)| p.y).sum::<f32>() / picked.len() as f32;
+    let Some(target) = at.on_plane(centre_y) else { return };
+    let to = SimVec3::from_f32(target.to_array());
+    let units: Vec<EntityId> = picked.iter().map(|p| p.0).collect();
+    // INTERIM: the waypoint line of each ship ends at the order point; the view does not yet carry the slot the
+    // group gave each member.
+    if !shift {
+        for id in &units {
+            out.targets.0.insert(*id, to);
         }
-        let order = if warp { Order::MoveWarp { units: vec![id], to, queue: shift } } else { Order::Move { units: vec![id], to, queue: shift } };
-        out.queue.0.push(CommandKind::Order(order));
     }
-    out.issued.push(OrderIssued { units: picked.iter().map(|p| p.0).collect(), kind: OrderKind::Move });
+    let mode = group_move_mode(content, units.len(), mode_flip);
+    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
+    out.queue.0.push(CommandKind::Order(order));
+    out.issued.push(OrderIssued { units, kind: OrderKind::Move });
 }
 
 /// The minimap's right-click gives a plain move, not a warp move: Alt is held (read from the
-/// executable, static); or the queue modifier is held (INTERIM: the original keeps the queue on a
-/// warp move, read from the executable, static, but STA64's warp-move order does not queue yet and
-/// would wipe the unit's queued legs, so the plain queued move is given); or the content is
-/// Armada I's (INTERIM: its rule was not read, and its craft that fly warp themselves are not given
-/// a warp job by this click). The minimap cursor reads the same answer. Alt is the keyboard's Alt,
-/// not a rebindable action.
-pub(crate) fn minimap_plain(keys: &ButtonInput<KeyCode>, bindings: &KeyBindings, content: Option<&sta_content::ContentDb>) -> bool {
-    alt_held(keys) || warp_withheld(keys, bindings, content)
+/// executable, static); or the content is Armada I's (INTERIM: its rule was not read, and its craft
+/// that fly warp themselves are not given a warp job by this click). With the queue modifier held it
+/// is a warp move with the queue flag: a queued warp move appends its leg, STA64's own rule (#1173:
+/// the original's rule for a queued warp move is not established, read from the executable, static;
+/// the sim appends it as it does a queued plain move). The minimap cursor reads the same answer. Alt
+/// is the keyboard's Alt, not a rebindable action.
+pub(crate) fn minimap_plain(keys: &ButtonInput<KeyCode>, content: Option<&sta_content::ContentDb>) -> bool {
+    alt_held(keys) || warp_withheld(content)
 }
 
 /// Alt, the keyboard's Alt (not a rebindable action): the warp modifier of the originals.
@@ -205,10 +228,10 @@ fn alt_held(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
 }
 
-/// The two interim reasons the minimap gives no warp move (see [`minimap_plain`]): the queue
-/// modifier is held, or the content is Armada I's.
-fn warp_withheld(keys: &ButtonInput<KeyCode>, bindings: &KeyBindings, content: Option<&sta_content::ContentDb>) -> bool {
-    bindings.pressed(Action::AddModifier, keys) || content.is_some_and(|c| c.profile() == sta_content::Profile::Sta1Classic)
+/// The one interim reason the minimap gives no warp move (see [`minimap_plain`]): the content is
+/// Armada I's.
+fn warp_withheld(content: Option<&sta_content::ContentDb>) -> bool {
+    content.is_some_and(|c| c.profile() == sta_content::Profile::Sta1Classic)
 }
 
 /// The main view's right-click on open ground (or on an own craft, which gives no order of its
@@ -216,13 +239,12 @@ fn warp_withheld(keys: &ButtonInput<KeyCode>, bindings: &KeyBindings, content: O
 /// (read from the executable, static: a move becomes a warp move when Alt is held; the minimap
 /// has it the other way round). Only on Armada II content: the rule was read from that game's
 /// executable only (INTERIM: not read for Fleet Operations, Roots, Armada I or STA64's own content,
-/// which keep the plain move and the move cursor). INTERIM, as for the minimap: not with the queue
-/// modifier held. This gate belongs to the main view; the minimap's rule is unchanged. Which craft can warp is the sim's existing warp-move rule. The
+/// which keep the plain move and the move cursor). With the queue modifier held the warp move is
+/// queued: it appends its leg (STA64's own rule, #1173). This gate belongs to the main view; the
+/// minimap's rule is unchanged. Which craft can warp is the sim's existing warp-move rule. The
 /// cursor reads the same answer.
-pub(crate) fn world_warp(keys: &ButtonInput<KeyCode>, bindings: &KeyBindings, content: Option<&sta_content::ContentDb>) -> bool {
-    alt_held(keys)
-        && !bindings.pressed(Action::AddModifier, keys)
-        && content.is_some_and(|c| c.profile() == sta_content::Profile::Sta2Classic)
+pub(crate) fn world_warp(keys: &ButtonInput<KeyCode>, content: Option<&sta_content::ContentDb>) -> bool {
+    alt_held(keys) && content.is_some_and(|c| c.profile() == sta_content::Profile::Sta2Classic)
 }
 
 /// A right-click on the minimap (`RadarClick`, Secondary, inside the map's rectangle): the same
@@ -267,7 +289,8 @@ pub fn radar_order(
         me: link.player(),
         own: &own,
         queue_mod: bindings.pressed(Action::AddModifier, &keys),
-        warp: !minimap_plain(&keys, &bindings, content.as_deref().map(|c| &*c.0)),
+        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
+        warp: !minimap_plain(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
     };
     let mut acks = Vec::new();
     for at in clicks {
@@ -313,6 +336,7 @@ fn prune(view: &sta_sim::WorldView, targets: &mut OrderTargets, underway: &mut U
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::select::target_seen;
     use sta_sim::command::LocalRouter;
     use crate::render::units::SelectRadius;
     use crate::sim_link::SimEntity;
@@ -375,7 +399,7 @@ mod tests {
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, msgs) = click(&mut app, false);
         let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false, mode: None })]);
         assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a]));
     }
 
@@ -385,7 +409,7 @@ mod tests {
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, msgs) = click(&mut app, true);
         let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true, mode: None })]);
         assert_eq!(msgs[0].kind, OrderKind::Move);
     }
 
@@ -485,6 +509,40 @@ mod tests {
         }
     }
 
+    /// A right click on an enemy in its dying phase is what a click on the ground there would be (a
+    /// move), not an attack; the same enemy before its phase is attacked, so with the switch off (no unit
+    /// is ever dying) nothing changes. INTERIM: the original's rule is not established.
+    #[test]
+    fn right_click_on_a_dying_enemy_is_a_move_and_on_a_living_one_an_attack() {
+        use sta_sim::command::Command;
+        use sta_sim::{TickOutput, WorldSource, WorldView};
+        struct Frozen(std::sync::Arc<WorldView>);
+        impl WorldSource for Frozen {
+            fn step(&mut self, _: &[Command]) -> TickOutput {
+                TickOutput { view: self.0.clone(), events: vec![] }
+            }
+            fn view(&self) -> std::sync::Arc<WorldView> {
+                self.0.clone()
+            }
+        }
+        for dying in [false, true] {
+            let (mut app, [_, _, e]) = app();
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            if dying {
+                let u = view.units.iter_mut().find(|u| u.id == e).unwrap();
+                u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
+            }
+            app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            aim_at(&mut app, -500.0, 0.0);
+            let (cmds, _) = click(&mut app, false);
+            match &cmds[..] {
+                [CommandKind::Order(Order::Attack { target, .. })] => assert!(!dying && *target == e),
+                [CommandKind::Order(Order::Move { .. })] => assert!(dying),
+                other => panic!("dying={dying}: {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn target_seen_follows_the_local_players_visible_set() {
         let (app, [a, _, e]) = app();
@@ -504,7 +562,7 @@ mod tests {
         aim_at(&mut app, 500.0, 0.0);
         let (cmds, msgs) = click(&mut app, false);
         let to = SimVec3::from_f32([500.0, 0.0, 0.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false, mode: None })]);
         assert_eq!(msgs[0].kind, OrderKind::Move);
     }
 
@@ -549,11 +607,28 @@ mod tests {
     }
 
     #[test]
-    fn formation_keeps_offsets_from_the_centre() {
-        let picked = [(EntityId(1), Vec3::new(0.0, 0.0, 0.0)), (EntityId(2), Vec3::new(100.0, 0.0, 50.0))];
-        let centre = Vec3::new(50.0, 0.0, 25.0);
-        let moves = formation_moves(&picked, centre, Vec3::new(1000.0, 0.0, 0.0));
-        assert_eq!(moves, [(EntityId(1), Vec3::new(950.0, 0.0, -25.0)), (EntityId(2), Vec3::new(1050.0, 0.0, 25.0))]);
+    fn a_selection_of_several_gets_one_move_order_and_no_offsets_of_the_clients() {
+        let (mut app, [a, b, _]) = app();
+        app.insert_resource(Selection(vec![a, b]));
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, msgs) = click(&mut app, false);
+        let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
+        assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a, b]));
+        // INTERIM: every ship's line ends at the point the player clicked.
+        let targets = &app.world().resource::<OrderTargets>().0;
+        assert_eq!((targets.get(&a), targets.get(&b)), (Some(&to), Some(&to)));
+    }
+
+    #[test]
+    fn a_queued_move_of_several_is_one_queued_order_and_leaves_the_lines_alone() {
+        let (mut app, [a, b, _]) = app();
+        app.insert_resource(Selection(vec![a, b]));
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, _) = click(&mut app, true);
+        let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: true, mode: Some(sta_sim::command::MoveMode::Formation) })]);
+        assert!(app.world().resource::<OrderTargets>().0.is_empty());
     }
 
     // ---- The minimap's right click (`radar_order`) and the shared ground-order path.
@@ -593,38 +668,39 @@ mod tests {
         assert_eq!(app.world().resource::<OrderTargets>().0.get(&a), Some(&to));
     }
 
+    /// Alt gives the plain move; the queue modifier alone gives a queued warp move (the sim appends it
+    /// as it does a queued plain move: STA64's own rule, #1173); both give the plain queued move.
     #[test]
-    fn alt_or_the_queue_modifier_gives_a_plain_move_and_shift_appends_the_leg() {
+    fn alt_gives_a_plain_move_and_the_queue_modifier_a_queued_warp_move() {
         let (mut app, [a, ..]) = radar_app();
         let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::AltRight]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false })]);
-        // INTERIM: the queue modifier gives the plain queued move (a warp move would wipe the
-        // queue in today's sim).
-        let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false, mode: None })]);
+        let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true })]);
+        assert_eq!((msgs.len(), msgs[0].kind), (1, OrderKind::Move));
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft, KeyCode::AltLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true, mode: None })]);
     }
 
     /// The world's warp modifier is the minimap's Alt, inverted, and only on Armada II content:
     /// Fleet Operations, Roots, Armada I and STA64's own content keep the plain move.
     #[test]
-    fn world_warp_is_alt_on_armada_two_content_without_the_queue_modifier() {
+    fn world_warp_is_alt_on_armada_two_content_also_with_the_queue_modifier() {
         let db = sta_content::fake::db();
         let with = |p| sta_content::ContentDb::builder().profile(p).features(db.features().clone()).build().unwrap();
         let a2 = with(sta_content::Profile::Sta2Classic);
-        let bindings = KeyBindings::default();
         let mut keys = ButtonInput::<KeyCode>::default();
-        assert!(!world_warp(&keys, &bindings, Some(&a2)));
+        assert!(!world_warp(&keys, Some(&a2)));
         keys.press(KeyCode::AltRight);
-        assert!(world_warp(&keys, &bindings, Some(&a2)));
+        assert!(world_warp(&keys, Some(&a2)));
         for p in [sta_content::Profile::Fo3, sta_content::Profile::Fo4, sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
-            assert!(!world_warp(&keys, &bindings, Some(&with(p))), "{p:?}");
+            assert!(!world_warp(&keys, Some(&with(p))), "{p:?}");
         }
-        assert!(!world_warp(&keys, &bindings, None));
+        assert!(!world_warp(&keys, None));
+        // With the queue modifier too: the warp move is queued, not withheld.
         keys.press(KeyCode::ShiftLeft);
-        assert!(!world_warp(&keys, &bindings, Some(&a2)));
+        assert!(world_warp(&keys, Some(&a2)));
     }
 
     /// Armada I content: no warp job from the minimap (INTERIM: its rule was not read).
@@ -632,13 +708,85 @@ mod tests {
     fn armada_one_content_gets_a_plain_move_from_the_minimap() {
         let db = sta_content::fake::db();
         let a1 = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(db.features().clone()).build().unwrap();
-        let (keys, bindings) = (ButtonInput::<KeyCode>::default(), KeyBindings::default());
-        assert!(minimap_plain(&keys, &bindings, Some(&a1)));
-        assert_eq!(minimap_plain(&keys, &bindings, Some(&db)), db.profile() == sta_content::Profile::Sta1Classic);
-        assert!(!minimap_plain(&keys, &bindings, None));
+        let keys = ButtonInput::<KeyCode>::default();
+        assert!(minimap_plain(&keys, Some(&a1)));
+        assert_eq!(minimap_plain(&keys, Some(&db)), db.profile() == sta_content::Profile::Sta1Classic);
+        assert!(!minimap_plain(&keys, None));
     }
 
-    /// A shift-queued minimap click appends its leg: the sim is run, and the ship still visits the
+    /// Warp off, by the content's own switch or by the mission switch the view carries: no path gives a
+    /// warp move. The minimap's click and the main view's Alt click give the plain move; with warp on they
+    /// give the warp move as before (#1102).
+    #[test]
+    fn with_warp_off_no_path_gives_a_warp_move_and_with_it_on_they_do() {
+        use sta_sim::command::Command;
+        use sta_sim::{TickOutput, WorldSource, WorldView};
+        struct Frozen(std::sync::Arc<WorldView>);
+        impl WorldSource for Frozen {
+            fn step(&mut self, _: &[Command]) -> TickOutput {
+                TickOutput { view: self.0.clone(), events: vec![] }
+            }
+            fn view(&self) -> std::sync::Arc<WorldView> {
+                self.0.clone()
+            }
+        }
+        let db = sta_content::fake::db();
+        let a2 = |warp: Option<bool>| {
+            let c = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(db.features().clone()).build().unwrap();
+            std::sync::Arc::new(c.with_rules(db.rules().clone().with_warp(warp)))
+        };
+        // (content switch, mission switch, match option off, a warp move is offered)
+        for (content, mission, match_off, offered) in [(None, true, false, true), (Some(false), true, false, false), (None, false, false, false), (Some(true), true, false, true), (None, true, true, false)] {
+            let (mut app, [a, ..]) = radar_app();
+            app.insert_resource(ContentRes(a2(content)));
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            view.attrs.mission_switches.allow_warp = mission;
+            view.attrs.match_warp_off = match_off;
+            app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            // The minimap's click.
+            let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+            let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
+            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
+            assert_eq!(cmds, [CommandKind::Order(want)], "minimap: content {content:?} mission {mission} match option off {match_off}");
+            // The main view's Alt click on open ground.
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
+            aim_at(&mut app, 2000.0, 0.0);
+            let (cmds, _) = click(&mut app, false);
+            assert!(
+                matches!(&cmds[..], [CommandKind::Order(Order::MoveWarp { .. })]) == offered && matches!(&cmds[..], [CommandKind::Order(Order::MoveWarp { .. } | Order::Move { .. })]),
+                "world: content {content:?} mission {mission} match option off {match_off}: {cmds:?}"
+            );
+        }
+    }
+
+    /// The queued path of the warp move is gated too: with warp off the queue modifier gives a queued PLAIN move on
+    /// the minimap and in the main view (with Alt held); with warp on it gives the queued warp move (#1405, #1102).
+    #[test]
+    fn with_warp_off_the_queue_modifier_gives_a_queued_plain_move() {
+        use sta_sim::command::Command;
+        use sta_sim::{TickOutput, WorldSource, WorldView};
+        struct Frozen(std::sync::Arc<WorldView>);
+        impl WorldSource for Frozen {
+            fn step(&mut self, _: &[Command]) -> TickOutput {
+                TickOutput { view: self.0.clone(), events: vec![] }
+            }
+            fn view(&self) -> std::sync::Arc<WorldView> {
+                self.0.clone()
+            }
+        }
+        for warp_on in [true, false] {
+            let (mut app, [a, ..]) = radar_app();
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            view.attrs.match_warp_off = !warp_on;
+            app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+            let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
+            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true } } else { Order::Move { units: vec![a], to, queue: true, mode: None } };
+            assert_eq!(cmds, [CommandKind::Order(want)], "warp on: {warp_on}");
+        }
+    }
+
+    /// A shift-queued minimap click (a queued warp move) appends its leg: the sim is run, and the ship still visits the
     /// legs it had before, in order, then the new one.
     #[test]
     fn a_queued_minimap_click_keeps_the_earlier_legs_in_the_sim() {
@@ -685,7 +833,8 @@ mod tests {
         cmds.extend(radar_click(&mut app, at(300.0, 400.0), SEC, true, &[KeyCode::ShiftLeft]).0);
         cmds.extend(radar_click(&mut app, at(700.0, 400.0), SEC, true, &[KeyCode::ShiftLeft]).0);
         assert_eq!(cmds.len(), 3);
-        assert!(cmds.iter().all(|c| matches!(c, CommandKind::Order(Order::Move { .. }))), "{cmds:?}");
+        assert!(matches!(&cmds[0], CommandKind::Order(Order::Move { queue: false, .. })), "{cmds:?}");
+        assert!(cmds[1..].iter().all(|c| matches!(c, CommandKind::Order(Order::MoveWarp { queue: true, .. }))), "{cmds:?}");
         // One tick each, as the player's clicks come.
         for (i, kind) in cmds.into_iter().enumerate() {
             WorldSource::step(&mut sim, &[Command { player: PlayerId(0), seq: i as u32, kind }]);
@@ -713,14 +862,57 @@ mod tests {
     }
 
     #[test]
-    fn a_group_keeps_its_offsets_on_a_minimap_move() {
+    fn a_group_move_on_the_minimap_is_one_order_plain_or_warp() {
         let (mut app, [a, b, _]) = radar_app();
         app.insert_resource(Selection(vec![a, b]));
+        let to = SimVec3::from_f32([1000.0, 0.0, 1000.0]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[]);
-        // a at x 0, b at x 500: the centre is x 250.
-        let want = |id, x| CommandKind::Order(Order::MoveWarp { units: vec![id], to: SimVec3::from_f32([x, 0.0, 1000.0]), queue: false });
-        assert_eq!(cmds, [want(a, 750.0), want(b, 1250.0)]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
+        let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
+        let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
+    }
+
+    /// End to end on the fake sim with authored formation files: the one order of a selection forms a group, and the
+    /// craft end in distinct slots round the point, not on one spot.
+    #[test]
+    fn a_selection_move_forms_a_group_and_the_craft_end_in_distinct_slots() {
+        use sta_content::fake;
+        use sta_core::TeamId;
+        use sta_sim::command::Command;
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::WorldSource;
+        let db = std::sync::Arc::new(fake::db_with_formations());
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: std::sync::Arc::new(fake::two_bases()), content: db.clone(), players: vec![seat(0, Control::Human), seat(1, Control::Idle)], options: GameOptions::default() });
+        let ids: Vec<EntityId> = (0..4)
+            .map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), SimVec3::from_f32([5000.0 + 80.0 * i as f32, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE)).unwrap())
+            .collect();
+        let view = sim.view();
+        let ground = Ground { content: Some(&*db), view: &view, me: PlayerId(0), own: &ids, queue_mod: false, mode_flip: false, warp: false };
+        let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
+        ground_order(&ground, GroundAt::Map(Vec2::new(5000.0, 7000.0)), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        assert_eq!(queue.0.len(), 1, "one order for the selection");
+        let cmds: Vec<Command> = queue.0.into_iter().enumerate().map(|(i, kind)| Command { player: PlayerId(0), seq: i as u32, kind }).collect();
+        WorldSource::step(&mut sim, &cmds);
+        assert_eq!(sim.groups().len(), 1, "the one order formed a group");
+        assert!(ids.iter().all(|id| sim.group_of(*id).is_some()));
+        for _ in 0..6000 {
+            WorldSource::step(&mut sim, &[]);
+            if ids.iter().all(|id| sim.unit(*id).is_some_and(|u| u.target.is_none())) {
+                break;
+            }
+        }
+        let end: Vec<Vec2> = ids.iter().map(|id| { let p = sim.unit(*id).unwrap().pos.to_f32(); Vec2::new(p[0], p[2]) }).collect();
+        for i in 0..end.len() {
+            for j in i + 1..end.len() {
+                assert!(end[i].distance(end[j]) > 20.0, "craft {i} and {j} ended on one spot: {end:?}");
+            }
+        }
+        let centre = end.iter().sum::<Vec2>() / end.len() as f32;
+        assert!(centre.distance(Vec2::new(5000.0, 7000.0)) < 600.0, "the group ended near the point: {centre}");
     }
 
     #[test]
@@ -796,7 +988,7 @@ mod tests {
         let (app, [a, ..]) = app();
         let view = app.world().resource::<SimLink>().curr().clone();
         let own = [a];
-        let ground = Ground { content: None, view: &view, me: PlayerId(0), own: &own, queue_mod: false, warp: false };
+        let ground = Ground { content: None, view: &view, me: PlayerId(0), own: &own, queue_mod: false, mode_flip: false, warp: false };
         let mut orders = Vec::new();
         for at in [GroundAt::Ray(Ray3d::new(Vec3::new(200.0, 1000.0, -300.0), Dir3::NEG_Y)), GroundAt::Map(Vec2::new(200.0, 300.0))] {
             let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
@@ -805,7 +997,7 @@ mod tests {
             orders.push(queue.0);
         }
         assert_eq!(orders[0], orders[1]);
-        assert_eq!(orders[0], [CommandKind::Order(Order::Move { units: vec![a], to: SimVec3::from_f32([200.0, 0.0, 300.0]), queue: false })]);
+        assert_eq!(orders[0], [CommandKind::Order(Order::Move { units: vec![a], to: SimVec3::from_f32([200.0, 0.0, 300.0]), queue: false, mode: None })]);
     }
 
     /// The click's map point comes from the pointer in the square's own coordinates, so it does
@@ -842,5 +1034,39 @@ mod tests {
         // Without a rectangle the whole square is the map.
         let whole = RadarState { map: Some(map), ..default() };
         assert!(click_at(&whole, map, Vec2::new(0.0, 0.4), SEC).inside_map);
+    }
+
+    #[test]
+    fn group_move_mode_follows_content_default_and_flips_while_modifier_is_held() {
+        use sta_sim::command::MoveMode;
+        for (profile, default_mode, flipped_mode) in [
+            (sta_content::Profile::Sta2Classic, MoveMode::Formation, MoveMode::Group),
+            (sta_content::Profile::Fo3, MoveMode::Group, MoveMode::Formation),
+            (sta_content::Profile::Sta1Classic, MoveMode::Group, MoveMode::Formation),
+        ] {
+            let (mut app, [a, b, _]) = app();
+            let db = sta_content::ContentDb::builder()
+                .profile(profile)
+                .build()
+                .unwrap()
+                .with_formations(sta_content::fake::formations());
+            app.insert_resource(ContentRes(std::sync::Arc::new(db)));
+            app.insert_resource(Selection(vec![a, b]));
+            aim_at(&mut app, 200.0, -300.0);
+            let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(default_mode) })], "{profile:?}");
+
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(flipped_mode) })], "{profile:?} held");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ControlLeft);
+
+            app.world_mut().resource_mut::<KeyBindings>().rebind(Action::MoveModeModifier, KeyCode::KeyM);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyM);
+            let (cmds, _) = click(&mut app, false);
+            assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(flipped_mode) })], "{profile:?} rebound");
+        }
     }
 }

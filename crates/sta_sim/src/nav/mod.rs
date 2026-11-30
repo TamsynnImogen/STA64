@@ -32,6 +32,26 @@
 //!   its volume as blocked; any other unit pays `OFF_MAP_PATHING_COST`
 //!   (90000) outside the map's bounds.
 //!
+//! - **Warp-suppression fields** (`warp_routing`, #1148): only for a craft that wants warp (a
+//!   warp move, an attack approach from beyond the warp distance, a craft at warp). Each
+//!   planet's field (the radius the warp gate uses, [`GravityWells`]), grown by
+//!   `cfg_WARP_INHIBITION_BUFFER`, costs `cfg_WARP_INHIBITION_COST` per cell
+//!   ([`WarpRoutingRules`](sta_content::WarpRoutingRules)): dearer than open space, not
+//!   blocked, so the craft goes round where that is cheaper and stays at warp. A field the
+//!   goal lies in does not count; the craft leaves warp at its edge by the gate. Read from the
+//!   executable, static; measured (a warp leg aimed through a field goes round it at warp).
+//!   STA64's own, INTERIM: the footprint is grown by the larger of the buffer and the craft's
+//!   own bounding radius. The measured craft kept the buffer's distance (its hull is smaller);
+//!   the gate counts the hull, so a craft wider than the buffer would otherwise be stopped
+//!   while going round. A cost at or below open space makes no layer at all (nothing to go
+//!   round, and the planner must not be drawn into a field); a cost below zero is the
+//!   planner's "impassable": such a field is never crossed, except the one the goal lies in
+//!   (INTERIM: what the original does with such a cost is not established). The planner is
+//!   flat, like the whole grid, while the gate measures in space: a craft far above or below
+//!   a planet is routed round it although the gate would not stop it (INTERIM divergence).
+//!   Black holes, nebulae and asteroid fields have no layer of their own in the warp planner
+//!   here (INTERIM).
+//!
 //! Every rule constant above is a [`PathingRules`](sta_content::PathingRules)
 //! field read from `RTS_CFG.h` (the stock values when absent);
 //! `USE_PATH_PLANNING = 0` turns the planner off. No ODF of Armada, Armada II
@@ -83,6 +103,7 @@ use sta_content::{PathingRules, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
+use crate::movement::gravity::GravityWells;
 use crate::spatial::Solid;
 use crate::world::EntityKind;
 use grid::{Area, BLOCKED, Field, Grid, Hazard, Spec, ceil_units, floor_units};
@@ -122,6 +143,10 @@ pub(crate) struct Cache {
     next: u64,
     /// Grids built (not found), for the tests.
     builds: u64,
+    /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
+    /// memos that is outside the digest and the snapshot and is built empty on load; it has
+    /// nothing to do with path planning.
+    pub(crate) sight: crate::sensors::Memo,
 }
 
 impl std::fmt::Debug for Cache {
@@ -299,6 +324,12 @@ fn cell_cost(cost: i64, rules: &PathingRules) -> u32 {
     }
 }
 
+/// Whether `u` plans its warp legs round the fields that stop warp: the feature switch
+/// `warp_routing` (the unit's, as `ContentDb::unit_features` resolves it).
+pub(crate) fn warp_routing(db: Option<&sta_content::ContentDb>, u: &crate::world::Entity) -> bool {
+    db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).warp_routing)
+}
+
 /// A nebula: as planned round, and its own extent (where "inside" begins).
 struct Nebula {
     hazard: Hazard,
@@ -351,10 +382,173 @@ impl Sim {
         out
     }
 
+    /// Shared setup for `route_orders` and `capture_leader_route`: returns the
+    /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
+    /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field.
+    #[allow(clippy::too_many_arguments)]
+    fn unit_nav_spec(
+        &self,
+        u: &crate::world::Entity,
+        t: Vec3,
+        body: Fixed,
+        wants_warp: bool,
+        rules: &PathingRules,
+        nebulae: &[Nebula],
+        hazards: &[Hazard],
+        obstacles: &[crate::avoid::Obstacle],
+        wells: &GravityWells,
+        routing: &sta_content::WarpRoutingRules,
+        default_cost: u32,
+        off_map: u32,
+        resolution: i64,
+    ) -> Option<(Spec, Vec3)> {
+        let p = u.pos;
+        let db = self.content.as_deref();
+        let dock = self.economy.trade_dock_of(u.id);
+        let solids: Vec<Solid> = obstacles
+            .iter()
+            .filter(|o| o.blocks(u.owner, dock))
+            .map(|o| o.solid)
+            .collect();
+        let mut goal = t;
+        for s in &solids {
+            let (c, r) = circle(s);
+            let r = r + body;
+            if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
+                continue;
+            }
+            let (dx, dz) = crate::spatial::push_from_solid(goal, body, s);
+            goal.x = goal.x + dx;
+            goal.z = goal.z + dz;
+        }
+        let into = nebulae
+            .iter()
+            .filter(|n| inside(goal, &n.core))
+            .map(|n| if n.hazard.cost == BLOCKED { u32::MAX } else { n.hazard.cost })
+            .fold(default_cost, u32::max);
+        let field_cost = cell_cost(routing.cost, rules);
+        let use_warp_layer = wants_warp
+            && !wells.planet_fields().is_empty()
+            && (field_cost == BLOCKED || field_cost > default_cost)
+            && u.kind == EntityKind::Craft
+            && u.stats.warp_speed > u.stats.max_speed
+            && warp_routing(db, u);
+        let fields: Vec<Hazard> = if use_warp_layer {
+            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
+            wells
+                .planet_fields()
+                .iter()
+                .map(|&(centre, radius)| (centre, radius + routing.buffer.max(hull)))
+                .filter(|&(centre, radius)| !within(goal, centre, radius))
+                .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let blocked = solids.iter().any(|s| {
+            let (c, r) = circle(s);
+            let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
+            !own && segment_near(p, goal, c, r + body)
+        }) || nebulae.iter().any(|n| {
+            (n.hazard.cost == BLOCKED || n.hazard.cost > into) && {
+                let (c, r) = circle(&n.core);
+                segment_near(p, goal, c, r + body)
+            }
+        }) || fields.iter().any(|f| {
+            let (c, r) = circle(&f.shape);
+            segment_near(p, goal, c, r)
+        });
+        if !blocked {
+            return None;
+        }
+        let area = if let Some(volume) = self.confinement.active_volume(u) {
+            let (lo, hi) = volume.comparison_limits();
+            Some(Area { min: (lo.x, lo.z), max: (hi.x, hi.z), outside: BLOCKED })
+        } else {
+            self.bounds.map(|(lo, hi)| Area { min: (lo.x, lo.z), max: (hi.x, hi.z), outside: off_map })
+        };
+        let mut spec = Spec {
+            origin: (0, 0),
+            cell: resolution,
+            width: 1,
+            height: 1,
+            default_cost,
+            body,
+            solids,
+            hazards: hazards.iter().copied().chain(fields).collect(),
+            area,
+        };
+        frame(&mut spec, p, goal);
+        Some((spec, goal))
+    }
+
+    /// Capture the leader's route as a list of world points ending at
+    /// `leader_dest` (SIM-79, ADR 0011 G5). Uses the same planner spec and
+    /// `warp_routing` layer as `route_orders`.
+    pub(crate) fn capture_leader_route(
+        &mut self,
+        leader_id: EntityId,
+        leader_dest: Vec3,
+        max_body: Fixed,
+        wants_warp: bool,
+    ) -> Vec<Vec3> {
+        let rules = self.pathing_rules();
+        if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+            return vec![leader_dest];
+        }
+        let Some(u) = self.units.get(leader_id) else {
+            return vec![leader_dest];
+        };
+        let nebulae = self.nebulae(&rules);
+        let wells = self.gravity_wells();
+        let db = self.content.as_deref();
+        let obstacles: Vec<_> = self
+            .obstacles()
+            .into_iter()
+            .filter(|o| {
+                o.source
+                    .and_then(|id| self.units.get(id))
+                    .and_then(|e| db.and_then(|db| db.unit(e.def)))
+                    .is_none_or(|d| d.stats.add_to_planner != Some(false))
+            })
+            .collect();
+        if nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
+            return vec![leader_dest];
+        }
+        let routing = db.map(|db| db.rules().warp_routing()).unwrap_or_default();
+        let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
+        let default_cost = cell_cost(rules.default_cost, &rules).max(1);
+        let off_map = cell_cost(rules.off_map_cost, &rules);
+        let resolution = ceil_units(rules.resolution).max(1);
+        let p = u.pos;
+        let body = whole(max_body);
+        let Some((spec, goal)) = self.unit_nav_spec(
+            u,
+            leader_dest,
+            body,
+            wants_warp,
+            &rules,
+            &nebulae,
+            &hazards,
+            &obstacles,
+            &wells,
+            &routing,
+            default_cost,
+            off_map,
+            resolution,
+        ) else {
+            return vec![leader_dest];
+        };
+        plan_points(&mut self.nav, spec, p, goal, leader_dest)
+    }
+
     /// Give every craft whose way is blocked an aim point along its path, or
     /// end an order whose goal cannot be reached. Returns the real targets
     /// to put back after kinematics.
-    pub(crate) fn route_orders(&mut self) -> Vec<(EntityId, Vec3)> {
+    ///
+    /// `wells`: this tick's warp-suppression fields; `plans`: the attack approaches of this
+    /// tick (ascending id), which say whose approach asks for warp.
+    pub(crate) fn route_orders(&mut self, wells: &GravityWells, plans: &[(EntityId, crate::kinematics::Plan)]) -> Vec<(EntityId, Vec3)> {
         let rules = self.pathing_rules();
         // LUA-41: `PathPlanning(b)` overrides the cfg key `USE_PATH_PLANNING`.
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
@@ -369,9 +563,10 @@ impl Sim {
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
         let obstacles: Vec<_> = self.obstacles().into_iter().filter(|o| planned(o)).collect();
-        if nebulae.is_empty() && obstacles.is_empty() {
+        if nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
             return Vec::new();
         }
+        let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
         let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
         let default_cost = cell_cost(rules.default_cost, &rules).max(1);
         let off_map = cell_cost(rules.off_map_cost, &rules);
@@ -385,82 +580,47 @@ impl Sim {
             .collect();
         let mut held = Vec::new();
         for id in movers {
+            // ADR 0011 G5: in a formation move only the leader plans (unless a
+            // follower is in G6 solo-plan mode), on the grid of the largest
+            // body radius in the group.
+            if self.is_formation_follower_following(id) {
+                continue;
+            }
             let Some(u) = self.units.get(id) else {
                 continue;
             };
             let Some(t) = u.target else { continue };
             let p = u.pos;
-            let body = whole(self.body_radius(u.def));
-            let dock = self.economy.trade_dock_of(id);
-            let solids: Vec<Solid> = obstacles
-                .iter()
-                .filter(|o| o.blocks(u.owner, dock))
-                .map(|o| o.solid)
-                .collect();
-            // The goal as SIM-21 will fly it: a target inside a solid ends
-            // at its edge (SIM-21 adds its own margin on top).
-            let mut goal = t;
-            for s in &solids {
-                let (c, r) = circle(s);
-                let r = r + body;
-                // Far solids are skipped before squaring (Fixed overflows
-                // past about 46000 units).
-                if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
-                    continue;
-                }
-                let (dx, dz) = crate::spatial::push_from_solid(goal, body, s);
-                goal.x = goal.x + dx;
-                goal.z = goal.z + dz;
-            }
-            // An order into a nebula may cross nebulae no dearer than it.
-            let into = nebulae
-                .iter()
-                .filter(|n| inside(goal, &n.core))
-                .map(|n| {
-                    if n.hazard.cost == BLOCKED {
-                        u32::MAX
-                    } else {
-                        n.hazard.cost
-                    }
-                })
-                .fold(default_cost, u32::max);
-            // The leg needs a plan when it passes a solid within contact
-            // distance (except the solid the target itself lies in, whose
-            // edge SIM-21 flies to), or touches a nebula itself (not its
-            // safety halo) dearer than open space and than the goal's own.
-            let blocked = solids.iter().any(|s| {
-                let (c, r) = circle(s);
-                let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
-                !own && segment_near(p, goal, c, r + body)
-            }) || nebulae.iter().any(|n| {
-                (n.hazard.cost == BLOCKED || n.hazard.cost > into) && {
-                    let (c, r) = circle(&n.core);
-                    segment_near(p, goal, c, r + body)
-                }
-            });
-            if !blocked {
+            let body = whole(
+                self.group_max_body_radius(id)
+                    .unwrap_or_else(|| self.body_radius(u.def)),
+            );
+            let wants_warp = self.scripted.is_warp(id)
+                || self.approach_warp.contains(id)
+                || plans.binary_search_by_key(&id, |p| p.0).is_ok_and(|i| plans[i].1.wants_warp);
+            let Some((spec, goal)) = self.unit_nav_spec(
+                u,
+                t,
+                body,
+                wants_warp,
+                &rules,
+                &nebulae,
+                &hazards,
+                &obstacles,
+                wells,
+                &routing,
+                default_cost,
+                off_map,
+                resolution,
+            ) else {
                 continue;
-            }
+            };
             let reach = crate::production::deploy_reach(&u.stats);
             let queued = flows
                 && self
                     .movement
                     .course(id)
                     .is_some_and(|c| !c.waypoints.is_empty());
-            let area = if let Some(volume) = self.confinement.active_volume(u) {
-                let (lo, hi) = volume.comparison_limits();
-                Some(Area {
-                    min: (lo.x, lo.z),
-                    max: (hi.x, hi.z),
-                    outside: BLOCKED,
-                })
-            } else {
-                self.bounds.map(|(lo, hi)| Area {
-                    min: (lo.x, lo.z),
-                    max: (hi.x, hi.z),
-                    outside: off_map,
-                })
-            };
             // An aim point within the smooth model's arrival radius
             // (`tooCloseToTurn`) of a craft at rest would count as reached:
             // the craft halts, the real target is put back, and it halts
@@ -475,18 +635,6 @@ impl Sim {
             } else {
                 arrive
             };
-            let mut spec = Spec {
-                origin: (0, 0),
-                cell: resolution,
-                width: 1,
-                height: 1,
-                default_cost,
-                body,
-                solids,
-                hazards: hazards.clone(),
-                area,
-            };
-            frame(&mut spec, p, goal);
             let plan = plan(&mut self.nav, spec, p, goal, reach, lead);
             let Some(u) = self.units.get_mut(id) else {
                 continue;
@@ -643,5 +791,72 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     }
 }
 
+/// Walk the cost-to-go field from `p` to `goal` and return the string-pulled
+/// sequence of turn waypoints ending at `final_dest` (SIM-79, ADR 0011 G5).
+fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3) -> Vec<Vec3> {
+    let (id, grid) = cache.grid(spec);
+    let Some(start) = grid.entry(p) else {
+        return vec![final_dest];
+    };
+    let Some(component) = grid.component(start) else {
+        return vec![final_dest];
+    };
+    if grid.size(component) < POCKET {
+        return vec![final_dest];
+    }
+    let g = grid.cell_of(goal);
+    let goal_cell = if grid.component(g) == Some(component) {
+        g
+    } else {
+        let Some(n) = cache.nearest(id, &grid, component, goal, start) else {
+            return vec![final_dest];
+        };
+        n
+    };
+    if start == goal_cell {
+        return vec![final_dest];
+    }
+    let field = cache.field(id, &grid, goal_cell);
+    if !field.reaches(start) {
+        return vec![final_dest];
+    }
+    let slack = grid::ORTHOGONAL * grid.spec.default_cost as u64;
+    let mut points = Vec::new();
+    let mut cur_pos = p;
+    let mut cur_cell = start;
+    let mut k = start;
+    let mut last_clear: Option<(u32, Vec3)> = None;
+    let limit = (grid.spec.width as usize).saturating_mul(grid.spec.height as usize);
+    let mut steps = 0usize;
+    while k != goal_cell && steps < limit {
+        steps += 1;
+        let Some(next) = grid.descend(&field, k) else {
+            break;
+        };
+        let c = grid.centre(next, final_dest.y);
+        let path = field.dist(cur_cell).saturating_sub(field.dist(next));
+        if grid
+            .line_cost(cur_pos, c)
+            .is_some_and(|line| line <= path.saturating_add(slack))
+        {
+            last_clear = Some((next, c));
+            k = next;
+        } else if let Some((ck, cc)) = last_clear.take() {
+            points.push(cc);
+            cur_pos = cc;
+            cur_cell = ck;
+        } else {
+            points.push(c);
+            cur_pos = c;
+            cur_cell = next;
+            k = next;
+        }
+    }
+    points.push(final_dest);
+    points
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod warp_routing_tests;

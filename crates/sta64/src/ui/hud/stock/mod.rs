@@ -5,6 +5,7 @@ pub(in crate::ui::hud) mod commands;
 mod info;
 mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
+pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 mod weapon_icons;
 pub(super) use weapon_icons::update_visibility as update_weapon_icon_visibility;
@@ -157,7 +158,7 @@ fn menu_button(id: u32, name: &str) -> Button {
 /// Native menus contain HUD actions with an explicit capability gate; ODF
 /// metadata cannot bypass live Recrew eligibility.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCommands) -> Vec<Button> {
-    let mut buttons = model::grid_with_capacity(feed, page, usize::MAX);
+    let mut buttons = model::stock_grid(feed, page);
     // The stock HUD shows only what the original shows: TRANSPORT only where the install's command data
     // gives it a place (Armada I has none here: it puts it on its speed rail, `a1::speed`); the fallback
     // cell is for STA64's own layout.
@@ -196,13 +197,36 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         let formations: Vec<_> = native.formations().collect();
         if !formations.is_empty() {
             buttons.retain(|b| !matches!(b.act, Act::Formation(_)));
+            let content_formations = feed.content.as_deref().map(|db| db.formations());
             for (cell, record) in formations.into_iter().enumerate() {
                 let stem = record.odf.trim_end_matches(".odf");
+                // Stock SET_FORMATION command ODFs pass 1-based `param` (`m_formationID + 1`).
+                // When no `.frm` file matches, `param == 3` and `param == 4` map to
+                // `BuiltIn::X` and `BuiltIn::Sheet`.
+                let mapped = content_formations.and_then(|fs| {
+                    let param = record.param?;
+                    if let Some(f) = param.checked_sub(1).and_then(|id| fs.by_id(id))
+                        && let Some(kind) = f.id.and_then(sta_sim::group::content_formation_kind)
+                    {
+                        return Some((f.name.to_uppercase(), kind));
+                    }
+                    let built = match param {
+                        3 => sta_content::BuiltIn::X,
+                        4 => sta_content::BuiltIn::Sheet,
+                        _ => return None,
+                    };
+                    let kind = sta_sim::group::built_in_formation_kind(built);
+                    Some((stem.to_uppercase(), kind))
+                });
+                let (label, act, look) = match mapped {
+                    Some((name, kind)) => (name, Act::Formation(kind), Look::Ready),
+                    None => (stem.to_uppercase(), Act::NativeFormation(stem.to_owned()), Look::Locked),
+                };
                 buttons.push(Button {
                     cell,
-                    label: stem.to_uppercase(),
-                    act: Act::NativeFormation(stem.to_owned()),
-                    look: Look::Locked,
+                    label,
+                    act,
+                    look,
                     tip: record.tooltip.clone().unwrap_or_else(|| stem.to_owned()),
                     verbose: record.verbose.clone(),
                     sprite_names: record.formation_sprite_names(),
@@ -883,5 +907,32 @@ mod capture_tests {
         assert_eq!(capture.verbose.as_deref(), Some("GUI_CP_TRANSPORT_ATTACK_VTOOLTIP"));
         native.commands.clear();
         assert!(!buttons(&feed, Page::Top, &native).iter().any(|b| b.act == Act::Target(TargetMode::TransportAttack)));
+    }
+
+    /// The mod family's stock HUD (Fleet Operations) takes the stock palette's menu button rules of the Armada II
+    /// frames (INTERIM, not measured for that profile; a later measurement changes this deliberately): builder + evolve
+    /// shows one menu button, Evolve.
+    #[test]
+    fn the_mod_familys_stock_palette_follows_the_stock_menu_button_rules_interim() {
+        let mut def = sta_content::UnitDef::new("ui_menu", "station");
+        def.build.list = vec![sta_content::DefRef::new("ui_menu")];
+        def.raw = Arc::new(sta_odf::resolve("ui_menu", &mut |_| Some("builder_facility = 1\nevolve = 1\n".to_owned())).unwrap());
+        let db = Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Fo4)
+            .features(sta_content::Profile::Fo4.features())
+            .unit(def).build().unwrap());
+        let unit = UnitView {
+            id: EntityId(1), def: db.key("ui_menu").unwrap(), owner: PlayerId(1),
+            pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+            crew: None, energy: None, autonomy: None,
+            flags: UnitFlags::SELECTABLE, progress: None,
+        };
+        let feed = HudFeed {
+            view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
+            player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
+        };
+        let openers: Vec<_> = buttons(&feed, Page::Top, &NativeCommands::default()).into_iter().filter(|b| b.act == Act::OpenBuild).map(|b| b.sprite_names).collect();
+        assert_eq!(openers, [vec!["b_evolve".to_string()]]);
     }
 }

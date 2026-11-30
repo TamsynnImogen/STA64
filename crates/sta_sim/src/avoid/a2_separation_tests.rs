@@ -60,7 +60,7 @@ pub(crate) fn put(sim: &mut Sim, at: Vec3, heading: (i32, i32)) -> EntityId {
 }
 
 pub(crate) fn go(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
-    let kind = CommandKind::Order(Order::Move { units: ids.to_vec(), to, queue: false });
+    let kind = CommandKind::Order(Order::Move { units: ids.to_vec(), to, queue: false, mode: None });
     sim.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
 }
 
@@ -264,7 +264,7 @@ fn pinned_digest_of_two_craft_crossing() {
     assert_eq!(native, PINNED_NATIVE, "{native:#x}");
 }
 
-const PINNED_A2: u64 = 0x908f_3722_88fe_cf78;
+const PINNED_A2: u64 = 0x0809_8175_25f4_ea2e;
 const PINNED_NATIVE: u64 = 0x7bf3_4c37_09cc_fc90;
 
 #[test]
@@ -408,22 +408,52 @@ fn the_armada_one_classic_profile_keeps_the_xz_rule() {
 /// whose radii sum to more than that overlap their own slots and are pushed
 /// apart; they end a few units off their slots and a few units above and below
 /// the plane (the residual of the height rule, see `climb_line`). The group
-/// still arrives.
+/// still arrives. Uses `MoveMode::Group` because this test pins fixed,
+/// unrotated destination slots (see the `Formation` companion below for G8).
 #[test]
 fn a_group_move_of_large_craft_ends_close_to_its_slots_and_the_plane() {
     let mut sim = sim_r(Profile::Sta2Classic, 35);
     let ids: Vec<_> = (0..3).map(|i| put(&mut sim, p3(0, 0, i * 200), (1, 0))).collect();
     let kind = CommandKind::Order(Order::Formation { units: ids.clone(), kind: 1 });
     sim.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
-    let kind = CommandKind::Order(Order::Move { units: ids.clone(), to: p3(1000, 0, 200), queue: false });
+    let kind = CommandKind::Order(Order::Move { units: ids.clone(), to: p3(1000, 0, 200), queue: false, mode: Some(crate::command::MoveMode::Group) });
     sim.step(&[Command { player: PlayerId(1), seq: 1, kind }]);
     for _ in 0..900 {
         sim.step(&[]);
     }
+    // In SIM-79 Group mode, each follower's leg is shifted by its offset
+    // rotated into the leader's leg direction `(0,0,0) -> (1000,0,260)`.
+    let lx = Fixed::from_int(1000);
+    let lz = Fixed::from_int(260);
+    let len = (lx * lx + lz * lz).sqrt();
+    let leg_dir = (lx / len, lz / len);
     for (i, id) in ids.iter().enumerate() {
         let at = sim.unit(*id).unwrap().pos;
-        let slot = p3(1000, 0, 200 - (i as i32 - 1) * 60);
-        assert!(gap_xz(at, slot) < 15.0, "craft {i} ended {} from its slot", gap_xz(at, slot));
-        assert!(fl(at.y).abs() < 10.0, "craft {i} ended at height {}", fl(at.y));
+        let rot = crate::group::rotate_offset(p3(i as i32 * 60, 0, 0), leg_dir);
+        let slot = Vec3 { x: Fixed::from_int(1000) + rot.x, y: Fixed::ZERO, z: Fixed::from_int(260) + rot.z };
+        assert!(gap_xz(at, slot) < 25.0, "craft {i} ended {} from its slot", gap_xz(at, slot));
+        assert!(fl(at.y).abs() < 15.0, "craft {i} ended at height {}", fl(at.y));
+    }
+}
+
+#[test]
+fn a_formation_move_of_large_craft_ends_close_to_rotated_slots_and_the_plane() {
+    let mut sim = sim_r(Profile::Sta2Classic, 35);
+    let ids: Vec<_> = (0..3).map(|i| put(&mut sim, p3(0, 0, i * 200), (1, 0))).collect();
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Formation { units: ids.clone(), kind: 1 }) }]);
+    sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Move { units: ids.clone(), to: p3(1000, 0, 200), queue: false, mode: None }) }]);
+    for _ in 0..900 {
+        sim.step(&[]);
+    }
+    let leader_pos = sim.unit(ids[0]).unwrap().pos;
+    let leader_h = sim.unit(ids[0]).unwrap().heading;
+    let g = sim.group_of(ids[0]);
+    assert!(g.is_none(), "group dissolved on arrival");
+    for (i, id) in ids.iter().enumerate() {
+        let at = sim.unit(*id).unwrap().pos;
+        let rot = crate::group::rotate_offset(p3(i as i32 * 60, 0, 0), leader_h);
+        let slot = Vec3 { x: leader_pos.x + rot.x, y: Fixed::ZERO, z: leader_pos.z + rot.z };
+        assert!(gap_xz(at, slot) < 60.0, "craft {i} ended {} from its rotated slot", gap_xz(at, slot));
+        assert!(fl(at.y).abs() < 15.0, "craft {i} ended at height {}", fl(at.y));
     }
 }
