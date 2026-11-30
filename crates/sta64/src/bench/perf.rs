@@ -926,7 +926,7 @@ pub mod framelog {
         let main = l.first.map(|t| now.duration_since(t).as_secs_f64() * 1e3);
         l.last = Some(now);
         let Some(until) = l.until else {
-            if l.frame % 15 == 0 {
+            if l.frame.is_multiple_of(15) {
                 let go = l.out.with_extension("go");
                 if go.exists() {
                     let _ = std::fs::remove_file(&go);
