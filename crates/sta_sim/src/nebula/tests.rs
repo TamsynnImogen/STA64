@@ -329,6 +329,6 @@ fn no_cloak_inside() {
 
 #[test]
 fn a_map_without_effect_nebulae_has_no_rows() {
-    let s = sim(vec![]);
+    let mut s = sim(vec![]);
     assert!(s.nebula_contents().is_empty());
 }
