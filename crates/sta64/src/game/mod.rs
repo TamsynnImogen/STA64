@@ -23,6 +23,7 @@ pub mod mission_convert;
 pub mod mission_host;
 pub mod net_match;
 pub mod net_overlay;
+pub mod scene_launch;
 
 use std::sync::Arc;
 

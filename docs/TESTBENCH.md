@@ -180,6 +180,18 @@ Refit's names (`fire.end obj=shooter`, `cloak.done obj=warbird`).
   asked for), `--sim-only` (no renderer: `MinimalPlugins`), `--clock bench`,
   `--ticks N` (run N ticks and exit), `--control stdio|socket` (the command
   channel). A `bench` cargo feature gates the bench edits.
+- **`sta64 --scene <ini> --install-root <root>` without `--headless`**: a normal
+  windowed match with the player's HUD, not the headless bench: the scene's
+  `Map=` is the map view's own BZN conversion (one idle seat per `Team=` its
+  `[Object.*]` name, the lowest playing; its race comes from its own objects'
+  ODF), `MapObjects=` applied to it, then the scene's objects and `Attack=`
+  orders placed on top (`map::build_scene_sim`, `sta_bench::run::Bench::from_sim`,
+  the same object-placement code the headless path uses, so the two agree
+  digest for digest) and the match runs at the wall clock like any other.
+  `Map=` is required (there is no empty map to show a HUD over); `Camera=` is
+  not applied (the match's own start-camera opens over the local seat's units,
+  as a skirmish's does). No AI: a scene's own `Attack=` is the only order
+  queued.
 - **Command channel**: a Bevy resource holding a queue of `BenchCommand`s,
   filled by the scene file at load, by stdin or a local socket in a live
   session, and by the runner. Answers go back one line per command and into

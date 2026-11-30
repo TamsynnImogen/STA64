@@ -206,6 +206,28 @@ pub fn run(cfg: LaunchConfig) {
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(viewer::Mounted(vfs))
             .insert_resource(maps);
+    } else if cfg.windowed_scene() {
+        // A normal windowed match built from a bench scene (docs/TESTBENCH.md
+        // "Scenes"): the map view's rebuild builds it (`map::build_scene_sim`,
+        // parallel to a mission's), once `game::scene_launch::SceneLaunch` is here.
+        match cfg.scene.as_deref().map(game::scene_launch::SceneLaunch::prepare) {
+            Some(Ok(launch)) => {
+                let maps = map::browser(&vfs, Some(launch.map_name.as_str()), browser.mount_summary.clone());
+                println!("{} maps visible", maps.maps.len());
+                let rts = sta_content::layered::cfg_h(&vfs, "RTS_CFG.h");
+                app.insert_resource(map::MapSeat(None))
+                    .insert_resource(catalogue)
+                    .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+                    .insert_resource(viewer::Mounted(vfs))
+                    .insert_resource(maps)
+                    .insert_resource(launch);
+            }
+            Some(Err(e)) => {
+                eprintln!("--scene: {e}");
+                app.insert_resource(catalogue).insert_resource(viewer::Mounted(vfs)).insert_resource(browser);
+            }
+            None => unreachable!("windowed_scene() implies cfg.scene.is_some()"),
+        }
     } else if let Some(m) = &cfg.map {
         let maps = map::browser(&vfs, Some(m.as_str()).filter(|m| !m.is_empty()), browser.mount_summary.clone());
         println!("{} maps visible", maps.maps.len());
