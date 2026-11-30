@@ -416,7 +416,7 @@ pub fn animate(
 /// writes are those of visiting every board. Every board is visited when the camera turned, after a
 /// frame without a main camera, and when an entity with children became a board, stopped being one,
 /// or lost its `GlobalTransform` (which could turn a board's parent into one that is not looked up).
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn face_camera(
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     parents: Query<&GlobalTransform, Without<Billboard>>,
