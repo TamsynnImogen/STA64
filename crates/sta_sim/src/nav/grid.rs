@@ -451,13 +451,20 @@ impl Grid {
     /// The cell of `component` nearest `t`: distance in half cells, then
     /// nearest the cell `from` (so of equally near cells the unit takes the
     /// one on its own side), then index.
+    #[cfg(test)]
     pub(crate) fn nearest_in(&self, component: u32, t: Vec3, from: u32) -> Option<u32> {
+        self.nearest_of(&self.nearest_band(component, t), from)
+    }
+
+    /// The cells of `component` in the band of half cells nearest `t`, ascending: those
+    /// [`Grid::nearest_of`] picks from. They do not depend on the unit's cell, so one band
+    /// serves every unit after the same target.
+    pub(crate) fn nearest_band(&self, component: u32, t: Vec3) -> Vec<u32> {
         let half = (self.spec.cell / 2).max(1) as u128;
-        let (fi, fj) = self.coords(from);
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
         // The band is `isqrt(d2 >> 64) / half`, which grows with `d2`: the nearest band is the
         // one of the least `d2`, and a cell lies in it exactly when its `d2 >> 64` is below the
-        // square of the band's upper edge. One pass finds the least, a second picks in the band.
+        // square of the band's upper edge. One pass finds the least, a second takes the band.
         let units2 = |i: i64, j: i64| -> u128 {
             let (x, z) = self.spec.centre_bits(i, j);
             ((sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128)) >> (2 * FRAC)) as u128
@@ -474,27 +481,31 @@ impl Grid {
                 }
             }
         }
-        let band = least?.isqrt() / half;
-        let edge = (band + 1) * half;
+        let Some(least) = least else { return Vec::new() };
+        let edge = (least.isqrt() / half + 1) * half;
         let edge2 = edge.checked_mul(edge);
-        let mut best: Option<(i64, u32)> = None;
+        let mut band = Vec::new();
         for j in 0..h {
             let row = (j * w) as usize;
             for i in 0..w {
-                if self.component[row + i as usize] != component {
-                    continue;
-                }
-                if edge2.is_some_and(|e2| units2(i, j) >= e2) {
-                    continue;
-                }
-                let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
-                let k = (row + i as usize) as u32;
-                if best.is_none_or(|b| (near, k) < b) {
-                    best = Some((near, k));
+                if self.component[row + i as usize] == component && edge2.is_none_or(|e2| units2(i, j) < e2) {
+                    band.push((row + i as usize) as u32);
                 }
             }
         }
-        best.map(|(_, k)| k)
+        band
+    }
+
+    /// The cell of `band` ([`Grid::nearest_band`]) nearest the cell `from`, then the lowest.
+    pub(crate) fn nearest_of(&self, band: &[u32], from: u32) -> Option<u32> {
+        let (fi, fj) = self.coords(from);
+        band.iter()
+            .map(|&k| {
+                let (i, j) = self.coords(k);
+                ((i - fi) * (i - fi) + (j - fj) * (j - fj), k)
+            })
+            .min()
+            .map(|(_, k)| k)
     }
 
     /// Cost-to-go to `goal` (Dijkstra from the goal), not yet searched: [`Field::settle`]

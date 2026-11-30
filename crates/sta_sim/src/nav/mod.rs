@@ -129,8 +129,8 @@ const NEAREST: usize = 256;
 /// The highest cell cost (a modded `pathing_cost` of 1e9 stays ordered).
 const MAX_COST: i64 = 1 << 30;
 
-/// `(grid id, component, target x, target z, from cell)`.
-type NearestKey = (u64, u32, i64, i64, u32);
+/// `(grid id, component, target x, target z)`.
+type NearestKey = (u64, u32, i64, i64);
 
 /// Grids and fields from earlier ticks; a memo, outside the digest.
 #[derive(Clone, Default)]
@@ -139,8 +139,8 @@ pub(crate) struct Cache {
     grids: Vec<(u64, Arc<Grid>)>,
     /// `(grid id, field)`, most recent first.
     fields: Vec<(u64, Arc<Field>)>,
-    /// `(grid id, component, target x, target z, from cell)` -> cell.
-    nearest: Vec<(NearestKey, Option<u32>)>,
+    /// `(grid id, component, target x, target z)` -> the cells of the nearest band.
+    nearest: Vec<(NearestKey, Arc<[u32]>)>,
     next: u64,
     /// Grids built (not found), for the tests.
     builds: u64,
@@ -237,12 +237,13 @@ impl Cache {
     }
 
     fn nearest(&mut self, id: u64, grid: &Grid, component: u32, t: Vec3, from: u32) -> Option<u32> {
-        let key = (id, component, t.x.to_bits(), t.z.to_bits(), from);
-        if let Some(&(_, k)) = self.nearest.iter().find(|(k, _)| *k == key) {
-            return k;
+        let key = (id, component, t.x.to_bits(), t.z.to_bits());
+        if let Some((_, band)) = self.nearest.iter().find(|(k, _)| *k == key) {
+            return grid.nearest_of(band, from);
         }
-        let k = grid.nearest_in(component, t, from);
-        self.nearest.insert(0, (key, k));
+        let band: Arc<[u32]> = grid.nearest_band(component, t).into();
+        let k = grid.nearest_of(&band, from);
+        self.nearest.insert(0, (key, band));
         self.nearest.truncate(NEAREST);
         k
     }
