@@ -147,6 +147,8 @@ pub(crate) struct Cache {
     /// memos that is outside the digest and the snapshot and is built empty on load; it has
     /// nothing to do with path planning.
     pub(crate) sight: crate::sensors::Memo,
+    /// The nebula pass's index of the map's nebulae (as the sight memo, not path planning).
+    pub(crate) nebula_fields: Option<Arc<crate::nebula::FieldMemo>>,
 }
 
 impl std::fmt::Debug for Cache {
