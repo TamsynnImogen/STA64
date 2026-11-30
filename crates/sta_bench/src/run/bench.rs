@@ -263,6 +263,46 @@ impl Bench {
         Ok(b)
     }
 
+    /// Place a scene's `[Object.*]` onto a `Sim` the caller already built (its
+    /// map conversion and starting players are the caller's, e.g. the map
+    /// view's own BZN conversion for a windowed `--scene` match, so there is
+    /// only one conversion of the map, not a second one here). `Start=`,
+    /// `Profile=`, replay recording and lead-in ticks do not apply; the scene's
+    /// `Map=`/`MapObjects=` are the caller's concern (the `Sim` already
+    /// reflects them). Immortal/engines/weapons edits and `Attack=` orders are
+    /// queued as with [`Bench::build`]; call [`Bench::advance`] once to apply
+    /// them before handing the sim onward.
+    pub fn from_sim(cfg: Arc<RunConfig>, scene: &SceneFile, sim: Sim) -> Result<Bench, String> {
+        let base_tick = sim.tick;
+        let mut b = Bench {
+            cfg,
+            views: vec![sim.view()],
+            sim,
+            base_tick,
+            events: Vec::new(),
+            names: BTreeMap::new(),
+            pending: Vec::new(),
+            seq: BTreeMap::new(),
+            issued: BTreeMap::new(),
+            timed: Vec::new(),
+            healing: Vec::new(),
+            selection: Vec::new(),
+            paused: false,
+            pause_at: scene.scene.pause.map(|p| p.ticks(TICK_HZ)),
+            fire_gap: (scene.marks.fire_gap * f64::from(TICK_HZ)).round() as Tick,
+            marks_cfg: scene.marks.clone(),
+            command_marks: Vec::new(),
+            replay: None,
+            rec: None,
+            log: Vec::new(),
+            logged_once: BTreeSet::new(),
+            artifacts: BTreeMap::new(),
+            label: scene.scene.map.clone().unwrap_or_default(),
+        };
+        b.place_objects(scene)?;
+        Ok(b)
+    }
+
     fn place_objects(&mut self, scene: &SceneFile) -> Result<(), String> {
         if !scene.objects.is_empty() && self.replay.is_some() {
             self.log
@@ -1081,5 +1121,43 @@ impl Bench {
     /// Whether `t` is already behind us (an `at` time that would not wait).
     pub fn reached(&self, t: TimeSpec) -> bool {
         t.ticks(TICK_HZ) <= self.sim.tick
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sta_sim::setup::GameOptions;
+
+    const SCENE: &str = "[Scene]\nSeed=7\n\n\
+        [Object.a]\nOdf=fgalaxy\nTeam=1\nX=0\nY=0\nZ=0\n\n\
+        [Object.b]\nOdf=bbattle1\nTeam=2\nX=100\nY=0\nZ=0\nAttack=a\n";
+
+    /// `Bench::from_sim` is the windowed `--scene` match's seam onto an externally built
+    /// `Sim` (its map conversion is the map view's, not a second one); it must place the
+    /// same objects and queue the same orders as the headless `Bench::build` does when
+    /// handed an equivalent empty-map `Sim`, so the two paths agree digest for digest.
+    #[test]
+    fn from_sim_onto_an_equivalent_sim_matches_build() {
+        let cfg = Arc::new(RunConfig::fake());
+        let scene = SceneFile::parse(SCENE).unwrap();
+
+        let mut built = Bench::build(cfg.clone(), &scene).unwrap();
+        built.advance();
+
+        // The same empty-map `GameSetup` `Bench::build`'s `None`-start branch makes
+        // (one idle seat per `Team=` over 0), built outside `Bench` as the map view
+        // would build it from its own map conversion.
+        let players = vec![
+            PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "bench".into(), control: Control::Idle },
+            PlayerSetup { id: PlayerId(2), team: TeamId(2), race: "bench".into(), control: Control::Idle },
+        ];
+        let setup = GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: cfg.content.clone(), players, options: GameOptions::default() };
+        let (sim, warnings) = Sim::from_setup_with_warnings(&setup);
+        assert!(warnings.is_empty());
+        let mut from_sim = Bench::from_sim(cfg, &scene, sim).unwrap();
+        from_sim.advance();
+
+        assert_eq!(from_sim.sim.digest(), built.sim.digest());
     }
 }

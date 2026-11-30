@@ -198,7 +198,8 @@ Usage: sta64 [options]
                            separated; testing aid, drawing only; Alt+F and Alt+V toggle them in the game)
 
 Test bench (docs/TESTBENCH.md):
-  --scene <ini>            load a bench scene
+  --scene <ini>            load a bench scene; without --headless, a normal windowed match with the
+                           player's HUD, the scene's Map= and its objects, playing the lowest Team=
   --headless               no window
   --sim-only               no renderer at all
   --clock wall|bench       animation clock (bench: fixed frame step)
@@ -365,6 +366,13 @@ impl LaunchConfig {
         cfg
     }
 
+    /// `--scene <ini>` without `--headless`: a normal windowed match built from a bench
+    /// scene (TOOL-??), through the same match-start path a skirmish uses
+    /// (`map::build_scene_sim`), not the headless bench's `Mode::Bench { headless: true }`.
+    pub fn windowed_scene(&self) -> bool {
+        self.scene.is_some() && !self.headless
+    }
+
     pub fn mode(&self) -> Mode {
         if self.scene.is_some() || self.sim_only || self.headless {
             Mode::Bench { headless: self.headless || self.sim_only, sim_only: self.sim_only }
@@ -380,9 +388,12 @@ impl LaunchConfig {
         }
     }
 
-    /// The animation clock mode: as given, else bench for bench runs.
+    /// The animation clock mode: as given, else bench for bench runs (a windowed
+    /// `--scene` match plays at the wall clock like any other match: the bench's fixed
+    /// frame step is for headless reproducibility, not a player's screen).
     pub fn clock_mode(&self) -> ClockMode {
         self.clock.unwrap_or(match self.mode() {
+            Mode::Bench { headless: false, .. } => ClockMode::Wall,
             Mode::Bench { .. } => ClockMode::Bench { step: BENCH_STEP },
             _ => ClockMode::Wall,
         })
@@ -538,6 +549,19 @@ mod tests {
         let c = parse("--scene s.ini --headless");
         assert_eq!(c.mode(), Mode::Bench { headless: true, sim_only: false });
         assert_eq!(c.clock_mode(), ClockMode::Bench { step: BENCH_STEP });
+        assert!(!c.windowed_scene());
+    }
+
+    #[test]
+    fn a_scene_without_headless_is_a_windowed_match_at_the_wall_clock() {
+        let c = parse("--scene s.ini --install-root /inst");
+        assert_eq!(c.mode(), Mode::Bench { headless: false, sim_only: false });
+        assert!(c.mode().has_window());
+        assert!(c.windowed_scene());
+        assert_eq!(c.clock_mode(), ClockMode::Wall);
+
+        assert!(!parse("--install-root /inst").windowed_scene(), "no --scene: not a windowed scene match");
+        assert!(!parse("--scene s.ini --headless --install-root /inst").windowed_scene(), "--headless: the bench scene, not this");
     }
 
     #[test]
