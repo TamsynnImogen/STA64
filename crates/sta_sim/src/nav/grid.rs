@@ -497,18 +497,25 @@ impl Grid {
         best.map(|(_, k)| k)
     }
 
-    /// Cost-to-go to `goal` from every cell (Dijkstra from the goal). The
-    /// goal itself may be blocked; nothing else blocked is entered.
+    /// Cost-to-go to `goal` (Dijkstra from the goal), not yet searched: [`Field::settle`]
+    /// searches as far as a cell needs. The goal itself may be blocked; nothing else
+    /// blocked is entered.
     pub(crate) fn field(&self, goal: u32) -> Field {
-        // The least costs are what they are whatever order equal costs leave the queue in, so
-        // any exact shortest-path search gives this field; a radix heap is the fast one here.
         let mut dist = vec![FAR; self.len()];
         let mut heap = RadixHeap::default();
         dist[goal as usize] = 0;
         heap.push(0, goal);
+        Field { goal, dist, heap, done: false }
+    }
+
+    /// One search step: settle the next cell of `field` and relax its moves. False when the
+    /// search is over (every cell the goal reaches has its least cost).
+    fn search_step(&self, field: &mut Field) -> bool {
+        let Field { dist, heap, .. } = field;
         let w = self.spec.width;
         let h = self.spec.height;
-        while let Some((d, n)) = heap.pop() {
+        loop {
+            let Some((d, n)) = heap.pop() else { return false };
             if d > dist[n as usize] {
                 continue;
             }
@@ -537,13 +544,14 @@ impl Grid {
                     heap.push(nd, m);
                 }
             }
+            return true;
         }
-        Field { goal, dist }
     }
 
     /// The next cell from `k` toward the field's goal: the move with the
     /// least step plus remaining cost, first in move order on a tie.
     pub(crate) fn descend(&self, field: &Field, k: u32) -> Option<u32> {
+        debug_assert!(field.settled(k));
         if k == field.goal || field.dist[k as usize] == FAR {
             return None;
         }
@@ -719,6 +727,7 @@ impl AxisCell {
 /// A monotone priority queue of `(key, cell)`: every key pushed is at least the last key
 /// popped, which holds for a search whose step costs are not negative. Entries of equal key
 /// leave in no particular order.
+#[derive(Debug, Clone)]
 struct RadixHeap {
     /// The last key popped.
     last: u64,
@@ -760,20 +769,50 @@ impl RadixHeap {
     }
 }
 
-/// Cost-to-go to one goal cell.
-#[derive(Debug)]
+/// Cost-to-go to one goal cell, searched as far as the cells asked about need.
+///
+/// The search pops cells in order of cost, so once every key left in its queue is at least a
+/// cell's cost, that cost is final: the cell is settled. Everything read of a field is read at
+/// settled cells, after [`Field::settle`]: their costs, and, by [`Grid::descend`], their
+/// neighbours'. A neighbour not yet settled costs at least the least key left, so with its step
+/// (at least 10) it comes to more than the settled cell's own cost, which is what the best move
+/// comes to: it is neither the best move nor tied with it, as in the full field. The least costs
+/// do not depend on the order equal keys leave the queue in, so a field searched in parts holds
+/// what the full search gives at every cell read.
+#[derive(Debug, Clone)]
 pub(crate) struct Field {
     pub goal: u32,
+    /// Final at settled cells; at least the final cost elsewhere.
     dist: Vec<u64>,
+    heap: RadixHeap,
+    /// The search is over: every cost is final.
+    done: bool,
 }
 
 impl Field {
+    /// Search until `k`'s cost is final (or the search is over: `k` is unreachable).
+    pub(crate) fn settle(&mut self, grid: &Grid, k: u32) {
+        while !self.settled(k) {
+            if !grid.search_step(self) {
+                self.done = true;
+            }
+        }
+    }
+
+    /// Whether `k`'s cost is final, and so is every cell's that costs no more.
+    pub(crate) fn settled(&self, k: u32) -> bool {
+        // Every key left in the queue is at least the last one popped.
+        self.done || self.dist[k as usize] <= self.heap.last
+    }
+
     pub(crate) fn reaches(&self, k: u32) -> bool {
+        debug_assert!(self.settled(k));
         self.dist[k as usize] != FAR
     }
 
     /// The cost to go from `k`.
     pub(crate) fn dist(&self, k: u32) -> u64 {
+        debug_assert!(self.settled(k));
         self.dist[k as usize]
     }
 
@@ -934,7 +973,14 @@ mod search_tests {
         for seed in 0..12 {
             let g = grid(37 + seed as u32, 29, seed);
             for goal in [0, 5, g.len() as u32 / 2, g.len() as u32 - 1] {
-                assert_eq!(g.field(goal).dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
+                let mut field = g.field(goal);
+                // Settled cell by cell from a far corner, then everywhere: the same costs.
+                field.settle(&g, g.len() as u32 / 3);
+                field.settle(&g, 0);
+                for k in 0..g.len() as u32 {
+                    field.settle(&g, k);
+                }
+                assert_eq!(field.dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
             }
         }
     }
