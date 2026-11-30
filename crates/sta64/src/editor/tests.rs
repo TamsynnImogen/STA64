@@ -228,6 +228,74 @@ fn function_keys_navigate_sparse_slots_and_place_at_the_current_pointer() {
 }
 
 #[test]
+fn palette_rows_are_left_aligned_text_and_remain_clickable() {
+    let (mut app, _) = app();
+    hotkey(&mut app);
+    app.world_mut().resource_mut::<Editing>().palette.root = vec![palette::Entry {
+        slot: 1,
+        label: "Ships".into(),
+        kind: EntryKind::Branch(Vec::new()),
+    }];
+    app.update();
+
+    let mut rows = app.world_mut().query::<(Entity, &panel::Act, &Node, &BackgroundColor)>();
+    let (row, _, node, background) = rows.iter(app.world()).find(|(_, act, _, _)| {
+        matches!(act, panel::Act::Entry(0))
+    }).unwrap();
+    assert_eq!(node.justify_content, JustifyContent::FlexStart);
+    assert_eq!(background.0, Color::NONE);
+    assert!(app.world().get::<crate::ui::theme::WidgetState>(row).is_none());
+
+    crate::ui::theme::click(app.world_mut(), row);
+    app.update();
+    assert_eq!(app.world().resource::<Editing>().directory, [0]);
+}
+
+#[test]
+fn shift_arrows_wrap_placement_team_and_save_each_objects_owner() {
+    let (mut app, existing) = app();
+    let map = sta_bzn::Map { version: 3013, size: [1000.0, 100.0, 1000.0], ..default() };
+    let bytes = sta_bzn::write::write(&map).unwrap();
+    app.insert_resource(Document::new("bzn/test.bzn".into(), bytes, map).unwrap());
+    app.insert_resource(AuthoredIds(BTreeMap::new()));
+    hotkey(&mut app);
+    app.world_mut().resource_mut::<Editing>().palette.root = vec![palette::Entry {
+        slot: 0,
+        label: "Cruiser".into(),
+        kind: EntryKind::Leaf { odf: "fx_cruiser".into(), neutral: false },
+    }];
+    app.world_mut().resource_mut::<Selection>().0 = vec![existing];
+    let team = |app: &App| app.world().resource::<Editing>().placement_team;
+    let shift_arrow = |app: &mut App, arrow| {
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftRight);
+        press(app, arrow);
+    };
+    assert_eq!(team(&app), 1);
+    press(&mut app, KeyCode::ArrowDown);
+    assert_eq!(team(&app), 1);
+    shift_arrow(&mut app, KeyCode::ArrowDown);
+    assert_eq!(team(&app), 0);
+    shift_arrow(&mut app, KeyCode::ArrowDown);
+    assert_eq!(team(&app), 8);
+
+    point(&mut app, Vec2::new(500.0, 400.0), Vec3::X * 25.0);
+    press(&mut app, KeyCode::F1);
+    let team_eight = app.world().resource::<Selection>().0[0];
+    shift_arrow(&mut app, KeyCode::ArrowUp);
+    assert_eq!(team(&app), 0);
+    point(&mut app, Vec2::new(500.0, 400.0), Vec3::X * 50.0);
+    press(&mut app, KeyCode::F1);
+    let neutral = app.world().resource::<Selection>().0[0];
+
+    let view = app.world().resource::<SimLink>().real_curr();
+    assert_eq!(view.unit(existing).unwrap().owner, PlayerId(0));
+    assert_eq!(view.unit(team_eight).unwrap().owner, PlayerId(7));
+    assert_eq!(view.unit(neutral).unwrap().owner, sta_sim::world::NEUTRAL);
+    let saved = sta_bzn::parse(&app.world().resource::<Document>().bytes().unwrap()).unwrap();
+    assert_eq!(saved.objects.iter().map(|object| object.team).collect::<Vec<_>>(), [8, 0]);
+}
+
+#[test]
 fn two_completed_clicks_on_one_object_open_its_stats() {
     let (mut app, id) = app();
     hotkey(&mut app);
