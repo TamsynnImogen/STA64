@@ -5,8 +5,7 @@
 //! Searches visit cells by `(cost, index)`, so ties always break toward the
 //! lower index and every target computes the same field.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 
 use sta_core::{Fixed, Vec3};
 
@@ -501,22 +500,41 @@ impl Grid {
     /// Cost-to-go to `goal` from every cell (Dijkstra from the goal). The
     /// goal itself may be blocked; nothing else blocked is entered.
     pub(crate) fn field(&self, goal: u32) -> Field {
+        // The least costs are what they are whatever order equal costs leave the queue in, so
+        // any exact shortest-path search gives this field; a radix heap is the fast one here.
         let mut dist = vec![FAR; self.len()];
-        let mut heap = BinaryHeap::new();
+        let mut heap = RadixHeap::default();
         dist[goal as usize] = 0;
-        heap.push(Reverse((0u64, goal)));
-        while let Some(Reverse((d, n))) = heap.pop() {
+        heap.push(0, goal);
+        let w = self.spec.width;
+        let h = self.spec.height;
+        while let Some((d, n)) = heap.pop() {
             if d > dist[n as usize] {
                 continue;
             }
             let enter = self.enter(n);
+            let (i, j) = (n % w, n / w);
+            let open = |a: u32, b: u32| self.passable(b * w + a);
             // A move m -> n is the reverse of n -> m here: the same cells
             // either way, so the corner rule reads the same.
-            for (m, w) in self.moves(n).filter(|&(m, _)| self.passable(m)) {
-                let nd = d.saturating_add(w * enter).min(FAR - 1);
+            for &(di, dj, diagonal) in &MOVES {
+                let (a, b) = (i as i64 + di, j as i64 + dj);
+                if a < 0 || b < 0 || a >= w as i64 || b >= h as i64 {
+                    continue;
+                }
+                let (a, b) = (a as u32, b as u32);
+                if diagonal && !(open(a, j) && open(i, b)) {
+                    continue;
+                }
+                let m = b * w + a;
+                if !self.passable(m) {
+                    continue;
+                }
+                let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
+                let nd = d.saturating_add(step * enter).min(FAR - 1);
                 if nd < dist[m as usize] {
                     dist[m as usize] = nd;
-                    heap.push(Reverse((nd, m)));
+                    heap.push(nd, m);
                 }
             }
         }
@@ -665,6 +683,50 @@ impl Along {
     }
 }
 
+/// A monotone priority queue of `(key, cell)`: every key pushed is at least the last key
+/// popped, which holds for a search whose step costs are not negative. Entries of equal key
+/// leave in no particular order.
+struct RadixHeap {
+    /// The last key popped.
+    last: u64,
+    /// Bucket `b > 0` holds the keys whose highest bit that differs from `last` is bit `b - 1`;
+    /// bucket 0 the keys equal to `last`.
+    buckets: Vec<Vec<(u64, u32)>>,
+}
+
+impl Default for RadixHeap {
+    fn default() -> RadixHeap {
+        RadixHeap { last: 0, buckets: (0..65).map(|_| Vec::new()).collect() }
+    }
+}
+
+impl RadixHeap {
+    fn bucket(last: u64, key: u64) -> usize {
+        (u64::BITS - (key ^ last).leading_zeros()) as usize
+    }
+
+    fn push(&mut self, key: u64, cell: u32) {
+        debug_assert!(key >= self.last);
+        self.buckets[Self::bucket(self.last, key)].push((key, cell));
+    }
+
+    fn pop(&mut self) -> Option<(u64, u32)> {
+        if self.buckets[0].is_empty() {
+            let b = self.buckets.iter().position(|b| !b.is_empty())?;
+            let moved = std::mem::take(&mut self.buckets[b]);
+            self.last = moved.iter().map(|e| e.0).min().expect("a bucket with entries");
+            for &(key, cell) in &moved {
+                self.buckets[Self::bucket(self.last, key)].push((key, cell));
+            }
+            // Keep the emptied bucket's room for later keys.
+            let mut moved = moved;
+            moved.clear();
+            self.buckets[b] = moved;
+        }
+        self.buckets[0].pop()
+    }
+}
+
 /// Cost-to-go to one goal cell.
 #[derive(Debug)]
 pub(crate) struct Field {
@@ -757,6 +819,109 @@ mod along_tests {
             let s = ((next().unsigned_abs() as i128) % n) + 1;
             assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
             assert_eq!(walk.at(n), reference(start, extent, n, n));
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    use sta_core::{Fixed, Vec3};
+
+    use super::*;
+
+    /// A grid of `w` x `h` cells with costs from `seed`: mostly open, some dear, some blocked.
+    fn grid(w: u32, h: u32, seed: u64) -> Grid {
+        let mut s = seed;
+        let mut next = move || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) as u32
+        };
+        let cost = (0..w * h)
+            .map(|_| match next() % 10 {
+                0 | 1 => BLOCKED,
+                2 => 1 + next() % 90000,
+                3 => 2,
+                _ => 100,
+            })
+            .collect();
+        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Vec::new(), area: None };
+        let mut g = Grid { spec, cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new() };
+        g.label();
+        g
+    }
+
+    /// The field as a binary-heap Dijkstra over `moves` computes it (the form before the radix heap).
+    fn reference_field(g: &Grid, goal: u32) -> Vec<u64> {
+        let mut dist = vec![FAR; g.len()];
+        let mut heap = BinaryHeap::new();
+        dist[goal as usize] = 0;
+        heap.push(Reverse((0u64, goal)));
+        while let Some(Reverse((d, n))) = heap.pop() {
+            if d > dist[n as usize] {
+                continue;
+            }
+            let enter = g.enter(n);
+            for (m, w) in g.moves(n).filter(|&(m, _)| g.passable(m)) {
+                let nd = d.saturating_add(w * enter).min(FAR - 1);
+                if nd < dist[m as usize] {
+                    dist[m as usize] = nd;
+                    heap.push(Reverse((nd, m)));
+                }
+            }
+        }
+        dist
+    }
+
+    /// `nearest_in` as it scanned before: a square root per cell.
+    fn reference_nearest(g: &Grid, component: u32, t: Vec3, from: u32) -> Option<u32> {
+        let half = (g.spec.cell / 2).max(1) as u128;
+        let (fi, fj) = g.coords(from);
+        let mut best: Option<(u128, i64, u32)> = None;
+        for k in 0..g.len() as u32 {
+            if g.component[k as usize] != component {
+                continue;
+            }
+            let (i, j) = g.coords(k);
+            let (x, z) = g.spec.centre_bits(i, j);
+            let d2 = sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128);
+            let band = ((d2 >> (2 * FRAC)) as u128).isqrt() / half;
+            let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
+            if best.is_none_or(|b| (band, near, k) < b) {
+                best = Some((band, near, k));
+            }
+        }
+        best.map(|(_, _, k)| k)
+    }
+
+    #[test]
+    fn the_field_is_the_least_cost_to_go_from_every_cell() {
+        for seed in 0..12 {
+            let g = grid(37 + seed as u32, 29, seed);
+            for goal in [0, 5, g.len() as u32 / 2, g.len() as u32 - 1] {
+                assert_eq!(g.field(goal).dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nearest_cell_of_a_component_is_the_one_of_the_full_scan() {
+        for seed in 0..12 {
+            let g = grid(41, 23 + seed as u32, 100 + seed);
+            let mut s = seed;
+            for c in 0..g.sizes.len() as u32 {
+                for _ in 0..6 {
+                    s = s.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
+                    let x = -1500 + (s >> 40) as i64 % 3000;
+                    let z = (s >> 20) as i64 % 2500;
+                    // Off-centre targets, some off the grid.
+                    let t = Vec3 { x: Fixed::from_bits((x << 32) + (s as i64 & 0xffff_ffff)), y: Fixed::ZERO, z: Fixed::from_bits(z << 32) };
+                    let from = (s % g.len() as u64) as u32;
+                    assert_eq!(g.nearest_in(c, t, from), reference_nearest(&g, c, t, from), "seed {seed}, component {c}");
+                }
+            }
         }
     }
 }
