@@ -200,11 +200,22 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             for (cell, record) in formations.into_iter().enumerate() {
                 let stem = record.odf.trim_end_matches(".odf");
                 // Stock SET_FORMATION command ODFs pass 1-based `param` (`m_formationID + 1`).
+                // When no `.frm` file matches, `param == 3` and `param == 4` map to
+                // `BuiltIn::X` and `BuiltIn::Sheet`.
                 let mapped = content_formations.and_then(|fs| {
-                    let id = record.param?.checked_sub(1)?;
-                    let f = fs.by_id(id)?;
-                    let kind = f.id.and_then(sta_sim::group::content_formation_kind)?;
-                    Some((f.name.to_uppercase(), kind))
+                    let param = record.param?;
+                    if let Some(f) = param.checked_sub(1).and_then(|id| fs.by_id(id))
+                        && let Some(kind) = f.id.and_then(sta_sim::group::content_formation_kind)
+                    {
+                        return Some((f.name.to_uppercase(), kind));
+                    }
+                    let built = match param {
+                        3 => sta_content::BuiltIn::X,
+                        4 => sta_content::BuiltIn::Sheet,
+                        _ => return None,
+                    };
+                    let kind = sta_sim::group::built_in_formation_kind(built);
+                    Some((stem.to_uppercase(), kind))
                 });
                 let (label, act, look) = match mapped {
                     Some((name, kind)) => (name, Act::Formation(kind), Look::Ready),

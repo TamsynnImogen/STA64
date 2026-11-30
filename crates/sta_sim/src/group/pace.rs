@@ -11,13 +11,30 @@ use crate::group::a1::is_a1_profile;
 use crate::group::formation_move::is_formation_move_profile;
 use crate::group::rotate_offset;
 
+/// Per-member cruise and warp speed caps computed by [`Sim::group_pace_caps`].
+#[derive(Clone, Copy)]
+pub(crate) struct PaceCap {
+    pub(crate) impulse: Option<Fixed>,
+    pub(crate) warp: Option<Fixed>,
+}
+
 impl Sim {
-    /// Per-member cruise speed caps `(EntityId, max_speed)` for active movement
-    /// groups under the Armada II family rules (ADR 0011 G7), ascending by
-    /// `EntityId` (Armada I delegates to [`Sim::a1_group_pace_caps`]).
+    fn is_group_member_warping(&self, u: &crate::Entity) -> bool {
+        (self.warp_allowed() && self.scripted.is_warp(u.id) && u.stats.warp_speed > u.stats.max_speed)
+            || self.approach_warp.contains(u.id)
+    }
+
+    /// Per-member cruise and warp speed caps `(EntityId, PaceCap)` for active
+    /// movement groups under the Armada II family rules (ADR 0011 G7),
+    /// ascending by `EntityId` (Armada I delegates to
+    /// [`Sim::a1_group_pace_caps`]).
     ///
     /// - In both move modes, the leader is capped at
-    ///   `group.min_cruise_speed * rules.leader_slowdown`.
+    ///   `group.min_cruise_speed * rules.leader_slowdown` (or
+    ///   `group.min_warp_speed * rules.leader_slowdown` when warping).
+    /// - Warp-capable members on a `MoveWarp` order are not impulse-capped so
+    ///   they can all accelerate past `0.9 * max_speed` and enter warp
+    ///   together.
     /// - In `MoveMode::Formation`, a follower behind its live slot is uncapped
     ///   and catches up at its own speed; one level with or ahead of its slot
     ///   (not in G6 solo-plan mode) is capped at `leader_speed * (0.8 * f + 0.2)`,
@@ -27,7 +44,7 @@ impl Sim {
     pub(crate) fn group_pace_caps(
         &self,
         nebula_caps: &[(EntityId, (Fixed, Fixed))],
-    ) -> Vec<(EntityId, Fixed)> {
+    ) -> Vec<(EntityId, PaceCap)> {
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
         }
@@ -46,12 +63,19 @@ impl Sim {
                 continue;
             };
             let group_cap = (g.min_cruise_speed * slowdown).max(Fixed::ZERO);
+            let warp_group_cap = (g.min_warp_speed * slowdown).max(Fixed::ZERO);
             let leader_neb = nebula_caps
                 .binary_search_by_key(&g.leader, |c| c.0)
                 .ok()
-                .map_or(Fixed::from_bits(i64::MAX), |i| nebula_caps[i].1.0);
-            let leader_speed = leader_u.stats.max_speed.min(leader_neb).min(group_cap);
-            out.push((g.leader, group_cap));
+                .map_or((Fixed::from_bits(i64::MAX), Fixed::from_bits(i64::MAX)), |i| nebula_caps[i].1);
+            let leader_speed = leader_u.stats.max_speed.min(leader_neb.0).min(group_cap);
+            let leader_warp_speed = leader_u.stats.warp_speed.min(leader_neb.1).min(warp_group_cap);
+            let leader_warping = self.is_group_member_warping(leader_u);
+            let leader_impulse = (!leader_warping).then_some(group_cap);
+            let leader_warp = (leader_warping && g.min_warp_speed > Fixed::ZERO).then_some(warp_group_cap);
+            if leader_impulse.is_some() || leader_warp.is_some() {
+                out.push((g.leader, PaceCap { impulse: leader_impulse, warp: leader_warp }));
+            }
 
             if g.mode != MoveMode::Formation {
                 continue;
@@ -84,7 +108,20 @@ impl Sim {
                 if ahead >= Fixed::ZERO {
                     let f = (Fixed::ONE - ahead / lead).max(Fixed::ZERO).min(Fixed::ONE);
                     let factor = scale_8 * f + floor_2;
-                    out.push((m.entity, (leader_speed * factor).max(Fixed::ZERO)));
+                    let warping = self.is_group_member_warping(u);
+                    let impulse = (!warping).then(|| (leader_speed * factor).max(Fixed::ZERO));
+                    let in_warp = self.approach_warp.phase(u.id) == Some(crate::movement::approach::IN_WARP);
+                    let warp = (warping && in_warp && g.min_warp_speed > Fixed::ZERO).then(|| {
+                        let vi = u.stats.max_speed;
+                        if leader_warp_speed > vi {
+                            vi + (leader_warp_speed - vi) * factor
+                        } else {
+                            (leader_warp_speed * factor).max(Fixed::ZERO)
+                        }
+                    });
+                    if impulse.is_some() || warp.is_some() {
+                        out.push((m.entity, PaceCap { impulse, warp }));
+                    }
                 }
             }
         }
