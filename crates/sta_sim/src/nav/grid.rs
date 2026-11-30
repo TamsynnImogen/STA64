@@ -965,10 +965,10 @@ mod search_tests {
         let mut row = AxisCell::new(g.spec.origin.1, g.spec.cell, g.spec.height);
         let mut s = 99u64;
         let mut v: i64 = -5000 << 32;
-        for step in 0..20000 {
+        for step in 0..20000u32 {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             // Mostly small steps either way (as along a leg), now and then a jump.
-            v = if step % 97 == 0 { ((s >> 16) as i64 % 8000 - 4000) << 32 } else { v + ((s >> 40) as i64 % (60 << 20)) * 1024 - (30 << 30) };
+            v = if step.is_multiple_of(97) { ((s >> 16) as i64 % 8000 - 4000) << 32 } else { v + ((s >> 40) as i64 % (60 << 20)) * 1024 - (30 << 30) };
             let (x, z) = (v, v.wrapping_neg() / 3);
             assert_eq!((column.of(x), row.of(z)), g.spec.cell_of_bits(x, z), "step {step}: {x:#x}, {z:#x}");
         }
