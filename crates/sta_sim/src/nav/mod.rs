@@ -203,17 +203,23 @@ impl Cache {
         (id, g)
     }
 
-    fn field(&mut self, id: u64, grid: &Grid, goal: u32) -> Arc<Field> {
+    /// The field of `goal` on grid `id`, searched until `start`'s cost is final.
+    fn field(&mut self, id: u64, grid: &Grid, goal: u32, start: u32) -> Arc<Field> {
         if let Some(i) = self
             .fields
             .iter()
             .position(|(g, f)| *g == id && f.goal == goal)
         {
-            let e = self.fields.remove(i);
+            let mut e = self.fields.remove(i);
+            if !e.1.settled(start) {
+                Arc::make_mut(&mut e.1).settle(grid, start);
+            }
             self.fields.insert(0, e.clone());
             return e.1;
         }
-        let f = Arc::new(grid.field(goal));
+        let mut f = grid.field(goal);
+        f.settle(grid, start);
+        let f = Arc::new(f);
         self.fields.insert(0, (id, f.clone()));
         // Keep the newest within the cell budget (the newest always stays).
         let mut cells = 0;
@@ -754,7 +760,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     if exact && lead > Fixed::ZERO && within(p, t, lead) {
         return Plan::Keep;
     }
-    let field = cache.field(id, &grid, goal);
+    let field = cache.field(id, &grid, goal, start);
     if !field.reaches(start) {
         return Plan::Keep;
     }
@@ -828,7 +834,7 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
     if start == goal_cell {
         return vec![final_dest];
     }
-    let field = cache.field(id, &grid, goal_cell);
+    let field = cache.field(id, &grid, goal_cell, start);
     if !field.reaches(start) {
         return vec![final_dest];
     }
