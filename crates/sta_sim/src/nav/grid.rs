@@ -455,21 +455,47 @@ impl Grid {
     pub(crate) fn nearest_in(&self, component: u32, t: Vec3, from: u32) -> Option<u32> {
         let half = (self.spec.cell / 2).max(1) as u128;
         let (fi, fj) = self.coords(from);
-        let mut best: Option<(u128, i64, u32)> = None;
-        for k in 0..self.len() as u32 {
-            if self.component[k as usize] != component {
-                continue;
-            }
-            let (i, j) = self.coords(k);
+        let (w, h) = (self.spec.width as i64, self.spec.height as i64);
+        // The band is `isqrt(d2 >> 64) / half`, which grows with `d2`: the nearest band is the
+        // one of the least `d2`, and a cell lies in it exactly when its `d2 >> 64` is below the
+        // square of the band's upper edge. One pass finds the least, a second picks in the band.
+        let units2 = |i: i64, j: i64| -> u128 {
             let (x, z) = self.spec.centre_bits(i, j);
-            let d2 = sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128);
-            let band = ((d2 >> (2 * FRAC)) as u128).isqrt() / half;
-            let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
-            if best.is_none_or(|b| (band, near, k) < b) {
-                best = Some((band, near, k));
+            ((sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128)) >> (2 * FRAC)) as u128
+        };
+        let mut least: Option<u128> = None;
+        for j in 0..h {
+            let row = (j * w) as usize;
+            for i in 0..w {
+                if self.component[row + i as usize] == component {
+                    let d = units2(i, j);
+                    if least.is_none_or(|l| d < l) {
+                        least = Some(d);
+                    }
+                }
             }
         }
-        best.map(|(_, _, k)| k)
+        let band = least?.isqrt() / half;
+        let edge = (band + 1) * half;
+        let edge2 = edge.checked_mul(edge);
+        let mut best: Option<(i64, u32)> = None;
+        for j in 0..h {
+            let row = (j * w) as usize;
+            for i in 0..w {
+                if self.component[row + i as usize] != component {
+                    continue;
+                }
+                if edge2.is_some_and(|e2| units2(i, j) >= e2) {
+                    continue;
+                }
+                let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
+                let k = (row + i as usize) as u32;
+                if best.is_none_or(|b| (near, k) < b) {
+                    best = Some((near, k));
+                }
+            }
+        }
+        best.map(|(_, k)| k)
     }
 
     /// Cost-to-go to `goal` from every cell (Dijkstra from the goal). The
