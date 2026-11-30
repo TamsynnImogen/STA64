@@ -439,12 +439,13 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
     let mut app = stock_rig();
     app.insert_resource(Strings::from_pairs(
         "english",
-        &[("K_TIP", "Zed Class"), ("K_VERB", "About zeds."), ("K_LABEL", "<F9>"), ("GUI_CP_DILITHIUM_RES", "dust"), ("GUI_CP_CREW_RES", "hands")],
+        &[("K_TIP", "Zed Class"), ("K_VERB", "About zeds."), ("K_LABEL", "<F9>"), ("GUI_CP_DILITHIUM_RES", "dust"), ("GUI_CP_CREW_RES", "hands"), ("K_LAB", "Science Lab"), ("GUI_CP_REQUIRE", "requires:")],
     ));
     let parts = BuildTipParts {
         tooltip: "K_TIP".into(),
         verbose: Some("K_VERB".into()),
         hotkey: Some("K_LABEL".into()),
+        requirements: vec![sta_content::techtree::Unmet::Missing("K_LAB".into())],
         cost: vec![
             CostPart { key: "GUI_CP_DILITHIUM_RES", fallback: "dilithium".into(), amount: 30.0 },
             CostPart { key: "GUI_CP_METAL_RES", fallback: "metal".into(), amount: 0.0 },
@@ -455,7 +456,7 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
     hover(&mut app, tip(), 1.0);
     assert_eq!(words(&mut app), "Zed Class: <F9>\n( 30 d / 5 h )");
     hover(&mut app, tip(), 10.0);
-    assert_eq!(words(&mut app), "Zed Class: <F9>\nAbout zeds.\n( 30 dust / 5 hands )");
+    assert_eq!(words(&mut app), "Zed Class: <F9>\nAbout zeds.\n( 30 dust / 5 hands )\nrequires: Science Lab");
     // Before the short delay nothing shows, as for every tooltip.
     hover(&mut app, tip(), 0.1);
     assert_eq!(node(&mut app).display, Display::None);
@@ -662,6 +663,7 @@ fn installed_command_and_build_item_pieces_resolve() {
                 verbose: key("verboseTooltip"),
                 hotkey: Some(hotkey),
                 cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES", fallback: "dilithium".into(), amount: 7.0 }],
+                requirements: Vec::new(),
             });
             break;
         }

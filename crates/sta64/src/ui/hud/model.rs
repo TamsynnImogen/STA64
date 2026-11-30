@@ -384,6 +384,7 @@ pub struct Button {
     pub look: Look,
     pub tip: String,
     pub verbose: Option<String>,
+    pub requirements: Vec<Unmet>,
     /// Sprite IDs in priority order; an empty list leaves the text label visible.
     pub sprite_names: Vec<String>,
     /// Keep the text alongside a resolved icon when explicitly requested.
@@ -446,6 +447,7 @@ pub struct BuildItem {
     pub cost: Vec<f32>,
     /// Why it is locked.
     pub why: Option<String>,
+    requirements: Vec<Unmet>,
     /// The build cell it sits in, counted over the cells the page offers (the cancel and back
     /// cells are not counted). Items follow each other, except that in a text tech tree an item
     /// that cannot be built (withheld or not listed) leaves its own cell empty and the others
@@ -454,18 +456,6 @@ pub struct BuildItem {
     /// Without a tree, with an XML tree, and for an item a requirement hides, items are packed
     /// (as before; not compared with the original).
     pub slot: usize,
-}
-
-fn unmet(u: &Unmet) -> String {
-    match u {
-        Unmet::Missing(o) => format!("needs {o}"),
-        Unmet::Unobtainable(o) => format!("needs {o}, which cannot be built"),
-        Unmet::Forbidden(o) => format!("not with {o}"),
-        Unmet::NoAlly(r) => format!("needs an ally of {r}"),
-        Unmet::WrongRace(r) => format!("only {r} can build it"),
-        Unmet::CapacityFull(c) => format!("{c} is full"),
-        Unmet::AlreadyResearched => "already researched".into(),
-    }
 }
 
 /// A builder's build list: through CON-06's tech tree when the content has
@@ -495,9 +485,14 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         let (mut look, mut why) = match avail {
             None | Some(Availability::Available) => (if poor(&cost) { Look::Poor } else { Look::Ready }, None),
             Some(Availability::Locked { hidden: true, .. }) => return None,
-            Some(Availability::Locked { unmet: m, .. }) => (Look::Locked, Some(m.iter().map(unmet).collect::<Vec<_>>().join(", "))),
+            Some(Availability::Locked { unmet, .. }) => (Look::Locked, Some(unmet.iter()
+                .map(|u| super::stock::tooltip_text::requirement(u, &str::to_owned)).collect::<Vec<_>>().join(", "))),
             Some(Availability::Withheld) => (Look::Locked, Some("cannot be built".into())),
             Some(Availability::NotListed) => (Look::Locked, Some("not in the tech tree".into())),
+        };
+        let requirements = match avail {
+            Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, u)).collect(),
+            _ => Vec::new(),
         };
         if let Some(block) = research.and_then(|r| r.unavailable.iter().find(|(what, _)| *what == key).map(|(_, block)| block)) {
             let reason = match block {
@@ -509,7 +504,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             look = Look::Locked;
             why = Some(why.map_or_else(|| reason.to_owned(), |existing| format!("{existing}, {reason}")));
         }
-        Some(BuildItem { odf: odf.to_owned(), key, look, cost, why, slot })
+        Some(BuildItem { odf: odf.to_owned(), key, look, cost, why, requirements, slot })
     };
     if let Some(slots) = research.and_then(|r| r.build_slots.as_ref()) {
         let tree = db.tech_tree();
@@ -590,6 +585,7 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
                 look: it.look,
                 tip: definition.and_then(|d| d.raw.str("tooltip")).map(str::to_owned).unwrap_or_else(|| format!("Build {}", it.odf)),
                 verbose: Some(definition.and_then(|d| d.raw.str("verboseTooltip").or_else(|| d.raw.str("verbose"))).map_or(verbose, str::to_owned)),
+                requirements: it.requirements.clone(),
                 sprite_names: definition.map_or_else(Vec::new, |def| build_sprite_names(&def.model, &it.odf)),
                 keep_label: false,
             };
@@ -602,7 +598,7 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
 /// (else `verbose`) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
 /// size). The officer word is the builder's race's (interim: the builder's race stands in for the player's).
-pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKey) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
+pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKey, requirements: &[Unmet]) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
     use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart};
     let db = feed.content.as_deref()?;
     let def = db.unit(what)?;
@@ -627,6 +623,7 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip").or_else(|| key("verbose")),
         hotkey: key("hotkeyLabel"),
+        requirements: requirements.to_vec(),
         cost: vec![
             slot(0, "GUI_CP_DILITHIUM_RES"),
             slot(2, "GUI_CP_METAL_RES"),
@@ -636,6 +633,17 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
             CostPart { key: officers, fallback: "officers".into() /* STA64's own fallback word */, amount: def.build.officers.to_f32() },
         ],
     })
+}
+
+fn name_requirement(db: &ContentDb, mut requirement: Unmet) -> Unmet {
+    if let Unmet::Missing(odf) | Unmet::Unobtainable(odf) | Unmet::Forbidden(odf) = &mut requirement
+        && let Some(caption) = db.key(odf).and_then(|key| db.unit(key))
+            .and_then(|def| craft_names::unit_name(def).or_else(|| def.raw.str("tooltip")))
+            .map(str::trim).filter(|caption| !caption.is_empty())
+    {
+        *odf = caption.to_owned();
+    }
+    requirement
 }
 
 fn cost_text(cost: &[f32], names: &ResourceModel) -> String {
@@ -687,7 +695,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         // No verified native ID for these actions; use the existing label.
         Act::Special(_) | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::NativeOrder(_) => (Vec::new(), false),
     };
-    Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, sprite_names, keep_label }
+    Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
 
 /// A build icon follows the resolved model basename before the ODF stem.
@@ -1838,6 +1846,7 @@ mod tests {
         let g = grid(&f, Page::Build);
         assert_eq!(g[1].look, Look::Locked);
         assert!(g[1].verbose.as_deref().unwrap().starts_with("needs fx_station. Cost:"));
+        assert!(matches!(&g[1].requirements[..], [Unmet::Missing(_)]));
         // A station of ours still being welded does not count, nor does the rival's.
         units.push(unit(&db, 3, "fx_station", 1, 100.0, Some(0.5)));
         units.push(unit(&db, 5, "fx_station", 2, 100.0, None));
@@ -1847,6 +1856,7 @@ mod tests {
         units[1].progress = None;
         let f = feed(db_with(Some(TREE)), units, &[2]);
         assert_eq!(look(&f, "fx_frigate"), Some((Look::Ready, None)));
+        assert!(grid(&f, Page::Build)[1].requirements.is_empty());
         assert_eq!(owned_counts(&f).get("fx_station"), Some(&1));
     }
 

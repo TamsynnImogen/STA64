@@ -118,6 +118,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
                 verbose: weapon.raw.str("verboseTooltip").map(|tip| word(tip, tip)),
                 sprite_names: vec![format!("b_{stem}")],
                 keep_label: false,
+                requirements: Vec::new(),
             }));
         }
     }
@@ -134,6 +135,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
             verbose: strings.map(|s| s.tooltip_text("GUI_CP_TRANS_VTOOLTIP")).filter(|t| *t != "GUI_CP_TRANS_VTOOLTIP").map(|t| t.replace('^', "")),
             sprite_names: vec!["b_transport".into()],
             keep_label: false,
+            requirements: Vec::new(),
         },
     );
     out

@@ -55,6 +55,7 @@ fn button(slot: u8, label: &str, act: Act, look: Look, icons: &[&str]) -> Button
         verbose: None,
         sprite_names: icons.iter().map(|s| (*s).to_owned()).collect(),
         keep_label: false,
+        requirements: Vec::new(),
     }
 }
 
@@ -233,21 +234,26 @@ fn annotate(button: &mut Button, feed: &HudFeed, strings: Option<&Strings>) {
     if costs::shortfall(feed, *what).is_none() && costs::crew_shortfall(feed, *what) {
         line.push_str(&format!(" ({})", crate::ui::i18n::trf("short of: {0}", &[&tr("crew")])));
     }
-    if line.is_empty() {
-        return;
-    }
     // The game's hotkey marker (`^Build`) is not shown in this composed text.
     let resolve = |t: &str| strings.map_or(t, |s| s.tooltip_text(t)).replace('^', "");
-    let (open, close) = match strings {
-        Some(s) => (s.tooltip_text("GUI_CP_START_EXTRA").to_owned(), s.tooltip_text("GUI_CP_END_EXTRA").to_owned()),
-        None => ("(".into(), ")".into()),
-    };
-    let (open, close) = if open == "GUI_CP_START_EXTRA" || close == "GUI_CP_END_EXTRA" { ("(".into(), ")".into()) } else { (open, close) };
-    button.tip = format!("{} {open}{line}{close}", resolve(&button.tip));
-    button.verbose = Some(match button.verbose.as_deref() {
-        Some(v) => format!("{}\n{line}", resolve(v)),
-        None => line,
-    });
+    if !line.is_empty() {
+        let open = resolve("GUI_CP_START_EXTRA");
+        let close = resolve("GUI_CP_END_EXTRA");
+        let (open, close) = if open == "GUI_CP_START_EXTRA" || close == "GUI_CP_END_EXTRA" { ("(", ")") } else { (&*open, &*close) };
+        button.tip = format!("{} {open}{line}{close}", resolve(&button.tip));
+        button.verbose = Some(match button.verbose.as_deref() {
+            Some(v) => format!("{}\n{line}", resolve(v)),
+            None => line,
+        });
+    }
+    if !button.requirements.is_empty() {
+        let mut verbose = resolve(button.verbose.as_deref().unwrap_or(&button.tip));
+        for unmet in &button.requirements {
+            verbose.push('\n');
+            verbose.push_str(&super::super::tooltip_text::requirement(unmet, &resolve));
+        }
+        button.verbose = Some(verbose);
+    }
 }
 
 /// Spawn the grid's buttons into `parent`, one per slot rectangle the sheet has.

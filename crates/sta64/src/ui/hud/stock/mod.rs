@@ -150,6 +150,7 @@ fn menu_button(id: u32, name: &str) -> Button {
         verbose: verbose.map(str::to_owned),
         sprite_names,
         keep_label: false,
+        requirements: Vec::new(),
     }
 }
 
@@ -206,6 +207,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
                     verbose: record.verbose.clone(),
                     sprite_names: record.formation_sprite_names(),
                     keep_label: false,
+                    requirements: Vec::new(),
                 });
             }
         }
@@ -286,6 +288,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             verbose: Some("GUI_CP_BACK_VTOOLTIP".into()),
             sprite_names: vec!["b_back".into()],
             keep_label: false,
+            requirements: Vec::new(),
         });
     }
     buttons
@@ -416,7 +419,7 @@ fn spawn_button(
     // command's hotkey slot with the key bound for it where STA64 has a binding (interim: Stop only).
     match &b.act {
         Act::Build { builder, what, .. } => {
-            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *builder, *what)) {
+            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *builder, *what, &b.requirements)) {
                 tip = tip.stock_build(parts);
             }
         }
