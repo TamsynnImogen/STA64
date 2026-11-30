@@ -16,6 +16,7 @@ use crate::{
     sim_link::{SimEntity, SimLink},
     viewer::Mounted,
 };
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use policy::{AppearancePolicy, SubsystemKind};
 use sta_assets::model::Model;
@@ -167,15 +168,21 @@ fn sync(
         state.clear();
     }
     let catalogue = catalogue.as_ref().expect("loaded");
-    let live: HashSet<_> = roots.iter().map(|r| r.0).collect();
+    let live: EntityHashSet = roots.iter().map(|r| r.0).collect();
     state.retain(|root, _| live.contains(root));
-    let mut node_groups: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    // Only the nodes and parts of a model instance are looked up below: the scenery's (nebulae,
+    // asteroids), most of a map's nodes, are not gathered.
+    let mut node_groups: EntityHashMap<Vec<Entity>> = EntityHashMap::default();
     for (entity, node, _, _, _) in &nodes {
-        node_groups.entry(node.root).or_default().push(entity);
+        if live.contains(&node.root) {
+            node_groups.entry(node.root).or_default().push(entity);
+        }
     }
-    let mut part_groups: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    let mut part_groups: EntityHashMap<Vec<Entity>> = EntityHashMap::default();
     for (entity, _, parent, _, _, _) in &parts {
-        if let Ok((_, node, _, _, _)) = nodes.get(parent.parent()) {
+        if let Ok((_, node, _, _, _)) = nodes.get(parent.parent())
+            && live.contains(&node.root)
+        {
             part_groups.entry(node.root).or_default().push(entity);
         }
     }
@@ -303,11 +310,12 @@ fn sync(
                     visible = false;
                 }
             }
-            *visibility = if visible {
+            // Written only on change: a write marks the node's tree for visibility propagation.
+            visibility.set_if_neq(if visible {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
-            };
+            });
         }
         for entity in part_groups
             .get(&root)
@@ -335,7 +343,10 @@ fn sync(
                     scale = scale.min(plan.root_scale);
                 }
             }
-            transform.scale = Vec3::splat(scale);
+            // Written only on change: a write marks the part's tree for transform propagation.
+            if transform.scale != Vec3::splat(scale) {
+                transform.scale = Vec3::splat(scale);
+            }
             // Plain materials stay shared until this instance actually needs a
             // variant (or its team colour changes on capture).
             if !material_changed && private.is_some() {
