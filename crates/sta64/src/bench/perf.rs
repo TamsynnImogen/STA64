@@ -847,7 +847,48 @@ pub mod framelog {
             .add_systems(Last, tick);
     }
 
-    fn tick(mut l: ResMut<Log>, diagnostics: Res<DiagnosticsStore>, all: Query<Entity>, meshes: Query<&ViewVisibility, With<Mesh3d>>) {
+    /// The cameras the frame renders (active ones), one line each, and the lights that reach the clusters.
+    #[allow(clippy::type_complexity)]
+    fn views(
+        cams: &Query<(Entity, &Camera, &bevy::camera::RenderTarget, Option<&Msaa>, Has<Camera2d>, Option<&bevy::camera::visibility::RenderLayers>, Has<bevy::core_pipeline::prepass::DepthPrepass>, Option<&Name>)>,
+        lights: &Query<(&ViewVisibility, Has<PointLight>), Or<(With<PointLight>, With<SpotLight>)>>,
+    ) -> Vec<String> {
+        let mut v: Vec<String> = cams
+            .iter()
+            .filter(|c| c.1.is_active)
+            .map(|(e, c, t, msaa, two_d, layers, pre, name)| {
+                let target = match t {
+                    bevy::camera::RenderTarget::Window(_) => "window".to_owned(),
+                    bevy::camera::RenderTarget::Image(i) => format!("image {:?}", i.handle.id()),
+                    _ => "other".to_owned(),
+                };
+                format!(
+                    "order {} {e} {} {} msaa {:?} prepass {pre} size {:?} layers {:?} {}",
+                    c.order,
+                    if two_d { "2d" } else { "3d" },
+                    target,
+                    msaa,
+                    c.physical_target_size(),
+                    layers.map(|l| l.iter().collect::<Vec<_>>()),
+                    name.map_or("", |n| n.as_str())
+                )
+            })
+            .collect();
+        v.sort();
+        let (seen, point) = lights.iter().fold((0, 0), |(s, p), (vis, is_point)| (s + usize::from(vis.get()), p + usize::from(is_point)));
+        v.push(format!("clustered lights: {} ({} point), {seen} visible", lights.iter().count(), point));
+        v
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn tick(
+        mut l: ResMut<Log>,
+        diagnostics: Res<DiagnosticsStore>,
+        all: Query<Entity>,
+        meshes: Query<&ViewVisibility, With<Mesh3d>>,
+        cams: Query<(Entity, &Camera, &bevy::camera::RenderTarget, Option<&Msaa>, Has<Camera2d>, Option<&bevy::camera::visibility::RenderLayers>, Has<bevy::core_pipeline::prepass::DepthPrepass>, Option<&Name>)>,
+        lights: Query<(&ViewVisibility, Has<PointLight>), Or<(With<PointLight>, With<SpotLight>)>>,
+    ) {
         l.frame += 1;
         let now = Instant::now();
         let dt = l.last.map(|t| now.duration_since(t).as_secs_f64() * 1e3);
@@ -922,6 +963,7 @@ pub mod framelog {
             .int("entities", all.iter().count() as u64)
             .int("visible_meshes", visible as u64)
             .str("load_avg", &loadavg())
+            .raw("views", json::Arr::strs(&views(&cams, &lights)).done())
             .raw("systems", systems.done())
             .done();
         l.n += 1;
