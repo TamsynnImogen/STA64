@@ -66,10 +66,36 @@ pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
 /// (`m_formationID = kind - FORM_CONTENT_BASE`, for ids `0..=127`). Values
-/// `0..=3` remain SIM-02's `FORM_NONE`..`FORM_WEDGE` so the existing HUD
-/// buttons keep working on every profile until UI-54 lands (STA64's own
-/// encoding on seam S2).
+/// `0..=3` remain SIM-02's `FORM_NONE`..`FORM_WEDGE`, and `4..=6` encode
+/// built-in formations (`BuiltIn::X`, `BuiltIn::Cross`, `BuiltIn::Sheet`)
+/// when no matching `.frm` file exists (STA64's own encoding on seam S2).
 pub const FORM_CONTENT_BASE: u8 = 128;
+
+/// `Order::Formation::kind` value for [`BuiltIn::X`].
+pub const FORM_BUILTIN_X: u8 = 4;
+/// `Order::Formation::kind` value for [`BuiltIn::Cross`].
+pub const FORM_BUILTIN_CROSS: u8 = 5;
+/// `Order::Formation::kind` value for [`BuiltIn::Sheet`].
+pub const FORM_BUILTIN_SHEET: u8 = 6;
+
+/// Encode a [`BuiltIn`] formation as an `Order::Formation::kind` byte.
+pub fn built_in_formation_kind(kind: BuiltIn) -> u8 {
+    match kind {
+        BuiltIn::X => FORM_BUILTIN_X,
+        BuiltIn::Cross => FORM_BUILTIN_CROSS,
+        BuiltIn::Sheet => FORM_BUILTIN_SHEET,
+    }
+}
+
+/// Decode a [`BuiltIn`] formation from `Order::Formation::kind`.
+pub fn decode_built_in_formation_kind(kind: u8) -> Option<BuiltIn> {
+    match kind {
+        FORM_BUILTIN_X => Some(BuiltIn::X),
+        FORM_BUILTIN_CROSS => Some(BuiltIn::Cross),
+        FORM_BUILTIN_SHEET => Some(BuiltIn::Sheet),
+        _ => None,
+    }
+}
 
 /// Encode a content formation's `m_formationID` (`0..=127`) as an
 /// `Order::Formation::kind` byte.
@@ -81,7 +107,8 @@ pub fn content_formation_kind(id: i32) -> Option<u8> {
 }
 
 /// Decode a content formation `m_formationID` from `Order::Formation::kind`;
-/// returns `None` for SIM-02 kinds (`0..=3`) and unassigned values (`4..128`).
+/// returns `None` for SIM-02 kinds (`0..=3`), built-ins (`4..=6`), and
+/// unassigned values (`7..128`).
 pub fn decode_content_formation_kind(kind: u8) -> Option<i32> {
     kind.checked_sub(FORM_CONTENT_BASE).map(i32::from)
 }
@@ -997,6 +1024,12 @@ impl Sim {
         if kind <= FORM_WEDGE {
             return true;
         }
+        if decode_built_in_formation_kind(kind).is_some() {
+            return self
+                .content
+                .as_deref()
+                .is_some_and(|db| !db.formations().is_empty());
+        }
         let Some(fid) = decode_content_formation_kind(kind) else {
             return false;
         };
@@ -1137,20 +1170,8 @@ impl Sim {
                 (GroupFormation::Fallback(FORM_NONE), members, leader)
             } else if has_formations && !explicit_sim02 {
                 let db = self.content.as_deref().expect("checked above");
-                let requested_id = decode_content_formation_kind(cluster.formation).unwrap_or(0);
-                if let Some(f) = db.formations().by_id(requested_id) {
-                    let (members, leader) = assign_content_slots(
-                        self,
-                        db,
-                        f,
-                        &cluster.members,
-                        centroid,
-                        cluster_dest,
-                        rules.formation_spacing,
-                    );
-                    (GroupFormation::Content(f.id.expect("file formation has id")), members, leader)
-                } else {
-                    let built = Formation::built_in(BuiltIn::Sheet, cluster.members.len());
+                if let Some(built_kind) = decode_built_in_formation_kind(cluster.formation) {
+                    let built = Formation::built_in(built_kind, cluster.members.len());
                     let (members, leader) = assign_content_slots(
                         self,
                         db,
@@ -1160,7 +1181,33 @@ impl Sim {
                         cluster_dest,
                         rules.formation_spacing,
                     );
-                    (GroupFormation::BuiltIn(BuiltInFormation::Sheet), members, leader)
+                    (GroupFormation::BuiltIn(built_kind.into()), members, leader)
+                } else {
+                    let requested_id = decode_content_formation_kind(cluster.formation).unwrap_or(0);
+                    if let Some(f) = db.formations().by_id(requested_id) {
+                        let (members, leader) = assign_content_slots(
+                            self,
+                            db,
+                            f,
+                            &cluster.members,
+                            centroid,
+                            cluster_dest,
+                            rules.formation_spacing,
+                        );
+                        (GroupFormation::Content(f.id.expect("file formation has id")), members, leader)
+                    } else {
+                        let built = Formation::built_in(BuiltIn::Sheet, cluster.members.len());
+                        let (members, leader) = assign_content_slots(
+                            self,
+                            db,
+                            &built,
+                            &cluster.members,
+                            centroid,
+                            cluster_dest,
+                            rules.formation_spacing,
+                        );
+                        (GroupFormation::BuiltIn(BuiltInFormation::Sheet), members, leader)
+                    }
                 }
             } else if !explicit_sim02 {
                 // Non-A1 content without formation files and no explicit SIM-02

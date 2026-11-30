@@ -1414,7 +1414,12 @@ fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
     let db = std::sync::Arc::new(sta_content::fake::db_with_formations());
     let f = feed(&db);
     let mut native = NativeCommands::default();
-    for (odf, param, preferred) in [("wall", Some(1), [0, 0]), ("xform", Some(9), [1, 0])] {
+    for (odf, param, preferred) in [
+        ("wall", Some(1), [0, 0]),
+        ("xfrm", Some(3), [1, 0]),
+        ("sheet", Some(4), [2, 0]),
+        ("xform", Some(9), [0, 1]),
+    ] {
         native.commands.insert(odf.into(), NativeCommand {
             odf: format!("{odf}.odf"),
             command: "SET_FORMATION".into(),
@@ -1437,6 +1442,16 @@ fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
     assert_eq!(wall.act, Act::Formation(sta_sim::group::content_formation_kind(0).unwrap()));
     assert_eq!(wall.look, Look::Ready);
     assert!(!wall.keep_label);
+
+    let xfrm = shown.iter().find(|b| b.sprite_names == ["b_xfrm"]).unwrap();
+    assert_eq!(xfrm.act, Act::Formation(sta_sim::group::built_in_formation_kind(sta_content::BuiltIn::X)));
+    assert_eq!(xfrm.look, Look::Ready);
+    assert!(!xfrm.keep_label);
+
+    let sheet = shown.iter().find(|b| b.sprite_names == ["b_sheet"]).unwrap();
+    assert_eq!(sheet.act, Act::Formation(sta_sim::group::built_in_formation_kind(sta_content::BuiltIn::Sheet)));
+    assert_eq!(sheet.look, Look::Ready);
+    assert!(!sheet.keep_label);
 
     let xform = shown.iter().find(|b| b.sprite_names == ["b_xform"]).unwrap();
     assert_eq!(xform.act, Act::NativeFormation("xform".into()));

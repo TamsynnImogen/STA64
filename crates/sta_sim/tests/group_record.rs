@@ -661,3 +661,55 @@ fn formation_with_nonzero_leader_slot_offset_still_routes_leader_to_destination(
         assert_ne!(sim.unit(follower).unwrap().target, Some(leader_target), "{mode:?}: follower keeps relative offset");
     }
 }
+
+#[test]
+fn built_in_formation_kinds_round_trip_and_plan_through_content_slots() {
+    use sta_content::BuiltIn;
+    use sta_sim::group::{
+        BuiltInFormation, GroupFormation, built_in_formation_kind,
+        decode_built_in_formation_kind,
+    };
+
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    for (built, expected_tag) in [
+        (BuiltIn::X, BuiltInFormation::X),
+        (BuiltIn::Cross, BuiltInFormation::Cross),
+        (BuiltIn::Sheet, BuiltInFormation::Sheet),
+    ] {
+        let kind = built_in_formation_kind(built);
+        assert_eq!(decode_built_in_formation_kind(kind), Some(built));
+
+        let mut sim = sim_with(db.clone());
+        let a = spawn(&mut sim, "fx_cruiser", 0, v(-80, 0), (Fixed::ZERO, Fixed::ONE));
+        let b = spawn(&mut sim, "fx_cruiser", 0, v(0, 0), (Fixed::ZERO, Fixed::ONE));
+        let c = spawn(&mut sim, "fx_cruiser", 0, v(80, 0), (Fixed::ZERO, Fixed::ONE));
+        let d = spawn(&mut sim, "fx_cruiser", 0, v(160, 0), (Fixed::ZERO, Fixed::ONE));
+        let units = vec![a, b, c, d];
+        sim.step(&[
+            order(0, Order::Formation { units: units.clone(), kind }),
+            mv(1, &units, v(0, 2000), Some(MoveMode::Formation)),
+        ]);
+        let g = sim.group_of(a).expect("group formed");
+        assert_eq!(g.formation, GroupFormation::BuiltIn(expected_tag));
+        let offsets: Vec<_> = g.members.iter().map(|m| m.offset).collect();
+        assert!(offsets.iter().any(|&o| o != Vec3::ZERO), "{built:?}: members spread into slots");
+
+        let snap = sim.snapshot();
+        let restored = Sim::from_snapshot(&snap, Some(db.clone())).expect("snapshot round-trips");
+        assert_eq!(restored.group_of(a).unwrap().formation, GroupFormation::BuiltIn(expected_tag));
+    }
+
+    // Without formation files, built-in kinds 4..=6 are rejected by formation_kind_valid.
+    let no_frm_db = Arc::new(sta_content::fake::db());
+    let mut sim = sim_with(no_frm_db);
+    let a = spawn(&mut sim, "fx_cruiser", 0, v(-40, 0), (Fixed::ZERO, Fixed::ONE));
+    let b = spawn(&mut sim, "fx_cruiser", 0, v(40, 0), (Fixed::ZERO, Fixed::ONE));
+    sim.step(&[
+        order(0, Order::Formation { units: vec![a, b], kind: built_in_formation_kind(BuiltIn::X) }),
+        mv(1, &[a, b], v(0, 2000), Some(MoveMode::Formation)),
+    ]);
+    assert_eq!(
+        sim.group_of(a).unwrap().formation,
+        GroupFormation::Fallback(sta_sim::movement::FORM_NONE)
+    );
+}

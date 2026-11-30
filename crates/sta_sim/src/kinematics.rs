@@ -560,7 +560,14 @@ impl Sim {
                 u.stats.turn_omega = own.2 * turn;
             }
             if let Ok(i) = pace_caps.binary_search_by_key(&u.id, |c| c.0) {
-                u.stats.max_speed = u.stats.max_speed.min(pace_caps[i].1);
+                if let Some(imp) = pace_caps[i].1.impulse {
+                    u.stats.max_speed = u.stats.max_speed.min(imp);
+                }
+                if let Some(wrp) = pace_caps[i].1.warp
+                    && u.stats.warp_speed > u.stats.max_speed
+                {
+                    u.stats.warp_speed = u.stats.warp_speed.min(wrp).max(u.stats.max_speed + Fixed::from_bits(1));
+                }
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.

@@ -114,7 +114,7 @@ impl Sim {
     pub(crate) fn a1_group_pace_caps(
         &self,
         nebula_caps: &[(EntityId, (Fixed, Fixed))],
-    ) -> Vec<(EntityId, Fixed)> {
+    ) -> Vec<(EntityId, crate::group::pace::PaceCap)> {
         if self.groups.is_empty() {
             return Vec::new();
         }
@@ -135,7 +135,7 @@ impl Sim {
                 .ok()
                 .map_or(Fixed::from_bits(i64::MAX), |i| nebula_caps[i].1.0);
             let leader_speed = leader_u.stats.max_speed.min(leader_neb).min(leader_cap);
-            out.push((g.leader, leader_cap));
+            out.push((g.leader, crate::group::pace::PaceCap { impulse: Some(leader_cap), warp: None }));
 
             let leader_dist = flat_dist_xz(leader_u.pos, leader_u.target.unwrap_or(leader_u.pos));
             for m in &g.members {
@@ -147,7 +147,7 @@ impl Sim {
                 };
                 let follower_dist = flat_dist_xz(u.pos, u.target.unwrap_or(u.pos));
                 if follower_dist < leader_dist {
-                    out.push((m.entity, leader_speed));
+                    out.push((m.entity, crate::group::pace::PaceCap { impulse: Some(leader_speed), warp: None }));
                 }
             }
         }
