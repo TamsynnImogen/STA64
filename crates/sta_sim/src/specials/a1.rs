@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
-use super::{Specials, specials_indexed};
+use super::Specials;
 use crate::Sim;
 use crate::combat::weapons::facing;
 use crate::command::Target;
@@ -78,14 +78,32 @@ pub struct SpecialView {
     pub stasis: Vec<EntityId>,
     pub copies: Vec<EntityId>,
     pub effects: Vec<EffectView>,
+    #[serde(default)]
+    pub assimilated: Vec<(EntityId, ContentKey)>,
+    #[serde(default)]
+    pub scrambled: Vec<(PlayerId, Tick)>,
+    #[serde(default)]
+    pub romulan_spies: Vec<EntityId>,
+}
+
+impl SpecialView {
+    /// End tick of a nanite interface disruption for this player.
+    pub fn scrambled_until(&self, owner: PlayerId) -> Option<Tick> {
+        self.scrambled.iter().filter_map(|&(p, until)| (p == owner).then_some(until)).max()
+    }
+
+    pub(super) fn assimilated_for(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
+        self.assimilated.iter().filter_map(move |&(carrier, weapon)| (carrier == id).then_some(weapon))
+    }
 }
 
 fn special<'a>(
     db: &'a ContentDb,
     def: &'a UnitDef,
     slot: u8,
+    extra: impl Iterator<Item = ContentKey>,
 ) -> Option<(usize, &'a WeaponDef, A1SpecialDef)> {
-    let (mount, _, w) = specials_indexed(db, def).nth(usize::from(slot))?;
+    let (mount, _, w) = super::with_assimilated(db, def, extra).nth(usize::from(slot))?;
     Some((mount, w, w.a1_special?))
 }
 
@@ -211,10 +229,11 @@ pub fn a1_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, s
     let Some(def) = db.unit(u.def) else {
         return false;
     };
-    let Some((_, w, _)) = special(db, def, slot) else {
+    let Some((_, w, _)) = special(db, def, slot, view.a1_specials.assimilated_for(unit)) else {
         return false;
     };
-    researched_in_view(view, db, unit, w)
+    view.a1_specials.assimilated_for(unit).any(|key| key == w.key)
+        || researched_in_view(view, db, unit, w)
 }
 
 pub(super) fn researched_in_view(view: &WorldView, db: &ContentDb, unit: EntityId, w: &WeaponDef) -> bool {
@@ -235,7 +254,7 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
     let Some(def) = db.unit(u.def) else {
         return false;
     };
-    let Some((_, w, data)) = special(db, def, slot) else {
+    let Some((_, w, data)) = special(db, def, slot, view.a1_specials.assimilated_for(unit)) else {
         return false;
     };
     a1_special_active(view, unit, slot)
@@ -264,7 +283,7 @@ pub fn a1_special_target_ok(
     let Some(u) = view.unit(unit) else {
         return false;
     };
-    let Some((_, w, data)) = db.unit(u.def).and_then(|d| special(db, d, slot)) else {
+    let Some((_, w, data)) = db.unit(u.def).and_then(|d| special(db, d, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
     };
     match (data.kind, target) {
@@ -353,11 +372,11 @@ impl State {
         }
     }
 
-    pub(crate) fn valid(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> bool {
+    pub(crate) fn valid(&self, now: Tick, units: &Entities, db: Option<&ContentDb>, specials: &Specials) -> bool {
         let active_weapon = |id, slot| {
             let db = db?;
             let def = db.unit(units.get(id)?.def)?;
-            special(db, def, slot)
+            special(db, def, slot, specials.assimilated(id))
         };
         let timer = |until| until == 0 || until >= now;
         let mut ids: Vec<_> = self
@@ -457,6 +476,9 @@ impl State {
 
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
         SpecialView {
+            assimilated: Vec::new(),
+            scrambled: Vec::new(),
+            romulan_spies: Vec::new(),
             active: self
                 .holds
                 .iter()
@@ -569,7 +591,7 @@ impl Sim {
     ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
-        let (mount, w, data) = special(db, def, slot)?;
+        let (mount, w, data) = special(db, def, slot, self.specials.assimilated(id))?;
         if (player.is_player() && u.owner != player)
             || u.hull[0] <= Fixed::ZERO
             || u.is_unfinished()
@@ -595,7 +617,7 @@ impl Sim {
                 || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.tick)
                 || self.specials.is_gemini(id)
                 || self.specials.a1.cooling(id, slot, self.tick)
-                || !researched_in_world(
+                || !self.specials.assimilated(id).any(|key| key == w.key) && !researched_in_world(
                     db,
                     &self.units,
                     Diplomacy::new(&self.players, &self.relations),

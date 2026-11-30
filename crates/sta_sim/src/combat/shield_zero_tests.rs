@@ -69,6 +69,7 @@ fn hit(sim: &mut Sim, id: EntityId, damage: i32) {
         &mut sim.zero_shield_holds,
         sim.tick,
         &sim.specials,
+        &[],
     );
 }
 

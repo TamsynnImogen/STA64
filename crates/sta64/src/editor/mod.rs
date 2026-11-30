@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::{input::InputSystems, prelude::*};
 use sta_sim::source::PlacementEdit;
-use sta_sim::{EntityId, Vec3 as SimVec3};
+use sta_sim::{EntityId, PlayerId, Vec3 as SimVec3};
 
 #[cfg(test)]
 mod tests;
@@ -62,6 +62,8 @@ pub(crate) struct Editing {
     previous_fog: bool,
     palette: Palette,
     directory: Vec<usize>,
+    /// The team used for placement, with zero reserved for neutral objects.
+    placement_team: u8,
     shortcut: Option<Shortcut>,
     gesture: Option<MoveGesture>,
     last_click: Option<(EntityId, Vec2, f64)>,
@@ -117,6 +119,7 @@ enum Shortcut {
     Entry(usize),
     Back,
     Cancel,
+    CycleTeam(i8),
 }
 
 pub(crate) fn play_mode(editing: Option<Res<Editing>>) -> bool {
@@ -287,7 +290,9 @@ fn load_map(
 fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>) -> Editing {
     let previous_fog = link.fog_lifted();
     link.set_fog_lifted(true);
-    Editing { previous_fog, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
+    let player = link.player();
+    let placement_team = if player.is_player() { player.0 + 1 } else { 0 };
+    Editing { previous_fog, placement_team, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -340,15 +345,22 @@ fn editor_chord(keys: &ButtonInput<KeyCode>, key: KeyCode) -> bool {
 }
 
 fn palette_shortcut(mut keys: ResMut<ButtonInput<KeyCode>>, mut editing: ResMut<Editing>) {
-    let plain_keys = !keys.any_pressed([
+    let other_modifiers = keys.any_pressed([
         KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight,
-        KeyCode::SuperLeft, KeyCode::SuperRight, KeyCode::ShiftLeft, KeyCode::ShiftRight,
+        KeyCode::SuperLeft, KeyCode::SuperRight,
     ]);
+    let shifted = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let dialog = editing.inspected.is_some() || editing.map_settings || editing.gesture.is_some();
     let mut shortcut = None;
-    if plain_keys {
+    if !other_modifiers && shifted && !dialog {
+        let up = keys.clear_just_pressed(KeyCode::ArrowUp);
+        let down = keys.clear_just_pressed(KeyCode::ArrowDown);
+        if up != down {
+            shortcut = Some(Shortcut::CycleTeam(if up { 1 } else { -1 }));
+        }
+    } else if !other_modifiers && !shifted {
         // Reserve bare editor keys before the game's handlers see them
         // (including F10 to leave the match and Tab to toggle strategic icons).
-        let dialog = editing.inspected.is_some() || editing.map_settings || editing.gesture.is_some();
         if keys.clear_just_pressed(KeyCode::Tab) && !dialog {
             shortcut = Some(Shortcut::Back);
         }
@@ -517,6 +529,11 @@ fn tools(
     }
 
     let allow_topology = document.as_ref().is_none_or(|d| d.can_change_objects());
+    if allow_topology && let Some(Shortcut::CycleTeam(step)) = editing.shortcut {
+        // Stock A2 wraps its placement team over neutral and all eight seats.
+        let teams = i16::from(PlayerId::MAX_PLAYERS) + 1;
+        editing.placement_team = (i16::from(editing.placement_team) + i16::from(step)).rem_euclid(teams) as u8;
+    }
     let undo = editor_chord(&keys, KeyCode::KeyZ);
     let redo = editor_chord(&keys, KeyCode::KeyY);
     if undo || redo {
@@ -582,7 +599,9 @@ fn tools(
                     editing.status = format!("Point at the map and press F{slot}");
                     return;
                 }
-                let owner = if neutral { sta_sim::world::NEUTRAL } else { link.player() };
+                let owner = if neutral { sta_sim::world::NEUTRAL } else {
+                    editing.placement_team.checked_sub(1).map_or(sta_sim::world::NEUTRAL, PlayerId)
+                };
                 product = Some((odf, owner));
             }
         }

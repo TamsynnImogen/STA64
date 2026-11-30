@@ -1,7 +1,7 @@
 //! The Stock look's shield hit (#1041): a spherical cap model on the shield ellipsoid, coloured by the shield
 //! level, drawn additively for the ordnance's `shieldDuration`. The Remaster look (`RenderProfile::Refit`)
-//! draws the whole-shell effect of `impacts.rs`, unchanged; under Stock that shell is not drawn
-//! ([`Effect::ShieldHits`]) and everything else `impacts.rs` draws still is.
+//! draws the procedural ripple of `impacts.rs`, which also supplies shield hits under Stock when
+//! the mounted files lack a usable cap ([`Effect::ShieldHits`]).
 //!
 //! The rules and their grades (read from data: a key's presence; read from the executable, static: what
 //! the code does; measured: on the original in a bench session):
@@ -26,9 +26,9 @@
 //! - **Frame** (read from the executable, static; the scale measured to about 2 percent): the target's
 //!   transform, then the shield ellipsoid's axes divided by the model's database radius, then the rotation
 //!   that turns the cap's pole toward the hit on the ellipsoid's unit sphere. The database radius is the
-//!   largest vertex distance from the centre of the model's bounding box ([`database_radius`]), so the cap
-//!   stands slightly outside the ellipsoid. The ellipsoid is `impacts::shield_axes` (INTERIM, until
-//!   SIM-32); its centre is the unit's (the model's box centre in the original). The roll about the pole
+//!   largest vertex distance from the centre of the model's bounding box ([`database_radius`]). This places
+//!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
+//!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
 //!   (1 - f, f, 0), f the shield fraction, frozen for the cap's life even if the shields fall meanwhile.
@@ -40,10 +40,14 @@
 //!   refresh of f while it lives is not drawn (not measured).
 //! - **Blend.** Added exactly (the texture's alpha darkens nothing; measured), two-sided, depth test on
 //!   (measured), depth write off (INTERIM: not established).
+//! - **Edges.** The default cap's 32-pixel animation frames produce visible polygonal edges on large
+//!   targets. STA64 reconstructs that expanding ring continuously on a finer spherical cap. Mod caps
+//!   with their own textures and animations use the authored art with a soft rim and silhouette.
 //! - **Animation and life.** The model's material names a texture flipbook (a sprite-table animation); its cell
 //!   is picked from the game clock, the same for every cap, frozen while the game is paused, a new hit does not
 //!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
-//!   a hard cut on the game clock, no fade (measured).
+//!   a hard cut on the game clock in the original (measured). The reconstructed ring uses the hit's
+//!   own age within this lifetime, fading as it reaches the rim.
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
 //!   per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
 //!   per-tick colour refresh. A cap is drawn only while its target is visible.
@@ -59,7 +63,7 @@ use sta_content::WeaponDef;
 use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
-use super::impacts::{facing_dir, shield_axes};
+use super::impacts::facing_dir;
 use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, update_shots};
 use super::weapons::{point, shifted};
 use crate::app::GameSet;
@@ -153,13 +157,41 @@ pub fn flipbook_rect(table: &sta_assets::a2fmt::spr::SpriteTable, anim: Option<(
 
 /// What the cap needs from its model.
 pub struct CapGeometry {
-    /// The finest level of detail, in render space (z mirrored, as every model's).
+    /// In render space (z mirrored, as every model's).
     pub mesh: Mesh,
     /// The first diffuse texture of its groups (a texture name).
     pub texture: Option<String>,
     /// The texture flipbook: the animation's id and its time offset.
     pub flipbook: Option<(String, f32)>,
     pub r_db: f32,
+    /// Reconstruct the original expanding ring rather than enlarging its frames.
+    smooth_ripple: bool,
+}
+
+/// Keep the authored pole and rim angle, with enough sectors that the
+/// silhouette stays curved when a station's shield fills the screen.
+fn rounded_cap(radius: f32, rim: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+    const SECTORS: u32 = 96;
+    const RINGS: u32 = 24;
+    let extent = (rim / radius).clamp(-1.0, 1.0).acos();
+    let mut positions = vec![(POLE * radius).to_array()];
+    let mut indices = Vec::new();
+    for ring in 0..RINGS {
+        let (radial, axial) = (extent * (ring + 1) as f32 / RINGS as f32).sin_cos();
+        let start = 1 + ring * SECTORS;
+        for sector in 0..SECTORS {
+            let (y, x) = (std::f32::consts::TAU * sector as f32 / SECTORS as f32).sin_cos();
+            positions.push((radius * Vec3::new(radial * x, radial * y, -axial)).to_array());
+            let a = start + sector;
+            let b = start + (sector + 1) % SECTORS;
+            if ring == 0 {
+                indices.extend([0, b, a]);
+            } else {
+                indices.extend([a - SECTORS, b - SECTORS, a, b - SECTORS, b, a]);
+            }
+        }
+    }
+    (positions, indices)
 }
 
 /// The database radius: the largest distance of any vertex of any mesh from the centre of the model's
@@ -238,14 +270,31 @@ pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
     }
     // The first flipbook of the model when none belongs to a drawn node.
     let flipbook = flipbook.or_else(|| model.flipbooks.first().map(|(_, a, o)| (a.clone(), *o)));
-    let n = pos.len();
+    let axial = |p: &[f32; 3]| Vec3::from(*p).dot(POLE);
+    let (mut rim, mut pole) = pos.iter().map(axial).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+    let smooth_ripple = pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
+        && texture.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(DEFAULT_MODEL))
+        && flipbook.as_ref().is_some_and(|(name, _)| name.eq_ignore_ascii_case("tex4x4"));
+    if smooth_ripple {
+        rim *= r_db / pole;
+        pole = r_db;
+        (pos, idx) = rounded_cap(pole, rim);
+        // The shared additive material's vertex layout still carries UVs.
+        uv = vec![[0.0; 2]; pos.len()];
+    }
+    let depth = pole - rim;
+    let falloff: Vec<[f32; 4]> = pos.iter().map(|p| {
+        let from_rim = if depth > 1e-4 { ((axial(p) - rim) / depth).clamp(0.0, 1.0) } else { 1.0 };
+        [from_rim, 1.0, 1.0, 1.0]
+    }).collect();
+    let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from(*p).normalize_or(POLE).to_array()).collect();
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, falloff)
         .with_inserted_indices(Indices::U32(idx));
-    Some(CapGeometry { mesh, texture, flipbook, r_db })
+    Some(CapGeometry { mesh, texture, flipbook, r_db, smooth_ripple })
 }
 
 /// The cap's mesh, texture and flipbook, once loaded (or, in the tests, authored).
@@ -255,6 +304,7 @@ pub struct ShieldCapAssets {
     pub texture: Handle<Image>,
     pub flipbook: Option<(String, f32)>,
     pub r_db: f32,
+    smooth_ripple: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -387,15 +437,15 @@ pub(super) fn collect_hits(
             .iter()
             .filter(|(e, s)| !used.contains(e) && s.path != ShotPath::Ribbon && s.shooter == *by && s.weapon == *weapon && s.target == Target::Entity(*target))
             .min_by_key(|(_, s)| s.fired);
+        let (centre, rot, axes) = body.shield_frame();
         let toward = match shot {
             Some((e, s)) => {
                 used.insert(e);
                 Some(-s.flight_dir())
             }
-            None => point(&link, *by, alpha).map(|p| p + shifted(&offsets, *by) - body.centre),
+            None => point(&link, *by, alpha).map(|p| p + shifted(&offsets, *by) - centre),
         };
         let toward = toward.filter(|v| v.length_squared() > 1e-6).unwrap_or_else(|| facing_dir(body.heading, *facing));
-        let (rot, axes) = shield_axes(body.heading, body.radius);
         queue.0.push(CapRequest {
             target: *target,
             shooter: *by,
@@ -409,7 +459,11 @@ pub(super) fn collect_hits(
 }
 
 /// Turn the queued requests into caps.
-pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, fractions: Res<BeamFractions>, content: Res<ContentRes>, link: Res<SimLink>) {
+pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, fractions: Res<BeamFractions>, content: Res<ContentRes>, link: Res<SimLink>, state: Res<CapLoadState>) {
+    if state.unavailable() {
+        queue.0.clear();
+        return;
+    }
     for r in queue.0.drain(..) {
         let Some(def) = content.0.weapon(r.weapon) else { continue };
         let at_end = sta_sim::combat::weapons::lands_at_end(content.0.features(), def);
@@ -475,11 +529,11 @@ pub(super) fn update_caps(
             cmds.entity(e).try_despawn();
             continue;
         };
-        let (rot, axes) = shield_axes(body.heading, body.radius);
+        let (centre, rot, axes) = body.shield_frame();
         if let Some(fired) = cap.follows {
             let beam = shots.iter().find(|s| s.path == ShotPath::Ribbon && s.shooter == cap.shooter && s.weapon == cap.weapon && s.fired == fired && s.target == Target::Entity(cap.target));
             if let Some(b) = beam {
-                cap.dir = dir_toward(rot, axes, b.beam_end_now() - body.centre);
+                cap.dir = dir_toward(rot, axes, b.beam_end_now() - centre);
             }
         }
         cap.shown = ctx.object_visible(cap.target, &visibility);
@@ -508,22 +562,33 @@ pub(super) fn attach_visuals(
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     for (e, cap) in &caps {
-        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: cap.colour.extend(1.0) };
+        let style = if assets.smooth_ripple { 2.0 } else { 1.0 };
+        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
         let child = cmds.spawn((CapMesh, Mesh3d(assets.mesh.clone()), MeshMaterial3d(material), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, ChildOf(e))).id();
         cmds.entity(e).insert(CapVisual(child));
     }
 }
 
-/// The flipbook cell: one for every cap, from the game clock.
-pub(super) fn animate_caps(clock: Res<AnimClock>, tables: Option<Res<SpriteTables>>, assets: Res<ShieldCapAssets>, caps: Query<&MeshMaterial3d<StockShotMaterial>, With<CapMesh>>, mut mats: ResMut<Assets<StockShotMaterial>>) {
-    let Some(tables) = tables else { return };
-    let rect = flipbook_rect(&tables.0, assets.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o)), clock.now() as f32);
-    for h in &caps {
-        if mats.get(&h.0).is_some_and(|m| m.params.rect != rect)
-            && let Some(mut m) = mats.get_mut(&h.0)
-        {
-            m.params.rect = rect;
+/// Authored flipbooks use the game clock. The continuous ripple expands from its own impact.
+pub(super) fn animate_caps(
+    clock: Res<AnimClock>, tables: Option<Res<SpriteTables>>, assets: Res<ShieldCapAssets>,
+    caps: Query<&ShieldCap>, visuals: Query<(&MeshMaterial3d<StockShotMaterial>, &ChildOf), With<CapMesh>>,
+    mut mats: ResMut<Assets<StockShotMaterial>>,
+) {
+    let now = clock.now();
+    let animation = assets.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o));
+    let rect = tables.map(|t| flipbook_rect(&t.0, animation, now as f32));
+    for (h, parent) in &visuals {
+        let Some(material) = mats.get(&h.0) else { continue };
+        let mut params = material.params;
+        if assets.smooth_ripple && let Ok(cap) = caps.get(parent.parent()) {
+            params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
+        } else if let Some(rect) = rect {
+            params.rect = rect;
+        }
+        if params != material.params && let Some(mut material) = mats.get_mut(&h.0) {
+            material.params = params;
         }
     }
 }
@@ -532,15 +597,22 @@ pub(super) fn animate_caps(clock: Res<AnimClock>, tables: Option<Res<SpriteTable
 #[derive(Resource, Default)]
 pub struct CapLoadState {
     pub tried: bool,
+    pub loaded: bool,
+}
+
+impl CapLoadState {
+    pub(super) fn unavailable(&self) -> bool {
+        self.tried && !self.loaded
+    }
 }
 
 /// The mounted game or mod changed: the cap of the old files goes and the load may be tried again, a failed one too.
 pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<CapLoadState>) {
-    state.tried = false;
+    *state = CapLoadState::default();
     cmds.remove_resource::<ShieldCapAssets>();
 }
 
-/// Load the cap's model and texture from the mounted files, once per mount, when the first cap is wanted.
+/// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
     vfs: Res<crate::viewer::Mounted>,
@@ -548,22 +620,21 @@ pub(super) fn load_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut state: ResMut<CapLoadState>,
 ) {
-    if std::mem::replace(&mut state.tried, true) {
-        return;
-    }
+    state.tried = true;
     let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, DEFAULT_MODEL, "shield hit model") else {
-        warn!("stock shield hits: the model {DEFAULT_MODEL} is not in the mounted files; no cap is drawn");
+        debug!("stock shield hits: no {DEFAULT_MODEL} model; using the procedural ripple");
         return;
     };
     let Some(geo) = cap_geometry(&model) else {
-        warn!("stock shield hits: the model {DEFAULT_MODEL} has no geometry; no cap is drawn");
+        warn!("stock shield hits: {DEFAULT_MODEL} has no geometry; using the procedural ripple");
         return;
     };
     let Some(texture) = geo.texture.as_deref().and_then(|t| loader.loader().colour(t, false)) else {
-        warn!("stock shield hits: the texture of {DEFAULT_MODEL} is not in the mounted files; no cap is drawn");
+        warn!("stock shield hits: no texture for {DEFAULT_MODEL}; using the procedural ripple");
         return;
     };
-    cmds.insert_resource(ShieldCapAssets { mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook, r_db: geo.r_db });
+    state.loaded = true;
+    cmds.insert_resource(ShieldCapAssets { mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook, r_db: geo.r_db, smooth_ripple: geo.smooth_ripple });
 }
 
 pub struct StockShieldHitsPlugin;
@@ -580,15 +651,14 @@ impl Plugin for StockShieldHitsPlugin {
             Update,
             (
                 collect_hits.before(update_shots),
-                (spawn_caps, update_caps).chain().after(update_shots),
+                (spawn_caps, update_caps).chain().after(update_shots).after(load_assets),
+                load_assets
+                    .run_if(|state: Res<CapLoadState>| !state.tried)
+                    .run_if(resource_exists::<crate::viewer::Mounted>)
+                    .run_if(resource_exists::<crate::render::textures::TextureCache>)
+                    .run_if(resource_exists::<Assets<Mesh>>)
+                    .run_if(resource_exists::<Assets<Image>>),
                 (
-                    load_assets
-                        .run_if(not(resource_exists::<ShieldCapAssets>))
-                        .run_if(any_with_component::<ShieldCap>)
-                        .run_if(resource_exists::<crate::viewer::Mounted>)
-                        .run_if(resource_exists::<crate::render::textures::TextureCache>)
-                        .run_if(resource_exists::<Assets<Mesh>>)
-                        .run_if(resource_exists::<Assets<Image>>),
                     attach_visuals.run_if(resource_exists::<ShieldCapAssets>).run_if(resource_exists::<Assets<StockShotMaterial>>),
                     animate_caps.run_if(resource_exists::<ShieldCapAssets>).run_if(resource_exists::<Assets<StockShotMaterial>>),
                 )

@@ -183,6 +183,8 @@ pub struct BuildTipParts {
     pub hotkey: Option<String>,
     /// The costs in the fixed resource order (dilithium, metal, latinum, biomatter, crew, officers).
     pub cost: Vec<CostPart>,
+    /// Failing tech-tree conditions, with prerequisite captions ready to localize.
+    pub requirements: Vec<sta_content::techtree::Unmet>,
 }
 
 /// What a button's tooltip takes from the definitions under the stock look, beyond its own text.
@@ -264,8 +266,7 @@ pub fn build_short(p: &BuildTipParts, look: Lookup) -> String {
     out
 }
 
-/// A build item's verbose tooltip: the same first line, the class's verbose text when it has one, then
-/// the cost line with the full resource names.
+/// A build item's verbose tooltip includes full costs and any unmet tech conditions.
 pub fn build_verbose(p: &BuildTipParts, look: Lookup) -> String {
     let mut out = first_line(p, look);
     if let Some(v) = key(&p.verbose) {
@@ -276,7 +277,25 @@ pub fn build_verbose(p: &BuildTipParts, look: Lookup) -> String {
         out.push('\n');
         out.push_str(&cost);
     }
+    for unmet in &p.requirements {
+        out.push('\n');
+        out.push_str(&requirement(unmet, look));
+    }
     out
+}
+
+pub(in crate::ui::hud) fn requirement(unmet: &sta_content::techtree::Unmet, look: Lookup) -> String {
+    use sta_content::techtree::Unmet;
+
+    match unmet {
+        Unmet::Missing(name) => format!("{} {}", separator(look, "GUI_CP_REQUIRE", "needs"), look(name)),
+        Unmet::Unobtainable(name) => format!("{} {}, which cannot be built", separator(look, "GUI_CP_REQUIRE", "needs"), look(name)),
+        Unmet::Forbidden(name) => format!("not with {}", look(name)),
+        Unmet::NoAlly(race) => format!("needs an ally of {}", look(race)),
+        Unmet::WrongRace(race) => format!("only {} can build it", look(race)),
+        Unmet::CapacityFull(cap) => format!("{} is full", look(cap)),
+        Unmet::AlreadyResearched => "already researched".into(),
+    }
 }
 
 #[cfg(test)]
@@ -429,6 +448,7 @@ mod tests {
             verbose: Some("K_VERB".into()),
             hotkey: Some("K_LABEL".into()),
             cost: vec![part("RES_D", 100.0), part("RES_M", 0.0), part("RES_L", 80.0), part("RES_B", 0.0), part("RES_C", 6.0), part("RES_O", 2.0)],
+            requirements: Vec::new(),
         }
     }
 

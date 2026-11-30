@@ -568,7 +568,34 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         e.script_order("Colonize", Order::Colonize { units: vec![unit.id], planet: planet.id })?;
         nothing()
     })?)?;
-    table.set("Special_Attack", raising(lua, &env, "Special_Attack", &["hs", "hhs"], "the sim orders only cloak and point-defence specials, and its special order carries no target")?)?;
+    table.set("Special_Attack", def(lua, &env, "Special_Attack", &["hs", "hhs", "hvs"], |_, e, form, a| {
+        use sta_sim::command::Target;
+        let id = a[0].id();
+        let slot = {
+            let c = e.ctx.borrow();
+            let Some(db) = c.content.as_deref() else { return nothing() };
+            let Some(unit) = c.alive(id).filter(|_| crate::api::special_forces::flagged(&c, id)) else { return nothing() };
+            let Some(def) = db.unit(unit.def) else { return nothing() };
+            let name = stem(a.last().expect("validated special name").text());
+            sta_sim::specials::specials_in_view(db, def, &c.view, id)
+                .position(|(_, w)| name.eq_ignore_ascii_case(&w.odf))
+                .and_then(|slot| u8::try_from(slot).ok())
+        };
+        let Some(slot) = slot else { return nothing() };
+        let target = match form {
+            1 => {
+                let Some(unit) = e.alive(a[1].id()) else { return nothing() };
+                Target::Entity(unit.id)
+            }
+            2 => {
+                let (x, y, z) = a[1].vec();
+                Target::Point(to_vec3(x, y, z))
+            }
+            _ => Target::None,
+        };
+        e.script_order("Special_Attack", Order::Special { units: vec![id], slot, target })?;
+        nothing()
+    })?)?;
     // Placement and facing (SIM-57). Rules, from the executable and the paired
     // measurements on stock Armada II (grades in `sta_sim::kinematics::placement`):
     // `SetPosition(unit, path[, i])` moves the unit to point `i` (0 when absent) of

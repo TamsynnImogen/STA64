@@ -27,6 +27,7 @@ use sta_sim::{ContentKey, EntityId, PlayerId, WorldView};
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
+use crate::render::fx::impacts::ShieldHull;
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
@@ -515,8 +516,16 @@ fn hull_share(u: &sta_sim::UnitView) -> f32 {
 /// Models loaded for the units, by SOD name.
 #[derive(Resource, Default)]
 pub struct UnitModels {
-    models: std::collections::HashMap<String, Option<(String, Arc<Model>)>>,
+    models: std::collections::HashMap<String, Option<CachedUnitModel>>,
     appearance: std::collections::HashMap<ContentKey, Arc<crate::render::appearance::policy::AppearancePolicy>>,
+}
+
+#[derive(Clone)]
+struct CachedUnitModel {
+    path: String,
+    model: Arc<Model>,
+    bounds: Option<([f32; 3], [f32; 3])>,
+    shield: Option<ShieldHull>,
 }
 
 /// Build the model of every root that [`NeedsModel`], in the owner's team
@@ -542,7 +551,7 @@ pub(crate) fn attach_models(
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
     for (e, need, team, owner, sim, preview, build_visual, mark) in &pending {
-        commands.entity(e).remove::<NeedsModel>();
+        commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
         // A planet's body is the map view's (`map/mod.rs` builds it from the map's object); a sim
@@ -565,7 +574,11 @@ pub(crate) fn attach_models(
             .or_insert_with(|| {
                 sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| {
                     match sta_assets::load_model(&vfs.0, &path, fmt) {
-                    Ok(m) => Some((path, Arc::new(m))),
+                        Ok(model) => {
+                            let bounds = model.bounds();
+                            let shield = bounds.and_then(|bounds| ShieldHull::from_model(&model, bounds));
+                            Some(CachedUnitModel { path, model: Arc::new(model), bounds, shield })
+                        }
                     Err(err) => {
                         warn!("{err}");
                         None
@@ -574,7 +587,7 @@ pub(crate) fn attach_models(
                 })
             })
             .clone();
-        let Some((path, model)) = found else {
+        let Some(CachedUnitModel { path, model, bounds, shield }) = found else {
             warn!("unit model unavailable: id={:?} odf={} model={key}", sim.map(|s| s.0), def.odf);
             continue;
         };
@@ -584,9 +597,11 @@ pub(crate) fn attach_models(
         // shape (the mod's `<model>_sv` sprite, else a silhouette of the model). Units
         // that come into sight, or are placed at the start, are drawn here.
         let model_scale = if scale > 0.0 { scale } else { 1.0 };
-        let bounds = model.bounds();
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
+        }
+        if content.0.profile().is_armada2() && override_model.is_none() && let Some(shield) = shield {
+            commands.entity(e).insert(shield.scaled(model_scale, def.stats.shield_pad.map(sta_sim::Fixed::to_f32)));
         }
         let radius = bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5).unwrap_or(if def.resource.is_some() { 0.0 } else { 20.0 }) * model_scale;
         let centre = bounds.map(|(lo, hi)| crate::render::strategic::centre_for_bounds(lo, hi, model_scale)).unwrap_or_default();

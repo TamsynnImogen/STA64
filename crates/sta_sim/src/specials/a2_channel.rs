@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{A2Effect, ContentDb};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
-use super::{add_capped, target_ok, weapon_at};
+use super::{add_capped, target_ok, weapon_at_with};
 use crate::Sim;
 use crate::combat::boarding::{Party, race_strength};
 use crate::command::Subsystem;
@@ -41,7 +41,7 @@ impl Sim {
         let Some(source_def) = db.unit(source.def) else {
             return false;
         };
-        let Some((_, w, rule)) = weapon_at(db, source_def, channel.slot) else {
+        let Some((_, w, rule)) = weapon_at_with(db, source_def, channel.slot, self.specials.assimilated(source.id)) else {
             return false;
         };
         if w.key != channel.weapon
@@ -183,12 +183,15 @@ impl Sim {
                     u.omega = Fixed::ZERO;
                 }
             }
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, reach }) => {
+                return self.step_stock_beam(db, w, channel, &source, &target, (effect, drain, reach));
+            }
             _ => return false,
         }
         true
     }
 
-    fn a2_channel_energy(&mut self, source: EntityId, cost: Fixed) -> bool {
+    pub(super) fn a2_channel_energy(&mut self, source: EntityId, cost: Fixed) -> bool {
         if cost <= Fixed::ZERO {
             return true;
         }

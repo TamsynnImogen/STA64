@@ -249,6 +249,8 @@ fn upgrade_research_replaces_the_matching_system_and_retains_its_prerequisites()
     ship.hull = n(100);
     ship.shields.max = n(80);
     ship.movement.max_speed = n(100);
+    ship.movement.combat_speed = n(60);
+    ship.movement.warp_speed = n(250);
     let (tree, warnings) = sta_content::TechTree::parse("tech1.tt",
         "engines2.odf 1 station.odf\nengines3.odf 1 engines2.odf\nengines4.odf 2 engines2.odf engines3.odf\nshield2.odf 1 station.odf\nshield3.odf 1 shield2.odf\n");
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -271,6 +273,9 @@ fn upgrade_research_replaces_the_matching_system_and_retains_its_prerequisites()
     let spawn = |sim: &mut Sim, name, pos| sim.spawn_def(key(sim, name), PlayerId(0), pos, (Fixed::ZERO, Fixed::ONE)).unwrap();
     let station = spawn(&mut sim, "station", Vec3::ZERO);
     let ship = spawn(&mut sim, "ship", at(200, 0, 0));
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0,
+        kind: CommandKind::Edit(sta_sim::command::Edit::MaxSpeed(ship, Some(n(20)))) }]);
+    assert_eq!(sim.unit(ship).unwrap().stats.max_speed, n(20));
 
     assert!(!build(&mut sim, station, "engines4", 1));
     let finish = |sim: &mut Sim, what, seq| {
@@ -281,6 +286,8 @@ fn upgrade_research_replaces_the_matching_system_and_retains_its_prerequisites()
     finish(&mut sim, "engines2", 3);
     let old = research(&sim, station).pods[1];
     assert_eq!(sim.unit(ship).unwrap().stats.max_speed, n(125));
+    assert_eq!(sim.unit(ship).unwrap().stats.combat_speed, n(75));
+    assert_eq!(sim.unit(ship).unwrap().stats.warp_speed, n(250));
     assert_eq!(research(&sim, station).build_slots, Some(vec![(0, key(&sim, "engines3")), (4, key(&sim, "shield3"))]));
 
     // The old pod keeps granting its benefits during construction and
@@ -296,6 +303,9 @@ fn upgrade_research_replaces_the_matching_system_and_retains_its_prerequisites()
     assert_eq!(research(&sim, station).replacing, None);
     assert_eq!(research(&sim, station).pods[1], old);
     finish(&mut sim, "engines3", 6);
+    assert_eq!(sim.unit(ship).unwrap().stats.max_speed, n(150));
+    assert_eq!(sim.unit(ship).unwrap().stats.combat_speed, n(90));
+    assert_eq!(sim.unit(ship).unwrap().stats.warp_speed, n(250));
     assert!(sim.unit(old.entity).is_none());
     assert_eq!(research(&sim, station).pods[1].slot, old.slot);
     assert_eq!(research(&sim, station).build_slots.unwrap()[0], (0, key(&sim, "engines4")));

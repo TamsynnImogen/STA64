@@ -140,6 +140,29 @@ pub fn specials_indexed<'a>(
         .chain(supported().filter(|(_, kind, _)| *kind == SpecialKind::Replace))
 }
 
+pub(crate) fn with_assimilated<'a, 'iter>(
+    db: &'a ContentDb, u: &'a UnitDef, extra: impl Iterator<Item = sta_core::ContentKey> + 'iter,
+) -> impl Iterator<Item = (usize, SpecialKind, &'a WeaponDef)> + 'iter where 'a: 'iter {
+    specials_indexed(db, u).chain(extra.enumerate().filter_map(|(index, key)| {
+        let weapon = db.weapon(key)?;
+        Some((u.hardpoints.len() + index, SpecialKind::of(weapon)?, weapon))
+    }))
+}
+
+/// Specials in command-slot order, including technology installed on this craft.
+pub fn specials_in_view<'a>(
+    db: &'a ContentDb, u: &'a UnitDef, view: &'a crate::WorldView, id: EntityId,
+) -> impl Iterator<Item = (SpecialKind, &'a WeaponDef)> + 'a {
+    specials_indexed_in_view(db, u, view, id).map(|(_, kind, weapon)| (kind, weapon))
+}
+
+/// Specials paired with the firing-event hardpoint index.
+pub fn specials_indexed_in_view<'a>(
+    db: &'a ContentDb, u: &'a UnitDef, view: &'a crate::WorldView, id: EntityId,
+) -> impl Iterator<Item = (usize, SpecialKind, &'a WeaponDef)> + 'a {
+    with_assimilated(db, u, view.a1_specials.assimilated_for(id))
+}
+
 /// The `Order::Special` slot of the unit's point-defence weapon, when point
 /// defence is a toggled special for it (`Features::pd_energy`). A HUD button
 /// or a controller sends `Order::Special { slot, .. }` with it (SIM-37).

@@ -335,6 +335,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner = miner_key.is_some_and(|v| v != 0.0);
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
+    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3) {
+        let capacity = r.fixed("maxBiomatter");
+        d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
+    }
     d.mining_rate = r.fixed("miningRate");
     d.transfer_rate = r.fixed("dilithiumTransferRate");
     d.resource = r.text("resource").map(|t| resource_id(&t));
@@ -353,6 +357,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
 
+    if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
+        let mut reader = Reader { odf, file: &file, warnings };
+        d.special_hazard = Some(crate::stock_special::Hazard {
+            radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(100.0).clamp(0.0, 100_000.0)),
+            damage: reader.fixed("damageValue"),
+            lifetime: reader.ticks("lifeTimer"),
+        });
+    }
     d.stats = stats(odf, &file, warnings);
     d.movement = movement(phys, &file, warnings);
     d

@@ -663,6 +663,19 @@ fn a2_gate_and_tractor_use_authored_rail_slots_and_target_rules() {
 }
 
 #[test]
+fn shared_specials_use_armada_i_rail_slots_and_target_modes() {
+    let area = a2_special_feed(A2Effect::Myotron, A2Target::Immediate, Some(1));
+    let button = speed::buttons(&area, None).remove(0);
+    assert_eq!(button.cell, speed::RAIL_BASE);
+    assert_eq!(button.act, Act::Special(0));
+
+    let aimed = a2_special_feed(A2Effect::Polaron, A2Target::Entity, Some(2));
+    let button = speed::buttons(&aimed, None).remove(0);
+    assert_eq!(button.cell, speed::RAIL_BASE + 1);
+    assert_eq!(button.act, Act::Target(TargetMode::Special(0)));
+}
+
+#[test]
 fn special_rail_uses_authored_slot_and_f2_issues_its_sim_slot() {
     let feed = special_rail_feed(A1SpecialKind::Mines, 2);
     let b = speed::buttons(&feed, None);

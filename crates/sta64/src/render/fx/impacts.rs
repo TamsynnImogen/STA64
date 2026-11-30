@@ -36,6 +36,7 @@
 //! All time is [`AnimClock`]; FX are keyed by `(kind, unit, fired, idx)`.
 
 use bevy::prelude::*;
+use sta_assets::model::Model;
 use sta_content::WeaponKind;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 use std::collections::BTreeMap;
@@ -144,6 +145,7 @@ struct SeenUnit {
     pos: Vec3,
     heading: Vec3,
     radius: f32,
+    shield_hull: Option<ShieldHull>,
     faction: Faction,
     /// Its definition, for the explosion it names (#1153).
     def: Option<ContentKey>,
@@ -168,7 +170,7 @@ impl Plugin for ImpactFxPlugin {
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)
             .add_systems(
             Update,
-            (track, spawn_impacts, smoke_attach, emit_smoke, update_impacts, attach_visuals, apply_alpha, apply_shields, apply_fire, apply_quads)
+            (track, spawn_impacts.after(super::stock_shield_hits::load_assets), smoke_attach, emit_smoke, update_impacts, attach_visuals, apply_alpha, apply_shields, apply_fire, apply_quads)
                 .chain()
                 // The beams' hull ends of this frame (`HullHitPoints`) are written first.
                 .after(super::stock_shots::update_shots)
@@ -325,7 +327,7 @@ pub(super) fn spawn_impacts(
                         Transform::from_translation(origin),
                     )
                 };
-                if shell && shield.to_f32() > 0.0 {
+                if ripple && shield.to_f32() > 0.0 {
                     let held = content.as_ref().and_then(|c| c.0.weapon(*weapon)).filter(|d| d.kind == WeaponKind::Beam).map(|d| d.duration as f32 / TICK_HZ as f32);
                     let secs = held.map_or(shield::keep_time(), |h| h + shield::FADE_OUT);
                     let (mut b, a, t) = mk(ImpactKind::Shield, 0, ticks(secs), s.pos, Vec3::ZERO, Color::WHITE);
@@ -553,15 +555,58 @@ fn age_secs(clock: &AnimClock, fx: &ImpactFx) -> f32 {
     ((clock.now() * TICK_HZ as f64 - fx.fired as f64) as f32 - fx.delay) / TICK_HZ as f32
 }
 
-/// The shield ellipsoid's rotation (the unit's heading) and semi-axes for a unit of this radius.
-/// The one rule for the shield's shape, shared with the stock beams' end point (`stock_shots`).
+/// The fallback for units without model geometry, shared with the stock beams.
 pub(super) fn shield_axes(heading: Vec3, radius: f32) -> (Quat, Vec3) {
     (Transform::IDENTITY.looking_to(heading, Vec3::Y).rotation, ELLIPSOID * radius)
 }
 
+/// Shield geometry centred on the model's bounds, in local render coordinates.
+/// A2's `InitShieldMatrices` scales all axes by the greatest distance of a
+/// vertex in normalized bounds, then applies `shieldPad` to the largest axis.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct ShieldHull {
+    centre: Vec3,
+    axes: Vec3,
+}
+
+impl ShieldHull {
+    pub(crate) fn from_model(model: &Model, (lo, hi): ([f32; 3], [f32; 3])) -> Option<Self> {
+        let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
+        if !(lo.is_finite() && hi.is_finite()) {
+            return None;
+        }
+        let centre = (lo + hi) * 0.5;
+        let half = ((hi - lo) * 0.5).max(Vec3::splat(1e-3));
+        let mut extent: f32 = 0.0;
+        for (i, node) in model.nodes.iter().enumerate() {
+            let Some(mesh) = node.mesh() else { continue };
+            let to_model = model.model_transform(i);
+            for &vertex in &mesh.positions {
+                let normalized = (Vec3::from(to_model.transform_point(vertex)) - centre) / half;
+                extent = extent.max(normalized.length_squared());
+            }
+        }
+        (extent > 0.0 && extent.is_finite()).then(|| Self {
+            centre: to_bevy(centre.to_array()),
+            axes: half * extent.sqrt(),
+        })
+    }
+
+    pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
+        let axes = self.axes * scale;
+        let pad = pad.unwrap_or(0.5);
+        Self { centre: self.centre * scale, axes: axes * (1.0 + pad / axes.max_element()).max(1e-3) }
+    }
+}
+
+pub(super) fn shield_ellipsoid(centre: Vec3, heading: Vec3, radius: f32, hull: Option<ShieldHull>) -> (Vec3, Quat, Vec3) {
+    let (rot, axes) = shield_axes(heading, radius);
+    hull.map_or((centre, rot, axes), |hull| (centre + rot * hull.centre, rot, hull.axes))
+}
+
 /// The shield's place now: centre (the unit's, live), heading, ellipsoid.
-fn shield_frame(fx: &ImpactFx, centre: Vec3) -> (Vec3, Quat, Vec3, Vec3) {
-    let (rot, scale) = shield_axes(fx.heading, fx.radius);
+fn shield_frame(fx: &ImpactFx, centre: Vec3, hull: Option<ShieldHull>) -> (Vec3, Quat, Vec3, Vec3) {
+    let (centre, rot, scale) = shield_ellipsoid(centre, fx.heading, fx.radius, hull);
     // Where the hit struck, on the unit sphere of the ellipsoid.
     let local = (rot.inverse() * fx.dir) / scale;
     (centre, rot, scale, local.normalize_or(Vec3::NEG_Z))
@@ -592,7 +637,7 @@ fn update_impacts(
         match fx.kind {
             ImpactKind::Shield => {
                 let centre = link.interpolate(fx.unit, alpha).map(|(p, _)| to_bevy(p)).or_else(|| seen.0.get(&fx.unit).map(|s| s.pos)).unwrap_or(fx.origin);
-                let (centre, rot, scale, _) = shield_frame(&fx, centre);
+                let (centre, rot, scale, _) = shield_frame(&fx, centre, seen.0.get(&fx.unit).and_then(|s| s.shield_hull));
                 *tf = Transform { translation: centre, rotation: rot, scale };
                 // The glow's share of its strength: down from 1 as the hit fades.
                 let (_, _, _, glow) = shield::hit_now(fx.strength, secs, fx.held);
@@ -700,7 +745,7 @@ fn apply_shields(
     let alpha = clock.alpha();
     for (fx, m) in &q {
         let centre = link.interpolate(fx.unit, alpha).map(|(p, _)| to_bevy(p)).or_else(|| seen.0.get(&fx.unit).map(|s| s.pos)).unwrap_or(fx.origin);
-        let (centre, rot, scale, unit) = shield_frame(fx, centre);
+        let (centre, rot, scale, unit) = shield_frame(fx, centre, seen.0.get(&fx.unit).and_then(|s| s.shield_hull));
         let frame = ShieldFrame {
             eye: cam.translation(),
             clock: clock.now(),

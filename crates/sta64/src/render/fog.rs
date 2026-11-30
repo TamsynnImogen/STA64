@@ -442,10 +442,13 @@ pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&Content
         .iter()
         .filter(|u| view.player(u.owner).is_some_and(|o| ally(me, o.id) && ally(o, player)))
         .filter_map(|u| {
-            let r = match content.and_then(|c| c.unit(u.def)) {
-                Some(def) => def.sensor.to_f32(),
-                None if u.flags.contains(UnitFlags::SELECTABLE) => DEFAULT_SENSOR as f32,
-                None => 0.0,
+            let r = match view.sensor_range_overrides.binary_search_by_key(&u.id, |row| row.0) {
+                Ok(i) => view.sensor_range_overrides[i].1.to_f32(),
+                Err(_) => match content.and_then(|c| c.unit(u.def)) {
+                    Some(def) => def.sensor.to_f32(),
+                    None if u.flags.contains(UnitFlags::SELECTABLE) => DEFAULT_SENSOR as f32,
+                    None => 0.0,
+                },
             };
             let r = r * upgrades.as_ref().map_or(1.0, |upgrades| upgrades.sensor_multiplier(u.owner).to_f32());
             (r > 0.0).then(|| (u.pos.x.to_f32(), u.pos.z.to_f32(), r))

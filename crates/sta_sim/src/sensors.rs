@@ -22,6 +22,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
+use crate::combat::damage::Subsystems;
 use crate::command::Subsystem;
 use crate::relations::Diplomacy;
 use crate::specials::Specials;
@@ -44,6 +45,27 @@ pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
         Some(def) => def.sensor,
         None => Fixed::from_int(DEFAULT_SENSOR),
     }
+}
+
+/// Armada II uses `damagedScan` both when sensors fail and during timed
+/// disables such as the Positronic Jammer.
+pub(crate) fn range_override(
+    e: &Entity,
+    content: Option<&ContentDb>,
+    subsystems: &Subsystems,
+    specials: &Specials,
+    tick: Tick,
+) -> Option<Fixed> {
+    let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
+    let Some(def) = content.filter(|db| db.profile().is_armada2()).and_then(|db| db.unit(e.def)) else {
+        return held.then_some(Fixed::ZERO);
+    };
+    let n = crate::combat::damage::system(Subsystem::Sensors);
+    let hp = def.system_hit_points[n];
+    let failed = subsystems.get(e.id).is_some_and(|row| {
+        row.off & (1 << n) != 0 || hp > Fixed::ZERO && row.damage[n] >= hp.to_bits()
+    });
+    (held || failed).then_some(def.stats.damaged_scan.unwrap_or(Fixed::ZERO))
 }
 
 /// What each seat sees: `(player, entity ids ascending)`, ascending player.

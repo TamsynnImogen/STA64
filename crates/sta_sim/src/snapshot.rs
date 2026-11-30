@@ -637,9 +637,11 @@ impl Sim {
     ) -> Result<Sim, SnapshotError> {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
-        if saved != given && !(format == PRE_DIRECTORS_CUT_FORMAT
-            && content.as_ref().is_some_and(|db| db.matches_pre_directors_cut_hash(saved)))
-        {
+        let legacy_hash = || content.as_ref().is_some_and(|db| {
+            format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
+                || format < FORMAT_VERSION && db.matches_pre_damaged_scan_hash(saved)
+        });
+        if saved != given && !legacy_hash() {
             return Err(SnapshotError::ContentMismatch { saved, given });
         }
         let corrupt_postcard = |e: postcard::Error| SnapshotError::Corrupt(e.to_string());
@@ -788,6 +790,12 @@ impl Sim {
         if directors_cut && !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
             return Err(SnapshotError::Corrupt("Director's Cut requires Armada I content".into()));
         }
+        let (legacy_damage_through, rest) = if format >= FORMAT_VERSION {
+            let (through, rest) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(through), rest)
+        } else {
+            (None, rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -951,7 +959,7 @@ impl Sim {
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let specials = crate::specials::Specials::from_rec(b.specials)
-            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref()) && s.a2.valid(b.tick, &units, content.as_deref()))
+            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref(), s) && s.a2.valid(b.tick, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
@@ -1040,7 +1048,8 @@ impl Sim {
             dying,
         };
         sim.refresh_seat_rules();
-        sim.restore_ship_upgrade_memo();
+        // Format 61 stores the same fields, with Roots level-2 shield capacity applied.
+        sim.restore_ship_upgrade_memo(format <= PRE_SHIELD_RESEARCH_FORMAT);
         Ok(sim)
     }
 }

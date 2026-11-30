@@ -4,7 +4,7 @@ use bevy::ui::RelativeCursorPosition;
 use super::{AuthoredIds, Document, Editing};
 use crate::sim_link::{ContentRes, Selection, SimLink};
 use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::{FocusScope, Theme, kit_button, kit_text};
+use crate::ui::theme::{FocusScope, Theme, UiButton, kit_button, kit_text};
 
 mod inspector_grid;
 pub(super) use inspector_grid::inspector_grid_update;
@@ -36,6 +36,20 @@ pub(crate) enum Act {
 
 const WIDTH: f32 = 262.0;
 const INSPECTOR_WIDTH: f32 = 446.0;
+
+fn palette_row(theme: &Theme, label: &str, width: f32) -> impl Bundle {
+    (
+        UiButton,
+        Node {
+            width: Val::Px(width),
+            height: Val::Px(theme.button_h),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::FlexStart,
+            ..default()
+        },
+        children![kit_text(theme, label, theme.text_size, theme.text)],
+    )
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -232,9 +246,11 @@ pub(super) fn draw(
             }
         }
         let hint = if can_change_objects {
-            "F keys open menus or place"
+            let team = editing.placement_team;
+            let owner = if team == 0 { "Neutral".into() } else { format!("Team {team}") };
+            format!("{owner}  ·  Shift+Up / Down")
         } else {
-            "Move or rotate existing ships"
+            "Move or rotate existing ships".into()
         };
         ui.spawn(kit_text(&theme, hint, theme.small_size, theme.text));
         ui.spawn(kit_text(
@@ -255,7 +271,7 @@ pub(super) fn draw(
             return;
         }
         if !editing.directory.is_empty() {
-            ui.spawn((kit_button(&button_theme, "Back  ·  Tab", width), Act::Back));
+            ui.spawn((palette_row(&button_theme, "Back  ·  Tab", width), Act::Back));
         }
         for (i, entry) in entries.iter().enumerate() {
             let label = match entry.kind {
@@ -266,7 +282,7 @@ pub(super) fn draw(
                     format!("F{}  {}", entry.slot + 1, entry.label)
                 }
             };
-            ui.spawn((kit_button(&button_theme, &label, width), Act::Entry(i)));
+            ui.spawn((palette_row(&button_theme, &label, width), Act::Entry(i)));
         }
     });
 }

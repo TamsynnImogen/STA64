@@ -57,8 +57,8 @@
 //! (a bench `Heal` mends the points, not the switches).
 //!
 //! Per tick, while life support is switched off or dead: `lifeSupportLoss x
-//! crew x dt / 100 + dt` crew (percent of current crew per second plus one
-//! per second, S, M); the team upgrade 3 modifier is not modelled (reads 1).
+//! team modifier x crew x dt / 100 + dt` crew, when the adjusted rate is
+//! positive. The flat loss of one per second is independent of research.
 //!
 //! Derelict latch (S): after every crew change a unit with max crew above 0
 //! and crew under 1 either gains 10 (flagged immortal by script and not
@@ -231,11 +231,20 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
 
 /// One hit under the casualty model; returns the shield and hull damage it
 /// really did and whether it emptied the pool.
-pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed) -> (Fixed, Fixed, bool) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed) -> (Fixed, Fixed, bool) {
     // SIM-73 `weapon_target_damage` (off by default): the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
-    let d = varied(damage, variance, ctx.rng);
+    let d = varied(damage, variance * variance_multiplier, ctx.rng);
     after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default())
+}
+
+fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, stock: bool) {
+    let rate = def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport);
+    if rate > Fixed::ZERO || !stock {
+        let loss = percent_of(mul(rate, dt), now) + dt.min(Fixed::ONE);
+        kill_crew(t, ctx, loss);
+    }
 }
 
 /// [`hit`] after the variance draw: `d` damage with the crew law `lc`. Nebula
@@ -294,6 +303,7 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
 /// Once per tick: the life-support drain and the derelict latch's upkeep.
 pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
     let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
+    let stock = db.profile().is_armada2();
     let ids: Vec<(EntityId, SubsystemRow)> = ctx.subsystems.to_rows();
     for (id, row) in ids {
         let Some(t) = units.get_mut(id).filter(|t| t.hull[0] > Fixed::ZERO) else { continue };
@@ -305,8 +315,7 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
                 clear_derelict(t, def, ctx);
             }
         } else if system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
-            let loss = percent_of(mul(def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport), dt), now) + dt;
-            kill_crew(t, ctx, loss);
+            drain_life_support(t, def, ctx, now, dt, stock);
         }
     }
 }
@@ -315,6 +324,7 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
 /// this tick (`ids` ascending), unless [`step`] already drained them.
 pub(crate) fn nebula_life_support(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx, ids: &[EntityId]) {
     let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
+    let stock = db.profile().is_armada2();
     for &id in ids {
         let Some(t) = units.get_mut(id).filter(|t| t.hull[0] > Fixed::ZERO) else { continue };
         let Some(def) = db.unit(t.def).filter(|d| db.unit_features(d).crew_loss_on_hit) else { continue };
@@ -323,7 +333,6 @@ pub(crate) fn nebula_life_support(units: &mut Entities, db: &ContentDb, ctx: &mu
         if row.derelict || system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
             continue;
         }
-        let loss = percent_of(mul(def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport), dt), now) + dt;
-        kill_crew(t, ctx, loss);
+        drain_life_support(t, def, ctx, now, dt, stock);
     }
 }

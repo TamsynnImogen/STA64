@@ -165,10 +165,11 @@ pub(crate) fn apply(
     holds: &mut ZeroShieldHolds,
     tick: Tick,
     specials: &crate::specials::Specials,
+    variance_modifiers: &[(usize, Fixed)],
 ) -> Vec<(EntityId, Option<EntityId>)> {
     let mut killed = Vec::new();
     let tail = events.split_off(from);
-    for e in tail {
+    for (index, e) in (from..).zip(tail) {
         let SimEvent::Hit {
             target,
             by,
@@ -202,7 +203,9 @@ pub(crate) fn apply(
                     let bypass = specials.shields_held(target, tick);
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage);
+                    let multiplier = variance_modifiers.binary_search_by_key(&index, |row| row.0)
+                        .map_or(Fixed::ONE, |i| variance_modifiers[i].1);
+                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier);
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
@@ -261,7 +264,7 @@ pub(crate) fn apply(
 }
 
 /// The five systems, in the order of `UnitDef::system_hit_points`.
-fn system(sub: Subsystem) -> usize {
+pub(crate) fn system(sub: Subsystem) -> usize {
     match sub {
         Subsystem::Engines => 0,
         Subsystem::Weapons => 1,
