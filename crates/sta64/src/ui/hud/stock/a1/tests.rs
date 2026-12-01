@@ -362,12 +362,12 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
     };
     let before = buttons(&mut app);
     assert!(!before.is_empty());
-    assert_eq!(crew_text(&mut app), ["90"]);
+    assert_eq!(crew_text(&mut app), ["90/100"]);
     set(&mut app, 41, 89);
     app.update();
     app.update();
     assert_eq!(buttons(&mut app), before, "the buttons are not respawned when energy or crew change");
-    assert_eq!(crew_text(&mut app), ["89"], "the crew readout is patched in place");
+    assert_eq!(crew_text(&mut app), ["89/100"], "the crew readout is patched in place");
 }
 
 /// The authored crew label colour and the compatibility renderer's green amount.
@@ -387,7 +387,7 @@ fn the_crew_label_uses_its_cfg_colour_and_the_amount_is_green() {
     let green = Color::srgba(0.0, 1.0, 0.0, 1.0);
     let white = Color::srgb(1.0, 1.0, 1.0);
     assert!(texts.iter().any(|(t, c)| t == "CREW" && *c == white), "{texts:?}");
-    assert!(texts.iter().any(|(t, c)| t == "90" && *c == green), "{texts:?}");
+    assert!(texts.iter().any(|(t, c)| t == "90/100" && *c == green), "{texts:?}");
 }
 
 #[test]
