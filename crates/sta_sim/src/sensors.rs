@@ -20,7 +20,7 @@
 //! [`DEFAULT_SENSOR`].
 
 use sta_content::ContentDb;
-use sta_core::{EntityId, Fixed, PlayerId, Tick};
+use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::combat::damage::Subsystems;
 use crate::command::Subsystem;
@@ -54,7 +54,6 @@ pub(crate) fn range_override(
     content: Option<&ContentDb>,
     subsystems: &Subsystems,
     specials: &Specials,
-    subsystems: &Subsystems,
     tick: Tick,
 ) -> Option<Fixed> {
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
@@ -78,10 +77,12 @@ struct Seer {
     id: EntityId,
     owner: PlayerId,
     pos: Vec3,
-    /// Hidden from sensors without a detector.
+    /// Hidden from sensors without a detector: the cloaked flag, or a craft inside an allied
+    /// cloak aura (a stock special weapon).
     cloaked: bool,
-    /// How far it sees this tick: its definition's range times its owner's upgrades, zero for
-    /// a projectile, a blind definition or a sensor system that is held.
+    /// How far it sees this tick: its definition's range, or the [`range_override`] of a
+    /// failed or jammed sensor system, times its owner's upgrades; zero for a projectile or a
+    /// blind definition.
     range: Fixed,
     /// It sees cloaked entities (only asked of an entity that sees at all).
     detector: bool,
@@ -92,10 +93,12 @@ struct Seer {
 /// needs no claim about which systems ran between two passes.
 ///
 /// Read from the world to build it ([`Inputs::read`]): per entity its id, owner, position, the
-/// cloaked flag, its definition's sensor range (or the default without one), its owner's sensor
-/// upgrades, whether its sensor system is held on this tick, and for one that sees at all the
+/// cloaked flag and whether an allied cloak aura covers it, its definition's sensor range (or
+/// the default without one), the [`range_override`] of its sensor system (failed, switched off
+/// or held on this tick), its owner's sensor upgrades, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
-/// seats: their order and who is a confirmed ally of whom (teams and mission relations).
+/// seats: their order, who is a confirmed ally of whom (teams and mission relations), and the
+/// entities whose sight each seat borrows through a stock intel effect on this tick.
 /// Nothing else is read: not the fog a client draws, no nebula, no mission switch, no dying or
 /// hidden state (the callers filter those from the result themselves).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -105,26 +108,46 @@ pub(crate) struct Inputs {
     players: Vec<PlayerId>,
     /// `allies[p * players.len() + q]`: seat `p` shares the sight of seat `q`.
     allies: Vec<bool>,
+    /// `intel[p]`: the ids, ascending, of the entities whose sensors seat `p` uses as its own
+    /// through a stock intel effect (on one target, or on the target's whole fleet).
+    intel: Vec<Vec<EntityId>>,
 }
 
 impl Inputs {
-    fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, tick: Tick) -> Inputs {
+    fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, subsystems: &Subsystems, tick: Tick) -> Inputs {
         let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
         let seers = units
             .iter()
             .map(|e| {
-                let range = if specials.a2_held(e.id, Subsystem::Sensors, tick) {
-                    Fixed::ZERO
-                } else {
-                    range(e, content) * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner))
-                };
+                let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
+                let range = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED), range, detector }
+                let aura = e.kind == EntityKind::Craft
+                    && content.is_some_and(|db| specials.auras(db, units, tick, e, dip).any(|aura| aura == sta_content::stock_special::Aura::Cloak));
+                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED) || aura, range, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
         let allies = players.iter().flat_map(|&p| players.iter().map(move |&q| dip.confirmed_ally(p, q))).collect();
-        Inputs { seers, players, allies }
+        let intel = players
+            .iter()
+            .map(|&owner| {
+                let mut ids = Vec::new();
+                for (target, fleet) in specials.intel(owner, tick) {
+                    if let Some(target) = units.get(target) {
+                        if fleet {
+                            ids.extend(units.iter().filter(|e| e.owner == target.owner).map(|e| e.id));
+                        } else {
+                            ids.push(target.id);
+                        }
+                    }
+                }
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            })
+            .collect();
+        Inputs { seers, players, allies, intel }
     }
 }
 
@@ -132,39 +155,44 @@ impl Inputs {
 fn sight(inputs: &Inputs) -> Sight {
     let bodies: Vec<Body> = inputs.seers.iter().map(|e| Body { id: e.id, pos: e.pos, radius: Fixed::ZERO, movable: false }).collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
-    // the ids of the cloaked entities, ascending (the seers are)
-    let cloaked: Vec<EntityId> = inputs.seers.iter().filter(|e| e.cloaked).map(|e| e.id).collect();
 
-    // What each seat's own units and their sensors cover.
-    let own: Vec<(PlayerId, Vec<EntityId>)> = inputs
+    // What each seat's own units, and the units it borrows the sight of, and their sensors
+    // cover. The grid's bodies and the seers both ascend by id, so a grid index is a seer
+    // index: mark by position, without collecting the duplicates of overlapping sensors.
+    let own: Vec<Vec<bool>> = inputs
         .players
         .iter()
-        .map(|&owner| {
-            let mut ids: Vec<EntityId> = Vec::new();
-            for e in inputs.seers.iter().filter(|e| e.owner == owner) {
-                ids.push(e.id);
+        .zip(&inputs.intel)
+        .map(|(&owner, borrowed)| {
+            let mut seen = vec![false; inputs.seers.len()];
+            for (i, e) in inputs.seers.iter().enumerate().filter(|(_, e)| e.owner == owner || borrowed.binary_search(&e.id).is_ok()) {
+                seen[i] = true;
                 if e.range > Fixed::ZERO {
-                    ids.extend(grid.query(e.pos, e.range).into_iter().filter(|id| e.detector || cloaked.binary_search(id).is_err()));
+                    for j in grid.overlapping_indices(e.pos, e.range) {
+                        seen[j] |= e.detector || !inputs.seers[j].cloaked;
+                    }
                 }
             }
-            (owner, seen)
+            seen
         })
         .collect();
 
     let n = inputs.players.len();
+    let mut visible = vec![false; inputs.seers.len()];
     inputs
         .players
         .iter()
         .enumerate()
         .map(|(p, &player)| {
-            let mut ids: Vec<EntityId> = Vec::new();
-            for (q, (_, seen)) in own.iter().enumerate() {
+            visible.fill(false);
+            for (q, seen) in own.iter().enumerate() {
                 if inputs.allies[p * n + q] {
-                    ids.extend_from_slice(seen);
+                    for (out, &one) in visible.iter_mut().zip(seen) {
+                        *out |= one;
+                    }
                 }
             }
-            ids.sort();
-            ids.dedup();
+            let ids = inputs.seers.iter().zip(&visible).filter_map(|(e, &seen)| seen.then_some(e.id)).collect();
             (player, ids)
         })
         .collect()
@@ -178,9 +206,14 @@ pub fn compute(
     content: Option<&ContentDb>,
     dip: Diplomacy<'_>,
     specials: &Specials,
+    subsystems: &Subsystems,
     tick: Tick,
 ) -> Sight {
-    sight(&Inputs::read(units, content, dip, specials, tick))
+    // No seats (bench, legacy): nothing to compute.
+    if dip.players.is_empty() {
+        return Vec::new();
+    }
+    sight(&Inputs::read(units, content, dip, specials, subsystems, tick))
 }
 
 /// The last sensor pass with the inputs it read (#1017). The sim asks for the same sight up to
@@ -210,9 +243,10 @@ pub(crate) fn compute_memo(
     content: Option<&ContentDb>,
     dip: Diplomacy<'_>,
     specials: &Specials,
+    subsystems: &Subsystems,
     tick: Tick,
 ) -> Sight {
-    let inputs = Inputs::read(units, content, dip, specials, tick);
+    let inputs = Inputs::read(units, content, dip, specials, subsystems, tick);
     #[cfg(test)]
     if memo.off {
         memo.counts.1 += 1;
@@ -242,7 +276,7 @@ pub(crate) fn compute_memo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_core::{TeamId, Vec3};
+    use sta_core::TeamId;
     use crate::WorldSource;
     use crate::command::{Command, CommandKind, Order};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -361,9 +395,9 @@ mod tests {
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), at(0, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), at(300, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, sim.tick);
+        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
         let base = read(&sim);
-        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, sim.tick));
+        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick));
         // not read: equal inputs
         let mut other = sim.clone();
         let u = other.units.get_mut(a).unwrap();
@@ -387,6 +421,31 @@ mod tests {
         assert!(changed(&|s| {
             s.players.pop();
         }), "the seats");
+    }
+
+    #[test]
+    fn shared_sight_stays_sorted_with_gaps_in_entity_ids() {
+        let db = sta_content::fake::db();
+        let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let mut units = Entities::new();
+        let mut spawn = |player, x| {
+            units.spawn(Entity::from_def(
+                def, db.features(), PlayerId(player), at(x, 0), (Fixed::ZERO, Fixed::ONE),
+            ))
+        };
+        let far = spawn(0, 5_000);
+        let removed = spawn(2, 25);
+        let enemy = spawn(2, 50);
+        let ally = spawn(1, 0);
+        units.remove(removed).unwrap();
+
+        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
+        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
+        assert_eq!(seen, vec![
+            (PlayerId(0), vec![far, enemy, ally]),
+            (PlayerId(1), vec![far, enemy, ally]),
+            (PlayerId(2), vec![enemy, ally]),
+        ]);
     }
 
     fn sees(v: &WorldView, p: u8, id: EntityId) -> bool {
@@ -514,31 +573,6 @@ mod tests {
         let v = sim.view();
         assert!(!sees(&v, 0, c) && !sees(&v, 1, c));
         assert!(sees(&v, 2, c) && sees(&v, 2, a));
-    }
-
-    #[test]
-    fn shared_sight_stays_sorted_with_gaps_in_entity_ids() {
-        let db = sta_content::fake::db();
-        let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
-        let mut units = Entities::new();
-        let mut spawn = |player, x| {
-            units.spawn(Entity::from_def(
-                def, db.features(), PlayerId(player), at(x, 0), (Fixed::ZERO, Fixed::ONE),
-            ))
-        };
-        let far = spawn(0, 5_000);
-        let removed = spawn(2, 25);
-        let enemy = spawn(2, 50);
-        let ally = spawn(1, 0);
-        units.remove(removed).unwrap();
-
-        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
-        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
-        assert_eq!(seen, vec![
-            (PlayerId(0), vec![far, enemy, ally]),
-            (PlayerId(1), vec![far, enemy, ally]),
-            (PlayerId(2), vec![enemy, ally]),
-        ]);
     }
 
     #[test]

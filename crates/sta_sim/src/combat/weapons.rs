@@ -198,6 +198,11 @@ pub(crate) fn shot_reload(timing: bool, w: &sta_content::WeaponDef, factor: Fixe
     }
 }
 
+pub(crate) fn ordnance_damage_multiplier(units: &Entities, upgrades: &ShipUpgrades, shooter: EntityId) -> Fixed {
+    units.get(shooter).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
+        .map_or(Fixed::ONE, |u| upgrades.multiplier(u.owner, Effect::WeaponDamage))
+}
+
 /// Marks the flight of a shot in the weapons digest.
 const FLIGHT_TAG: u64 = 0x666c_6967_6874_5f31;
 
@@ -618,7 +623,7 @@ impl Weapons {
         events: &mut Vec<SimEvent>,
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &mut rng, &Default::default(), &Default::default(), events, &mut Default::default());
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &Default::default(), events, &mut Default::default());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -636,8 +641,7 @@ impl Weapons {
         alerts: &crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
-    ) {
-        use crate::ship_upgrades::{Effect, ShipUpgrades};
+    ) -> Vec<(usize, Fixed)> {
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
         let mut variance_modifiers = Vec::new();
@@ -679,13 +683,21 @@ impl Weapons {
                     super::flight::Fate::Flying => flying.push(s),
                     super::flight::Fate::Hit => {
                         let Some(t) = target else { continue };
+                        let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
+                            ordnance_damage_multiplier(units, &upgrades, s.shooter)
+                        } else {
+                            Fixed::ONE
+                        };
+                        if multiplier != Fixed::ONE {
+                            variance_modifiers.push((events.len(), multiplier));
+                        }
                         events.push(SimEvent::Hit {
                             target: s.target,
                             by: s.shooter,
                             weapon: s.weapon,
                             facing: facing(t.heading, t.pos, s.pos),
                             shield: Fixed::ZERO,
-                            hull: s.damage,
+                            hull: s.damage * multiplier,
                             at: t.pos,
                         });
                     }
@@ -746,11 +758,12 @@ impl Weapons {
         }
         self.beams = lasting;
 
-        // Compute after this tick's movement, using the same shared-vision rule
-        // as WorldView (which then also leaves out `hidden = 1` units).
+        // Visibility is computed after this tick's movement, using the same shared-vision rule
+        // as WorldView (which then also leaves out `hidden = 1` units), and only once a mount
+        // picks a target; it is then shared by the mounts that follow.
         // `invalidAsTarget = 1` units are never picked automatically (SIM-28); an explicit order is not refused (unmeasured).
         // Do not use last tick's view or explored fog.
-        let visibility = crate::sensors::compute_memo(sight, units, Some(db), teams, specials, tick);
+        let mut visibility = None;
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             // Effect objects (`u_ball_obj`) carry effect spawners, not guns (SIM-28).
@@ -813,8 +826,19 @@ impl Weapons {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
-                } else {
+                } else if opportunity || self.attack_of(u.id).is_some() {
+                    // Seatless legacy/bench sources are omniscient, as their views
+                    // are. An unknown owner in a configured game sees nothing.
+                    let seen = (!teams.players.is_empty()).then(|| {
+                        let visibility = visibility.get_or_insert_with(|| {
+                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick)
+                        });
+                        visibility.iter().find(|(player, _)| *player == u.owner)
+                            .map_or(&[][..], |(_, ids)| ids.as_slice())
+                    });
                     self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, opportunity, masked)
+                } else {
+                    None
                 };
                 let Some(t) = target else {
                     continue;

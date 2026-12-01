@@ -481,7 +481,7 @@ impl Sim {
         // is not established.) Seatless sims (bench, legacy) are omniscient, as
         // their views are.
         let seats = !self.players.is_empty();
-        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick) };
+        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick) };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         for (id, tid) in attacks {
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };

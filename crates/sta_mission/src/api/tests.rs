@@ -1049,7 +1049,7 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "pcall(A2.Special_Attack, 4, 5, 'gtracbm')"] {
+    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
     }
@@ -1059,7 +1059,7 @@ fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still
 fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
     // Alive when the call fails (a real gap): blocked, though the object is gone by the time of the end.
     let after = COUNT_WIN.to_owned();
-    match end_state_after_removal("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", &after) {
+    match end_state_after_removal("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", &after) {
         MissionEndState::Blocked(why) => assert!(why.contains("failed call"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -1098,10 +1098,10 @@ fn an_object_that_is_hidden_or_cloaked_but_alive_still_taints_and_so_does_one_re
     v.visibility = vec![(PlayerId(0), vec![EntityId(2)])];
     let v = Arc::new(v);
     g.rt.think(&v, &[], &mut Vec::new());
-    g.rt.eval::<()>(&format!("pcall(A2.Special_Attack, 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
+    g.rt.eval::<()>(&format!("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
     assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
     // Removed earlier in the same tick: the view is fixed for the tick and still shows it, so a later failed call taints.
-    let s = "A2.RemoveObject(4)\npcall(A2.Special_Attack, 4, 5, 'gtracbm')";
+    let s = "A2.RemoveObject(4)\nA2.NoteGap('Special_Attack', 4, 5, 'gtracbm')";
     let mut g = game_flagged(s);
     g.run(2);
     g.rt.eval::<()>(COUNT_WIN).unwrap();
