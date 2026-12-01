@@ -20,7 +20,7 @@
 //! [`DEFAULT_SENSOR`].
 
 use sta_content::ContentDb;
-use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
+use sta_core::{EntityId, Fixed, PlayerId, Tick};
 
 use crate::combat::damage::Subsystems;
 use crate::command::Subsystem;
@@ -81,6 +81,9 @@ pub fn compute(
     tick: Tick,
 ) -> Vec<(PlayerId, Vec<EntityId>)> {
     let players = dip.players;
+    if players.is_empty() {
+        return Vec::new();
+    }
     let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
     let bodies: Vec<Body> = units
         .iter()
@@ -92,17 +95,23 @@ pub fn compute(
         })
         .collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
-    let cloak_aura: Vec<_> = content.map_or_else(Vec::new, |db| {
-        units.iter().filter(|u| u.kind == EntityKind::Craft && specials.auras(db, units, tick, u, dip)
-            .any(|aura| aura == sta_content::stock_special::Aura::Cloak))
-            .map(|u| u.id).collect()
-    });
+    let cloaked: Vec<_> = units
+        .iter()
+        .map(|u| {
+            u.flags.contains(UnitFlags::CLOAKED)
+                || u.kind == EntityKind::Craft && content.is_some_and(|db| {
+                    specials.auras(db, units, tick, u, dip)
+                        .any(|aura| aura == sta_content::stock_special::Aura::Cloak)
+                })
+        })
+        .collect();
 
-    // What each seat's own units and their sensors cover.
-    let own: Vec<(PlayerId, Vec<EntityId>)> = players
+    // Both the grid and the entities are in ID order. Mark by position in
+    // that order so overlapping sensors don't allocate or collect duplicates.
+    let own: Vec<_> = players
         .iter()
         .map(|&(owner, _)| {
-            let mut ids: Vec<EntityId> = Vec::new();
+            let mut seen = vec![false; units.len()];
             let mut scout_ids = Vec::new();
             for (target, fleet) in specials.intel(owner, tick) {
                 if let Some(target) = units.get(target) {
@@ -115,49 +124,39 @@ pub fn compute(
             }
             scout_ids.sort_unstable();
             scout_ids.dedup();
-            for e in units.iter().filter(|e| e.owner == owner || scout_ids.binary_search(&e.id).is_ok()) {
-                ids.push(e.id);
+            for (i, e) in units.iter().enumerate().filter(|(_, e)| {
+                e.owner == owner || scout_ids.binary_search(&e.id).is_ok()
+            }) {
+                seen[i] = true;
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
                 let r = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
                 if r > Fixed::ZERO {
                     let detector = content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                    ids.extend(
-                        grid.query(
-                            Vec3 {
-                                x: e.pos.x,
-                                y: e.pos.y,
-                                z: e.pos.z,
-                            },
-                            r,
-                        )
-                        .into_iter()
-                        .filter(|&id| {
-                            units
-                                .get(id)
-                                .is_some_and(|t| detector || !t.flags.contains(UnitFlags::CLOAKED)
-                                    && cloak_aura.binary_search(&id).is_err())
-                        }),
-                    );
+                    for j in grid.overlapping_indices(e.pos, r) {
+                        seen[j] |= detector || !cloaked[j];
+                    }
                 }
             }
-            ids.sort();
-            ids.dedup();
-            (owner, ids)
+            (owner, seen)
         })
         .collect();
 
-    players
-        .iter()
-        .map(|&(p, _)| {
-            let mut ids: Vec<EntityId> = Vec::new();
-            for (q, seen) in &own {
-                if dip.confirmed_ally(p, *q) {
-                    ids.extend_from_slice(seen);
+    let mut visible = vec![false; units.len()];
+    own.iter()
+        .map(|(p, seen)| {
+            visible.copy_from_slice(seen);
+            for (q, allied_seen) in &own {
+                if p != q && dip.confirmed_ally(*p, *q) {
+                    for (out, &input) in visible.iter_mut().zip(allied_seen) {
+                        *out |= input;
+                    }
                 }
             }
-            ids.sort();
-            ids.dedup();
-            (p, ids)
+            let ids = units.iter()
+                .zip(&visible)
+                .filter_map(|(e, &seen)| seen.then_some(e.id))
+                .collect();
+            (*p, ids)
         })
         .collect()
 }
@@ -165,7 +164,7 @@ pub fn compute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_core::TeamId;
+    use sta_core::{TeamId, Vec3};
     use crate::WorldSource;
     use crate::command::{Command, CommandKind, Order};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -326,6 +325,31 @@ mod tests {
         let v = sim.view();
         assert!(!sees(&v, 0, c) && !sees(&v, 1, c));
         assert!(sees(&v, 2, c) && sees(&v, 2, a));
+    }
+
+    #[test]
+    fn shared_sight_stays_sorted_with_gaps_in_entity_ids() {
+        let db = sta_content::fake::db();
+        let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let mut units = Entities::new();
+        let mut spawn = |player, x| {
+            units.spawn(Entity::from_def(
+                def, db.features(), PlayerId(player), at(x, 0), (Fixed::ZERO, Fixed::ONE),
+            ))
+        };
+        let far = spawn(0, 5_000);
+        let removed = spawn(2, 25);
+        let enemy = spawn(2, 50);
+        let ally = spawn(1, 0);
+        units.remove(removed).unwrap();
+
+        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
+        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
+        assert_eq!(seen, vec![
+            (PlayerId(0), vec![far, enemy, ally]),
+            (PlayerId(1), vec![far, enemy, ally]),
+            (PlayerId(2), vec![enemy, ally]),
+        ]);
     }
 
     #[test]

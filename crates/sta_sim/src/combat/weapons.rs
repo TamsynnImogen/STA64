@@ -502,11 +502,8 @@ impl Weapons {
             self.restore_legacy_damage(Some(self.legacy_damage_through));
         }
 
-        // Compute after this tick's movement, using the same shared-vision rule
-        // as WorldView (which then also leaves out `hidden = 1` units).
-        // `invalidAsTarget = 1` units are never picked automatically (SIM-28); an explicit order is not refused (unmeasured).
-        // Do not use last tick's view or explored fog.
-        let visibility = crate::sensors::compute(units, Some(db), teams, specials, subsystems, tick);
+        // Share current, post-movement visibility across the mounts that need it.
+        let mut visibility = None;
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             // Effect objects (`u_ball_obj`) carry effect spawners, not guns (SIM-28).
@@ -556,11 +553,6 @@ impl Weapons {
                 } else {
                     None
                 };
-                // Seatless legacy/bench sources are omniscient, as their views
-                // are. An unknown owner in a configured game sees nothing.
-                let seen = (!teams.players.is_empty()).then(|| visibility.iter()
-                    .find(|(player, _)| *player == u.owner)
-                    .map_or(&[][..], |(_, ids)| ids.as_slice()));
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -572,8 +564,19 @@ impl Weapons {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
-                } else {
+                } else if opportunity || self.attack_of(u.id).is_some() {
+                    // Seatless legacy/bench sources are omniscient. An unknown
+                    // owner in a configured game sees nothing.
+                    let seen = (!teams.players.is_empty()).then(|| {
+                        let visibility = visibility.get_or_insert_with(|| {
+                            crate::sensors::compute(units, Some(db), teams, specials, subsystems, tick)
+                        });
+                        visibility.iter().find(|(player, _)| *player == u.owner)
+                            .map_or(&[][..], |(_, ids)| ids.as_slice())
+                    });
                     self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, opportunity, masked)
+                } else {
+                    None
                 };
                 let Some(t) = target else {
                     continue;

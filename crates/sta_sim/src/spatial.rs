@@ -97,41 +97,51 @@ impl Grid {
         self.bodies.is_empty()
     }
 
-    /// Indices (into the id-sorted bodies) of everything whose centre lies
-    /// within `reach` of `pos` on both axes, ascending.
-    fn near(&self, pos: Vec3, reach: Fixed) -> Vec<u32> {
+    /// Body indices in the cells touched by the square of `reach` around `pos`.
+    fn nearby_indices(&self, pos: Vec3, reach: Fixed) -> impl Iterator<Item = u32> + '_ {
         let bits = self.cell_bits;
         let (x0, x1) = (cell_of(pos.x - reach, bits), cell_of(pos.x + reach, bits));
         let (z0, z1) = (cell_of(pos.z - reach, bits), cell_of(pos.z + reach, bits));
-        let mut out = Vec::new();
-        for cx in x0..=x1 {
+        (x0..=x1).flat_map(move |cx| {
             // Cells are sorted by (x, z): one binary-searched run per column.
             let lo = self.cells.partition_point(|c| (c.0, c.1) < (cx, z0));
-            for c in &self.cells[lo..] {
-                if c.0 != cx || c.1 > z1 {
-                    break;
-                }
-                out.push(c.2);
-            }
-        }
+            self.cells[lo..].iter()
+                .take_while(move |c| c.0 == cx && c.1 <= z1)
+                .map(|c| c.2)
+        })
+    }
+
+    /// Candidate indices in ascending body order.
+    fn near(&self, pos: Vec3, reach: Fixed) -> Vec<u32> {
+        let mut out: Vec<_> = self.nearby_indices(pos, reach).collect();
         out.sort_unstable();
         out
     }
 
-    /// Ids of bodies overlapping the disc at `pos` with `radius`, ascending.
-    pub fn query(&self, pos: Vec3, radius: Fixed) -> Vec<EntityId> {
+    /// Indices into the ID-sorted bodies that overlap the disc, in cell order.
+    pub(crate) fn overlapping_indices(
+        &self,
+        pos: Vec3,
+        radius: Fixed,
+    ) -> impl Iterator<Item = usize> + '_ {
         let probe = Body {
             id: EntityId::NONE,
             pos,
             radius,
             movable: false,
         };
-        self.near(pos, radius + self.max_radius)
-            .into_iter()
-            .map(|i| &self.bodies[i as usize])
-            .filter(|b| overlaps(&probe, b))
-            .map(|b| b.id)
-            .collect()
+        self.nearby_indices(pos, radius + self.max_radius)
+            .map(|i| i as usize)
+            .filter(move |&i| overlaps(&probe, &self.bodies[i]))
+    }
+
+    /// Ids of bodies overlapping the disc at `pos` with `radius`, ascending.
+    pub fn query(&self, pos: Vec3, radius: Fixed) -> Vec<EntityId> {
+        let mut ids: Vec<_> = self.overlapping_indices(pos, radius)
+            .map(|i| self.bodies[i].id)
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Every overlapping pair `(a, b)` with `a < b`, ascending. Touching
