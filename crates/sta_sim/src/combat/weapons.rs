@@ -802,11 +802,6 @@ impl Weapons {
                 } else {
                     None
                 };
-                // Seatless legacy/bench sources are omniscient, as their views
-                // are. An unknown owner in a configured game sees nothing.
-                let seen = (!teams.players.is_empty()).then(|| visibility.iter()
-                    .find(|(player, _)| *player == u.owner)
-                    .map_or(&[][..], |(_, ids)| ids.as_slice()));
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)

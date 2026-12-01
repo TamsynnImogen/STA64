@@ -20,7 +20,7 @@
 //! [`DEFAULT_SENSOR`].
 
 use sta_content::ContentDb;
-use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
+use sta_core::{EntityId, Fixed, PlayerId, Tick};
 
 use crate::combat::damage::Subsystems;
 use crate::command::Subsystem;
@@ -54,6 +54,7 @@ pub(crate) fn range_override(
     content: Option<&ContentDb>,
     subsystems: &Subsystems,
     specials: &Specials,
+    subsystems: &Subsystems,
     tick: Tick,
 ) -> Option<Fixed> {
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
@@ -146,9 +147,7 @@ fn sight(inputs: &Inputs) -> Sight {
                     ids.extend(grid.query(e.pos, e.range).into_iter().filter(|id| e.detector || cloaked.binary_search(id).is_err()));
                 }
             }
-            ids.sort();
-            ids.dedup();
-            (owner, ids)
+            (owner, seen)
         })
         .collect();
 
@@ -243,7 +242,7 @@ pub(crate) fn compute_memo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_core::TeamId;
+    use sta_core::{TeamId, Vec3};
     use crate::WorldSource;
     use crate::command::{Command, CommandKind, Order};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -515,6 +514,31 @@ mod tests {
         let v = sim.view();
         assert!(!sees(&v, 0, c) && !sees(&v, 1, c));
         assert!(sees(&v, 2, c) && sees(&v, 2, a));
+    }
+
+    #[test]
+    fn shared_sight_stays_sorted_with_gaps_in_entity_ids() {
+        let db = sta_content::fake::db();
+        let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let mut units = Entities::new();
+        let mut spawn = |player, x| {
+            units.spawn(Entity::from_def(
+                def, db.features(), PlayerId(player), at(x, 0), (Fixed::ZERO, Fixed::ONE),
+            ))
+        };
+        let far = spawn(0, 5_000);
+        let removed = spawn(2, 25);
+        let enemy = spawn(2, 50);
+        let ally = spawn(1, 0);
+        units.remove(removed).unwrap();
+
+        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
+        let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
+        assert_eq!(seen, vec![
+            (PlayerId(0), vec![far, enemy, ally]),
+            (PlayerId(1), vec![far, enemy, ally]),
+            (PlayerId(2), vec![enemy, ally]),
+        ]);
     }
 
     #[test]

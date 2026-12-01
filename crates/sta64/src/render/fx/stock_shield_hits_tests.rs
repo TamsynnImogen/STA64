@@ -800,6 +800,23 @@ fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
 }
 
 #[test]
+fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
+    let scene = Scene::new(1).fire(4, "w_torp").hit(10, "w_torp", 20, 0);
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .init_resource::<crate::render::textures::TextureCache>()
+        .init_resource::<Assets<Image>>();
+    let mut saw_ripple = false;
+    for _ in 0..40 {
+        app.update();
+        assert!(caps(&mut app).is_empty());
+        saw_ripple |= shells(&mut app) > 0;
+    }
+    assert!(app.world().resource::<CapLoadState>().unavailable());
+    assert!(saw_ripple);
+}
+
+#[test]
 fn shields_going_down_draws_nothing_under_stock_yet_and_the_shell_under_refit() {
     let down = |profile| {
         let mut scene = Scene::new(1);
