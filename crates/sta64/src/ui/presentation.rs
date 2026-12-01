@@ -1243,10 +1243,13 @@ fn draw_panel(
         p.spawn(ok_node).with_children(|b| {
             let mut e = b.spawn((OkButton, button(&theme, &ok, l.ok[2])));
             if fill {
-                // The button takes the cfg rectangle at the group's scale.
+                // The button takes the cfg rectangle at the group's scale, centred with no LCARS pill padding.
                 e.entry::<Node>().and_modify(|mut n| {
                     n.width = Val::Percent(100.0);
                     n.height = Val::Percent(100.0);
+                    n.padding = UiRect::ZERO;
+                    n.justify_content = JustifyContent::Center;
+                    n.align_items = AlignItems::Center;
                 });
             }
             if let Some(img) = &l.ok_image {
@@ -2462,6 +2465,18 @@ mod tests {
             let t = texts(&mut app);
             assert_eq!(pieces(&mut app), 2, "a message box is the same panel");
             assert!(t.iter().any(|x| x == "Orders") && t.iter().any(|x| x == "Hold.") && !t.iter().any(|x| x == "BRIEFING SUMMARY:"), "{t:?}");
+        }
+
+        #[test]
+        fn armada_one_ok_button_label_is_centred() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG_SINGLE, 4.0 / 3.0, UiProfile::Armada1, Some(vfs));
+            open(&mut app, "");
+            let mut q = app.world_mut().query_filtered::<&Node, With<OkButton>>();
+            let node = q.single(app.world()).expect("objectives modal has an OK button");
+            assert_eq!(node.justify_content, JustifyContent::Center);
+            assert_eq!(node.align_items, AlignItems::Center);
+            assert_eq!(node.padding, UiRect::ZERO);
         }
     }
 }
