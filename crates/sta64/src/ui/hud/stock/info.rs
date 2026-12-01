@@ -1047,7 +1047,7 @@ pub(in crate::ui::hud) fn update(
     }
     let extra = super::a1::info::extra(&feed);
     for mut text in &mut crew {
-        let value = extra.as_ref().and_then(|e| e.crew).map(|(now, _)| now.to_string()).unwrap_or_default();
+        let value = extra.as_ref().and_then(|e| e.crew).map(|(now, max, _)| super::a1::info::crew_readout(now, max)).unwrap_or_default();
         if text.text != value {
             text.text = value;
         }
