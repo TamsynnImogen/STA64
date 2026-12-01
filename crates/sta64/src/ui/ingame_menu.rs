@@ -124,6 +124,8 @@ pub enum MenuAct {
     Load,
     Options,
     Diagnostics,
+    /// Closes the pause menu and opens the mission objectives modal (Armada I missions).
+    Objectives,
     /// Back from a subpage, or "No" on a question.
     Back,
     AskExit,
@@ -144,6 +146,7 @@ pub enum MenuSlot {
     Diagnostics,
     Exit,
     Quit,
+    Objectives,
     OptionsPanel,
     OptionsTitle,
     OptionsBody,
@@ -172,7 +175,7 @@ const fn a(x: f32, y: f32, w: f32, h: f32) -> Region {
 /// The region of `slot` on the 800x600 design screen. All arranged (see the module docs).
 pub const fn region(slot: MenuSlot) -> Region {
     match slot {
-        MenuSlot::Panel => a(260.0, 108.0, 280.0, 425.0),
+        MenuSlot::Panel => a(260.0, 96.0, 280.0, 466.0),
         MenuSlot::Title => a(280.0, 123.0, 240.0, 34.0),
         MenuSlot::Resume => a(280.0, 175.0, 240.0, 36.0),
         MenuSlot::Save => a(280.0, 223.0, 240.0, 36.0),
@@ -181,6 +184,7 @@ pub const fn region(slot: MenuSlot) -> Region {
         MenuSlot::Diagnostics => a(280.0, 367.0, 240.0, 36.0),
         MenuSlot::Exit => a(280.0, 415.0, 240.0, 36.0),
         MenuSlot::Quit => a(280.0, 463.0, 240.0, 36.0),
+        MenuSlot::Objectives => a(280.0, 511.0, 240.0, 36.0),
         MenuSlot::OptionsPanel => a(80.0, 20.0, 640.0, 560.0),
         MenuSlot::OptionsTitle => a(100.0, 30.0, 600.0, 34.0),
         MenuSlot::OptionsBody => a(100.0, 84.0, 600.0, 430.0),
@@ -303,6 +307,7 @@ struct Parts<'a> {
     strings: Option<&'a Strings>,
     tab: usize,
     mission: bool,
+    armada1: bool,
     diagnostics: Option<&'a Diagnostics>,
     /// Save is not allowed now (V7): its entry carries the "not allowed" caption (the screen says why).
     save_blocked: bool,
@@ -342,6 +347,9 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     button(p, t, MenuSlot::Diagnostics, b, &tr("Diagnostics"), MenuAct::Diagnostics);
                     button(p, t, MenuSlot::Exit, b, &tr("Exit to main menu"), MenuAct::AskExit);
                     button(p, t, MenuSlot::Quit, b, &tr("Quit to desktop"), MenuAct::AskQuit);
+                    if parts.mission && parts.armada1 {
+                        button(p, t, MenuSlot::Objectives, b, &tr("Objectives"), MenuAct::Objectives);
+                    }
                 }
                 MenuPage::Options => {
                     panel(p, t, MenuSlot::OptionsPanel, b);
@@ -409,12 +417,13 @@ fn rebuild(
     controls_render: Res<stock::controls::ControlsRender>,
     strings: Option<Res<Strings>>,
     mission: Option<Res<crate::game::mission_host::MissionRun>>,
+    profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     availability: Option<Res<crate::save::SaveAvailability>>,
     net: Option<Res<NetworkedMatch>>,
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
-    if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || report_changed) {
+    if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || report_changed) {
         return;
     }
     for e in &roots {
@@ -423,7 +432,8 @@ fn rebuild(
     if !menu.open {
         return;
     }
-    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some() };
+    let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
+    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some() };
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
@@ -485,6 +495,7 @@ fn buttons(
     mut leave: MessageWriter<LeaveMatch>,
     mut exit: MessageWriter<AppExit>,
     mut open: MessageWriter<crate::ui::save_menu::OpenSaveScreen>,
+    mut objectives: Option<ResMut<crate::ui::presentation::ObjectivesView>>,
 ) {
     for ButtonClicked(e) in clicks.read() {
         let Ok(act) = acts.get(*e) else { continue };
@@ -501,6 +512,14 @@ fn buttons(
             }
             MenuAct::Options => menu.page = MenuPage::Options,
             MenuAct::Diagnostics => menu.page = MenuPage::Diagnostics,
+            // Interim STA64 UX (not yet measured in Armada I): close the pause menu so ObjectivesView
+            // (OBJECTIVES_Z = 920 < MENU_Z = 960) is visible and interactive; closing it returns to gameplay.
+            MenuAct::Objectives => {
+                menu.open = false;
+                if let Some(ref mut v) = objectives {
+                    v.visible = true;
+                }
+            }
             MenuAct::Back => menu.page = MenuPage::Main,
             MenuAct::AskExit => menu.page = MenuPage::ConfirmExit,
             MenuAct::AskQuit => menu.page = MenuPage::ConfirmQuit,

@@ -594,3 +594,46 @@ fn a_new_match_hides_the_second_row_again() {
     app.world_mut().run_schedule(OnEnter(AppState::Loading));
     assert!(!app.world().resource::<crate::ui::hud::stock::buttons::ShowMore>().0, "hidden again after a new match loads");
 }
+
+#[test]
+fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles_hide_it() {
+    use crate::game::mission_host::MissionRun;
+    use crate::ui::presentation::ObjectivesView;
+    use crate::ui::profile::UiProfile;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin));
+    configure_sets(&mut app);
+    app.insert_state(AppState::InGame)
+        .init_resource::<ObjectivesView>()
+        .insert_resource(UiProfile::Armada1)
+        .add_plugins(InGameMenuPlugin);
+
+    // Non-mission skirmish under Armada I: Objectives entry is hidden.
+    *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::Main };
+    settle(&mut app, 2);
+    assert!(app.world_mut().query::<&MenuAct>().iter(app.world()).all(|a| *a != MenuAct::Objectives));
+
+    // Mission under Armada II: Objectives entry is hidden (A2 has its HUD button).
+    app.insert_resource(UiProfile::Armada2);
+    app.insert_resource(MissionRun {
+        campaign: "test".into(),
+        mission: 0,
+        began: true,
+        outcome: None,
+        close_at: None,
+        leaving: false,
+        errors_seen: 0,
+        blocked: None,
+    });
+    settle(&mut app, 2);
+    assert!(app.world_mut().query::<&MenuAct>().iter(app.world()).all(|a| *a != MenuAct::Objectives));
+
+    // Mission under Armada I: Objectives entry is shown and opens ObjectivesView while closing the menu.
+    app.insert_resource(UiProfile::Armada1);
+    settle(&mut app, 2);
+    assert!(app.world_mut().query::<&MenuAct>().iter(app.world()).any(|a| *a == MenuAct::Objectives));
+    button(&mut app, MenuAct::Objectives);
+    assert!(!menu(&app).open, "pause menu closes so ObjectivesView is not obscured");
+    assert!(app.world().resource::<ObjectivesView>().visible);
+}
