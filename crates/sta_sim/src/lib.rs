@@ -614,7 +614,7 @@ impl Sim {
             self.weapons.hold_fire(held);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &mut self.rng, &self.switches, &self.alerts, &mut self.events, &mut self.nav.sight);
+            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &self.alerts, &mut self.events, &mut self.nav.sight);
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -701,7 +701,7 @@ impl Sim {
         self.tick += 1;
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
-        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick);
+        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick);
         TickOutput { view: Arc::new(self.build_view_with(sight)), events: std::mem::take(&mut self.events) }
     }
 
@@ -736,7 +736,7 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
-        self.build_view_with(sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick))
+        self.build_view_with(sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick))
     }
 
     /// The view of the present state, given what each seat sees (the sensor pass on this state).
@@ -804,7 +804,11 @@ impl Sim {
         }
         let perceived_owners = self.perception.iter().map(|(id, &owner)| (id, owner)).collect();
         let active_point_defence = self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.active_point_defence(db, &self.units));
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
+        let sensor_range_overrides = self.units.iter().filter_map(|u| {
+            sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.tick)
+                .map(|range| (u.id, range))
+        }).collect();
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content

@@ -165,7 +165,7 @@ pub struct CapGeometry {
     pub flipbook: Option<(String, f32)>,
     pub r_db: f32,
     /// Reconstruct the original expanding ring rather than enlarging its frames.
-    smooth_ripple: bool,
+    pub(super) smooth_ripple: bool,
 }
 
 /// Keep the authored pole and rim angle, with enough sectors that the
@@ -304,7 +304,7 @@ pub struct ShieldCapAssets {
     pub texture: Handle<Image>,
     pub flipbook: Option<(String, f32)>,
     pub r_db: f32,
-    smooth_ripple: bool,
+    pub(super) smooth_ripple: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -544,7 +544,7 @@ pub(super) fn update_caps(
         let Some(r_db) = assets.as_ref().map(|a| a.r_db) else { continue };
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
-        let (frame, turn) = cap_frame(body.centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
+        let (frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)

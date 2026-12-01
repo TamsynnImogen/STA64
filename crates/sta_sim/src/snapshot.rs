@@ -95,8 +95,14 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// with no groups).
 /// Format 61 adds per-follower G6 stuck-slot watch and solo-planning state to the movement group
 /// record (SIM-77, ADR 0011 G6); format 60 still loads with fresh watches on every member.
+/// Format 62 is the first of the stock special weapons (#1471): the special-effect rows may carry
+/// their stock effect tags, a sim loaded from it applies Roots level-2 shield research to shield
+/// capacity, and it appends the last projectile id that was launched with the shooter's weapon
+/// research already in its damage (Armada II; those launched later take it on impact). 50 to 61
+/// still load: no stock effect can be in them, the shield memo keeps the earlier capacity rule,
+/// and every projectile in flight counts as already scaled.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 61;
+pub const FORMAT_VERSION: u16 = 62;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -124,6 +130,10 @@ pub const PRE_GROUPS_FORMAT: u16 = 59;
 /// The last format without per-follower G6 watch state in movement groups (still loads).
 #[doc(hidden)]
 pub const PRE_FOLLOWER_STATE_FORMAT: u16 = 60;
+/// The last format before the stock special weapons (still loads, with the earlier shield
+/// research rule and every projectile in flight already scaled by weapon research).
+#[doc(hidden)]
+pub const PRE_STOCK_SPECIALS_FORMAT: u16 = 61;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -173,7 +183,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -625,6 +635,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&!self.match_warp_off).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: self.weapons.flights_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
         out
     }
 
@@ -790,7 +801,9 @@ impl Sim {
         if directors_cut && !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
             return Err(SnapshotError::Corrupt("Director's Cut requires Armada I content".into()));
         }
-        let (legacy_damage_through, rest) = if format >= FORMAT_VERSION {
+        // Formats 50 to 61 carry no weapon-research cutoff (#1471): every projectile in flight
+        // was launched with the research in its damage.
+        let (legacy_damage_through, rest) = if format > PRE_STOCK_SPECIALS_FORMAT {
             let (through, rest) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
             (Some(through), rest)
         } else {
@@ -899,6 +912,11 @@ impl Sim {
             }
         }
         let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
+            weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
+        } else if legacy_damage_through.is_some_and(|through| through != 0) {
+            return Err(corrupt("legacy weapon damage"));
+        }
         if !weapons.set_beams(content.as_deref(), beam_rows) {
             return Err(corrupt("beams"));
         }
@@ -1048,8 +1066,8 @@ impl Sim {
             dying,
         };
         sim.refresh_seat_rules();
-        // Format 61 stores the same fields, with Roots level-2 shield capacity applied.
-        sim.restore_ship_upgrade_memo(format <= PRE_SHIELD_RESEARCH_FORMAT);
+        // Format 62 stores the same fields, with Roots level-2 shield capacity applied.
+        sim.restore_ship_upgrade_memo(format <= PRE_STOCK_SPECIALS_FORMAT);
         Ok(sim)
     }
 }

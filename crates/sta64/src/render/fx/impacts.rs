@@ -14,9 +14,9 @@
 //!   3 starboard), in the faction colour of the target's ODF initial. The strength is
 //!   `sqrt(damage / 60)` clamped to 0.6..1.8; a beam holds its spot for its duration
 //!   and fades over 0.25 s, a shot's decays at once (Refit's `hit_now`). `ShieldsDown`
-//!   is the strongest hit; Refit's lightning (`down_ps`) is not ported. Only under the Remaster look
-//!   ([`Effect::ShieldHits`]): the Stock look draws `stock_shield_hits.rs`' cap instead, and nothing for
-//!   shields going down yet.
+//!   is the strongest hit in the Remaster look; Refit's lightning (`down_ps`) is not ported. The Stock look
+//!   draws `stock_shield_hits.rs`' cap instead ([`Effect::ShieldHits`]), and uses this ripple for shield hits only
+//!   when the mount has no usable cap; it draws nothing for shields going down yet.
 //! - **Hull impact** (`Hit.hull > 0`): `HitSparks` (6) streaks from `Hit.at`. Under the Stock look one node
 //!   particle instead (`stock_hull_hits.rs`, [`Effect::HullHits`]).
 //! - **Explosion** (`Destroyed`): the fireball and shock ring sized by the unit's
@@ -153,7 +153,7 @@ struct SeenUnit {
 
 impl Default for SeenUnit {
     fn default() -> SeenUnit {
-        SeenUnit { pos: Vec3::ZERO, heading: Vec3::NEG_Z, radius: DEFAULT_RADIUS, faction: Faction::of_odf(""), def: None }
+        SeenUnit { pos: Vec3::ZERO, heading: Vec3::NEG_Z, radius: DEFAULT_RADIUS, shield_hull: None, faction: Faction::of_odf(""), def: None }
     }
 }
 
@@ -248,7 +248,11 @@ fn forget_units(mut seen: ResMut<Seen>) {
     seen.0.clear();
 }
 
-fn track(link: Res<SimLink>, content: Option<Res<ContentRes>>, ents: Option<Res<SimEntities>>, radii: Query<&SelectRadius>, mut seen: ResMut<Seen>, fog: Option<Res<crate::render::fog::FogState>>) {
+fn track(
+    link: Res<SimLink>, content: Option<Res<ContentRes>>, ents: Option<Res<SimEntities>>,
+    geometry: Query<(Option<&SelectRadius>, Option<&ShieldHull>)>, mut seen: ResMut<Seen>,
+    fog: Option<Res<crate::render::fog::FogState>>,
+) {
     for u in &link.curr().units {
         // #1145: hits and explosions are drawn only for units the client draws; the layers no longer cover them
         // over unseen ground.
@@ -258,10 +262,11 @@ fn track(link: Res<SimLink>, content: Option<Res<ContentRes>>, ents: Option<Res<
             seen.0.remove(&u.id);
             continue;
         }
-        let radius = ents.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| radii.get(*e).ok()).map_or(DEFAULT_RADIUS, |r| r.0);
+        let (radius, shield_hull) = ents.as_ref().and_then(|m| m.0.get(&u.id)).and_then(|e| geometry.get(*e).ok()).unwrap_or_default();
+        let radius = radius.map_or(DEFAULT_RADIUS, |r| r.0);
         let heading = Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z);
         let faction = content.as_ref().and_then(|c| c.0.unit(u.def)).map_or(Faction::of_odf(""), |d| Faction::of_odf(&d.odf));
-        seen.0.insert(u.id, SeenUnit { pos: to_bevy(u.pos.to_f32()), heading, radius, faction, def: Some(u.def) });
+        seen.0.insert(u.id, SeenUnit { pos: to_bevy(u.pos.to_f32()), heading, radius, shield_hull: shield_hull.copied(), faction, def: Some(u.def) });
     }
 }
 
@@ -274,6 +279,7 @@ pub(super) fn spawn_impacts(
     mut seen: ResMut<Seen>,
     profile: Option<Res<RenderProfile>>,
     effects: Option<Res<ProfileEffects>>,
+    stock_cap: Option<Res<super::stock_shield_hits::CapLoadState>>,
     fog: Option<Res<crate::render::fog::FogState>>,
     mut explosions: Option<ResMut<super::stock_explosions::ExplosionQueue>>,
     mut store: Option<ResMut<super::stock_flares::NodeParticles>>,
@@ -284,6 +290,8 @@ pub(super) fn spawn_impacts(
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
+    // The Stock look falls back to the Refit ripple for shield hits when the mount has no usable cap.
+    let ripple = shell || stock_cap.is_some_and(|cap| cap.unavailable());
     // #1153: under Stock the explosion of a unit whose definition resolves is `stock_explosions.rs`', and the hull hit
     // is `stock_hull_hits.rs`' spark (Refit's streaks are not drawn then).
     let stock = super::stock_explosions::stock_explosions(profile.as_deref(), effects.as_deref());

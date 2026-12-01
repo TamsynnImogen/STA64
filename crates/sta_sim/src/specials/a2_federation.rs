@@ -293,9 +293,7 @@ impl Sim {
                         until: self.tick.saturating_add(rule.duration.max(1)),
                     });
                     if rule.effect != A2Effect::TranswarpGate {
-                        self.apply_movement(source.owner, &crate::command::Order::Move {
-                            units: vec![source.id], to: entry, queue: false,
-                        });
+                        self.apply_movement(source.owner, &crate::command::Order::move_to(vec![source.id], entry, false));
                     }
                     true
                 }

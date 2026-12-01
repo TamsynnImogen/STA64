@@ -1932,6 +1932,7 @@ mod tests {
         let g = grid(&f, Page::Build);
         assert_eq!(g[1].look, Look::Locked);
         assert!(g[1].verbose.as_deref().unwrap().starts_with("needs fx_station. Cost:"));
+        assert!(matches!(&g[1].requirements[..], [Unmet::Missing(_)]));
         // The stock palette draws the same item dark in its slot and keeps its tooltip (measured, frame, modded bench);
         // a dark item is a disabled widget, which a click does not start (what the original does on a click: not
         // captured, so no action: INTERIM).

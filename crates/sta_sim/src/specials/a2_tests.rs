@@ -597,3 +597,58 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
     assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(160));
     assert_eq!(sim.view().unit(far).unwrap().hull[0], fixed(200));
 }
+
+/// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
+/// The stock special weapons added three things the pass reads (#1471): a seat's intel on
+/// another seat's craft, a jammed sensor system's override range, and an allied cloak aura. Each
+/// is changed here with nothing else the pass reads changing (no craft moves), so a memo filled
+/// before the effect would answer with the old sight if its inputs left the effect out.
+#[test]
+fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
+    use crate::relations::Diplomacy;
+    use crate::sensors::{Memo, Sight, compute, compute_memo};
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let fresh = |sim: &Sim| -> Sight {
+        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+    };
+    let memoised = |memo: &mut Memo, sim: &Sim| -> Sight {
+        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+    };
+    let check = |sim: &mut Sim, cast: Command, what: &str| {
+        let mut memo = Memo::default();
+        let before = memoised(&mut memo, sim);
+        sim.step(&[cast]);
+        let after = fresh(sim);
+        assert_ne!(after, before, "{what}: the effect changes what a seat sees");
+        assert_eq!(memoised(&mut memo, sim), after, "{what}: the memo answers as a fresh pass");
+    };
+
+    // Intel: a spy on one enemy craft lends its sensors to the caster's seat.
+    let spy = special("spy", A2Effect::Stock(StockSpecial::RomulanSpy), A2Target::Entity, false);
+    let mut scout = ship("scout", &["spy"]);
+    scout.sensor = fixed(90);
+    let db = ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(scout).unit(ship("target", &[])).weapon(spy).build().unwrap();
+    let mut sim = setup(db);
+    let scout = spawn(&mut sim, "scout", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 70);
+    spawn(&mut sim, "target", 1, 220);
+    check(&mut sim, cast(0, scout, 0, Target::Entity(target)), "intel");
+
+    // A jammed sensor system: the target's seat no longer sees the caster.
+    let mut sim = world();
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 75);
+    sim.step(&[]);
+    check(&mut sim, cast(0, caster, 1, Target::Entity(target)), "jamming");
+
+    // A cloak aura: the enemy seat no longer sees the craft inside it.
+    let aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("cloaker", &["aura"])).unit(ship("target", &[])).weapon(aura).build().unwrap();
+    let mut sim = setup(db);
+    let cloaker = spawn(&mut sim, "cloaker", 0, 0);
+    spawn(&mut sim, "target", 1, 100);
+    sim.step(&[]);
+    check(&mut sim, cast(0, cloaker, 0, Target::None), "cloak aura");
+}

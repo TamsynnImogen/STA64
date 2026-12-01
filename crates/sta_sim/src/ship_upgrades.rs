@@ -248,7 +248,7 @@ mod tests {
         let mut restored = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
         let mut old = bytes;
         assert_eq!(old.pop(), Some(0));
-        old[4..6].copy_from_slice(&61u16.to_le_bytes());
+        old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
         let legacy = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         let mut legacy = Sim::from_snapshot(&legacy.snapshot(), Some(db)).unwrap();
         sim.despawn(shooter, None);
@@ -297,7 +297,7 @@ mod tests {
 
         let mut legacy = sim.snapshot();
         legacy.pop();
-        legacy[4..6].copy_from_slice(&61u16.to_le_bytes());
+        legacy[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
         let old_hash = sta_content::ContentDigest::from_entries(db.digest().entries().iter()
             .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64();
         legacy[10..18].copy_from_slice(&old_hash.to_le_bytes());
@@ -367,8 +367,10 @@ mod tests {
         let mut old = sim.snapshot();
         let current = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         assert_eq!(current.unit(ship).unwrap().shields.max, n(100), "preserve authored changes in current saves");
-        old[4..6].copy_from_slice(&60u16.to_le_bytes());
-        old.pop(); // Format 60 predates the in-flight weapon damage cutoff.
+        // Format 61 predates the stock special weapons: the earlier shield capacity rule, and no
+        // in-flight weapon damage cutoff record.
+        old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
+        old.pop();
         let mut restored = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
 
