@@ -11,6 +11,7 @@ sta_vfs.workspace = true
 sta_assets.workspace = true
 sta_bzn.workspace = true
 sta_mission.workspace = true
+sta_mission_convert.workspace = true
 sta_surface.workspace = true
 sta_odf.workspace = true
 sta_sim.workspace = true
@@ -36,6 +37,7 @@ perf-trace = ["bevy/trace", "bevy/debug"]
 winresource = "0.1.34"
 
 [dev-dependencies]
+sta_testkit.workspace = true
 naga = { version = "30.0.1", features = ["wgsl-in"] }
 png = "0.18"
 

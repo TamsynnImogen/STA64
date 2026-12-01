@@ -255,6 +255,12 @@ impl SpriteFont {
                 y += h * scale.y;
                 continue;
             }
+            // The stock text routine (`round_up` is its mark: only the stock path passes it) skips a code
+            // below the space with no advance and nothing drawn, instead of showing it as `?`. Grade: read
+            // from the executable, static; not measured. A line break is the one control code STA64 keeps.
+            if round_up && (ch as u32) < 0x20 {
+                continue;
+            }
             let code = windows_1252(ch);
             let found = self
                 .glyph(code)
@@ -1631,9 +1637,6 @@ impl Plugin for SpriteFontPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-
-    const HEROIC: &str = "/home/cedric/Games/Heroic";
 
     const SAMPLE: &str = "sprite_table\n@referenceWidth=256\n@referenceHeight=128\n\n@animation f_a_uv\noffset 3 0.0 step\n@keyframes\n0\t0\t# \n10\t0\t#!\n20\t0\t#\"\n\n@animation f_a_w\nwidth 3 0.0 step\n@keyframes\n5\n8.5\n6\n\n@animation f_b_uv\noffset 2 0.0 step\n@keyframes\n0\t30\n12\t30\n\n@animation f_b_w\nwidth 2 0.0 step\n@keyframes\n7\n9\n\npagea\ttex_a\t\t0\t0\t0\t12\t@anim=f_a_uv\t@anim=f_a_w\npageb\ttex_b\t\t0\t0\t0\t12\t@anim=f_b_uv\t@anim=f_b_w\n";
 
@@ -2066,7 +2069,7 @@ mod tests {
 
     /// `(label, install root, active mod)` for every install this machine may have.
     fn installs() -> Vec<(String, std::path::PathBuf, Option<String>)> {
-        let roots = Path::new(HEROIC).join("Star Trek Armada II Fleet Operations Roots");
+        let roots = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
         let mut v = vec![
             (
                 "FO4".to_owned(),
@@ -2081,28 +2084,22 @@ mod tests {
             ("Roots".to_owned(), roots, None),
             (
                 "FO".to_owned(),
-                Path::new(HEROIC).join("Star Trek Armada II Fleet Operations"),
+                sta_testkit::game_root("Star Trek Armada II Fleet Operations"),
                 None,
             ),
             (
                 "DW".to_owned(),
-                Path::new(HEROIC).join("Star Trek Armada II Dominion War"),
+                sta_testkit::game_root("Star Trek Armada II Dominion War"),
                 None,
             ),
             (
                 "A2".to_owned(),
-                Path::new(HEROIC).join("Star Trek Armada II (Stock)"),
+                sta_testkit::game_root("Star Trek Armada II (Stock)"),
                 None,
             ),
         ];
-        if let Ok(root) = std::env::var("STA64_TEST_INSTALL") {
-            v.push((
-                "env".into(),
-                root.into(),
-                std::env::var("STA64_TEST_MOD")
-                    .ok()
-                    .filter(|m| !m.is_empty()),
-            ));
+        if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+            v.push(("env".into(), found.root, found.active_mod));
         }
         v
     }
@@ -2181,7 +2178,7 @@ mod tests {
     /// (texture and reference sizes are equal, so source texels are texture pixels).
     #[test]
     fn fo4_fontsmall_lays_out_known_strings() {
-        let roots = Path::new(HEROIC).join("Star Trek Armada II Fleet Operations Roots");
+        let roots = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
         let Ok(vfs) = Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else {
             eprintln!("FO4 not installed: skipped");
             return;
@@ -2236,7 +2233,7 @@ mod tests {
     /// FontMedium/FontLarge/FontVeryLarge (strips cut for other sizes) do not.
     #[test]
     fn fo4_fonts_fit_or_are_rejected() {
-        let roots = Path::new(HEROIC).join("Star Trek Armada II Fleet Operations Roots");
+        let roots = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
         let Ok(vfs) = Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else {
             eprintln!("FO4 not installed: skipped");
             return;
@@ -2970,7 +2967,7 @@ mod tests {
     /// ASCII glyph has a non-empty rectangle inside its texture (letters and digits have ink). Asserts general rules only; nothing of the files is kept.
     #[test]
     fn armada_i_installed_fonts_load() {
-        let root = Path::new(HEROIC).join("Star Trek Armada");
+        let root = sta_testkit::game_root("Star Trek Armada");
         let Ok(vfs) = Vfs::mount_install(&root, None) else {
             eprintln!("Armada I not installed: skipped");
             return;
@@ -3113,6 +3110,23 @@ mod tests {
         // Without rounding the pen advances by the exact scaled width, as before.
         let exact: Vec<f32> = f.layout_xy("abc", Vec2::splat(1.2), false).quads.iter().map(|q| q.rect[0]).collect();
         assert_eq!(exact, f.layout("abc", 1.2).quads.iter().map(|q| q.rect[0]).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_stock_routine_skips_a_control_code_with_no_advance() {
+        let f = authored("f", 10.0, 5.5, None);
+        let scale = Vec2::splat(1.2);
+        for text in ["a\tb", "a\u{1}b\u{1f}", "a\r"] {
+            let plain = text.chars().filter(|c| (*c as u32) >= 0x20).collect::<String>();
+            let (got, want) = (f.layout_xy(text, scale, true), f.layout_xy(&plain, scale, true));
+            assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
+            assert_eq!(got.width, want.width, "{text:?}");
+        }
+        // A line break stays a line break.
+        assert_eq!(f.layout_xy("a\nb", scale, true).quads.len(), 2);
+        // Every other path keeps drawing the substitute glyph for the code, as before.
+        assert_eq!(f.layout_xy("a\tb", scale, false).quads.len(), 3);
+        assert_eq!(f.layout("a\tb", 1.0).quads.len(), 3);
     }
 
     fn resolve_app(fonts: SpriteFonts, canvas: StockTextCanvas) -> App {

@@ -4,9 +4,9 @@
 //! and, for every hidden cell of the scan grid, copies a texel of the layer's pattern
 //! texture into it: `Gshroud` for ground never in sight, `Gfog` for ground seen before
 //! but not in sight now (`map_shroud`/`map_fog` in `gui_global.spr`; the file names
-//! come from `minimapShroudSprite` and `minimapFogSprite`). Both are flat in Fleet Ops
-//! (shroud 30,36,50, fog 8,8,8) and the Classic mod's fog is a dim teal pattern; the
-//! colours here are the mounted mod's own texels, so every mod and game is data. The
+//! come from `minimapShroudSprite` and `minimapFogSprite`). The colours here are the
+//! mounted mod's own texels (read from data: the mean of each texture), so every mod and
+//! game is data; a texture the mount lacks falls back to a code constant. The
 //! shroud is opaque; the fog lets the map show through at [`FOG_ALPHA`] (Refit's
 //! measured match to stock).
 //!
@@ -234,7 +234,6 @@ impl Plugin for RadarFogPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     /// A 4 x 4 cell grid over (0,0)..(4*CELL, 4*CELL): the lower left quadrant visible,
     /// the lower right explored, the rest never seen.
@@ -409,8 +408,8 @@ mod tests {
     /// Install-gated: the mounted mods' own textures give the colours.
     #[test]
     fn installs_give_their_own_colours() {
-        let roots = Path::new("/home/cedric/Games/Heroic/Star Trek Armada II Fleet Operations Roots");
-        let colours = |m: Option<&str>| Vfs::mount_install(roots, m).ok().map(|v| FogColours::read(&v));
+        let roots = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
+        let colours = |m: Option<&str>| Vfs::mount_install(&roots, m).ok().map(|v| FogColours::read(&v));
         if let Some(c) = colours(Some("Fleet Ops 4.0")) {
             assert_eq!((c.fog, c.shroud), ([8, 8, 8], [30, 36, 50]));
         }

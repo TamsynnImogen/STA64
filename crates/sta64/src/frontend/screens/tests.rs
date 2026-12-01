@@ -803,7 +803,7 @@ fn installed_mods_come_from_the_data_folder() {
 #[test]
 fn disabled_entries_do_not_click() {
     let mut app = app();
-    // Single player's Load game is off.
+    // Single player has disabled campaign entries.
     go(&mut app, Screen::SinglePlayer);
     let off = app.world_mut().query::<(Entity, &WidgetState)>().iter(app.world()).find(|(_, s)| **s == WidgetState::Disabled).unwrap().0;
     click(app.world_mut(), off);
@@ -1028,11 +1028,9 @@ fn setup_renders_race_captions_and_refreshes_strings_without_replacing_ids() {
 
 #[test]
 fn installed_race_display_keys_resolve_federation_caption() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else {
-        eprintln!("SKIP: set STA64_TEST_INSTALL and STA64_TEST_MOD for installed race captions");
-        return;
-    };
-    let active = std::env::var("STA64_TEST_MOD").ok();
+    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let root = found.root_string();
+    let active = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (races, warnings) = Races::load(&vfs, &index);

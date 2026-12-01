@@ -171,6 +171,7 @@ impl Room {
                     units,
                     to,
                     queue: self.rng.below(4) == 0,
+                    mode: None,
                 }
             }
             3 => Order::Stop { units },
@@ -596,6 +597,7 @@ fn dropping_a_silent_seat_lets_the_rest_play_on() {
                     units: vec![unit],
                     to: Vec3::from_f32([5.0, 0.0, 5.0]),
                     queue: false,
+                    mode: None,
                 }),
             });
         }
@@ -703,6 +705,7 @@ fn run_with_dropped_order(
             units: vec![unit],
             to: Vec3::from_f32([-400.0, 0.0, 300.0]),
             queue: false,
+            mode: None,
         }),
     });
     // The victim never applies it.
@@ -1198,7 +1201,9 @@ fn a_dropped_order_is_localised_to_tick_section_entity_and_command() {
     assert_eq!(d.detected_at, Some(applied + 3));
     assert_eq!(d.sections.iter().map(|s| s.section).collect::<Vec<_>>(), ["movement"]);
     let rows = &d.sections[0].rows;
-    assert!(rows.iter().all(|x| x.entity == Some(unit)), "{rows:?}");
+    // Every non-group row belongs to `unit`; a sibling in `unit`'s movement group may also
+    // differ on its `"group"` row once `unit` leaves (SIM-76, ADR 0011 G9, G10).
+    assert!(rows.iter().all(|x| x.entity == Some(unit) || x.field == "group"), "{rows:?}");
     // Peer 0 (a) heads for the order's destination (-400, 300); the victim (b) does not.
     let row = rows.iter().find(|x| x.field == "target").expect("the target differs");
     assert!(row.values[0].as_deref().is_some_and(|v| v.starts_with("-400.0000") && v.contains("300.0000 ")), "{row:?}");

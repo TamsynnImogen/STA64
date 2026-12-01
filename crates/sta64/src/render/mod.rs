@@ -9,7 +9,9 @@ pub mod decals;
 pub mod construction;
 pub mod cull;
 pub mod fog;
+pub mod fog_objects;
 pub mod fx;
+pub mod safe_mode;
 pub mod hulls;
 pub mod lod_switch;
 pub mod map_grid;
@@ -31,6 +33,7 @@ pub mod reveal;
 pub mod rock;
 pub mod shader_shadow;
 pub mod shadows;
+pub mod shot_director;
 pub mod space;
 pub mod spin;
 pub mod stock;
@@ -39,6 +42,7 @@ pub mod strategic;
 pub mod surfaces;
 pub mod textures;
 pub mod units;
+pub mod wireframe;
 
 #[cfg(test)]
 mod clock_guard;

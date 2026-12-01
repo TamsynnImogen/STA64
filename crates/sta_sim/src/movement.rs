@@ -33,6 +33,9 @@ pub(crate) mod approach_tests;
 #[cfg(test)]
 mod gravity_tests;
 #[cfg(test)]
+#[path = "movement/order_burst_tests.rs"]
+mod order_burst_tests;
+#[cfg(test)]
 #[path = "movement/formation_leader_tests.rs"]
 mod formation_leader_tests;
 
@@ -82,6 +85,11 @@ impl Movement {
         self.edit(id, |c| c.waypoints.clear());
     }
 
+    /// Add a leg after the queued ones.
+    pub(crate) fn push_waypoint(&mut self, id: EntityId, leg: Vec3) {
+        self.edit(id, |c| c.waypoints.push(leg));
+    }
+
     /// Replace the legs after the current target (a patrol's lap).
     pub(crate) fn set_waypoints(&mut self, id: EntityId, legs: Vec<Vec3>) {
         self.edit(id, |c| c.waypoints = legs);
@@ -129,8 +137,9 @@ impl Movement {
 
 /// Slot offsets `(forward, lateral)` for `n` units of formation `kind`,
 /// centred on the destination. `lateral` is to the unit's right (+X when
-/// facing +Z).
-fn slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
+/// facing +Z). Used as the SIM-02 fallback when content ships no formation
+/// data (ADR 0011 G3).
+pub(crate) fn fallback_slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
     let gap = spacing();
     let half = Fixed::from_int(n as i32 - 1) / Fixed::from_int(2);
     (0..n)
@@ -152,6 +161,11 @@ fn slots(kind: u8, n: usize) -> Vec<(Fixed, Fixed)> {
 }
 
 impl Sim {
+    /// Queued course (waypoints and formation preference) of `id`, if any.
+    pub fn course(&self, id: EntityId) -> Option<&Course> {
+        self.movement.course(id)
+    }
+
     /// Run after the whole command batch and after late target writers. A later
     /// ForceOntoMap edit in the same batch therefore governs every resolved leg.
     pub(crate) fn constrain_targets(&mut self) {
@@ -177,17 +191,8 @@ impl Sim {
         // Players order their own units; scripts and the bench any unit.
         // Units that are gone, not the player's or unable to move are
         // skipped; the order is rejected only when none is left.
-        let mut ids: Vec<EntityId> = units
-            .iter()
-            .copied()
-            .filter(|&id| {
-                (matches!(order, Order::Stop { .. }) || !self.production.is_welding(id))
-                    && self.unit(id)
-                    .is_some_and(|u| u.orderable() && (!player.is_player() || u.owner == player))
-            })
-            .collect();
-        ids.sort();
-        ids.dedup();
+        // (`movers` in `group.rs` is this filter.)
+        let ids = self.movers(player, units, matches!(order, Order::Stop { .. }));
         if ids.is_empty() {
             return false;
         }
@@ -197,7 +202,7 @@ impl Sim {
             self.watchdog.remove(id);
         }
         match *order {
-            Order::Move { to, queue, .. } => self.move_group(&ids, to, queue),
+            Order::Move { to, queue, mode, .. } => self.move_group(&ids, to, queue, mode),
             Order::Stop { .. } => {
                 for &id in &ids {
                     self.set_target(id, None);
@@ -205,7 +210,7 @@ impl Sim {
                 }
             }
             Order::Formation { kind, .. } => {
-                if kind > FORM_WEDGE {
+                if !self.formation_kind_valid(kind) {
                     return false;
                 }
                 for &id in &ids {
@@ -231,54 +236,24 @@ impl Sim {
                 unit.omega = Fixed::ZERO;
             }
             self.movement.clear(id);
+            self.leave_group(id);
         }
     }
 
-    fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool) {
-        let kind = self
-            .movement
-            .course(ids[0])
-            .map_or(FORM_NONE, |c| c.formation);
-        let dests = self.destinations(ids, to, kind);
-        for (&id, dest) in ids.iter().zip(dests) {
+    fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool, mode: Option<crate::command::MoveMode>) {
+        // SIM-76..SIM-79 (ADR 0011 G1-G5): build movement group(s) and compute each craft's route.
+        let routes = self.plan_group_move(ids, to, queue, mode);
+        for (id, pts) in routes {
+            let Some(&first) = pts.first() else { continue };
             // An attacking craft is busy: a queued leg waits for the attack (SIM-36).
             let idle = self.unit(id).is_some_and(|u| u.target.is_none()) && self.weapons.attack_of(id).is_none();
             if queue && !idle {
-                self.movement.edit(id, |c| c.waypoints.push(dest));
+                self.movement.edit(id, |c| c.waypoints.extend(pts));
             } else {
-                self.set_target(id, Some(dest));
-                self.movement.edit(id, |c| c.waypoints.clear());
+                self.set_target(id, Some(first));
+                self.movement.set_waypoints(id, pts[1..].to_vec());
             }
         }
-    }
-
-    /// Where each of `ids` (ascending, all present) goes for a move to `to`.
-    fn destinations(&self, ids: &[EntityId], to: Vec3, kind: u8) -> Vec<Vec3> {
-        if kind == FORM_NONE || ids.len() < 2 {
-            return vec![to; ids.len()];
-        }
-        let n = Fixed::from_int(ids.len() as i32);
-        let (mut sx, mut sz) = (Fixed::ZERO, Fixed::ZERO);
-        for &id in ids {
-            let p = self.unit(id).map_or(Vec3::ZERO, |u| u.pos);
-            sx = sx + p.x;
-            sz = sz + p.z;
-        }
-        let (dx, dz) = (to.x - sx / n, to.z - sz / n);
-        let len = (dx * dx + dz * dz).sqrt();
-        let (fx, fz) = if len == Fixed::ZERO {
-            (Fixed::ZERO, Fixed::ONE)
-        } else {
-            (dx / len, dz / len)
-        };
-        slots(kind, ids.len())
-            .into_iter()
-            .map(|(fwd, lat)| Vec3 {
-                x: to.x + fx * fwd + fz * lat,
-                y: to.y,
-                z: to.z + fz * fwd - fx * lat,
-            })
-            .collect()
     }
 
     /// After the units have stepped: units that reached their leg take the
@@ -393,6 +368,7 @@ mod tests {
                     units: ids(&[a]),
                     to: v(0, 0, 600),
                     queue: false,
+                    mode: None,
                 },
             ),
             order(
@@ -402,6 +378,7 @@ mod tests {
                     units: ids(&[a]),
                     to: v(500, 20, 600),
                     queue: true,
+                    mode: None,
                 },
             ),
             order(
@@ -411,6 +388,7 @@ mod tests {
                     units: ids(&[a]),
                     to: v(500, 0, -200),
                     queue: true,
+                    mode: None,
                 },
             ),
         ];
@@ -456,6 +434,7 @@ mod tests {
                     units: ids(&[1]),
                     to: v(0, 0, 300),
                     queue: true,
+                    mode: None,
                 },
             ), // idle: starts at once
             order(
@@ -465,6 +444,7 @@ mod tests {
                     units: ids(&[1]),
                     to: v(300, 0, 300),
                     queue: true,
+                    mode: None,
                 },
             ),
         ];
@@ -489,6 +469,7 @@ mod tests {
                     units: ids(&[1]),
                     to,
                     queue,
+                    mode: None,
                 },
             )
         };
@@ -536,6 +517,7 @@ mod tests {
                     units: ids(&[1, 2, 3]),
                     to: v(0, 0, 1000),
                     queue: false,
+                    mode: None,
                 },
             ),
         ];
@@ -549,18 +531,27 @@ mod tests {
             (1..=3).all(|i| s.unit(EntityId(i)).unwrap().target.is_none())
         })
         .expect("never arrived");
-        assert_eq!(
-            [pos(&sim, 1), pos(&sim, 2), pos(&sim, 3)],
-            [t[0], t[1], t[2]]
-        );
+        let leader_h = sim.unit(EntityId(1)).unwrap().heading;
+        let rot = |lat: i32| crate::group::rotate_offset(v(lat, 0, 0), leader_h);
+        let expected = [
+            t[0],
+            Vec3 { x: t[0].x + rot(60).x, y: t[0].y, z: t[0].z + rot(60).z },
+            Vec3 { x: t[0].x + rot(120).x, y: t[0].y, z: t[0].z + rot(120).z },
+        ];
+        assert_eq!(pos(&sim, 1), t[0]);
+        for (i, exp) in expected.iter().enumerate().skip(1) {
+            let p = pos(&sim, i as u32 + 1);
+            let err = ((p.x - exp.x) * (p.x - exp.x) + (p.z - exp.z) * (p.z - exp.z)).sqrt();
+            assert!(err < Fixed::from_f64(0.01), "unit {} slot error {err:?}", i + 1);
+        }
     }
 
     #[test]
     fn formation_layouts() {
-        let col = slots(FORM_COLUMN, 3);
+        let col = fallback_slots(FORM_COLUMN, 3);
         assert_eq!(col[0].0, spacing());
         assert_eq!(col[2].0, -spacing());
-        let wedge = slots(FORM_WEDGE, 3);
+        let wedge = fallback_slots(FORM_WEDGE, 3);
         assert_eq!(wedge[0], (Fixed::ZERO, Fixed::ZERO));
         assert_eq!(wedge[1].1, -wedge[2].1);
         assert_eq!(wedge[1].0, wedge[2].0);
@@ -628,6 +619,7 @@ mod tests {
                     units: ids(&[1]),
                     to,
                     queue: true,
+                    mode: None,
                 },
             )
         };

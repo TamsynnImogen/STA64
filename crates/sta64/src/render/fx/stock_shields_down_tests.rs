@@ -390,6 +390,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
     app.insert_resource(SpriteTables(Arc::new(sheet_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     app.add_systems(Update, (attach_visuals, animate).chain());
+    crate::render::safe_mode::register_mesh_guard(&mut app);
 
     let eye = Vec3::new(0.0, 0.0, 64.0 / (std::f32::consts::FRAC_PI_8).tan());
     let mut target = Image::new_target_texture(128, 128, TextureFormat::Rgba8UnormSrgb, None);
@@ -461,11 +462,9 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
 /// Skips without an install.
 #[test]
 fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else {
-        eprintln!("SKIP: STA64_TEST_INSTALL names no install");
-        return;
-    };
-    let m = std::env::var("STA64_TEST_MOD").ok().filter(|m| !m.is_empty());
+    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let root = found.root_string();
+    let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
     let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, MODEL, "test") else {
         panic!("the shields-down model {MODEL} is not in the install at {root}");
@@ -480,5 +479,15 @@ fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
         let (anim, _) = b.flipbook.as_ref().unwrap_or_else(|| panic!("band {} names no flipbook", b.name));
         assert!(table.animation(anim).is_some(), "band {}: the flipbook {anim} is in no sprite table", b.name);
         assert!(b.keys.as_ref().is_some_and(|(period, k)| *period > 0.0 && k.len() > 1), "band {} has no channel", b.name);
+    }
+}
+
+/// Every band's mesh carries the attributes the stock shot material reads (#1418).
+#[test]
+fn every_band_mesh_carries_the_attributes_the_material_reads() {
+    let geo = band_geometry(&authored_model()).unwrap();
+    assert!(!geo.bands.is_empty());
+    for b in &geo.bands {
+        assert!(crate::render::fx::stock_shots::missing_attributes(&b.mesh).is_empty());
     }
 }

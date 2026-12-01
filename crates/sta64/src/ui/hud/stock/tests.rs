@@ -437,11 +437,13 @@ fn personnel_flags_and_zero_rectangles_suppress_only_authored_labels() {
 /// readouts exist; a live PlayerView supplies their values without rebuilding them.
 #[test]
 fn installed_sta2_classic_personnel_respects_race_cfg() {
-    let (Some(root), Ok(mode)) = (std::env::var_os("STA64_TEST_INSTALL"), std::env::var("STA64_TEST_MOD")) else {
-        eprintln!("SKIP: set STA64_TEST_INSTALL and STA64_TEST_MOD=STA2 Classic");
+    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let root = found.root.clone();
+    let mode = found.mod_string();
+    if mode != "STA2 Classic" {
+        sta_testkit::skip("set STA64_TEST_ROOTS_MOD=STA2 Classic (this test needs that mod)");
         return;
-    };
-    if mode != "STA2 Classic" { return; }
+    }
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(&mode)).unwrap();
     for (cfg_name, crew_visible) in [
         ("gui_fed.cfg", true), ("gui_kli.cfg", true), ("gui_rom.cfg", true),
@@ -794,6 +796,26 @@ fn no_selection_hover_uses_low_offset_and_missing_or_hidden_targets_clear_stats(
     *app.world_mut().resource_mut::<HudFeed>() = feed;
     app.update();
     assert_eq!(info_bar_label(&mut app, Crew).unwrap().3, Visibility::Hidden);
+}
+
+/// The strip does not depend on how long the pointer has rested: the short and the verbose tooltip phase leave it as it
+/// is (measured, frame, modded bench, one launch; it holds by construction, this pins it).
+#[test]
+fn the_strip_is_the_same_through_the_tooltip_phases() {
+    use infobar::InfoBarField::{Name, Hull, Shields, Crew, Energy};
+    let mut app = populated_info_bar(false, "");
+    let mut feed = app.world().resource::<HudFeed>().clone();
+    feed.selected.clear();
+    *app.world_mut().resource_mut::<HudFeed>() = feed;
+    app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(2));
+    app.update();
+    let read = |app: &mut App| [Name, Hull, Shields, Crew, Energy].map(|f| info_bar_label(app, f).map(|l| (l.1, l.2, l.3)));
+    let first = read(&mut app);
+    assert!(first.iter().flatten().any(|l| !l.0.is_empty()), "the strip is filled");
+    for _ in 0..240 {
+        app.update();
+    }
+    assert_eq!(read(&mut app), first);
 }
 
 fn tiered_info_config() -> HudConfig {
@@ -1385,6 +1407,56 @@ fn native_formation_choices_keep_odf_identity_and_cannot_queue_orders() {
     assert!(shown.iter().any(|b| b.act == Act::Back));
     assert!(!shown.iter().any(|b| matches!(b.act, Act::Formation(_))));
     assert!(buttons(&feed, Page::Top, &native).iter().any(|b| b.act == Act::Stop));
+}
+
+#[test]
+fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
+    let db = std::sync::Arc::new(sta_content::fake::db_with_formations());
+    let f = feed(&db);
+    let mut native = NativeCommands::default();
+    for (odf, param, preferred) in [
+        ("wall", Some(1), [0, 0]),
+        ("xfrm", Some(3), [1, 0]),
+        ("sheet", Some(4), [2, 0]),
+        ("xform", Some(9), [0, 1]),
+    ] {
+        native.commands.insert(odf.into(), NativeCommand {
+            odf: format!("{odf}.odf"),
+            command: "SET_FORMATION".into(),
+            button: odf.into(),
+            preferred: Some(preferred),
+            menu: None,
+            source: Vec::new(),
+            param,
+            tooltip: Some(format!("{odf}_TIP")),
+            verbose: None,
+            normal: None,
+            hovered: None,
+            pressed: None,
+            disabled: None,
+            active: None,
+        });
+    }
+    let shown = buttons(&f, Page::Formations, &native);
+    let wall = shown.iter().find(|b| b.sprite_names == ["b_wall"]).unwrap();
+    assert_eq!(wall.act, Act::Formation(sta_sim::group::content_formation_kind(0).unwrap()));
+    assert_eq!(wall.look, Look::Ready);
+    assert!(!wall.keep_label);
+
+    let xfrm = shown.iter().find(|b| b.sprite_names == ["b_xfrm"]).unwrap();
+    assert_eq!(xfrm.act, Act::Formation(sta_sim::group::built_in_formation_kind(sta_content::BuiltIn::X)));
+    assert_eq!(xfrm.look, Look::Ready);
+    assert!(!xfrm.keep_label);
+
+    let sheet = shown.iter().find(|b| b.sprite_names == ["b_sheet"]).unwrap();
+    assert_eq!(sheet.act, Act::Formation(sta_sim::group::built_in_formation_kind(sta_content::BuiltIn::Sheet)));
+    assert_eq!(sheet.look, Look::Ready);
+    assert!(!sheet.keep_label);
+
+    let xform = shown.iter().find(|b| b.sprite_names == ["b_xform"]).unwrap();
+    assert_eq!(xform.act, Act::NativeFormation("xform".into()));
+    assert_eq!(xform.look, Look::Locked);
+    assert!(!xform.keep_label);
 }
 
 #[test]
@@ -2054,6 +2126,59 @@ fn a_layout_that_declares_the_window_off_or_not_at_all_gets_no_window() {
     }
 }
 
+fn picture_visibility(app: &mut App) -> Vec<Visibility> {
+    app.world_mut().query_filtered::<&Visibility, With<crate::render::action_camera::ActionPicture>>().iter(app.world()).copied().collect()
+}
+
+/// The "Cinematic window" setting (read from the executable, static): on shows the live picture, off shows only the
+/// still under it, and the cameras (which run only while the picture is visible) stop.
+#[test]
+fn the_cinematic_window_setting_shows_the_live_picture_or_only_the_still() {
+    use crate::frontend::screens::Settings;
+    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, true);
+    app.update();
+    assert_eq!(picture_visibility(&mut app), vec![Visibility::Inherited], "no setting resource: shown");
+    app.insert_resource(Settings { cinematic_window: false, ..default() });
+    app.update();
+    assert_eq!(picture_visibility(&mut app), vec![Visibility::Hidden], "off: the live picture is hidden");
+    assert_eq!(art_named(&mut app, "cine_still").len(), 1, "and the still under it stays");
+    assert_eq!(art_named(&mut app, "cine_frame").len(), 3, "and the frame");
+    app.insert_resource(Settings { cinematic_window: true, ..default() });
+    app.update();
+    assert_eq!(picture_visibility(&mut app), vec![Visibility::Inherited], "on again");
+}
+
+/// A double click on the Armada II window's picture swaps the views (read from the executable, static), a single
+/// click does not; the interval is the selection's (INTERIM). Time is stepped by hand.
+#[test]
+fn a_double_click_on_the_picture_swaps_the_views_and_a_single_click_does_not() {
+    use bevy::time::TimeUpdateStrategy;
+    let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, true);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+        .init_resource::<crate::input::camera_tactical::TacticalView>();
+    app.update();
+    let picture = app.world_mut().query_filtered::<Entity, With<crate::render::action_camera::ActionPicture>>().single(app.world()).unwrap();
+    let swapped = |app: &mut App| app.world_mut().resource_mut::<crate::input::camera_tactical::TacticalView>().take_toggle_request();
+    click(app.world_mut(), picture);
+    app.update();
+    assert!(!swapped(&mut app), "one click: no swap");
+    // The second click 0.1 s later: a double click.
+    click(app.world_mut(), picture);
+    app.update();
+    assert!(swapped(&mut app), "two clicks inside the interval: the views swap");
+    // A double click is spent: the next click starts over.
+    click(app.world_mut(), picture);
+    app.update();
+    assert!(!swapped(&mut app));
+    // Clicks further apart than the interval are two single clicks.
+    for _ in 0..6 {
+        app.update();
+    }
+    click(app.world_mut(), picture);
+    app.update();
+    assert!(!swapped(&mut app), "a slow second click is a single click");
+}
+
 #[test]
 fn the_movie_panel_and_the_window_read_the_same_keys_and_the_window_goes_quiet_while_a_clip_plays() {
     use super::layout::HudFit;
@@ -2075,7 +2200,7 @@ fn the_movie_panel_and_the_window_read_the_same_keys_and_the_window_goes_quiet_w
 #[test]
 fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_resolves() {
     let mut ran = 0;
-    for var in ["STA64_TEST_A2_STOCK_INSTALL", "STA64_TEST_ROOTS_INSTALL", "STA64_TEST_INSTALL"] {
+    for var in ["STA64_TEST_A2_STOCK_INSTALL", "STA64_TEST_ROOTS_INSTALL"] {
         let Some(root) = std::env::var_os(var) else { continue };
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
         let tables: Vec<_> = vfs
@@ -2111,7 +2236,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
         }
     }
     if ran == 0 {
-        eprintln!("SKIP (or no layout declares the window): set STA64_TEST_A2_STOCK_INSTALL, STA64_TEST_ROOTS_INSTALL or STA64_TEST_INSTALL");
+        eprintln!("SKIP (or no layout declares the window): set STA64_TEST_A2_STOCK_INSTALL or STA64_TEST_ROOTS_INSTALL");
     }
 }
 

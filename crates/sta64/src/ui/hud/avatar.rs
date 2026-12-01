@@ -1,7 +1,6 @@
-//! Fleet Ops opens a local choice dialog for an owned craft with
-//! `showChoiceDialog` (FleetOpsHook RVAs 0x10c790 and 0x1dcebc).
-//! CommandInfoBar loads its CFG at 0x10afb8 and walks the craft's weapons in
-//! order, filling up to five special buttons (0x10ae2c).
+//! Fleet Ops opens a local choice dialog for an owned craft. Its command info bar
+//! loads its CFG and walks the craft's weapons in order, filling up to five special
+//! buttons (read from the executable, static).
 
 use bevy::{picking::Pickable, prelude::*};
 use sta_content::{ContentDb, UnitDef, WeaponDef};
@@ -311,10 +310,7 @@ mod tests {
 
     #[test]
     fn installed_fo4_avatar_choices_replace_the_local_starter() {
-        let Some(install) = std::env::var_os("STA64_TEST_INSTALL") else {
-            eprintln!("SKIP: set STA64_TEST_INSTALL to the install containing FO4");
-            return;
-        };
+        let Some(install) = crate::testsupport::install(sta_testkit::Kind::ModFamily) else { return };
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), Some("FO4")).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();

@@ -493,6 +493,130 @@ fn the_first_frame_shown_is_the_scripts_opening_shot_over_the_world_it_set_up() 
     assert!(app.world().resource::<Shown>().destroyed.is_empty(), "no destruction is shown for units that were never on screen: {:?}", app.world().resource::<Shown>().destroyed);
 }
 
+// ---- #1435: a won mission with an ending sequence leaves the match ----
+
+/// The shape of the mission that did not end: an object is removed, and later removed again (the call raises:
+/// the object is already gone), then an ending cinematic plays (it ends by its own time, or, with `skippable`, only
+/// by the player's key), then a rule that fires every tick counts the units of every team and declares the win with
+/// the current mission time. Authored here; the same calls in the same order as the failing end sequence.
+fn ending_script(cinematic_secs: f64) -> String {
+    format!(
+        "local step, gone = 0, nil\n\
+        MMM.register(function(t)\n\
+          if step == 0 and t >= 0.2 then\n\
+            step = 1\n\
+            for _, v in pairs(EntityFinder(function(e) return e:isType(Entity.Type.GameObject) end):find()) do gone = v.id break end\n\
+            A2.RemoveObject(gone)\n\
+          elseif step == 1 and t >= 0.8 then\n\
+            step = 2\n\
+            pcall(A2.RemoveObject, gone)\n\
+            Cineractive.active = true\n\
+          elseif step == 2 then\n\
+            if Cineractive.cancel or t >= 0.8 + {cinematic_secs} then Cineractive.active = false step = 3 end\n\
+          elseif step == 3 then\n\
+            if A2.CountUnits(-1, 0) >= 0 then A2.SucceedMission(A2.GetTime(), 0) end\n\
+          end\n\
+        end)\n"
+    )
+}
+
+/// Plays the mission to the end (or `frames` frames); the debrief's result and the recorded progress.
+fn play_ending(script: &str, skip_the_cinematic: bool, frames: usize) -> (App, bool) {
+    let mut app = app(with_tutorial_script(script));
+    start_direct(&mut app);
+    let mut skipped = false;
+    for _ in 0..frames {
+        app.update();
+        if skip_the_cinematic && !skipped && app.world().resource::<crate::ui::presentation::CineractiveState>().on {
+            skipped = true;
+            app.world_mut().write_message(ScriptReply::CineractiveSkipped);
+        }
+        if state(&app) == AppState::FrontEnd {
+            break;
+        }
+    }
+    let left = state(&app) == AppState::FrontEnd;
+    settle(&mut app, 4);
+    (app, left)
+}
+
+#[test]
+fn a_won_mission_with_an_ending_cinematic_leaves_the_match_and_records_one_win() {
+    for (what, skip, secs) in [("the cinematic runs out", false, 1.0), ("the player skips the cinematic", true, 1000.0)] {
+        let (app, left) = play_ending(&ending_script(secs), skip, 900);
+        let errors: Vec<String> = app.world().get_resource::<MissionHandle>().map(|h| h.with(|rt| rt.errors().to_vec())).unwrap_or_default();
+        assert!(left, "{what}: the match is left (errors {errors:?})");
+        let d = campaigns(&app).debrief.clone().unwrap_or_else(|| panic!("{what}: a debrief opens"));
+        assert_eq!(d.result, RunResult::Won, "{what}");
+        assert_eq!(app.world().resource::<Seen>().ended, 1, "{what}: the mission ended once");
+    }
+}
+
+#[test]
+fn a_lost_mission_with_an_ending_cinematic_leaves_the_match_as_a_loss() {
+    // (a win call stays in the script, never reached: a mission that cannot be won does not start)
+    let script = ending_script(1.0).replace("A2.SucceedMission(A2.GetTime(), 0)", "A2.FailMission(A2.GetTime(), 0)").replace("Cineractive.cancel or ", "") + "if false then A2.SucceedMission(0, 0) end\n";
+    let (app, left) = play_ending(&script, false, 900);
+    assert!(left);
+    assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Lost);
+}
+
+#[test]
+fn a_win_with_no_cinematic_and_a_win_called_once_leave_the_match_too() {
+    // No cinematic: the rule fires from the start of the end sequence.
+    let no_cinematic = ending_script(0.0).replace("Cineractive.active = true", "");
+    let (app, left) = play_ending(&no_cinematic, false, 900);
+    assert!(left);
+    assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Won);
+    // Declared once (not re-called every tick).
+    let once = ending_script(1.0).replace("step == 3 then", "step == 3 then step = 4");
+    let (app, left) = play_ending(&once, false, 900);
+    assert!(left);
+    assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Won);
+}
+
+#[test]
+fn a_blocked_end_warns_in_the_log_and_the_player_and_the_mission_goes_on() {
+    // A world-effect gap makes every later read a tainted one: the end is held back, never decided.
+    let script = "local done = false\nMMM.register(function(t)\n if t >= 0.3 and not done then done = true A2.NoteGap('CommandAllShips', 2) end\n if done and A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(A2.GetTime(), 0) end\nend)\n";
+    let mut app = app(with_tutorial_script(script));
+    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
+    start_direct(&mut app);
+    for _ in 0..400 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::InGame, "a held-back end does not leave the match");
+    let told = app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
+    assert_eq!(told, 1, "one notice, not one per frame: {:?}", app.world().resource::<Told>().0);
+}
+
+#[derive(Resource, Default)]
+struct Told(Vec<String>);
+
+#[test]
+fn a_held_back_end_is_told_once_per_kind_in_a_run_and_again_in_the_next_run() {
+    // A script that alternates win and loss calls over a tainted read: one notice for each kind, not one per switch.
+    let script = "local n, gap = 0, false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap then n = n + 1\n  if A2.CountUnits(-1, 0) >= 0 then if n % 2 == 0 then A2.SucceedMission(0, 0) else A2.FailMission(0, 0) end end end\nend)\n";
+    let mut app = app(with_tutorial_script(script));
+    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
+    let held = |app: &App| app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
+    start_direct(&mut app);
+    for _ in 0..300 {
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::InGame);
+    assert_eq!(held(&app), 2, "one for the win calls and one for the loss calls");
+    // Leave and play the mission again: the new run is told as well.
+    app.world_mut().write_message(LeaveMatch);
+    until(&mut app, 300, |a| state(a) == AppState::FrontEnd);
+    settle(&mut app, 4);
+    start_direct(&mut app);
+    for _ in 0..300 {
+        app.update();
+    }
+    assert_eq!(held(&app), 4, "a retry is told again");
+}
+
 #[test]
 fn a_loss_after_an_unsupported_name_is_not_counted_as_a_loss() {
     // The script touches a name STA64 does not bind, then loses.
@@ -666,7 +790,7 @@ fn build_install(mut commands: Commands, active: Res<ActiveMatch>, launch: Res<M
 
 /// A flow over an install's campaign: card `card`, its first mission, `ticks` ticks of it.
 /// Returns what the script did: (objectives in the view, the script's errors).
-fn play_install(vfs: sta_vfs::Vfs, campaigns: Campaigns, card: usize, ticks: u64) -> (ObjectivesView, Vec<String>, Vec<(String, u32)>, String) {
+pub(super) fn play_install(vfs: sta_vfs::Vfs, campaigns: Campaigns, card: usize, ticks: u64) -> (ObjectivesView, Vec<String>, Vec<(String, u32)>, String) {
     let mut app = base(campaigns);
     app.insert_resource(crate::viewer::Mounted(vfs))
         .init_resource::<crate::map::Catalogue>()
@@ -680,7 +804,7 @@ fn play_install(vfs: sta_vfs::Vfs, campaigns: Campaigns, card: usize, ticks: u64
     (view, errors, unsupported, title)
 }
 
-fn first_card_of(cs: &Campaigns) -> usize {
+pub(super) fn first_card_of(cs: &Campaigns) -> usize {
     cs.book.campaigns.iter().position(|c| cs.state(&c.id, 0) == crate::frontend::campaign::MissionState::Ready).expect("a campaign whose first mission can start")
 }
 
@@ -774,15 +898,17 @@ fn install_gated_roots_politics_by_other_means_plays_its_intro_and_never_holds_t
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// With `STA64_TEST_A2_STOCK_INSTALL` and `STA64_TEST_A2_CONVERTED` (the `--out` folder of
-/// `tools/dsl_to_lua.py`): an Armada II campaign mission from the locally converted missions,
-/// mounted as the top layer, starts from the screen flow and runs 300 ticks.
+/// With `STA64_TEST_A2_STOCK_INSTALL`: an Armada II campaign mission from the missions the in-game
+/// conversion made in a temporary data folder, mounted as the top layer, starts from the screen
+/// flow and runs 300 ticks.
 #[test]
 fn install_gated_a2_converted_mission_starts_from_the_screens_and_runs() {
-    let (Ok(root), Ok(conv)) = (std::env::var("STA64_TEST_A2_STOCK_INSTALL"), std::env::var("STA64_TEST_A2_CONVERTED")) else {
-        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL and STA64_TEST_A2_CONVERTED (a dsl_to_lua.py output folder) for the converted-mission start");
+    let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL for the converted-mission start");
         return;
     };
+    let data = temp_dir("a2conv");
+    let conv = super::convert_e2e_tests::hook_convert(Path::new(&root), &data).0;
     let mount = || {
         let mut v = sta_vfs::Vfs::mount_install(Path::new(&root), None).expect("mounts");
         v.push_dir("converted".into(), Path::new(&conv).to_path_buf()).expect("overlay");
@@ -805,6 +931,7 @@ fn install_gated_a2_converted_mission_starts_from_the_screens_and_runs() {
     eprintln!("a2: {title}: objectives {:?} / {:?}; {} script errors {:?}; unsupported {:?}", view.title, view.items.len(), errors.len(), errors.iter().take(3).collect::<Vec<_>>(), unsupported.iter().take(8).collect::<Vec<_>>());
     assert!(!unsupported.iter().any(|(k, _)| k == "Player.loadAIP"), "plan loads reach the seats: {unsupported:?}");
     std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(data);
 }
 
 /// Synthetic (no game files): a mounted conversion makes the missions the install has no
@@ -859,10 +986,10 @@ fn a_converted_folder_makes_scriptless_missions_startable_and_experimental() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// With `STA64_TEST_A2_STOCK_INSTALL` (needs `python3` and `objdump`): the stock Armada II
-/// campaign lists as startable after `tools/convert_install_missions.py`, loaded the way the
-/// game does (`load_campaigns_with` over the user data layout), and the first mission of each
-/// campaign starts from the screen flow and runs 300 ticks.
+/// With `STA64_TEST_A2_STOCK_INSTALL`: the stock Armada II campaign lists as startable after the
+/// in-game conversion (the hook, into a temporary data folder), loaded the way the game does
+/// (`load_campaigns_with` over the user data layout), and the first mission of each campaign starts
+/// from the screen flow and runs 300 ticks.
 #[test]
 fn install_gated_stock_a2_campaign_is_startable_after_conversion() {
     let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
@@ -871,10 +998,7 @@ fn install_gated_stock_a2_campaign_is_startable_after_conversion() {
     };
     let root = Path::new(&root);
     let data = temp_dir("stockdata");
-    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/convert_install_missions.py");
-    let run = std::process::Command::new("python3").arg("-I").arg(tool).arg("--install").arg(root).env("STA64_DATA_DIR", &data).output().expect("run the converter");
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    let conv = sta_mission::converted::dir_in(&data, root, None);
+    let conv = super::convert_e2e_tests::hook_convert(root, &data).0;
 
     let dir = temp_dir("stockmenu");
     let load = || {
@@ -900,8 +1024,8 @@ fn install_gated_stock_a2_campaign_is_startable_after_conversion() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
-/// With `STA64_TEST_A1_INSTALL` (needs `python3` and `objdump`): Armada I mission 1 (`fed1`),
-/// converted the way the game's converter does it, starts from the screens; its opening
+/// With `STA64_TEST_A1_INSTALL`: Armada I mission 1 (`fed1`), converted by the in-game conversion
+/// (the hook, into a temporary data folder), starts from the screens; its opening
 /// cineractive takes the camera, plays its shots and ends by the script's own rule once
 /// `isCineractiveDone` reads 1 (UI-36), and the camera is the player's again.
 #[test]
@@ -912,10 +1036,7 @@ fn install_gated_a1_fed1_leaves_its_opening_cineractive_and_gives_the_camera_bac
     };
     let root = Path::new(&root);
     let data = temp_dir("a1data");
-    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/convert_install_missions.py");
-    let run = std::process::Command::new("python3").arg("-I").arg(tool).arg("--install").arg(root).env("STA64_DATA_DIR", &data).output().expect("run the converter");
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    let conv = sta_mission::converted::dir_in(&data, root, None);
+    let conv = super::convert_e2e_tests::hook_convert(root, &data).0;
     let dir = temp_dir("a1menu");
     let vfs = sta_vfs::Vfs::mount_install(root, None).expect("mounts");
     let (cs, _) = load_campaigns_with(&vfs, Some(root), None, Some(&conv), |b| crate::frontend::campaign::ProgressStore::in_dir(&dir, b)).expect("A1 campaigns");

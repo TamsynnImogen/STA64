@@ -15,6 +15,11 @@
 //!   positive integer, later arguments only above 8 (small integers there
 //!   are team numbers), and no small integer of a call that takes a team
 //!   first (`Count...`, `SetRelation`, resource calls). The owner each had at that time is kept.
+//!   One closed allow list (#1435): a `RemoveObject` of an object that the view showed earlier and
+//!   that is gone when the call is made does not taint that object (its first argument): it asks for
+//!   what is already true, and an ownerless handle would taint every team-wide count (it blocked a
+//!   won mission's end). Every other call naming a gone object taints as before, by default. STA64's
+//!   own reasoning, INTERIM, not measured on the original.
 //! * A read (`Is...`, `Count...`, `Get...`, `Does...`) that is itself a gap call
 //!   gave no answer, so it is a tainted read.
 //! * A gap call that should have returned a handle (`BuildObject`,
@@ -80,6 +85,9 @@ pub(crate) struct Taint {
     read: RefCell<Option<String>>,
 }
 
+/// The calls whose failure on an object that is already gone taints nothing (closed list, see [`Ctx::gap`]).
+const GONE_OBJECT_OK: &[&str] = &["RemoveObject"];
+
 /// Calls whose result is an object handle.
 fn yields_handle(name: &str) -> bool {
     matches!(name, "BuildObject" | "GetHandle" | "GetFirstCraft" | "GetNextCraft" | "GetPlayerHandle")
@@ -139,6 +147,17 @@ impl Ctx {
             // Only an object the view has shown, or a pending `BuildObject`
             // token, is a handle; any other integer is a value.
             if !self.seen.contains(&id) && n < 0x4000_0000 {
+                continue;
+            }
+            // A closed allow list (#1435): the first argument of a call on `GONE_OBJECT_OK` (today only the removal
+            // of an object) is not tainted when the object was shown by the view earlier and is gone now. A
+            // removal of an object that is already gone asks for what is already true, so no effect was lost, and
+            // no team count can differ because of it. Its handle has no owner, and an ownerless handle taints every
+            // team-wide count, which blocked the win of a real mission. EVERY other call that names a gone object
+            // (a spawn, a build, an edit, a world effect, a call this code does not know) taints as before, by
+            // default; so does any object still in the view, a dying one included. Evidence: STA64's own
+            // reasoning, INTERIM (not measured on the original).
+            if i == 0 && GONE_OBJECT_OK.contains(&name) && self.seen.contains(&id) && self.unit(id).is_none() {
                 continue;
             }
             let owner = self.unit(id).map(|u| u.owner);
