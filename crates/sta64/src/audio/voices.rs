@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::time::Real;
 use sta_content::UnitDef;
 use sta_sim::event::SimEvent;
-use sta_sim::{EntityId, Fixed, PlayerId};
+use sta_sim::{EntityId, PlayerId};
 
 use super::{Resolver, play_sounds};
 use crate::app::GameSet;
@@ -189,8 +189,9 @@ fn sync_race(
     }
 }
 
+/// A station by its ODF class (`EntityKind`), not by a top speed of zero: a station can inherit a speed.
 fn is_facility(def: &UnitDef) -> bool {
-    def.movement.max_speed == Fixed::ZERO
+    sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Station
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -223,12 +223,15 @@ fn run_sfx(
                 }
             }
             SimEvent::Built { .. } if cutscene => {}
-            SimEvent::Built { builder, id } => {
-                let Some(&(pos, def, owner)) = st.seen.get(id).or_else(|| st.seen.get(builder)) else { continue };
+            SimEvent::Built { id, .. } => {
+                // The built object's own kind decides (never the builder's: a rig builds stations,
+                // a yard builds ships); a def that cannot be looked up says nothing.
+                let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
                 if me.is_some_and(|p| p != owner) {
                     continue;
                 }
-                let facility = db.unit(def).is_some_and(|u| u.movement.max_speed == Fixed::ZERO);
+                let Some(def) = db.unit(def) else { continue };
+                let facility = sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Station;
                 let names = &cfg.names;
                 want.push((if facility { names.built_facility.clone() } else { names.built_ship.clone() }, pos));
             }
@@ -300,7 +303,10 @@ mod tests {
     type Played = Vec<(String, Bus, Option<[f32; 3]>)>;
 
     fn scene(timeline: &str, local: Option<PlayerId>) -> (App, CallLog) {
-        let db = sta_content::fake::db();
+        scene_in(sta_content::fake::db(), timeline, local)
+    }
+
+    fn scene_in(db: sta_content::ContentDb, timeline: &str, local: Option<PlayerId>) -> (App, CallLog) {
         let text = timeline.replace("BEAM", &db.key("fx_beam").unwrap().0.to_string()).replace("TORP", &db.key("fx_torpedo").unwrap().0.to_string());
         let source = ScriptedSource::from_json5(&text, &db).unwrap();
         let (null, log) = NullAudio::new();
@@ -420,6 +426,48 @@ mod tests {
         assert_eq!(got, vec![("ShipConstructionComplete".to_owned(), Bus::Sfx, Some([0.0, 0.0, 50.0]))]);
         let (mut app, log) = scene(tl, Some(PlayerId(1)));
         assert!(run(&mut app, &log, 16).is_empty());
+    }
+
+    /// The fake content with `moving` (a station class) given a top speed and `still` (a craft
+    /// class) none: the class decides what was built, not the speed.
+    fn swapped_speeds(moving: &str, still: &str) -> sta_content::ContentDb {
+        let db = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for w in db.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in db.units() {
+            let mut u = u.clone();
+            if u.odf == moving {
+                u.movement = sta_content::MoveStats::from_f32(90.0, 0.8, 0.8, 0.8, 0.2);
+            } else if u.odf == still {
+                u.movement = sta_content::MoveStats::from_f32(0.0, 0.8, 0.8, 0.8, 0.2);
+            }
+            b = b.unit(u);
+        }
+        b.build().unwrap()
+    }
+
+    fn built_names(tl: &str) -> Vec<String> {
+        let (mut app, log) = scene_in(swapped_speeds("fx_station", "fx_cruiser"), tl, Some(PlayerId(0)));
+        run(&mut app, &log, 16).into_iter().map(|p| p.0).collect()
+    }
+
+    #[test]
+    fn a_station_with_a_top_speed_is_announced_as_a_facility() {
+        // The builder is a mobile freighter: neither its speed nor its def may decide.
+        let tl = r#"{ units: [{ id: 1, def: "fx_miner", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+                              { id: 5, def: "fx_station", owner: 0, rails: [{ at: 2, pos: { x: 0, y: 0, z: 50 } }] }],
+                      events: [{ at: 2, event: { Built: { builder: 1, id: 5 } } }] }"#;
+        assert_eq!(built_names(tl), vec!["FacilityConstructionComplete".to_owned()]);
+    }
+
+    #[test]
+    fn an_immobile_craft_built_by_a_yard_is_announced_as_a_ship() {
+        let tl = r#"{ units: [{ id: 1, def: "fx_yard", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+                              { id: 5, def: "fx_cruiser", owner: 0, rails: [{ at: 2, pos: { x: 0, y: 0, z: 50 } }] }],
+                      events: [{ at: 2, event: { Built: { builder: 1, id: 5 } } }] }"#;
+        assert_eq!(built_names(tl), vec!["ShipConstructionComplete".to_owned()]);
     }
 
     #[test]
