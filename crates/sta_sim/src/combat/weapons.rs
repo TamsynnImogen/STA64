@@ -1093,9 +1093,6 @@ impl Weapons {
         any
     }
 
-    /// The target a mount of `u` shoots at, if any: the ordered one when it
-    /// can be hit, else (when `opportunity`, the alert gate) the nearest enemy that can.
-    #[allow(clippy::too_many_arguments)]
     /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
     /// its reach (Armada I).
     fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
@@ -1103,6 +1100,9 @@ impl Weapons {
             && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
     }
 
+    /// The target a mount of `u` shoots at, if any: the ordered one when it
+    /// can be hit, else (when `opportunity`, the alert gate) the nearest enemy that can.
+    #[allow(clippy::too_many_arguments)]
     fn pick<'a>(
         &self,
         db: &ContentDb,
