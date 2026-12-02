@@ -67,6 +67,7 @@ pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bo
         .collect();
     c.objectives = goals;
     c.next_objective_id = end;
+    c.objectives_attention += 1;
     c.objective_briefing = Some(ObjectiveBriefing {
         file,
         title: parsed.title,

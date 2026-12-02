@@ -34,7 +34,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     "A2.ObjectivesDisplay_Set_Visibility requires exactly one boolean",
                 ));
             };
-            c.borrow_mut().objectives_visible = *visible;
+            let mut c = c.borrow_mut();
+            c.objectives_visible = *visible;
+            c.objectives_attention += u64::from(*visible);
             Ok(())
         })?,
     )?;
@@ -139,6 +141,27 @@ mod tests {
         assert_eq!(rt.objective_briefing(), briefing_before);
         assert!(rt.take_commands().is_empty());
         assert!(rt.unsupported().is_empty());
+    }
+
+    #[test]
+    fn attention_grows_for_new_objectives_and_show_requests_only() {
+        let mut rt = MissionRuntime::load("missions/T.lua", 1, |path| match path {
+            "missions/T.lua" => Some(b"-- synthetic fixture\n".to_vec()),
+            "objectives/tiny.txt" => Some(b"Tiny mission\nBriefing text.\n*Keep this goal\nNotes.\n".to_vec()),
+            _ => None,
+        });
+        let at = |rt: &MissionRuntime| rt.objectives_attention();
+        let start = at(&rt);
+        rt.eval::<()>("Objectives.objectives:add('New goal')").unwrap();
+        let added = at(&rt);
+        assert!(added > start, "an added objective");
+        rt.eval::<()>("Objectives:load('tiny.txt')").unwrap();
+        let loaded = at(&rt);
+        assert!(loaded > added, "loaded objective text");
+        rt.eval::<()>("Objectives.objectives[1].state = true; A2.ObjectivesDisplay_Set_Visibility(false)").unwrap();
+        assert_eq!(at(&rt), loaded, "a completion and a hide are no update");
+        rt.eval::<()>("A2.ObjectivesDisplay_Set_Visibility(true)").unwrap();
+        assert!(at(&rt) > loaded, "a show request");
     }
 
     #[test]

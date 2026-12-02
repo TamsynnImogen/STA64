@@ -240,6 +240,9 @@ pub(crate) struct Ctx {
     pub objective_briefing: Option<ObjectiveBriefing>,
     pub reader: Option<MissionReader>,
     pub objectives_visible: bool,
+    /// Bumped each time the script adds an objective, loads objective text or asks to show the display
+    /// (`MissionRuntime::objectives_attention`); never reset.
+    pub objectives_attention: u64,
     pub relations: BTreeMap<(PlayerId, PlayerId), Relation>,
     pub monitors: Vec<MonitorState>,
     pub conditions: condition_monitor::Store,
@@ -356,6 +359,7 @@ impl Ctx {
             objective_briefing: None,
             reader: None,
             objectives_visible: true,
+            objectives_attention: 0,
             relations: BTreeMap::new(),
             monitors: Vec::new(),
             conditions: condition_monitor::Store::default(),
