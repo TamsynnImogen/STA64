@@ -101,8 +101,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// research already in its damage (Armada II; those launched later take it on impact). 50 to 61
 /// still load: no stock effect can be in them, the shield memo keeps the earlier capacity rule,
 /// and every projectile in flight counts as already scaled.
+/// Format 63 appends the Armada I fire targets read by its yellow alert (#1473); 50 to 62
+/// load with none, so each is picked up again at the shooter's next shot.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 62;
+pub const FORMAT_VERSION: u16 = 63;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -134,6 +136,9 @@ pub const PRE_FOLLOWER_STATE_FORMAT: u16 = 60;
 /// research rule and every projectile in flight already scaled by weapon research).
 #[doc(hidden)]
 pub const PRE_STOCK_SPECIALS_FORMAT: u16 = 61;
+/// The last format without the alert fire targets (still loads).
+#[doc(hidden)]
+pub const PRE_ALERT_AIM_FORMAT: u16 = 62;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -183,7 +188,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -346,6 +351,13 @@ struct WarpRampRec {
 struct FlightRec {
     version: u8,
     rows: Vec<(u32, crate::combat::flight::Flight)>,
+}
+
+/// Format 63 (#1473): `(shooter, target)` fire targets, ascending shooter ids.
+#[derive(Serialize, Deserialize)]
+struct AlertAimRec {
+    version: u8,
+    rows: Vec<(EntityId, EntityId)>,
 }
 
 /// Format 54 (#1100): the units in their dying phase under `dying_phase`, by unit id.
@@ -636,6 +648,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: self.weapons.flights_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
         out
     }
 
@@ -809,6 +822,13 @@ impl Sim {
         } else {
             (None, rest)
         };
+        let (aim_rows, rest): (Vec<(EntityId, EntityId)>, _) = if format <= PRE_ALERT_AIM_FORMAT {
+            (Vec::new(), rest)
+        } else {
+            let (record, rest): (AlertAimRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            if record.version != 1 { return Err(SnapshotError::Corrupt("unknown alert fire target record version".into())); }
+            (record.rows, rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -970,12 +990,13 @@ impl Sim {
         }
         let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, b.tick, |id| units.contains(id))
             .ok_or_else(|| SnapshotError::Corrupt("engagement rows out of order, from the future or of an unknown entity".into()))?;
-        let alerts = crate::alert::Alerts::from_rec(
+        let mut alerts = crate::alert::Alerts::from_rec(
             alert_rec,
             b.tick,
             |id| units.get(id).map(|u| u.kind),
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        alerts.restore_aim(aim_rows, |id| units.contains(id)).ok_or_else(|| corrupt("alert fire targets"))?;
         let specials = crate::specials::Specials::from_rec(b.specials)
             .filter(|s| s.a1.valid(b.tick, &units, content.as_deref(), s) && s.a2.valid(b.tick, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;

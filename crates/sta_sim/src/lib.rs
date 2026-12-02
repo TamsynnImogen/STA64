@@ -562,6 +562,7 @@ impl Sim {
         self.constrain_targets();
         self.watch_orders();
         self.assist_idle();
+        self.step_green_flee();
         self.step_scripted();
         let gravity_wells = self.gravity_wells();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
@@ -614,7 +615,7 @@ impl Sim {
             self.weapons.hold_fire(held);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &self.alerts, &mut self.events, &mut self.nav.sight);
+            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight);
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -676,11 +677,13 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from);
-            self.inherit_builder_alert(from);
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
             for id in built {
                 self.default_autonomy(id);
+                self.default_alert(id);
             }
+            // After the class default: a yard's product takes its producer's level.
+            self.inherit_builder_alert(from);
             for (unit, rally) in completed.gate_rallies {
                 self.movement.set_waypoints(unit, vec![rally]);
             }

@@ -90,12 +90,7 @@ impl Kind {
     pub(super) fn active(self, feed: &HudFeed, record: &NativeCommand) -> bool {
         let mut units = feed.selected_units().into_iter().filter(|u| self.eligible(feed, record, u)).peekable();
         units.peek().is_some() && units.all(|u| match self {
-            Self::Alert(level) => {
-                let rows = &feed.view.attrs.alerts;
-                let current = rows.binary_search_by_key(&u.id, |row| row.0)
-                    .map_or(AlertState::Red, |index| rows[index].1);
-                current == level
-            }
+            Self::Alert(level) => crate::ui::hud::commands::alert_level(feed, u.id) == level,
             Self::Autonomy(kind, level) => {
                 let slot = usize::from(kind == AutonomyKind::SpecialWeapon);
                 u.autonomy.is_some_and(|levels| levels[slot] == level as u8)

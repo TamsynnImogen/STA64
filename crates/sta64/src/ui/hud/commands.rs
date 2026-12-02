@@ -3,6 +3,7 @@
 //! are available; these rules describe sim support, not native grid parity.
 
 use sta_content::ContentDb;
+use sta_sim::command::AlertState;
 use sta_sim::specials::{SpecialKind, specials_in_view};
 use sta_sim::view::UnitFlags;
 use sta_sim::world::EntityKind;
@@ -170,6 +171,37 @@ pub fn shared(feed: &HudFeed) -> Capabilities {
         common.specials.retain(|s| next.specials.contains(s));
     }
     common
+}
+
+/// The members of `ids` that take an Armada I alert level: an own craft, armed or not, and an
+/// own armed station (measured on the original).
+pub fn alert_units(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    ids.iter().copied().filter(|id| {
+        feed.view.unit(*id).is_some_and(|u| {
+            u.owner == feed.player && finished(u) && !u.flags.contains(UnitFlags::DYING) && db.unit(u.def).is_some_and(|def| {
+                match EntityKind::of_def(def) {
+                    EntityKind::Craft => true,
+                    EntityKind::Station => one(db, &feed.view, u).attack,
+                    _ => false,
+                }
+            })
+        })
+    }).collect()
+}
+
+/// The alert level of a unit in the view (red has no row).
+pub fn alert_level(feed: &HudFeed, id: EntityId) -> AlertState {
+    let rows = &feed.view.attrs.alerts;
+    rows.binary_search_by_key(&id, |row| row.0).map_or(AlertState::Red, |index| rows[index].1)
+}
+
+/// Whether the own selection is finished stations only.
+pub fn stations_only(feed: &HudFeed) -> bool {
+    let Some(db) = feed.content.as_deref() else { return false };
+    let mut own = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).peekable();
+    own.peek().is_some()
+        && own.all(|u| finished(u) && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station))
 }
 
 /// Owned, finished stations below their live crew maximum in a mixed selection.

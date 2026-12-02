@@ -769,6 +769,11 @@ pub(super) fn active(
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
             Act::Target(mode) => hud.targeting == Some(*mode),
+            // Lit when every selected unit that takes a level is at this one.
+            Act::Alert(level) => {
+                let units = super::commands::alert_units(&feed, &feed.own_selection());
+                !units.is_empty() && units.into_iter().all(|id| super::commands::alert_level(&feed, id) == *level)
+            }
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)
                     || feed.view.point_defence_on(id, *slot)),

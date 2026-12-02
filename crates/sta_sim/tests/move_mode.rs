@@ -156,8 +156,9 @@ fn older_snapshots_load_with_every_order_on_the_content_default() {
     sim.step(&[go(0, &[a], v(3000, 0), false, None)]);
     let bytes = sim.snapshot();
     // Format 51 lacks the move-mode, beams, dying, warp-ramp, warp-option, flights and groups records
-    // and the weapon-research cutoff (2 + 2 + 2 + 2 + 1 + 2 + 2 + 1 = 14 bytes when empty).
-    let mut old = bytes[..bytes.len() - 14].to_vec();
+    // the weapon-research cutoff and the alert fire targets (2 + 2 + 2 + 2 + 1 + 2 + 2 + 1 + 2 =
+    // 16 bytes when empty).
+    let mut old = bytes[..bytes.len() - 16].to_vec();
     old[4..6].copy_from_slice(&sta_sim::snapshot::PRE_MOVE_MODE_FORMAT.to_le_bytes());
     let back = Sim::from_snapshot(&old, sim.content().cloned()).expect("the previous format loads");
     assert!(modes(&back).is_empty());
@@ -171,8 +172,9 @@ fn a_mode_row_for_a_unit_that_does_not_exist_is_a_corrupt_snapshot() {
     let bytes = sim.snapshot();
     // In format 59, replace the empty move-mode record by one row for unit 999 (varint) with
     // mode `Group` (tag 1), followed by the empty beams, dying, warp-ramp, warp-option and flights records
-    // (the current format's last 14 bytes: those records, the groups record and the weapon-research cutoff).
-    let mut forged = bytes[..bytes.len() - 14].to_vec();
+    // (the current format's last 16 bytes: those records, the groups record, the weapon-research cutoff
+    // and the alert fire targets).
+    let mut forged = bytes[..bytes.len() - 16].to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 0xE7, 0x07, 1]);
     forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);
@@ -236,8 +238,8 @@ fn an_unknown_mode_value_is_refused_by_the_decoders() {
     // A snapshot record naming a mode that does not exist (format 59 move-mode slot).
     let (sim, _) = fleet();
     let snap = sim.snapshot();
-    // (the current format ends in 14 bytes after the move-mode slot's start when every record is empty)
-    let mut forged = snap[..snap.len() - 14].to_vec();
+    // (the current format ends in 16 bytes after the move-mode slot's start when every record is empty)
+    let mut forged = snap[..snap.len() - 16].to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 1, 2]);
     forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);

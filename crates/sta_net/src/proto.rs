@@ -66,7 +66,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 35 uses snapshot format 62 for the stock special weapons (#1471): their persistent effect
 /// record tags, the Armada II shield-research capacity behaviour and the weapon-damage
 /// research cutoff of projectiles in flight, and marks those rule changes.
-pub const PROTOCOL_VERSION: u16 = 35;
+/// 36 uses snapshot format 63 for the Armada I alert fire targets (#1473) and marks the Armada I
+/// alert rule changes.
+pub const PROTOCOL_VERSION: u16 = 36;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2189,7 +2191,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 35);
+        assert_eq!(PROTOCOL_VERSION, 36);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2199,7 +2201,7 @@ mod tests {
 
     /// Pinned with protocol 35 (#1471's stock special weapons): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 4694820139671449204;
+    const GOLDEN: u64 = 17500451196423103572;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

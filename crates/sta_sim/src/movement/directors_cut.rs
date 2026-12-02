@@ -201,11 +201,11 @@ mod tests {
         let mut old_save = sim.snapshot();
         // The Director's Cut flag (one byte), the move-mode, beams, dying and warp ramp records
         // (two bytes each: no rows), the warp option (one byte), the torpedo flights (two bytes: no
-        // rows), the movement groups record (two bytes: version 1, no groups) and the weapon-research
-        // cutoff (one byte) are what was appended after format 50 (SIM-76 appended the second and
+        // rows), the movement groups record (two bytes: version 1, no groups), the weapon-research
+        // cutoff (one byte) and the alert fire targets (two bytes: no rows) are what was appended after format 50 (SIM-76 appended the second and
         // eighth, #1068 the third and seventh, #1100 the fourth, #1102 the fifth and sixth, #1471
-        // the last).
-        old_save.truncate(old_save.len() - 15);
+        // #1473 the last two).
+        old_save.truncate(old_save.len() - 17);
         old_save[4..6].copy_from_slice(&crate::snapshot::PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
         old_save[10..18].copy_from_slice(&old_hash.to_le_bytes());
         let restored = Sim::from_snapshot(&old_save, Some(setup.content.clone())).unwrap();
