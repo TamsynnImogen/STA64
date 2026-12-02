@@ -230,12 +230,21 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // `(path, point-or-time, path, point-or-time)`. The numbers keep their Lua
     // subtype and no meaning is assigned to them (as for A2).
     table.set("CineractiveShot", def(lua, env, "CineractiveShot", &["hh", "snh", "snsn"], |_, e, _, a| {
+        let mut args = Vec::new();
         for value in a {
             if let A::Handle(id) = value {
+                // A scenery prop (a sun the opening looks at) is no unit: its place is the target.
+                let place = e.ctx.borrow().label_gaps.scenery_place(*id);
+                if let Some([x, y, z]) = place {
+                    let fix = |v: f32| sta_core::Fixed::from_f64(f64::from(v));
+                    args.push(Arg::Position(sta_core::Vec3 { x: fix(x), y: fix(y), z: fix(z) }));
+                    continue;
+                }
                 e.unit("CineractiveShot", *id)?;
             }
+            args.extend(value.arg());
         }
-        e.call("CineractiveShot", args_of(a))?;
+        e.call("CineractiveShot", args)?;
         Ok(Value::Nil)
     })?)?;
     table.set("CenterCamera", def(lua, env, "CenterCamera", &["si"], |_, e, _, a| {

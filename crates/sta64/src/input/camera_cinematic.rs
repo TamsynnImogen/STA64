@@ -22,7 +22,7 @@
 //! - A unit a shot follows that is replaced (`SimEvent::Replaced`: a refit, an evolution) is
 //!   followed on its replacement, as the selection is.
 //! - A `Presentation::Shot` outside a cineractive moves the camera once (at most once a
-//!   second) and holds nothing; `A2.CenterCamera(entity)` moves the focus there.
+//!   second) and holds nothing; `A1.CenterCamera` and `A2.CenterCamera` move the focus there.
 //!
 //! The paths are the map's AiPaths in game space ([`ScenePaths`], filled by the mission
 //! host from the launch). A shot is timed from the tick the script raised it (one tick
@@ -204,19 +204,29 @@ pub(crate) fn consume(
                     (o.focus, o.yaw, o.pitch, o.dist) = (pose.focus, pose.yaw, pose.pitch, pose.dist);
                 }
             }
-            Presentation::Call { name, args } if name == "A2.CenterCamera" || name == "Camera.center" => {
-                // An entity (A2 `CenterCamera`, MMM `Camera:center(entity)`) or a place (`Camera:center(Vector)`).
+            Presentation::Call { name, args } if matches!(name.as_str(), "A1.CenterCamera" | "A2.CenterCamera" | "Camera.center") => {
+                // An entity (A2 `CenterCamera`, MMM `Camera:center(entity)`), a path point (A1 and A2) or a
+                // place (`Camera:center(Vector)`).
                 let path_point = match args.as_slice() {
                     [Arg::Text(path), Arg::Int(i)] => u32::try_from(*i).ok().map(|index| Spot::PathPoint { path: path.clone(), index }),
                     _ => None,
                 };
-                let place = path_point.and_then(|s| spot(&s, link.as_deref(), &paths)).or_else(|| args.iter().find_map(|a| match a {
+                let height = cam.saved.as_ref().filter(|_| cam.locked).or(current.as_ref()).map(|c| c.focus.y);
+                let path_point = path_point.and_then(|s| spot(&s, link.as_deref(), &paths)).map(|mut at| {
+                    // Armada I takes the point's ground position only: the camera's height is its own
+                    // (read from the executable, static; measured on the original).
+                    if name == "A1.CenterCamera" {
+                        at.y = height.unwrap_or(at.y);
+                    }
+                    at
+                });
+                let place = path_point.or_else(|| args.iter().find_map(|a| match a {
                     Arg::Entity(id) => spot(&Spot::Entity(*id), link.as_deref(), &paths),
                     // A place keeps the camera's current height: a script's `Vector(x, 0, z)` names
                     // the ground point, not a height (MMM's own handling not measured).
                     Arg::Position(p) => {
                         let mut at = crate::render::units::to_bevy(p.to_f32());
-                        at.y = cam.saved.as_ref().filter(|_| cam.locked).or(current.as_ref()).map_or(at.y, |c| c.focus.y);
+                        at.y = height.unwrap_or(at.y);
                         Some(at)
                     }
                     _ => None,
@@ -238,7 +248,7 @@ pub(crate) fn consume(
             Presentation::CameraOffset { .. } if !cam.locked => {
                 unhandled.note("CameraOffset outside a cineractive");
             }
-            Presentation::Call { name, .. } if name.ends_with(".SetCameraZoom") || (name.ends_with(".CenterCamera") && name != "A2.CenterCamera") => {
+            Presentation::Call { name, .. } if name.ends_with(".SetCameraZoom") || name.ends_with(".CenterCamera") => {
                 unhandled.note(name);
             }
             _ => {}
@@ -311,6 +321,20 @@ mod tests {
 
     fn orbit(app: &mut App) -> Pose {
         of(app.world_mut().query::<&Orbit>().single(app.world()).unwrap())
+    }
+
+    /// Armada I's `CenterCamera(path, point)` (#1479): the focus goes to the point's ground
+    /// position and keeps its height.
+    #[test]
+    fn a1_center_camera_moves_the_focus_to_the_path_point() {
+        let mut app = app();
+        app.insert_resource(ScenePaths(vec![("p".into(), vec![[0.0, 0.0, 0.0], [300.0, 50.0, 400.0]])]));
+        send(&mut app, Presentation::Call { name: "A1.CenterCamera".into(), args: vec![Arg::Text("p".into()), Arg::Int(1)] });
+        let want = crate::render::units::to_bevy([300.0, 50.0, 400.0]);
+        let o = orbit(&mut app);
+        assert_eq!(o.focus, Vec3::new(want.x, 0.0, want.z));
+        assert_eq!((o.yaw, o.pitch, o.dist), (0.3, 0.7, 400.0));
+        assert!(app.world().resource::<Unhandled>().list().is_empty());
     }
 
     #[test]
