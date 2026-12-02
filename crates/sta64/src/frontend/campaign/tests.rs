@@ -519,6 +519,16 @@ fn the_debrief_offers_the_next_mission_or_a_retry() {
 }
 
 #[test]
+fn the_debrief_shows_why_a_mission_was_blocked() {
+    let mut cs = fixture(true, None);
+    cs.finish_blocked("federation", 1, RunResult::Abandoned, Some("NoSuchBinding".into()));
+    let mut app = app_with(cs, None, 1.0);
+    go(&mut app, Screen::Debrief);
+    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("cannot be finished yet") && t.contains("NoSuchBinding")), "{texts:?}");
+}
+
+#[test]
 fn the_briefing_shows_the_book_text() {
     let mut cs = fixture(false, None);
     cs.campaign = Some("federation".into());
