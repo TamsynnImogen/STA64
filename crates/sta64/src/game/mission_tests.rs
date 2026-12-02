@@ -627,6 +627,8 @@ fn a_loss_after_an_unsupported_name_is_not_counted_as_a_loss() {
     settle(&mut app, 4);
     assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Abandoned, "blocked, not lost");
     assert_eq!(campaigns(&app).progress.state("tutorials").reached, 0);
+    // The reason stays on the debrief, not only in a timed notice.
+    assert!(campaigns(&app).debrief.as_ref().unwrap().blocked.as_deref().is_some_and(|w| w.contains("NoSuchBinding")), "{:?}", campaigns(&app).debrief);
 }
 
 #[test]

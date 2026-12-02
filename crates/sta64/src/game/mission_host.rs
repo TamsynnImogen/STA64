@@ -553,7 +553,6 @@ fn finish_mission(
     fade: Option<ResMut<crate::ui::presentation::FadeState>>,
     cineractive: Option<ResMut<crate::ui::presentation::CineractiveState>>,
     camera: Option<ResMut<crate::input::camera_cinematic::CinematicCamera>>,
-    mut notices: MessageWriter<Notice>,
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
@@ -587,13 +586,12 @@ fn finish_mission(
         Some(o) if o.won => RunResult::Won,
         // Blocked: STA64 could not do what the script needed, so the player did not lose.
         Some(_) if run.blocked.is_some() => {
-            notices.write(Notice::new(Severity::Warn, format!("This mission cannot be finished yet: its script reached calls STA64 does not support ({}). It was not counted as a loss.", run.blocked.as_deref().unwrap_or_default())));
             RunResult::Abandoned
         }
         Some(_) => RunResult::Lost,
         None => RunResult::Abandoned,
     };
-    if campaigns.finish(&run.campaign, run.mission, result).is_some() {
+    if campaigns.finish_blocked(&run.campaign, run.mission, result, run.blocked.clone()).is_some() {
         next.set(Screen::Debrief);
     } else {
         next.set(Screen::Missions);
