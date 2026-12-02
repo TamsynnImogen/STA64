@@ -408,6 +408,13 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     }
 }
 
+/// What [`open_objectives_panel`] reads to decide on a re-open.
+#[derive(bevy::ecs::system::SystemParam)]
+struct ObjectivesReopen<'w> {
+    handle: Option<Res<'w, MissionHandle>>,
+    campaigns: Option<Res<'w, Campaigns>>,
+}
+
 /// The panel opens once for a mission, when it has text or objectives and no cineractive is on.
 /// After the presentation consumer, so a cineractive the script's first tick began is seen.
 ///
@@ -417,8 +424,7 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
 /// the game while it is open is not measured and not done. Armada II keeps the once-per-mission open.
 fn open_objectives_panel(
     run: Res<MissionRun>,
-    handle: Option<Res<MissionHandle>>,
-    campaigns: Option<Res<Campaigns>>,
+    reopen: ObjectivesReopen,
     link: Res<SimLink>,
     cine: Res<crate::ui::presentation::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
@@ -432,7 +438,7 @@ fn open_objectives_panel(
         opened.0 = None;
     }
     opened.1 = tick;
-    let attention = handle.as_ref().map_or(0, |h| h.with(MissionRuntime::objectives_attention));
+    let attention = reopen.handle.as_ref().map_or(0, |h| h.with(MissionRuntime::objectives_attention));
     let has_content = !view.items.is_empty() || !view.briefing.is_empty();
     if opened.0 != Some(key.clone()) {
         if has_content && !cine.on {
@@ -442,7 +448,7 @@ fn open_objectives_panel(
         }
     } else if attention != *seen_attention && has_content && !cine.on {
         // A cineractive leaves the update pending: it is shown when the cineractive ends.
-        if campaigns.is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1) {
+        if reopen.campaigns.as_ref().is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1) {
             view.visible = true;
         }
         *seen_attention = attention;

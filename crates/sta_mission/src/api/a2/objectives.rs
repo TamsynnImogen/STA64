@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn attention_grows_for_new_objectives_and_show_requests_only() {
-        let mut rt = MissionRuntime::load("missions/T.lua", 1, |path| match path {
+        let rt = MissionRuntime::load("missions/T.lua", 1, |path| match path {
             "missions/T.lua" => Some(b"-- synthetic fixture\n".to_vec()),
             "objectives/tiny.txt" => Some(b"Tiny mission\nBriefing text.\n*Keep this goal\nNotes.\n".to_vec()),
             _ => None,
