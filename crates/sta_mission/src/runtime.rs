@@ -559,6 +559,14 @@ impl MissionRuntime {
         self.inner.ctx.borrow().objectives.clone()
     }
 
+    /// A counter the host compares between frames: it grows when the script adds an objective,
+    /// loads objective text from a file or asks to show the objectives display (never for a
+    /// completion or a hide). Interim: which of these the original treats as "show the modal" is
+    /// not measured.
+    pub fn objectives_attention(&self) -> u64 {
+        self.inner.ctx.borrow().objectives_attention
+    }
+
     /// File-backed heading, briefing and notes for inspection. Like the goal
     /// list, this is host mission state, not yet a replicated UI presentation.
     pub fn objective_briefing(&self) -> Option<api::ObjectiveBriefing> {

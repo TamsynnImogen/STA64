@@ -408,14 +408,28 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     }
 }
 
+/// What [`open_objectives_panel`] reads to decide on a re-open.
+#[derive(bevy::ecs::system::SystemParam)]
+struct ObjectivesReopen<'w> {
+    handle: Option<Res<'w, MissionHandle>>,
+    campaigns: Option<Res<'w, Campaigns>>,
+}
+
 /// The panel opens once for a mission, when it has text or objectives and no cineractive is on.
 /// After the presentation consumer, so a cineractive the script's first tick began is seen.
+///
+/// Armada I layout only (interim, not measured against the original): it opens again, once, when the
+/// script has since added an objective, loaded objective text or asked to show the display, as soon as no
+/// cineractive is on; closing it keeps it closed until the next such call. Whether the original pauses
+/// the game while it is open is not measured and not done. Armada II keeps the once-per-mission open.
 fn open_objectives_panel(
     run: Res<MissionRun>,
+    reopen: ObjectivesReopen,
     link: Res<SimLink>,
     cine: Res<crate::ui::presentation::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
     mut opened: Local<(Option<(String, usize)>, u64)>,
+    mut seen_attention: Local<u64>,
 ) {
     let tick = link.curr().tick;
     let key = (run.campaign.clone(), run.mission);
@@ -424,9 +438,20 @@ fn open_objectives_panel(
         opened.0 = None;
     }
     opened.1 = tick;
-    if opened.0 != Some(key.clone()) && (!view.items.is_empty() || !view.briefing.is_empty()) && !cine.on {
-        view.visible = true;
-        opened.0 = Some(key);
+    let attention = reopen.handle.as_ref().map_or(0, |h| h.with(MissionRuntime::objectives_attention));
+    let has_content = !view.items.is_empty() || !view.briefing.is_empty();
+    if opened.0 != Some(key.clone()) {
+        if has_content && !cine.on {
+            view.visible = true;
+            opened.0 = Some(key);
+            *seen_attention = attention;
+        }
+    } else if attention != *seen_attention && has_content && !cine.on {
+        // A cineractive leaves the update pending: it is shown when the cineractive ends.
+        if reopen.campaigns.as_ref().is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1) {
+            view.visible = true;
+        }
+        *seen_attention = attention;
     }
 }
 
