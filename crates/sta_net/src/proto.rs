@@ -68,7 +68,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// research cutoff of projectiles in flight, and marks those rule changes.
 /// 36 uses snapshot format 63 for the Armada I alert fire targets (#1473) and marks the Armada I
 /// alert rule changes.
-pub const PROTOCOL_VERSION: u16 = 36;
+/// 37 appends `Edit::Wormhole`, tag 49, carries the map's wormhole partners in `MapDef`
+/// (`wormhole_links`) and uses snapshot format 64 for the Armada I wormhole links (#1480).
+pub const PROTOCOL_VERSION: u16 = 37;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1775,6 +1777,15 @@ mod tests {
         }
     }
 
+    /// `Edit::Wormhole`, Edit tag 49 (protocol 37): the golden covers it.
+    fn wormhole_sample(seq: u32) -> Command {
+        Command {
+            player: PlayerId::SCRIPT,
+            seq,
+            kind: CommandKind::Edit(Edit::Wormhole(sta_sim::command::WormholeEdit::Link(EntityId(4), EntityId(9)))),
+        }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1882,6 +1893,7 @@ mod tests {
                 warp_speed_sample(5),
                 mission_switch_sample(6),
                 resource_grant_sample(7),
+                wormhole_sample(8),
             ],
             schedule: vec![
                 Scheduled {
@@ -2191,7 +2203,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 36);
+        assert_eq!(PROTOCOL_VERSION, 37);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2199,9 +2211,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 35 (#1471's stock special weapons): the header carries the number,
+    /// Pinned with protocol 37 (#1480's wormhole links): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 17500451196423103572;
+    const GOLDEN: u64 = 15875914408166272734;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

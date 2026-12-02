@@ -7,7 +7,8 @@
 //!   only the type byte; the original's upper bits are not a stable field-name
 //!   hash);
 //! - the native class payload between placements (CON-40) is not written, except
-//!   a light's colour record shape (CON-41) so the colour survives;
+//!   a light's colour record shape (CON-41) so the colour survives, and the
+//!   reference a payload opens with (a wormhole's partner, #1480);
 //! - the header is the original's form: CRLF lines, the 128-byte description as
 //!   256 lower-case hex digits.
 //!
@@ -151,7 +152,7 @@ fn light(o: &mut Out, colour: [f32; 3], pos: [f32; 3]) {
 
 pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError> {
     let n = map.objects.len();
-    if data.object_refs.len() != n || data.initial_positions.len() != n {
+    if data.object_refs.len() != n || data.initial_positions.len() != n || (!data.payload_refs.is_empty() && data.payload_refs.len() != n) {
         return Err(WriteError::A1NotExact);
     }
     let (src_min, src_max) = data.source_bounds;
@@ -214,6 +215,7 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
             i,
             obj,
             data.object_refs[i],
+            data.payload_refs.get(i).copied().flatten(),
             data.initial_positions[i],
             &source_point,
         )?;
@@ -279,6 +281,7 @@ fn write_object(
     index: usize,
     obj: &MapObject,
     reference: u32,
+    payload_ref: Option<u32>,
     initial: [f32; 3],
     source_point: &dyn Fn([f32; 3]) -> Result<[f32; 3], WriteError>,
 ) -> Result<(), WriteError> {
@@ -298,6 +301,13 @@ fn write_object(
     t[9..12].copy_from_slice(&at);
     let bytes: Vec<u8> = t.iter().flat_map(|f| f.to_le_bytes()).collect();
     o.rec(11, &bytes);
+    // A class payload that opens with a reference keeps that record, whatever the class: the
+    // writer does not know classes, and the original files have it for wormholes (the partner)
+    // and for other classes too (a null reference, read from data). It is the record alone,
+    // like the light colour above: the rest of the payload is not written (CON-40).
+    if let Some(r) = payload_ref {
+        o.word(8, r);
+    }
     if let Some(colour) = obj.light_colour {
         finite("light colour", &colour)?;
         light(o, colour, source_point(initial)?);
@@ -394,6 +404,8 @@ mod tests {
                 resized,
                 declared_object_count: 3,
                 object_refs: vec![0x1111, 0x2222, 0x3333],
+                // The third object's payload opens with a reference to the first (a partner).
+                payload_refs: vec![None, None, Some(0x1111)],
                 initial_positions: vec![
                     [1000.0, 10.0, 2000.5],
                     [1500.0, 38.5, 1500.0],

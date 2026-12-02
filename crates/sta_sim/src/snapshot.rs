@@ -103,8 +103,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// and every projectile in flight counts as already scaled.
 /// Format 63 appends the Armada I fire targets read by its yellow alert (#1473); 50 to 62
 /// load with none, so each is picked up again at the shooter's next shot.
+/// Format 64 appends the Armada I wormhole links (#1480): each gate's partner and owner team, the
+/// gate waiting for a partner and the per-team travel switches. 50 to 63 still load: their gates
+/// are linked again in creation order (id order), as they were paired then.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 63;
+pub const FORMAT_VERSION: u16 = 64;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -139,6 +142,9 @@ pub const PRE_STOCK_SPECIALS_FORMAT: u16 = 61;
 /// The last format without the alert fire targets (still loads).
 #[doc(hidden)]
 pub const PRE_ALERT_AIM_FORMAT: u16 = 62;
+/// The last format without the wormhole links (still loads).
+#[doc(hidden)]
+pub const PRE_WORMHOLE_LINKS_FORMAT: u16 = 63;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -188,7 +194,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -649,6 +655,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -828,6 +835,12 @@ impl Sim {
             let (record, rest): (AlertAimRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
             if record.version != 1 { return Err(SnapshotError::Corrupt("unknown alert fire target record version".into())); }
             (record.rows, rest)
+        };
+        let (wormhole_links, rest) = if format > PRE_WORMHOLE_LINKS_FORMAT {
+            let (record, rest): (crate::wormholes::links::WormholeLinksRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(record), rest)
+        } else {
+            (None, rest)
         };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
@@ -1085,12 +1098,35 @@ impl Sim {
             mission_switches,
             groups,
             dying,
+            wormhole_links: Default::default(),
         };
+        match wormhole_links {
+            Some(record) => {
+                sim.wormhole_links = crate::wormholes::links::WormholeLinks::from_rec(record, |id| sim.units.contains(id)).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+            }
+            // Formats 50 to 63 paired Armada I gates by id order: link them again that way.
+            None => {
+                let ids: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+                for id in ids {
+                    sim.wormhole_made(id);
+                }
+            }
+        }
         sim.refresh_seat_rules();
         // Format 62 stores the same fields, with Roots level-2 shield capacity applied.
         sim.restore_ship_upgrade_memo(format <= PRE_STOCK_SPECIALS_FORMAT);
         Ok(sim)
     }
+}
+
+/// Test helper: `bytes` as format 63 wrote them (no wormhole links record).
+#[cfg(test)]
+pub(crate) fn without_wormhole_links(bytes: &[u8]) -> Vec<u8> {
+    let mut parts = chain::split(bytes);
+    parts.pop();
+    let mut out = parts.concat();
+    out[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
+    out
 }
 
 /// Test helper: `bytes` with the colony record replaced.

@@ -452,6 +452,23 @@ pub enum Edit {
     /// `ObstacleAvoidance` (stored, no effect in Armada II). Global: no team,
     /// no unit. Always accepted. SCRIPT/BENCH only. Appended tag 48.
     MissionSwitch(MissionSwitch, bool),
+    /// Armada I wormhole links (#1480): `LinkWormHoles`, `SetWormholeTeam`,
+    /// `EnableWormholeTravel`. `Link` and `Team` are rejected for an entity that
+    /// is not an Armada I gate (so under every other profile); `Travel` is
+    /// stored for any team under every profile, as the original writes the
+    /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
+    Wormhole(WormholeEdit),
+}
+
+/// What an [`Edit::Wormhole`] does (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WormholeEdit {
+    /// `LinkWormHoles(a, b)`: `a` and `b` name each other.
+    Link(EntityId, EntityId),
+    /// `SetWormholeTeam(gate, team)`; `None` for -1 (any team).
+    Team(EntityId, Option<PlayerId>),
+    /// `EnableWormholeTravel(team, on)`.
+    Travel(PlayerId, bool),
 }
 
 /// Which switch an [`Edit::MissionSwitch`] sets (appended variants only).
@@ -714,6 +731,20 @@ mod tests {
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
         assert!(postcard::from_bytes::<Edit>(&[48, 4, 1]).is_err(), "no fifth switch");
+    }
+
+    #[test]
+    fn wormhole_edit_appends_tag_49() {
+        let edits = [
+            (Edit::Wormhole(WormholeEdit::Link(EntityId(1), EntityId(2))), vec![49, 0, 1, 2]),
+            (Edit::Wormhole(WormholeEdit::Team(EntityId(1), None)), vec![49, 1, 1, 0]),
+            (Edit::Wormhole(WormholeEdit::Team(EntityId(1), Some(PlayerId(2)))), vec![49, 1, 1, 1, 2]),
+            (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
     }
 
     #[test]
