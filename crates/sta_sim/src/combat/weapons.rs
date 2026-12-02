@@ -56,6 +56,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use super::{damage::Subsystems, pd::{Pd, PdRec}};
 use crate::Rng;
+use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
 use crate::event::{SimEvent, Target};
 use crate::ship_upgrades::{Effect, ShipUpgrades};
@@ -623,7 +624,8 @@ impl Weapons {
         events: &mut Vec<SimEvent>,
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &Default::default(), events, &mut Default::default());
+        let mut alerts = crate::alert::Alerts::default();
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -638,7 +640,7 @@ impl Weapons {
         subsystems: &Subsystems,
         rng: &mut Rng,
         switches: &crate::switches::SwitchTable,
-        alerts: &crate::alert::Alerts,
+        alerts: &mut crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
     ) -> Vec<(usize, Fixed)> {
@@ -781,8 +783,14 @@ impl Weapons {
             // first tick it is seen, the creation tick for all practical
             // purposes; ascending id keeps the draws stable.
             self.init_mounts(tick, db, u.id, def, rng);
-            // LUA-32: green never, yellow only after a recent enemy hit fires at a target other than the ordered one.
-            let opportunity = alerts.opportunity_allowed(u.id, tick);
+            // LUA-32: green never fires at a target other than the ordered one; yellow only
+            // after a recent enemy hit, under Armada I only at who is firing at it.
+            let armada1 = db.profile() == sta_content::Profile::Sta1Classic;
+            let opportunity = match alerts.opportunity(u.id, tick, armada1) {
+                // Armada I: a cloaked unit at red only returns fire.
+                Opportunity::Any if armada1 && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
+                other => other,
+            };
             // #1100: a dying unit fires nothing (read from the executable, static).
             if u.flags.contains(UnitFlags::WEAPONS_OFF)
                 || u.flags.contains(UnitFlags::DYING)
@@ -790,7 +798,23 @@ impl Weapons {
                 || specials.stasis(u.id, tick)
                 || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)
             {
+                alerts.clear_aim(u.id);
                 continue;
+            }
+            // Armada I keeps one fire target a unit, and only while it could still pick it.
+            if let Some(aim) = alerts.aim_of(u.id) {
+                let keeps = units.get(aim).is_some_and(|t| {
+                    t.hull[1] > Fixed::ZERO
+                        && !t.flags.contains(UnitFlags::DYING)
+                        && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
+                        && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+                        && (self.attack.get(u.id) == Some(&t.id)
+                            || opportunity == Opportunity::Any
+                            || opportunity == Opportunity::Attackers && self.fires_at(db, t, u, alerts))
+                });
+                if !keeps {
+                    alerts.clear_aim(u.id);
+                }
             }
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
@@ -826,7 +850,7 @@ impl Weapons {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
-                } else if opportunity || self.attack_of(u.id).is_some() {
+                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() {
                     // Seatless legacy/bench sources are omniscient, as their views
                     // are. An unknown owner in a configured game sees nothing.
                     let seen = (!teams.players.is_empty()).then(|| {
@@ -836,13 +860,17 @@ impl Weapons {
                         visibility.iter().find(|(player, _)| *player == u.owner)
                             .map_or(&[][..], |(_, ids)| ids.as_slice())
                     });
-                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, opportunity, masked)
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, (opportunity, alerts), masked)
                 } else {
                     None
                 };
                 let Some(t) = target else {
                     continue;
                 };
+                // A second mount does not move it, except onto the ordered target.
+                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id)) {
+                    alerts.set_aim(u.id, t.id);
+                }
                 if self.mounts.get(u.id).is_none() {
                     self.mounts
                         .insert(u.id, vec![Mount { ready: 0 }; def.hardpoints.len()]);
@@ -1065,6 +1093,13 @@ impl Weapons {
         any
     }
 
+    /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
+    /// its reach (Armada I).
+    fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
+        (self.attack.get(t.id) == Some(&u.id) || alerts.aim_of(t.id) == Some(u.id))
+            && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
+    }
+
     /// The target a mount of `u` shoots at, if any: the ordered one when it
     /// can be hit, else (when `opportunity`, the alert gate) the nearest enemy that can.
     #[allow(clippy::too_many_arguments)]
@@ -1079,7 +1114,7 @@ impl Weapons {
         perception: &Table<PlayerId>,
         seen: Option<&[EntityId]>,
         switches: &crate::switches::SwitchTable,
-        opportunity: bool,
+        (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
     ) -> Option<&'a Entity> {
         // A cloaked unit is only a target for mutual allies (SIM-63).
@@ -1116,21 +1151,23 @@ impl Weapons {
             }
         }
         let ordered = self.attack.get(u.id).copied();
-        if !teams.is_seat(u.owner) || !opportunity {
+        if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
             return None;
         }
+        // Armada I yellow (and a cloaked red) returns fire only.
+        let returns = |t: &Entity| opportunity != Opportunity::Attackers || self.fires_at(db, t, u, alerts);
         // SIM-36 `target_score`: one target per craft, the best-scoring enemy
         // within its longest regular weapon range; this weapon fires at it
         // when it can (see `targeting`).
         if db.unit(u.def).is_some_and(|d| db.unit_features(d).target_score) {
             let reach = db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).unwrap_or(range);
-            let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)));
+            let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && returns(t));
             return super::targeting::best(db, u, reach, candidates).filter(|t| hittable(t));
         }
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || !returns(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

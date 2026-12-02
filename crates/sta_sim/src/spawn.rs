@@ -116,6 +116,7 @@ impl Sim {
         self.events.push(SimEvent::Spawned { id });
         self.register_lifecycle(id);
         self.default_autonomy(id);
+        self.default_alert(id);
         Some(id)
     }
 

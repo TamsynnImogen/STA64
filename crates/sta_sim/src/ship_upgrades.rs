@@ -247,7 +247,8 @@ mod tests {
         let bytes = sim.snapshot();
         let mut restored = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
         let mut old = bytes;
-        assert_eq!(old.pop(), Some(0));
+        // The empty weapon-research cutoff and alert fire target records.
+        assert_eq!(old.split_off(old.len() - 3), [0, 1, 0]);
         old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
         let legacy = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         let mut legacy = Sim::from_snapshot(&legacy.snapshot(), Some(db)).unwrap();
@@ -296,7 +297,7 @@ mod tests {
         assert!(sees(&sim, far));
 
         let mut legacy = sim.snapshot();
-        legacy.pop();
+        legacy.truncate(legacy.len() - 3);
         legacy[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
         let old_hash = sta_content::ContentDigest::from_entries(db.digest().entries().iter()
             .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64();
@@ -370,7 +371,7 @@ mod tests {
         // Format 61 predates the stock special weapons: the earlier shield capacity rule, and no
         // in-flight weapon damage cutoff record.
         old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
-        old.pop();
+        old.truncate(old.len() - 3);
         let mut restored = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
 
