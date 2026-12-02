@@ -145,9 +145,9 @@ impl Alerts {
         }
     }
 
-    /// Nothing that is hashed: no level off red and no counter.
+    /// Nothing that is hashed: no level off red, no fire target and no counter.
     pub(crate) fn is_default(&self) -> bool {
-        self.level.is_empty() && self.ally.is_empty()
+        self.level.is_empty() && self.aim.is_empty() && self.ally.is_empty()
     }
 
     /// Ticks since the last enemy hit on `id` at tick `now`, `None` if never hit.
@@ -175,6 +175,15 @@ impl Alerts {
 
     pub(crate) fn clear_aim(&mut self, shooter: EntityId) {
         self.aim.remove(shooter);
+    }
+
+    /// A Move or Stop order of `player` ends the fire targets of its units among `ids`.
+    pub(crate) fn clear_aims(&mut self, units: &crate::world::Entities, player: PlayerId, ids: &[EntityId]) {
+        for &id in ids {
+            if units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                self.clear_aim(id);
+            }
+        }
     }
 
     pub(crate) fn aim_rows(&self) -> Vec<(EntityId, EntityId)> {
@@ -248,14 +257,14 @@ impl Alerts {
                 h.u64(id.0 as u64);
                 h.u64(*t);
             }
-            // Read by Armada I's yellow gate only; empty under every other profile.
-            if !self.aim.is_empty() {
-                h.str("alert-aim-v1");
-                h.u64(self.aim.len() as u64);
-                for (s, t) in self.aim.iter() {
-                    h.u64(s.0 as u64);
-                    h.u64(t.0 as u64);
-                }
+        }
+        // Armada I only, empty otherwise. A cloaked unit at red reads it with no level set.
+        if !self.aim.is_empty() {
+            h.str("alert-aim-v1");
+            h.u64(self.aim.len() as u64);
+            for (s, t) in self.aim.iter() {
+                h.u64(s.0 as u64);
+                h.u64(t.0 as u64);
             }
         }
         if !self.ally.is_empty() {

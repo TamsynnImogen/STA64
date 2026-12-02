@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::TeamId;
 
+use super::AI_REFUGE_NEBULA;
 use crate::command::{AlertState, Command, CommandKind, Edit, Order};
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -145,6 +146,149 @@ fn a_cloaked_red_craft_holds_its_fire_until_it_is_aimed_at() {
     sim.units.get_mut(me).unwrap().flags = UnitFlags::CLOAKED;
     put(&mut sim, "a_target", 2, v(0, 100));
     assert_eq!(shots(&mut sim, me, 60), []);
+}
+
+#[test]
+fn a_fire_target_is_dropped_when_the_unit_could_not_pick_it_any_more() {
+    // A red enemy picks `me`; each way of ceasing to fire at it drops the row.
+    let scene = || {
+        let mut sim = game();
+        let me = put(&mut sim, "a_target", 1, v(0, 0));
+        let enemy = put(&mut sim, "a_ship", 2, v(0, 300));
+        run(&mut sim, 45);
+        assert_eq!(sim.alerts.aim_of(enemy), Some(me));
+        (sim, me, enemy)
+    };
+    let (mut sim, _, enemy) = scene();
+    sim.units.get_mut(enemy).unwrap().pos = v(0, 900);
+    run(&mut sim, 1);
+    assert_eq!(sim.alerts.aim_of(enemy), None, "out of range");
+    let (mut sim, _, enemy) = scene();
+    sim.units.get_mut(enemy).unwrap().flags = UnitFlags::WEAPONS_OFF;
+    run(&mut sim, 1);
+    assert_eq!(sim.alerts.aim_of(enemy), None, "weapons off");
+    let (mut sim, _, enemy) = scene();
+    alert(&mut sim, enemy, AlertState::Green);
+    assert_eq!(sim.alerts.aim_of(enemy), None, "a script's green");
+    for o in [Order::Stop { units: Vec::new() }, Order::move_to(Vec::new(), v(500, 500), false)] {
+        let (mut sim, _, enemy) = scene();
+        let o = match o {
+            Order::Stop { .. } => Order::Stop { units: vec![enemy] },
+            _ => Order::move_to(vec![enemy], v(500, 500), false),
+        };
+        // Its mounts have just fired, so nothing picks again on this tick.
+        while !WorldSource::step(&mut sim, &[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == enemy)) {}
+        WorldSource::step(&mut sim, &[order(2, o.clone())]);
+        assert_eq!(sim.alerts.aim_of(enemy), None, "{o:?}");
+    }
+}
+
+#[test]
+fn a_held_fire_target_stays_when_a_nearer_one_appears() {
+    let mut sim = game();
+    let me = put(&mut sim, "a_target", 1, v(0, 0));
+    let enemy = put(&mut sim, "a_ship", 2, v(0, 300));
+    run(&mut sim, 45);
+    put(&mut sim, "a_target", 1, v(0, 250));
+    run(&mut sim, 90);
+    assert_eq!(sim.alerts.aim_of(enemy), Some(me));
+}
+
+#[test]
+fn fire_targets_are_hashed_with_every_unit_at_red() {
+    let mut sim = game();
+    let me = put(&mut sim, "a_ship", 1, v(0, 0));
+    let other = put(&mut sim, "a_ship", 1, v(0, 100));
+    let plain = sim.digest();
+    sim.alerts.set_aim(me, other);
+    assert!(!sim.alerts.is_default());
+    assert_ne!(sim.digest(), plain);
+}
+
+/// An AI seat's green craft with its yard and the refuge nebula at the given distances.
+fn refuge_scene(ai: bool, yard: Option<i32>, nebula: i32) -> Vec3 {
+    let mut sim = game();
+    if ai {
+        sim.ai_seats = vec![PlayerId(1)];
+    }
+    let me = put(&mut sim, "a_ship", 1, v(0, 0));
+    alert(&mut sim, me, AlertState::Green);
+    if let Some(x) = yard {
+        put(&mut sim, "a_yard", 1, v(x, 0));
+    }
+    for (odf, z) in [("elsewhere", 100), (AI_REFUGE_NEBULA, nebula), (AI_REFUGE_NEBULA, 200)] {
+        sim.regions.push(sta_content::Region {
+            kind: sta_content::RegionKind::Nebula,
+            odf: odf.into(),
+            shape: sta_content::RegionShape::Sphere { centre: v(0, z), radius: Fixed::from_int(10) },
+        });
+    }
+    stamp(&mut sim, me);
+    sim.step_green_flee();
+    sim.unit(me).unwrap().target.unwrap_or(Vec3::ZERO)
+}
+
+#[test]
+fn an_ai_craft_takes_the_first_refuge_nebula_when_closer_than_its_yard() {
+    // The first of that kind on the map, not the nearest.
+    assert_eq!(refuge_scene(true, Some(2000), 900), v(0, 900));
+    assert_eq!(refuge_scene(true, None, 900), v(0, 900));
+    assert_eq!(refuge_scene(true, Some(500), 900), v(440, 0), "the yard is closer");
+    assert_eq!(refuge_scene(false, Some(2000), 900), v(1940, 0), "a player's craft");
+}
+
+#[test]
+fn nearby_is_counted_in_cells_from_the_map_corner() {
+    // The reach is 400 and the radius 20: from x = 0 the cells run to the end of the one
+    // holding 420. With the corner at -100 that cell ends at 500, not 600.
+    let flees = |corner: i32, friend: i32| {
+        let mut sim = game();
+        sim.bounds = Some((v(corner, corner), v(5000, 5000)));
+        let me = put(&mut sim, "a_ship", 1, v(0, 0));
+        alert(&mut sim, me, AlertState::Green);
+        put(&mut sim, "a_yard", 1, v(0, -1500));
+        // Radius 30, the largest here: reach 430.
+        let near = put(&mut sim, "a_target", 1, v(friend, 0));
+        stamp(&mut sim, near);
+        sim.step_green_flee();
+        sim.unit(me).unwrap().target.is_some()
+    };
+    assert!(flees(0, 590));
+    assert!(!flees(0, 610));
+    assert!(flees(-100, 490));
+    assert!(!flees(-100, 510));
+}
+
+#[test]
+fn a_red_yards_product_is_red_even_if_its_class_defaults_to_green() {
+    let mut child = UnitDef::new("a_child", "craft");
+    child.hull = Fixed::from_int(100);
+    child.build.ticks = 12;
+    child.build.cost = vec![Fixed::from_int(40)];
+    child.stats.default_green_alert = Some(true);
+    let mut yard = UnitDef::new("a_builder", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.build.list = vec![DefRef::new("a_child")];
+    let db = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features()).unit(child).unit(yard).build().unwrap();
+    let db = Arc::new(db);
+    for level in [AlertState::Red, AlertState::Green] {
+        let mut sim = game_with(db.clone());
+        let yard = put(&mut sim, "a_builder", 1, v(0, 0));
+        alert(&mut sim, yard, level);
+        let what = db.key("a_child").unwrap();
+        let fund = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Cargo(PlayerId(1), 0, Fixed::from_int(80))) };
+        WorldSource::step(&mut sim, &[fund]);
+        let build = order(1, Order::Build { builder: yard, what, at: None });
+        let mut events = WorldSource::step(&mut sim, &[build]).events;
+        for _ in 0..60 {
+            events.extend(WorldSource::step(&mut sim, &[]).events);
+        }
+        let built = events.iter().find_map(|e| match e {
+            SimEvent::Built { id, .. } => Some(*id),
+            _ => None,
+        });
+        assert_eq!(sim.alert_of(built.unwrap_or_else(|| panic!("{events:?}"))), level);
+    }
 }
 
 #[test]

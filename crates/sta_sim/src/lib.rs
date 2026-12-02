@@ -397,6 +397,7 @@ impl Sim {
                     // A move replaces an attack (SIM-36: the approach would
                     // otherwise steer the craft back to its target).
                     self.weapons.stop_attack(&self.units, c.player, &unlocked);
+                    self.alerts.clear_aims(&self.units, c.player, &unlocked);
                     self.economy.cancel(&self.units, c.player, &unlocked);
                     if let Some(db) = self.content.clone() {
                         let cancel: Vec<_> = unlocked.iter().copied()
@@ -438,6 +439,7 @@ impl Sim {
                 }
                 self.clear_scripted(c.player, &eligible);
                 self.weapons.stop_attack(&self.units, c.player, &eligible);
+                self.alerts.clear_aims(&self.units, c.player, &eligible);
                 self.economy.cancel(&self.units, c.player, &eligible);
                 if let Some(db) = self.content.clone() {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);

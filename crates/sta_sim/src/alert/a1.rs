@@ -7,14 +7,16 @@
 //!   alike). There is no time window. A cloaked unit at red fires like yellow.
 //! - **Flee**: an idle green craft flees when it, or a friendly craft or station
 //!   nearby (not while it is cloaked), was hit by an enemy within the last
-//!   second. It moves next to its
-//!   owner's nearest completed shipyard or starbase; without one it stays.
+//!   second. Nearby is a square of [`FLEE_REACH`] widened by the largest unit
+//!   radius, rounded out to [`FLEE_CELL`] cells counted from the map's corner.
+//!   It moves next to its owner's nearest completed shipyard or starbase;
+//!   without one it stays. An AI seat's craft takes the map's first refuge
+//!   nebula instead when that is closer, or there is no yard.
 //! - **Alert order**: yellow and green cancel the current attack; red keeps it.
 //! - Idle craft do not travel to help at any level (`idle_assist` is off).
 //!
-//! Not modelled: the original sends an AI seat's fleeing craft to a point its
-//! AI chooses (read from the executable, static); here every seat uses the
-//! shipyard rule.
+//! Not modelled: the original also offers an AI seat's craft its AI's base
+//! point when closer still. STA64's AI keeps no such point.
 
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
@@ -27,10 +29,13 @@ use crate::world::{Entity, EntityKind};
 #[path = "a1_tests.rs"]
 mod tests;
 
-/// A friend's hit counts within this far along each map axis...
+/// A friend's hit counts within this far along each map axis.
 const FLEE_REACH: i32 = 400;
-/// ...widened by the largest unit radius and rounded out to cells of this size.
+/// The cells that reach is rounded out to.
 const FLEE_CELL: i32 = 200;
+/// The nebula an AI seat's craft flees into: a lookup name by which the original selects
+/// it (read from the executable, static; measured on the original).
+const AI_REFUGE_NEBULA: &str = "mnebula4";
 
 impl Sim {
     pub(crate) fn armada1(&self) -> bool {
@@ -72,8 +77,15 @@ impl Sim {
         }
         let pad = self.units.iter().map(radius).max().unwrap_or(Fixed::ZERO);
         let reach = Fixed::from_int(FLEE_REACH) + pad;
-        let cell = |v: Fixed| v.to_bits().div_euclid(Fixed::from_int(FLEE_CELL).to_bits());
-        let near = |from: Fixed, at: Fixed| (cell(from - reach)..=cell(from + reach)).contains(&cell(at));
+        let corner = self.bounds.map_or(Vec3::ZERO, |b| b.0);
+        let near = |from: Fixed, at: Fixed, corner: Fixed| {
+            let cell = |v: Fixed| (v - corner).to_bits().div_euclid(Fixed::from_int(FLEE_CELL).to_bits());
+            (cell(from - reach)..=cell(from + reach)).contains(&cell(at))
+        };
+        let refuge = self.regions.iter().find_map(|r| match r.shape {
+            sta_content::RegionShape::Sphere { centre, .. } if r.odf.eq_ignore_ascii_case(AI_REFUGE_NEBULA) => Some(centre),
+            _ => None,
+        });
         let mut moves: Vec<(PlayerId, EntityId, Vec3)> = Vec::new();
         for u in self.units.iter() {
             let idle = u.kind == EntityKind::Craft
@@ -93,8 +105,8 @@ impl Sim {
                         || !u.flags.contains(UnitFlags::CLOAKED)
                             && dip.is_seat(f.owner)
                             && (f.owner == u.owner || dip.view(u.owner, f.owner) == Relation::Ally)
-                            && near(u.pos.x, f.pos.x)
-                            && near(u.pos.z, f.pos.z)
+                            && near(u.pos.x, f.pos.x, corner.x)
+                            && near(u.pos.z, f.pos.z, corner.z)
                 });
             if !hit {
                 continue;
@@ -111,11 +123,19 @@ impl Sim {
                         && db.unit(y.def).is_some_and(|d| matches!(d.class.0.as_str(), "shipyard" | "starbase"))
                 })
                 .min_by_key(|y| distance(y));
-            let Some(yard) = yard else { continue };
             // Beside the yard, on the craft's side of it: 1.2 times both radii out.
-            let ((dx, dz), _) = crate::combat::weapons::flat(yard.pos, u.pos);
-            let out = (radius(yard) + radius(u)) * Fixed::from_int(6) / Fixed::from_int(5);
-            moves.push((u.owner, u.id, Vec3 { x: yard.pos.x + dx * out, y: u.pos.y, z: yard.pos.z + dz * out }));
+            let beside = yard.map(|yard| {
+                let ((dx, dz), _) = crate::combat::weapons::flat(yard.pos, u.pos);
+                let out = (radius(yard) + radius(u)) * Fixed::from_int(6) / Fixed::from_int(5);
+                Vec3 { x: yard.pos.x + dx * out, y: u.pos.y, z: yard.pos.z + dz * out }
+            });
+            let nebula = refuge.filter(|&n| {
+                self.ai_seats.contains(&u.owner)
+                    && beside.is_none_or(|b| crate::combat::weapons::flat(u.pos, n).1 < crate::combat::weapons::flat(u.pos, b).1)
+            });
+            if let Some(to) = nebula.or(beside) {
+                moves.push((u.owner, u.id, to));
+            }
         }
         for (owner, id, to) in moves {
             self.apply_movement(owner, &Order::Move { units: vec![id], to, queue: false, mode: None });

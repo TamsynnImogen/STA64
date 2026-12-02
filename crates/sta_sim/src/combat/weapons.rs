@@ -798,7 +798,23 @@ impl Weapons {
                 || specials.stasis(u.id, tick)
                 || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)
             {
+                alerts.clear_aim(u.id);
                 continue;
+            }
+            // Armada I keeps one fire target a unit, and only while it could still pick it.
+            if let Some(aim) = alerts.aim_of(u.id) {
+                let keeps = units.get(aim).is_some_and(|t| {
+                    t.hull[1] > Fixed::ZERO
+                        && !t.flags.contains(UnitFlags::DYING)
+                        && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
+                        && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+                        && (self.attack.get(u.id) == Some(&t.id)
+                            || opportunity == Opportunity::Any
+                            || opportunity == Opportunity::Attackers && self.fires_at(db, t, u, alerts))
+                });
+                if !keeps {
+                    alerts.clear_aim(u.id);
+                }
             }
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
@@ -851,7 +867,8 @@ impl Weapons {
                 let Some(t) = target else {
                     continue;
                 };
-                if armada1 {
+                // A second mount does not move it, except onto the ordered target.
+                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id)) {
                     alerts.set_aim(u.id, t.id);
                 }
                 if self.mounts.get(u.id).is_none() {
@@ -1079,6 +1096,13 @@ impl Weapons {
     /// The target a mount of `u` shoots at, if any: the ordered one when it
     /// can be hit, else (when `opportunity`, the alert gate) the nearest enemy that can.
     #[allow(clippy::too_many_arguments)]
+    /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
+    /// its reach (Armada I).
+    fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
+        (self.attack.get(t.id) == Some(&u.id) || alerts.aim_of(t.id) == Some(u.id))
+            && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
+    }
+
     fn pick<'a>(
         &self,
         db: &ContentDb,
@@ -1130,14 +1154,8 @@ impl Weapons {
         if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
             return None;
         }
-        // Armada I yellow (and a cloaked red) returns fire only: `t` has `u` as its fire target, which is its
-        // ordered target or (unless it holds fire at green) what it last picked, within reach.
-        let returns = |t: &Entity| {
-            opportunity != Opportunity::Attackers
-                || (self.attack.get(t.id) == Some(&u.id)
-                    || alerts.aim_of(t.id) == Some(u.id) && alerts.state(t.id) != crate::command::AlertState::Green)
-                    && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
-        };
+        // Armada I yellow (and a cloaked red) returns fire only.
+        let returns = |t: &Entity| opportunity != Opportunity::Attackers || self.fires_at(db, t, u, alerts);
         // SIM-36 `target_score`: one target per craft, the best-scoring enemy
         // within its longest regular weapon range; this weapon fires at it
         // when it can (see `targeting`).
