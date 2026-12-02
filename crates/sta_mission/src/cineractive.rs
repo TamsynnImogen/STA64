@@ -315,6 +315,7 @@ enum Side {
 fn shot_side(paths: &[(String, Vec<[f32; 3]>)], args: &[Arg]) -> Option<(Side, usize)> {
     match args {
         [Arg::Entity(id), ..] => Some((Side::Track(Track::Object(*id)), 1)),
+        [Arg::Position(p), ..] => Some((Side::Track(Track::Fixed(v3(p))), 1)),
         [Arg::Int(id), ..] => Some((Side::Track(Track::Object(EntityId(u32::try_from(*id).ok()?))), 1)),
         [Arg::Text(name), n @ (Arg::Int(_) | Arg::Num(_)), ..] => Some((Side::Track(path_track(paths, name, n)?), 2)),
         [Arg::Bool(b), ..] => Some((Side::NoTarget(*b), 1)),

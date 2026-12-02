@@ -321,6 +321,17 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("EnableWormholeTravel", "A1.EnableWormholeTravel(a, true)", Fine),
 ];
 
+/// A loss in a mission that calls `ObstacleAvoidence` stays a loss: the host marks a run
+/// blocked when anything is listed as unsupported (#1478).
+#[test]
+fn obstacle_avoidence_is_not_a_gap() {
+    let s = scene();
+    let rt = runtime(&s);
+    rt.eval::<()>("A1.ObstacleAvoidence(false); A1.ObstacleAvoidence(true)").unwrap();
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert!(rt.eval::<()>("A1.ObstacleAvoidence(0)").is_err(), "the argument is still checked");
+}
+
 #[test]
 fn every_imported_function_has_a_valid_call() {
     let s = scene();
@@ -1075,4 +1086,20 @@ fn dead_handles_get_the_graded_answers_and_live_ones_are_unchanged() {
     for call in ["GetDistance(a, t)", "GetDistance(t, a)", "GetDistance(0, t)", "GetDistance(99999, t)", "GetRealShieldPercent(t)", "GetCrew(t)", "GetLocation(t)"] {
         assert!(rt.eval::<()>(&format!("local _ = A1.{call}")).is_err(), "{call}");
     }
+}
+
+/// #1478: a camera call queued behind a held order, on a handle that names nothing, does
+/// nothing when replayed; it is not an unsupported use that would block a later loss.
+#[test]
+fn a_held_call_on_no_object_is_not_a_gap() {
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("held.lua", "A1.paths.Q = { {x=40,y=0,z=0} }; h = A1.BuildObject('fx_cruiser', 1, 'Q', 0)", 3, cfg);
+    rt.eval::<()>("A1.Stop(h, 1); A1.CineractiveShot(0, 0)").expect("both held");
+    let out = sim.step(&rt.take_commands());
+    use sta_sim::setup::Controller;
+    rt.think(&out.view, &out.events, &mut Vec::new());
+    rt.eval::<()>("A1.GetTime()").unwrap();
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }

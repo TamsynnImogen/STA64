@@ -149,7 +149,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("TransferFlag", gap_write(lua, env, "TransferFlag", &["ii"], "flag transfer between ships has no sim seam")?)?;
     table.set("LinkWormHoles", gap_write(lua, env, "LinkWormHoles", &["hh"], "no wormhole link edit in the sim seam")?)?;
     table.set("EnableWormholeTravel", gap_write(lua, env, "EnableWormholeTravel", &["hb"], "no wormhole travel switch in the sim seam")?)?;
-    table.set("ObstacleAvoidence", gap_write(lua, env, "ObstacleAvoidence", &["b"], "no obstacle-avoidance switch in the sim seam")?)?;
+    // The engine's own spelling. Its one reader, the craft's extra avoidance steering, also needs
+    // the `RTS_CFG.h` key `OBSTACLE_AVOIDANCE`, which stock Armada I leaves at 0 (read from the
+    // executable, static, and from data), so the call changes nothing there (measured on the
+    // original). STA64 does not model that steering: an accepted call, not a gap.
+    table.set("ObstacleAvoidence", def(lua, env, "ObstacleAvoidence", &["b"], |_, e, _, a| {
+        e.call("ObstacleAvoidence", args_of(a))?;
+        Ok(Value::Nil)
+    })?)?;
     table.set("PauseSimulation", gap_write(lua, env, "PauseSimulation", &[""], "no pause request in the sim seam")?)?;
     table.set("UnpauseSimulation", gap_write(lua, env, "UnpauseSimulation", &[""], "no pause request in the sim seam")?)?;
     table.set("EnableLight", gap_write(lua, env, "EnableLight", &["hb"], "no light switch in the sim seam")?)?;

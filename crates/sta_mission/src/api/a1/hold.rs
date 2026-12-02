@@ -126,6 +126,9 @@ fn replay(env: &Env, held: &Rc<RefCell<Vec<Held>>>) {
             waiting.push(h);
         } else if !h.args.iter().any(|v| tok(env, v) == Tok::Failed)
             && let Err(e) = h.inner.call::<MultiValue>(MultiValue::from_vec(h.args.clone()))
+            // A held call on a handle that names nothing does nothing, as the same call made
+            // at once does in a converted mission: not a gap.
+            && !e.to_string().contains(" is not alive")
         {
             env.ctx.borrow_mut().unsupported(&format!("A1.{}: held until its object was built, then failed: {e}", h.name));
         }

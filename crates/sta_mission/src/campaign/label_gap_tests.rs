@@ -51,7 +51,7 @@ fn run(gaps: Vec<LabelGap>) -> Vec<(String, u32)> {
 
 #[test]
 fn the_hosts_gaps_reach_a_get_handle_that_runs_at_chunk_load() {
-    let got = run(vec![LabelGap { label: "Cloud1".into(), odf: "fx_cloud".into(), kind: LabelKind::Region }]);
+    let got = run(vec![LabelGap { label: "Cloud1".into(), odf: "fx_cloud".into(), kind: LabelKind::Region, pos: [0.0; 3] }]);
     assert_eq!(got.len(), 1, "only the map label is a gap, not the sentinel: {got:?}");
     assert!(got[0].0.contains("label 'Cloud1'"), "{got:?}");
 }
