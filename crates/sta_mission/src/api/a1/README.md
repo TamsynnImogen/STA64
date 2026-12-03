@@ -71,10 +71,7 @@ no effect, and calls that always raise for lack of world-view data.
 ## Not measured (guesses are flagged in the code comments)
 
 The third argument of `Goto`/`Stop` (the trailing `int`), the flag of
-`PlayBridgeMovie`, the extra `int`/`bool` of the `GetNearestObject*` and
-`CountVisible*` searches and of `RemoveAllCraft`, whether the third
-argument of the `...Near...` searches is a team or a relation filter (read as a
-team, -1 any), the meaning of bridge type 0, the `TeamRelation` values, the
+`PlayBridgeMovie`, the `bool` of `CountVisibleUnits` and of `RemoveAllCraft`, the meaning of bridge type 0, the `TeamRelation` values, the
 restriction masks of `RestrictSpecialFlag`, what `GetLocationOfFlag`
 returns, the `IsCompromised` rule (A2's, shared; read statically from both
 executables), and the delay of `FailMission` /
@@ -166,6 +163,17 @@ No stock mission was run through this table; the tests use fake content.
 
 `GroupNew`, `GroupDelete` and `Add_Team_To_Group` are runtime bookkeeping only.
 `AddDilithium`/`SetDilithium` chain within a tick (writes are absolute; the view is a snapshot).
+
+## Proximity searches and nebula handles (#1485)
+
+The `...Near...` counts and the nearest searches follow the executable (read, static; not measured):
+a real-team filter (-1 any), ground-plane distance (a negative radius is unlimited), derelicts left
+out, the centre object counted by the counts, `CountUnitsNearPoint`'s last argument the point index,
+the `CountVisible*`/`GetNearestObject*` `bool` a perceived-team match and the `GetNearestObject*` `int`
+a team that must see the object; each answers 0 for a handle naming nothing live. Rules in
+`proximity.rs`. `GetHandle` compares labels exactly, case included, units first, then the map's
+labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Edit::Region`, and
+`RemoveObject`/`SetPosition` on a handle naming nothing live do nothing (`regions.rs`).
 
 ## Dead-handle answers (LUA-21)
 

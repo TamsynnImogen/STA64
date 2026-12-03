@@ -84,6 +84,33 @@ pub struct SpecialView {
     pub scrambled: Vec<(PlayerId, Tick)>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
+    /// What the Armada I specials hold on each unit, for drawing (view only: derived from the holds, not saved or
+    /// digested), by unit then kind.
+    #[serde(default)]
+    pub statuses: Vec<StatusView>,
+}
+
+/// What an Armada I special holds on a unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StatusKind {
+    /// A Shield Disruptor hit: the shields are off.
+    ShieldsDisabled,
+    /// An Engine Overload or a stasis field: the engines are off.
+    EnginesDisabled,
+    /// Paused by a stasis field.
+    Stasis,
+    /// A gemini clone, removed at the end.
+    Clone,
+    /// The reflector is on, until switched off or out of energy.
+    Reflector,
+}
+
+/// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusView {
+    pub unit: EntityId,
+    pub kind: StatusKind,
+    pub until: Option<Tick>,
 }
 
 impl SpecialView {
@@ -502,6 +529,21 @@ impl State {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
             romulan_spies: Vec::new(),
+            statuses: self
+                .holds
+                .iter()
+                .flat_map(|(unit, h)| {
+                    let timed = |kind, until: Tick| (until > now).then_some(StatusView { unit, kind, until: Some(until) });
+                    [
+                        timed(StatusKind::ShieldsDisabled, h.shields),
+                        timed(StatusKind::EnginesDisabled, h.engines),
+                        timed(StatusKind::Stasis, h.stasis),
+                        (h.clone_until != 0).then_some(StatusView { unit, kind: StatusKind::Clone, until: Some(h.clone_until) }),
+                        h.reflector.map(|_| StatusView { unit, kind: StatusKind::Reflector, until: None }),
+                    ]
+                })
+                .flatten()
+                .collect(),
             active: self
                 .holds
                 .iter()

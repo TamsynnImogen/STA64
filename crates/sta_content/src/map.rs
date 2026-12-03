@@ -61,6 +61,17 @@ pub struct MapDef {
     /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
     #[serde(default)]
     pub wormhole_links: Vec<WormholeLink>,
+    /// The map labels of its nebulae (#1485): one entry per labelled nebula, in map order. A mission
+    /// finds a nebula by its label and may move or remove it.
+    #[serde(default)]
+    pub region_labels: Vec<RegionLabel>,
+}
+
+/// A nebula's map label: `region` is an index into [`MapDef::regions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionLabel {
+    pub region: u32,
+    pub label: String,
 }
 
 /// A wormhole's partner as the map file names it: indices into [`MapDef::objects`].
@@ -415,6 +426,9 @@ impl MapDef {
                 }
                 "nebula_obj" => {
                     let radius = nebula_radius(&odf);
+                    if let (Some(label), Ok(region)) = (text(&o.label), u32::try_from(map.regions.len())) {
+                        map.region_labels.push(RegionLabel { region, label });
+                    }
                     map.regions.push(Region { kind: RegionKind::Nebula, odf: o.odf.clone(), shape: RegionShape::Sphere { centre: pos, radius: fx(radius) } });
                     counts.regions += 1;
                 }
@@ -497,6 +511,7 @@ impl MapDef {
             regions: Vec::new(),
             scenery: Scenery::default(),
             wormhole_links: Vec::new(),
+            region_labels: Vec::new(),
         }
     }
 }
@@ -752,6 +767,19 @@ mod tests {
         assert_eq!(notes.len(), 3, "{notes:?}");
         assert!(notes.iter().any(|n| n.starts_with("map_dust:") && n.contains("prop")));
         assert!(notes.iter().any(|n| n.starts_with("nonesuch:") && n.contains("no such ODF")));
+    }
+
+    /// A labelled nebula keeps its label, by its index among the regions (#1485); an unlabelled one and an
+    /// asteroid field get none.
+    #[test]
+    fn a_labelled_nebula_keeps_its_label() {
+        let db = crate::fake::db();
+        let mut m = sample();
+        m.objects.push(obj("fx_nebula", 0, " Cloud2 ", [500.0, 0.0, 600.0], [0.0, 0.0, 1.0]));
+        m.objects[3].label = "rocks".into();
+        let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
+        assert_eq!(c.map.regions.len(), 3);
+        assert_eq!(c.map.region_labels, [RegionLabel { region: 2, label: "Cloud2".into() }]);
     }
 
     /// A map places `trigger_dilithium` (a craft-class marker); the game swaps it for one of

@@ -185,7 +185,7 @@ impl PieceRng {
     }
 
     fn for_death(unit: EntityId, tick: u64) -> PieceRng {
-        PieceRng(u64::from(unit.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ tick.rotate_left(32))
+        PieceRng::new(u64::from(unit.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ tick.rotate_left(32))
     }
 
     fn next(&mut self) -> u64 {

@@ -143,12 +143,32 @@ fn a_pending_build_token_keeps_raising_in_the_dead_handle_calls_and_blocks_an_en
     let src = "A2.paths.Q = { {x=40,y=0,z=0}, {x=50,y=0,z=0} }; h = A2.BuildObject('fx_cruiser.odf', 1, 'Q', 1)";
     let rt = MissionRuntime::from_source_with("pending.lua", src, 3, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-    for call in ["GetDistance(h, h)", "GetDistance(0, h)", "GetDistance(99999, h)", "GetCrew(h)", "GetCurrentHealth(h)", "GetMaxHealth(h)", "GetLocation(h)"] {
+    for call in ["GetDistance(h, h)", "GetDistance(0, h)", "GetDistance(99999, h)", "GetCrew(h)", "GetLocation(h)"] {
         let err = rt.eval::<()>(&format!("local _ = A2.{call}")).unwrap_err();
         assert!(err.to_string().contains("not alive"), "{call}: {err}");
     }
     rt.eval::<()>("A2.FailMission(0, 0)").unwrap();
     assert!(matches!(rt.mission_end(100), crate::runtime::MissionEndState::Blocked(_)));
+}
+
+/// #1445: the health of a `BuildObject` token whose object is not spawned yet is the hull the
+/// object is built with; the read is no gap, so a later end stands.
+#[test]
+fn a_pending_build_token_answers_its_health_from_its_definition() {
+    let s = scene();
+    let sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let src = "A2.paths.Q = { {x=40,y=0,z=0}, {x=50,y=0,z=0} }; h = A2.BuildObject('fx_cruiser.odf', 1, 'Q', 1)";
+    let rt = MissionRuntime::from_source_with("pending_health.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let def = s.db.unit(s.db.key("fx_cruiser").expect("key")).expect("def");
+    let max = def.hull.to_f32() as f64;
+    let current = def.initial_hull.unwrap_or(def.hull).to_f32() as f64;
+    assert!(max > 0.0);
+    assert_eq!(rt.eval::<f64>("return A2.GetMaxHealth(h)").unwrap(), max);
+    assert_eq!(rt.eval::<f64>("return A2.GetCurrentHealth(h)").unwrap(), current);
+    rt.eval::<()>("A2.FailMission(0, 0)").unwrap();
+    assert_eq!(rt.mission_end(100), crate::runtime::MissionEndState::Ended { won: false });
 }
 
 #[test]

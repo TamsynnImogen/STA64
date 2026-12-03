@@ -44,6 +44,9 @@ impl Sim {
             .collect();
         sim.ai_seats.sort();
         sim.ai_seats.dedup();
+        sim.idle_seats = s.players.iter().filter(|p| p.control == crate::setup::Control::Idle).map(|p| p.id).collect();
+        sim.idle_seats.sort();
+        sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
@@ -262,6 +265,7 @@ impl Sim {
         self.dying.remove(id);
         self.leave_group(id);
         self.wormhole_links.removed(id);
+        self.wormhole_transit.removed(id);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
         }
@@ -411,6 +415,8 @@ impl Sim {
             Edit::Alert(id, to) => self.edit_alert(id, to),
             Edit::MissionSwitch(which, on) => self.edit_mission_switch(which, on),
             Edit::Wormhole(w) => self.edit_wormhole(w),
+            Edit::Region(crate::command::RegionEdit::Remove(i)) => self.region_states.remove(&self.regions, i),
+            Edit::Region(crate::command::RegionEdit::Move(i, to)) => self.region_states.move_to(&self.regions, i, to),
             Edit::Present(ref p) => {
                 if matches!(p, crate::present::Presentation::Cineractive { on: false, .. }) {
                     self.reset_all_impulse();

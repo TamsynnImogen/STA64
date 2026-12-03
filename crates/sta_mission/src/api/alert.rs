@@ -40,6 +40,12 @@ pub(crate) fn under_attack(c: &Ctx, id: EntityId, seconds: f64) -> bool {
     (age as f64) / f64::from(TICK_HZ) < seconds
 }
 
+/// `GetLatinumTraded` of the team numbers `team` and `other` (#1445); 0 for a number no seat has.
+pub(crate) fn latinum_traded(c: &Ctx, team: i64, other: i64) -> f64 {
+    let (Some(t), Some(o)) = (super::ai_switch::seat(c, team), super::ai_switch::seat(c, other)) else { return 0.0 };
+    c.view.attrs.latinum_traded.iter().find(|r| (r.0, r.1) == (t, o)).map_or(0.0, |r| f64::from(r.2.to_f32()))
+}
+
 /// `GetAllyShipAttacks` / `GetAllyStationAttacks` of the team numbers `team`
 /// and `by`; 0 for a number no seat has (the engine does no range check).
 pub(crate) fn ally_attacks(c: &Ctx, team: i64, by: i64, station: bool) -> i64 {

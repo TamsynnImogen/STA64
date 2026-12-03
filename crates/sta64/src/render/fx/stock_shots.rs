@@ -6,7 +6,8 @@
 //! The rules and their grades (read from data: a key's presence; read from the executable,
 //! static: what a key does; measured: on the original in a bench session):
 //!
-//! - **Which classes.** By ordnance class label: `phaser` is a ribbon, `pphaser` a streak,
+//! - **Which classes.** By ordnance class label: `phaser` and `warpcoreoverload` (Engine Overload, one beam per
+//!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
 //!   `chainpulsar` sprites (read from the executable, static). Every other class, and a shot
 //!   whose ordnance lacks the keys below or whose sprite is not an additive sprite of the
@@ -106,7 +107,7 @@ pub enum ShotPath {
 /// The ordnance class labels with a stock drawing (read from the executable, static).
 pub fn class_path(class: &str) -> Option<ShotPath> {
     match class {
-        "phaser" => Some(ShotPath::Ribbon),
+        "phaser" | "warpcoreoverload" => Some(ShotPath::Ribbon),
         "pphaser" => Some(ShotPath::Streak),
         "photontorpedo" | "polerontorpedo" | "shieldremovingtorpedo" | "artillery" | "plasmacannon" | "chainpulsar" => Some(ShotPath::Sprite),
         _ => None,
@@ -548,6 +549,26 @@ impl StockShots<'_, '_> {
     /// other weapon: the drawing then reads the beam as it always did.
     pub(super) fn lands_at_end(&self, def: &WeaponDef) -> bool {
         self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.features(), def))
+    }
+
+    /// Whether the stock Armada I special weapons (`Effect::SpecialWeapons`, `a1.rs`) are the ones drawing.
+    pub(super) fn special_weapons_stock(&self) -> bool {
+        matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::SpecialWeapons) == RenderProfile::Stock)
+    }
+
+    /// The hardpoint of `shooter` mounting `def` whose node is nearest `target` now, else the first mounting it, else 0.
+    pub(super) fn nearest_hardpoint(&self, link: &SimLink, shooter: EntityId, def: &WeaponDef, target: EntityId, alpha: f32) -> u8 {
+        let Some(hardpoints) = self.content.as_deref().and_then(|c| link.curr().unit(shooter).and_then(|u| c.0.unit(u.def))).map(|d| &d.hardpoints) else { return 0 };
+        let mounting = || hardpoints.iter().enumerate().filter(|(_, h)| h.weapon.odf.eq_ignore_ascii_case(&def.odf));
+        let (from, to) = (point(link, shooter, alpha), point(link, target, alpha));
+        let nearest = mounting()
+            .filter_map(|(i, h)| {
+                let node = self.find_node(shooter, &h.node)?;
+                Some((i, (from? + self.node_offset(shooter, node)?).distance_squared(to?)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+        nearest.or_else(|| mounting().next().map(|(i, _)| i)).and_then(|i| u8::try_from(i).ok()).unwrap_or(0)
     }
 
     /// Whether the stock shield hit (`Effect::ShieldHits`) is the one drawing.
@@ -1115,6 +1136,16 @@ struct Batch {
     entity: Entity,
 }
 
+/// A stock sprite at a place another module moves every frame (the Armada I special ordnance of `a1.rs`): a
+/// screen-aligned square of half size `half`, white, batched with the shots of its sprite.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct PoseSprite {
+    /// The sprite's name, lower case.
+    pub sprite: String,
+    pub at: Vec3,
+    pub half: f32,
+}
+
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
 pub struct ShotBatches {
@@ -1152,9 +1183,9 @@ fn refresh_sprites(tables: Option<Res<SpriteTables>>, content: Option<Res<Conten
     }
 }
 
-/// One quad per live shot and shown flare, by sprite: the shots' own geometry (a ribbon or streak from its
-/// texture's start to its end, a screen-aligned square for a sprite or a flare).
-fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
+/// One quad per live shot, shown flare and posed sprite, by sprite: the shots' own geometry (a ribbon or streak
+/// from its texture's start to its end, a screen-aligned square for a sprite, a flare or a posed sprite).
+fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, poses: impl Iterator<Item = &'a PoseSprite>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
     let mut geo: BTreeMap<String, Geo> = BTreeMap::new();
     for s in shots {
         let Some(sprite) = sprites.get_lower(&s.sprite) else { continue };
@@ -1173,6 +1204,11 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
             geo.entry(f.sprite.clone()).or_default().quad(billboard_corners(f.at, right, up, f.half), 1.0, f.colour);
         }
     }
+    for p in poses {
+        if sprites.get_lower(&p.sprite).is_some() {
+            geo.entry(p.sprite.clone()).or_default().quad(billboard_corners(p.at, right, up, p.half), 1.0, Vec3::ONE);
+        }
+    }
     geo
 }
 
@@ -1185,6 +1221,7 @@ fn draw_shots(
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
+    poses: Query<&PoseSprite>,
     mut batches: ResMut<ShotBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -1194,7 +1231,7 @@ fn draw_shots(
     let Ok(cam) = camera.single() else { return };
     let (eye, right, up) = (cam.translation(), cam.right().as_vec3(), cam.up().as_vec3());
     let t = clock.now() as f32;
-    let mut geo = lay_out(shots.iter(), flares.iter(), &sprites, eye, right, up);
+    let mut geo = lay_out(shots.iter(), flares.iter(), poses.iter(), &sprites, eye, right, up);
     for k in batches.map.keys().cloned().collect::<Vec<_>>() {
         geo.entry(k).or_default();
     }

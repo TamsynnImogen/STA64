@@ -5,7 +5,7 @@
 //! count) into the word that `IsVisibleToTeam(object, team)` tests, so the candidate must be
 //! visible to team number `mask`. A mask naming no seated team (neutral, unseated) matches nothing: the bit is
 //! never set for it (not established for a team with no seat). What fills the word is not read
-//! further; it is taken to be what `A2.IsVisibleToTeam` already answers from the view.
+//! further here; it is what `A2.IsVisibleToTeam` answers: the team's own scan.
 
 use std::collections::BTreeSet;
 
@@ -19,5 +19,5 @@ pub(super) fn visible(c: &Ctx, mask: i64) -> Option<BTreeSet<EntityId>> {
         return None;
     }
     let team = u8::try_from(mask & 31).ok().and_then(|n| c.player_numbering.decode(n)).filter(|p| p.is_player());
-    Some(team.map(|p| c.visible_ids(p)).unwrap_or_default())
+    Some(team.map(|p| c.scanned_ids(p)).unwrap_or_default())
 }

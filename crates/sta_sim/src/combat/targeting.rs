@@ -93,6 +93,11 @@ impl Engagement {
         }
     }
 
+    /// The last hit `id` took within the window: `(tick, attacker)`.
+    pub(crate) fn hit_of(&self, id: EntityId) -> Option<(u64, EntityId)> {
+        self.hit.get(id).copied()
+    }
+
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("engagement-v1");
         h.u64(self.hit.len() as u64);
@@ -173,11 +178,12 @@ pub(crate) fn candidate(
     // answering an attacker, which the engine does not filter.
     switches: Option<&crate::switches::SwitchTable>,
 ) -> bool {
-    let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
+    // Every test is a pure read, so the order only sets the cost: the unit's own fields first,
+    // then the perception and relation lookups.
     t.id != u.id
-        && dip.is_enemy(u.owner, perceived)
         && t.hull[1] > Fixed::ZERO
         && !t.flags.contains(UnitFlags::DYING)
+        && dip.is_enemy(u.owner, perception.get(t.id).copied().unwrap_or(t.owner))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
         && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
@@ -194,7 +200,7 @@ impl Sim {
             return;
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
@@ -256,9 +262,10 @@ impl Sim {
         }
     }
 
-    /// After the weapons stepped: note this tick's hits and shots.
+    /// After the weapons stepped: note this tick's hits and shots (for the assist,
+    /// and under Armada I for its computer seats' answer to an attacker).
     pub(crate) fn record_engagement(&mut self, from: usize) {
-        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) {
+        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
             let tick = self.tick;
             let events = std::mem::take(&mut self.events);
             self.engagement.record(tick, &events[from..]);

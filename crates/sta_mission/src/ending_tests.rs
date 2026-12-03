@@ -276,6 +276,9 @@ fn a_sequence_that_never_ends_is_reported_with_its_cap() {
     assert!(!w.ok);
     assert_eq!((w.result, w.ticks), (None, 200));
     assert!(w.note.contains("did not end within 200 ticks"), "{}", w.note);
+    // Where it stands (#1445): the terminal rule it leads to does not hold, no script is left queued.
+    assert!(w.note.contains("rule WinRule: does not hold"), "{}", w.note);
+    assert!(!w.note.contains("script "), "{}", w.note);
 }
 
 #[test]
@@ -437,4 +440,12 @@ fn the_injected_action_fires_exactly_once_in_the_converters_engine() {
     assert_eq!(errs_after, 0);
     assert_eq!((marks, fired), (Some(1), Some(1)), "once over five updates, with a TrashRule in the same tick");
     assert!(trash.unwrap_or(0) >= 3, "the other satisfied rule fired every tick: {trash:?}");
+}
+
+#[test]
+fn the_default_cap_outlasts_a_held_cineractive() {
+    // #1445: a victory sequence that waits on a cineractive released only by the hold cap must
+    // still be able to end within the check's default cap.
+    let hold = u64::from(crate::cineractive::MAX_HOLD_SECS * sta_core::TICK_HZ);
+    assert!(EndingOptions::new(CheatGame::A2).cap > hold);
 }

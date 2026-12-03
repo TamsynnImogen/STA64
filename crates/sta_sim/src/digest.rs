@@ -7,7 +7,7 @@
 //! | section | state |
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, perceived owners, eliminations, pending start-effect rows |
-//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links |
+//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
@@ -65,9 +65,9 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
+        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
+        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _,
     } = s;
 }
 
@@ -111,6 +111,7 @@ impl Sim {
                 h.u64(p.0 as u64);
             }
         }
+        self.hash_idle_seats(&mut h);
         h.u64(self.units.next_id().0 as u64);
         h.u64(self.units.len() as u64);
         for e in self.units.iter() {
@@ -185,6 +186,10 @@ impl Sim {
         self.confinement.hash_into(&mut h);
         // #1480: Armada I wormhole links (nothing is hashed before a gate exists).
         self.wormhole_links.hash_into(&mut h);
+        // #1485: nebulae a mission moved or removed (nothing is hashed before one is).
+        self.region_states.hash_into(&mut h);
+        // #1481: Armada I gate animations and craft going through gates.
+        self.wormhole_transit.hash_into(&mut h);
         h.0
     }
 
@@ -330,6 +335,9 @@ impl Sim {
                 if !self.ai_seats.is_empty() {
                     row(None, "ai seats", format!("{:?}", self.ai_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
                 }
+                if self.armada1() && !self.idle_seats.is_empty() {
+                    row(None, "idle seats", format!("{:?}", self.idle_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
+                }
                 row(None, "next entity id", self.units.next_id().0.to_string());
                 row(None, "entity count", self.units.len().to_string());
                 for e in self.units.iter() {
@@ -376,6 +384,12 @@ impl Sim {
                 }
                 if !self.wormhole_links.is_empty() {
                     row(None, "wormhole links (hash)", block("wormhole links", &|h| self.wormhole_links.hash_into(h)));
+                }
+                if !self.region_states.is_empty() {
+                    row(None, "region state", format!("{:?}", self.region_states.to_rec().rows));
+                }
+                if !self.wormhole_transit.is_empty() {
+                    row(None, "wormhole transit (hash)", block("wormhole transit", &|h| self.wormhole_transit.hash_into(h)));
                 }
                 for (id, course) in self.movement.rows() {
                     row(Some(id), "formation", course.formation.to_string());

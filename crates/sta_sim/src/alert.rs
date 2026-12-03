@@ -19,7 +19,8 @@
 //!   starbase runs the same gate). Idle assist ([`Sim::assist_gate`], read by
 //!   `targeting::assist_idle`): green skips the unit; yellow assists as red
 //!   does (assist includes the unit's own hit and fire). The separate pursue
-//!   branch is AI-team and red only (TODO: not split out; assist already covers it). Alert has
+//!   branch is AI-team and red only (TODO: not split out; assist already covers it;
+//!   implemented for Armada I, see `alert::a1`). Alert has
 //!   no effect on shields, recharge, energy or point defence.
 //! - **Last enemy hit**: the tick of the last hit the unit took from an enemy
 //!   (the victim's own view of the attacker's owner is Enemy; any damage;

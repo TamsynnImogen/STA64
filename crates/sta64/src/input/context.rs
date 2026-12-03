@@ -74,9 +74,9 @@ pub(crate) struct MinimapPointer {
 /// Stationary builders (a yard, a station) give no order on a right-click and so show `c_select`
 /// too; their rally point is set only by the armed Rally command, which shows `c_rally` (rule
 /// stated by a player, 2026-11-22, not measured; Armada I and the Fleet Operations family follow it
-/// until shown otherwise). Armed picks use the HUD's table; where STA64 gives no order the refusal cursor shows
-/// (the original gives attack, patrol and guard on the ground or on own ships; STA64 has no such
-/// order yet, so its present behaviour stays, interim).
+/// until shown otherwise). Armed picks use the HUD's table and the order their click would give: armed Attack
+/// over open space is an attack at that point and over an own unit an attack on it (#1151, measured). Patrol and
+/// guard are not armed modes of STA64 yet.
 pub(crate) fn decide(s: &Situation) -> &'static str {
     use crate::ui::cursor::DEFAULT;
     if s.cutscene {

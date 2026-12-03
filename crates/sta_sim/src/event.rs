@@ -96,6 +96,12 @@ pub enum SimEvent {
     /// destroyed on the same tick and no `Dying` is sent. Appended to preserve every
     /// existing postcard event tag.
     Dying { id: EntityId, by: Option<EntityId> },
+    /// An Armada I wormhole gate starts to open (its definition's `openSound`, #1481).
+    WormholeOpening { gate: EntityId },
+    /// An Armada I wormhole gate starts to close (its definition's `closeSound`, #1481).
+    WormholeClosing { gate: EntityId },
+    /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
+    WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

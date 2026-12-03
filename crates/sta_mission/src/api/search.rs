@@ -17,6 +17,14 @@ pub(super) fn stem(name: &str) -> &str {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Seen {
+    /// The player's sight with its allies' ([`Ctx::visible_ids`]).
+    Shared(PlayerId),
+    /// The player's own scan ([`Ctx::scanned_ids`]).
+    OwnScan(PlayerId),
+}
+
 pub(super) struct Query<'a> {
     pub center: (f64, f64, f64),
     pub radius: f64,
@@ -25,7 +33,7 @@ pub(super) struct Query<'a> {
     pub odf: Option<&'a str>,
     pub exclude: EntityId,
     /// Only units this player can see.
-    pub seen_by: Option<PlayerId>,
+    pub seen_by: Option<Seen>,
     /// A building still under construction matches no named ODF (see [`unfinished_named`]).
     pub unfinished_named: bool,
 }
@@ -45,12 +53,14 @@ pub(super) fn unfinished_named(unit: &UnitView, filter: Option<&str>) -> bool {
     unit.progress.is_some_and(|p| p < sta_core::Fixed::ONE) && filter.is_some_and(|s| !s.is_empty())
 }
 
-/// Live units inside the query, nearest first, then by id. A seen-by query reads
-/// [`Ctx::visible_ids`]: another team's unit is not counted in the tick after it first
+/// Live units inside the query, nearest first, then by id. In a seen-by query another team's unit is not counted in the tick after it first
 /// appears (STA64's own one-tick rule, not measured in the original).
 pub(super) fn near<'c>(c: &'c Ctx, q: &Query) -> Vec<&'c UnitView> {
     let visible: Option<BTreeSet<EntityId>> =
-        q.seen_by.map(|p| c.visible_ids(p));
+        q.seen_by.map(|seen| match seen {
+            Seen::Shared(p) => c.visible_ids(p),
+            Seen::OwnScan(p) => c.scanned_ids(p),
+        });
     let mut found: Vec<(f64, &UnitView)> = c
         .view
         .units

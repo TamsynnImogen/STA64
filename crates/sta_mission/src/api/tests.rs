@@ -71,6 +71,7 @@ fn game_with(script: &str, flag: bool) -> Game {
         paths: Vec::new(),
         player_numbering: super::PlayerNumbering::Slots,
         map_bounds: None,
+        region_labels: Vec::new(),
     };
     let rt = MissionRuntime::from_source_with("missions/T.lua", script, 1, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
@@ -888,7 +889,7 @@ fn a_dead_handle_answer_on_a_handle_a_failed_call_named_blocks_a_later_end() {
     for cond in DEAD_ANSWERS {
         let (before, after) = ("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", lose_if(cond, 4));
         match end_state_after_removal(before, &after) {
-            MissionEndState::Blocked(why) => assert!(why.contains("object 4") && why.contains("failed call"), "{cond}: {why}"),
+            MissionEndState::Blocked(why) => assert!(why.contains("object 4") && why.contains("failed call (Special_Attack)"), "{cond}: {why}"),
             other => panic!("{cond}: {other:?}"),
         }
     }
@@ -1056,11 +1057,28 @@ fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still
 }
 
 #[test]
+fn a_failed_presentation_call_taints_nothing_and_an_order_on_the_same_object_still_does() {
+    // #1445: a camera shot or a title that fails on a live object changes no object, so a later
+    // team-wide count still decides the end.
+    for call in ["A2.NoteGap('CineractiveShot', 4, 4)", "A2.NoteGap('ShowTitle', 4)", "A2.NoteGap('CenterCamera', 4)"] {
+        assert_eq!(end_state_after_removal(call, COUNT_WIN), MissionEndState::Ended { won: true }, "{call}");
+    }
+    // The real binding raising on the gone object: the same.
+    let after = format!("pcall(A2.CineractiveShot, 4, 4)\n{COUNT_WIN}");
+    assert_eq!(end_state_after_removal("", &after), MissionEndState::Ended { won: true });
+    // A call that holds a step or orders the object is not on the list.
+    for call in ["A2.NoteGap('CineractiveStart', 4)", "A2.NoteGap('SetCommandWhatWhoParamVO', 4, 37, 5, 2, false)"] {
+        assert!(matches!(end_state_after_removal(call, COUNT_WIN), MissionEndState::Blocked(_)), "{call}");
+    }
+}
+
+#[test]
 fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
     // Alive when the call fails (a real gap): blocked, though the object is gone by the time of the end.
     let after = COUNT_WIN.to_owned();
     match end_state_after_removal("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", &after) {
-        MissionEndState::Blocked(why) => assert!(why.contains("failed call"), "{why}"),
+        // The reason names the kind of call the end rests on (#1445).
+        MissionEndState::Blocked(why) => assert!(why.contains("failed call (Special_Attack)"), "{why}"),
         other => panic!("{other:?}"),
     }
     // A dying object is still in the view: the refused call taints it with its owner.

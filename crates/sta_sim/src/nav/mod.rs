@@ -107,7 +107,7 @@ use crate::Sim;
 use crate::movement::gravity::GravityWells;
 use crate::spatial::Solid;
 use crate::world::EntityKind;
-use grid::{Area, BLOCKED, Field, Grid, Hazard, Spec, ceil_units, floor_units};
+use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
 
 /// The most cells a side of the grid has; the cell doubles from the
 /// rules' resolution until the map fits.
@@ -487,10 +487,10 @@ impl Sim {
             default_cost,
             body,
             solids,
-            hazards: nebulae.hazards.iter().copied().chain(fields).collect(),
+            hazards: Hazards { shared: Arc::clone(&nebulae.hazards), own: fields },
             area,
         };
-        frame_with(&mut spec, p, goal, nebulae.extent, nebulae.hazards.len());
+        frame_with(&mut spec, p, goal, nebulae.extent);
         Some((spec, goal))
     }
 
@@ -665,12 +665,13 @@ impl Sim {
 /// doubled until no side has more than [`MAX_SIDE`].
 #[cfg(test)]
 fn frame(spec: &mut Spec, p: Vec3, t: Vec3) {
-    frame_with(spec, p, t, None, 0);
+    let extent = spec.hazards.shared.iter().map(nebulae::hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+    frame_with(spec, p, t, extent);
 }
 
-/// [`frame`], with the extent of the first `known` hazards given (as
-/// [`nebulae::hazard_extent`] takes it; none when `known` is 0).
-fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>, known: usize) {
+/// [`frame`], with the extent of the shared hazards given (as [`nebulae::hazard_extent`]
+/// takes it; none when there are none).
+fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>) {
     let mut lo = (floor_units(p.x.min(t.x)), floor_units(p.z.min(t.z)));
     let mut hi = (ceil_units(p.x.max(t.x)), ceil_units(p.z.max(t.z)));
     if let Some((x0, z0, x1, z1)) = extent {
@@ -693,7 +694,7 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
             Solid::Box { min, max } => add(min.x - r, min.z - r, max.x + r, max.z + r),
         }
     }
-    for h in &spec.hazards[known..] {
+    for h in &spec.hazards.own {
         match h.shape {
             Solid::Sphere { centre, radius } => add(
                 centre.x - radius,

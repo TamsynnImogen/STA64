@@ -55,7 +55,7 @@ pub use aip::{Aip, AipList, AipValue, AipVar, BuildItem};
 pub use confinement::{ConfinementInitial, ConfinementOverrides, ConfinementRules, ConfinementSpatial};
 pub use a1_physics::{A1Borg, A1Dynamics};
 pub use db::{ContentBuilder, ContentDb, DEFAULT_TECH_TREE};
-pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, FederationWeaponDef, FireArc, FxRefs, Hardpoint, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaPathing, OrdnanceCrewLoss, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, WeaponBaseDef, WeaponDef, WeaponKind};
+pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, FederationWeaponDef, FireArc, FxRefs, Hardpoint, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaPathing, OrdnanceCrewLoss, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, WeaponBaseDef, WeaponDef, WeaponKind, WormholeTransitDef};
 pub use explosion::{ChunkCfg, ExplosionDef, ExplosionTable, ShockwaveDef};
 pub use features::{Features, Profile};
 pub use formation::{BuiltIn, Formation, Formations, Slot as FormationSlot};
@@ -76,7 +76,7 @@ pub use rules::{A1DogfightRules, ApproachRules, AutonomyRules, CfgRules, CrewRul
 pub use digest::{ContentDigest, DigestEntry, EntryDiff};
 pub use profile::{resolve_features, DetectStep, Detection, Overrides, ROOTS_ASSET_VERSION, FEATURE_NAMES, ODF_KEY_PREFIX};
 pub use techtree::{Availability, BuildOption, CapacityList, Condition, Owned, Requirement, TechEntry, TechState, TechTree, TtSource, Unmet};
-pub use map::{InitialState, MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos, WormholeLink};
+pub use map::{InitialState, MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos, RegionLabel, WormholeLink};
 pub use sta_core::{ContentKey, Fixed, Vec3};
 
 /// Why content could not be loaded or built.

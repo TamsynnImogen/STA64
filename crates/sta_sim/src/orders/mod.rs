@@ -4,7 +4,7 @@
 //!
 //! Each order is a row per craft ([`Job`]); a new move, stop, attack, build or
 //! mine order, or any scripted order, replaces it. Rules read from
-//! Armada2.exe 1.1 (static; nothing is measured):
+//! Armada2.exe 1.1 (static; measured where a rule says so):
 //!
 //! - **Patrol.** A path with type 2 loops: the craft starts at the path's first
 //!   point (not the nearest), flies each leg at impulse speed and from the last
@@ -32,8 +32,13 @@
 //!   range, approach and fight it, take the next after it dies, and stop when
 //!   none is seen. Not an attack-move. Low autonomy's end state (the engine
 //!   probably holds) is not measured; every autonomy stops here.
-//! - **Attack at a point** (`AttackPoint`): fly to within weapon range minus 50
-//!   of the point firing nothing, then stop. Artillery fire at the point is not
+//! - **Attack at a point** (`AttackPoint`; also the player's armed Attack on open
+//!   space, #1151): fly to within weapon range minus 50 of the point at combat
+//!   speed (stock), firing nothing, then stop; idle, the craft then fires at
+//!   what is in range. Measured on stock Armada II (it stopped at the distance an
+//!   attack on a unit stops at, and only then fired at an enemy it had passed
+//!   within range). A
+//!   craft that cannot attack drops the order. Artillery fire at the point is not
 //!   modelled.
 //! - **Warp move.** `GO_WARP` asks for warp when the goal is more than 800
 //!   (`cfgTOO_CLOSE_TO_WARP`) away and then is a plain move; STA64 warps like an
@@ -121,6 +126,13 @@ impl Scripted {
     /// an attack point).
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
         self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. })).map(|(id, _)| id).collect()
+    }
+    /// Every guard with its ward, ascending guard id.
+    pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
+        self.rows.iter().filter_map(|(id, j)| match j {
+            Job::Guard { ward } => Some((id, *ward)),
+            _ => None,
+        }).collect()
     }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
         self.rows.iter().map(|(id, j)| (id, j.clone())).collect()
@@ -242,6 +254,12 @@ impl Sim {
         let ids = self.scripted_takers(player, units);
         let ids = match order {
             Order::Guard { ward, .. } => self.guard_takers(player, ids, *ward),
+            // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
+            // what it was doing.
+            Order::AttackPoint { .. } => match self.content.clone() {
+                Some(db) => ids.into_iter().filter(|&id| crate::combat::weapons::takes_attack_order(&db, &self.units, player, id)).collect(),
+                None => ids,
+            },
             _ => ids,
         };
         if ids.is_empty() || matches!(order, Order::Patrol { points, .. } if points.is_empty()) {
@@ -445,7 +463,7 @@ impl Sim {
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick) } else { Vec::new() };
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared } else { Vec::new() };
         let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else {
@@ -554,6 +572,28 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Plans for the crafts flying to an attack point this tick (ascending id): at combat speed, on
+    /// content whose attack approach is capped at it from the start (`attack_combat_speed`). Measured on
+    /// stock Armada II: a destroyer ordered to attack open space flew there at its combat speed
+    /// without warping. INTERIM, not measured: a point beyond the warp distance is flown at combat
+    /// speed too.
+    pub(crate) fn attack_point_plans(&self) -> Vec<(EntityId, Plan)> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        if self.scripted.is_empty() || !db.features().attack_combat_speed {
+            return Vec::new();
+        }
+        self.scripted
+            .rows
+            .iter()
+            .filter(|(_, j)| matches!(j, Job::AttackPoint { .. }))
+            .filter_map(|(id, _)| {
+                let u = self.units.get(id)?;
+                let combat = u.stats.combat_speed;
+                (u.target.is_some() && u.kind == EntityKind::Craft && combat > Fixed::ZERO).then_some((id, Plan { cap: Some(combat), ..Plan::default() }))
+            })
+            .collect()
     }
 
     /// Plans for the warp moves of this tick (ascending id).

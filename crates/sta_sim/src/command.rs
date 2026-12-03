@@ -458,11 +458,25 @@ pub enum Edit {
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
+    /// A nebula the map placed, moved or removed by a mission (#1485; rules in
+    /// `regions::state`). Rejected for an index that is no nebula of the map
+    /// and for a removed one. SCRIPT/BENCH only. Appended tag 50.
+    Region(RegionEdit),
     /// A script's removal call (`RemoveObject`, `ReplaceObject`, `RemoveAllObjects`,
     /// `RemoveAllCraft`, `Entity.remove`; #1433): the unit leaves at once, as [`Edit::Kill`] does,
     /// but its `Destroyed` carries [`Removal::Removed`](crate::Removal::Removed), not an explosion
-    /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 50.
+    /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 51.
     Remove(EntityId),
+}
+
+/// What an [`Edit::Region`] does to the map region it names by its index in
+/// `MapDef::regions` (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegionEdit {
+    /// `RemoveObject`: drawing gone, effect withdrawn at its drawn position.
+    Remove(u32),
+    /// `SetPosition`: the drawing moves; the effect stays.
+    Move(u32, Vec3),
 }
 
 /// What an [`Edit::Wormhole`] does (appended variants only).
@@ -753,10 +767,22 @@ mod tests {
     }
 
     #[test]
-    fn remove_edit_appends_tag_50() {
+    fn region_edit_appends_tag_50() {
+        let edits = [
+            (Edit::Region(RegionEdit::Remove(3)), vec![50, 0, 3]),
+            (Edit::Region(RegionEdit::Move(1, Vec3::ZERO)), vec![50, 1, 1, 0, 0, 0]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
+    }
+
+    #[test]
+    fn remove_edit_appends_tag_51() {
         let edit = Edit::Remove(EntityId(3));
-        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [50, 3]);
-        assert_eq!(postcard::from_bytes::<Edit>(&[50, 3]).unwrap(), edit);
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [51, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[51, 3]).unwrap(), edit);
         assert_eq!(postcard::to_allocvec(&Edit::Kill(EntityId(3))).unwrap(), [1, 3], "Kill keeps its tag");
     }
 

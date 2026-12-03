@@ -190,13 +190,12 @@ fn calls_without_data_raise_and_are_counted_never_guessed() {
         ("A2.IsShipAliveAndOffMap(a)", "IsShipAliveAndOffMap"),
         ("A2.IsCargoShipReadyToLoad(a)", "IsCargoShipReadyToLoad"),
         ("A2.IsCargoShipFullAndReadyToSend(a)", "IsCargoShipFullAndReadyToSend"),
-        ("A2.GetLatinumTraded(0, 1)", "GetLatinumTraded"),
     ] {
         let e = rt.eval::<bool>(&format!("return {call}")).expect_err(call).to_string();
         assert!(e.contains(&format!("A2.{name}")), "{e}");
     }
     let counted = rt.unsupported();
-    assert_eq!(counted.len(), 4, "{counted:?}");
+    assert_eq!(counted.len(), 3, "{counted:?}");
     assert!(counted.iter().all(|(_, n)| *n == 1));
 }
 
@@ -290,7 +289,7 @@ fn visible_counts_skip_the_unit_that_just_appeared() {
 
     // A unit that left sight and comes back is counted at once: it is no longer new.
     let mut hidden = (*step.view).clone();
-    for (p, seen) in &mut hidden.visibility {
+    for (p, seen) in &mut hidden.scanned {
         if *p == PlayerId(0) {
             seen.retain(|id| *id != fresh_enemy);
         }
@@ -301,27 +300,42 @@ fn visible_counts_skip_the_unit_that_just_appeared() {
     assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 2, "back in sight at once");
 }
 
-/// A fresh unit of a mutual confirmed ally shares the viewer's sight at once.
+/// A confirmed ally's sight is not the viewer's: the script sight reads answer from the viewing
+/// team's own scan (read from the executable, static), while the sim shares the allies' sight.
 #[test]
-fn a_fresh_allied_unit_counts_at_once() {
+fn an_allys_sight_does_not_count_for_a_script_sight_read() {
     let mut s = scene();
     let mut rt = runtime(&s);
     let mut out = Vec::new();
     rt.think(&s.view, &[], &mut out);
     rt.eval::<()>("A2.SetRelation(0, 1, 2); A2.SetRelation(1, 0, 2)").unwrap();
-    let spawn = Command {
+    let relations = rt.take_commands();
+    let step = s.sim.step(&relations);
+    rt.think(&step.view, &step.events, &mut out);
+    let far = s.ids[3];
+    assert!(step.view.visible_to(PlayerId(0)).iter().any(|u| u.id == far), "the allied view holds it");
+    assert!(!eval::<bool>(&rt, "return A2.IsVisibleToTeam(far, 0)"));
+    assert!(eval::<bool>(&rt, "return A2.IsVisibleToTeam(far, 1)"), "its own team");
+    // Team 1's other cruiser is next to team 0's, the far frigate is out of every team-0 range.
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 1);
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnitsNearObject(a, 99999, 1, true, nil)"), 1);
+    let nearest = "return A2.GetNearestObjectNearPosition(Vector(5000, 0, 0), -1, -1, nil, 0, false, 0)";
+    assert_ne!(eval::<i64>(&rt, nearest), i64::from(far.0));
+    // A team-0 unit within sensor range of it: now its own scan holds it.
+    let step = s.sim.step(&[Command {
         player: PlayerId::SCRIPT,
         seq: 20,
         kind: CommandKind::Edit(Edit::Spawn {
             odf: s.db.key("fx_cruiser").expect("fake odf"),
-            player: PlayerId(1),
-            pos: Vec3::from_f32([200.0, 0.0, 0.0]),
+            player: PlayerId(0),
+            pos: Vec3::from_f32([4900.0, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
         }),
-    };
-    let step = s.sim.step(&[spawn]);
+    }]);
     rt.think(&step.view, &step.events, &mut out);
-    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 2, "ally's new unit, same tick");
+    assert!(eval::<bool>(&rt, "return A2.IsVisibleToTeam(far, 0)"));
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 2);
+    assert_eq!(eval::<i64>(&rt, nearest), i64::from(far.0));
 }
 
 #[test]

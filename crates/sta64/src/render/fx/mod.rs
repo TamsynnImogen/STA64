@@ -3,6 +3,7 @@
 //! from Refit (`NOTICE.md`).
 
 pub mod a1;
+pub mod stock_bubbles;
 pub mod bees;
 pub mod fire;
 pub mod impacts;
