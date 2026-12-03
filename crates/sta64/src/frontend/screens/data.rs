@@ -795,11 +795,12 @@ pub struct Settings {
     /// The Armada II stock HUD's cinematic window shows its live picture (default on). Off: the window area shows its
     /// still picture and the second render stops (read from the executable, static; the original's performance option).
     pub cinematic_window: bool,
+    pub(crate) deployment: super::super::deployment::Options,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, scroll_speed: 50.0, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, scroll_speed: 50.0, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, deployment: Default::default() }
     }
 }
 

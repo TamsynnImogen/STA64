@@ -26,7 +26,7 @@ mod data;
 mod mod_actions;
 mod mod_manager;
 pub mod frame;
-mod preview;
+pub(crate) mod preview;
 mod presets;
 pub mod stock;
 #[cfg(test)]
@@ -198,6 +198,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<ScreensConfig>()
             .init_resource::<Settings>()
             .init_resource::<crate::ui::profile::UiPreference>()
+            .init_resource::<preview::PreviewCache>()
             .init_resource::<SelectedMod>()
             .init_resource::<ActiveMod>()
             .init_resource::<Browse>()

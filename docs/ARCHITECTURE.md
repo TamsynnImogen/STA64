@@ -71,6 +71,30 @@ depends on `sta_ai`, `sta_mission` or `sta_net`, which plug in through its
 traits. The seams between these crates are specified in
 [WORKPLAN.md](WORKPLAN.md), "Seams".
 
+## Pre-match deployment
+
+Windowed offline launches use the existing `Loading` state and `SimLink`.
+The deployment resource holds the tick loop before the link is created,
+through map readiness, and through any arrival. Leaving `Loading` clears
+input accumulated over the briefing and resets the animation clock's debt
+before gameplay resumes. Neither the deployment director nor its random
+visuals uses the simulation clock or random stream.
+
+The Instant Action setup gives the selected seat and authored race start
+mode to the same loadout resolver that sets up the match. A separate
+render-layer scene reuses the menu SOL importer, camera and departure
+director, and model/texture/part caches. Cosmetic ships have no simulation
+IDs. Arrival lights and flashes attach to the authoritative starting
+entities on the gameplay camera. Their positions come from the map's
+starting grid.
+
+A future native avatar chooser can resolve the seat's loadout before the
+existing map-build request. The legacy Fleet Operations path defers the
+fleet until its in-game replacement mechanics run. A future arrival hook
+can consume the resulting entity IDs when the selection finishes. For
+the presentation settings, mod mount paths and network barrier, see
+[Pre-match deployment](DEPLOYMENT.md).
+
 ## Simulation rules
 
 Recorded as [ADR 0002](adr/0002-deterministic-simulation.md).

@@ -80,6 +80,7 @@ pub struct MapSeat(pub Option<u8>);
 
 /// The sim's content, loaded once per mount: the database and the ODF index its
 /// map conversions resolve scenery through.
+#[derive(Clone)]
 pub(crate) struct SimContent {
     pub(crate) db: Arc<ContentDb>,
     pub(crate) index: Arc<OdfIndex>,
@@ -264,6 +265,45 @@ pub(crate) fn resource_pick_radius(r: f32) -> f32 {
     if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
 }
 
+/// Parsed layout and authoritative match state, prepared without touching render ECS or the GPU.
+pub(crate) struct PreparedMatch {
+    pub(crate) map: sta_bzn::Map,
+    pub(crate) bytes: Option<Vec<u8>>,
+    side: SimSide,
+}
+
+pub(crate) fn match_map_path(vfs: &sta_vfs::Vfs, name: &str) -> String {
+    let bzn = format!("bzn/{name}.bzn");
+    if vfs.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
+}
+
+pub(crate) fn prepare_match(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, cached: &SimContent, selected: &ActiveMatch,
+    mission: Option<&crate::game::mission_host::MissionLaunch>,
+) -> Result<PreparedMatch, String> {
+    let (map, bytes) = read_match_map(vfs, name, path, &cached.index, &cached.db, false)?;
+    let content = with_map_tech_tree(cached.db.clone(), vfs, &map.tech_tree_file, name, false);
+    let side = if let Some(launch) = mission {
+        build_mission_sim(&map, name, &content, &cached.index, vfs, &cached.races, launch)
+    } else {
+        instant_action_side(&map, name, content, &cached.index, vfs, &cached.races, selected)
+    };
+    Ok(PreparedMatch { map, bytes, side })
+}
+
+fn read_match_map(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring: bool,
+) -> Result<(sta_bzn::Map, Option<Vec<u8>>), String> {
+    if !authoring && content.profile() == sta_content::Profile::Sta2Classic
+        && let Some(seed) = crate::game::random_map::seed(name)
+    {
+        return Ok((crate::game::random_map::generate(vfs, index, content, seed), None));
+    }
+    let bytes = crate::editor::read_map(vfs, path)?;
+    let map = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
+    Ok((map, Some(bytes)))
+}
+
 /// What the sim is made from: the BZN converted to a `MapDef` (CON-07), a `GameSetup`
 /// over it and the mount's content, and the sim from that (`Sim::from_setup`).
 pub(crate) struct SimSide {
@@ -369,6 +409,16 @@ pub(crate) fn build_sim(
     }
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
     SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
+}
+
+fn instant_action_side(
+    map: &sta_bzn::Map, name: &str, content: Arc<ContentDb>, index: &OdfIndex, vfs: &sta_vfs::Vfs,
+    races: &sta_content::Races, active: &ActiveMatch,
+) -> SimSide {
+    let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
+    let mut side = build_instant_action(converted.map, content, races, active);
+    side.warnings.extend(converted.warnings);
+    side
 }
 
 /// The setup screen already resolved every participant, team and option.
@@ -495,7 +545,10 @@ pub const BACKGROUND_LAYER: usize = 1;
 pub struct BackgroundCamera;
 
 /// The main (scene) camera, for queries that want the one camera the player moves.
-pub type MainCamera = (With<Camera3d>, Without<BackgroundCamera>, Without<crate::render::action_camera::ActionCamera>);
+pub type MainCamera = (
+    With<Camera3d>, Without<BackgroundCamera>, Without<crate::render::action_camera::ActionCamera>,
+    Without<crate::frontend::loading::LoadingCamera>,
+);
 
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
@@ -1028,7 +1081,9 @@ fn rebuild(
     tables: Res<SpriteTables>,
     teams: Res<TeamColours>,
     mut orbit: Query<&mut Orbit>,
-    (state, editing_map): (MapState, Option<Res<crate::editor::EditorLoad>>),
+    (state, editing_map, mut deployment): (
+        MapState, Option<Res<crate::editor::EditorLoad>>, Option<ResMut<crate::frontend::deployment::Deployment>>,
+    ),
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
@@ -1056,10 +1111,7 @@ fn rebuild(
     };
     let header = format!("{name}  ({}/{})", browser.index + 1, browser.maps.len());
     let authoring = editor_path.is_some();
-    let path = editor_path.unwrap_or_else(|| {
-        let bzn = format!("bzn/{name}.bzn");
-        if vfs.0.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
-    });
+    let path = editor_path.unwrap_or_else(|| match_map_path(&vfs.0, &name));
     // The sim's side: the mount's content, the map converted to a `MapDef`, a
     // `GameSetup` and the sim from it.
     let (content, index, races) = match catalogue.content(&vfs.0) {
@@ -1069,27 +1121,22 @@ fn rebuild(
             return;
         }
     };
-    let random = (!authoring && content.profile() == sta_content::Profile::Sta2Classic)
-        .then(|| crate::game::random_map::seed(&name)).flatten();
-    let (map, source_bytes) = if let Some(seed) = random {
-        (crate::game::random_map::generate(&vfs.0, &index, &content, seed), None)
-    } else {
-        let bytes = match crate::editor::read_map(&vfs.0, &path) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                catalogue.report("Cannot open map", &format!("{path}: {e}"));
-                browser.info = format!("{header}\n{e}");
-                return;
-            }
-        };
-        match sta_bzn::parse(&bytes) {
-            Ok(map) => (map, Some(bytes)),
-            Err(e) => {
-                catalogue.report("Cannot read map", &format!("{path}: {e}"));
-                browser.info = format!("{header}\n{e}");
-                return;
-            }
+    let prepared = deployment.as_mut().and_then(|d| d.take_map(&path));
+    let (map, source_bytes, prepared_side) = match prepared {
+        Some(Ok(ready)) => (ready.map, ready.bytes, Some(ready.side)),
+        Some(Err(error)) => {
+            catalogue.report("Cannot load map", &format!("{path}: {error}"));
+            browser.info = format!("{header}\n{error}");
+            return;
         }
+        None => match read_match_map(&vfs.0, &name, &path, &index, &content, authoring) {
+            Ok((map, bytes)) => (map, bytes, None),
+            Err(error) => {
+                catalogue.report("Cannot load map", &format!("{path}: {error}"));
+                browser.info = format!("{header}\n{error}");
+                return;
+            }
+        },
     };
     // A match from the multiplayer lobby (INT-M5): the sim is the host's `Start` over this
     // machine's own copy of the map, refused unless it is the host's map.
@@ -1100,7 +1147,10 @@ fn rebuild(
     }
     // The game plays with the tech tree its map names (`techTreeFilename`); a tree the install lacks
     // leaves the default one, with a log line.
-    let content = with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some());
+    let content = prepared_side.as_ref().map_or_else(
+        || with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some()),
+        |side| side.setup.content.clone(),
+    );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
@@ -1119,15 +1169,10 @@ fn rebuild(
         }
         None => None,
     };
-    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } = match (side, mission_launch.as_deref(), instant.as_deref()) {
+    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } = match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref()) {
         (Some(side), _, _) => side,
         (None, Some(launch), _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
-        (None, None, Some(active)) => {
-            let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
-            let mut side = build_instant_action(converted.map, content.clone(), &races, active);
-            side.warnings.extend(converted.warnings);
-            side
-        }
+        (None, None, Some(active)) => instant_action_side(&map, &name, content.clone(), &index, &vfs.0, &races, active),
         (None, None, None) => build_sim(&map, &name, &content, &index, &vfs.0, seat.0, skirmish_cfg.as_deref().map(|c| (c, &*races))),
     };
     if let Some(report) = &catalogue.report {

@@ -143,6 +143,9 @@ impl Stored {
                     }
                     _ => false,
                 },
+                "deployment_cinematics" => parse_bool(value).map(|b| s.settings.deployment.cinematics = b).is_some(),
+                "deployment_auto_entry" => parse_bool(value).map(|b| s.settings.deployment.auto_entry = b).is_some(),
+                "deployment_arrival" => parse_bool(value).map(|b| s.settings.deployment.arrival = b).is_some(),
                 "intro" => parse_bool(value).map(|b| s.intro = b).is_some(),
                 "player_name" => {
                     s.settings.player_name = value.chars().filter(|c| !c.is_control()).take(24).collect();
@@ -218,6 +221,9 @@ impl Stored {
         for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window)] {
             let _ = writeln!(t, "{name} = {v}");
         }
+        let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
+        let _ = writeln!(t, "deployment_auto_entry = {}", st.deployment.auto_entry);
+        let _ = writeln!(t, "deployment_arrival = {}", st.deployment.arrival);
         let _ = writeln!(t, "msaa = {}", st.msaa.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "graphics_detail = {}", st.graphics_detail.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "shadows = {}", st.shadows.map_or("auto".to_owned(), |v| v.to_string()));
