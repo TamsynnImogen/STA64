@@ -317,6 +317,30 @@ fn holds_affect_only_enemies_pause_movement_and_survive_saving() {
 }
 
 #[test]
+fn the_view_lists_each_hold_as_a_status_with_its_end() {
+    use crate::specials::{StatusKind as S, StatusView};
+    let mut sim = world(None, &[K::EngineOverload, K::ShieldDisruptor, K::Stasis, K::Reflector]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let enemy = spawn(&mut sim, "gun", 2, 150);
+    let kinds = |v: &[StatusView], unit| v.iter().filter(|s| s.unit == unit).map(|s| (s.kind, s.until.is_some())).collect::<Vec<_>>();
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert_eq!(kinds(&out.view.a1_specials.statuses, enemy), [(S::EnginesDisabled, true)]);
+    sim.step(&[special(caster, 1, Target::None)]);
+    let out = sim.step(&[special(caster, 2, Target::Point(pos(150))), special(caster, 3, Target::None)]);
+    let v = &out.view.a1_specials.statuses;
+    assert_eq!(kinds(v, enemy), [(S::ShieldsDisabled, true), (S::EnginesDisabled, true), (S::Stasis, true)]);
+    assert_eq!(kinds(v, caster), [(S::Reflector, false)], "the reflector lasts while it is on");
+    let stasis = v.iter().find(|s| s.unit == enemy && s.kind == S::Stasis).unwrap();
+    assert!(stasis.until.unwrap() > out.view.tick);
+    // Each ends with its hold.
+    for _ in 0..12 {
+        sim.step(&[]);
+    }
+    let out = sim.step(&[special(caster, 3, Target::None)]);
+    assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
+}
+
+#[test]
 fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     let mut sim = world(None, &[K::EngineeringTeam, K::Gemini]);
     let caster = spawn(&mut sim, "caster", 1, 0);
@@ -346,6 +370,7 @@ fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     assert_eq!(out.view.unit(copy).unwrap().owner, PlayerId(1));
     assert_eq!(out.view.unit(copy).unwrap().hull[0], Fixed::from_int(100));
     assert!(out.view.a1_specials.copies.contains(&copy));
+    assert!(out.view.a1_specials.statuses.iter().any(|s| s.unit == copy && s.kind == crate::specials::StatusKind::Clone && s.until.is_some()));
     for _ in 0..8 {
         sim.step(&[]);
     }
