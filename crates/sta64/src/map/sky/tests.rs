@@ -49,14 +49,11 @@ fn the_whole_sky_lies_beyond_the_starfield() {
     let s = scale(&m);
     assert!((s * 200.0 - NEAREST).abs() < 1.0, "{s}");
     assert!(s * 200.0 > STARFIELD_RADIUS);
-    assert!(s * 400.0 * 3f32.sqrt() <= FARTHEST);
 }
 
 #[test]
-fn a_sky_never_reaches_past_the_far_limit() {
-    let m = model(&[("additive", vec![square(1.0, 1.0), square(1.0, 1000.0)])]);
-    let far = Vec3::new(1.0, 1.0, 1000.0).length();
-    assert!((scale(&m) * far - FARTHEST).abs() < 1.0);
+fn a_sky_without_faces_keeps_its_size() {
+    assert_eq!(scale(&model(&[("additive", vec![])])), 1.0);
 }
 
 #[test]

@@ -10,15 +10,13 @@ use sta_assets::model::Model;
 
 /// The radius of the starfield's sphere.
 pub(super) const STARFIELD_RADIUS: f32 = 100_000.0;
-/// How near the camera the sky's nearest surface comes.
+/// How near the camera the sky's nearest surface comes. Parts may lie past the cameras' far plane: the
+/// projection has none and the frustum culling does not test it.
 const NEAREST: f32 = 150_000.0;
-/// Inside the cameras' far plane.
-const FARTHEST: f32 = 390_000.0;
 
-/// The scale of a sky model whose origin is the camera: its nearest surface at [`NEAREST`], but its farthest
-/// vertex no farther than [`FARTHEST`].
+/// The scale that puts the nearest surface of a sky model, whose origin is the camera, at [`NEAREST`].
 pub(super) fn scale(model: &Model) -> f32 {
-    let (mut near, mut far) = (f32::MAX, 0.0f32);
+    let mut near = f32::MAX;
     for (i, node) in model.nodes.iter().enumerate() {
         let Some(mesh) = node.mesh() else { continue };
         let to_model = model.model_transform(i);
@@ -26,13 +24,10 @@ pub(super) fn scale(model: &Model) -> f32 {
         for face in mesh.groups.iter().flat_map(|g| &g.faces) {
             let [Some(&a), Some(&b), Some(&c)] = face.map(|(p, _)| at.get(p as usize)) else { continue };
             near = near.min(distance_to_triangle(a, b, c));
-            far = far.max(a.length()).max(b.length()).max(c.length());
         }
     }
-    if far <= 0.0 {
-        return 1.0;
-    }
-    (NEAREST / near).min(FARTHEST / far)
+    // No face, or one through the camera: nothing to measure by.
+    if near > 0.0 && near < f32::MAX { NEAREST / near } else { 1.0 }
 }
 
 /// The distance from the origin to the triangle: to its plane where the origin's foot is inside it, else to

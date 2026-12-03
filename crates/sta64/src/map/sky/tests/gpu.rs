@@ -1,6 +1,7 @@
 //! Headless GPU check of a layered sky with stars, on an authored model (no game data): an opaque cube, an
 //! additive sheet inside it over the left half of the view, and one star on each side at the starfield's radius.
-//! The additive sheet must add onto the cube, and neither may hide a star.
+//! The additive sheet must add onto the cube, and neither may hide a star; the cube's corners lie past the
+//! camera's far plane and are drawn all the same.
 //! Needs `STA64_GPU_TESTS=1` and a hardware adapter; skips otherwise. `STA64_GPU_OUT` keeps the frame.
 use super::*;
 use crate::render::model_scene::{self, SpawnCtx};
@@ -9,6 +10,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
+// The parent module's `Mesh` is the model's.
+use bevy::prelude::Mesh;
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -23,6 +26,7 @@ fn stars_show_through_a_blended_sky_layer() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
     }
+    let _gpu = crate::bench::frames::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -40,7 +44,8 @@ fn stars_show_through_a_blended_sky_layer() {
         RenderTarget::from(target.clone()),
         Msaa::Off,
         Tonemapping::None,
-        Projection::Perspective(PerspectiveProjection { near: 1.0, far: 400_000.0, ..default() }),
+        // A far plane nearer than the sky: nothing may be clipped or culled by it.
+        Projection::Perspective(PerspectiveProjection { near: 1.0, far: 120_000.0, ..default() }),
         Transform::IDENTITY,
     ));
     // Model z is mirrored on spawn: +z here is in front of the camera.
@@ -116,6 +121,7 @@ fn stars_show_through_a_blended_sky_layer() {
     };
     assert_eq!(lit(20, 20), [true, true, false], "the sheet adds onto the shell");
     assert_eq!(lit(108, 20), [false, true, false], "the shell alone");
+    assert_eq!(lit(126, 1), [false, true, false], "a corner of the view");
     assert_eq!(lit(41, 64), [true, true, true], "a star behind both layers' distances shows");
     assert_eq!(lit(87, 64), [false, true, true], "a star over the shell shows");
 }
