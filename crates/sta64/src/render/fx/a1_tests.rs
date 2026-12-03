@@ -66,6 +66,11 @@ fn content() -> ContentDb {
     ContentBuilder::default()
         .weapon(chain())
         .weapon(special("w_mine", "antimine", A1SpecialKind::Mines, Some("chainspr"), Some(6.0)))
+        .weapon({
+            let mut w = special("w_mine_model", "antimine", A1SpecialKind::Mines, Some("chainspr"), Some(6.0));
+            w.look.geometry = Some("WMine.sod".into());
+            w
+        })
         .unit(UnitDef::new("t_ship", "cruiser"))
         .build()
         .unwrap()
@@ -291,6 +296,45 @@ fn under_stock_the_engineering_team_and_the_self_destruct_draw_nothing_at_the_fi
         refit_drawn += drawn(&mut remaster).1;
     }
     assert!(refit_drawn > 0, "the Remaster look keeps its drawing");
+}
+
+#[test]
+fn under_stock_mines_the_shield_disruptor_and_the_stasis_field_are_their_shot_geometry() {
+    let with = |kind, geometry: Option<&str>| {
+        let mut w = special("w", "x", kind, Some("chainspr"), Some(6.0));
+        w.look.geometry = geometry.map(Into::into);
+        stock_model(&w, kind)
+    };
+    assert_eq!(with(A1SpecialKind::Mines, Some("WMine.SOD")), Some("wmine".into()));
+    assert_eq!(with(A1SpecialKind::ShieldDisruptor, Some("shot")), Some("shot".into()));
+    assert_eq!(with(A1SpecialKind::Stasis, Some("lens.sod")), Some("lens".into()));
+    assert_eq!(with(A1SpecialKind::Mines, None), None, "no model: the quad");
+    assert_eq!(with(A1SpecialKind::ChainPulsar, Some("x.sod")), None, "a sprite shot");
+    // The field's model is scaled to its radius; a moving shot faces its move and a still one keeps its facing.
+    assert_eq!(field_scale(400.0, 200.0), 2.0);
+    let turned = Quat::from_rotation_y(1.0);
+    assert_eq!(facing(Vec3::ZERO, Vec3::ZERO, turned), turned);
+    assert!((facing(Vec3::ZERO, Vec3::X * 5.0, turned) * Vec3::NEG_Z - Vec3::X).length() < 1e-5);
+}
+
+#[test]
+fn under_stock_a_mine_flight_is_a_model_at_its_place_and_under_refit_the_quad() {
+    for (profile, model) in [(RenderProfile::Stock, true), (RenderProfile::Refit, false)] {
+        let mut app = app(profile, "w_mine_model");
+        let mut seen = 0;
+        for _ in 0..12 {
+            app.update();
+            let models: Vec<(OrdnanceModel, Vec3)> = app.world_mut().query::<(&OrdnanceModel, &Transform)>().iter(app.world()).map(|(m, t)| (m.clone(), t.translation)).collect();
+            assert!(models.is_empty() || model, "{profile:?}");
+            if let [(m, at)] = &models[..] {
+                seen += 1;
+                assert_eq!(*m, OrdnanceModel { name: "wmine".into(), field: None });
+                assert!(at.x.abs() < 1e-4 && at.z <= 0.0);
+                assert_eq!(quads(&mut app), 0);
+            }
+        }
+        assert_eq!(seen > 0, model, "{profile:?}");
+    }
 }
 
 #[test]

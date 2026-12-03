@@ -11,6 +11,13 @@
 //!   [`PoseSprite`]) at the flight's place, interpolated between views; a chain hop (the flight's target
 //!   changes) jumps to the place the sim gives, with nothing drawn between targets (measured). A shot whose
 //!   `Sprite` is missing, not in the sprite tables or not additive, or that has no `Radius`, keeps the quad.
+//! - **Mines, the Shield Disruptor's shot and the stasis field** (`antimine`, `shieldh`, `temporal`): the ordnance's
+//!   `shotGeometry` model ([`stock_model`]), drawn by the units' model code (its sprite and emitter nodes
+//!   included), with no team colour (measured: four teams' mines look the same); `Sprite` and `Radius` draw nothing
+//!   for them (read from the executable, static; measured). A shot is at the flight's place at its native size
+//!   (measured), facing the way it moves (INTERIM: a mine that has not moved yet faces the map's +z; the laying
+//!   orientation is not in the view). The field is at its place, scaled uniformly by its `Radius` over the model's
+//!   database radius, drawn added and unlit (measured), until it ends (no growth or fade; measured).
 //! - **Engine Overload** (ordnance class `warpcoreoverload`): no shot at the fire; one beam per target, each the
 //!   stock shots' ribbon (`Radius` its full width, the `Sprite` strip with `spriteDuration`, grown over the first
 //!   tenth of `lifeSpan` and retracted over the last, no fade; the class reads no `travelTimeFraction`, the tenth is
@@ -73,6 +80,41 @@ pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table:
     (spr_anim::sprite_blend(&sprite.material) == SpriteBlend::Add).then(|| (name.to_ascii_lowercase(), half))
 }
 
+/// Under the Stock look, the model an ordnance of `kind` is drawn as: its `shotGeometry` (file stem, lower case), for
+/// mines, the Shield Disruptor's shot and the stasis field.
+pub fn stock_model(weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<String> {
+    if !matches!(kind, A1SpecialKind::Mines | A1SpecialKind::ShieldDisruptor | A1SpecialKind::Stasis) {
+        return None;
+    }
+    let name = weapon.look.geometry.as_deref()?.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".sod").unwrap_or(&name).to_owned();
+    (!stem.is_empty()).then_some(stem)
+}
+
+/// The uniform scale of a stasis field's model: its `Radius` over the model's database radius.
+pub fn field_scale(radius: f32, model_radius: f32) -> f32 {
+    radius / model_radius.max(1e-3)
+}
+
+/// Which way a moving shot faces: along its move from `then` to `now` (render space), else as it did (`last`).
+pub fn facing(then: Vec3, now: Vec3, last: Quat) -> Quat {
+    match (now - then).try_normalize() {
+        Some(d) => Transform::IDENTITY.looking_to(d, if d.dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y }).rotation,
+        None => last,
+    }
+}
+
+/// An ordnance drawn as its model ([`stock_model`]): the model's name, and the field's `Radius` (a stasis field).
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct OrdnanceModel {
+    pub name: String,
+    pub field: Option<f32>,
+}
+
+/// The model of an [`OrdnanceModel`] has been spawned under it (or could not be found).
+#[derive(Component)]
+pub struct ModelAttached;
+
 /// Under the Stock look, whether `def`'s fire draws nothing itself: Engine Overload (its beams start from its hits,
 /// [`beam_per_hit`]), Engineering Team and self-destruct.
 pub fn nothing_at_fire(def: &sta_content::WeaponDef) -> bool {
@@ -118,6 +160,15 @@ struct StockLook<'w> {
 }
 
 impl StockLook<'_> {
+    fn stock(&self) -> bool {
+        matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::SpecialWeapons) == RenderProfile::Stock)
+    }
+
+    /// The model of `weapon` when the Stock look draws `kind` as one (see [`stock_model`]).
+    fn model(&self, weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<String> {
+        self.stock().then(|| stock_model(weapon, kind)).flatten()
+    }
+
     /// The stock sprite of `weapon` when the Stock look draws `kind` (see [`stock_sprite`]).
     fn sprite(&self, weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<(String, f32)> {
         let (profile, effects, tables) = (self.profile.as_deref()?, self.effects.as_deref()?, self.tables.as_deref()?);
@@ -139,6 +190,7 @@ impl Plugin for A1FxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::SpecialWeapons);
+        app.add_systems(Update, attach_models.after(sync).run_if(super::mining_beam::can_attach).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             sync.in_set(GameSet::Interpolate)
@@ -146,6 +198,61 @@ impl Plugin for A1FxPlugin {
                 .run_if(resource_exists::<ContentRes>),
         )
         .add_systems(OnExit(AppState::InGame), clear);
+    }
+}
+
+/// Spawn each new ordnance model's scene (the units' model code), loading each model once; a field is scaled to its
+/// `Radius`, drawn unlit and added.
+#[allow(clippy::too_many_arguments)]
+fn attach_models(
+    mut commands: Commands,
+    mut new: Query<(Entity, &OrdnanceModel, &mut Transform), Without<ModelAttached>>,
+    vfs: Res<crate::viewer::Mounted>,
+    tables: Res<SpriteTables>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<crate::render::textures::TextureCache>,
+    mut parts: ResMut<crate::render::model_scene::PartCache>,
+    mut models: Local<std::collections::HashMap<String, Option<(String, std::sync::Arc<sta_assets::model::Model>)>>>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
+) {
+    let formats = device.map(|d| bevy::image::CompressedImageFormats::from_features(d.features())).unwrap_or(bevy::image::CompressedImageFormats::BC);
+    for (e, m, mut tf) in &mut new {
+        commands.entity(e).insert(ModelAttached);
+        let found = models
+            .entry(format!("{}#{}", m.name, m.field.is_some()))
+            .or_insert_with(|| {
+                super::mining_beam::load_named_model(&vfs.0, &m.name, "special weapon model").map(|(path, mut model)| {
+                    if m.field.is_some() {
+                        super::mining_beam::additive_if_plain(&mut model.nodes);
+                    }
+                    (path, std::sync::Arc::new(model))
+                })
+            })
+            .clone();
+        let Some((path, model)) = found else { continue };
+        if let (Some(radius), Some(r_db)) = (m.field, super::stock_shield_hits::database_radius(&model)) {
+            tf.scale = Vec3::splat(field_scale(radius, r_db));
+        }
+        let mut ctx = crate::render::model_scene::SpawnCtx {
+            commands: &mut commands,
+            meshes: &mut meshes,
+            materials: &mut materials,
+            textures: crate::render::textures::Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+            // No team colour (measured).
+            team: Color::WHITE,
+            borg: false,
+            sprites: &tables.0,
+            damaged: false,
+            normal_maps: false,
+            parts: Some(&mut parts),
+            model_key: format!("{path}#ordnance{}", if m.field.is_some() { "-field" } else { "" }),
+            unlit: m.field.is_some(),
+            scale: 1.0,
+            diffuse_tint: false,
+        };
+        crate::render::model_scene::spawn(&mut ctx, &model, e);
     }
 }
 
@@ -167,7 +274,7 @@ fn sync(
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<FxQuadMaterial>>>,
     stock: StockLook,
-    mut q: Query<(Entity, &A1Fx, Option<&MeshMaterial3d<FxQuadMaterial>>, Option<&mut PoseSprite>)>,
+    mut q: Query<(Entity, &A1Fx, Option<&MeshMaterial3d<FxQuadMaterial>>, Option<&mut PoseSprite>, Option<&OrdnanceModel>)>,
     mut positions: Query<&mut Transform, With<A1Fx>>,
 ) {
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else {
@@ -186,7 +293,7 @@ fn sync(
         })
     };
     let effects = &link.curr().a1_specials.effects;
-    for (entity, fx, material, pose) in &mut q {
+    for (entity, fx, material, pose, model) in &mut q {
         let Some(effect) = effects.iter().find(|e| e.id == fx.id && visible(e)) else {
             commands.entity(entity).try_despawn();
             continue;
@@ -201,11 +308,20 @@ fn sync(
         }
         // The look changed (F7) or the sprite went: drawn anew below.
         let sprite = stock.sprite(weapon, fx.kind);
-        if sprite.is_some() != fx.stock {
+        let wanted_model = stock.model(weapon, fx.kind);
+        if (sprite.is_some() || wanted_model.is_some()) != fx.stock || model.map(|m| &m.name) != wanted_model.as_ref() {
             commands.entity(entity).try_despawn();
             continue;
         }
         matched.insert(fx.id);
+        if model.is_some() {
+            if let Ok(mut tf) = positions.get_mut(entity) {
+                let at = flight_point(&link, effect, alpha);
+                tf.rotation = facing(tf.translation, at, tf.rotation);
+                tf.translation = at;
+            }
+            continue;
+        }
         if let (Some(mut pose), Some((name, half))) = (pose, sprite) {
             let at = flight_point(&link, effect, alpha);
             *pose = PoseSprite { sprite: name, at, half };
@@ -241,6 +357,12 @@ fn sync(
             continue;
         };
         let fx = |stock| A1Fx { id: effect.id, weapon: effect.weapon, kind, stock };
+        if let Some(name) = stock.model(weapon, kind) {
+            let at = flight_point(&link, effect, alpha);
+            let field = (kind == A1SpecialKind::Stasis).then(|| visual_radius(effect, weapon));
+            commands.spawn((fx(true), OrdnanceModel { name, field }, Transform::from_translation(at), Visibility::Inherited));
+            continue;
+        }
         if let Some((sprite, half)) = stock.sprite(weapon, kind) {
             let at = flight_point(&link, effect, alpha);
             let id = commands.spawn((fx(true), PoseSprite { sprite, at, half }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
