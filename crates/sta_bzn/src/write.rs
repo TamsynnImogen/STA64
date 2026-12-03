@@ -529,6 +529,7 @@ mod tests {
                         0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 15.5, -4.0, 33.0,
                     ],
                     light_colour: None,
+                    a1_state: None,
                 },
                 MapObject {
                     odf: "fcruiser".into(),
@@ -539,6 +540,7 @@ mod tests {
                     initial_position: Some([1.0, 2.0, 3.0]),
                     transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
                     light_colour: None,
+                    a1_state: None,
                 },
             ],
             paths: vec![

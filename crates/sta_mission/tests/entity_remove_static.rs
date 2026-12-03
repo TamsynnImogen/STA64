@@ -22,6 +22,7 @@ fn setup() -> GameSetup {
             pos: Vec3::from_f32([i as f32 * 500.0, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     GameSetup {

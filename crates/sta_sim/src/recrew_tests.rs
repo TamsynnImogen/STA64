@@ -451,6 +451,7 @@ fn same_build_replay_recreates_station_recrew_digest() {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let setup = setup(map);
     let db = setup.content.clone();
@@ -572,6 +573,7 @@ fn installed_station_recrew_records_a_binary_replay() {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let setup = GameSetup {
         seed: 70,

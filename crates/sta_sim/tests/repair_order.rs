@@ -29,6 +29,7 @@ fn setup() -> GameSetup {
                 pos: point(x, 0),
                 heading: (Fixed::ZERO, Fixed::ONE),
                 label: None,
+                initial: None,
             })
             .collect(),
         ..MapDef::empty()

@@ -65,6 +65,9 @@
 //! `ButItCanBeDerelicted`) or latches: crew 0, every system off, shields 0,
 //! and no further crew loss. Crew at 1 or more clears the latch. Timed
 //! takeover (destroyed) and the derelict owner/boarding rules are not here.
+//! Armada I runs the same latch on a crew write and on a boarding loss (its
+//! `CheckDerelict`, S; M on the original), with its single health pool emptied
+//! in place of the shields ([`a1_empty_health`]).
 
 use sta_content::{ContentDb, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
@@ -188,26 +191,29 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
 
 /// `KillCrew`: ignored on a derelict and on a unit with no crew capacity;
 /// then the derelict check.
-pub(crate) fn kill_crew(t: &mut Entity, ctx: &mut Ctx, loss: Fixed) {
-    let Some([now, max]) = t.crew else { return };
+/// True when this loss latched the unit derelict.
+pub(crate) fn kill_crew(t: &mut Entity, ctx: &mut Ctx, loss: Fixed) -> bool {
+    let Some([now, max]) = t.crew else { return false };
     if max <= Fixed::ZERO || loss <= Fixed::ZERO || ctx.subsystems.get(t.id).is_some_and(|r| r.derelict) {
-        return;
+        return false;
     }
     t.crew = Some([now - loss, max]);
-    check_derelict(t, ctx);
+    check_derelict(t, ctx)
 }
 
 /// `CheckDerelict`: crew under 1 with a crew capacity latches the unit
 /// derelict (or, when script-immortal and not derelictable, gives 10 crew).
-pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) {
-    let Some([now, max]) = t.crew else { return };
+/// True when the unit was not derelict before.
+pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) -> bool {
+    let Some([now, max]) = t.crew else { return false };
     if max <= Fixed::ZERO || now >= Fixed::ONE {
-        return;
+        return false;
     }
     if t.flags.contains(UnitFlags::IMMORTAL) && !ctx.switches.get(t.id).derelict_ok {
         t.crew = Some([(now.max(Fixed::ZERO) + Fixed::from_int(10)).min(max), max]);
-        return;
+        return false;
     }
+    let was = ctx.subsystems.get(t.id).is_some_and(|r| r.derelict);
     t.crew = Some([Fixed::ZERO, max]);
     t.shields.now = [Fixed::ZERO; 4];
     t.flags = t.flags.with(UnitFlags::ENGINES_OFF, true).with(UnitFlags::WEAPONS_OFF, true);
@@ -215,6 +221,22 @@ pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) {
         r.derelict = true;
         r.off |= 0b1_1100;
     });
+    !was
+}
+
+/// Health 0 on Armada I's single pool (`a1_compat`, held in the hull). The original keeps a
+/// unit at health 0 alive until its next hit takes the health below 0 (measured: a derelict at
+/// health 0 dies on the first hit). The sim's alive test is a hull above 0, so the smallest
+/// positive value stands for 0.
+pub(crate) const A1_HEALTH_ZERO: Fixed = Fixed::from_bits(1);
+
+/// Armada I: latching a unit derelict empties its health pool, as it empties the shields of an
+/// Armada II unit (measured: health 0 at the latch, whatever it was; no regeneration while
+/// derelict; re-crewed, the health regenerates from where it is).
+pub(crate) fn a1_empty_health(t: &mut Entity) {
+    if t.hull[0] > Fixed::ZERO {
+        t.hull[0] = A1_HEALTH_ZERO;
+    }
 }
 
 /// Crew back to 1 or more clears the latch and switches the systems on again,
@@ -282,7 +304,9 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
         let crew = t.crew.map_or(Fixed::ZERO, |c| c[0]);
         match locate(t, def, &row, ctx.rng) {
             Spot::Hull => hull = h,
-            Spot::Crew => kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE)),
+            Spot::Crew => {
+                kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE));
+            }
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;

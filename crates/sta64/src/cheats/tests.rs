@@ -38,6 +38,7 @@ fn setup(profile: Profile) -> GameSetup {
             pos: SimVec3::from_f32([x as f32, 0.0, 0.0]),
             heading: (Fixed::ONE, Fixed::ZERO),
             label: None,
+            initial: None,
         });
     }
     GameSetup {

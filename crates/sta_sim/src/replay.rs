@@ -54,7 +54,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// header): format 8 is refused, not migrated.
 /// Format 10 (#1480) carries the map's wormhole partners (`MapDef::wormhole_links`, a new field of
 /// the embedded map): format 9 is refused, not migrated.
-pub const FORMAT_VERSION: u16 = 10;
+/// Format 11 (#1484) carries the crew and hull a map stores for a placed unit
+/// (`MapObject::initial`, a new field of the embedded map's objects): format 10 is refused,
+/// not migrated.
+pub const FORMAT_VERSION: u16 = 11;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -724,11 +727,14 @@ mod tests {
         struct LegacyCommand { player: PlayerId, seq: u32, kind: LegacyKind }
         #[derive(Deserialize)]
         struct LegacyLogged { tick: Tick, command: LegacyCommand }
-        // The map as it was written, before it carried wormhole partners (#1480).
+        // The map as it was written, before it carried wormhole partners (#1480) and its
+        // objects their stored crew and hull (#1484).
+        #[derive(Deserialize)]
+        struct LegacyObject { odf: String, owner: Option<u8>, pos: Vec3, heading: (Fixed, Fixed), label: Option<String> }
         #[derive(Deserialize)]
         struct LegacyMap {
             name: String, label: Option<String>, mission: Option<String>, bounds: (Vec3, Vec3),
-            starts: Vec<sta_content::StartPos>, objects: Vec<sta_content::MapObject>, regions: Vec<sta_content::Region>, scenery: sta_content::Scenery,
+            starts: Vec<sta_content::StartPos>, objects: Vec<LegacyObject>, regions: Vec<sta_content::Region>, scenery: sta_content::Scenery,
         }
         #[derive(Deserialize)]
         struct LegacyReplay {
@@ -753,7 +759,8 @@ mod tests {
             seed: old.seed, players: old.players, commands,
             map: MapDef {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
-                objects: old.map.objects, regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(),
+                objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
+                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());

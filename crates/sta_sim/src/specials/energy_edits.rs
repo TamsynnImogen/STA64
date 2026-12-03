@@ -176,6 +176,7 @@ fn energy_edit_snapshot_and_recorded_replay_continue_identically() {
         pos: v(0, 0),
         heading: AHEAD,
         label: None,
+        initial: None,
     });
     let setup = GameSetup {
         seed: 3,

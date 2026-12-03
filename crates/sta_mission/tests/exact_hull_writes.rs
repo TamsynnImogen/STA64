@@ -23,6 +23,7 @@ fn scene() -> (GameSetup, Sim, Arc<ContentDb>, [EntityId; 3]) {
             pos: Vec3::from_f32([x as f32, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: Some(label.into()),
+            initial: None,
         })
         .collect();
     let setup = GameSetup {

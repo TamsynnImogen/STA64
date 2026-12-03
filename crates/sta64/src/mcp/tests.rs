@@ -17,6 +17,7 @@ fn match_link() -> (SimLink, Arc<sta_content::ContentDb>, EntityId, EntityId) {
         pos: start.pos,
         heading,
         label: None,
+        initial: None,
     }));
     let setup = GameSetup {
         seed: 1,

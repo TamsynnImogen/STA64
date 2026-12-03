@@ -18,7 +18,7 @@ fn v(x: i32, z: i32) -> Vec3 {
 }
 
 fn obj(odf: &str, owner: u8, pos: Vec3, label: &str) -> MapObject {
-    MapObject { odf: odf.into(), owner: Some(owner), pos, heading: (Fixed::ONE, Fixed::ZERO), label: Some(label.into()) }
+    MapObject { odf: odf.into(), owner: Some(owner), pos, heading: (Fixed::ONE, Fixed::ZERO), label: Some(label.into()), initial: None }
 }
 
 /// Ids by spawn order: 1 moon, 2 hero (p0 cruiser), 3 wing (p0 frigate),

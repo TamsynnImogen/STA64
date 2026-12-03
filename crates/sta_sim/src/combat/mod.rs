@@ -23,6 +23,8 @@ pub(crate) mod subsystem_tests;
 #[cfg(test)]
 mod pool_regen_tests;
 #[cfg(test)]
+mod a1_derelict_tests;
+#[cfg(test)]
 pub(crate) mod pd_tests;
 #[cfg(test)]
 mod hit_roll_tests;

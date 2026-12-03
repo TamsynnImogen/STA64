@@ -22,6 +22,7 @@ fn object(name: &str) -> MapObject {
         pos: Vec3::ZERO,
         heading: HEADING,
         label: None,
+        initial: None,
     }
 }
 
