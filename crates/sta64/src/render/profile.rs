@@ -120,6 +120,10 @@ pub enum Effect {
     /// The pieces of hull that fly off a destroyed unit (#1433, `fx/stock_chunks.rs`). The Refit look's debris of
     /// `Effect::Impacts` is plain spheres; under Stock those are not drawn for a unit whose pieces are.
     HullPieces,
+    /// The Armada I special weapons' ordnance, fields and statuses (#1476, `fx/a1.rs`). Finer than
+    /// [`Effect::Weapons`], which is never registered as stock: the drawing code chooses per kind, and a kind
+    /// without a stock version keeps its Refit-derived drawing in both looks.
+    SpecialWeapons,
 }
 
 /// What stays in the repository under Refit: each effect, its package, and the
@@ -148,6 +152,8 @@ pub const REFIT_EFFECTS: &[(Effect, &str, &[&str])] = &[
     (Effect::Warp, "RND-11", &[]),
     // The Refit look of a destroyed unit's debris is `Effect::Impacts`' spheres; `HullPieces` adds the stock pieces of hull.
     (Effect::HullPieces, "RND-10", &[]),
+    // The Refit look of an Armada I special weapon is `Effect::Weapons`' quads (`fx/quad.wesl`); `SpecialWeapons` adds the stock one.
+    (Effect::SpecialWeapons, "RND-09", &[]),
 ];
 
 /// Original, profile-independent presentation shaders. These are available

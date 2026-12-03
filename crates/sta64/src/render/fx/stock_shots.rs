@@ -1115,6 +1115,16 @@ struct Batch {
     entity: Entity,
 }
 
+/// A stock sprite at a place another module moves every frame (the Armada I special ordnance of `a1.rs`): a
+/// screen-aligned square of half size `half`, white, batched with the shots of its sprite.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct PoseSprite {
+    /// The sprite's name, lower case.
+    pub sprite: String,
+    pub at: Vec3,
+    pub half: f32,
+}
+
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
 pub struct ShotBatches {
@@ -1152,9 +1162,9 @@ fn refresh_sprites(tables: Option<Res<SpriteTables>>, content: Option<Res<Conten
     }
 }
 
-/// One quad per live shot and shown flare, by sprite: the shots' own geometry (a ribbon or streak from its
-/// texture's start to its end, a screen-aligned square for a sprite or a flare).
-fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
+/// One quad per live shot, shown flare and posed sprite, by sprite: the shots' own geometry (a ribbon or streak
+/// from its texture's start to its end, a screen-aligned square for a sprite, a flare or a posed sprite).
+fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, poses: impl Iterator<Item = &'a PoseSprite>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
     let mut geo: BTreeMap<String, Geo> = BTreeMap::new();
     for s in shots {
         let Some(sprite) = sprites.get_lower(&s.sprite) else { continue };
@@ -1173,6 +1183,11 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
             geo.entry(f.sprite.clone()).or_default().quad(billboard_corners(f.at, right, up, f.half), 1.0, f.colour);
         }
     }
+    for p in poses {
+        if sprites.get_lower(&p.sprite).is_some() {
+            geo.entry(p.sprite.clone()).or_default().quad(billboard_corners(p.at, right, up, p.half), 1.0, Vec3::ONE);
+        }
+    }
     geo
 }
 
@@ -1185,6 +1200,7 @@ fn draw_shots(
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
+    poses: Query<&PoseSprite>,
     mut batches: ResMut<ShotBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -1194,7 +1210,7 @@ fn draw_shots(
     let Ok(cam) = camera.single() else { return };
     let (eye, right, up) = (cam.translation(), cam.right().as_vec3(), cam.up().as_vec3());
     let t = clock.now() as f32;
-    let mut geo = lay_out(shots.iter(), flares.iter(), &sprites, eye, right, up);
+    let mut geo = lay_out(shots.iter(), flares.iter(), poses.iter(), &sprites, eye, right, up);
     for k in batches.map.keys().cloned().collect::<Vec<_>>() {
         geo.entry(k).or_default();
     }

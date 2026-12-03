@@ -205,6 +205,7 @@ fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
     });
     ShotLook {
         sprite: o.text("sprite"),
+        geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
         radius: look_num(o, "Radius"),
         length: look_num(o, "Length"),
@@ -753,6 +754,28 @@ mod look_tests {
         assert_eq!((l.sprite.as_deref(), l.sprite_duration, l.radius, l.length, l.life_span), (Some("sp"), Some(0.7), Some(7.5), Some(33.0), Some(4.0)));
         assert_eq!((l.travel_time_fraction, l.flare, l.light), (None, None, None));
         assert_eq!(look("photontorpedo", ""), ShotLook::default());
+    }
+
+    #[test]
+    fn the_shot_geometry_is_kept_apart_from_the_sprite() {
+        let l = look("antimine", "shotGeometry = \"mine.sod\"\nSprite = \"sp\"\n");
+        assert_eq!((l.geometry.as_deref(), l.sprite.as_deref()), (Some("mine.sod"), Some("sp")));
+        assert_eq!(look("antimine", "Sprite = \"sp\"\n").geometry, None);
+        // An included base file's model reaches the ordnance; the ordnance's own key overrides it.
+        let files = |name: &str| match name.trim_end_matches(".odf") {
+            "w" => Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned()),
+            "base" => Some("shotGeometry = \"base.sod\"\n".to_owned()),
+            "o" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\n".to_owned()),
+            "o2" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\nshotGeometry = \"own.sod\"\n".to_owned()),
+            _ => None,
+        };
+        let w = sta_odf::resolve("w", &mut |n| files(n)).unwrap();
+        let geometry = |ord: &str| {
+            let o = sta_odf::resolve(ord, &mut |n| files(n)).unwrap();
+            weapon_def("w", &w, Some(&o), &mut Vec::new()).0.look.geometry
+        };
+        assert_eq!(geometry("o").as_deref(), Some("base.sod"));
+        assert_eq!(geometry("o2").as_deref(), Some("own.sod"));
     }
 
     #[test]

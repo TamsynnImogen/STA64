@@ -1050,6 +1050,9 @@ pub struct ShotScale {
 pub struct ShotLook {
     /// `Sprite`: the sprite's name in the sprite tables (any ordnance class).
     pub sprite: Option<String>,
+    /// `shotGeometry`: the SOD model an ordnance is drawn with (mines, the shield disruptor's shot, the stasis
+    /// field). Kept apart from `Sprite`, which [`WeaponDef::fx`] folds it together with.
+    pub geometry: Option<String>,
     /// `spriteDuration`: when above 0 and the sprite is animated, it replaces the length of
     /// the sprite's first animation channel. The sprite is shared between shots, so which
     /// class wins when several name it is INTERIM: class load order not determined.
