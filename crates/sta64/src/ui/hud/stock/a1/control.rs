@@ -90,8 +90,8 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
         SlotCommand::GreenAlert if alert() => ("Green alert", &["b_galert"], Act::Alert(AlertState::Green), ready),
         SlotCommand::YellowAlert if alert() => ("Yellow alert", &["b_yalert"], Act::Alert(AlertState::Yellow), ready),
         SlotCommand::RedAlert if alert() => ("Red alert", &["b_ralert"], Act::Alert(AlertState::Red), ready),
-        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Target(TargetMode::Patrol), ready),
+        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Target(TargetMode::Guard), ready),
         SlotCommand::Decommission if mobile => ("Decommission", &["b_decom"], Act::Target(TargetMode::Decommission), Look::Ready),
         // Shown when a selected unit, craft or station, mounts a self-destruct for this page;
         // pressed again during a countdown it cancels it (measured on the original).

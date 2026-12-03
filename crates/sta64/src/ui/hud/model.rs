@@ -328,6 +328,10 @@ pub enum TargetMode {
     TradeDestination,
     /// A replace weapon whose authored `needTarget` requires a map pick.
     Special(u8),
+    /// The PATROL command: pick a point; each craft loops between where it was and that point.
+    Patrol,
+    /// The GUARD command: pick the unit to guard.
+    Guard,
 }
 
 /// How a button looks.
@@ -694,6 +698,8 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::TradeSource) => (vec!["b_strade".into()], false),
         Act::Target(TargetMode::TradeDestination) => (vec!["b_etrade".into()], false),
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
+        Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
+        Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
         Act::Target(TargetMode::Special(_)) => (Vec::new(), false),
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),

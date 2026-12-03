@@ -119,6 +119,8 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
         Act::Target(TargetMode::TransportAttack) => "capture",
         Act::Target(TargetMode::Repair) => "repair",
         Act::Target(TargetMode::Decommission) => "decom",
+        Act::Target(TargetMode::Patrol) => "patrol",
+        Act::Target(TargetMode::Guard) => "guard",
         Act::Target(TargetMode::TradeSource) => "START_TRADE",
         Act::Target(TargetMode::TradeDestination) => "END_TRADE",
         Act::Stop => "stop",
@@ -178,6 +180,16 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     }
     if matches!(page, Page::Top | Page::Native(_)) {
         let selected = feed.selected_units();
+        // The stock PATROL and GUARD commands (`patrol.odf`, `guard.odf`: a ship picks a point or a
+        // ship or facility; read from data) where the install gives them a place.
+        for mode in [TargetMode::Patrol, TargetMode::Guard] {
+            let act = Act::Target(mode);
+            if super::commands::shared(feed).move_order
+                && let Some(meta) = metadata(native, &act).filter(|meta| meta.preferred.is_some())
+            {
+                buttons.push(model::button(usize::MAX, &meta.button, act, &meta.button));
+            }
+        }
         if selected.iter().any(|unit| feed.cargo_ship(unit)) {
             for mode in [TargetMode::TradeSource, TargetMode::TradeDestination] {
                 let act = Act::Target(mode);

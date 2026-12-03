@@ -274,7 +274,7 @@ fn orders_page_has_its_slots_and_locks_what_the_sim_cannot_take() {
     let at = |slot: usize| b.iter().find(|b| b.cell == slot - 1).cloned();
     assert_eq!(at(2).unwrap().act, Act::Order(UnitOrder::Scout));
     assert_eq!(at(2).unwrap().look, Look::Ready);
-    assert_eq!(at(4).unwrap().look, Look::Locked, "patrol has no HUD pick yet");
+    assert_eq!((at(4).unwrap().act, at(4).unwrap().look), (Act::Target(TargetMode::Patrol), Look::Ready));
     assert_eq!((at(6).unwrap().act, at(6).unwrap().look), (Act::Alert(AlertState::Red), Look::Ready));
     assert_eq!(at(8).unwrap().act, Act::Back);
     assert_eq!(at(7), None, "cancel belongs to the build page");

@@ -140,11 +140,9 @@ fn a_guard_order_survives_a_snapshot_byte_for_byte_and_the_loader_refuses_forged
         assert_eq!(WorldSource::step(&mut sim, &[]).view.digest, WorldSource::step(&mut loaded, &[]).view.digest);
     }
     assert_eq!(loaded.snapshot(), sim.snapshot());
-    // Self-guard, an unknown ward and a ward that is no craft are refused on load.
-    // A third unit that is no craft: the ward may not be one.
+    // Self-guard, an unknown ward and a ward that is neither craft nor station are refused on load.
     let other = sim.spawn_def(cdb.key("st_target").unwrap(), PlayerId(1), v(900, 0), AHEAD).unwrap();
-    sim.unit_mut(other).unwrap().kind = crate::world::EntityKind::Station;
-    assert_ne!(sim.unit(other).unwrap().kind, crate::world::EntityKind::Craft);
+    sim.unit_mut(other).unwrap().kind = crate::world::EntityKind::Prop;
     for bad in [guard, EntityId(9999), other] {
         let mut forged = Sim::from_snapshot(&sim.snapshot(), db.clone()).unwrap();
         forged.scripted.rows.insert(guard, Job::Guard { ward: bad });
@@ -176,3 +174,111 @@ fn a_whole_state_digest_with_a_guard_is_pinned() {
 }
 
 const PINNED_DIGEST: u64 = 0x8ee4_06c5_bf95_1695;
+
+// ---- Armada I (#1474): the rule measured on the original; the numbers are authored.
+
+/// Armada I's stand-in ships: an armed `a1_ship`, an unarmed `a1_hull` and a station `a1_base`.
+fn a1_db() -> std::sync::Arc<sta_content::ContentDb> {
+    use sta_content::{ContentDb, DefRef, Hardpoint, MoveStats, UnitDef, WeaponDef, WeaponKind};
+    let mut gun = WeaponDef::new("a1_gun", "phaser", WeaponKind::Beam);
+    gun.range = n(400);
+    gun.damage = n(1);
+    gun.refire = 30;
+    gun.duration = 5;
+    let mut ship = UnitDef::new("a1_ship", "craft");
+    ship.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
+    ship.movement.combat_speed = n(70);
+    ship.radius = n(12);
+    ship.sensor = n(6000);
+    ship.hull = n(100_000);
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("a1_gun"), node: "hp01".into(), arc: None }];
+    let mut hull = ship.clone();
+    hull.odf = "a1_hull".into();
+    hull.hardpoints.clear();
+    let mut base = UnitDef::new("a1_base", "starbase");
+    base.radius = n(60);
+    base.hull = n(100_000);
+    base.sensor = n(6000);
+    let profile = Profile::Sta1Classic;
+    std::sync::Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+        .weapon(gun).unit(ship).unit(hull).unit(base).build().unwrap())
+}
+
+fn a1_sim() -> (Sim, std::sync::Arc<sta_content::ContentDb>) {
+    let db = a1_db();
+    (approach_tests::sim_with(std::sync::Arc::clone(&db)), db)
+}
+
+fn spawn(sim: &mut Sim, db: &sta_content::ContentDb, def: &str, player: u8, at: Vec3) -> EntityId {
+    sim.spawn_def(db.key(def).unwrap(), PlayerId(player), at, AHEAD).unwrap()
+}
+
+#[test]
+fn armada_one_guard_settles_a_fixed_distance_from_a_moved_ward() {
+    let (mut sim, db) = a1_sim();
+    let ward = spawn(&mut sim, &db, "a1_hull", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "a1_ship", 1, v(250, 0));
+    run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 2);
+    run(&mut sim, vec![order(1, 1, Order::Move { units: vec![ward], to: v(0, 700), queue: false, mode: None })], 60 * HZ);
+    assert!(pos(&sim, ward).z > n(650), "the ward did not get there: {:?}", pos(&sim, ward));
+    let d = flat(pos(&sim, guard), pos(&sim, ward));
+    assert!((d - n(super::guard::A1_SPACING)).abs() <= n(6), "the guard settled {d:?} from the ward");
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+}
+
+#[test]
+fn armada_one_guard_takes_a_station_and_an_enemy_craft_as_ward() {
+    let (mut sim, db) = a1_sim();
+    let base = spawn(&mut sim, &db, "a1_base", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "a1_ship", 1, v(400, 0));
+    let foe = spawn(&mut sim, &db, "a1_hull", 2, v(-900, 900));
+    run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward: base })], 30 * HZ);
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward }) if *ward == base));
+    let d = flat(pos(&sim, guard), pos(&sim, base));
+    assert!(d <= n(120) && d >= n(60), "the guard keeps by the station: {d:?}");
+    // The save keeps a station ward.
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..HZ {
+        assert_eq!(WorldSource::step(&mut sim, &[]).view.digest, WorldSource::step(&mut loaded, &[]).view.digest);
+    }
+    run(&mut sim, vec![order(1, 1, Order::Guard { units: vec![guard], ward: foe })], 2);
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward }) if *ward == foe), "an enemy craft is a ward in Armada I");
+}
+
+#[test]
+fn armada_one_guard_at_green_fires_at_the_wards_attacker_without_leaving() {
+    let (mut sim, db) = a1_sim();
+    let ward = spawn(&mut sim, &db, "a1_hull", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "a1_ship", 1, v(100, 0));
+    let foe = spawn(&mut sim, &db, "a1_ship", 2, v(0, 330));
+    run(&mut sim, vec![
+        order(1, 0, Order::Guard { units: vec![guard], ward }),
+        order(1, 1, Order::Alert { units: vec![guard], level: crate::command::AlertState::Green }),
+    ], 2);
+    let ev = run(&mut sim, vec![order(2, 0, Order::Attack { units: vec![foe], target: ward })], 20 * HZ);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ward || *shooter == foe)), "the foe never fired");
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == foe && *by == guard)), "the guard never hit the attacker");
+    assert!(sim.weapons.attack_of(guard).is_none(), "no attack order: no chase");
+    assert!(flat(pos(&sim, guard), pos(&sim, ward)) <= n(110), "the guard left its place");
+    // The ward gone: the guard stops.
+    run(&mut sim, vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Kill(ward)) }], 3);
+    assert!(sim.scripted.job(guard).is_none());
+}
+
+#[test]
+fn armada_one_patrol_keeps_its_loop_firing_at_red_and_under_fire_at_green() {
+    use crate::command::AlertState;
+    for (level, fires) in [(AlertState::Red, true), (AlertState::Green, false)] {
+        let (mut sim, db) = a1_sim();
+        let ship = spawn(&mut sim, &db, "a1_ship", 1, v(0, 0));
+        let foe = spawn(&mut sim, &db, "a1_ship", 2, v(250, 400));
+        run(&mut sim, vec![order(1, 0, Order::Alert { units: vec![ship], level })], 1);
+        let ev = run(&mut sim, vec![order(1, 1, Order::Patrol { units: vec![ship], points: vec![v(0, 0), v(0, 900)] })], 12 * HZ);
+        assert_eq!(ev.iter().any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == foe && *by == ship)), fires, "{level:?}");
+        assert!(ev.iter().any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == ship && *by == foe)), "{level:?}: the foe fired at it");
+        assert!(matches!(sim.scripted.job(ship), Some(Job::Patrol { .. })), "{level:?}: the patrol goes on");
+        assert!(sim.weapons.attack_of(ship).is_none(), "{level:?}: no halt to fight");
+        let z: Vec<Fixed> = (0..20 * HZ).map(|_| { run(&mut sim, vec![], 1); pos(&sim, ship).z }).collect();
+        assert!(z.iter().any(|z| *z > n(800)) && z.iter().any(|z| *z < n(100)), "{level:?}: it flies the whole loop");
+    }
+}
