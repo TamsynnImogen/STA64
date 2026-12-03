@@ -63,7 +63,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "wormholeid", "lifetime", "saucerformation", "fusedclass", "multireqclass0", "multireqclass1",
     "multireqmin0", "multireqmin1", "initialdistance", "finaldistance", "targetrange", "omegatype",
     "boardingdelay", "boardinginterval", "boardingsize", "firemodifier", "repairmodifier",
-    "turnmodifier", "damagemodifier", "speedmodifier", "hitmodifier",
+    "turnmodifier", "damagemodifier", "speedmodifier", "hitmodifier", "disableweapon", "disabletime",
     // CON-55: unit stat keys (typed; applied by SIM-74).
     "intrinsicvalue", "criticalhitpercent", "hulltargethardpoints", "criticaltargethardpoints",
     "enginestargethardpoints", "weaponstargethardpoints", "shieldgeneratortargethardpoints",

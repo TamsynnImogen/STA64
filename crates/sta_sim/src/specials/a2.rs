@@ -897,6 +897,9 @@ impl Sim {
         let status = match rule.effect {
             A2Effect::Myotron => Some(Status::Disable(Subsystem::Weapons)),
             A2Effect::DeathChant { .. } => Some(Status::Chant),
+            // The plasma cannon's hit is the plain ordnance hit: damage and no
+            // timed status on the target; its one timed effect is on the
+            // caster at launch. Read from the executable, static.
             A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage => None,
             A2Effect::Stock(stock) => self.impact_stock(db, w, rule, shot, stock).map(Status::Stock),
             A2Effect::Commando(size) => {

@@ -1482,7 +1482,7 @@ Other text files opened by fixed name:
 5. Special weapon classes by data weight.
 6. `[A2]` saved games (decided), stations, trade, recycling `[plan SIM-45]`, Admiral's Log; hotkeys; AIP.
 
-### ODF keys (762 names the originals read that STA64 does not)
+### ODF keys (760 names the originals read that STA64 does not)
 
 Grouped by the object class that reads the key, most-used first; within a line, most-used key first.
 
@@ -1652,8 +1652,6 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1 A2] psychonic blast (1): `percentage`
 - [ ] [A1 A2] reflect weapon (2): `reflectBeam`, `reflectMissile`
 - [ ] [A2] reflect weapon (2): `reflectHitOwnerRatio`, `reflectionRatio`
-- [ ] [A1 A2] plasma cannon (1): `disableTime`
-- [ ] [A2] plasma cannon (1): `disableWeapon`
 - [ ] [A2] nebula creator (5): `nebulaID`, `growTime`, `maxSize`, `shrinkTime`, `stableTime`
 - [ ] [FO] ram weapon (1): `successChance`
 - [ ] [A1 A2] asteroid field (1): `repelIfWithin`
