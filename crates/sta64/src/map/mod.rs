@@ -8,6 +8,8 @@
 //! Controls: left click/drag select, right click move, Space stop, Left/Right
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
+mod sky;
+
 use crate::clock::AnimClock;
 use crate::game::flow::ActiveMatch;
 use crate::render::model_scene::{self, PartCache, SpawnCtx, to_bevy};
@@ -1616,12 +1618,7 @@ fn rebuild(
             sky_note = format!("{prefix} ({faces}/6 faces)");
         }
         if let Some((path, model)) = cube {
-            let radius = model
-                .bounds()
-                .map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5)
-                .filter(|r| *r > 0.0)
-                .unwrap_or(1.0);
-            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(150_000.0 / radius)), Visibility::default())).id();
+            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(sky::scale(&model))), Visibility::default())).id();
             let mut ctx = SpawnCtx {
                 commands: &mut commands,
                 meshes: &mut meshes,
@@ -1670,7 +1667,7 @@ fn rebuild(
             images: &mut images,
             formats,
         };
-        let n = crate::render::space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, 100_000.0, stars);
+        let n = crate::render::space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars);
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }
 
