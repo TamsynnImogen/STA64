@@ -167,6 +167,13 @@ impl Grid {
     }
 }
 
+/// `v * v` as 32.32 bits in 128, truncated as `Fixed`'s product is but never
+/// wrapping: a `Fixed` square overflows from about 46,341 units.
+fn wide_square(v: Fixed) -> i128 {
+    let bits = i128::from(v.to_bits());
+    (bits * bits) >> 32
+}
+
 /// How far a disc of `radius` at `p` must move to clear `solid`, in XZ; zero
 /// when it does not touch.
 pub fn push_from_solid(p: Vec3, radius: Fixed, solid: &Solid) -> (Fixed, Fixed) {
@@ -174,11 +181,12 @@ pub fn push_from_solid(p: Vec3, radius: Fixed, solid: &Solid) -> (Fixed, Fixed) 
         Solid::Sphere { centre, radius: sr } => {
             let (dx, dz) = (p.x - centre.x, p.z - centre.z);
             let r = sr + radius;
-            let d2 = dx * dx + dz * dz;
-            if d2 >= r * r {
+            let d2 = wide_square(dx) + wide_square(dz);
+            if d2 >= wide_square(r) {
                 return NO_SHIFT;
             }
-            let d = d2.sqrt();
+            // `Fixed::sqrt` of the wide sum; below `r`, so it fits a `Fixed`.
+            let d = Fixed::from_bits(((d2 as u128) << 32).isqrt() as i64);
             if d == Fixed::ZERO {
                 // Dead centre: out along +X.
                 return (r, Fixed::ZERO);
@@ -597,6 +605,31 @@ mod tests {
         assert_eq!(push_from_solid(at(9, 0), f(1), &b), (f(2), Fixed::ZERO));
         assert_eq!(push_from_solid(at(0, -9), f(1), &b), (Fixed::ZERO, f(-2)));
         assert_eq!(push_from_solid(at(12, 0), f(1), &b), NO_SHIFT);
+    }
+
+    /// A squared separation beyond 2^31 does not fit a `Fixed`: it must not
+    /// wrap round to a small or negative number and pull a far solid near.
+    #[test]
+    fn far_solids_do_not_push() {
+        let sphere = Solid::Sphere {
+            centre: at(0, 0),
+            radius: f(10),
+        };
+        // One axis past the wrap (negative before), a whole turn (zero), and
+        // two axes that only wrap when summed.
+        for p in [at(50_000, 0), at(0, -65_536), at(40_000, 40_000)] {
+            assert_eq!(push_from_solid(p, f(1), &sphere), NO_SHIFT, "{p:?}");
+        }
+        // A reach that large still pushes what is inside it, by the true depth.
+        let huge = Solid::Sphere {
+            centre: at(0, 0),
+            radius: f(60_000),
+        };
+        assert_eq!(
+            push_from_solid(at(50_000, 0), f(1), &huge),
+            (f(10_001), Fixed::ZERO)
+        );
+        assert_eq!(push_from_solid(at(70_000, 0), f(1), &huge), NO_SHIFT);
     }
 
     fn world(seed: u64, n: u32, range: i32) -> (Entities, Table<Fixed>) {
