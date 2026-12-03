@@ -11,8 +11,9 @@
 //! **No Python, no `objdump`.** The conversion runs in a child process (this test binary, started again
 //! on one test) whose `PATH` is an empty folder, so neither tool can be reached whatever the machine
 //! has; the child first proves that: it tries to start both and must fail. The converter never starts a
-//! process anyway (`sta_mission_convert`'s `tests/e2e_install.rs` scans its sources for it). Only the
-//! child runs the conversion.
+//! process anyway: `sta_mission_convert`'s `tests/e2e_install.rs` scans the library's sources and
+//! the hook's files for it on every platform, which matters because how an empty `PATH` is searched
+//! is only relied on as Linux does it. Only the child runs the conversion.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
