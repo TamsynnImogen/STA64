@@ -634,17 +634,63 @@ fn a2_special_feed(effect: A2Effect, target: A2Target, button_slot: Option<u8>) 
     feed(&db)
 }
 
+/// Authored craft: `sd_first` mounts a self-destruct as its first special, `sd_second` as its
+/// second (behind a rail special), `plain` none; `sd_base` is a station mounting one.
+fn self_destruct_feed(selected: &[u32]) -> HudFeed {
+    let special = |name: &str, effect: A2Effect, slot: Option<u8>| {
+        let mut w = WeaponDef::new(name, "special", WeaponKind::Beam);
+        w.a2_special = Some(A2SpecialDef { target: A2Target::Immediate, effect, duration: 30, flight: 0, max_targets: 1, hit_condition: 0, projectile: false });
+        w.raw = sta_odf::resolve(&format!("{name}.odf"), &mut |_| Some(slot.map_or(String::new(), |n| format!("buttonSlot = {n}\n")))).unwrap().into();
+        w
+    };
+    let unit = |name: &str, class: &str, mounts: &[&str]| {
+        let mut u = UnitDef::new(name, class);
+        u.hardpoints = mounts.iter().map(|m| Hardpoint { weapon: DefRef::new(*m), node: String::new(), arc: None }).collect();
+        u
+    };
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+        .weapon(special("sd", A2Effect::SelfDestruct(Fixed::from_int(60)), Some(0)))
+        .weapon(special("myo", A2Effect::Myotron, Some(1)))
+        .unit(unit("sd_first", "craft", &["sd"]))
+        .unit(unit("sd_second", "craft", &["myo", "sd"]))
+        .unit(unit("plain", "craft", &[]))
+        .unit(unit("sd_base", "starbase", &["sd"]))
+        .build().unwrap());
+    let view_unit = |id: u32, def: &str| UnitView {
+        id: EntityId(id), def: db.key(def).unwrap(), owner: PlayerId(1), pos: sta_sim::Vec3::from_f32([id as f32 * 100.0, 0.0, 0.0]),
+        heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None,
+        energy: None, autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
+    };
+    let view = sta_sim::WorldView {
+        units: vec![view_unit(1, "sd_first"), view_unit(2, "sd_second"), view_unit(3, "plain"), view_unit(4, "sd_base")],
+        players: vec![PlayerView { crew: None, id: PlayerId(1), team: TeamId(1), resources: Vec::new(), officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new() }],
+        ..Default::default()
+    };
+    HudFeed { view: Arc::new(view), player: PlayerId(1), selected: selected.iter().map(|&id| EntityId(id)).collect(), content: Some(db), ..Default::default() }
+}
+
 #[test]
-fn self_destruct_control_uses_its_immediate_special_slot() {
-    let feed = a2_special_feed(A2Effect::SelfDestruct(Fixed::from_int(60)), A2Target::Immediate, None);
+fn self_destruct_toggles_every_unit_that_mounts_one_at_its_own_slot() {
     let slots = ButtonSlots::from_header("int BUTTON_LOCATION_ORDER_SELF_DESTRUCT = 2;").0;
-    let button = control::buttons(&feed, Page::Orders, &slots, None).into_iter()
-        .find(|b| b.cell == 1).expect("self destruct control");
-    assert_eq!(button.act, Act::Special(0));
-    assert_eq!(button.look, Look::Ready);
+    let self_destruct = |feed: &HudFeed| control::buttons(feed, Page::Orders, &slots, None).into_iter().find(|b| b.cell == 1);
+
+    let mixed = self_destruct_feed(&[1, 2, 3]);
+    let button = self_destruct(&mixed).expect("a mixed selection has the control");
+    assert_eq!((button.act.clone(), button.look), (Act::SelfDestruct, Look::Ready));
     assert_eq!(button.sprite_names, ["b_gselfdes"]);
-    assert!(matches!(crate::ui::hud::model::command(&feed, &button.act),
-        Some((CommandKind::Order(Order::Special { slot: 0, target: sta_sim::command::Target::None, .. }), _))));
+    let sent = crate::ui::hud::model::press_commands(&mixed, &button.act);
+    let orders: Vec<_> = sent.iter().map(|(kind, _)| match kind {
+        CommandKind::Order(Order::Special { units, slot, target: sta_sim::command::Target::None }) => (units.clone(), *slot),
+        other => panic!("{other:?}"),
+    }).collect();
+    assert_eq!(orders, [(vec![EntityId(1)], 0), (vec![EntityId(2)], 1)], "one order per slot, the plain craft left out");
+
+    assert_eq!(self_destruct(&self_destruct_feed(&[3])), None, "nobody mounts one: no control");
+    let base = self_destruct_feed(&[4]);
+    assert_eq!(self_destruct(&base).map(|b| (b.act, b.look)), Some((Act::SelfDestruct, Look::Ready)), "a station mounting one has it");
+    assert!(matches!(crate::ui::hud::model::press_commands(&base, &Act::SelfDestruct).as_slice(),
+        [(CommandKind::Order(Order::Special { slot: 0, .. }), units)] if units == &[EntityId(4)]));
+    assert!(speed::buttons(&self_destruct_feed(&[1]), None).is_empty(), "the self-destruct stays off the speed rail");
 }
 
 #[test]

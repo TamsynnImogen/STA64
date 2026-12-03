@@ -76,7 +76,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// seats and the hiding-nebula fire rule (#1483).
 /// 40 appends `Edit::Region`, tag 50, carries the map's nebula labels in `MapDef`
 /// (`region_labels`) and uses snapshot format 66 for the moved and removed nebulae (#1485).
-pub const PROTOCOL_VERSION: u16 = 40;
+/// 42 marks the self-destruct shockwave rule change (#1475): a ring at twice the shockwave rate
+/// that hurts every tick with a falloff by distance. (41 is reserved for another change.)
+pub const PROTOCOL_VERSION: u16 = 42;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2219,7 +2221,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 40);
+        assert_eq!(PROTOCOL_VERSION, 42);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2227,9 +2229,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 40 (#1485's moved and removed nebulae): the header carries the number,
+    /// Pinned with protocol 42 (#1475's self-destruct shockwave rule): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 18050301008954951072;
+    const GOLDEN: u64 = 17108976479084006908;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

@@ -190,6 +190,23 @@ pub fn alert_units(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     }).collect()
 }
 
+/// Each own selected unit that mounts a self-destruct special for the Orders page, with the
+/// `Order::Special` slot it has it at on that unit. The slot is each unit's own: one press toggles
+/// the countdown of every unit that has one, wherever it sits (measured on the original, mixed
+/// slots in one selection). A self-destruct whose `buttonSlot` is 1 or more belongs to the speed
+/// rail instead, and a craft or a station may mount one (read from the executable, static).
+pub fn self_destruct_units(feed: &HudFeed) -> Vec<(EntityId, u8)> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    feed.selected_units().into_iter().filter(|u| u.owner == feed.player).filter_map(|u| {
+        let def = db.unit(u.def)?;
+        let slot = specials_in_view(db, def, &feed.view, u.id).position(|(_, weapon)| {
+            weapon.a2_special.is_some_and(|rule| matches!(rule.effect, sta_content::A2Effect::SelfDestruct(_)))
+                && weapon.raw.i64("buttonSlot").is_none_or(|n| n < 1)
+        })?;
+        Some((u.id, u8::try_from(slot).ok()?))
+    }).collect()
+}
+
 /// The alert level of a unit in the view (red has no row).
 pub fn alert_level(feed: &HudFeed, id: EntityId) -> AlertState {
     let rows = &feed.view.attrs.alerts;
