@@ -647,9 +647,9 @@ impl Sim {
 
     /// A planet that is colonized or neutralized changes sides outright: others see
     /// its new owner, not the former one as after a plain transfer, and an attack
-    /// order given under another relation (enemy, ally, neutral) ends. An order
-    /// given afterwards holds, on a neutral planet too (read from the executable,
-    /// static; measured on stock Armada II for the neutralized planet).
+    /// order given under another relation (enemy, ally, neutral) ends (read from
+    /// the executable, static; measured on stock Armada II for the neutralized
+    /// planet: ordered and automatic fire stop).
     fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
         let relations = |sim: &Sim| -> Vec<(EntityId, (bool, bool))> {
             let Some(seen) = sim.perceived_owner(planet) else { return Vec::new() };

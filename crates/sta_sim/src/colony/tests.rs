@@ -873,7 +873,7 @@ fn an_emptied_planet_is_neutral_to_everyone_and_no_longer_chosen() {
 }
 
 #[test]
-fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_holds() {
+fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_does_not_fire() {
     let (mut sim, planet, ship) = siege(20);
     assert!(order_attack(&mut sim, ship, planet));
     empty_out(&mut sim, planet);
@@ -890,6 +890,6 @@ fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_holds() {
     }
 
     assert!(order_attack(&mut sim, ship, planet));
-    assert!(hit_within(&mut sim, planet, 600));
+    assert!(!hit_within(&mut sim, planet, 600));
     assert_eq!(sim.weapons.attack_of(ship), Some(planet));
 }
