@@ -129,6 +129,8 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins(super::stock_shield_hits::StockShieldHitsPlugin);
         // The Stock look's shields-down effect (#1041), under the same gate.
         app.add_plugins(super::stock_shields_down::StockShieldsDownPlugin);
+        // The Stock look's special-weapon bubbles on Armada I targets (#1476), under `Effect::SpecialWeapons`.
+        app.add_plugins(super::stock_bubbles::StockBubblesPlugin);
         app.init_resource::<OrdnanceRecipes>().add_systems(
             Update,
             load_recipes.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(spawn_fx),

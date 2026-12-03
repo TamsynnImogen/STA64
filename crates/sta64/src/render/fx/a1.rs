@@ -147,7 +147,7 @@ pub struct A1Fx {
     pub id: u64,
     pub weapon: ContentKey,
     pub kind: A1SpecialKind,
-    /// Drawn the stock way ([`PoseSprite`]), not as a procedural quad.
+    /// Drawn the stock way (a [`PoseSprite`] or an [`OrdnanceModel`]), not as a procedural quad.
     pub stock: bool,
 }
 
@@ -171,8 +171,8 @@ impl StockLook<'_> {
 
     /// The stock sprite of `weapon` when the Stock look draws `kind` (see [`stock_sprite`]).
     fn sprite(&self, weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<(String, f32)> {
-        let (profile, effects, tables) = (self.profile.as_deref()?, self.effects.as_deref()?, self.tables.as_deref()?);
-        (effects.implementation(*profile, Effect::SpecialWeapons) == RenderProfile::Stock).then(|| stock_sprite(weapon, kind, &tables.0)).flatten()
+        let tables = self.tables.as_deref()?;
+        self.stock().then(|| stock_sprite(weapon, kind, &tables.0)).flatten()
     }
 }
 
