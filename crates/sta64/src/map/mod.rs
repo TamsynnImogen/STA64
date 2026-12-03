@@ -753,8 +753,8 @@ fn setup(mut commands: Commands) {
                 clear_color: ClearColorConfig::None,
                 ..default()
             },
-            // The nebulae's march stops at the scene's depth.
-            bevy::core_pipeline::prepass::DepthPrepass,
+            // The nebulae's march stops at the scene's depth: a depth prepass while gas is drawn.
+            crate::render::quality::GasDepthPrepass,
             projection.clone(),
             Transform::from_xyz(0.0, 3000.0, 6000.0).looking_at(Vec3::ZERO, Vec3::Y),
             Orbit {

@@ -85,21 +85,46 @@ pub struct QualityPlugin;
 
 impl Plugin for QualityPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(RenderQuality::from_env()).init_resource::<PerfSwitches>().add_systems(Update, apply);
+        app.insert_resource(RenderQuality::from_env()).init_resource::<PerfSwitches>().add_systems(Update, (apply, gas_depth_prepass));
+    }
+}
+
+/// A camera whose depth prepass only the nebula gas reads (the map camera): it has one while
+/// gas is drawn and the setting allows it, none otherwise.
+#[derive(Component, Default)]
+pub struct GasDepthPrepass;
+
+/// The depth prepass draws every opaque mesh once more and only the gas's march reads it
+/// (`nebula.wesl`, `nebula_lowres.rs`), so a map with no gas shown (every Stock map) has none.
+/// Keyed on the fields' own `Visibility` (the look switch), not on sight, so the prepass does not
+/// come and go as the fog reveals a nebula.
+fn gas_depth_prepass(
+    mut commands: Commands,
+    quality: Res<RenderQuality>,
+    cameras: Query<(Entity, Has<DepthPrepass>), With<GasDepthPrepass>>,
+    fields: Query<&Visibility, With<crate::render::nebula::NebulaField>>,
+) {
+    let want = quality.depth_prepass && fields.iter().any(|v| *v != Visibility::Hidden);
+    for (e, has) in &cameras {
+        if want && !has {
+            commands.entity(e).insert(DepthPrepass);
+        } else if !want && has {
+            commands.entity(e).remove::<DepthPrepass>();
+        }
     }
 }
 
 /// Write the settings that live on cameras: to a camera made after the setting was chosen
 /// (the match's cameras come with the match), and to every map camera when it changes.
 /// The defaults touch nothing. Not the shadow camera, and not a camera post FX took the
-/// multisampling of (FXAA/SMAA).
+/// multisampling of (FXAA/SMAA). The depth prepass is [`gas_depth_prepass`]'s.
 #[allow(clippy::type_complexity)]
 fn apply(
     mut commands: Commands,
     quality: Res<RenderQuality>,
     mut last: Local<Option<RenderQuality>>,
     cameras: Query<
-        (Entity, Has<DepthPrepass>, Has<crate::map::BackgroundCamera>),
+        Entity,
         (With<Camera3d>, Without<crate::render::shadows::ShadowCamera>, Without<crate::render::post::PostFxMsaa>, Without<crate::render::action_camera::ActionCamera>, Without<crate::render::action_camera::ActionSky>),
     >,
     added: Query<(), Added<Camera3d>>,
@@ -112,19 +137,12 @@ fn apply(
         2 => Msaa::Sample2,
         _ => Msaa::Sample4,
     };
-    for (e, has, background) in &cameras {
+    for e in &cameras {
         let fresh = added.contains(e);
         // A new camera gets what differs from the defaults it was made with; others what changed.
         let from = if fresh { default } else { prev };
         if from.msaa != quality.msaa {
             commands.entity(e).insert(msaa);
-        }
-        if !background && from.depth_prepass != quality.depth_prepass {
-            if quality.depth_prepass && !has {
-                commands.entity(e).insert(DepthPrepass);
-            } else if !quality.depth_prepass && has {
-                commands.entity(e).remove::<DepthPrepass>();
-            }
         }
     }
 }
@@ -139,6 +157,49 @@ mod tests {
         assert_eq!(auto_nebula_scale(1920, 1080), 4);
         assert_eq!(auto_nebula_scale(3440, 1440), 4);
         assert_eq!((default_nebula_steps(1), default_nebula_steps(2), default_nebula_steps(4)), (16, 16, 12));
+    }
+
+    /// The map camera has a depth prepass only while gas is shown and the setting allows it.
+    #[test]
+    fn the_depth_prepass_follows_the_shown_gas() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(RenderQuality::default())
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(Assets::<Image>::default())
+            .insert_resource(Assets::<crate::render::nebula::NebulaMaterial>::default())
+            .insert_resource(crate::render::nebula::NoiseVolume::default())
+            .add_systems(Update, gas_depth_prepass);
+        let cam = app.world_mut().spawn(GasDepthPrepass).id();
+        let other = app.world_mut().spawn(DepthPrepass).id();
+        let has = |app: &App| app.world().entity(cam).contains::<DepthPrepass>();
+        app.update();
+        assert!(!has(&app), "no gas: no prepass");
+        let root = app.world_mut().spawn((Transform::default(), Visibility::Inherited)).id();
+        let field = app
+            .world_mut()
+            .run_system_once(
+                move |mut c: Commands,
+                      mut m: ResMut<Assets<Mesh>>,
+                      mut mat: ResMut<Assets<crate::render::nebula::NebulaMaterial>>,
+                      mut img: ResMut<Assets<Image>>,
+                      noise: Res<crate::render::nebula::NoiseVolume>| {
+                    let recipe = sta_surface::nebula::NebulaRecipe::parse(include_str!("../../../sta_surface/nebulae/latinum.ini"));
+                    crate::render::nebula::spawn_field(&mut c, &mut m, &mut mat, &mut img, &noise, recipe, 100.0, &[[0.0, 0.0, 0.0]], root)
+                },
+            )
+            .unwrap();
+        app.update();
+        assert!(has(&app), "gas shown: prepass");
+        app.world_mut().resource_mut::<RenderQuality>().depth_prepass = false;
+        app.update();
+        assert!(!has(&app), "the setting turns it off");
+        app.world_mut().resource_mut::<RenderQuality>().depth_prepass = true;
+        app.world_mut().entity_mut(field).insert(Visibility::Hidden);
+        app.update();
+        assert!(!has(&app), "gas hidden (the Stock look): no prepass");
+        assert!(app.world().entity(other).contains::<DepthPrepass>(), "other cameras keep theirs");
     }
 
     #[test]
