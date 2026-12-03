@@ -1,0 +1,165 @@
+//! Tests of the Stock look's special-weapon bubbles: which unit gets which bubble and for how long, from scripted
+//! views whose status rows and special effects are patched in per tick. No model is loaded (the bands are the
+//! shields-down bands' code, tested there).
+use super::*;
+use crate::app::configure_sets;
+use crate::render::profile::RenderProfile;
+use crate::sim_link::SimLinkPlugin;
+use bevy::time::TimeUpdateStrategy;
+use sta_content::{A1SpecialDef, ContentBuilder, ContentDb, UnitDef, WeaponDef, WeaponKind};
+use sta_sim::command::LocalRouter;
+use sta_sim::fake::ScriptedSource;
+use sta_sim::specials::EffectView;
+use sta_sim::{PlayerId, TICK_HZ, Tick, TickOutput, WorldSource, WorldView};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[test]
+fn a_clone_is_new_only_in_the_view_it_first_appears_in() {
+    let row = |unit, kind| StatusView { unit: EntityId(unit), kind, until: Some(90) };
+    let prev = [row(2, StatusKind::Clone), row(3, StatusKind::EnginesDisabled)];
+    let curr = [row(2, StatusKind::Clone), row(3, StatusKind::Clone), row(4, StatusKind::Reflector)];
+    assert_eq!(new_clones(&prev, &curr), [EntityId(3)]);
+    assert_eq!(units_with(&curr, StatusKind::Reflector), BTreeSet::from([EntityId(4)]));
+}
+
+fn content() -> ContentDb {
+    let mut gemini = WeaponDef::new("w_gem", "manheimeffect", WeaponKind::Projectile);
+    gemini.a1_special = Some(A1SpecialDef::new(A1SpecialKind::Gemini));
+    ContentBuilder::default().weapon(gemini).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap()
+}
+
+/// Unit 1 reflects over ticks 5..20; a gemini shot flies at unit 2 until tick 30, when unit 4 (its clone) appears
+/// beside it; unit 3 (far off) is another target in flight. Unit 1 is cloaked over ticks 10..15.
+struct Script {
+    inner: ScriptedSource,
+    weapon: sta_sim::ContentKey,
+}
+
+impl Script {
+    fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
+        let mut v = (*view).clone();
+        let t: Tick = v.tick;
+        let mut statuses = Vec::new();
+        if (5..20).contains(&t) {
+            statuses.push(StatusView { unit: EntityId(1), kind: StatusKind::Reflector, until: None });
+        }
+        if (40..50).contains(&t) {
+            statuses.push(StatusView { unit: EntityId(3), kind: StatusKind::ShieldsDisabled, until: Some(50) });
+        }
+        if t >= 30 {
+            statuses.push(StatusView { unit: EntityId(4), kind: StatusKind::Clone, until: Some(900) });
+        } else {
+            v.units.retain(|u| u.id != EntityId(4));
+            let flight = |id, target| EffectView { id, owner: PlayerId(0), weapon: self.weapon, at: sta_sim::Vec3::ZERO, target: Some(EntityId(target)), radius: None };
+            v.a1_specials.effects = vec![flight(1, 2), flight(2, 3)];
+        }
+        v.a1_specials.statuses = statuses;
+        if (10..15).contains(&t) {
+            for u in v.units.iter_mut().filter(|u| u.id == EntityId(1)) {
+                u.flags = u.flags.with(sta_sim::view::UnitFlags::CLOAKED, true);
+            }
+        }
+        Arc::new(v)
+    }
+}
+
+impl WorldSource for Script {
+    fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
+        let mut o = self.inner.step(c);
+        o.view = self.patch(o.view);
+        o
+    }
+    fn view(&self) -> Arc<WorldView> {
+        self.patch(self.inner.view())
+    }
+}
+
+fn app(profile: RenderProfile) -> App {
+    let db = content();
+    let unit = |id: u32, x: i32| format!("{{ id: {id}, def: \"t_ship\", owner: 0, hull: 100, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: 0 }} }}] }},");
+    let text = format!("{{ units: [{}{}{}{}], events: [] }}", unit(1, 0), unit(2, 500), unit(3, 2000), unit(4, 505));
+    let inner = ScriptedSource::from_json5(&text, &db).unwrap();
+    let source = Script { inner, weapon: db.key("w_gem").unwrap() };
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+        .add_plugins(SimLinkPlugin)
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
+        .insert_resource(profile)
+        .add_plugins((super::super::a1::A1FxPlugin, StockBubblesPlugin, super::super::stock_shields_down::StockShieldsDownPlugin));
+    app.world_mut().resource_mut::<crate::render::profile::ProfileEffects>().register_stock(crate::render::profile::Effect::ShieldHits);
+    configure_sets(&mut app);
+    app
+}
+
+fn bubbles(app: &mut App) -> Vec<(u32, BubbleKind, bool)> {
+    let mut v: Vec<_> = app.world_mut().query::<&SpecialBubble>().iter(app.world()).map(|b| (b.unit.0, b.kind, b.shown)).collect();
+    v.sort_by_key(|b| (b.0, b.1));
+    v
+}
+
+#[test]
+fn the_reflector_bubble_lasts_while_the_reflector_is_on_and_hides_while_its_unit_is_cloaked() {
+    let mut app = app(RenderProfile::Stock);
+    let mut seen = Vec::new();
+    for _ in 0..25 {
+        app.update();
+        let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+        let on: Vec<_> = bubbles(&mut app).into_iter().filter(|b| b.1 == BubbleKind::Reflector).collect();
+        seen.push((tick, on.first().map(|b| b.2)));
+    }
+    for (tick, shown) in seen {
+        let want = match tick {
+            5..10 | 15..20 => Some(true),
+            10..15 => Some(false),
+            _ => None,
+        };
+        assert_eq!(shown, want, "tick {tick}");
+    }
+}
+
+#[test]
+fn a_new_clone_and_the_unit_it_copies_show_the_gemini_bubble_for_two_seconds() {
+    let mut app = app(RenderProfile::Stock);
+    let mut first = None;
+    let mut last = None;
+    for _ in 0..(30 + 3 * TICK_HZ as usize) {
+        app.update();
+        let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+        let gem: Vec<_> = bubbles(&mut app).into_iter().filter(|b| b.1 == BubbleKind::Gemini).map(|b| b.0).collect();
+        if !gem.is_empty() {
+            assert_eq!(gem, [2, 4], "the clone and the shot's target nearest it, not the far one");
+            first.get_or_insert(tick);
+            last = Some(tick);
+        }
+    }
+    let (first, last) = (first.expect("a gemini bubble"), last.unwrap());
+    assert_eq!(first, 30);
+    assert_eq!(last - first + 1, 2 * TICK_HZ as u64, "two seconds");
+}
+
+#[test]
+fn the_remaster_look_draws_no_bubble() {
+    let mut app = app(RenderProfile::Refit);
+    for _ in 0..40 {
+        app.update();
+        assert!(bubbles(&mut app).is_empty());
+    }
+}
+
+#[test]
+fn a_shield_disruptors_disable_shows_the_shields_down_bands_while_its_row_lasts() {
+    use super::super::stock_shields_down::ShieldsDown;
+    for profile in [RenderProfile::Stock, RenderProfile::Refit] {
+        let mut app = app(profile);
+        for _ in 0..55 {
+            app.update();
+            let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+            let down: Vec<u32> = app.world_mut().query::<&ShieldsDown>().iter(app.world()).map(|s| s.unit.0).collect();
+            let want: &[u32] = if profile == RenderProfile::Stock && (40..50).contains(&tick) { &[3] } else { &[] };
+            assert_eq!(down, want, "{profile:?} tick {tick}");
+        }
+    }
+}
