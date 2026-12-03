@@ -498,7 +498,10 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     }
     if db.profile() == sta_content::Profile::Sta2Classic {
         let seed = crate::frontend::screens::menu_random() as u32;
-        maps.push(MapEntry::new(super::random_map::preview(vfs, &index, &db, seed)));
+        let map = super::random_map::preview(vfs, &index, &db, seed);
+        if !map.objects.is_empty() || !map.regions.is_empty() {
+            maps.push(MapEntry::new(map));
+        }
     }
     let data_dir = install_root.map(|r| if r.join("Data").is_dir() { r.join("Data") } else { r.to_path_buf() });
     let (mods, notes) = data_dir.as_deref().map(ScreenData::mods_in).unwrap_or_default();

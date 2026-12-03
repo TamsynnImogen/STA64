@@ -264,6 +264,12 @@ fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
     let row = screens.maps.iter().position(|entry| crate::game::random_map::seed(&entry.def.name).is_some()).unwrap();
     let mut draft = crate::frontend::screens::SetupDraft::new(&screens);
     draft.set_map(&screens, row);
+    // Built-in skirmish AI has no persisted controller state yet (AI-07).
+    for seat in &mut draft.seats {
+        if seat.control == crate::frontend::screens::SeatControl::Computer {
+            seat.control = crate::frontend::screens::SeatControl::Idle;
+        }
+    }
     let mut setup = draft.to_setup(&screens).unwrap();
     let name = setup.map.name.clone();
     assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());

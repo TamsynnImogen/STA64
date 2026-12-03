@@ -93,7 +93,7 @@ impl std::fmt::Display for SaveBlock {
             SaveBlock::Cutscene => write!(f, "A game cannot be saved while a cutscene plays"),
             SaveBlock::Movie => write!(f, "A game cannot be saved while a movie plays"),
             SaveBlock::Controller(seat) => write!(f, "The computer player of seat {} cannot be saved yet", seat.0),
-            SaveBlock::NoMapFile => write!(f, "This match's map is unavailable for saving"),
+            SaveBlock::NoMapFile => write!(f, "This match needs a map file or a reproducible map seed before it can be saved"),
             SaveBlock::McpSeat => write!(f, "A game with a seat under the MCP bridge cannot be saved"),
             SaveBlock::NoSaveFolder => write!(f, "No folder for saves is known on this machine"),
         }
