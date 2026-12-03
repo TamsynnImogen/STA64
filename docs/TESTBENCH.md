@@ -895,6 +895,22 @@ Regression guards that do not depend on the machine's speed: `rock.rs`' "rocks o
 material" (an asteroid field is a few draws, not one per rock) and `shadows.rs`' "the shadow pass is
 skipped when nothing needs it".
 
+### Sim ticks
+
+`Sim::step` alone, headless, on a playtest capture's snapshot or on a scene of the install
+(`crates/sta_bench/examples/sim_ticks.rs`): the mean, median, 95th percentile and maximum
+milliseconds per tick, and the mean of each third of the run. With a digest file it writes every
+tick's digest, so a change meant to be exact is checked tick by tick against the build before it
+(`cmp a.txt b.txt`):
+
+```sh
+tools/agent-cargo build --release -p sta_bench --example sim_ticks
+target/release/examples/sim_ticks scene <scene.ini> 3000 digests.txt --install <root>
+target/release/examples/sim_ticks capture <folder> 3000 digests.txt
+```
+
+Time on a quiet machine (no build running) and compare two builds of the same profile.
+
 ## Install digest goldens (`sta-bench golden`, TOOL-12)
 
 ```sh

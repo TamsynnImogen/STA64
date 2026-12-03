@@ -173,11 +173,12 @@ pub(crate) fn candidate(
     // answering an attacker, which the engine does not filter.
     switches: Option<&crate::switches::SwitchTable>,
 ) -> bool {
-    let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
+    // Every test is a pure read, so the order only sets the cost: the unit's own fields first,
+    // then the perception and relation lookups.
     t.id != u.id
-        && dip.is_enemy(u.owner, perceived)
         && t.hull[1] > Fixed::ZERO
         && !t.flags.contains(UnitFlags::DYING)
+        && dip.is_enemy(u.owner, perception.get(t.id).copied().unwrap_or(t.owner))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
         && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
