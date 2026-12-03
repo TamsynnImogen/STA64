@@ -96,6 +96,7 @@
 //! STA64's implementation limits; no game file carries them.
 
 mod grid;
+mod nebulae;
 
 use std::sync::Arc;
 
@@ -128,8 +129,8 @@ const NEAREST: usize = 256;
 /// The highest cell cost (a modded `pathing_cost` of 1e9 stays ordered).
 const MAX_COST: i64 = 1 << 30;
 
-/// `(grid id, component, target x, target z, from cell)`.
-type NearestKey = (u64, u32, i64, i64, u32);
+/// `(grid id, component, target x, target z)`.
+type NearestKey = (u64, u32, i64, i64);
 
 /// Grids and fields from earlier ticks; a memo, outside the digest.
 #[derive(Clone, Default)]
@@ -138,11 +139,13 @@ pub(crate) struct Cache {
     grids: Vec<(u64, Arc<Grid>)>,
     /// `(grid id, field)`, most recent first.
     fields: Vec<(u64, Arc<Field>)>,
-    /// `(grid id, component, target x, target z, from cell)` -> cell.
-    nearest: Vec<(NearestKey, Option<u32>)>,
+    /// `(grid id, component, target x, target z)` -> the cells of the nearest band.
+    nearest: Vec<(NearestKey, Arc<[u32]>)>,
     next: u64,
     /// Grids built (not found), for the tests.
     builds: u64,
+    /// The planner's view of the map's nebulae.
+    nebula_plan: Option<Arc<nebulae::NebulaPlan>>,
     /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
     /// memos that is outside the digest and the snapshot and is built empty on load; it has
     /// nothing to do with path planning.
@@ -198,17 +201,23 @@ impl Cache {
         (id, g)
     }
 
-    fn field(&mut self, id: u64, grid: &Grid, goal: u32) -> Arc<Field> {
+    /// The field of `goal` on grid `id`, searched until `start`'s cost is final.
+    fn field(&mut self, id: u64, grid: &Grid, goal: u32, start: u32) -> Arc<Field> {
         if let Some(i) = self
             .fields
             .iter()
             .position(|(g, f)| *g == id && f.goal == goal)
         {
-            let e = self.fields.remove(i);
+            let mut e = self.fields.remove(i);
+            if !e.1.settled(start) {
+                Arc::make_mut(&mut e.1).settle(grid, start);
+            }
             self.fields.insert(0, e.clone());
             return e.1;
         }
-        let f = Arc::new(grid.field(goal));
+        let mut f = grid.field(goal);
+        f.settle(grid, start);
+        let f = Arc::new(f);
         self.fields.insert(0, (id, f.clone()));
         // Keep the newest within the cell budget (the newest always stays).
         let mut cells = 0;
@@ -226,12 +235,13 @@ impl Cache {
     }
 
     fn nearest(&mut self, id: u64, grid: &Grid, component: u32, t: Vec3, from: u32) -> Option<u32> {
-        let key = (id, component, t.x.to_bits(), t.z.to_bits(), from);
-        if let Some(&(_, k)) = self.nearest.iter().find(|(k, _)| *k == key) {
-            return k;
+        let key = (id, component, t.x.to_bits(), t.z.to_bits());
+        if let Some((_, band)) = self.nearest.iter().find(|(k, _)| *k == key) {
+            return grid.nearest_of(band, from);
         }
-        let k = grid.nearest_in(component, t, from);
-        self.nearest.insert(0, (key, k));
+        let band: Arc<[u32]> = grid.nearest_band(component, t).into();
+        let k = grid.nearest_of(&band, from);
+        self.nearest.insert(0, (key, band));
         self.nearest.truncate(NEAREST);
         k
     }
@@ -382,6 +392,16 @@ impl Sim {
         out
     }
 
+    /// [`Sim::nebulae`] with its buckets, from the memo while the content and regions stay.
+    fn nebula_plan(&mut self, rules: &PathingRules) -> Arc<nebulae::NebulaPlan> {
+        let plan = match self.nav.nebula_plan.take() {
+            Some(m) if m.holds(self.content.as_ref(), &self.regions) => m,
+            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), &self.regions, self.nebulae(rules))),
+        };
+        self.nav.nebula_plan = Some(Arc::clone(&plan));
+        plan
+    }
+
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
     /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field.
@@ -393,8 +413,7 @@ impl Sim {
         body: Fixed,
         wants_warp: bool,
         rules: &PathingRules,
-        nebulae: &[Nebula],
-        hazards: &[Hazard],
+        nebulae: &nebulae::NebulaPlan,
         obstacles: &[crate::avoid::Obstacle],
         wells: &GravityWells,
         routing: &sta_content::WarpRoutingRules,
@@ -421,11 +440,7 @@ impl Sim {
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
-        let into = nebulae
-            .iter()
-            .filter(|n| inside(goal, &n.core))
-            .map(|n| if n.hazard.cost == BLOCKED { u32::MAX } else { n.hazard.cost })
-            .fold(default_cost, u32::max);
+        let into = nebulae.cost_at(goal, default_cost);
         let field_cost = cell_cost(routing.cost, rules);
         let use_warp_layer = wants_warp
             && !wells.planet_fields().is_empty()
@@ -449,12 +464,7 @@ impl Sim {
             let (c, r) = circle(s);
             let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
             !own && segment_near(p, goal, c, r + body)
-        }) || nebulae.iter().any(|n| {
-            (n.hazard.cost == BLOCKED || n.hazard.cost > into) && {
-                let (c, r) = circle(&n.core);
-                segment_near(p, goal, c, r + body)
-            }
-        }) || fields.iter().any(|f| {
+        }) || nebulae.blocks(p, goal, body, into) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             segment_near(p, goal, c, r)
         });
@@ -475,10 +485,10 @@ impl Sim {
             default_cost,
             body,
             solids,
-            hazards: hazards.iter().copied().chain(fields).collect(),
+            hazards: nebulae.hazards.iter().copied().chain(fields).collect(),
             area,
         };
-        frame(&mut spec, p, goal);
+        frame_with(&mut spec, p, goal, nebulae.extent, nebulae.hazards.len());
         Some((spec, goal))
     }
 
@@ -496,10 +506,10 @@ impl Sim {
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
             return vec![leader_dest];
         }
+        let nebulae = self.nebula_plan(&rules);
         let Some(u) = self.units.get(leader_id) else {
             return vec![leader_dest];
         };
-        let nebulae = self.nebulae(&rules);
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
         let obstacles: Vec<_> = self
@@ -512,11 +522,10 @@ impl Sim {
                     .is_none_or(|d| d.stats.add_to_planner != Some(false))
             })
             .collect();
-        if nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
+        if nebulae.nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
         let routing = db.map(|db| db.rules().warp_routing()).unwrap_or_default();
-        let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
         let default_cost = cell_cost(rules.default_cost, &rules).max(1);
         let off_map = cell_cost(rules.off_map_cost, &rules);
         let resolution = ceil_units(rules.resolution).max(1);
@@ -529,7 +538,6 @@ impl Sim {
             wants_warp,
             &rules,
             &nebulae,
-            &hazards,
             &obstacles,
             &wells,
             &routing,
@@ -554,7 +562,7 @@ impl Sim {
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
             return Vec::new();
         }
-        let nebulae = self.nebulae(&rules);
+        let nebulae = self.nebula_plan(&rules);
         let db = self.content.clone();
         let planned = |o: &crate::avoid::Obstacle| {
             o.source
@@ -563,11 +571,10 @@ impl Sim {
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
         let obstacles: Vec<_> = self.obstacles().into_iter().filter(|o| planned(o)).collect();
-        if nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
+        if nebulae.nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
             return Vec::new();
         }
         let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
-        let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
         let default_cost = cell_cost(rules.default_cost, &rules).max(1);
         let off_map = cell_cost(rules.off_map_cost, &rules);
         let resolution = ceil_units(rules.resolution).max(1);
@@ -605,7 +612,6 @@ impl Sim {
                 wants_warp,
                 &rules,
                 &nebulae,
-                &hazards,
                 &obstacles,
                 wells,
                 &routing,
@@ -655,9 +661,20 @@ impl Sim {
 /// Place the grid: everything it holds (the unit, its target, the area and
 /// every obstacle), padded and snapped, in cells of the rules' resolution
 /// doubled until no side has more than [`MAX_SIDE`].
+#[cfg(test)]
 fn frame(spec: &mut Spec, p: Vec3, t: Vec3) {
+    frame_with(spec, p, t, None, 0);
+}
+
+/// [`frame`], with the extent of the first `known` hazards given (as
+/// [`nebulae::hazard_extent`] takes it; none when `known` is 0).
+fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>, known: usize) {
     let mut lo = (floor_units(p.x.min(t.x)), floor_units(p.z.min(t.z)));
     let mut hi = (ceil_units(p.x.max(t.x)), ceil_units(p.z.max(t.z)));
+    if let Some((x0, z0, x1, z1)) = extent {
+        lo = (lo.0.min(x0), lo.1.min(z0));
+        hi = (hi.0.max(x1), hi.1.max(z1));
+    }
     let mut add = |x0: Fixed, z0: Fixed, x1: Fixed, z1: Fixed| {
         lo = (lo.0.min(floor_units(x0)), lo.1.min(floor_units(z0)));
         hi = (hi.0.max(ceil_units(x1)), hi.1.max(ceil_units(z1)));
@@ -674,7 +691,7 @@ fn frame(spec: &mut Spec, p: Vec3, t: Vec3) {
             Solid::Box { min, max } => add(min.x - r, min.z - r, max.x + r, max.z + r),
         }
     }
-    for h in &spec.hazards {
+    for h in &spec.hazards[known..] {
         match h.shape {
             Solid::Sphere { centre, radius } => add(
                 centre.x - radius,
@@ -742,7 +759,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     if exact && lead > Fixed::ZERO && within(p, t, lead) {
         return Plan::Keep;
     }
-    let field = cache.field(id, &grid, goal);
+    let field = cache.field(id, &grid, goal, start);
     if !field.reaches(start) {
         return Plan::Keep;
     }
@@ -816,7 +833,7 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
     if start == goal_cell {
         return vec![final_dest];
     }
-    let field = cache.field(id, &grid, goal_cell);
+    let field = cache.field(id, &grid, goal_cell, start);
     if !field.reaches(start) {
         return vec![final_dest];
     }

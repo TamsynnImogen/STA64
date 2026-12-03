@@ -5,8 +5,7 @@
 //! Searches visit cells by `(cost, index)`, so ties always break toward the
 //! lower index and every target computes the same field.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 
 use sta_core::{Fixed, Vec3};
 
@@ -452,54 +451,118 @@ impl Grid {
     /// The cell of `component` nearest `t`: distance in half cells, then
     /// nearest the cell `from` (so of equally near cells the unit takes the
     /// one on its own side), then index.
+    #[cfg(test)]
     pub(crate) fn nearest_in(&self, component: u32, t: Vec3, from: u32) -> Option<u32> {
-        let half = (self.spec.cell / 2).max(1) as u128;
-        let (fi, fj) = self.coords(from);
-        let mut best: Option<(u128, i64, u32)> = None;
-        for k in 0..self.len() as u32 {
-            if self.component[k as usize] != component {
-                continue;
-            }
-            let (i, j) = self.coords(k);
-            let (x, z) = self.spec.centre_bits(i, j);
-            let d2 = sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128);
-            let band = ((d2 >> (2 * FRAC)) as u128).isqrt() / half;
-            let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
-            if best.is_none_or(|b| (band, near, k) < b) {
-                best = Some((band, near, k));
-            }
-        }
-        best.map(|(_, _, k)| k)
+        self.nearest_of(&self.nearest_band(component, t), from)
     }
 
-    /// Cost-to-go to `goal` from every cell (Dijkstra from the goal). The
-    /// goal itself may be blocked; nothing else blocked is entered.
+    /// The cells of `component` in the band of half cells nearest `t`, ascending: those
+    /// [`Grid::nearest_of`] picks from. They do not depend on the unit's cell, so one band
+    /// serves every unit after the same target.
+    pub(crate) fn nearest_band(&self, component: u32, t: Vec3) -> Vec<u32> {
+        let half = (self.spec.cell / 2).max(1) as u128;
+        let (w, h) = (self.spec.width as i64, self.spec.height as i64);
+        // The band is `isqrt(d2 >> 64) / half`, which grows with `d2`: the nearest band is the
+        // one of the least `d2`, and a cell lies in it exactly when its `d2 >> 64` is below the
+        // square of the band's upper edge. One pass finds the least, a second takes the band.
+        let units2 = |i: i64, j: i64| -> u128 {
+            let (x, z) = self.spec.centre_bits(i, j);
+            ((sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128)) >> (2 * FRAC)) as u128
+        };
+        let mut least: Option<u128> = None;
+        for j in 0..h {
+            let row = (j * w) as usize;
+            for i in 0..w {
+                if self.component[row + i as usize] == component {
+                    let d = units2(i, j);
+                    if least.is_none_or(|l| d < l) {
+                        least = Some(d);
+                    }
+                }
+            }
+        }
+        let Some(least) = least else { return Vec::new() };
+        let edge = (least.isqrt() / half + 1) * half;
+        let edge2 = edge.checked_mul(edge);
+        let mut band = Vec::new();
+        for j in 0..h {
+            let row = (j * w) as usize;
+            for i in 0..w {
+                if self.component[row + i as usize] == component && edge2.is_none_or(|e2| units2(i, j) < e2) {
+                    band.push((row + i as usize) as u32);
+                }
+            }
+        }
+        band
+    }
+
+    /// The cell of `band` ([`Grid::nearest_band`]) nearest the cell `from`, then the lowest.
+    pub(crate) fn nearest_of(&self, band: &[u32], from: u32) -> Option<u32> {
+        let (fi, fj) = self.coords(from);
+        band.iter()
+            .map(|&k| {
+                let (i, j) = self.coords(k);
+                ((i - fi) * (i - fi) + (j - fj) * (j - fj), k)
+            })
+            .min()
+            .map(|(_, k)| k)
+    }
+
+    /// Cost-to-go to `goal` (Dijkstra from the goal), not yet searched: [`Field::settle`]
+    /// searches as far as a cell needs. The goal itself may be blocked; nothing else
+    /// blocked is entered.
     pub(crate) fn field(&self, goal: u32) -> Field {
         let mut dist = vec![FAR; self.len()];
-        let mut heap = BinaryHeap::new();
+        let mut heap = RadixHeap::default();
         dist[goal as usize] = 0;
-        heap.push(Reverse((0u64, goal)));
-        while let Some(Reverse((d, n))) = heap.pop() {
+        heap.push(0, goal);
+        Field { goal, dist, heap, done: false }
+    }
+
+    /// One search step: settle the next cell of `field` and relax its moves. False when the
+    /// search is over (every cell the goal reaches has its least cost).
+    fn search_step(&self, field: &mut Field) -> bool {
+        let Field { dist, heap, .. } = field;
+        let w = self.spec.width;
+        let h = self.spec.height;
+        loop {
+            let Some((d, n)) = heap.pop() else { return false };
             if d > dist[n as usize] {
                 continue;
             }
             let enter = self.enter(n);
+            let (i, j) = (n % w, n / w);
+            let open = |a: u32, b: u32| self.passable(b * w + a);
             // A move m -> n is the reverse of n -> m here: the same cells
             // either way, so the corner rule reads the same.
-            for (m, w) in self.moves(n).filter(|&(m, _)| self.passable(m)) {
-                let nd = d.saturating_add(w * enter).min(FAR - 1);
+            for &(di, dj, diagonal) in &MOVES {
+                let (a, b) = (i as i64 + di, j as i64 + dj);
+                if a < 0 || b < 0 || a >= w as i64 || b >= h as i64 {
+                    continue;
+                }
+                let (a, b) = (a as u32, b as u32);
+                if diagonal && !(open(a, j) && open(i, b)) {
+                    continue;
+                }
+                let m = b * w + a;
+                if !self.passable(m) {
+                    continue;
+                }
+                let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
+                let nd = d.saturating_add(step * enter).min(FAR - 1);
                 if nd < dist[m as usize] {
                     dist[m as usize] = nd;
-                    heap.push(Reverse((nd, m)));
+                    heap.push(nd, m);
                 }
             }
+            return true;
         }
-        Field { goal, dist }
     }
 
     /// The next cell from `k` toward the field's goal: the move with the
     /// least step plus remaining cost, first in move order on a tie.
     pub(crate) fn descend(&self, field: &Field, k: u32) -> Option<u32> {
+        debug_assert!(field.settled(k));
         if k == field.goal || field.dist[k as usize] == FAR {
             return None;
         }
@@ -588,10 +651,13 @@ impl Grid {
         let mut sum: i128 = 0;
         // The sample points along the leg: 64-bit steps where the leg's extent fits (every leg
         // on a map does), the wide form otherwise; the same points bit for bit (#1017).
-        let (walk_x, walk_z) = (Along::new(ax, bx - ax, n), Along::new(az, bz - az, n));
-        for s in 1..=n {
-            let (x, z) = (walk_x.at(s), walk_z.at(s));
-            let k = self.index(self.spec.cell_of_bits(x, z));
+        let (mut walk_x, mut walk_z) = (Along::new(ax, bx - ax, n).steps(), Along::new(az, bz - az, n).steps());
+        // Samples are a quarter cell apart, so most fall in the cell of the one before.
+        let mut column = AxisCell::new(self.spec.origin.0, self.spec.cell, self.spec.width);
+        let mut row = AxisCell::new(self.spec.origin.1, self.spec.cell, self.spec.height);
+        for _ in 1..=n {
+            let (x, z) = (walk_x.next_point(), walk_z.next_point());
+            let k = self.index((column.of(x), row.of(z)));
             sum += match self.cost(k) {
                 BLOCKED if k == first => self.spec.default_cost as i128,
                 BLOCKED => return None,
@@ -639,20 +705,169 @@ impl Along {
     }
 }
 
-/// Cost-to-go to one goal cell.
-#[derive(Debug)]
+/// [`Spec::cell_of_bits`] along one axis, remembering the last cell's span so a coordinate in
+/// the same cell needs no division.
+struct AxisCell {
+    origin: i64,
+    cell: i64,
+    cells: u32,
+    /// Whole units from the origin of the last cell's span, `[lo, hi)`, and its clamped index.
+    lo: i64,
+    hi: i64,
+    index: i64,
+}
+
+impl AxisCell {
+    fn new(origin: i64, cell: i64, cells: u32) -> AxisCell {
+        AxisCell { origin, cell, cells, lo: 0, hi: 0, index: 0 }
+    }
+
+    /// The clamped cell index of Fixed bits `v`, as `cell_of_bits` gives it.
+    fn of(&mut self, v: i64) -> i64 {
+        let u = (v >> FRAC) - self.origin;
+        if u < self.lo || u >= self.hi {
+            let q = u.div_euclid(self.cell);
+            self.lo = q * self.cell;
+            self.hi = self.lo + self.cell;
+            self.index = q.clamp(0, self.cells as i64 - 1);
+        }
+        self.index
+    }
+}
+
+/// A monotone priority queue of `(key, cell)`: every key pushed is at least the last key
+/// popped, which holds for a search whose step costs are not negative. Entries of equal key
+/// leave in no particular order.
+#[derive(Debug, Clone)]
+struct RadixHeap {
+    /// The last key popped.
+    last: u64,
+    /// Bucket `b > 0` holds the keys whose highest bit that differs from `last` is bit `b - 1`;
+    /// bucket 0 the keys equal to `last`.
+    buckets: Vec<Vec<(u64, u32)>>,
+}
+
+impl Default for RadixHeap {
+    fn default() -> RadixHeap {
+        RadixHeap { last: 0, buckets: (0..65).map(|_| Vec::new()).collect() }
+    }
+}
+
+impl RadixHeap {
+    fn bucket(last: u64, key: u64) -> usize {
+        (u64::BITS - (key ^ last).leading_zeros()) as usize
+    }
+
+    fn push(&mut self, key: u64, cell: u32) {
+        debug_assert!(key >= self.last);
+        self.buckets[Self::bucket(self.last, key)].push((key, cell));
+    }
+
+    fn pop(&mut self) -> Option<(u64, u32)> {
+        if self.buckets[0].is_empty() {
+            let b = self.buckets.iter().position(|b| !b.is_empty())?;
+            let moved = std::mem::take(&mut self.buckets[b]);
+            self.last = moved.iter().map(|e| e.0).min().expect("a bucket with entries");
+            for &(key, cell) in &moved {
+                self.buckets[Self::bucket(self.last, key)].push((key, cell));
+            }
+            // Keep the emptied bucket's room for later keys.
+            let mut moved = moved;
+            moved.clear();
+            self.buckets[b] = moved;
+        }
+        self.buckets[0].pop()
+    }
+}
+
+/// [`Along::at`] for `s` = 1, 2, ... in turn: the narrow form carries `r * s` as a quotient and
+/// a remainder by `n` from one point to the next instead of dividing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AlongSteps {
+    along: Along,
+    s: i128,
+    /// `start + q * s` (wrapping), `|r| * s / n` and `|r| * s % n`.
+    base: i64,
+    whole: i64,
+    part: i64,
+}
+
+impl Along {
+    pub(crate) fn steps(self) -> AlongSteps {
+        let base = match self {
+            Along::Narrow { start, .. } => start,
+            Along::Wide { .. } => 0,
+        };
+        AlongSteps { along: self, s: 0, base, whole: 0, part: 0 }
+    }
+}
+
+impl AlongSteps {
+    /// The next point: `at(1)` first.
+    #[inline]
+    pub(crate) fn next_point(&mut self) -> i64 {
+        self.s += 1;
+        match self.along {
+            Along::Narrow { q, r, n, .. } => {
+                self.base = self.base.wrapping_add(q);
+                // `|r| < n`, so the remainder carries at most once.
+                self.part += r.abs();
+                if self.part >= n {
+                    self.part -= n;
+                    self.whole += 1;
+                }
+                // `r * s / n` truncates toward zero: the quotient of `|r| * s` with `r`'s sign.
+                self.base.wrapping_add(if r < 0 { -self.whole } else { self.whole })
+            }
+            Along::Wide { .. } => self.along.at(self.s),
+        }
+    }
+}
+
+/// Cost-to-go to one goal cell, searched as far as the cells asked about need.
+///
+/// The search pops cells in order of cost, so once every key left in its queue is at least a
+/// cell's cost, that cost is final: the cell is settled. Everything read of a field is read at
+/// settled cells, after [`Field::settle`]: their costs, and, by [`Grid::descend`], their
+/// neighbours'. A neighbour not yet settled costs at least the least key left, so with its step
+/// (at least 10) it comes to more than the settled cell's own cost, which is what the best move
+/// comes to: it is neither the best move nor tied with it, as in the full field. The least costs
+/// do not depend on the order equal keys leave the queue in, so a field searched in parts holds
+/// what the full search gives at every cell read.
+#[derive(Debug, Clone)]
 pub(crate) struct Field {
     pub goal: u32,
+    /// Final at settled cells; at least the final cost elsewhere.
     dist: Vec<u64>,
+    heap: RadixHeap,
+    /// The search is over: every cost is final.
+    done: bool,
 }
 
 impl Field {
+    /// Search until `k`'s cost is final (or the search is over: `k` is unreachable).
+    pub(crate) fn settle(&mut self, grid: &Grid, k: u32) {
+        while !self.settled(k) {
+            if !grid.search_step(self) {
+                self.done = true;
+            }
+        }
+    }
+
+    /// Whether `k`'s cost is final, and so is every cell's that costs no more.
+    pub(crate) fn settled(&self, k: u32) -> bool {
+        // Every key left in the queue is at least the last one popped.
+        self.done || self.dist[k as usize] <= self.heap.last
+    }
+
     pub(crate) fn reaches(&self, k: u32) -> bool {
+        debug_assert!(self.settled(k));
         self.dist[k as usize] != FAR
     }
 
     /// The cost to go from `k`.
     pub(crate) fn dist(&self, k: u32) -> u64 {
+        debug_assert!(self.settled(k));
         self.dist[k as usize]
     }
 
@@ -676,6 +891,28 @@ mod along_tests {
         samples.retain(|s| (1..=n).contains(s));
         for s in samples {
             assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+        }
+        if n <= 1000 {
+            stepped(start, extent, n);
+        }
+    }
+
+    /// Stepped in turn ([`Along::steps`]), every point equals the wide form's.
+    fn stepped(start: i128, extent: i128, n: i128) {
+        let mut steps = Along::new(start, extent, n).steps();
+        for s in 1..=n {
+            assert_eq!(steps.next_point(), reference(start, extent, s, n), "stepped: start {start:#x}, extent {extent:#x}, sample {s} of {n}");
+        }
+    }
+
+    #[test]
+    fn long_stepped_walks_equal_the_wide_form() {
+        for n in [4097, 65_535, 65_536] {
+            for extent in [(1i128 << 47) + 1, -((1i128 << 33) - 1), 12_345_678_901, -n * 7 - 3, 1 << 70] {
+                for start in [0, (1i128 << 40) + 5, -(1i128 << 62)] {
+                    stepped(start, extent, n);
+                }
+            }
         }
     }
 
@@ -731,6 +968,132 @@ mod along_tests {
             let s = ((next().unsigned_abs() as i128) % n) + 1;
             assert_eq!(walk.at(s), reference(start, extent, s, n), "start {start:#x}, extent {extent:#x}, sample {s} of {n}");
             assert_eq!(walk.at(n), reference(start, extent, n, n));
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    use sta_core::{Fixed, Vec3};
+
+    use super::*;
+
+    /// A grid of `w` x `h` cells with costs from `seed`: mostly open, some dear, some blocked.
+    fn grid(w: u32, h: u32, seed: u64) -> Grid {
+        let mut s = seed;
+        let mut next = move || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) as u32
+        };
+        let cost = (0..w * h)
+            .map(|_| match next() % 10 {
+                0 | 1 => BLOCKED,
+                2 => 1 + next() % 90000,
+                3 => 2,
+                _ => 100,
+            })
+            .collect();
+        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Vec::new(), area: None };
+        let mut g = Grid { spec, cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new() };
+        g.label();
+        g
+    }
+
+    /// The field as a binary-heap Dijkstra over `moves` computes it (the form before the radix heap).
+    fn reference_field(g: &Grid, goal: u32) -> Vec<u64> {
+        let mut dist = vec![FAR; g.len()];
+        let mut heap = BinaryHeap::new();
+        dist[goal as usize] = 0;
+        heap.push(Reverse((0u64, goal)));
+        while let Some(Reverse((d, n))) = heap.pop() {
+            if d > dist[n as usize] {
+                continue;
+            }
+            let enter = g.enter(n);
+            for (m, w) in g.moves(n).filter(|&(m, _)| g.passable(m)) {
+                let nd = d.saturating_add(w * enter).min(FAR - 1);
+                if nd < dist[m as usize] {
+                    dist[m as usize] = nd;
+                    heap.push(Reverse((nd, m)));
+                }
+            }
+        }
+        dist
+    }
+
+    /// `nearest_in` as it scanned before: a square root per cell.
+    fn reference_nearest(g: &Grid, component: u32, t: Vec3, from: u32) -> Option<u32> {
+        let half = (g.spec.cell / 2).max(1) as u128;
+        let (fi, fj) = g.coords(from);
+        let mut best: Option<(u128, i64, u32)> = None;
+        for k in 0..g.len() as u32 {
+            if g.component[k as usize] != component {
+                continue;
+            }
+            let (i, j) = g.coords(k);
+            let (x, z) = g.spec.centre_bits(i, j);
+            let d2 = sq(x as i128 - t.x.to_bits() as i128) + sq(z as i128 - t.z.to_bits() as i128);
+            let band = ((d2 >> (2 * FRAC)) as u128).isqrt() / half;
+            let near = (i - fi) * (i - fi) + (j - fj) * (j - fj);
+            if best.is_none_or(|b| (band, near, k) < b) {
+                best = Some((band, near, k));
+            }
+        }
+        best.map(|(_, _, k)| k)
+    }
+
+    #[test]
+    fn the_field_is_the_least_cost_to_go_from_every_cell() {
+        for seed in 0..12 {
+            let g = grid(37 + seed as u32, 29, seed);
+            for goal in [0, 5, g.len() as u32 / 2, g.len() as u32 - 1] {
+                let mut field = g.field(goal);
+                // Settled cell by cell from a far corner, then everywhere: the same costs.
+                field.settle(&g, g.len() as u32 / 3);
+                field.settle(&g, 0);
+                for k in 0..g.len() as u32 {
+                    field.settle(&g, k);
+                }
+                assert_eq!(field.dist, reference_field(&g, goal), "seed {seed}, goal {goal}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nearest_cell_of_a_component_is_the_one_of_the_full_scan() {
+        for seed in 0..12 {
+            let g = grid(41, 23 + seed as u32, 100 + seed);
+            let mut s = seed;
+            for c in 0..g.sizes.len() as u32 {
+                for _ in 0..6 {
+                    s = s.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
+                    let x = -1500 + (s >> 40) as i64 % 3000;
+                    let z = (s >> 20) as i64 % 2500;
+                    // Off-centre targets, some off the grid.
+                    let t = Vec3 { x: Fixed::from_bits((x << 32) + (s as i64 & 0xffff_ffff)), y: Fixed::ZERO, z: Fixed::from_bits(z << 32) };
+                    let from = (s % g.len() as u64) as u32;
+                    assert_eq!(g.nearest_in(c, t, from), reference_nearest(&g, c, t, from), "seed {seed}, component {c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_remembered_axis_cell_is_the_divided_one() {
+        let g = grid(40, 30, 7);
+        let mut column = AxisCell::new(g.spec.origin.0, g.spec.cell, g.spec.width);
+        let mut row = AxisCell::new(g.spec.origin.1, g.spec.cell, g.spec.height);
+        let mut s = 99u64;
+        let mut v: i64 = -5000 << 32;
+        for step in 0..20000u32 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            // Mostly small steps either way (as along a leg), now and then a jump.
+            v = if step.is_multiple_of(97) { ((s >> 16) as i64 % 8000 - 4000) << 32 } else { v + ((s >> 40) as i64 % (60 << 20)) * 1024 - (30 << 30) };
+            let (x, z) = (v, v.wrapping_neg() / 3);
+            assert_eq!((column.of(x), row.of(z)), g.spec.cell_of_bits(x, z), "step {step}: {x:#x}, {z:#x}");
         }
     }
 }
