@@ -497,6 +497,7 @@ mod tests {
         let em = app.world_mut().spawn((Emitter { tpl, owner, timer: 0.0, rng: Default::default() }, GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE)).id();
         for i in 0..frames {
             *app.world_mut().get_mut::<GlobalTransform>(em).unwrap() = GlobalTransform::from_xyz(10.0 * i as f32, 0.0, 0.0);
+            app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0); // the bench step
             app.update();
         }
         app.world().resource::<Particles>().parts.iter().map(|p| p.pos).collect()
@@ -507,8 +508,9 @@ mod tests {
         // A period of 0 fires every frame, at 30 and at 60 frames a second alike.
         assert_eq!(sprays(0.0, 30, 1.0 / 30.0).len(), 30);
         assert_eq!(sprays(0.0, 60, 1.0 / 60.0).len(), 60);
-        // A period longer than a frame fires every few frames.
-        assert_eq!(sprays(0.03, 60, 1.0 / 60.0).len(), 30);
+        // A period longer than a frame fires every other frame or so, keeping the period on average (1 s of 0.03 s).
+        assert_eq!(sprays(0.03, 60, 1.0 / 60.0).len(), 34);
+        // A period shorter than a frame fires once a frame.
         assert_eq!(sprays(0.03, 30, 1.0 / 30.0).len(), 30);
         // Each particle stays at the place the emitter had when it fired (it does not move with it).
         let at = sprays(0.0, 5, 1.0 / 60.0);
