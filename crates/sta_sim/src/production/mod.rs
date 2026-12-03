@@ -710,7 +710,7 @@ impl Production {
                         }
                         if unit.orderable() && !evolves {
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                let a2 = matches!(db.profile(), sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::Fo4);
+                                let a2 = db.profile().is_armada2();
                                 builder.filter(|_| a2)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
                             });

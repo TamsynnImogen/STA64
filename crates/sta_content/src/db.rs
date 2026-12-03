@@ -168,16 +168,9 @@ impl ContentDb {
         self
     }
 
-    /// The content lineage (the profile, D4) by name: `native`, `fo4`,
-    /// `sta2classic`, `sta1classic`.
+    /// The content lineage (the profile, D4) by its stable key.
     pub fn lineage(&self) -> &'static str {
-        match self.profile {
-            Profile::Native => "native",
-            Profile::Fo4 => "fo4",
-            Profile::Fo3 => "fo3",
-            Profile::Sta2Classic => "sta2classic",
-            Profile::Sta1Classic => "sta1classic",
-        }
+        self.profile.name()
     }
 
     /// Load every unit and weapon definition from the ODFs of a mounted

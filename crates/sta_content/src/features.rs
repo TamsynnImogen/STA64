@@ -8,7 +8,7 @@ pub enum Profile {
     /// STA64's own rules; new features start here.
     #[default]
     Native,
-    /// Fleet Operations 4 and the rest of the Roots lineage (STA2 Classic).
+    /// Jan_B Engine Edits (Roots). Keeps the historical `fo4` profile key.
     Fo4,
     /// Fleet Operations 3.x (3.2.7) and its mods (Dominion War): the A2
     /// engine under the 3.x `FleetOpsHook.dll` (CON-44, D5).
@@ -17,6 +17,9 @@ pub enum Profile {
     Sta2Classic,
     /// Armada I.
     Sta1Classic,
+    /// Fleet Operations 4, with the earlier Armada II behaviour where a
+    /// rule is known to be specific to Jan_B's engine.
+    FleetOps4,
 }
 
 /// Rule switches, one per behaviour row of docs/NATIVE_FEATURES.md that the
@@ -91,7 +94,7 @@ pub struct Features {
     /// `shieldCrewModifier`, `saneCrewLossMethod`), one location roll per hit
     /// (system hit points, crew, hull), system-death crew loss, the
     /// life-support drain and the derelict latch. Off: a hit is shields, then
-    /// hull. On in every Armada II family profile (Sta2Classic, Fo3, Fo4) (the stock routines run
+    /// hull. On in every Armada II family profile (the stock routines run
     /// under `FleetOpsHook.dll` too, read from the executable, static; the
     /// profiles differ only by data keys); off for Native (turning it on would re-pin every golden digest) and for A1, whose
     /// executable was not analysed.

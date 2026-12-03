@@ -1,6 +1,6 @@
 # ADR 0006: Profile detection order for Fleet Operations installs
 
-- **Status:** accepted, in force
+- **Status:** accepted, with the [behaviour profile ranges amendment](#amendment-2026-12-03-behaviour-profile-ranges)
 - **Date:** 2026-11-12
 - **Deciders:** Proposed by Cedric Haase in #443; approved by Tammy (TamsynnImogen), who merged #443 on 2026-11-12.
 - **Relates to:** [FO_PROFILE_DETECTION.md](../FO_PROFILE_DETECTION.md) (CON-31 contract, implementation notes and tests), CON-43, [ADR 0004](0004-modding-v1.md) D4 and D5; supersedes the precedence list of the CON-31 contract
@@ -143,3 +143,18 @@ second identification policy: the profile does not change.
 **Alternative.** No STA64 change: the mod states `UiProfile=a1` and gives its
 race ODFs `instantActionSlot`. That works today, but it pushes STA64's gap
 onto the mod and on every A1 compatibility mod after it.
+
+## Amendment 2026-12-03: behaviour profile ranges
+
+[Behaviour profiles](../FO_PROFILE_DETECTION.md#behaviour-profiles) defines
+six `AssetVersion` ranges. STA64 checks explicit profile declarations and
+assigned version ranges one mounted layer at a time, starting with the active
+mod. On each layer the manifest comes first, followed by `Profile` and then
+`AssetVersion` in `info.ini`. The Armada I ZFS signature and the legacy host
+and layout heuristics are fallbacks when the mounted chain has no declaration.
+
+The `40000–49999` range has a distinct Fleet Operations 4 profile. Jan_B
+Engine Edits uses `50000–59999` and keeps the historical `fo4` key in content
+identity, saves and explicit declarations. Values of `60000` and above select
+STA64's native rules. Per-mod and per-ODF overrides can enable implemented
+features under any of the six profiles.

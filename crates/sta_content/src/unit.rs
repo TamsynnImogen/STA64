@@ -156,7 +156,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         None => d.initial_shields.unwrap_or_default(),
     };
     d.shields = ShieldDef { max: max_shields, recharge: r.fixed("shieldRate") / Fixed::from_int(TICK_HZ as i32) };
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3)
+    if profile.is_armada2()
         && max_key.is_none() && current_key.is_none()
     {
         d.shields.max = d.hull;
@@ -335,7 +335,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner = miner_key.is_some_and(|v| v != 0.0);
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3) {
+    if profile.is_armada2() {
         let capacity = r.fixed("maxBiomatter");
         d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
     }
