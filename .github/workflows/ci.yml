@@ -69,6 +69,18 @@ jobs:
             echo "game=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # #1312: THIRD-PARTY-NOTICES.txt (shipped in release archives) is current and
+  # every dependency's licence is on the agreed list. Covers all targets.
+  licences:
+    name: licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - run: python3 tools/test_third_party_notices.py
+      - run: python3 tools/third_party_notices.py --check
+
   # Full 4-OS matrix on main and on PRs labelled `full-ci`; Linux only otherwise.
   core:
     name: core crates (${{ matrix.os }})
