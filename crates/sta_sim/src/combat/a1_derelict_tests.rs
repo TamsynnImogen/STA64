@@ -297,3 +297,13 @@ fn a_computer_seats_craft_fires_on_a_derelict_by_itself() {
     red(&mut sim, ship);
     assert!(fires_at(&mut sim, ship, other, Vec::new()));
 }
+
+/// Measured on the original: an attack order on a unit ends when it latches derelict.
+#[test]
+fn an_attack_ends_when_its_target_latches_derelict() {
+    let (mut sim, ship, other) = armed_attack();
+    script(&mut sim, Edit::UnitCrew(other, Fixed::from_int(5)));
+    assert_eq!(sim.weapons.attack_of(ship), Some(other), "a crew write that does not latch");
+    script(&mut sim, Edit::UnitCrew(other, Fixed::ZERO));
+    assert_eq!(sim.weapons.attack_of(ship), None);
+}
