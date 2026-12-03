@@ -74,6 +74,12 @@ pub struct WorldView {
     /// removed one is drawn nowhere, a moved one at `drawn`. Every other region is as the map placed it.
     #[serde(default)]
     pub region_rows: Vec<(u32, crate::regions::RegionState)>,
+    /// Armada I wormhole gates' opening state and model scale, ascending id (#1481).
+    #[serde(default)]
+    pub wormhole_gates: Vec<GateRow>,
+    /// Craft in an Armada I wormhole's entry or exit queue, ascending id (#1481).
+    #[serde(default)]
+    pub transit_rows: Vec<TransitRow>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.
@@ -100,6 +106,57 @@ pub struct BeamRow {
     /// The sim tick the beam's hit is applied on (fire tick plus the weapon's `duration`); the view that step
     /// makes has the next tick and no row for the beam.
     pub ends: Tick,
+}
+
+/// An Armada I wormhole gate's opening state (#1481).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GateState {
+    Closed,
+    Opening,
+    Open,
+    Closing,
+}
+
+/// Which spline a craft going through an Armada I wormhole is on (#1481).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransitPhase {
+    /// From where it joined down into the gate.
+    Entering,
+    /// From the partner's centre out to the plane.
+    Exiting,
+}
+
+/// An Armada I wormhole gate for the renderer (#1481): the scale is the gate model's uniform scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateRow {
+    pub id: EntityId,
+    pub state: GateState,
+    pub scale: Fixed,
+}
+
+/// A craft going through an Armada I wormhole (#1481). The renderer draws it `stretch` times
+/// longer along its forward axis and `1 / stretch` across it, its nose pitched to `pitch` (the
+/// sine of the angle above the plane, negative going down). Its position is the unit's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransitRow {
+    pub id: EntityId,
+    /// The entry gate while entering, the exit gate while exiting.
+    pub gate: EntityId,
+    pub phase: TransitPhase,
+    pub stretch: Fixed,
+    pub pitch: Fixed,
+}
+
+impl WorldView {
+    /// `id`'s wormhole transit, if it is in one.
+    pub fn transit(&self, id: EntityId) -> Option<&TransitRow> {
+        self.transit_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.transit_rows[i])
+    }
+
+    /// The gate row of `id`, if it is an Armada I gate.
+    pub fn wormhole_gate(&self, id: EntityId) -> Option<&GateRow> {
+        self.wormhole_gates.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.wormhole_gates[i])
+    }
 }
 
 /// Where a craft is in its warp (SIM-36).

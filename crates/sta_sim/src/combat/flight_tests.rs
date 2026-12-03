@@ -434,9 +434,11 @@ fn a_malformed_flights_record_is_refused() {
     off.until_fired();
     let bytes = off.sim.snapshot();
     let record = postcard::to_allocvec(&(1u8, Vec::<(u32, super::flight::Flight)>::new())).unwrap();
-    let mut forged = bytes[..bytes.len() - record.len() - 9].to_vec();
+    let idle = crate::snapshot::idle_seats_tail(&bytes);
+    let mut forged = bytes[..bytes.len() - record.len() - 9 - idle].to_vec();
     forged.extend(postcard::to_allocvec(&(1u8, vec![good])).unwrap());
-    forged.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 1, 0]);
+    forged.extend_from_slice(&[2, 0, 0, 1, 0, 1, 0, 0, 0]);
+    forged.extend_from_slice(&bytes[bytes.len() - idle..]);
     assert!(Sim::from_snapshot(&forged, off.sim.content.clone()).is_err());
 }
 

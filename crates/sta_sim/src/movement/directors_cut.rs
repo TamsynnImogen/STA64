@@ -208,9 +208,10 @@ mod tests {
         // (four bytes: version 1, no gates, none waiting, no travel switch) are what was appended
         // after format 50 (SIM-76 appended the second and eighth, #1068 the third and seventh,
         // #1100 the fourth, #1102 the fifth and sixth, #1471 the ninth, #1473 the tenth, #1480
-        // the eleventh), then the idle seats (one byte: none; #1483) and the region state (two
-        // bytes: version 1, no rows; #1485).
-        old_save.truncate(old_save.len() - 24);
+        // the eleventh), then the idle seats (one byte: none; #1483), the region state (two
+        // bytes: version 1, no rows; #1485) and the wormhole transit (four bytes: version 1, no
+        // gates, none sent, none in a queue; #1481).
+        old_save.truncate(old_save.len() - 28);
         old_save[4..6].copy_from_slice(&crate::snapshot::PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
         old_save[10..18].copy_from_slice(&old_hash.to_le_bytes());
         let restored = Sim::from_snapshot(&old_save, Some(setup.content.clone())).unwrap();
