@@ -62,6 +62,17 @@ cargo run -p sta64 --release -- --install-root "/path/to/Fleet Ops" --mod "Fleet
 opponent that never sends a command. Without a map name the map browser opens
 (Left/Right change the map). `sta64 --help` lists every flag.
 
+In a match, use the arrow keys to pan and Home to reset the camera.
+Ctrl+V resets the cinematic camera framing. Press S or Space to stop
+selected units, T to arm Transport, and Y to select units of the same type.
+O toggles point defence where available (Shift+O in Armada I).
+
+To repair a damaged ship, right-click a friendly repair yard. In Armada II
+and Fleet Operations, R arms Repair so you can click a yard. Shift+R
+in stock Armada II, X in Fleet Operations 4 and Roots, and R in Armada I
+send the ship to an eligible yard automatically. Options → Controls rejects
+overlapping bindings.
+
 For now `sta64` opens a model viewer over every model the mounted install
 exposes. Left/Right steps through models, T cycles team colour, left-drag
 orbits, right-drag pans, the wheel zooms and R resets the view.

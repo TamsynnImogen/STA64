@@ -188,14 +188,16 @@ impl TacticalInput<'_> {
             && !self.modifier([KeyCode::AltLeft, KeyCode::AltRight])
     }
 
-    fn toggle(&self) -> bool {
-        self.plain()
-            && self.keys.as_ref().is_some_and(|keys| {
-                self.bindings.as_ref().map_or_else(
-                    || keys.just_pressed(KeyCode::CapsLock),
-                    |b| b.just_pressed(Action::ToggleTactical, keys),
-                )
-            })
+    fn toggle(&self, profile: sta_content::Profile) -> bool {
+        self.keys.as_ref().is_some_and(|keys| {
+            self.bindings.as_deref().map_or_else(
+                || {
+                    let key = if profile == sta_content::Profile::Sta1Classic { KeyCode::KeyZ } else { KeyCode::CapsLock };
+                    super::keys::plain_modifiers(keys) && keys.just_pressed(key)
+                },
+                |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys),
+            )
+        })
     }
 
     fn place(&self, shot: &mut Shot, transform: &mut Transform, limits: &CameraLimits) {
@@ -275,7 +277,7 @@ pub(crate) fn update(
     let config = limits.tactical;
     let player = local.as_ref().and_then(|local| local.0);
     let view = link.curr();
-    if clicked || input.toggle() {
+    if clicked || input.toggle(db.0.profile()) {
         if let Some(shot) = mode.shot.take() {
             mode.framing = Some(shot.framing);
             let focus = limits.clamp_focus(shot.focus);
@@ -310,7 +312,11 @@ pub(crate) fn update(
             shot.subject = None;
         }
     }
-    if input.control() && input.pressed(KeyCode::KeyV) {
+    if input.control()
+        && !input.modifier([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        && !input.modifier([KeyCode::AltLeft, KeyCode::AltRight])
+        && input.pressed(KeyCode::KeyV)
+    {
         shot.framing.zoom = config.zoom;
         shot.framing.pitch = DEFAULT_PITCH;
         if let Some(u) = shot.subject.and_then(|id| view.unit(id)) {

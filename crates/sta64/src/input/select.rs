@@ -411,9 +411,10 @@ pub fn select_keys(
 ) {
     let now = time.elapsed_secs_f64();
     let before = selection.0.clone();
-    if bindings.just_pressed(Action::SelectNextShip, &keys) {
+    let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+    if bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
         let content = content.as_deref();
-        let roots = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Fo4);
+        let roots = matches!(profile, sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4);
         let next = if roots {
             let aim = aim.as_deref().and_then(|a| a.0);
             damaged_on_screen(&link, content, aim.as_ref(), &units)
@@ -425,7 +426,7 @@ pub fn select_keys(
             cap(&mut selection.0, *max);
         }
     }
-    if bindings.just_pressed(Action::SelectType, &keys) {
+    if bindings.game_just_pressed(Action::SelectType, profile, &keys) {
         let defs: Vec<ContentKey> = own_selection(&selection, &link).into_iter().filter_map(|id| def_of(&link, id)).collect();
         if !defs.is_empty() {
             selection.0 = link
@@ -1322,7 +1323,7 @@ mod tests {
     fn select_type_key_takes_every_own_unit_of_the_class() {
         let mut app = app();
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);
     }
 
@@ -1346,7 +1347,7 @@ mod tests {
         drag(&mut app, (50.0, 50.0), (350.0, 150.0));
         assert_eq!(sel(&app), [A, B]);
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);
         let link = app.world().resource::<SimLink>();
         assert_eq!(next_own_ship(link, None, &[A]), Some(B));
@@ -1359,7 +1360,7 @@ mod tests {
         drag(&mut app, (50.0, 50.0), (350.0, 150.0));
         assert_eq!(sel(&app), [A], "a box leaves the dying unit out");
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, F, D], "select-by-type leaves it out");
         let link = app.world().resource::<SimLink>();
         assert_eq!(next_own_ship(link, None, &[A]), Some(C), "next-ship skips it");
@@ -1396,7 +1397,7 @@ mod tests {
         let mut app = app();
         app.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sel(&app), [A]);
         tap(&mut app, KeyCode::KeyQ);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);

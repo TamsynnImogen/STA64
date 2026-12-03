@@ -40,7 +40,7 @@ pub fn order(
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    (pointer, hud): (Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>),
     local: Option<Res<crate::render::units::LocalPlayer>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
@@ -51,7 +51,8 @@ pub fn order(
     if own.is_empty() {
         return;
     }
-    if bindings.just_pressed(Action::Stop, &keys) {
+    let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+    if bindings.game_just_pressed(Action::Stop, profile, &keys) {
         for id in &own {
             targets.0.remove(id);
         }
@@ -59,21 +60,20 @@ pub fn order(
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop });
     }
     let form = Action::ALL.into_iter().find_map(|a| match a {
-        Action::Formation(kind) if bindings.just_pressed(a, &keys) => Some(kind),
+        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) => Some(kind),
         _ => None,
-    }).filter(|_| profile.as_deref() != Some(&crate::ui::profile::UiProfile::Armada1));
+    });
     if let Some(kind) = form {
         queue.0.push(CommandKind::Order(Order::Formation { units: own.clone(), kind }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation });
     }
-    if !buttons.just_pressed(MouseButton::Right) {
+    if !buttons.just_pressed(MouseButton::Right) || !crate::ui::hud::map_input_free(pointer, hud) {
         return;
     }
     let Some(AimState { cursor, ray, .. }) = aim.0 else { return };
     let me = link.player();
     let view = link.curr();
-    // Right-click on a resource or an enemy gives a context order; on
-    // anything else it moves.
+    // A unit or resource under the pointer may give a contextual order.
     if let Some(order) = unit_under_where(cursor, ray, &units, |t| pickable(view, local.as_deref().and_then(|l| l.0), t))
         .and_then(|t| super::context::context_order(content.as_deref().map(|c| &*c.0), view, me, &own, t))
     {
