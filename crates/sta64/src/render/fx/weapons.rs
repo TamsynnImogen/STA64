@@ -240,6 +240,8 @@ pub(crate) fn spawn_fx(
                 // Tracked A1 ordnance is drawn from its persistent world-view pose.
                 // Fired remains available to the audio and gameplay readers.
                 if def.a1_special.is_some_and(|s| super::a1::tracked(s.kind)) { continue; }
+                // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
+                if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.
                 let Some(from) = point(&link, *shooter, alpha).map(|p| p + shifted(&offsets, *shooter)) else { continue };
                 // The Stock look draws the classes it has a drawing for as the original does (`stock_shots`);
@@ -307,6 +309,13 @@ pub(crate) fn spawn_fx(
                 }
             }
             SimEvent::Hit { target, by, weapon, .. } => {
+                // Under the Stock look an Engine Overload hit starts its beam at the target (`a1::beam_per_hit`).
+                if stock.special_weapons_stock()
+                    && let Some(def) = content.0.weapon(*weapon).filter(|d| super::a1::beam_per_hit(d))
+                {
+                    let hardpoint = stock.nearest_hardpoint(&link, *by, def, *target, alpha);
+                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target));
+                }
                 // The earliest matching shot in flight has arrived.
                 let hit = live
                     .iter()

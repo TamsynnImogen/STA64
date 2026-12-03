@@ -6,7 +6,8 @@
 //! The rules and their grades (read from data: a key's presence; read from the executable,
 //! static: what a key does; measured: on the original in a bench session):
 //!
-//! - **Which classes.** By ordnance class label: `phaser` is a ribbon, `pphaser` a streak,
+//! - **Which classes.** By ordnance class label: `phaser` and `warpcoreoverload` (Engine Overload, one beam per
+//!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
 //!   `chainpulsar` sprites (read from the executable, static). Every other class, and a shot
 //!   whose ordnance lacks the keys below or whose sprite is not an additive sprite of the
@@ -106,7 +107,7 @@ pub enum ShotPath {
 /// The ordnance class labels with a stock drawing (read from the executable, static).
 pub fn class_path(class: &str) -> Option<ShotPath> {
     match class {
-        "phaser" => Some(ShotPath::Ribbon),
+        "phaser" | "warpcoreoverload" => Some(ShotPath::Ribbon),
         "pphaser" => Some(ShotPath::Streak),
         "photontorpedo" | "polerontorpedo" | "shieldremovingtorpedo" | "artillery" | "plasmacannon" | "chainpulsar" => Some(ShotPath::Sprite),
         _ => None,
@@ -548,6 +549,26 @@ impl StockShots<'_, '_> {
     /// other weapon: the drawing then reads the beam as it always did.
     pub(super) fn lands_at_end(&self, def: &WeaponDef) -> bool {
         self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.features(), def))
+    }
+
+    /// Whether the stock Armada I special weapons (`Effect::SpecialWeapons`, `a1.rs`) are the ones drawing.
+    pub(super) fn special_weapons_stock(&self) -> bool {
+        matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::SpecialWeapons) == RenderProfile::Stock)
+    }
+
+    /// The hardpoint of `shooter` mounting `def` whose node is nearest `target` now, else the first mounting it, else 0.
+    pub(super) fn nearest_hardpoint(&self, link: &SimLink, shooter: EntityId, def: &WeaponDef, target: EntityId, alpha: f32) -> u8 {
+        let Some(hardpoints) = self.content.as_deref().and_then(|c| link.curr().unit(shooter).and_then(|u| c.0.unit(u.def))).map(|d| &d.hardpoints) else { return 0 };
+        let mounting = || hardpoints.iter().enumerate().filter(|(_, h)| h.weapon.odf.eq_ignore_ascii_case(&def.odf));
+        let (from, to) = (point(link, shooter, alpha), point(link, target, alpha));
+        let nearest = mounting()
+            .filter_map(|(i, h)| {
+                let node = self.find_node(shooter, &h.node)?;
+                Some((i, (from? + self.node_offset(shooter, node)?).distance_squared(to?)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+        nearest.or_else(|| mounting().next().map(|(i, _)| i)).and_then(|i| u8::try_from(i).ok()).unwrap_or(0)
     }
 
     /// Whether the stock shield hit (`Effect::ShieldHits`) is the one drawing.
