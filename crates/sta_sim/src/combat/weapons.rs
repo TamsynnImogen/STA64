@@ -122,14 +122,19 @@ pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
 /// scripts and the bench): an armed unit that is not the target and that the
 /// player may order. The target's own validity is checked by the caller.
 pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId, target: EntityId) -> bool {
-    id != target
-        && units
-            .get(id)
-            .is_some_and(|u| {
-                !u.is_unfinished()
-                    && (!player.is_player() || u.owner == player)
-                    && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
-            })
+    id != target && takes_attack_order(db, units, player, id)
+}
+
+/// Does `id` take an attack order from `player` at all, on a unit or at a point: an armed,
+/// finished unit the player may order. The others drop the order and keep what they were
+/// doing (Armada II: the craft's check of a new command refuses an attack to a craft that cannot attack or
+/// has no weapons, read from the executable, static; measured for an attack on a unit).
+pub(crate) fn takes_attack_order(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId) -> bool {
+    units.get(id).is_some_and(|u| {
+        !u.is_unfinished()
+            && (!player.is_player() || u.owner == player)
+            && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
+    })
 }
 
 /// Can a player order this craft to attack (HUD, right-click, hotkey)? Armed
