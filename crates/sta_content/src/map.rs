@@ -677,6 +677,7 @@ mod tests {
             initial_positions: vec![[0.0; 3]; 6],
             mission_title: [0; 64],
             mission_reference: 0,
+            team_values: Vec::new(),
             paths: Vec::new(),
             areas: Vec::new(),
         });
