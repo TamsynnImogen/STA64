@@ -1298,3 +1298,107 @@ fn a_still_node_draws_its_animation_at_the_time_it_stands_at_and_resumes_with_th
     frame(&mut app);
     assert_eq!(slot_of(&app, still), slot_of(&app, live));
 }
+
+/// `face_camera` as it was before it skipped boards: every board's rotation computed every frame.
+fn face_camera_every_board(
+    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    parents: Query<&GlobalTransform, Without<Billboard>>,
+    mut boards: Query<(&mut Transform, &ChildOf), With<Billboard>>,
+) {
+    let Ok(cam) = camera.single() else { return };
+    let cam_rot = cam.compute_transform().rotation;
+    for (mut tf, child_of) in &mut boards {
+        let parent_rot = parents.get(child_of.parent()).map(|g| g.compute_transform().rotation).unwrap_or(Quat::IDENTITY);
+        let rot = parent_rot.inverse() * cam_rot;
+        if tf.rotation.to_array().map(f32::to_bits) != rot.to_array().map(f32::to_bits) {
+            tf.rotation = rot;
+        }
+    }
+}
+
+/// The boards' rotations, frame by frame, of an app running `face` through a script of camera
+/// turns, parent moves, foreign writes, reparenting and a frame without a camera.
+fn board_rotations(every: bool) -> Vec<Vec<[u32; 4]>> {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin));
+    if every {
+        app.add_systems(Update, face_camera_every_board);
+    } else {
+        app.add_systems(Update, face_camera);
+    }
+    let w = app.world_mut();
+    let cam = w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y))).id();
+    let ship = w.spawn(Transform::from_rotation(Quat::from_rotation_y(0.4))).id();
+    let other = w.spawn(Transform::from_rotation(Quat::from_rotation_x(-0.9))).id();
+    let node = w.spawn((Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_z(0.3)), ChildOf(ship))).id();
+    let boards: Vec<Entity> = (0..4)
+        .map(|k| {
+            let parent = if k % 2 == 0 { ship } else { node };
+            w.spawn((Transform::from_xyz(k as f32, 1.0, 0.0), Billboard, ChildOf(parent))).id()
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut bare = None;
+    for frame in 0..30 {
+        let w = app.world_mut();
+        match frame {
+            // The camera pans (same rotation), then turns.
+            3 => w.get_mut::<Transform>(cam).unwrap().translation.x += 40.0,
+            5 => w.get_mut::<Transform>(cam).unwrap().rotate_y(0.2),
+            // A ship turns under a still camera: its boards and its node's boards follow.
+            8 => w.get_mut::<Transform>(ship).unwrap().rotate_y(0.5),
+            // Someone else writes a board's rotation.
+            11 => w.get_mut::<Transform>(boards[1]).unwrap().rotation = Quat::IDENTITY,
+            // A board changes parent.
+            13 => {
+                w.entity_mut(boards[2]).insert(ChildOf(other));
+            }
+            // No main camera for a frame, while a ship turns.
+            16 => {
+                w.entity_mut(cam).remove::<Camera3d>();
+            }
+            17 => {
+                w.get_mut::<Transform>(ship).unwrap().rotate_x(0.25);
+                w.entity_mut(cam).insert(Camera3d::default());
+            }
+            // A new board under a still camera.
+            20 => {
+                w.spawn((Transform::IDENTITY, Billboard, ChildOf(node)));
+            }
+            // A board under a parent with no transform, which then gets a turned one.
+            21 => {
+                let p = w.spawn_empty().id();
+                w.spawn((Transform::IDENTITY, Billboard, ChildOf(p)));
+                bare = Some(p);
+            }
+            23 => {
+                w.entity_mut(bare.unwrap()).insert(Transform::from_rotation(Quat::from_rotation_z(1.1)));
+            }
+            // A parent becomes a board: its boards no longer take its rotation; then a ship under it
+            // turns.
+            25 => {
+                w.entity_mut(node).insert(Billboard);
+            }
+            27 => w.get_mut::<Transform>(ship).unwrap().rotate_z(0.6),
+            _ => {}
+        }
+        app.update();
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<(Entity, &Transform), With<Billboard>>();
+        let mut v: Vec<(Entity, [u32; 4])> = q.iter(w).map(|(e, t)| (e, t.rotation.to_array().map(f32::to_bits))).collect();
+        v.sort_by_key(|(e, _)| *e);
+        out.push(v.into_iter().map(|(_, r)| r).collect());
+    }
+    out
+}
+
+/// Skipping boards whose inputs did not change leaves every rotation as visiting every board does,
+/// bit for bit, in every frame.
+#[test]
+fn face_camera_skips_only_boards_that_already_face_the_camera() {
+    let every = board_rotations(true);
+    let skipping = board_rotations(false);
+    assert_eq!(every, skipping);
+    // The script moves the boards (the test would pass trivially on a constant).
+    assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
+}
