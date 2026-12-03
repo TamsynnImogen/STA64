@@ -458,6 +458,11 @@ pub enum Edit {
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
+    /// A script's removal call (`RemoveObject`, `ReplaceObject`, `RemoveAllObjects`,
+    /// `RemoveAllCraft`, `Entity.remove`; #1433): the unit leaves at once, as [`Edit::Kill`] does,
+    /// but its `Destroyed` carries [`Removal::Removed`](crate::Removal::Removed), not an explosion
+    /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 50.
+    Remove(EntityId),
 }
 
 /// What an [`Edit::Wormhole`] does (appended variants only).
@@ -745,6 +750,14 @@ mod tests {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
+    }
+
+    #[test]
+    fn remove_edit_appends_tag_50() {
+        let edit = Edit::Remove(EntityId(3));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [50, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[50, 3]).unwrap(), edit);
+        assert_eq!(postcard::to_allocvec(&Edit::Kill(EntityId(3))).unwrap(), [1, 3], "Kill keeps its tag");
     }
 
     #[test]

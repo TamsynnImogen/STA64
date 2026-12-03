@@ -569,7 +569,7 @@ fn a2_energy_recharge_caps_the_target_and_self_destruct_can_cancel() {
         destroyed += a
             .events
             .iter()
-            .filter(|e| matches!(e, SimEvent::Destroyed { id, .. } if *id == caster))
+            .filter(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::Removal::Exploded, .. } if *id == caster))
             .count();
     }
     assert_eq!(destroyed, 1);

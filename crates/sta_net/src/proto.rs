@@ -72,7 +72,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// (`wormhole_links`) and uses snapshot format 64 for the Armada I wormhole links (#1480).
 /// 38 carries the crew and hull a map stores for a placed unit in `MapDef`'s objects
 /// (`MapObject::initial`, #1484) and marks the Armada I derelict rule changes.
-pub const PROTOCOL_VERSION: u16 = 38;
+/// 44 appends `Edit::Remove`, tag 50, a script's removal call, and the cause of a removal on
+/// `SimEvent::Destroyed` (#1433). (39 to 43 are not used here: the numbers are reserved.)
+pub const PROTOCOL_VERSION: u16 = 44;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2205,7 +2207,11 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
+<<<<<<< HEAD
         assert_eq!(PROTOCOL_VERSION, 38);
+=======
+        assert_eq!(PROTOCOL_VERSION, 44);
+>>>>>>> df84b76c ([FIX-1433] WIP: removal cause on Destroyed, Edit::Remove, per-profile hull piece rules)
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,

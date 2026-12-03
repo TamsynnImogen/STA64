@@ -289,7 +289,7 @@ fn a_weapon_kill_sends_dying_then_destroyed_with_the_same_killer() {
     let removed = g.until_removed(t);
     assert_eq!(
         g.deaths(t),
-        [(arrives, SimEvent::Dying { id: t, by: Some(l) }), (removed, SimEvent::Destroyed { id: t, by: Some(l) })]
+        [(arrives, SimEvent::Dying { id: t, by: Some(l) }), (removed, SimEvent::Destroyed { id: t, by: Some(l), cause: crate::Removal::Exploded })]
     );
     assert_eq!(removed, arrives + phase_ticks(Fixed::ZERO));
     // On the lethal tick the `Dying` follows the lethal `Hit`.
@@ -297,6 +297,39 @@ fn a_weapon_kill_sends_dying_then_destroyed_with_the_same_killer() {
     let hit = lethal.iter().position(|e| matches!(e, SimEvent::Hit { target, .. } if *target == t)).unwrap();
     let dying = lethal.iter().position(|e| matches!(e, SimEvent::Dying { .. })).unwrap();
     assert!(hit < dying);
+}
+
+/// #1433: a script's removal call leaves at once with the cause `Removed`, also during the phase; a
+/// scripted explode (`Kill`) and lethal damage leave `Exploded`.
+#[test]
+fn a_scripted_removal_leaves_removed_and_an_explode_or_lethal_damage_exploded() {
+    let mut g = game(db(true));
+    let a = g.put("fx_frigate", 2, v(0, 0));
+    let b = g.put("fx_frigate", 2, v(500, 0));
+    let c = g.put("fx_frigate", 2, v(1000, 0));
+    g.put("fx_frigate", 1, v(3000, 0));
+    g.run(1);
+    let tick = g.sim.tick;
+    let cmd = g.command(PlayerId::SCRIPT, CommandKind::Edit(Edit::Remove(a)));
+    g.step_with(&[cmd]);
+    assert_eq!(g.deaths(a), [(tick, SimEvent::Destroyed { id: a, by: None, cause: crate::Removal::Removed })]);
+
+    g.kill_by_damage(b);
+    g.run(3);
+    assert!(g.sim.is_dying(b));
+    let tick = g.sim.tick;
+    let cmd = g.command(PlayerId::SCRIPT, CommandKind::Edit(Edit::Remove(b)));
+    g.step_with(&[cmd]);
+    assert!(g.sim.unit(b).is_none() && !g.sim.is_dying(b));
+    assert_eq!(g.deaths(b).last(), Some(&(tick, SimEvent::Destroyed { id: b, by: None, cause: crate::Removal::Removed })));
+
+    g.kill_by_damage(c);
+    let removed = g.until_removed(c);
+    assert_eq!(g.deaths(c).last(), Some(&(removed, SimEvent::Destroyed { id: c, by: None, cause: crate::Removal::Exploded })));
+    let rejected = g.command(PlayerId(1), CommandKind::Edit(Edit::Remove(EntityId(1))));
+    let n = g.log.len();
+    g.step_with(&[rejected]);
+    assert!(g.log[n..].iter().any(|(_, e)| matches!(e, SimEvent::Rejected { player: PlayerId(1), .. })), "players may not remove");
 }
 
 #[test]
@@ -310,7 +343,7 @@ fn a_scripted_kill_removes_at_once_also_during_the_phase() {
     let c = g.command(PlayerId::SCRIPT, CommandKind::Edit(Edit::Kill(a)));
     g.step_with(&[c]);
     assert!(g.sim.unit(a).is_none());
-    assert_eq!(g.deaths(a), [(tick, SimEvent::Destroyed { id: a, by: None })], "no dying phase");
+    assert_eq!(g.deaths(a), [(tick, SimEvent::Destroyed { id: a, by: None, cause: crate::Removal::Exploded })], "no dying phase");
 
     g.kill_by_damage(b);
     g.run(3);
@@ -433,6 +466,8 @@ fn a_snapshot_taken_mid_phase_reloads_and_removes_on_the_same_tick() {
     }
     assert!(g.destroyed(t).is_some());
     assert_eq!(back.destroyed(t), g.destroyed(t));
+    // The reloaded phase still ends in an explosion (#1433): the cause is decided at removal.
+    assert!(back.log.iter().any(|(_, e)| *e == SimEvent::Destroyed { id: t, by: None, cause: crate::Removal::Exploded }));
 }
 
 #[test]
@@ -483,7 +518,7 @@ fn with_the_switch_off_a_unit_at_zero_hull_is_removed_at_once() {
     g.run(1);
     let k = g.kill_by_damage(a);
     assert!(g.sim.unit(a).is_none());
-    assert_eq!(g.deaths(a), [(k, SimEvent::Destroyed { id: a, by: None })]);
+    assert_eq!(g.deaths(a), [(k, SimEvent::Destroyed { id: a, by: None, cause: crate::Removal::Exploded })]);
 
     let (mut g, l, t, arrives) = torpedo_in_flight(db(false));
     {
@@ -493,7 +528,7 @@ fn with_the_switch_off_a_unit_at_zero_hull_is_removed_at_once() {
         u.shields.max = Fixed::ZERO;
     }
     assert_eq!(g.until_removed(t), arrives);
-    assert_eq!(g.deaths(t), [(arrives, SimEvent::Destroyed { id: t, by: Some(l) })]);
+    assert_eq!(g.deaths(t), [(arrives, SimEvent::Destroyed { id: t, by: Some(l), cause: crate::Removal::Exploded })]);
     // A content without the switch never has a dying row: the snapshot's record stays empty
     // (the empty warp ramp record, the warp option's byte, the empty flights record, the empty
     // groups record, the weapon-research cutoff, the empty alert fire targets and the empty wormhole links follow it).

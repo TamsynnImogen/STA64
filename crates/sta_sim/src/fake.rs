@@ -147,7 +147,7 @@ impl ScriptedSource {
                 out.push(SimEvent::Spawned { id: r.id });
             }
             if r.until == Some(t) {
-                out.push(SimEvent::Destroyed { id: r.id, by: None });
+                out.push(SimEvent::Destroyed { id: r.id, by: None, cause: crate::Removal::Exploded });
             }
         }
         out.extend(self.events.iter().filter(|e| e.at == t).map(|e| e.event.clone()));
@@ -341,7 +341,7 @@ mod tests {
         let fired = SimEvent::Fired { shooter: EntityId(1), weapon: beam, hardpoint: 0, target: Target::Entity(EntityId(2)) };
         assert_eq!(log[1], (30, fired));
         assert!(matches!(log[2], (45, SimEvent::Hit { target: EntityId(2), by: EntityId(1), .. })));
-        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None }));
+        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None, cause: crate::Removal::Exploded }));
         // After its `until` the frigate is gone; the cruiser stands at the end.
         let end = s.view();
         assert!(end.unit(EntityId(2)).is_none());

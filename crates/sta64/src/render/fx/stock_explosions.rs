@@ -39,8 +39,8 @@
 //!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). The radius used is the unit's `SelectRadius` (INTERIM: the original's
 //!   radius is its bounding sphere, and the measurements differ from the model's own).
-//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces are
-//!   `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
+//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces of
+//!   an explosion the local player sees are `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
 //!   cinematic shot. A weapon impact's hull spark stays Refit's in both looks (INTERIM, `impacts.rs`): the
 //!   original's is a node particle whose sprite choice is left for a decision on naming it.
 

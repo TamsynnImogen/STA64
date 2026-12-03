@@ -83,7 +83,7 @@ fn existence_queries_keep_the_old_view_until_think_receives_removal() {
         .unwrap();
     let commands = rt.take_commands();
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Kill(id)));
+    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Remove(id)));
     let out = sim.step(&commands);
     assert!(out.view.unit(id).is_none());
 
@@ -168,7 +168,7 @@ fn object_calls_queue_commands_and_read_the_latest_snapshot() {
     );
     assert_eq!(
         (commands[3].player, &commands[3].kind),
-        (PlayerId::SCRIPT, &CommandKind::Edit(Edit::Kill(b)))
+        (PlayerId::SCRIPT, &CommandKind::Edit(Edit::Remove(b)))
     );
 
     let output = sim.step(&commands);

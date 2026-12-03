@@ -129,6 +129,39 @@ fn without_a_yard_banned_or_not_ones_own_it_is_refused() {
     assert!(rejected(&w.order(vec![foe], None)), "not ours");
 }
 
+/// #1433: the end of a decommission is no death (no `Destroyed`); a unit destroyed while its order runs
+/// leaves `Decommissioned`, so the client throws no hull pieces; after the order is stopped it explodes.
+#[test]
+fn a_unit_destroyed_while_decommissioning_leaves_decommissioned_and_the_end_sends_no_destroyed() {
+    let d = db(|u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });
+    let causes = |events: &[SimEvent], id: EntityId| -> Vec<crate::Removal> {
+        events.iter().filter_map(|e| match e { SimEvent::Destroyed { id: gone, cause, .. } if *gone == id => Some(*cause), _ => None }).collect()
+    };
+    let mut w = world(d.clone(), 600);
+    let ship = w.ship;
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let mut seen = Vec::new();
+    for _ in 0..300 {
+        seen.extend(causes(&w.sim.step(&[]).events, ship));
+    }
+    assert!(w.sim.unit(ship).is_none() && seen.is_empty(), "recycled without a Destroyed: {seen:?}");
+
+    let mut w = world(d.clone(), 600);
+    let ship = w.ship;
+    assert!(!rejected(&w.order(vec![ship], None)));
+    w.run(20);
+    let kill = Command { player: PlayerId::SCRIPT, seq: 3, kind: CommandKind::Edit(Edit::Kill(ship)) };
+    assert_eq!(causes(&w.sim.step(&[kill]).events, ship), [crate::Removal::Decommissioned]);
+
+    let mut w = world(d, 600);
+    let ship = w.ship;
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let stop = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![ship] }) };
+    w.sim.step(&[stop]);
+    let kill = Command { player: PlayerId::SCRIPT, seq: 3, kind: CommandKind::Edit(Edit::Kill(ship)) };
+    assert_eq!(causes(&w.sim.step(&[kill]).events, ship), [crate::Removal::Exploded]);
+}
+
 #[test]
 fn another_order_stops_it_and_nothing_is_returned() {
     let d = db(|u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });

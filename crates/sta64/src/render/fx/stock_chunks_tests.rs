@@ -1,5 +1,6 @@
-//! Tests of the Stock look's hull pieces (#1433). Hulls, content and the chunk keys are authored here; time is stepped
-//! by hand (one sim tick a frame), never read from the clock of the machine.
+//! Tests of the Stock look's hull pieces (#1433). Hulls, content and the chunk keys are authored here, compared against
+//! the named constants, never against a game's values; time is stepped by hand (one sim tick a frame), never read from
+//! the clock of the machine; the client's random numbers are seeded.
 use super::*;
 use crate::app::configure_sets;
 use crate::sim_link::{SimLink, SimLinkPlugin};
@@ -30,96 +31,201 @@ fn grid(n: usize, cell: f32) -> Vec<HullTriangle> {
     out
 }
 
+fn tri(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> HullTriangle {
+    HullTriangle { positions: [a, b, c], normals: [[0.0, 1.0, 0.0]; 3], uvs: [[0.0; 2]; 3] }
+}
+
+/// A small triangle at `x` on the x axis.
+fn speck(x: f32) -> HullTriangle {
+    tri([x, 0.0, 0.0], [x + 0.1, 0.0, 0.0], [x, 0.0, 0.1])
+}
+
 fn cfg(max_velocity: f64) -> ChunkCfg {
-    ChunkCfg { max_velocity: Some(fx(max_velocity)), lifetime_average: Some(fx(2.0)), lifetime_deviation: Some(fx(0.5)), max_angular_velocity: Some(fx(3.0)), size_factor: Some(fx(0.5)), ..Default::default() }
+    ChunkCfg { max_velocity: Some(fx(max_velocity)), lifetime_average: Some(fx(2.0)), lifetime_deviation: Some(fx(0.5)), max_angular_velocity: Some(fx(3.0)), size_factor: Some(fx(0.3)), ..Default::default() }
+}
+
+const A2: ChunkRules = ChunkRules::Armada2 { fo_gate: false };
+
+#[test]
+fn the_rules_follow_the_profile() {
+    assert_eq!(ChunkRules::of(Profile::Sta2Classic), A2);
+    assert_eq!(ChunkRules::of(Profile::Native), A2);
+    assert_eq!(ChunkRules::of(Profile::Fo3), ChunkRules::Armada2 { fo_gate: true });
+    assert_eq!(ChunkRules::of(Profile::Fo4), ChunkRules::Armada2 { fo_gate: true });
+    assert_eq!(ChunkRules::of(Profile::Sta1Classic), ChunkRules::Armada1);
 }
 
 #[test]
-fn the_settings_are_the_keys_and_else_the_executables_defaults() {
-    let d = Settings::from_cfg(&ChunkCfg::default());
+fn each_game_reads_its_own_keys_and_else_its_executables_defaults() {
+    let d = Settings::from_cfg(&ChunkCfg::default(), A2);
     assert_eq!((d.max_chunks, d.size_factor, d.lifetime_average, d.lifetime_deviation, d.max_angular_velocity, d.max_velocity), (DEFAULT_MAX_CHUNKS, DEFAULT_SIZE_FACTOR, DEFAULT_LIFETIME_AVERAGE, DEFAULT_LIFETIME_DEVIATION, DEFAULT_MAX_ANGULAR_VELOCITY, DEFAULT_MAX_VELOCITY));
-    let set = Settings::from_cfg(&ChunkCfg { max_chunks: Some(7), size_factor: Some(fx(0.25)), lifetime_average: Some(fx(1.5)), lifetime_deviation: Some(fx(0.125)), max_angular_velocity: Some(fx(2.0)), max_velocity: Some(fx(30.0)), ..Default::default() });
-    assert_eq!(set, Settings { max_chunks: 7, size_factor: 0.25, lifetime_average: 1.5, lifetime_deviation: 0.125, max_angular_velocity: 2.0, max_velocity: 30.0 });
-    // Keys that are read and not applied change nothing.
-    let unused = Settings::from_cfg(&ChunkCfg { density: Some(fx(9.0)), max_lifetime: Some(fx(9.0)), ..Default::default() });
-    assert_eq!(unused, d);
+    let all = ChunkCfg { max_chunks: Some(7), size_factor: Some(fx(0.25)), lifetime_average: Some(fx(1.5)), lifetime_deviation: Some(fx(0.125)), max_angular_velocity: Some(fx(2.0)), max_velocity: Some(fx(30.0)), density: Some(fx(0.5)), max_lifetime: Some(fx(6.0)) };
+    let set = Settings::from_cfg(&all, A2);
+    assert_eq!((set.max_chunks, set.size_factor, set.lifetime_average, set.lifetime_deviation, set.max_angular_velocity, set.max_velocity), (7, 0.25, 1.5, 0.125, 2.0, 30.0));
+    // Armada II does not read the density and the maximum lifetime.
+    assert_eq!(Settings::from_cfg(&ChunkCfg { density: Some(fx(9.0)), max_lifetime: Some(fx(9.0)), ..Default::default() }, A2), d);
+    let a1 = Settings::from_cfg(&ChunkCfg::default(), ChunkRules::Armada1);
+    assert_eq!((a1.max_chunks, a1.density, a1.max_lifetime, a1.max_angular_velocity, a1.max_velocity), (A1_DEFAULT_MAX_CHUNKS, A1_DEFAULT_DENSITY, A1_DEFAULT_MAX_LIFETIME, A1_DEFAULT_MAX_ANGULAR_VELOCITY, A1_DEFAULT_MAX_VELOCITY));
+    let set = Settings::from_cfg(&all, ChunkRules::Armada1);
+    assert_eq!((set.max_chunks, set.density, set.max_lifetime, set.max_angular_velocity, set.max_velocity), (7, 0.5, 6.0, 2.0, 30.0));
+    // Armada I does not read the size factor and the lifetime average and deviation.
+    assert_eq!(Settings::from_cfg(&ChunkCfg { size_factor: Some(fx(9.0)), lifetime_average: Some(fx(9.0)), lifetime_deviation: Some(fx(9.0)), ..Default::default() }, ChunkRules::Armada1), a1);
 }
 
 #[test]
-fn a_cut_takes_every_triangle_once_and_a_larger_size_factor_makes_fewer_patches() {
+fn a_cut_takes_every_face_once_differs_per_seed_and_a_larger_size_makes_fewer_pieces() {
     let tris = grid(8, 10.0);
-    let (fine, radius) = cut(&tris, 0.1);
-    let (coarse, _) = cut(&tris, 0.6);
-    for patches in [&fine, &coarse] {
-        let mut all: Vec<usize> = patches.iter().flatten().copied().collect();
+    let count = |size: f32| -> usize { (0..20).map(|s| cut(&tris, size, &mut PieceRng::new(s)).len()).sum() };
+    for seed in 0..5 {
+        let pieces = cut(&tris, 20.0, &mut PieceRng::new(seed));
+        let mut all: Vec<usize> = pieces.iter().flatten().copied().collect();
         all.sort_unstable();
-        assert_eq!(all, (0..tris.len()).collect::<Vec<_>>(), "every triangle is in one patch");
+        assert_eq!(all, (0..tris.len()).collect::<Vec<_>>(), "every face is in exactly one piece");
     }
-    assert!(radius > 0.0 && fine.len() > coarse.len() && coarse.len() > 1, "{} patches against {}", fine.len(), coarse.len());
-    // Every member lies within the reach of its patch's first triangle.
-    for patch in &coarse {
-        let seed = centroid(&tris[patch[0]]);
-        assert!(patch.iter().all(|&i| (centroid(&tris[i]) - seed).length() <= 0.6 * radius + 1e-3));
-    }
-    // A zero factor makes a piece of each triangle.
-    assert_eq!(cut(&tris, 0.0).0.len(), tris.len());
+    let shapes: std::collections::BTreeSet<Vec<Vec<usize>>> = (0..5).map(|s| cut(&tris, 20.0, &mut PieceRng::new(s))).collect();
+    assert!(shapes.len() > 1, "the cut is random per death");
+    assert!(count(5.0) > count(20.0) && count(20.0) > count(60.0), "{} {} {}", count(5.0), count(20.0), count(60.0));
+    // A size of zero takes nothing in: one face a piece; a size past the hull, one piece.
+    assert_eq!(cut(&tris, 0.0, &mut PieceRng::new(1)).len(), tris.len());
+    assert_eq!(cut(&tris, 1000.0, &mut PieceRng::new(1)).len(), 1);
 }
 
 #[test]
-fn a_piece_is_a_patch_about_its_own_centre_with_every_attribute_the_material_reads() {
+fn a_face_joins_by_any_vertex_strictly_within_the_size_not_by_its_centre() {
+    // Face 1 has one vertex 0.5 from face 0's corner and its centre far away.
+    let tris = [tri([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), tri([0.5, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 0.0, 1.0])];
+    for seed in 0..8 {
+        assert_eq!(cut(&tris, 1.0, &mut PieceRng::new(seed)).len(), 1, "joined by the near vertex");
+        assert_eq!(cut(&tris, 0.4, &mut PieceRng::new(seed)).len(), 2);
+    }
+    // Strictly within: a vertex exactly at the size stays out.
+    assert_eq!(cut_with(&tris, 0.5, |_| 0).len(), 2);
+}
+
+#[test]
+fn the_reference_point_is_the_face_at_the_picked_index_of_the_whole_list() {
+    // Faces at x 0, 50, 100 and 0.5; a size of 1 joins only the first and the last.
+    let tris = [speck(0.0), speck(50.0), speck(100.0), speck(0.5)];
+    // Pick index 1 (face 1), leaving [0, 3, 2]; then index 1 again: face 3, but the reference is face 1's corner (the
+    // original's quirk), so face 0 does not join it.
+    assert_eq!(cut_with(&tris, 1.0, |_| 1), vec![vec![1], vec![3], vec![0], vec![2]]);
+    // Picked first, face 0 is its own reference and takes face 3.
+    assert_eq!(cut_with(&tris, 1.0, |_| 0)[0], vec![0, 3]);
+}
+
+#[test]
+fn armada_one_makes_pieces_by_a_running_density_sum() {
+    assert_eq!(a1_counts(4, 0.5), [0, 0, 1, 0], "0.5, 1.0 (not above one), 1.5, 1.0");
+    assert_eq!(a1_counts(10, 1.0).iter().sum::<u32>(), 9, "a density of one skips the first face");
+    assert_eq!(a1_counts(10, 2.0), [1, 2, 2, 2, 2, 2, 2, 2, 2, 2], "several pieces of one face");
+    assert_eq!(a1_counts(3, 0.0), [0, 0, 0]);
+    assert!(a1_counts(5, 1.0e6).iter().all(|&n| n == A1_PIECES_PER_FACE_MAX));
+}
+
+#[test]
+fn a_piece_is_its_faces_about_the_centre_of_their_distinct_vertices_with_every_attribute_the_material_reads() {
     let tris = grid(2, 10.0);
-    let (mesh, centre) = piece_mesh(&tris, &[0, 1]);
+    let (mesh, centre, radius) = piece_mesh(&tris, &[0, 1]);
     assert_eq!(mesh.asset_usage, RenderAssetUsages::RENDER_WORLD, "made for the renderer alone: nothing reads it after");
     for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
         assert!(mesh.contains_attribute(a.id), "{} is missing", a.name);
     }
     assert_eq!(mesh.count_vertices(), 6);
-    let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
-    let mean = positions.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / positions.len() as f32;
-    assert!(mean.length() < 10.0, "the vertices are about the patch's centre, not the part's");
-    assert!(centre.length() > 0.0);
+    // The two faces make one square of four distinct corners: its centre, not the mean of the six corners.
+    assert!((centre - Vec3::new(5.0, 0.0, 5.0)).length() < 1e-4, "{centre}");
+    assert!((radius - 50f32.sqrt()).abs() < 1e-4);
 }
 
-/// A scene of unit 5 (drawn, with one hull part at x 1000) and the events; `drawn` has the unit's entity in the table.
-fn scene(events: &str, chunks: ChunkCfg, profile: Profile, look: Option<RenderProfile>, drawn: bool) -> App {
-    scene_until(events, chunks, profile, look, drawn, "")
+#[test]
+fn armada_two_flight_follows_the_keys_and_the_large_model_and_piece_rules() {
+    let s = Settings::from_cfg(&cfg(50.0), A2);
+    let mut rng = PieceRng::new(3);
+    let small: Vec<Motion> = (0..400).map(|_| motion_a2(&mut rng, &s, LARGE_RADIUS, 1.0)).collect();
+    assert!(small.iter().all(|m| m.velocity.length() <= 50.0 + 1e-3));
+    assert!(small.iter().all(|m| (1.5..=2.5).contains(&m.life)), "life within the average and deviation");
+    assert!(small.iter().all(|m| m.spin.abs().max_element() <= 3.0 + 1e-5), "spin within the key on each axis");
+    // Per-axis rates: the spin vectors point every way and some are longer than the key (no single random axis).
+    assert!(small.iter().any(|m| m.spin.length() > 3.0 + 1e-3));
+    assert!(small.iter().any(|m| m.velocity.y > 40.0) && small.iter().any(|m| m.velocity.y < -40.0), "directions on the whole sphere");
+    // A model four times the large radius throws up to twice as fast; a piece four times it spins a quarter as fast.
+    let large: Vec<Motion> = (0..400).map(|_| motion_a2(&mut rng, &s, 4.0 * LARGE_RADIUS, 4.0 * LARGE_RADIUS)).collect();
+    assert!(large.iter().all(|m| m.velocity.length() <= 100.0 + 1e-3) && large.iter().any(|m| m.velocity.length() > 50.0));
+    assert!(large.iter().all(|m| m.spin.abs().max_element() <= 0.75 + 1e-5));
 }
 
-/// [`scene`] with `until` as the rest of unit 5's rail (its removal from the view, `", until: 8"`).
-fn scene_until(events: &str, chunks: ChunkCfg, profile: Profile, look: Option<RenderProfile>, drawn: bool, until: &str) -> App {
-    let db = ContentBuilder::default().profile(profile).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap().with_explosions(ExplosionTable::from_parts(std::iter::empty(), std::iter::empty(), chunks));
-    let text = format!(
-        "{{ units: [
-            {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
-            {{ id: 5, def: \"t_ship\", owner: 1, hull: 800, rails: [{{ at: 0, pos: {{ x: 1000, y: 0, z: 0 }} }}]{until} }},
-        ], events: [{events}] }}"
-    );
-    let src = ScriptedSource::from_json5(&text, &db).unwrap();
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
-        .init_asset::<Mesh>()
-        .init_asset::<StandardMaterial>()
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
-        .add_plugins(SimLinkPlugin)
-        .init_resource::<SimEntities>()
-        .insert_resource(ContentRes(Arc::new(db)))
-        .insert_resource(SimLink::new(Box::new(src), Box::new(LocalRouter::new()), PlayerId(0)));
-    if let Some(p) = look {
-        app.insert_resource(p);
+#[test]
+fn armada_one_flight_follows_its_keys() {
+    let s = Settings::from_cfg(&ChunkCfg { max_velocity: Some(fx(40.0)), max_angular_velocity: Some(fx(2.0)), max_lifetime: Some(fx(5.0)), ..Default::default() }, ChunkRules::Armada1);
+    let mut rng = PieceRng::new(9);
+    let all: Vec<Motion> = (0..400).map(|_| motion_a1(&mut rng, &s)).collect();
+    assert!(all.iter().all(|m| (0.0..=5.0).contains(&m.life)));
+    assert!(all.iter().any(|m| m.life < 1.0) && all.iter().any(|m| m.life > 4.0), "uniform from zero");
+    assert!(all.iter().all(|m| m.velocity.length() <= 40.0 + 1e-3));
+    assert!(all.iter().all(|m| m.spin.abs().max_element() <= 2.0 + 1e-5));
+}
+
+/// An authored scene: unit 5 (owner 1, at x 1000) is removed by `events`; it has the given hull parts when `drawn`.
+struct Scene {
+    events: String,
+    chunks: ChunkCfg,
+    profile: Profile,
+    look: Option<RenderProfile>,
+    drawn: bool,
+    until: &'static str,
+    patch: fn(&mut UnitDef),
+    /// Each part's triangles and translation.
+    parts: Vec<(Vec<HullTriangle>, Vec3)>,
+}
+
+impl Scene {
+    fn new(events: String) -> Scene {
+        Scene { events, chunks: cfg(50.0), profile: Profile::Sta2Classic, look: Some(RenderProfile::Stock), drawn: true, until: "", patch: |_| {}, parts: vec![(grid(8, 10.0), Vec3::new(1000.0, 0.0, 0.0))] }
     }
-    app.add_plugins(StockHullPiecesPlugin);
-    configure_sets(&mut app);
-    let root = app.world_mut().spawn((Transform::default(), GlobalTransform::default())).id();
-    let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
-    app.world_mut().spawn((HullPart::default(), HullTriangles(grid(8, 10.0).into()), GlobalTransform::from_translation(Vec3::new(1000.0, 0.0, 0.0)), MeshMaterial3d(material), ChildOf(root)));
-    if drawn {
-        app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(5), root);
+
+    fn build(self) -> App {
+        let mut def = UnitDef::new("t_ship", "cruiser");
+        (self.patch)(&mut def);
+        let db = ContentBuilder::default().profile(self.profile).unit(def).build().unwrap().with_explosions(ExplosionTable::from_parts(std::iter::empty(), std::iter::empty(), self.chunks));
+        let text = format!(
+            "{{ units: [
+                {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                {{ id: 5, def: \"t_ship\", owner: 1, hull: 800, rails: [{{ at: 0, pos: {{ x: 1000, y: 0, z: 0 }} }}]{} }},
+            ], events: [{}] }}",
+            self.until, self.events
+        );
+        let src = ScriptedSource::from_json5(&text, &db).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+            .add_plugins(SimLinkPlugin)
+            .init_resource::<SimEntities>()
+            .insert_resource(ContentRes(Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(src), Box::new(LocalRouter::new()), PlayerId(0)));
+        if let Some(p) = self.look {
+            app.insert_resource(p);
+        }
+        app.add_plugins(StockHullPiecesPlugin);
+        configure_sets(&mut app);
+        let root = app.world_mut().spawn((Transform::default(), GlobalTransform::default())).id();
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        for (tris, at) in self.parts {
+            app.world_mut().spawn((HullPart::default(), HullTriangles(tris.into()), GlobalTransform::from_translation(at), MeshMaterial3d(material.clone()), ChildOf(root)));
+        }
+        if self.drawn {
+            app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(5), root);
+        }
+        app
     }
-    app
 }
 
-fn destroyed(at: u32, by: &str) -> String {
-    format!("{{ at: {at}, event: {{ Destroyed: {{ id: 5, by: {by} }} }} }},")
+fn destroyed(at: u32, cause: &str) -> String {
+    format!("{{ at: {at}, event: {{ Destroyed: {{ id: 5, by: 1, cause: \"{cause}\" }} }} }},")
+}
+
+fn exploded(at: u32) -> String {
+    destroyed(at, "Exploded")
 }
 
 /// Every mesh made for the renderer alone, as the engine's extraction leaves it.
@@ -137,6 +243,14 @@ fn pieces(app: &mut App) -> Vec<HullPiece> {
     app.world_mut().query::<&HullPiece>().iter(app.world()).cloned().collect()
 }
 
+/// The faces of the live pieces, from their meshes (before the renderer takes them).
+fn faces(app: &mut App) -> usize {
+    let mut q = app.world_mut().query_filtered::<&Mesh3d, With<HullPiece>>();
+    let handles: Vec<_> = q.iter(app.world()).map(|m| m.0.clone()).collect();
+    let meshes = app.world().resource::<Assets<Mesh>>();
+    handles.iter().map(|h| meshes.get(h).unwrap().count_vertices() / 3).sum()
+}
+
 /// The most pieces alive at once over `frames` frames, with the meshes taken after each.
 fn most_pieces(app: &mut App, frames: u32) -> usize {
     let mut most = 0;
@@ -148,25 +262,29 @@ fn most_pieces(app: &mut App, frames: u32) -> usize {
     most
 }
 
-#[test]
-fn a_unit_destroyed_by_another_throws_pieces_of_its_hull_by_the_keys_and_they_end_at_their_life() {
-    let mut app = scene(&destroyed(5, "1"), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Stock), true);
-    let want = cut(&grid(8, 10.0), 0.5).0.len();
+fn run_until_pieces(app: &mut App) -> u32 {
     let mut frames = 0;
-    while pieces(&mut app).is_empty() && frames < 20 {
+    while pieces(app).is_empty() && frames < 20 {
         app.update();
         frames += 1;
     }
+    frames
+}
+
+#[test]
+fn a_unit_that_explodes_where_the_player_sees_it_throws_pieces_of_its_hull_by_the_keys_and_they_end_at_their_life() {
+    let mut app = Scene::new(exploded(5)).build();
+    let frames = run_until_pieces(&mut app);
     assert!((4..20).contains(&frames), "none before the removal's tick, then at once: {frames} frames");
     let made = pieces(&mut app);
-    assert_eq!(made.len(), want, "one piece for each patch of the hull");
+    assert!(made.len() > 1, "{} pieces", made.len());
+    assert_eq!(faces(&mut app), 128, "every face of the hull, each in one piece");
     for p in &made {
         assert!(p.velocity.length() <= 50.0 + 1e-3, "speed within the key: {}", p.velocity.length());
-        assert!(p.spin.abs() <= 3.0 + 1e-6, "spin within the key");
+        assert!(p.spin.abs().max_element() <= 3.0 + 1e-5, "spin within the key");
         assert!((1.5..=2.5).contains(&p.life), "life {} within the key's average and deviation", p.life);
         assert!(p.origin.x >= 1000.0 - 1e-3 && p.origin.x <= 1080.0 + 1e-3 && p.origin.z >= -1e-3 && p.origin.z <= 80.0 + 1e-3, "cut from the part's place: {}", p.origin);
     }
-    assert!(made.iter().any(|p| p.velocity.length() > 1.0), "they fly");
     // Their meshes were made for the renderer alone with every attribute the material reads (the guard's rule).
     {
         let mut q = app.world_mut().query_filtered::<&Mesh3d, With<HullPiece>>();
@@ -189,25 +307,58 @@ fn a_unit_destroyed_by_another_throws_pieces_of_its_hull_by_the_keys_and_they_en
     }
     assert!(moved, "the pieces moved after their meshes were taken");
     assert!(pieces(&mut app).is_empty(), "every piece is gone after its life");
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0, "their meshes went with them");
 }
 
 #[test]
-fn a_removal_that_names_no_killer_or_of_a_unit_not_drawn_or_under_the_remaster_look_throws_none() {
-    let stock = Some(RenderProfile::Stock);
-    assert!(most_pieces(&mut scene(&destroyed(5, "1"), cfg(50.0), Profile::Sta2Classic, stock, true), 20) > 0, "the case that does throw");
-    assert_eq!(most_pieces(&mut scene(&destroyed(5, "null"), cfg(50.0), Profile::Sta2Classic, stock, true), 20), 0, "no killer: a decommission or a scripted removal");
-    assert_eq!(most_pieces(&mut scene(&destroyed(5, "1"), cfg(50.0), Profile::Sta2Classic, stock, false), 20), 0, "a unit the player cannot see has no drawn entity");
-    assert_eq!(most_pieces(&mut scene(&destroyed(5, "1"), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Refit), true), 20), 0, "the Remaster look keeps its own debris");
-    assert_eq!(most_pieces(&mut scene(&destroyed(5, "1"), cfg(50.0), Profile::Sta2Classic, None, true), 20), 0, "no look chosen: nothing");
+fn a_removal_that_is_no_explosion_or_of_a_unit_not_seen_or_under_the_remaster_look_throws_none() {
+    let count = |s: Scene| most_pieces(&mut s.build(), 20);
+    assert!(count(Scene::new(exploded(5))) > 0, "the case that does throw");
+    // There is no camera in this scene at all: being seen is the local player's view, not the screen.
+    assert_eq!(count(Scene::new(destroyed(5, "Decommissioned"))), 0, "destroyed while being decommissioned");
+    assert_eq!(count(Scene::new(destroyed(5, "Removed"))), 0, "a scripted removal");
+    assert_eq!(count(Scene { drawn: false, ..Scene::new(exploded(5)) }), 0, "a unit the local player cannot see has no drawn entity");
+    assert_eq!(count(Scene { look: Some(RenderProfile::Refit), ..Scene::new(exploded(5)) }), 0, "the Remaster look keeps its own debris");
+    assert_eq!(count(Scene { look: None, ..Scene::new(exploded(5)) }), 0, "no look chosen: nothing");
+    assert_eq!(count(Scene { patch: |d| d.hidden = true, ..Scene::new(exploded(5)) }), 0, "a hidden class");
 }
 
 #[test]
-fn over_the_cap_the_oldest_piece_is_freed_and_the_new_one_is_still_made() {
+fn the_fleet_operations_class_key_switches_the_pieces_off_under_its_profiles_only() {
+    let count = |profile, off: bool| {
+        let patch: fn(&mut UnitDef) = if off { |d| d.fx.no_explosion_chunks = true } else { |_| {} };
+        most_pieces(&mut Scene { profile, patch, ..Scene::new(exploded(5)) }.build(), 20)
+    };
+    for profile in [Profile::Fo3, Profile::Fo4] {
+        assert!(count(profile, false) > 0, "{profile:?}");
+        assert_eq!(count(profile, true), 0, "{profile:?}");
+    }
+    assert!(count(Profile::Sta2Classic, true) > 0, "stock Armada II does not read the key");
+}
+
+#[test]
+fn the_size_is_the_whole_models_radius_for_every_part() {
+    // A small part next to a far one: the model's radius is large, so the small part, cut with that size, is one piece.
+    let small = grid(4, 1.0);
+    let alone = Scene { chunks: ChunkCfg { size_factor: Some(fx(0.3)), ..cfg(50.0) }, parts: vec![(small.clone(), Vec3::new(1000.0, 0.0, 0.0))], ..Scene::new(exploded(5)) };
+    let mut app = alone.build();
+    run_until_pieces(&mut app);
+    assert!(pieces(&mut app).len() > 1, "alone, the part is its own model and breaks up");
+    let far = speck(0.0);
+    let with_far = Scene { chunks: ChunkCfg { size_factor: Some(fx(0.3)), ..cfg(50.0) }, parts: vec![(small, Vec3::new(1000.0, 0.0, 0.0)), (vec![far], Vec3::new(1000.0, 0.0, 400.0))], ..Scene::new(exploded(5)) };
+    let mut app = with_far.build();
+    run_until_pieces(&mut app);
+    assert_eq!(pieces(&mut app).len(), 2, "one piece of the small part, one of the far one");
+}
+
+#[test]
+fn over_the_cap_the_oldest_piece_is_freed_and_the_new_one_is_still_made_so_one_more_lives() {
     let mut chunks = cfg(50.0);
     chunks.max_chunks = Some(3);
-    assert!(cut(&grid(8, 10.0), 0.5).0.len() > 3);
-    // Two removals of the same hull, seven ticks apart: never more than the cap alive, and after the second only its pieces.
-    let mut app = scene(&(destroyed(5, "1") + &destroyed(12, "1")), chunks, Profile::Sta2Classic, Some(RenderProfile::Stock), true);
+    chunks.size_factor = Some(fx(0.0));
+    // Two removals of the same hull, seven ticks apart: never more than the cap plus one alive, and after the second
+    // only its pieces.
+    let mut app = Scene { chunks, ..Scene::new(exploded(5) + &exploded(12)) }.build();
     let (mut most, mut first_born, mut last) = (0, None, Vec::new());
     for _ in 0..30 {
         app.update();
@@ -218,23 +369,44 @@ fn over_the_cap_the_oldest_piece_is_freed_and_the_new_one_is_still_made() {
         }
         last = now;
     }
-    assert_eq!(most, 3, "never over the cap, and it is reached");
+    assert_eq!(most, 4, "the cap plus one, and it is reached");
     let first_born = first_born.unwrap();
-    assert_eq!(last.len(), 3);
+    assert_eq!(last.len(), 4);
     assert!(last.iter().all(|p| p.born > first_born), "the oldest are gone, the newest are there: {:?}", last.iter().map(|p| p.born).collect::<Vec<_>>());
+    // A cap of zero still keeps one piece.
+    let mut app = Scene { chunks: ChunkCfg { max_chunks: Some(0), size_factor: Some(fx(0.0)), ..cfg(50.0) }, ..Scene::new(exploded(5)) }.build();
+    assert_eq!(most_pieces(&mut app, 20), 1);
 }
 
 #[test]
-fn a_hull_destroyed_again_takes_the_piece_meshes_made_the_first_time() {
-    let mut app = scene(&(destroyed(5, "1") + &destroyed(40, "1")), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Stock), true);
-    let mut counts = Vec::new();
-    for _ in 0..70 {
+fn the_pieces_hold_still_while_the_game_is_paused() {
+    let mut app = Scene::new(exploded(5)).build();
+    run_until_pieces(&mut app);
+    app.update();
+    app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+    app.update();
+    let at = |app: &mut App| -> Vec<(Vec3, Quat)> { app.world_mut().query_filtered::<&Transform, With<HullPiece>>().iter(app.world()).map(|t| (t.translation, t.rotation)).collect() };
+    let before = at(&mut app);
+    for _ in 0..200 {
         app.update();
-        counts.push((pieces(&mut app).len(), app.world().resource::<Assets<Mesh>>().len()));
     }
-    let after_first = counts.iter().find(|c| c.0 > 0).unwrap().1;
-    let second = counts.iter().rev().find(|c| c.0 > 0).unwrap();
-    assert!(second.0 > 0 && second.1 == after_first, "the second death spawned pieces without new meshes: {counts:?}");
+    assert_eq!(at(&mut app), before, "nothing moves and no life runs out while paused");
+    app.world_mut().resource_mut::<AnimClock>().set_paused(false);
+    for _ in 0..90 {
+        app.update();
+    }
+    assert!(pieces(&mut app).is_empty(), "they run out once the game goes on");
+}
+
+#[test]
+fn armada_one_makes_a_piece_of_each_face_by_the_density_with_its_own_keys() {
+    let chunks = ChunkCfg { density: Some(fx(2.0)), max_lifetime: Some(fx(1.0)), max_velocity: Some(fx(20.0)), ..Default::default() };
+    let mut app = Scene { profile: Profile::Sta1Classic, chunks, patch: |d| d.hidden = true, ..Scene::new(exploded(5)) }.build();
+    run_until_pieces(&mut app);
+    let made = pieces(&mut app);
+    assert_eq!(made.len(), a1_counts(128, 2.0).iter().sum::<u32>() as usize, "a hidden class is no rule of Armada I's");
+    assert_eq!(faces(&mut app), made.len(), "one face a piece");
+    assert!(made.iter().all(|p| (0.0..=1.0).contains(&p.life) && p.velocity.length() <= 20.0 + 1e-3));
 }
 
 /// The real unit sync removes the unit's entity the frame it leaves the view: the pieces must be cut before that, so the
@@ -242,22 +414,10 @@ fn a_hull_destroyed_again_takes_the_piece_meshes_made_the_first_time() {
 #[test]
 fn the_pieces_are_cut_before_the_unit_sync_removes_the_unit() {
     use crate::app::GameSet;
-    let mut app = scene_until(&destroyed(8, "1"), cfg(50.0), Profile::Sta2Classic, Some(RenderProfile::Stock), true, ", until: 8");
+    let mut app = Scene { until: ", until: 8", ..Scene::new(exploded(8)) }.build();
     app.init_resource::<crate::render::units::LocalPlayer>().add_systems(Update, crate::render::units::sync_units.in_set(GameSet::Interpolate));
     let most = most_pieces(&mut app, 20);
     assert!(most > 0, "pieces were cut although the sync removed the unit in the same frame");
     // The unit really did leave: its entity is gone from the table.
     assert!(app.world().resource::<SimEntities>().0.get(&EntityId(5)).is_none());
-}
-
-/// The reading for the other families is Armada II's (INTERIM, not read for them): the same pieces under each content
-/// profile.
-#[test]
-fn the_mod_family_and_the_first_game_follow_the_same_reading_as_armada_two() {
-    let count = |profile| most_pieces(&mut scene(&destroyed(5, "1"), cfg(50.0), profile, Some(RenderProfile::Stock), true), 20);
-    let a2 = count(Profile::Sta2Classic);
-    assert!(a2 > 0);
-    for profile in [Profile::Fo3, Profile::Fo4, Profile::Sta1Classic] {
-        assert_eq!(count(profile), a2, "{profile:?}");
-    }
 }

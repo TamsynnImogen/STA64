@@ -57,7 +57,9 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 11 (#1484) carries the crew and hull a map stores for a placed unit
 /// (`MapObject::initial`, a new field of the embedded map's objects): format 10 is refused,
 /// not migrated.
-pub const FORMAT_VERSION: u16 = 11;
+/// Format 14 (#1433) may log `Edit::Remove` (an appended edit tag, which an older build cannot read);
+/// format 11 is refused, not migrated. (12 and 13 are not used here: the numbers are reserved.)
+pub const FORMAT_VERSION: u16 = 14;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 

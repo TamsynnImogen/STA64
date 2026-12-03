@@ -827,6 +827,23 @@ mod tests {
         assert!(warnings.iter().any(|w| w.file == "lost.odf" && w.message.contains("fireball") && w.message.contains("nowhere.odf")), "{warnings:?}");
     }
 
+    /// #1433: `explosionChunks = 0` switches a unit's hull pieces off, also through its parent ODF; absent, they stay on.
+    #[test]
+    fn explosion_chunks_off_is_read_and_inherited() {
+        let files = [
+            ("plain.odf", "classLabel = \"craft\"\nunitName = \"Plain\"\n"),
+            ("off.odf", "classLabel = \"craft\"\nunitName = \"Off\"\nexplosionChunks = 0\n"),
+            ("child.odf", "#include \"off.odf\"\nunitName = \"Child\"\n"),
+            ("on.odf", "classLabel = \"craft\"\nunitName = \"On\"\nexplosionChunks = 1\n"),
+        ];
+        let stems: Vec<String> = ["plain", "off", "child", "on"].map(String::from).to_vec();
+        let (db, _) = load_with(Profile::Fo3, &Overrides::default(), &stems, &mut |name, _| {
+            files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let off = |n: &str| db.unit(db.key(n).unwrap()).unwrap().fx.no_explosion_chunks;
+        assert!(!off("plain") && off("off") && off("child") && !off("on"));
+    }
+
     #[test]
     fn missing_resolved_references_name_owner_command_and_target() {
         let files = [

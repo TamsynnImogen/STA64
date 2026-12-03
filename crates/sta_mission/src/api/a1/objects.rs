@@ -305,7 +305,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             c.view.units.iter().filter(|u| c.alive(u.id).is_some()).map(|u| u.id).collect()
         };
         for id in ids {
-            e.edit("RemoveAllObjects", Edit::Kill(id))?;
+            e.edit("RemoveAllObjects", Edit::Remove(id))?;
         }
         Ok(Value::Nil)
     })?)?;
@@ -331,7 +331,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             }
         }
         for id in ids {
-            e.edit("RemoveAllCraft", Edit::Kill(id))?;
+            e.edit("RemoveAllCraft", Edit::Remove(id))?;
         }
         Ok(Value::Nil)
     })?)?;

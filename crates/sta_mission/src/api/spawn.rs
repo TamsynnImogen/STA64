@@ -375,7 +375,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
     match action {
         EntityAction::Remove => {
             let row = c.alive(id).and_then(|u| c.labels.get(&id).map(|l| (id, u.def, u.owner, u.pos, l.clone())));
-            let queued = edit(c, Edit::Kill(id));
+            let queued = edit(c, Edit::Remove(id));
             if queued {
                 c.spawns.killed.insert(id);
                 note_removed(c, id);
