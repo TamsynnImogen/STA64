@@ -19,6 +19,7 @@
 //! write fails with [`WriteError::A1NotExact`] rather than drift.
 
 use super::MapData;
+use super::body::TEAM_SHAPE;
 use crate::write::WriteError;
 use crate::{Map, MapObject};
 
@@ -221,6 +222,17 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
         )?;
     }
 
+    // The team table, when the map has one: nine blocks, the colours closing each (`team_block`).
+    let teams = data.team_values.len();
+    if teams != map.team_colours.len() || (teams != 0 && teams != 9) {
+        return Err(WriteError::A1NotExact);
+    }
+    for (values, colours) in data.team_values.iter().zip(&map.team_colours) {
+        for (kind, v) in TEAM_SHAPE.into_iter().zip(values.iter().chain(colours)) {
+            o.word(kind as u8, *v);
+        }
+    }
+
     o.text(2, "mission class", &map.mission_type, 40)?;
     o.word(8, data.mission_reference);
     // `scripts` keeps the non-empty names in order: script first, then rule.
@@ -397,6 +409,7 @@ mod tests {
             background: "bg.sod".into(),
             starfield_odf: String::new(),
             objects,
+            team_colours: (0..9).map(|n| [n + 10, n]).collect(),
             a1: Some(MapData {
                 header,
                 terrain_name: "terrain".into(),
@@ -411,6 +424,7 @@ mod tests {
                     [1500.0, 38.5, 1500.0],
                     [2500.0, 0.0, 3000.0],
                 ],
+                team_values: (0..9u32).map(|n| [(100.0 + n as f32).to_bits(), 5000f32.to_bits(), 40 + n, (200.0 + n as f32).to_bits(), 900f32.to_bits()]).collect(),
                 mission_title,
                 mission_reference: 0xABCD,
                 paths,
@@ -438,6 +452,28 @@ mod tests {
             bytes
         );
         assert!(bytes.starts_with(b"version [1] =\r\n2051\r\nsaveGameDesc = 54657374"));
+    }
+
+    #[test]
+    fn the_team_table_survives() {
+        let m = sample(false);
+        let bytes = crate::write::write(&m).unwrap();
+        let back = crate::parse(&bytes).unwrap();
+        assert_eq!(back.team_colours, m.team_colours);
+        let starts = crate::a1::team_starts(&bytes);
+        assert_eq!(starts.len(), 8);
+        assert_eq!((starts[0].dilithium, starts[0].crew, starts[0].officers), (101.0, 201.0, 41));
+        // A map without a table is written without one.
+        let mut none = sample(false);
+        none.team_colours.clear();
+        none.a1.as_mut().unwrap().team_values.clear();
+        let bytes = crate::write::write(&none).unwrap();
+        assert_eq!(crate::parse(&bytes).unwrap(), none);
+        assert!(crate::a1::team_starts(&bytes).is_empty());
+        // Half a table is refused.
+        let mut half = sample(false);
+        half.team_colours.pop();
+        assert_eq!(crate::write::write(&half), Err(WriteError::A1NotExact));
     }
 
     #[test]
@@ -627,6 +663,10 @@ mod tests {
             }
             let ((oh, orecs), (nh, nrecs)) = (records(&original), records(&bytes));
             header_equal += (oh == nh) as usize;
+            if crate::a1::team_table(&original) != crate::a1::team_table(&bytes) {
+                failed.push(format!("{}: team table differs", p.display()));
+                continue;
+            }
             let (a, b) = (comparable(&orecs), comparable(&nrecs));
             if a == b {
                 equal_records += 1;
