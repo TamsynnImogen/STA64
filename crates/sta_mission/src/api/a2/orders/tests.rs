@@ -386,6 +386,19 @@ fn ally_attack_counters_read_the_views_rows_by_team_number() {
 }
 
 #[test]
+fn latinum_traded_reads_the_views_tally_by_team_number() {
+    // #1445: what team 0's cargo ships unloaded at team 1's stations; 0 the other way round and
+    // for a number no seat has. A read with an answer is no gap.
+    let mut s = scene();
+    s.view.attrs.latinum_traded = vec![(sta_core::PlayerId(0), sta_core::PlayerId(1), sta_core::Fixed::from_int(250))];
+    let rt = runtime(&s);
+    rt.eval::<()>("assert(A2.GetLatinumTraded(0, 1) == 250 and A2.GetLatinumTraded(1, 0) == 0 and A2.GetLatinumTraded(7, 1) == 0)").unwrap();
+    assert!(rt.unsupported().is_empty());
+    rt.eval::<()>("if A2.GetLatinumTraded(0, 1) >= 250 then A2.SucceedMission(0, 0) end").unwrap();
+    assert_eq!(rt.mission_end(100), crate::runtime::MissionEndState::Ended { won: true });
+}
+
+#[test]
 fn impulse_speed_is_applied_by_the_sim_and_read_back_from_the_view() {
     let mut s = scene();
     let a = s.ids[0];

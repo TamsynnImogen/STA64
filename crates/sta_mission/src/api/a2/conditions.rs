@@ -351,7 +351,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set("GetDilithium", resource(lua, ctx, "GetDilithium", DILITHIUM)?)?;
     table.set("GetLatinum", resource(lua, ctx, "GetLatinum", LATINUM)?)?;
     table.set("GetMetal", resource(lua, ctx, "GetMetal", METAL)?)?;
-    table.set("GetLatinumTraded", no_data_fn(lua, ctx, "GetLatinumTraded", "the world view carries no trade totals")?)?;
+    // `GetLatinumTraded(team, other)`: the latinum `team`'s cargo ships unloaded at `other`'s
+    // stations (#1445; read from the executable, static: the team record's per-team trade tally,
+    // which the unloading adds to). 0 for a number no seat has (no range check in the engine).
+    table.set("GetLatinumTraded", query(lua, ctx, "GetLatinumTraded", 2, |c, a| {
+        let (team, other) = (int("GetLatinumTraded", a, 0)?, int("GetLatinumTraded", a, 1)?);
+        Ok(crate::api::alert::latinum_traded(c, team, other))
+    })?)?;
 
     // Mission time.
     table.set("GetTime", query(lua, ctx, "GetTime", 0, |c, _| Ok(time(c)))?)?;

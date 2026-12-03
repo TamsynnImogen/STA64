@@ -243,6 +243,38 @@ fn shipment_loads_before_delivery_and_keeps_cargo_when_stopped_or_port_is_lost()
     assert_eq!(sim.economy.traders.get(ship).unwrap().source, Some(home));
 }
 
+/// #1445: latinum a ship unloads at another team's station is tallied for `GetLatinumTraded`, from
+/// the ship's team toward the station's; another resource is not. The tally is in the view, the
+/// digest and the snapshot.
+#[test]
+fn a_latinum_shipment_is_tallied_from_the_ships_team_to_the_stations() {
+    let (mut sim, content, _, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Latinum)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+    assert!(sim.economy.latinum_traded_rows().is_empty(), "loading at home is no trade");
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_none());
+    assert_eq!(sim.economy.latinum_traded_rows(), [(HOME, AWAY, n(40))]);
+    assert_eq!(sim.view().attrs.latinum_traded, [(HOME, AWAY, n(40))]);
+    // The tally is in the digest: the same sim without it hashes differently.
+    let mut without = sim.clone();
+    without.economy.latinum_traded.clear();
+    assert_ne!(without.digest(), sim.digest());
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+    assert_eq!(back.economy.latinum_traded_rows(), [(HOME, AWAY, n(40))]);
+    assert_eq!(back.digest(), sim.digest());
+
+    // Dilithium delivered the same way adds nothing to the tally.
+    let (mut sim, _, _, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_none());
+    assert!(sim.economy.latinum_traded_rows().is_empty());
+}
+
 #[test]
 fn crew_shipment_does_not_change_officer_limit() {
     let (mut sim, _, _, away) = game();

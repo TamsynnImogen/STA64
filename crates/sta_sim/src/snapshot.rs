@@ -113,8 +113,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// transit: each gate's opening state and scale, the craft sent through a gate with the order
 /// they carry, and the craft in a gate's queue with their splines. 50 to 66 still load with every
 /// gate closed and no craft in a queue (they had none: travel was one tick).
+/// Format 71 (#1445; 70 is reserved by other work) appends the latinum tally: what each team's
+/// cargo ships unloaded at each team's stations, for `GetLatinumTraded`. 50 to 69 still load,
+/// with an empty tally.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 69;
+pub const FORMAT_VERSION: u16 = 71;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -161,6 +164,9 @@ pub const PRE_REGION_STATE_FORMAT: u16 = 65;
 /// The last format without the wormhole transit (still loads).
 #[doc(hidden)]
 pub const PRE_WORMHOLE_TRANSIT_FORMAT: u16 = 66;
+/// The last format without the latinum tally (still loads).
+#[doc(hidden)]
+pub const PRE_LATINUM_TRADED_FORMAT: u16 = 69;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -210,7 +216,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -675,6 +681,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.idle_seats).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.region_states.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_transit.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.latinum_traded_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -883,6 +890,12 @@ impl Sim {
         } else {
             (None, rest)
         };
+        let (latinum_traded, rest) = if format > PRE_LATINUM_TRADED_FORMAT {
+            let (record, rest): (crate::economy::trade::LatinumTradedRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (record, rest)
+        } else {
+            (crate::economy::trade::LatinumTradedRec { version: 1, rows: Vec::new() }, rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -1084,6 +1097,7 @@ impl Sim {
         economy.restore_trade(trade, &units, content.as_deref(), b.tick).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, b.tick, &units, content.as_deref())
