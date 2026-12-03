@@ -44,7 +44,12 @@ struct Shot {
     expires: Tick,
 }
 
+/// A self-destruct shockwave: its ring grows at twice the shockwave's `rate` and, on every tick
+/// until it reaches `radius`, hurts each craft and station whose centre it has reached by
+/// `damageBase x (1 - d / ring) / TICK_HZ` (read from the executable, static, the same in both
+/// games; the integrated losses at several distances measured on Armada I).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "BlastRec", into = "BlastRec")]
 struct Blast {
     source: EntityId,
     def: ContentKey,
@@ -52,7 +57,32 @@ struct Blast {
     at: Vec3,
     radius: Fixed,
     reached: Fixed,
-    hit: Vec<EntityId>,
+}
+
+/// The saved shape of [`Blast`]. `struck` is the list of units hit once each by the blast rule
+/// before #1475; it is kept as an empty slot so earlier snapshots still decode, and what such a
+/// snapshot holds there is dropped at load.
+#[derive(Serialize, Deserialize)]
+struct BlastRec {
+    source: EntityId,
+    def: ContentKey,
+    weapon: ContentKey,
+    at: Vec3,
+    radius: Fixed,
+    reached: Fixed,
+    struck: Vec<EntityId>,
+}
+
+impl From<BlastRec> for Blast {
+    fn from(r: BlastRec) -> Blast {
+        Blast { source: r.source, def: r.def, weapon: r.weapon, at: r.at, radius: r.radius, reached: r.reached }
+    }
+}
+
+impl From<Blast> for BlastRec {
+    fn from(b: Blast) -> BlastRec {
+        BlastRec { source: b.source, def: b.def, weapon: b.weapon, at: b.at, radius: b.radius, reached: b.reached, struck: Vec::new() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +359,6 @@ impl State {
                     && !units.contains(blast.source)
                     && blast.reached >= Fixed::ZERO
                     && blast.radius > blast.reached
-                    && blast.hit.windows(2).all(|w| w[0] < w[1])
                     && db
                         .and_then(|db| db.unit(blast.def))
                         .and_then(|def| def.self_destruct_blast)
@@ -1111,7 +1140,6 @@ impl Sim {
                     at: caster.pos,
                     radius,
                     reached: Fixed::ZERO,
-                    hit: Vec::new(),
                 });
             }
         }
@@ -1120,28 +1148,35 @@ impl Sim {
     }
 
     fn step_a2_blasts(&mut self, db: &ContentDb) {
+        let ticks = Fixed::from_int(TICK_HZ as i32);
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let Some(rule) = db.unit(blast.def).and_then(|d| d.self_destruct_blast) else {
                 continue;
             };
-            let step = (rule.rate / Fixed::from_int(TICK_HZ as i32)).max(Fixed::from_bits(1));
+            let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
+            // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,
+            // read from the executable, static; its range not established) is not applied.
+            let per_tick = rule.damage / ticks;
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                let Err(index) = blast.hit.binary_search(&target.id) else {
+                let (dx, dz) = (target.pos.x - blast.at.x, target.pos.z - blast.at.z);
+                let d = (dx * dx + dz * dz).sqrt();
+                let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
+                let hull = per_tick * share;
+                if hull <= Fixed::ZERO {
                     continue;
-                };
-                blast.hit.insert(index, target.id);
+                }
                 self.events.push(SimEvent::Hit {
                     target: target.id,
                     by: blast.source,
                     weapon: blast.weapon,
                     facing: facing(target.heading, target.pos, blast.at),
                     shield: Fixed::ZERO,
-                    hull: rule.damage,
+                    hull,
                     at: target.pos,
                 });
             }

@@ -774,6 +774,12 @@ pub(super) fn active(
                 let units = super::commands::alert_units(&feed, &feed.own_selection());
                 !units.is_empty() && units.into_iter().all(|id| super::commands::alert_level(&feed, id) == *level)
             }
+            // Pressed while every selected unit that mounts one counts down (read from the
+            // executable, static).
+            Act::SelfDestruct => {
+                let units = super::commands::self_destruct_units(&feed);
+                !units.is_empty() && units.into_iter().all(|(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot))
+            }
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)
                     || feed.view.point_defence_on(id, *slot)),

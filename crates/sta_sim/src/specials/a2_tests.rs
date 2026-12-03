@@ -600,7 +600,7 @@ fn a2_holding_beam_boards_and_releases_a_live_target() {
 }
 
 #[test]
-fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
+fn a2_self_destruct_blast_survives_save() {
     let mut sim = world();
     let caster = spawn(&mut sim, "caster", 0, 0);
     let near = spawn(&mut sim, "target", 1, 75);
@@ -618,8 +618,87 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
         assert_eq!(a.view.digest, b.view.digest);
         assert_eq!(a.events, b.events);
     }
-    assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(160));
+    assert!(sim.view().unit(near).unwrap().hull[0] < fixed(200));
     assert_eq!(sim.view().unit(far).unwrap().hull[0], fixed(200));
+}
+
+/// A slow shockwave in both games: its ring grows at twice `rate` and every tick hurts each craft
+/// it has reached by `damageBase x (1 - d / ring) / TICK_HZ`, own units included, so a unit's
+/// whole loss is the integral `D x [(T - d/v) - (d/v) ln(T v / d)]` (v = 2 rate, T = max / v).
+#[test]
+fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut caster = ship("caster", &["destruct"]);
+        caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
+            damage: fixed(40),
+            radius_factor: fixed(2),
+            rate: fixed(10),
+        });
+        let mut target = ship("target", &[]);
+        target.hull = fixed(1000);
+        let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
+        destruct.energy_cost = Fixed::ZERO;
+        destruct.a2_special.as_mut().unwrap().duration = 1;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(caster).unit(target).weapon(destruct).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        // Max radius 400, so these sit at 0.3, 0.6, 0.9 and 1.1 of it.
+        let at = [120, 240, 360, 440];
+        let enemies = at.map(|x| spawn(&mut sim, "target", 1, x));
+        let friend = spawn(&mut sim, "target", 0, -120);
+        sim.step(&[cast(0, caster, 0, Target::None)]);
+        while sim.view().unit(caster).is_some() {
+            sim.step(&[]);
+            assert!(sim.view().tick < 10);
+        }
+        let start = sim.view().tick;
+        let mut first_hit = None;
+        for _ in 0..(21 * sta_core::TICK_HZ) {
+            let out = sim.step(&[]);
+            if first_hit.is_none() && out.events.iter().any(|e| matches!(e, SimEvent::Hit { target, .. } if *target == enemies[0])) {
+                first_hit = Some(out.view.tick - start);
+            }
+        }
+        let lost = |id| (fixed(1000) - sim.view().unit(id).unwrap().hull[0]).to_f32() as f64;
+        let losses = enemies.map(lost);
+        let expected = |d: f64| {
+            let (v, t) = (20.0, 20.0);
+            40.0 * ((t - d / v) - (d / v) * (t * v / d).ln())
+        };
+        for (i, &d) in at.iter().enumerate().take(3) {
+            let want = expected(f64::from(d));
+            assert!((losses[i] - want).abs() <= want * 0.03 + 0.5, "{profile:?}: at {d} lost {} not {want}", losses[i]);
+        }
+        assert!(losses[0] > losses[1] && losses[1] > losses[2] && losses[2] > 0.0, "{profile:?}: {losses:?}");
+        assert_eq!(losses[3], 0.0, "{profile:?}: beyond the max radius");
+        assert!((lost(friend) - losses[0]).abs() < 1e-6, "{profile:?}: own units take the same");
+        // The ring reaches 120 after 6 s at 20 units per second.
+        let first = first_hit.unwrap();
+        let six = 6 * u64::from(sta_core::TICK_HZ);
+        assert!((six - 1..=six + 1).contains(&first), "{profile:?}: first hit after {first} ticks");
+    }
+}
+
+#[test]
+fn self_destruct_toggles_per_unit_at_each_units_own_slot() {
+    let db = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+        .unit(ship("first", &["destruct"]))
+        .unit(ship("second", &["inhibitor", "destruct"]))
+        .weapon(special("destruct", A2Effect::SelfDestruct(fixed(120)), A2Target::Immediate, false))
+        .weapon(special("inhibitor", A2Effect::Myotron, A2Target::Immediate, true))
+        .build().unwrap();
+    let mut sim = setup(db);
+    let first = spawn(&mut sim, "first", 0, 0);
+    let second = spawn(&mut sim, "second", 0, 300);
+    // One press of a mixed selection: one order per slot, each unit at its own.
+    let out = sim.step(&[cast(0, first, 0, Target::None), cast(0, second, 1, Target::None)]);
+    assert!(super::a1_special_active(&out.view, first, 0));
+    assert!(super::a1_special_active(&out.view, second, 1));
+    // The next press cancels each running countdown on its own unit.
+    let out = sim.step(&[cast(0, first, 0, Target::None)]);
+    assert!(!super::a1_special_active(&out.view, first, 0));
+    assert!(super::a1_special_active(&out.view, second, 1));
 }
 
 /// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
