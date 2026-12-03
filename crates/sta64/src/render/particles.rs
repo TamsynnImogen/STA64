@@ -3,8 +3,10 @@
 //! Rules follow Armada II Refit's reading of the engine
 //! (`render3d/src/mods/particles/`, MIT; `spec-particles.md` there):
 //!
-//! - **Spray**: at most one particle per frame; a timer counts down by the frame
-//!   time and fires when it drops below zero. The particle flies along the node's
+//! - **Spray**: at most one particle per rendered frame; a timer counts down by the
+//!   frame time and fires when it drops below zero (the engine runs an emitter with
+//!   the time since the last rendered frame; Armada I has no detail-level rate
+//!   factor; read from the executable, static). The particle flies along the node's
 //!   +Z, tilted by a random pitch and yaw within the spread, at `velocity` units per
 //!   second for `lifespan` seconds.
 //! - **Cloud**: the owner's list is kept filled to `particle_count`. Particles start
@@ -58,6 +60,7 @@ pub enum Blend {
 }
 
 /// An `@emitter` resolved with its sprite node's look.
+#[derive(Clone)]
 pub struct Template {
     kind: EmitterType,
     speed: f32,
@@ -186,11 +189,56 @@ pub fn simulate(
             em.rng.0 = Some(Rng((key % 429_397_397) as u32));
         }
     }
-    sys.acc += (clock.frame_dt() as f64).min(0.25);
+    let frame = (clock.frame_dt() as f64).min(0.25);
+    fire_sprays(&mut sys, frame as f32, &mut emitters);
+    sys.acc += frame;
     while sys.acc >= AnimClock::SUBSTEP {
         sys.acc -= AnimClock::SUBSTEP;
         substep(&mut sys, AnimClock::SUBSTEP as f32, &mut emitters);
     }
+}
+
+/// The node's axes in world space. Our transforms are Z-mirrored SOD transforms, so the SOD node's +Z is the Bevy
+/// node's -Z.
+fn axes(gt: &GlobalTransform) -> (Vec3, Vec3, Vec3) {
+    (
+        gt.transform_vector(Vec3::X).normalize_or(Vec3::X),
+        gt.transform_vector(Vec3::Y).normalize_or(Vec3::Y),
+        gt.transform_vector(Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
+    )
+}
+
+/// Each shown spray emitter's timer runs down by the frame time `dt`; one below zero fires one particle.
+fn fire_sprays(sys: &mut Particles, dt: f32, emitters: &mut Query<(&mut Emitter, &GlobalTransform, &InheritedVisibility)>) {
+    for (mut em, gt, vis) in emitters.iter_mut() {
+        if !vis.get() || em.tpl.kind != EmitterType::Spray {
+            continue;
+        }
+        let tpl = em.tpl.clone();
+        let Some(mut rng) = em.rng.0.take() else { continue };
+        em.timer -= dt;
+        if em.timer < 0.0 {
+            em.timer = if dt < tpl.period { em.timer + tpl.period } else { tpl.period };
+            let (rx, ry, rz) = axes(gt);
+            let d = if tpl.spread > 0.0 {
+                let a = tpl.spread * rng.signed();
+                let b = tpl.spread * rng.signed();
+                let _ = rng.signed(); // the engine draws a third angle it never uses
+                rx * (a.cos() * b.sin()) - ry * a.sin() + rz * (a.cos() * b.cos())
+            } else {
+                rz
+            };
+            let at = gt.translation();
+            sys.parts.push(Particle { owner: em.owner, tpl: tpl.clone(), pos: at, vel: d.normalize_or(rz), centre: at, age: 0.0 });
+        }
+        em.rng.0 = Some(rng);
+    }
+}
+
+/// A particle's half size at `age`: the sprite node's size plus `expansion_rate` times the age, per axis (a negative
+/// rate shrinks it; not drawn at 0 or below).
+fn half_size(t: &Template, age: f32) -> [f32; 2] {
+    [t.size[0] + t.growth * age, t.size[1] + t.growth * age]
 }
 
 fn substep(sys: &mut Particles, dt: f32, emitters: &mut Query<(&mut Emitter, &GlobalTransform, &InheritedVisibility)>) {
@@ -214,6 +262,7 @@ fn substep(sys: &mut Particles, dt: f32, emitters: &mut Query<(&mut Emitter, &Gl
     for p in &sys.parts {
         *counts.entry(p.owner).or_default() += 1;
     }
+    // Clouds keep their lists filled (sprays fire once per frame, in `fire_sprays`).
     for (mut em, gt, vis) in emitters.iter_mut() {
         if !vis.get() {
             continue;
@@ -221,37 +270,8 @@ fn substep(sys: &mut Particles, dt: f32, emitters: &mut Query<(&mut Emitter, &Gl
         let tpl = em.tpl.clone();
         let Some(mut rng) = em.rng.0.take() else { continue };
         let at = gt.translation();
-        // Node axes in world space. Our transforms are Z-mirrored SOD transforms,
-        // so the SOD node's +Z is the Bevy node's -Z.
-        let (rx, ry, rz) = (
-            gt.transform_vector(Vec3::X).normalize_or(Vec3::X),
-            gt.transform_vector(Vec3::Y).normalize_or(Vec3::Y),
-            gt.transform_vector(Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
-        );
         match tpl.kind {
-            EmitterType::Spray => {
-                em.timer -= dt;
-                if em.timer < 0.0 {
-                    em.timer = if dt < tpl.period { em.timer + tpl.period } else { tpl.period };
-                    let d = if tpl.spread > 0.0 {
-                        let a = tpl.spread * rng.signed();
-                        let b = tpl.spread * rng.signed();
-                        let _ = rng.signed(); // the engine draws a third angle it never uses
-                        rx * (a.cos() * b.sin()) - ry * a.sin() + rz * (a.cos() * b.cos())
-                    } else {
-                        rz
-                    };
-                    let owner = em.owner;
-                    sys.parts.push(Particle {
-                        owner,
-                        tpl: tpl.clone(),
-                        pos: at,
-                        vel: d.normalize_or(rz),
-                        centre: at,
-                        age: 0.0,
-                    });
-                }
-            }
+            EmitterType::Spray => {}
             EmitterType::Cloud => {
                 let n = counts.entry(em.owner).or_default();
                 let mut guard = 0;
@@ -318,8 +338,7 @@ pub fn draw(
     let mut geo: HashMap<(String, Blend), Geo> = HashMap::new();
     for p in &sys.parts {
         let t = &p.tpl;
-        let hx = t.size[0] + t.growth * p.age;
-        let hy = t.size[1] + t.growth * p.age;
+        let [hx, hy] = half_size(t, p.age);
         if hx <= 0.0 || hy <= 0.0 {
             continue;
         }
@@ -466,6 +485,41 @@ mod tests {
         assert!(!sys.parts.is_empty());
         out.extend(sys.parts.iter().flat_map(|p| [p.pos.x, p.pos.y, p.pos.z, p.age]));
         out
+    }
+
+    /// Particles a spray of `period` has fired after `frames` bench frames of `step` seconds, and where they are, with
+    /// the emitter moved along x by 10 a frame.
+    fn sprays(period: f32, frames: usize, step: f64) -> Vec<Vec3> {
+        let mut app = App::new();
+        app.insert_resource(AnimClock::new(ClockMode::Bench { step }, 7)).init_resource::<Particles>().add_systems(Update, simulate);
+        let owner = app.world_mut().spawn_empty().id();
+        let tpl = Arc::new(Template { period, speed: 0.0, spread: 0.0, life: 100.0, ..Arc::unwrap_or_clone(template(EmitterType::Spray)) });
+        let em = app.world_mut().spawn((Emitter { tpl, owner, timer: 0.0, rng: Default::default() }, GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE)).id();
+        for i in 0..frames {
+            *app.world_mut().get_mut::<GlobalTransform>(em).unwrap() = GlobalTransform::from_xyz(10.0 * i as f32, 0.0, 0.0);
+            app.update();
+        }
+        app.world().resource::<Particles>().parts.iter().map(|p| p.pos).collect()
+    }
+
+    #[test]
+    fn a_spray_fires_at_most_once_per_rendered_frame_and_its_particles_stay_where_they_were_born() {
+        // A period of 0 fires every frame, at 30 and at 60 frames a second alike.
+        assert_eq!(sprays(0.0, 30, 1.0 / 30.0).len(), 30);
+        assert_eq!(sprays(0.0, 60, 1.0 / 60.0).len(), 60);
+        // A period longer than a frame fires every few frames.
+        assert_eq!(sprays(0.03, 60, 1.0 / 60.0).len(), 30);
+        assert_eq!(sprays(0.03, 30, 1.0 / 30.0).len(), 30);
+        // Each particle stays at the place the emitter had when it fired (it does not move with it).
+        let at = sprays(0.0, 5, 1.0 / 60.0);
+        assert_eq!(at.iter().map(|p| p.x).collect::<Vec<_>>(), [0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn a_particle_grows_or_shrinks_by_its_expansion_rate() {
+        let t = Template { size: [3.5, 3.0], growth: -1.0, ..Arc::unwrap_or_clone(template(EmitterType::Spray)) };
+        assert_eq!(half_size(&t, 0.0), [3.5, 3.0]);
+        assert_eq!(half_size(&t, 0.5), [3.0, 2.5]);
     }
 
     #[test]

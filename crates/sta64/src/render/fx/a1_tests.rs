@@ -18,8 +18,10 @@ chainspr tex_chain 0 0 32 32 @anim=flip2\n\
 alphaspr tex_alpha 0 32 32 32\n\
 @animation flip2\noffset 2 1.0 step\n@auto=row\n@keyframes\n";
 
+/// [`TABLE`] with the chain pulsar's trail emitter (the gemini's is left out).
 fn table() -> SpriteTable {
-    SpriteTable::parse(TABLE.as_bytes())
+    let trail = format!("@sprite_node dotnode chainspr const (2,2) (1,1,1) billboard\n@emitter {CHAIN_PULSAR_TRAIL}\ntype=spray\nsprite=dotnode\nfiring_period=0.0\nlifespan=0.5\n@end_emitter\n");
+    SpriteTable::parse(format!("{TABLE}{trail}").as_bytes())
 }
 
 fn special(odf: &str, class: &str, kind: A1SpecialKind, sprite: Option<&str>, radius: Option<f32>) -> WeaponDef {
@@ -176,6 +178,28 @@ fn under_refit_a_chain_pulsar_and_under_stock_a_mine_keep_the_quad() {
         }
         assert!(drawn > 0, "{profile:?} {weapon}: the quad is drawn");
     }
+}
+
+#[test]
+fn under_stock_the_chain_pulsar_carries_its_trail_emitter_where_it_is_drawn() {
+    let mut stock = app(RenderProfile::Stock, "w_chain");
+    for _ in 0..6 {
+        stock.update();
+    }
+    let mut q = stock.world_mut().query::<(Entity, &PoseSprite, &Transform, &Emitter)>();
+    let rows: Vec<_> = q.iter(stock.world()).map(|(e, p, t, em)| (e, em.owner, p.at, t.translation)).collect();
+    let [(entity, owner, at, translation)] = rows[..] else { panic!("one shot with its emitter: {}", rows.len()) };
+    assert_eq!(owner, entity, "the shot owns its particles");
+    assert_eq!(translation, at);
+    // Without the entry in the sprite tables a shot has no trail, and the Remaster look none at all.
+    let t = table();
+    assert!(trail(A1SpecialKind::ChainPulsar, &t).is_some());
+    assert!(trail(A1SpecialKind::Gemini, &t).is_none());
+    let mut refit = app(RenderProfile::Refit, "w_chain");
+    for _ in 0..6 {
+        refit.update();
+    }
+    assert_eq!(refit.world_mut().query::<&Emitter>().iter(refit.world()).count(), 0);
 }
 
 #[test]
