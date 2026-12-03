@@ -421,3 +421,116 @@ fn the_pieces_are_cut_before_the_unit_sync_removes_the_unit() {
     // The unit really did leave: its entity is gone from the table.
     assert!(app.world().resource::<SimEntities>().0.get(&EntityId(5)).is_none());
 }
+
+/// Opt-in real-GPU frame test (`STA64_GPU_TESTS=1` and a hardware adapter; `STA64_GPU_OUT` keeps the PNGs outside the
+/// repository): an authored flat hull, seen from above, explodes; one second of game time later its pieces are drawn
+/// away from where the hull was, through the real extraction and pipelines, with no panic from their render-only meshes
+/// (the case of #1426).
+#[test]
+fn the_frame_after_an_explosion_shows_the_pieces_away_from_the_units_place_on_gpu() {
+    use bevy::camera::RenderTarget;
+    use bevy::core_pipeline::tonemapping::Tonemapping;
+    use bevy::render::RenderPlugin;
+    use bevy::render::render_resource::TextureFormat;
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    use bevy::window::ExitCondition;
+    use std::sync::Mutex;
+    const SIZE: u32 = 128;
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let _serial = crate::bench::frames::gpu_serial();
+    let chunks = ChunkCfg { size_factor: Some(fx(0.05)), max_velocity: Some(fx(60.0)), lifetime_average: Some(fx(30.0)), lifetime_deviation: Some(fx(0.0)), max_angular_velocity: Some(fx(1.0)), ..Default::default() };
+    let db = ContentBuilder::default().profile(Profile::Sta2Classic).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap().with_explosions(ExplosionTable::from_parts(std::iter::empty(), std::iter::empty(), chunks));
+    let text = format!(
+        "{{ units: [ {{ id: 5, def: \"t_ship\", owner: 1, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }} ], events: [{}] }}",
+        exploded(45)
+    );
+    let src = ScriptedSource::from_json5(&text, &db).unwrap();
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    app.insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+        .add_plugins(SimLinkPlugin)
+        .init_resource::<SimEntities>()
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SimLink::new(Box::new(src), Box::new(LocalRouter::new()), PlayerId(0)))
+        .insert_resource(RenderProfile::Stock)
+        .add_plugins(StockHullPiecesPlugin);
+    configure_sets(&mut app);
+    let mut image = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    app.world_mut().spawn((Camera3d::default(), RenderTarget::from(target.clone()), Msaa::Off, Tonemapping::None, Transform::from_xyz(0.0, 300.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z)));
+    // The hull: an 80 by 80 grid about the unit's place, drawn white and unlit from both sides.
+    let tris = grid(8, 10.0);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, tris.iter().flat_map(|t| t.positions).collect::<Vec<_>>());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, tris.iter().flat_map(|t| t.normals).collect::<Vec<_>>());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, tris.iter().flat_map(|t| t.uvs).collect::<Vec<_>>());
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+    let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::WHITE, unlit: true, double_sided: true, cull_mode: None, ..default() });
+    let root = app.world_mut().spawn((Transform::default(), Visibility::default())).id();
+    app.world_mut().spawn((HullPart::default(), HullTriangles(tris.into()), Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(-40.0, 0.0, -40.0), Visibility::default(), ChildOf(root)));
+    app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(5), root);
+    app.finish();
+    app.cleanup();
+    for _ in 0..4 {
+        app.update();
+    }
+    let adapter = app
+        .world()
+        .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+        .cloned()
+        .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()));
+    let Some(adapter) = adapter else { return };
+    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+        eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
+        return;
+    }
+    let shoot = |app: &mut App, name: &str| -> Vec<bool> {
+        let out = Arc::new(Mutex::new(None::<Image>));
+        let sink = Arc::clone(&out);
+        app.world_mut().spawn(Screenshot::image(target.clone())).observe(move |shot: On<ScreenshotCaptured>| {
+            *sink.lock().unwrap() = Some(shot.image.clone());
+        });
+        for _ in 0..240 {
+            app.update();
+            if out.lock().unwrap().is_some() {
+                break;
+            }
+        }
+        let img = out.lock().unwrap().clone().expect("a capture").try_into_dynamic().unwrap().to_rgba8();
+        if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
+            std::fs::create_dir_all(&dir).unwrap();
+            img.save(std::path::Path::new(&dir).join(format!("hull-pieces-{name}.png"))).unwrap();
+        }
+        img.pixels().map(|p| p.0[0] > 64).collect()
+    };
+    let hull = shoot(&mut app, "before");
+    assert!(pieces(&mut app).is_empty(), "the capture came before the explosion");
+    let lit = |mask: &[bool]| mask.iter().filter(|&&p| p).count();
+    assert!(lit(&hull) > 200, "the hull is drawn: {} pixels", lit(&hull));
+    let mut frames = 0;
+    while pieces(&mut app).is_empty() && frames < 120 {
+        app.update();
+        frames += 1;
+    }
+    assert!(!pieces(&mut app).is_empty(), "the explosion threw pieces");
+    // The unit sync takes the unit away in the game; here by hand.
+    app.world_mut().entity_mut(root).despawn();
+    for _ in 0..TICK_HZ {
+        app.update();
+    }
+    let after = shoot(&mut app, "after");
+    let away = hull.iter().zip(&after).filter(|&(&h, &a)| a && !h).count();
+    eprintln!("hull {} pixels; after {} pixels, {away} of them away from the hull's place", lit(&hull), lit(&after));
+    assert!(away > 50, "pieces are drawn away from the unit's place: {away} pixels");
+}

@@ -249,7 +249,7 @@ fn pending_destroyed_monitors_keep_handle_identity_across_receipts() {
     assert_eq!(unrelated_death.len(), 1);
     assert_eq!(
         unrelated_death[0].kind,
-        CommandKind::Edit(Edit::Kill(unrelated))
+        CommandKind::Edit(Edit::Remove(unrelated))
     );
     first.append(&mut unrelated_death);
 

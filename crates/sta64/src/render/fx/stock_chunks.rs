@@ -430,7 +430,7 @@ fn spawn_pieces(
                     return None;
                 }
                 let material = source.map(|s| s.source.clone()).or_else(|| standard.map(|m| m.0.clone()))?;
-                Some(Part { tris: &tris.0, at: *at, material })
+                Some(Part { tris: &tris.0[..], at: *at, material })
             })
             .collect();
         let model_radius = bounding_radius(drawn.iter().flat_map(|p| p.tris.iter().flat_map(|t| t.positions).map(|q| p.at.transform_point(Vec3::from(q)))));
@@ -438,36 +438,36 @@ fn spawn_pieces(
         for part in &drawn {
             let (scale, rotation, _) = part.at.to_scale_rotation_translation();
             let world_scale = scale.max_element().max(f32::EPSILON);
-            let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| {
+            let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| -> Entity {
                 let (mesh, centre, radius) = piece_mesh(part.tris, faces);
                 let m = match rules {
                     ChunkRules::Armada2 { .. } => motion_a2(rng, &settings, model_radius, radius * world_scale),
                     ChunkRules::Armada1 => motion_a1(rng, &settings),
                 };
                 let origin = part.at.transform_point(centre);
-                let e = cmds
-                    .spawn((
-                        HullPiece { born, life: m.life, origin, velocity: m.velocity, rotation, spin: m.spin },
-                        Mesh3d(meshes.add(mesh)),
-                        MeshMaterial3d(part.material.clone()),
-                        Transform { translation: origin, rotation, scale },
-                        Visibility::default(),
-                    ))
-                    .id();
-                live.alive.push_back(e);
+                cmds.spawn((
+                    HullPiece { born, life: m.life, origin, velocity: m.velocity, rotation, spin: m.spin },
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(part.material.clone()),
+                    Transform { translation: origin, rotation, scale },
+                    Visibility::default(),
+                ))
+                .id()
             };
             match rules {
                 ChunkRules::Armada2 { .. } => {
                     for faces in cut(part.tris, settings.size_factor * model_radius / world_scale, &mut rng) {
                         live.check(&mut cmds);
-                        spawn(&mut cmds, &mut rng, &faces);
+                        let piece = spawn(&mut cmds, &mut rng, &faces);
+                        live.alive.push_back(piece);
                     }
                 }
                 ChunkRules::Armada1 => {
                     for (face, n) in a1_counts(part.tris.len(), settings.density).into_iter().enumerate() {
                         live.check(&mut cmds);
                         for _ in 0..n {
-                            spawn(&mut cmds, &mut rng, &[face]);
+                            let piece = spawn(&mut cmds, &mut rng, &[face]);
+                            live.alive.push_back(piece);
                         }
                     }
                 }

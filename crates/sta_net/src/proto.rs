@@ -2207,11 +2207,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-<<<<<<< HEAD
-        assert_eq!(PROTOCOL_VERSION, 38);
-=======
         assert_eq!(PROTOCOL_VERSION, 44);
->>>>>>> df84b76c ([FIX-1433] WIP: removal cause on Destroyed, Edit::Remove, per-profile hull piece rules)
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2219,9 +2215,15 @@ mod tests {
         );
     }
 
+<<<<<<< HEAD
     /// Pinned with protocol 38 (#1484's stored crew and hull of map objects): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
     const GOLDEN: u64 = 16818750994380436840;
+=======
+    /// Pinned with protocol 44 (#1433's removal cause): the header carries the number,
+    /// so a new number changes this value too (run the test, copy the left side).
+    const GOLDEN: u64 = 16342655945974963052;
+>>>>>>> 8d59f860 ([FIX-1433] Protocol golden, mission removal tests, GPU frame test)
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

@@ -181,7 +181,7 @@ fn build_object_queues_a_spawn_and_its_handle_resolves_after_the_receipt() {
     let r: (bool, i64) = rt.eval("return A2.RecruitSpecialForces('fx_cruiser', 1, 0)").unwrap();
     assert_eq!(r, (true, i64::from(id.0)));
     rt.eval::<()>("A2.RemoveObject(h)").unwrap();
-    assert!(matches!(rt.take_commands().last().unwrap().kind, CommandKind::Edit(Edit::Kill(k)) if k == id));
+    assert!(matches!(rt.take_commands().last().unwrap().kind, CommandKind::Edit(Edit::Remove(k)) if k == id));
 }
 
 #[test]
