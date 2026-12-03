@@ -119,6 +119,29 @@ pub(super) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
     dx.abs() <= r && dz.abs() <= r && dx * dx <= r * r - dz * dz
 }
 
+/// Which units an area pick or a seeking special may take, by the caster's
+/// relation to each unit's owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Ally,
+    Enemy,
+    /// Armada I mines: every owner except a mutual ally, so neutral owners
+    /// and one-sided allies too (read from the executable, static; measured).
+    NotConfirmedAlly,
+    Any,
+}
+
+impl Pick {
+    /// A launcher's `hitCondition`: 1 allies, 2 enemies, anything else all.
+    fn from_condition(condition: u32) -> Self {
+        match condition {
+            1 => Pick::Ally,
+            2 => Pick::Enemy,
+            _ => Pick::Any,
+        }
+    }
+}
+
 fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
     match (kind, relation, craft) {
         (Kind::Gemini, Relation::Ally, true) => w.base.targets.allied_craft.unwrap_or(true),
@@ -706,14 +729,14 @@ impl Sim {
             (Kind::Mines, Target::None) => self.specials.a1.launch(new_flight(None, launch_until)),
             (Kind::ChainPulsar, Target::None) => {
                 let first = self
-                    .a1_area_targets(db, u.owner, u.id, u.pos, w.range, 2)
+                    .a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Enemy)
                     .first()
                     .copied();
                 self.specials.a1.launch(new_flight(first, launch_until));
             }
             (Kind::EngineOverload | Kind::ShieldDisruptor, Target::None) => {
                 let targets =
-                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, data.hit_condition);
+                    self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::from_condition(data.hit_condition));
                 for target in targets.into_iter().take(data.limit as usize) {
                     if data.kind == Kind::EngineOverload {
                         self.specials
@@ -754,7 +777,7 @@ impl Sim {
                         at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z
                     }) =>
             {
-                let ids = self.a1_area_targets(db, u.owner, u.id, at, data.radius, 2);
+                let ids = self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy);
                 for id in ids {
                     self.specials
                         .a1
@@ -785,7 +808,7 @@ impl Sim {
         caster: EntityId,
         at: Vec3,
         radius: Fixed,
-        condition: u32,
+        pick: Pick,
     ) -> Vec<EntityId> {
         let dip = Diplomacy::new(&self.players, &self.relations);
         let mut targets: Vec<_> = self
@@ -795,10 +818,11 @@ impl Sim {
                 t.id != caster
                     && eligible(t, db)
                     && !t.flags.contains(UnitFlags::CLOAKED)
-                    && match condition {
-                        1 => dip.view(owner, t.owner) == Relation::Ally,
-                        2 => dip.is_enemy(owner, t.owner),
-                        _ => true,
+                    && match pick {
+                        Pick::Ally => dip.view(owner, t.owner) == Relation::Ally,
+                        Pick::Enemy => dip.is_enemy(owner, t.owner),
+                        Pick::NotConfirmedAlly => !dip.confirmed_ally(owner, t.owner),
+                        Pick::Any => true,
                     }
                     && in_range(at, t.pos, radius)
             })
@@ -885,13 +909,15 @@ impl Sim {
         data: A1SpecialDef,
     ) -> bool {
         if f.target.is_none() && matches!(data.kind, Kind::Mines | Kind::ChainPulsar) {
-            let radius = if data.kind == Kind::Mines || !f.visited.is_empty() {
-                data.radius
+            let (radius, pick) = if data.kind == Kind::Mines {
+                (data.radius, Pick::NotConfirmedAlly)
+            } else if !f.visited.is_empty() {
+                (data.radius, Pick::Enemy)
             } else {
-                w.range
+                (w.range, Pick::Enemy)
             };
             f.target = self
-                .a1_area_targets(db, f.owner, f.caster, f.at, radius, 2)
+                .a1_area_targets(db, f.owner, f.caster, f.at, radius, pick)
                 .into_iter()
                 .find(|id| !f.visited.contains(id));
         }
@@ -899,8 +925,10 @@ impl Sim {
             return f.visited.is_empty();
         };
         let Some(target) = self.units.get(id).filter(|t| eligible(t, db)) else {
+            // A mine whose target is gone is spent; it does not look for
+            // another (read from the executable, static).
             f.target = None;
-            return matches!(data.kind, Kind::Mines | Kind::ChainPulsar);
+            return data.kind == Kind::ChainPulsar;
         };
         let (dir, distance) = crate::combat::weapons::flat(f.at, target.pos);
         let speed = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
@@ -915,6 +943,10 @@ impl Sim {
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         match data.kind {
             Kind::Mines | Kind::ChainPulsar => {
+                // A mine detects by the unit's centre point, not its footprint,
+                // and hurts only the unit it acquired: the ordnance's `radius`
+                // is the shot's size, not a blast (read from the executable,
+                // static; measured).
                 // The original adds n times the modifier after hit n.
                 let n = f.visited.len() as i128;
                 let steps = n * (n + 1) / 2;
