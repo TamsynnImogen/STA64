@@ -1,30 +1,44 @@
-//! Armada I's bridge scene: where a mission's `PlayBridgeMovie` clip plays.
+//! Armada I's bridge scene: the race's bridge picture, with a mission's `PlayBridgeMovie` clip or the
+//! running cutscene in its screen opening.
 //!
-//! **Rule.** `PlayBridgeMovie` draws into the bridge display's screen rectangle and
+//! **What the opening shows** (read from the executable, static; each row also seen on the original):
+//!
+//! | `ShowBridgeScene` | `ShowBridgeOnScreen` | clip | picture |
+//! |---|---|---|---|
+//! | on | off | any | frame; the cutscene re-rendered in the opening ([`view`]), over a clip |
+//! | on | on | playing | frame; the clip stretched to the opening |
+//! | on | on | none | frame; what the opening showed last, still (black if nothing yet) |
+//! | off | any | playing | the clip at the opening's place over the full-window cutscene, no frame |
+//! | off | any | none | nothing: the cutscene fills the window |
+//!
+//! The original's bridge belongs to the cineractive view, so STA64 draws the frame without a clip only
+//! while a cineractive is on; outside one a clip plays framed as before, whatever
+//! `ShowBridgeOnScreen` says. `PlayBridgeMovie` draws into the bridge display's screen rectangle and
 //! `PlayCinematicMovie` into the HUD's cinematic panel (read from the executable, static). STA64's
-//! Armada I mission API exposes only the first, and the bridge display belongs to the cineractive
-//! view, which has no HUD. STA64 therefore plays an Armada I mission's in-panel movie here
-//! ([`BridgeScreen`]) and leaves the HUD's panel to Armada II.
+//! Armada I mission API exposes only the first, so it plays an Armada I mission's in-panel movie here
+//! ([`BridgeScreen`]) and leaves the HUD's panel to Armada II. Other games' bridges: not examined.
 //!
-//! **Layout.** STA64 lays the scene out on the cfg canvas ([`CANVAS`] by default), stretches the clip
-//! to [`movie_rect`] (read from the executable, static) and draws the frame art over it with
-//! [`WINDOW_KEY`] keyed transparent (interim, not measured). The frame is the race's
-//! `<p>bridge_panel` sprite (`<p>bridgeBackground`, `<p>bridgeBackgroundSize` and
-//! `<p>bridgeBackground_<n>` of the gui cfg; `<p>` by the bridge type of `SetBridgeSceneRace`). The
-//! group keeps its aspect and is centred as a whole on other window aspects (the stock look rule,
-//! ADR 0008; the player's decision of 2026-11-19: "i'd like the bridge sprites to be centered on the
-//! screen in letterbox format"), black around it, bars left and right or above and below (what the
-//! original draws in the bars is **not measured**). One transform ([`SceneFit`]) places the pieces and
-//! the clip, with every edge on a whole physical pixel. The
-//! animated `<p>bridgeLayer<n>` lights are not drawn yet (TODO.md).
+//! **Layout.** STA64 lays the scene out on the cfg canvas ([`CANVAS`] by default), places the opening at
+//! [`movie_rect`] (read from the executable, static) and draws the frame art over it with
+//! [`WINDOW_KEY`] keyed transparent (measured). The frame is the race's `<p>bridge_panel` sprite
+//! (`<p>bridgeBackground`, `<p>bridgeBackgroundSize` and `<p>bridgeBackground_<n>` of the gui cfg;
+//! `<p>` by the bridge type of `SetBridgeSceneRace`). The group keeps its aspect and is centred as a
+//! whole on other window aspects (the stock look rule, ADR 0008; the player's decision of 2026-11-19:
+//! "i'd like the bridge sprites to be centered on the screen in letterbox format"), black around it,
+//! bars left and right or above and below; nothing of the scene shows in the bars (the original is
+//! 4:3 only: measured). One transform ([`SceneFit`]) places the pieces and the opening, with every
+//! edge on a whole physical pixel. The animated `<p>bridgeLayer<n>` lights are part of this view in
+//! the original (read from the executable, static) and are not drawn yet (TODO.md).
 //!
-//! **Fallback.** No frame art (a mod without the sprites or the cfg keys, no install): the clip is
-//! drawn on black at its own aspect over the whole window, and the reason is logged once.
+//! **Fallback.** No frame art (a mod without the sprites or the cfg keys, no install): a clip is
+//! drawn on black at its own aspect over the whole window, the cutscene stays full window, and the
+//! reason is logged once.
 //!
-//! The frame is shown only while [`BridgeState::shown`] (`ShowBridgeScene`); without it the clip
-//! plays in its rectangle on black. The overlay covers the HUD and takes the pointer below it; it
-//! sits under the script's titles, objectives panel, fade, the pause box and the in-game menu
-//! ([`BRIDGE_SCENE_Z`]), so those stay visible and usable over it.
+//! The framed scene covers the HUD and takes the pointer below it; it sits under the script's titles,
+//! objectives panel, fade, the pause box and the in-game menu ([`BRIDGE_SCENE_Z`]), so those stay
+//! visible and usable over it.
+
+pub mod view;
 
 use std::collections::HashMap;
 
@@ -40,7 +54,8 @@ use super::gui_sprites::{self, GuiImageSampling, GuiSprites};
 use super::hud::HudConfig;
 use super::hud::layout::R;
 use super::hud::stock::layout::StockLayout;
-use super::presentation::BridgeState;
+use super::presentation::{BridgeState, CineractiveState, cutscene_running};
+use view::{BridgeLive, BridgeView};
 use crate::app::GameSet;
 use crate::media::{BridgeScreen, Movies};
 use crate::sim_link::ContentRes;
@@ -52,7 +67,7 @@ pub const CANVAS: Vec2 = Vec2::new(640.0, 480.0);
 /// Global z of the overlay: over the HUD (its panels are far below), under every presentation layer.
 pub const BRIDGE_SCENE_Z: i32 = 800;
 
-/// The colour STA64 keys transparent in the frame art (interim, not measured; applied to this art only).
+/// The colour keyed transparent in the frame art (measured; applied to this art only).
 const WINDOW_KEY: [u8; 3] = [255, 0, 255];
 
 /// The cfg key prefix of a bridge type: 1 Federation, 2 Klingon, 3 Romulan, 4 Borg, the default scene
@@ -67,7 +82,7 @@ pub fn prefix(race: Option<i32>) -> &'static str {
     }
 }
 
-/// Where the clip goes in the scene (`x y w h`), per bridge type; fixed in the executable
+/// The screen opening: where the clip or the live cutscene goes in the scene (`x y w h`), per bridge type; fixed in the executable
 /// (read from the executable, static), not in any data file. TODO: a cfg key for mods.
 pub fn movie_rect(race: Option<i32>) -> [f32; 4] {
     match race {
@@ -189,7 +204,7 @@ impl BridgeArt {
                 }
                 Err(e) if e.transient => return None,
                 Err(e) => {
-                    warn!("bridge scene: {}; the movie plays full screen on black", e.why);
+                    warn!("bridge scene: {}; no frame, a movie plays full screen on black", e.why);
                     self.by_prefix.insert(prefix, None);
                 }
             }
@@ -203,16 +218,18 @@ impl BridgeArt {
 pub struct BridgeOverlay {
     entity: Option<Entity>,
     built: Option<Built>,
+    /// The picture the opening showed last, which `ShowBridgeOnScreen` keeps once no clip plays.
+    last: Option<Handle<Image>>,
 }
 
-/// How the clip is laid out.
+/// How the scene is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// In its rectangle of the scene, the frame art over it.
+    /// The picture in the opening, the frame art over it, black around the group.
     Framed,
-    /// `ShowBridgeScene` is off: in its rectangle, black around.
+    /// `ShowBridgeScene` is off: the clip at the opening's place over the game picture.
     Bare,
-    /// No frame art: the whole window.
+    /// No frame art: the clip over the whole window, on black.
     Fullscreen,
 }
 
@@ -225,11 +242,34 @@ pub fn mode(shown: bool, art: bool) -> Mode {
     }
 }
 
+/// What the opening shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture {
+    /// The playing clip.
+    Clip,
+    /// The cutscene, rendered for the opening.
+    Live,
+    /// What it showed last, still.
+    Held,
+}
+
+/// The picture for the scene's state (the module's table), `None` when there is no scene to draw.
+pub fn picture(state: &BridgeState, cineractive: bool, clip: bool) -> Option<Picture> {
+    match (state.shown && cineractive, state.on_screen, clip) {
+        (true, false, _) => Some(Picture::Live),
+        (_, _, true) => Some(Picture::Clip),
+        (true, true, false) => Some(Picture::Held),
+        (false, _, false) => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Built {
     window: (u32, u32),
     race: Option<i32>,
     mode: Mode,
+    picture: Picture,
+    image: Option<AssetId<Image>>,
 }
 
 /// The clip's picture when there is no frame: fitted to the window as the picture's size is known.
@@ -309,32 +349,33 @@ fn stretched(mut n: ImageNode) -> ImageNode {
     n
 }
 
-/// Show the scene while a clip plays on the bridge screen, and remove it after.
+/// Draw the scene for the bridge calls, the cineractive and the clip, and remove it after.
 #[allow(clippy::too_many_arguments)]
 pub fn drive(
     mut commands: Commands,
     screen: Option<Res<BridgeScreen>>,
+    scene_view: Option<Res<BridgeView>>,
     movies: Option<Res<Movies>>,
-    state: Res<BridgeState>,
+    (state, cine): (Res<BridgeState>, Option<Res<CineractiveState>>),
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     hud: Option<Res<HudConfig>>,
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     mut art: ResMut<BridgeArt>,
     mut overlay: ResMut<BridgeOverlay>,
+    mut live: ResMut<BridgeLive>,
 ) {
     let busy = screen.as_ref().zip(movies.as_ref()).is_some_and(|(s, m)| m.panel_busy_for(&s.image));
-    if !busy {
-        if let Some(e) = overlay.entity.take() {
-            commands.entity(e).despawn();
-        }
-        overlay.built = None;
-        // The scene is gone: let go of the art (a mod switch or the next clip loads its own).
+    // The bridge is an Armada I picture: there is a screen only then.
+    let wanted = screen.as_ref().and(picture(&state, cutscene_running(cine), busy));
+    let Some(mut wanted) = wanted else {
+        remove(&mut commands, &mut overlay, &mut live);
+        // The scene is gone: let go of the art (a mod switch or the next scene loads its own).
         if !art.by_prefix.is_empty() {
             *art = BridgeArt::default();
         }
         return;
-    }
+    };
     let (Some(screen), Some(window), Some(mut images)) = (screen, window, images) else { return };
     // Physical pixels: every edge of the scene is snapped to one (see [`SceneFit`]); the overlay's
     // fractions are of the same window whatever the scale factor or UI scale.
@@ -347,7 +388,26 @@ pub fn drive(
     let gui = hud.as_ref().and_then(|h| h.gui.as_ref());
     let pieces = if state.shown { art.get(key, gui, mounted.as_ref().map(|m| &m.0), &mut images) } else { None };
     let mode = mode(state.shown, pieces.is_some());
-    let built = Built { window: (size.x as u32, size.y as u32), race, mode };
+    if mode == Mode::Fullscreen {
+        // Without the frame only a clip has something to show.
+        if !busy {
+            remove(&mut commands, &mut overlay, &mut live);
+            return;
+        }
+        wanted = Picture::Clip;
+    }
+    let l = layout(size, race, canvas_of(gui));
+    let image = match wanted {
+        Picture::Clip => Some(screen.image.clone()),
+        Picture::Live => scene_view.map(|v| v.image.clone()),
+        Picture::Held => overlay.last.clone(),
+    };
+    overlay.last = image.clone();
+    let target = (wanted == Picture::Live).then(|| UVec2::new(l.movie.w as u32, l.movie.h as u32));
+    if live.0 != target {
+        live.0 = target;
+    }
+    let built = Built { window: (size.x as u32, size.y as u32), race, mode, picture: wanted, image: image.as_ref().map(Handle::id) };
     let alive = overlay.entity.is_some_and(|e| commands.get_entity(e).is_ok());
     if alive && overlay.built.as_ref() == Some(&built) {
         return;
@@ -355,23 +415,24 @@ pub fn drive(
     if let Some(e) = overlay.entity.take() {
         commands.entity(e).despawn();
     }
-    let l = layout(size, race, canvas_of(gui));
     let root = commands
         .spawn((
             Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
-            BackgroundColor(Color::BLACK),
             // Above the HUD, below titles, fades, boxes and menus.
             GlobalZIndex(BRIDGE_SCENE_Z),
             FocusPolicy::Block,
             Pickable { should_block_lower: true, is_hoverable: true },
         ))
         .id();
-    match mode {
-        Mode::Fullscreen => {
-            commands.spawn((FallbackPicture, absolute(R::new(0.0, 0.0, size.x, size.y), size), stretched(ImageNode::new(screen.image.clone())), Pickable::IGNORE, ChildOf(root)));
-        }
-        Mode::Bare | Mode::Framed => {
-            commands.spawn((absolute(l.movie, size), stretched(ImageNode::new(screen.image.clone())), Pickable::IGNORE, ChildOf(root)));
+    if mode != Mode::Bare {
+        commands.entity(root).insert(BackgroundColor(Color::BLACK));
+    }
+    if let Some(image) = image {
+        let picture = stretched(ImageNode::new(image));
+        let at = if mode == Mode::Fullscreen { R::new(0.0, 0.0, size.x, size.y) } else { l.movie };
+        let node = commands.spawn((absolute(at, size), picture, Pickable::IGNORE, ChildOf(root))).id();
+        if mode == Mode::Fullscreen {
+            commands.entity(node).insert(FallbackPicture);
         }
     }
     if let (Some(pieces), Some(gui)) = (pieces, gui) {
@@ -385,6 +446,18 @@ pub fn drive(
     }
     overlay.entity = Some(root);
     overlay.built = Some(built);
+}
+
+/// Take the scene off the screen and forget what its opening showed.
+fn remove(commands: &mut Commands, overlay: &mut BridgeOverlay, live: &mut BridgeLive) {
+    if let Some(e) = overlay.entity.take() {
+        commands.entity(e).despawn();
+    }
+    overlay.built = None;
+    overlay.last = None;
+    if live.0.is_some() {
+        live.0 = None;
+    }
 }
 
 /// Fit the fallback picture to the window at its own aspect, as its size becomes known.
@@ -415,6 +488,7 @@ impl Plugin for BridgeScenePlugin {
         app.init_resource::<BridgeState>()
             .init_resource::<BridgeArt>()
             .init_resource::<BridgeOverlay>()
+            .add_plugins(view::BridgeViewPlugin)
             .add_systems(Update, (provide_screen, drive, fit_fallback).chain().in_set(GameSet::Ui));
     }
 }
@@ -422,6 +496,8 @@ impl Plugin for BridgeScenePlugin {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use bevy::camera::RenderTarget;
 
     use super::*;
 
@@ -669,7 +745,7 @@ f_bridgeBackground_1 = 320 0 320 480
 
     fn app(shown: bool, race: Option<i32>) -> (App, Handle<Image>) {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<Movies>().init_resource::<BridgeArt>().init_resource::<BridgeOverlay>();
+        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<Movies>().init_resource::<BridgeArt>().init_resource::<BridgeOverlay>().init_resource::<BridgeLive>();
         app.insert_resource(BridgeState { race, shown, ..default() });
         app.world_mut().spawn((Window { resolution: (1920u32, 1080u32).into(), ..default() }, PrimaryWindow));
         let handle = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
@@ -759,7 +835,7 @@ f_bridgeBackground_2 = 213 240 427 240
     }
 
     #[test]
-    fn with_the_scene_off_the_clip_plays_in_its_rectangle_on_black() {
+    fn with_the_scene_off_the_clip_plays_in_its_rectangle() {
         let (mut app, image) = app(false, Some(1));
         play(&mut app, &image);
         assert_eq!(app.world().resource::<BridgeOverlay>().built.as_ref().map(|b| b.mode), Some(Mode::Bare));
@@ -768,6 +844,118 @@ f_bridgeBackground_2 = 213 240 427 240
         let l = layout(Vec2::new(1920.0, 1080.0), Some(1), CANVAS);
         let Val::Percent(left) = nodes[0].left else { panic!("{:?}", nodes[0].left) };
         assert!((left - l.movie.x / 1920.0 * 100.0).abs() < 1e-3);
+    }
+
+    const FED_ART: &str = "f_bridgeBackground = \"f_bridge_panel\"\nf_bridgeBackgroundSize = 1\nf_bridgeBackground_0 = 0 0 640 480\n";
+
+    /// An app with the frame art, the camera pair of the screen and the map's two cameras.
+    fn scene(on_screen: bool, cineractive: bool) -> (App, Handle<Image>, Tmp) {
+        use crate::map::BackgroundCamera;
+        use bevy::camera::visibility::RenderLayers;
+        let (vfs, tmp) = mount(&[("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\n".to_vec()), ("textures/rgb/tile.tga", tga())]);
+        let (mut app, clip) = app(true, Some(1));
+        app.add_plugins(view::BridgeViewPlugin)
+            .insert_resource(Mounted(vfs))
+            .insert_resource(HudConfig { gui: Some(gui(FED_ART)), ..default() })
+            .insert_resource(CineractiveState { on: cineractive, skippable: true });
+        app.world_mut().resource_mut::<BridgeState>().on_screen = on_screen;
+        app.world_mut()
+            .spawn((Camera3d::default(), RenderLayers::from_layers(&[0, 3]), Projection::Perspective(PerspectiveProjection { fov: 0.7, ..default() }), Transform::from_xyz(1.0, 2.0, 3.0)))
+            .with_child((BackgroundCamera, Camera3d::default(), RenderLayers::layer(1)));
+        (app, clip, tmp)
+    }
+
+    /// The picture the overlay's opening shows (the node that is not a frame piece).
+    fn opening(app: &mut App) -> Option<AssetId<Image>> {
+        let root = app.world().resource::<BridgeOverlay>().entity?;
+        let mut q = app.world_mut().query::<(&ChildOf, &ImageNode)>();
+        q.iter(app.world()).find(|(c, i)| c.parent() == root && i.rect.is_none()).map(|(_, i)| i.image.id())
+    }
+
+    fn view_image(app: &App) -> AssetId<Image> {
+        app.world().resource::<view::BridgeView>().image.id()
+    }
+
+    fn active(app: &mut App) -> Vec<bool> {
+        let mut q = app.world_mut().query_filtered::<&Camera, Or<(With<view::BridgeCamera>, With<view::BridgeSky>)>>();
+        q.iter(app.world()).map(|c| c.is_active).collect()
+    }
+
+    /// #1343: `ShowBridgeScene` with the screen off shows the cutscene itself in the opening, with
+    /// no clip: the main camera's pose and vertical field of view, the opening's size and aspect.
+    #[test]
+    fn the_screen_shows_the_live_cutscene_without_a_clip() {
+        let (mut app, _, _tmp) = scene(false, true);
+        app.update();
+        app.update();
+        assert_eq!(opening(&mut app), Some(view_image(&app)));
+        assert_eq!(active(&mut app), [true, true]);
+        let m = layout(Vec2::new(1920.0, 1080.0), Some(1), CANVAS).movie;
+        let image = app.world().resource::<Assets<Image>>().get(view_image(&app)).unwrap();
+        assert_eq!((image.width(), image.height()), (m.w as u32, m.h as u32));
+        let mut q = app.world_mut().query_filtered::<(&Transform, &Projection, &RenderTarget), Or<(With<view::BridgeCamera>, With<view::BridgeSky>)>>();
+        for (t, p, target) in q.iter(app.world()) {
+            assert_eq!(t.translation, Vec3::new(1.0, 2.0, 3.0));
+            let Projection::Perspective(p) = p else { panic!("perspective") };
+            assert_eq!(p.fov, 0.7);
+            assert!((p.aspect_ratio - m.w / m.h).abs() < 1e-4);
+            assert_eq!(target.as_image().map(Handle::id), Some(view_image(&app)));
+        }
+        // The screen's cameras are not taken for the player's.
+        assert_eq!(app.world_mut().query_filtered::<Entity, crate::map::MainCamera>().iter(app.world()).count(), 1);
+        // `ShowBridgeScene(false)`: the cutscene fills the window again.
+        app.world_mut().resource_mut::<BridgeState>().shown = false;
+        app.update();
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_none());
+        assert_eq!(active(&mut app), [false, false]);
+    }
+
+    #[test]
+    fn the_screen_flag_chooses_the_clip_over_the_live_scene_and_keeps_the_last_picture() {
+        let (mut app, clip, _tmp) = scene(false, true);
+        play(&mut app, &clip);
+        assert_eq!(opening(&mut app), Some(view_image(&app)), "screen off: the live scene covers a clip");
+        app.world_mut().resource_mut::<BridgeState>().on_screen = true;
+        app.update();
+        assert_eq!(opening(&mut app), Some(clip.id()));
+        assert_eq!(active(&mut app), [false, false]);
+        app.world_mut().resource_mut::<Movies>().stop_for_test();
+        app.update();
+        assert_eq!(opening(&mut app), Some(clip.id()), "the clip's last frame stays");
+
+        // No clip after a live picture: that picture, no longer drawn.
+        let (mut app, _, _tmp) = scene(false, true);
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<BridgeState>().on_screen = true;
+        app.update();
+        assert_eq!(opening(&mut app), Some(view_image(&app)));
+        assert_eq!(active(&mut app), [false, false]);
+
+        // Never anything: the frame with a black opening.
+        let (mut app, _, _tmp) = scene(true, true);
+        app.update();
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_some());
+        assert_eq!(opening(&mut app), None);
+    }
+
+    #[test]
+    fn outside_a_cineractive_only_a_clip_brings_the_bridge_up() {
+        let (mut app, clip, _tmp) = scene(false, false);
+        app.update();
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_none());
+        play(&mut app, &clip);
+        assert_eq!(opening(&mut app), Some(clip.id()));
+    }
+
+    #[test]
+    fn with_the_scene_off_the_game_picture_stays_around_the_clip() {
+        for (shown, black) in [(false, false), (true, true)] {
+            let (mut app, image) = app(shown, Some(1));
+            play(&mut app, &image);
+            let root = app.world().resource::<BridgeOverlay>().entity.unwrap();
+            assert_eq!(app.world().get::<BackgroundColor>(root).is_some_and(|c| c.0 == Color::BLACK), black, "shown {shown}");
+        }
     }
 
     #[test]

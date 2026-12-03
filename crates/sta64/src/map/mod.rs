@@ -495,7 +495,12 @@ pub const BACKGROUND_LAYER: usize = 1;
 pub struct BackgroundCamera;
 
 /// The main (scene) camera, for queries that want the one camera the player moves.
-pub type MainCamera = (With<Camera3d>, Without<BackgroundCamera>, Without<crate::render::action_camera::ActionCamera>);
+pub type MainCamera = (
+    With<Camera3d>,
+    Without<BackgroundCamera>,
+    Without<crate::render::action_camera::ActionCamera>,
+    Without<crate::ui::bridge_scene::view::BridgeCamera>,
+);
 
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
