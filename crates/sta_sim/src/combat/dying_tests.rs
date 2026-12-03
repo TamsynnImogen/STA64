@@ -497,7 +497,7 @@ fn with_the_switch_off_a_unit_at_zero_hull_is_removed_at_once() {
     // A content without the switch never has a dying row: the snapshot's record stays empty
     // (the empty warp ramp record, the warp option's byte, the empty flights record, the empty
     // groups record, the weapon-research cutoff, the empty alert fire targets, the empty wormhole
-    // links and the idle seats follow it).
+    // links, the idle seats and the records after them follow it).
     let bytes = g.sim.snapshot();
     let end = bytes.len() - crate::snapshot::idle_seats_tail(&bytes);
     assert_eq!(&bytes[end - 16..end], [1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0]);

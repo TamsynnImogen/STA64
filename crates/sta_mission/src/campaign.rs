@@ -1054,6 +1054,7 @@ pub fn launch_runtime_with_start(
         player_numbering: seat.1,
         content: Some(setup.content.clone()),
         labels: sim.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
+        region_labels: setup.map.region_labels.clone(),
         paths,
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),
@@ -1211,7 +1212,8 @@ impl CampaignRunner {
         let (path, reader) = host.script(c, m).map_err(StartError::Blocked)?;
         let setup = host.game_setup(c, m, seed).map_err(StartError::Blocked)?;
         let sim = Sim::from_setup(&setup);
-        let carried = sim.labels.iter().map(|(_, l)| l.clone()).collect();
+        // A labelled nebula is found by `A1.GetHandle` (#1485): no gap.
+        let carried = sim.labels.iter().map(|(_, l)| l.clone()).chain(setup.map.region_labels.iter().map(|r| r.label.clone())).collect();
         let gaps = host.map_label_gaps(c, m, &carried);
         let runtime = launch_runtime_with_start(&path, reader, seed, host.seat(), &setup, &sim, host.map_paths(c, m), gaps, host.start_stock(c, m))?;
         let ai_hub = sta_ai::MissionAiHub::new(host.aip_library());
