@@ -380,6 +380,7 @@ impl Weapons {
             hidden: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
+            guard_fire: Vec::new(),
         })
     }
 

@@ -142,7 +142,9 @@ fn a_guard_order_survives_a_snapshot_byte_for_byte_and_the_loader_refuses_forged
     assert_eq!(loaded.snapshot(), sim.snapshot());
     // Self-guard, an unknown ward and a ward that is neither craft nor station are refused on load.
     let other = sim.spawn_def(cdb.key("st_target").unwrap(), PlayerId(1), v(900, 0), AHEAD).unwrap();
-    sim.unit_mut(other).unwrap().kind = crate::world::EntityKind::Prop;
+    let prop = sim.unit_mut(other).unwrap();
+    prop.kind = crate::world::EntityKind::Prop;
+    prop.crew = None;
     for bad in [guard, EntityId(9999), other] {
         let mut forged = Sim::from_snapshot(&sim.snapshot(), db.clone()).unwrap();
         forged.scripted.rows.insert(guard, Job::Guard { ward: bad });
