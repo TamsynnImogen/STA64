@@ -240,8 +240,20 @@ pub(crate) fn apply(
                 ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
                 hull = Fixed::ZERO;
             } else {
-                hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
-                t.hull[0] = t.hull[0] - hull;
+                match db.unit(t.def).filter(|def| db.unit_features(def).a1_compat && ctx.subsystems.get(target).is_some_and(|r| r.derelict)) {
+                    // #1555: an Armada I derelict dies by the critical location, not by its pool.
+                    Some(def) => {
+                        let (absorbed, critical) = super::casualty::a1_derelict_hit(t, def, db, ctx, wanted);
+                        hull = absorbed;
+                        if critical && floor == Fixed::ZERO {
+                            t.hull[0] = Fixed::ZERO;
+                        }
+                    }
+                    None => {
+                        hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
+                        t.hull[0] = t.hull[0] - hull;
+                    }
+                }
                 if t.hull[0] <= Fixed::ZERO {
                     killed.push((target, Some(by)));
                 }

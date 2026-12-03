@@ -225,9 +225,8 @@ pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) -> bool {
 }
 
 /// Health 0 on Armada I's single pool (`a1_compat`, held in the hull). The original keeps a
-/// unit at health 0 alive until its next hit takes the health below 0 (measured: a derelict at
-/// health 0 dies on the first hit). The sim's alive test is a hull above 0, so the smallest
-/// positive value stands for 0.
+/// derelict at health 0 alive until a hit rolls the critical location ([`a1_derelict_hit`]).
+/// The sim's alive test is a hull above 0, so the smallest positive value stands for 0.
 pub(crate) const A1_HEALTH_ZERO: Fixed = Fixed::from_bits(1);
 
 /// Armada I: latching a unit derelict empties its health pool, as it empties the shields of an
@@ -237,6 +236,45 @@ pub(crate) fn a1_empty_health(t: &mut Entity) {
     if t.hull[0] > Fixed::ZERO {
         t.hull[0] = A1_HEALTH_ZERO;
     }
+}
+
+/// One hit on an Armada I derelict (read from the executable, static; measured on the
+/// original). The health pool takes `SHIELD_DAMAGE_PROTECTION` of the hit while it holds
+/// anything, and never kills. The rest goes to one rolled location: a d100 against the
+/// systems' `*HitPercent` and `hullHitPercent`; what they leave of 100 is the critical
+/// location, which destroys the unit. A destroyed system's share is left to the critical
+/// location (no system of a derelict is on to take it over). The hull location costs crew,
+/// of which a derelict has none. Systems and the critical location take whole points.
+///
+/// Returns what the pool lost and whether the hit destroys the unit.
+pub(crate) fn a1_derelict_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, damage: Fixed) -> (Fixed, bool) {
+    let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).max(Fixed::ZERO).min(Fixed::ONE);
+    let absorbed = mul(damage, protection).min((t.hull[0] - A1_HEALTH_ZERO).max(Fixed::ZERO));
+    t.hull[0] = t.hull[0] - absorbed;
+    let through = damage - absorbed;
+    if through <= Fixed::ZERO {
+        return (absorbed, false);
+    }
+    let k = &def.casualty;
+    let r = Fixed::from_int((ctx.rng.next_u64() % 100) as i32);
+    let points = Fixed::from_int((through.to_bits() >> 32) as i32);
+    let row = ctx.subsystems.get(t.id).unwrap_or_default();
+    let mut cum = Fixed::ZERO;
+    for n in ROLL_ORDER {
+        if system_dead(def, &row, n) {
+            continue;
+        }
+        cum = cum + k.system_hit_percent[n];
+        if r < cum {
+            let hp = def.system_hit_points[n];
+            if hp > Fixed::ZERO && points > Fixed::ZERO {
+                ctx.subsystems.edit(t.id, |row| row.damage[n] = row.damage[n].saturating_add(points.to_bits()).min(hp.to_bits()));
+            }
+            return (absorbed, false);
+        }
+    }
+    cum = cum + k.hull_hit_percent.unwrap_or(Fixed::ZERO);
+    (absorbed, r >= cum && points > Fixed::ZERO)
 }
 
 /// Crew back to 1 or more clears the latch and switches the systems on again,

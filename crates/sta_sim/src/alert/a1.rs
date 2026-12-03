@@ -41,6 +41,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 use sta_content::ContentDb;
 
 use crate::Sim;
+use crate::combat::targeting::Derelicts;
 use crate::command::{AlertState, Order};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind, Fnv};
@@ -125,6 +126,7 @@ impl Sim {
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
+        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
             let Some(u) = self.units.get(id) else { continue };
@@ -134,7 +136,7 @@ impl Sim {
             let near = self
                 .units
                 .iter()
-                .filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, Some(seen), Some(&self.switches)) && !screened(t))
+                .filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, Some(seen), Some(&self.switches), derelicts) && !screened(t))
                 .filter_map(|t| {
                     let d = crate::combat::weapons::flat(u.pos, t.pos).1;
                     (d - radius(&db, u) - radius(&db, t) <= reach).then_some((d, t.id))
@@ -142,7 +144,7 @@ impl Sim {
                 .min();
             let answer = || {
                 let (_, by) = self.engagement.hit_of(u.id)?;
-                self.units.get(by).filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, None, None)).map(|t| t.id)
+                self.units.get(by).filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, None, None, derelicts)).map(|t| t.id)
             };
             if let Some(t) = near.map(|n| n.1).or_else(answer) {
                 orders.push((u.id, t));

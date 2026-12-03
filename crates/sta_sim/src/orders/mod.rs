@@ -509,7 +509,8 @@ impl Sim {
                         continue;
                     }
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
-                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches));
+                    let derelicts = targeting::Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts);
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
                     let pick = current.or_else(|| targeting::best(&db, u, reach, self.units.iter().filter(|t| ok(t))).map(|t| t.id));
                     match pick {

@@ -655,7 +655,7 @@ impl Weapons {
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default());
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -673,7 +673,10 @@ impl Weapons {
         alerts: &mut crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
+        // The AI and the idle seats: whose picks may be derelicts.
+        (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
     ) -> Vec<(usize, Fixed)> {
+        let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
         let mut variance_modifiers = Vec::new();
@@ -896,7 +899,7 @@ impl Weapons {
                         visibility.iter().find(|(player, _)| *player == u.owner)
                             .map_or(&[][..], |(_, ids)| ids.as_slice())
                     });
-                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, (opportunity, alerts), masked, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, &mut scored)
                 } else {
                     None
                 };
@@ -1149,7 +1152,7 @@ impl Weapons {
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
         seen: Option<&[EntityId]>,
-        switches: &crate::switches::SwitchTable,
+        (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
         (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
         // `(reach, best)` of an earlier mount of `u` this tick: the best-scoring candidate
@@ -1211,7 +1214,7 @@ impl Weapons {
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && !self.screened(u.id, t.id) && returns(t));
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t));
                     let best = super::targeting::best(db, u, reach, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
@@ -1222,7 +1225,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || !returns(t) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;
