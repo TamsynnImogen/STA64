@@ -2215,15 +2215,9 @@ mod tests {
         );
     }
 
-<<<<<<< HEAD
-    /// Pinned with protocol 38 (#1484's stored crew and hull of map objects): the header carries the number,
-    /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 16818750994380436840;
-=======
     /// Pinned with protocol 44 (#1433's removal cause): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
     const GOLDEN: u64 = 16342655945974963052;
->>>>>>> 8d59f860 ([FIX-1433] Protocol golden, mission removal tests, GPU frame test)
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
