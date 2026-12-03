@@ -33,6 +33,10 @@ pub struct WorldView {
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
     pub visibility: Vec<(PlayerId, Vec<EntityId>)>,
+    /// As `visibility`, but each seat's own scan only, without its allies' sight
+    /// (`crate::sensors::Passes::own`). Empty means omniscient, as there.
+    #[serde(default)]
+    pub scanned: Vec<(PlayerId, Vec<EntityId>)>,
     /// Temporary base sensor ranges, ascending entity id. Apply the owning
     /// team's research multiplier to these just as for a definition's range.
     #[serde(default)]
@@ -177,11 +181,21 @@ impl WorldView {
     /// team's sensors reach (`crate::sensors`). Everything when the view
     /// carries no visibility data; nothing for a player it does not know.
     pub fn visible_to(&self, player: PlayerId) -> Vec<&UnitView> {
-        if self.visibility.is_empty() {
+        self.listed_for(&self.visibility, player)
+    }
+
+    /// The units `player`'s own scan holds, ascending id: [`Self::visible_to`] without what
+    /// only an ally sees.
+    pub fn scanned_by(&self, player: PlayerId) -> Vec<&UnitView> {
+        self.listed_for(&self.scanned, player)
+    }
+
+    fn listed_for(&self, sight: &[(PlayerId, Vec<EntityId>)], player: PlayerId) -> Vec<&UnitView> {
+        if sight.is_empty() {
             return self.units.iter().collect();
         }
-        match self.visibility.binary_search_by_key(&player, |v| v.0) {
-            Ok(i) => self.visibility[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
+        match sight.binary_search_by_key(&player, |v| v.0) {
+            Ok(i) => sight[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
             Err(_) => Vec::new(),
         }
     }
