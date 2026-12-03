@@ -1167,9 +1167,16 @@ impl Weapons {
                 super::hit_roll::can_target(db, w, u, t, stance)
             })
         };
+        // Under the population rules no weapon fires at an unowned planet, also on an attack
+        // order (measured, stock Armada II 1.1, with a mission-script order; a player's click
+        // was not measured).
+        let unowned_planet = |t: &Entity| {
+            t.owner == crate::world::NEUTRAL && db.rules().population().is_some() && db.unit(t.def).is_some_and(|d| d.planet_role.is_some())
+        };
         let hittable = |t: &Entity| {
             t.id != u.id
                 && allowed(t)
+                && !unowned_planet(t)
                 && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
                 && !unseen(t)
                 && !self.screened(u.id, t.id)
