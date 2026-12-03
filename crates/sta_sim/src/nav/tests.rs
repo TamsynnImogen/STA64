@@ -33,7 +33,7 @@ fn straightening_respects_blocked_corners_between_samples() {
             min: v(60, 10),
             max: v(90, 40),
         }],
-        hazards: Vec::new(),
+        hazards: Default::default(),
         area: None,
     });
     assert!(!grid.passable(grid.cell_of(v(75, 25))));
@@ -648,7 +648,7 @@ fn creep_spec(solid: crate::spatial::Solid) -> super::grid::Spec {
         default_cost: 1,
         body: Fixed::from_int(50),
         solids: vec![solid, crate::spatial::Solid::Sphere { centre: v(500, 500), radius: Fixed::from_int(80) }],
-        hazards: Vec::new(),
+        hazards: Default::default(),
         area: None,
     };
     super::frame(&mut s, v(0, 0), v(4000, 4000));
@@ -750,7 +750,7 @@ fn a_changed_frame_body_hazard_area_cost_or_solid_count_builds() {
     let variants: Vec<(&str, Change)> = vec![
         ("body", Box::new(|s| s.body = Fixed::from_int(90))),
         ("default cost", Box::new(|s| s.default_cost = 3)),
-        ("hazard", Box::new(|s| s.hazards.push(Hazard { shape: Solid::Sphere { centre: v(1000, 1000), radius: Fixed::from_int(200) }, cost: 50 }))),
+        ("hazard", Box::new(|s| s.hazards.own.push(Hazard { shape: Solid::Sphere { centre: v(1000, 1000), radius: Fixed::from_int(200) }, cost: 50 }))),
         ("area", Box::new(|s| s.area = Some(Area { min: (Fixed::from_int(100), Fixed::from_int(100)), max: (Fixed::from_int(3900), Fixed::from_int(3900)), outside: 9 }))),
         ("solid count", Box::new(|s| s.solids.push(Solid::Sphere { centre: v(3000, 3000), radius: Fixed::from_int(60) }))),
     ];
