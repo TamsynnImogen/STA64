@@ -2228,7 +2228,7 @@ mod tests {
 
     /// Pinned with protocol 40 (#1485's moved and removed nebulae): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 16818750994380436840;
+    const GOLDEN: u64 = 18050301008954951072;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
