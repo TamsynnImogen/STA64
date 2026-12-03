@@ -123,21 +123,27 @@ fn the_reflector_bubble_lasts_while_the_reflector_is_on_and_hides_while_its_unit
 #[test]
 fn a_new_clone_and_the_unit_it_copies_show_the_gemini_bubble_for_two_seconds() {
     let mut app = app(RenderProfile::Stock);
-    let mut first = None;
-    let mut last = None;
+    // Anim times, not a count of frames: the manual step is a hair under a tick, so alpha drifts.
+    let (mut first, mut last, mut gone) = (None, None, None);
     for _ in 0..(30 + 3 * TICK_HZ as usize) {
         app.update();
-        let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+        let clock = app.world().resource::<crate::clock::AnimClock>();
+        let (tick, now) = (clock.tick(), clock.now());
         let gem: Vec<_> = bubbles(&mut app).into_iter().filter(|b| b.1 == BubbleKind::Gemini).map(|b| b.0).collect();
         if !gem.is_empty() {
             assert_eq!(gem, [2, 4], "the clone and the shot's target nearest it, not the far one");
-            first.get_or_insert(tick);
-            last = Some(tick);
+            assert_eq!(gone, None, "one unbroken bubble");
+            first.get_or_insert((tick, now));
+            last = Some(now);
+        } else if first.is_some() {
+            gone.get_or_insert(now);
         }
     }
-    let (first, last) = (first.expect("a gemini bubble"), last.unwrap());
-    assert_eq!(first, 30);
-    assert_eq!(last - first + 1, 2 * TICK_HZ as u64, "two seconds");
+    let (tick, start) = first.expect("a gemini bubble");
+    assert_eq!(tick, 30);
+    let end = start + 2.0;
+    assert!(last.unwrap() < end, "shown past two seconds");
+    assert!(gone.expect("the bubble ends") >= end, "gone before two seconds");
 }
 
 #[test]
