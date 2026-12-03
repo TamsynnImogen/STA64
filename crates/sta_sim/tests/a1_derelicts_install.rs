@@ -28,7 +28,9 @@ fn stored_crewless_crafts_spawn_derelict_at_health_zero() {
         let Some(Ok(data)) = vfs.read(&path) else { continue };
         let Ok(bzn) = sta_bzn::parse(&data) else { continue };
         let map = MapDef::convert_bzn_in(&bzn, &db, &vfs, &index).map;
-        let stored: Vec<_> = map.objects.iter().map(|o| o.initial).collect();
+        // Only map objects that are unit definitions spawn (the rule in `Sim::from_setup`).
+        let spawns = |odf: &str| db.key(odf).and_then(|k| db.unit(k)).is_some_and(|d| d.a1_officer_upgrade_gain.is_none());
+        let stored: Vec<_> = map.objects.iter().filter(|o| spawns(&o.odf)).map(|o| o.initial).collect();
         let players = (0..9).map(|i| PlayerSetup { id: PlayerId(i), team: TeamId(i), race: String::new(), control: Control::Idle }).collect();
         let setup = GameSetup { seed: 1, map: Arc::new(map), content: Arc::clone(&db), players, options: GameOptions::default() };
         let sim = Sim::from_setup(&setup);

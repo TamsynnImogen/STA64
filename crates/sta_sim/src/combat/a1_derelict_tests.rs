@@ -141,3 +141,58 @@ fn a_crew_write_on_a_unit_already_derelict_leaves_its_health() {
     script(&mut sim, Edit::UnitCrew(id, Fixed::ZERO));
     assert_eq!(sim.units.get(id).unwrap().hull[0], Fixed::from_int(80));
 }
+
+/// The fake content's armed units under the Armada I profile, two cruisers of enemy seats
+/// 0 and 1, the first ordered to attack the second.
+fn armed_attack() -> (Sim, EntityId, EntityId) {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        b = b.unit(u.clone());
+    }
+    let d = Arc::new(b.build().unwrap());
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let key = d.key("fx_cruiser").unwrap();
+    let at = |x| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+    let attacker = sim.spawn_def(key, PlayerId(0), at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let victim = sim.spawn_def(key, PlayerId(1), at(200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(crate::command::Order::Attack { units: vec![attacker], target: victim }) };
+    sim.step(&[order]);
+    assert_eq!(sim.weapons.attack_of(attacker), Some(victim));
+    (sim, attacker, victim)
+}
+
+/// Measured on the original: a unit latched by `SetCrew(0)` keeps its attack order while
+/// derelict (without firing); a `SetCrew` that re-crews it leaves its order Stop.
+#[test]
+fn set_crew_keeps_a_derelicts_attack_order_and_re_crewing_it_stops_the_order() {
+    let (mut sim, attacker, victim) = armed_attack();
+    script(&mut sim, Edit::UnitCrew(attacker, Fixed::ZERO));
+    assert!(derelict(&sim, attacker));
+    sim.step(&[]);
+    assert_eq!(sim.weapons.attack_of(attacker), Some(victim), "a derelict keeps its order");
+    script(&mut sim, Edit::UnitCrew(attacker, Fixed::from_int(30)));
+    assert!(!derelict(&sim, attacker));
+    assert_eq!(sim.weapons.attack_of(attacker), None, "re-crewed by SetCrew: Stop");
+    // A crew write on a unit that is not derelict leaves the order alone.
+    let (mut sim, attacker, victim) = armed_attack();
+    script(&mut sim, Edit::UnitCrew(attacker, Fixed::from_int(20)));
+    assert_eq!(sim.weapons.attack_of(attacker), Some(victim));
+}
+
+/// Measured on the original: an own transport that re-crews a derelict keeps its attack order.
+#[test]
+fn a_transport_that_re_crews_a_derelict_keeps_its_attack_order() {
+    let (mut sim, attacker, victim) = armed_attack();
+    script(&mut sim, Edit::UnitCrew(attacker, Fixed::ZERO));
+    let db = sim.content.clone().unwrap();
+    let party = super::boarding::Party { arrive: 0, seq: 0, target: attacker, size: Fixed::from_int(5), strength: Fixed::ONE, race: "fx".into(), team: PlayerId(0), source: attacker };
+    sim.resolve_party(&db, party);
+    assert!(!derelict(&sim, attacker));
+    assert_eq!(sim.weapons.attack_of(attacker), Some(victim));
+}

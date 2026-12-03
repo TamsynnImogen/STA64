@@ -26,7 +26,7 @@
 //! planets. After an Armada I capture, what happens to production, officers and
 //! the unit cap is not established. A boarding loss that empties the crew latches the
 //! target derelict, which empties its health pool (#1484; the latch measured on the
-//! original, the order kill-then-capture read from the executable): a unit taken by a
+//! original, as is the capture at health 0): a unit taken by a
 //! boarding fight starts at health 0 and regenerates from there.
 //!
 //! **Allies** (Armada II family, measured on stock Armada II): the boarder's own
@@ -724,7 +724,7 @@ impl Sim {
     }
 
     /// The unit's order becomes Stop (as a capture leaves it).
-    fn stop_order(&mut self, id: EntityId) {
+    pub(crate) fn stop_order(&mut self, id: EntityId) {
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.movement.clear_waypoints(id);

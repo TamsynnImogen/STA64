@@ -107,23 +107,27 @@ impl Sim {
     /// (`a1_compat`). Armada I's `SetCrew` runs its `CheckDerelict`, which latches under 1
     /// crew (emptying the health pool) and clears the latch at 1 or more (read from the
     /// executable, static; measured on the original: `SetCrew` 0 and 0.5 latch, 5 clears).
-    pub(crate) fn crew_written(&mut self, id: EntityId) {
-        let Some(db) = self.content.clone() else { return };
-        let Some(u) = self.units.get_mut(id) else { return };
-        let Some(def) = db.unit(u.def) else { return };
+    /// True when this write cleared an Armada I latch.
+    fn crew_written(&mut self, id: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let Some(u) = self.units.get_mut(id) else { return false };
+        let Some(def) = db.unit(u.def) else { return false };
         let features = db.unit_features(def);
         if !features.crew_loss_on_hit && !features.a1_compat {
-            return;
+            return false;
         }
         let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
         let latched = crate::combat::casualty::check_derelict(u, &mut ctx);
-        if features.a1_compat {
-            if latched {
-                crate::combat::casualty::a1_empty_health(u);
-            } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
-                crate::combat::casualty::clear_derelict(u, def, &mut ctx);
-            }
+        if !features.a1_compat {
+            return false;
         }
+        if latched {
+            crate::combat::casualty::a1_empty_health(u);
+        } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
+            crate::combat::casualty::clear_derelict(u, def, &mut ctx);
+            return true;
+        }
+        false
     }
 
     /// Spawn an entity at the definition's starting hull and shield strengths.
@@ -412,7 +416,12 @@ impl Sim {
                 let Some([_, max]) = u.crew else { return false };
                 // Cap: the current maximum crew (read from the executable, static).
                 u.crew = Some([value.max(Fixed::ZERO).min(max), max]);
-                self.crew_written(id);
+                // Armada I: a `SetCrew` that re-crews a derelict leaves its order Stop; the
+                // derelict keeps its order while latched, and a transport that re-crews it
+                // keeps it too (measured on the original, three runs each).
+                if self.crew_written(id) {
+                    self.stop_order(id);
+                }
                 true
             }
             Edit::MaxHull(id, v) => self.edit_max_hull(id, v),

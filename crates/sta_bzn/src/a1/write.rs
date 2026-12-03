@@ -161,6 +161,7 @@ fn craft_state(o: &mut Out, s: super::A1CraftState, team: i32, pos: [f32; 3]) {
     o.float(s.crew);
     o.int(0);
     o.vec3(pos);
+    // `velMag` and `velMagInv` as a light writes them (see `light`).
     o.float(0.0);
     o.float(f32::from_bits(0x7149_F2CA));
     for _ in 0..3 {
