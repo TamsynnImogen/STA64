@@ -810,7 +810,7 @@ fn draw_tip(
                         let costs = parts.cost.iter().any(|cost| cost.amount > 0.0);
                         let lock_details = hover.rest >= delays.verbose
                             && parts.verbose.is_none() && t.verbose.is_some();
-                        if !costs || lock_details {
+                        if parts.requirements.is_empty() && (!costs || lock_details) {
                             return t.text_at_with(hover.rest, &delays).map(look);
                         }
                     }

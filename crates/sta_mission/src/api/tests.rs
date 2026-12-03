@@ -805,8 +805,8 @@ fn condition_monitor_and_text_input_callbacks_get_a_hook_object_like_installed_s
 
 use crate::runtime::MissionEndState;
 
-/// Ids: 2 hero (p0), 3 wing (p0), 4 foe (p1), 5 far (p1). `Special_Attack` (three-argument form) raises
-/// and is counted unsupported: a gap call that names both handles.
+/// Ids: 2 hero (p0), 3 wing (p0), 4 foe (p1), 5 far (p1). NoteGap models
+/// a failed call with a signature that names two handles.
 fn end_state(script: &str) -> MissionEndState {
     let mut g = game_flagged(script);
     g.run(5);
@@ -817,15 +817,15 @@ fn end_state(script: &str) -> MissionEndState {
 fn an_end_with_no_gap_on_its_path_stands_even_with_unsupported_calls_elsewhere() {
     // A gap call on foe (4) and far (5), then a real loss decided on the hero
     // (2) and a count over the hero's team, which has nothing tainted.
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(A2.GetTime(), 0) end";
+    let s = "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\nif A2.IsAlive(2) and A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.FailMission(A2.GetTime(), 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
-    let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 3, 5, 'gtracbm')\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
 }
 
 #[test]
 fn an_end_read_off_a_tainted_handle_is_blocked_and_not_a_win_or_a_loss() {
-    let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nif A2.IsAlive(3) then A2.SucceedMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 3, 5, 'gtracbm')\nif A2.IsAlive(3) then A2.SucceedMission(0, 0) end";
     match end_state(s) {
         MissionEndState::Blocked(why) => assert!(why.contains("SucceedMission") && why.contains("IsAlive") && why.contains("object 3"), "{why}"),
         other => panic!("{other:?}"),
@@ -839,11 +839,11 @@ fn an_end_read_off_a_tainted_handle_is_blocked_and_not_a_win_or_a_loss() {
 fn a_team_count_is_tainted_only_over_a_team_with_a_tainted_object() {
     // Foe (4) belongs to team B: a count over team B or over any team is read
     // off a gap; a count over the hero's team is not.
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.CountUnits(A2.GetRealTeam(4), 0) > 0 then A2.SucceedMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\nif A2.CountUnits(A2.GetRealTeam(4), 0) > 0 then A2.SucceedMission(0, 0) end";
     assert!(matches!(end_state(s), MissionEndState::Blocked(_)));
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\nif A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(0, 0) end";
     assert!(matches!(end_state(s), MissionEndState::Blocked(_)));
-    let s = "pcall(A2.Special_Attack, 4, 5, 'gtracbm')\nif A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.SucceedMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\nif A2.CountUnits(A2.GetRealTeam(2), 0) > 0 then A2.SucceedMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: true });
 }
 
@@ -852,7 +852,7 @@ fn a_handle_that_never_existed_blocks_only_after_a_handle_producing_gap() {
     let s = "if not A2.IsAlive(0) then A2.FailMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
     // Some other unsupported call changes nothing for it.
-    let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nif not A2.IsAlive(0) then A2.FailMission(0, 0) end";
+    let s = "A2.NoteGap('Special_Attack', 3, 5, 'gtracbm')\nif not A2.IsAlive(0) then A2.FailMission(0, 0) end";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
     let s = "A2.NoteGap('BuildObject', 'x')\nif not A2.IsAlive(0) then A2.FailMission(0, 0) end";
     assert!(matches!(end_state(s), MissionEndState::Blocked(_)));
@@ -886,7 +886,7 @@ fn lose_if(cond: &str, h: u32) -> String {
 #[test]
 fn a_dead_handle_answer_on_a_handle_a_failed_call_named_blocks_a_later_end() {
     for cond in DEAD_ANSWERS {
-        let (before, after) = ("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", lose_if(cond, 4));
+        let (before, after) = ("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", lose_if(cond, 4));
         match end_state_after_removal(before, &after) {
             MissionEndState::Blocked(why) => assert!(why.contains("object 4") && why.contains("failed call"), "{cond}: {why}"),
             other => panic!("{cond}: {other:?}"),
@@ -898,7 +898,7 @@ fn a_dead_handle_answer_on_a_handle_a_failed_call_named_blocks_a_later_end() {
 fn get_distance_judges_the_second_handle_when_the_first_is_absent() {
     // (absent, tainted): the second handle was named by a failed call and is gone.
     let after = "if A2.GetDistance(77, 4) > 1e29 then A2.FailMission(0, 0) end";
-    match end_state_after_removal("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", after) {
+    match end_state_after_removal("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", after) {
         MissionEndState::Blocked(why) => assert!(why.contains("object 4"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -910,7 +910,7 @@ fn get_distance_judges_the_second_handle_when_the_first_is_absent() {
 fn a_dead_handle_answer_on_a_formerly_live_object_is_clean_and_the_end_stands() {
     for cond in DEAD_ANSWERS {
         // No gap at all, and a gap on other objects: the destroyed object answers as the original does.
-        for before in ["", "pcall(A2.Special_Attack, 3, 5, 'gtracbm')"] {
+        for before in ["", "A2.NoteGap('Special_Attack', 3, 5, 'gtracbm')"] {
             let after = lose_if(cond, 4);
             assert_eq!(end_state_after_removal(before, &after), MissionEndState::Ended { won: false }, "{cond} / {before}");
         }
@@ -929,10 +929,10 @@ fn a_dead_handle_answer_on_a_handle_missing_because_of_a_gap_blocks_only_after_a
 
 #[test]
 fn a_read_after_the_end_call_does_not_block_it_and_the_last_call_wins() {
-    let s = "A2.FailMission(0, 0)\npcall(A2.Special_Attack, 3, 5, 'gtracbm')\nlocal _ = A2.IsAlive(3)";
+    let s = "A2.FailMission(0, 0)\nA2.NoteGap('Special_Attack', 3, 5, 'gtracbm')\nlocal _ = A2.IsAlive(3)";
     assert_eq!(end_state(s), MissionEndState::Ended { won: false });
     // Reads never clear: a call after a tainted read is blocked, whatever it is.
-    let s = "pcall(A2.Special_Attack, 3, 5, 'gtracbm')\nlocal _ = A2.IsAlive(3)\nA2.FailMission(0, 0)\nA2.SucceedMission(0, 0)";
+    let s = "A2.NoteGap('Special_Attack', 3, 5, 'gtracbm')\nlocal _ = A2.IsAlive(3)\nA2.FailMission(0, 0)\nA2.SucceedMission(0, 0)";
     match end_state(s) {
         MissionEndState::Blocked(why) => assert!(why.contains("SucceedMission"), "{why}"),
         other => panic!("{other:?}"),
@@ -1049,7 +1049,7 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "pcall(A2.Special_Attack, 4, 5, 'gtracbm')"] {
+    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::Blocked(_)), "{call}");
     }
@@ -1059,7 +1059,7 @@ fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still
 fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
     // Alive when the call fails (a real gap): blocked, though the object is gone by the time of the end.
     let after = COUNT_WIN.to_owned();
-    match end_state_after_removal("pcall(A2.Special_Attack, 4, 5, 'gtracbm')", &after) {
+    match end_state_after_removal("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')", &after) {
         MissionEndState::Blocked(why) => assert!(why.contains("failed call"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -1098,10 +1098,10 @@ fn an_object_that_is_hidden_or_cloaked_but_alive_still_taints_and_so_does_one_re
     v.visibility = vec![(PlayerId(0), vec![EntityId(2)])];
     let v = Arc::new(v);
     g.rt.think(&v, &[], &mut Vec::new());
-    g.rt.eval::<()>(&format!("pcall(A2.Special_Attack, 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
+    g.rt.eval::<()>(&format!("A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')\n{COUNT_WIN}")).unwrap();
     assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::Blocked(_)), "{:?}", g.rt.mission_end(v.tick));
     // Removed earlier in the same tick: the view is fixed for the tick and still shows it, so a later failed call taints.
-    let s = "A2.RemoveObject(4)\npcall(A2.Special_Attack, 4, 5, 'gtracbm')";
+    let s = "A2.RemoveObject(4)\nA2.NoteGap('Special_Attack', 4, 5, 'gtracbm')";
     let mut g = game_flagged(s);
     g.run(2);
     g.rt.eval::<()>(COUNT_WIN).unwrap();

@@ -54,10 +54,12 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, FireArc, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::pd::{Pd, PdRec};
+use super::{damage::Subsystems, pd::{Pd, PdRec}};
 use crate::Rng;
+use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
 use crate::event::{SimEvent, Target};
+use crate::ship_upgrades::{Effect, ShipUpgrades};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, Fnv, Table};
 
@@ -184,15 +186,22 @@ fn initial_reload(w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
 
 /// Ticks until the weapon may shoot again: `shotDelay` and, under
 /// `weapon_shot_timing`, 0 to 5 % jitter from the sim's RNG unless the
-/// weapon sets `ignoreShotDelayEffects`. Team modifier and crew penalty are
-/// not modelled. At least one tick.
-fn shot_reload(timing: bool, w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
+/// weapon sets `ignoreShotDelayEffects`. Apply the supplied multipliers before
+/// rounding to whole ticks.
+pub(crate) fn shot_reload(timing: bool, w: &sta_content::WeaponDef, factor: Fixed, rng: &mut Rng) -> u64 {
     if timing && w.refire > 0 && !w.ignore_shot_delay_effects {
         let jitter = draw(rng) * Fixed::from_int(5) / Fixed::from_int(100);
-        scaled(w.refire, Fixed::ONE + jitter).max(1)
+        scaled(w.refire, factor * (Fixed::ONE + jitter)).max(1)
+    } else if factor != Fixed::ONE {
+        scaled(w.refire, factor).max(1)
     } else {
         w.refire.max(1)
     }
+}
+
+pub(crate) fn ordnance_damage_multiplier(units: &Entities, upgrades: &ShipUpgrades, shooter: EntityId) -> Fixed {
+    units.get(shooter).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
+        .map_or(Fixed::ONE, |u| upgrades.multiplier(u.owner, Effect::WeaponDamage))
 }
 
 /// Marks the flight of a shot in the weapons digest.
@@ -302,6 +311,8 @@ pub struct Weapons {
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
     next_shot: u32,
+    /// Pre-format-62 shots already included the shooter's upgrade at launch.
+    legacy_damage_through: u32,
     pd: Pd,
     /// Crafts that hold fire this tick (SIM-36 `builder_hold_fire`: a
     /// construction ship flying to its site or building). Set by the sim
@@ -346,11 +357,25 @@ impl Weapons {
             shots: r.shots,
             beams: Vec::new(),
             next_shot: r.next_shot,
+            legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
         })
+    }
+
+    pub(crate) fn legacy_damage_through(&self) -> u32 {
+        self.legacy_damage_through
+    }
+
+    pub(crate) fn restore_legacy_damage(&mut self, through: Option<u32>) -> Option<()> {
+        let through = through.unwrap_or(self.next_shot);
+        if through > self.next_shot {
+            return None;
+        }
+        self.legacy_damage_through = self.shots.iter().filter(|s| s.id <= through).map(|s| s.id).max().unwrap_or(0);
+        Some(())
     }
 
     /// SIM-74: the reload multipliers for the next step, `(unit, factor)` (sorted here).
@@ -473,7 +498,7 @@ impl Weapons {
 
     /// Make a unit's mounts with their initial reload when any of its weapons
     /// uses `weapon_shot_timing` and it has none yet.
-    fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
+    pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {
         if self.mounts.get(id).is_some() {
             return;
         }
@@ -490,6 +515,18 @@ impl Weapons {
             .map(|hp| Mount { ready: tick + timed(hp).map_or(0, |w| initial_reload(w, rng)) })
             .collect();
         self.mounts.insert(id, ready);
+    }
+
+    pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        if index >= mount_count {
+            return;
+        }
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; mount_count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|mounts| mounts.get_mut(index)) {
+            mount.ready = mount.ready.max(tick).saturating_add(delay);
+        }
     }
 
     /// Is the PD weapon at hardpoint `i` of `unit` switched on (energy model)?
@@ -549,6 +586,10 @@ impl Weapons {
             }
         }
         h.u64(self.next_shot as u64);
+        if self.legacy_damage_through != 0 {
+            h.str("launch_weapon_damage");
+            h.u64(self.legacy_damage_through as u64);
+        }
         if !self.pd.is_empty() {
             self.pd.hash_into(h);
         }
@@ -583,7 +624,8 @@ impl Weapons {
         events: &mut Vec<SimEvent>,
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &mut rng, &Default::default(), &Default::default(), events, &mut Default::default());
+        let mut alerts = crate::alert::Alerts::default();
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -595,14 +637,16 @@ impl Weapons {
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
         specials: &mut Specials,
+        subsystems: &Subsystems,
         rng: &mut Rng,
         switches: &crate::switches::SwitchTable,
-        alerts: &crate::alert::Alerts,
+        alerts: &mut crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
-    ) {
-        use crate::ship_upgrades::{Effect, ShipUpgrades};
+    ) -> Vec<(usize, Fixed)> {
         let upgrades = ShipUpgrades::collect(db, units);
+        let stock_upgrades = db.profile().is_armada2();
+        let mut variance_modifiers = Vec::new();
         let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
         // An attack on a unit that has started to die ends (#1100: no new shot at it,
         // measured once); shots and beams already on their way still land on it.
@@ -641,13 +685,21 @@ impl Weapons {
                     super::flight::Fate::Flying => flying.push(s),
                     super::flight::Fate::Hit => {
                         let Some(t) = target else { continue };
+                        let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
+                            ordnance_damage_multiplier(units, &upgrades, s.shooter)
+                        } else {
+                            Fixed::ONE
+                        };
+                        if multiplier != Fixed::ONE {
+                            variance_modifiers.push((events.len(), multiplier));
+                        }
                         events.push(SimEvent::Hit {
                             target: s.target,
                             by: s.shooter,
                             weapon: s.weapon,
                             facing: facing(t.heading, t.pos, s.pos),
                             shield: Fixed::ZERO,
-                            hull: s.damage,
+                            hull: s.damage * multiplier,
                             at: t.pos,
                         });
                     }
@@ -658,13 +710,21 @@ impl Weapons {
             let (dir, d) = flat(s.pos, t.pos);
             if d <= s.step {
                 let face = facing(t.heading, t.pos, s.pos);
+                let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
+                    ordnance_damage_multiplier(units, &upgrades, s.shooter)
+                } else {
+                    Fixed::ONE
+                };
+                if multiplier != Fixed::ONE {
+                    variance_modifiers.push((events.len(), multiplier));
+                }
                 events.push(SimEvent::Hit {
                     target: s.target,
                     by: s.shooter,
                     weapon: s.weapon,
                     facing: face,
                     shield: Fixed::ZERO,
-                    hull: s.damage,
+                    hull: s.damage * multiplier,
                     at: t.pos,
                 });
             } else {
@@ -674,6 +734,9 @@ impl Weapons {
             }
         }
         self.shots = flying;
+        if self.legacy_damage_through != 0 {
+            self.restore_legacy_damage(Some(self.legacy_damage_through));
+        }
 
         // Beams in flight, in the order they fired: one that no longer holds is dropped
         // (it never lands, even if its target comes back); one whose life ends lands now.
@@ -697,11 +760,12 @@ impl Weapons {
         }
         self.beams = lasting;
 
-        // Compute after this tick's movement, using the same shared-vision rule
-        // as WorldView (which then also leaves out `hidden = 1` units).
+        // Visibility is computed after this tick's movement, using the same shared-vision rule
+        // as WorldView (which then also leaves out `hidden = 1` units), and only once a mount
+        // picks a target; it is then shared by the mounts that follow.
         // `invalidAsTarget = 1` units are never picked automatically (SIM-28); an explicit order is not refused (unmeasured).
         // Do not use last tick's view or explored fog.
-        let visibility = crate::sensors::compute_memo(sight, units, Some(db), teams, specials, tick);
+        let mut visibility = None;
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             // Effect objects (`u_ball_obj`) carry effect spawners, not guns (SIM-28).
@@ -719,8 +783,14 @@ impl Weapons {
             // first tick it is seen, the creation tick for all practical
             // purposes; ascending id keeps the draws stable.
             self.init_mounts(tick, db, u.id, def, rng);
-            // LUA-32: green never, yellow only after a recent enemy hit fires at a target other than the ordered one.
-            let opportunity = alerts.opportunity_allowed(u.id, tick);
+            // LUA-32: green never fires at a target other than the ordered one; yellow only
+            // after a recent enemy hit, under Armada I only at who is firing at it.
+            let armada1 = db.profile() == sta_content::Profile::Sta1Classic;
+            let opportunity = match alerts.opportunity(u.id, tick, armada1) {
+                // Armada I: a cloaked unit at red only returns fire.
+                Opportunity::Any if armada1 && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
+                other => other,
+            };
             // #1100: a dying unit fires nothing (read from the executable, static).
             if u.flags.contains(UnitFlags::WEAPONS_OFF)
                 || u.flags.contains(UnitFlags::DYING)
@@ -728,7 +798,23 @@ impl Weapons {
                 || specials.stasis(u.id, tick)
                 || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)
             {
+                alerts.clear_aim(u.id);
                 continue;
+            }
+            // Armada I keeps one fire target a unit, and only while it could still pick it.
+            if let Some(aim) = alerts.aim_of(u.id) {
+                let keeps = units.get(aim).is_some_and(|t| {
+                    t.hull[1] > Fixed::ZERO
+                        && !t.flags.contains(UnitFlags::DYING)
+                        && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
+                        && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+                        && (self.attack.get(u.id) == Some(&t.id)
+                            || opportunity == Opportunity::Any
+                            || opportunity == Opportunity::Attackers && self.fires_at(db, t, u, alerts))
+                });
+                if !keeps {
+                    alerts.clear_aim(u.id);
+                }
             }
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
@@ -753,32 +839,61 @@ impl Weapons {
                 } else {
                     None
                 };
-                // Seatless legacy/bench sources are omniscient, as their views
-                // are. An unknown owner in a configured game sees nothing.
-                let seen = (!teams.players.is_empty()).then(|| visibility.iter()
-                    .find(|(player, _)| *player == u.owner)
-                    .map_or(&[][..], |(_, ids)| ids.as_slice()));
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
-                let Some(t) = self.pick(db, u, w.range, arc, units, teams, perception, seen, switches, opportunity, masked) else {
+                use sta_content::stock_special::Aura;
+                let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
+                    .find_map(|aura| match aura {
+                        Aura::Weapons { damage, range } => Some((damage, range)),
+                        _ => None,
+                    }).unwrap_or((Fixed::ONE, Fixed::ONE));
+                let target = if specials.rogue(u.id, tick) {
+                    self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
+                        target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
+                            && in_arc(u.heading, arc, u.pos, target.pos))
+                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() {
+                    // Seatless legacy/bench sources are omniscient, as their views
+                    // are. An unknown owner in a configured game sees nothing.
+                    let seen = (!teams.players.is_empty()).then(|| {
+                        let visibility = visibility.get_or_insert_with(|| {
+                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick)
+                        });
+                        visibility.iter().find(|(player, _)| *player == u.owner)
+                            .map_or(&[][..], |(_, ids)| ids.as_slice())
+                    });
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, (opportunity, alerts), masked)
+                } else {
+                    None
+                };
+                let Some(t) = target else {
                     continue;
                 };
+                // A second mount does not move it, except onto the ordered target.
+                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id)) {
+                    alerts.set_aim(u.id, t.id);
+                }
                 if self.mounts.get(u.id).is_none() {
                     self.mounts
                         .insert(u.id, vec![Mount { ready: 0 }; def.hardpoints.len()]);
                 }
                 let chant = specials.a2_chant(db, u.id, tick);
                 if let Some(m) = self.mounts.get_mut(u.id) {
-                    let mut reload = shot_reload(db.weapon_features(w).weapon_shot_timing, w, rng);
-                    if db.weapon_features(w).crew_weapon_delay
+                    let crew = if db.weapon_features(w).crew_weapon_delay
                         && w.base.crew_affects_weapon_delay != Some(false)
                         && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
                     {
-                        reload = scaled(reload, self.crew_delay[i].1).max(1);
-                    }
+                        self.crew_delay[i].1
+                    } else {
+                        Fixed::ONE
+                    };
                     let upgrade = upgrades.multiplier(u.owner, Effect::WeaponReload);
-                    if upgrade != Fixed::ONE {
-                        reload = scaled(reload, upgrade).max(1);
-                    }
+                    let timing = db.weapon_features(w).weapon_shot_timing;
+                    let mut reload = if stock_upgrades && upgrade != Fixed::ONE {
+                        shot_reload(timing, w, crew * upgrade, rng)
+                    } else {
+                        let base = shot_reload(timing, w, Fixed::ONE, rng);
+                        let crew_adjusted = if crew == Fixed::ONE { base } else { scaled(base, crew).max(1) };
+                        if upgrade == Fixed::ONE { crew_adjusted } else { scaled(crew_adjusted, upgrade).max(1) }
+                    };
                     if let Some(sta_content::A2Effect::DeathChant { fire, .. }) = chant
                         && fire > Fixed::ZERO && fire != Fixed::ONE
                     {
@@ -799,12 +914,25 @@ impl Weapons {
                     Some(sta_content::A2Effect::DeathChant { hit, .. }) if hit > Fixed::ZERO => hit,
                     _ => Fixed::ONE,
                 };
-                if features.weapon_hit_roll && !super::hit_roll::will_hit(db, w, u, t, || draw(rng) / hit) {
+                let interference = specials.auras(db, units, tick, t, teams)
+                    .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
+                    .max().unwrap_or(Fixed::ZERO);
+                let chance = if features.weapon_hit_roll {
+                    super::hit_roll::hit_chance(db, w, u, t)
+                } else {
+                    (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
+                };
+                if chance.is_some_and(|chance| draw(rng) / hit > chance - interference) {
                     // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                     continue;
                 }
                 let damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
-                let damage = damage * upgrades.multiplier(u.owner, Effect::WeaponDamage);
+                let team_damage = if stock_upgrades && w.kind == WeaponKind::Projectile {
+                    Fixed::ONE
+                } else {
+                    upgrades.multiplier(u.owner, Effect::WeaponDamage)
+                };
+                let damage = damage * team_damage * damage_factor;
                 let damage = match chant {
                     Some(sta_content::A2Effect::DeathChant { damage: factor, .. }) => damage * factor,
                     _ => damage,
@@ -833,6 +961,9 @@ impl Weapons {
                     });
                 } else {
                     let face = facing(t.heading, t.pos, u.pos);
+                    if stock_upgrades && team_damage != Fixed::ONE {
+                        variance_modifiers.push((events.len(), team_damage));
+                    }
                     events.push(SimEvent::Hit {
                         target: t.id,
                         by: u.id,
@@ -845,6 +976,7 @@ impl Weapons {
                 }
             }
         }
+        variance_modifiers
     }
 
     /// An `Order::Special` (SIM-34, SIM-35): `slot` counts the unit's
@@ -866,6 +998,7 @@ impl Weapons {
         slot: u8,
     ) -> bool {
         let mut any = false;
+        let upgrades = db.profile().is_armada2().then(|| ShipUpgrades::collect(db, units));
         for &id in ids {
             let Some(u) = units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()) else {
                 continue;
@@ -896,7 +1029,8 @@ impl Weapons {
                         self.mounts.insert(id, vec![Mount { ready: 0 }; def.hardpoints.len()]);
                     }
                     if let Some(m) = self.mounts.get_mut(id) {
-                        m[i].ready = tick + shot_reload(true, w, rng);
+                        let factor = upgrades.as_ref().map_or(Fixed::ONE, |upgrades| upgrades.multiplier(u.owner, Effect::WeaponReload));
+                        m[i].ready = tick.saturating_add(shot_reload(true, w, factor, rng));
                     }
                 }
             }
@@ -959,6 +1093,13 @@ impl Weapons {
         any
     }
 
+    /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
+    /// its reach (Armada I).
+    fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
+        (self.attack.get(t.id) == Some(&u.id) || alerts.aim_of(t.id) == Some(u.id))
+            && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
+    }
+
     /// The target a mount of `u` shoots at, if any: the ordered one when it
     /// can be hit, else (when `opportunity`, the alert gate) the nearest enemy that can.
     #[allow(clippy::too_many_arguments)]
@@ -973,7 +1114,7 @@ impl Weapons {
         perception: &Table<PlayerId>,
         seen: Option<&[EntityId]>,
         switches: &crate::switches::SwitchTable,
-        opportunity: bool,
+        (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
     ) -> Option<&'a Entity> {
         // A cloaked unit is only a target for mutual allies (SIM-63).
@@ -1010,21 +1151,23 @@ impl Weapons {
             }
         }
         let ordered = self.attack.get(u.id).copied();
-        if !teams.is_seat(u.owner) || !opportunity {
+        if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
             return None;
         }
+        // Armada I yellow (and a cloaked red) returns fire only.
+        let returns = |t: &Entity| opportunity != Opportunity::Attackers || self.fires_at(db, t, u, alerts);
         // SIM-36 `target_score`: one target per craft, the best-scoring enemy
         // within its longest regular weapon range; this weapon fires at it
         // when it can (see `targeting`).
         if db.unit(u.def).is_some_and(|d| db.unit_features(d).target_score) {
             let reach = db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).unwrap_or(range);
-            let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)));
+            let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && returns(t));
             return super::targeting::best(db, u, reach, candidates).filter(|t| hittable(t));
         }
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || !returns(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

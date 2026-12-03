@@ -35,10 +35,29 @@ use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour};
 pub struct Extra {
     /// Energy as 0..1.
     pub energy: Option<f32>,
-    /// Whole crew aboard and its fraction of the maximum.
-    pub crew: Option<(i64, f32)>,
+    /// Whole crew aboard, whole maximum crew and the crew's fraction of the maximum.
+    pub crew: Option<(i64, i64, f32)>,
     /// The unit's race name from its definition (empty when unknown).
     pub race: String,
+}
+
+/// The crew readout: current and maximum crew as `now/max`. Interim: the stock separator and
+/// spacing are not established (TODO.md has the check); the natural form is used.
+pub(in crate::ui::hud) fn crew_readout(now: i64, max: i64) -> String {
+    format!("{now}/{max}")
+}
+
+/// The crew label's rectangle moved clear of the status dot. The cfg places the dot on the
+/// label bar's left end, inside the label rectangle, so a left-anchored label would run
+/// through it; the label starts one unit past the dot instead and keeps its right edge.
+pub(in crate::ui::hud) fn crew_label_rect(label: R, dot: Option<R>) -> R {
+    let Some(dot) = dot else { return label };
+    let overlaps = label.x < dot.right() && dot.x < label.right() && label.y < dot.bottom() && dot.y < label.bottom();
+    if !overlaps {
+        return label;
+    }
+    let x = (dot.right() + 1.0).min(label.right());
+    R::new(x, label.y, label.right() - x, label.h)
 }
 
 /// The crew readout's text, patched in place as the crew changes.
@@ -98,7 +117,7 @@ impl Extra {
             energy: self.energy.is_some(),
             crew: self.crew.is_some(),
             race: self.race.clone(),
-            dot: self.crew.map(|(_, ratio)| style.color(&self.race, Some(ratio))),
+            dot: self.crew.map(|(_, _, ratio)| style.color(&self.race, Some(ratio))),
         }
     }
 }
@@ -110,7 +129,7 @@ pub(in crate::ui::hud) fn extra(feed: &HudFeed) -> Option<Extra> {
     let frac = |v: [Fixed; 2]| if v[1] > Fixed::ZERO { (v[0].to_f32() / v[1].to_f32()).clamp(0.0, 1.0) } else { 0.0 };
     Some(Extra {
         energy: u.energy.map(frac),
-        crew: u.crew.map(|c| (c[0].to_f32() as i64, frac(c))),
+        crew: u.crew.map(|c| (c[0].to_f32() as i64, c[1].to_f32() as i64, frac(c))),
         race: feed.content.as_deref().and_then(|db| db.unit(u.def)).map(|d| d.race.clone()).unwrap_or_default(),
     })
 }
@@ -266,18 +285,19 @@ fn single_card(
         readouts::at(commands, root, r, single.id, Readout::Energy);
     }
     // Crew: label bar, label, value and the dot.
-    if let Some((now, ratio)) = extra.crew {
+    if let Some((now, max, ratio)) = extra.crew {
         pic(commands, "infoSingleCrewTextBackground", "infoSingleCrewTextBackgroundArea");
         let crew_colour = colour("infoSingleCrewTextColor");
         // UI-48: the label on its bar, a string-table key (`GUI_SD_TEXT_CREW_LABEL` in stock).
         if let (Some(key), Some(r)) = (layout.name("infoSingleCrewTextLabel"), layout.at(origin, "infoSingleCrewTextLabelArea")) {
             let label = strings.map(|s| s.game_text(key)).filter(|t| *t != key).unwrap_or("CREW").to_owned();
+            let r = crew_label_rect(r, layout.at(origin, "infoSingleCrewDotArea"));
             text(commands, root, r, label, crew_colour, theme.micro_size, None);
             readouts::at(commands, root, r, single.id, Readout::Crew);
         }
         if let Some(r) = layout.at(origin, "infoSingleCrewTextInformationArea") {
             // The compatibility renderer keeps the live crew amount green.
-            let entity = text(commands, root, r, now.to_string(), Color::srgb(0.0, 1.0, 0.0), theme.micro_size, None);
+            let entity = text(commands, root, r, crew_readout(now, max), Color::srgb(0.0, 1.0, 0.0), theme.micro_size, None);
             commands.entity(entity).insert(CrewText);
             readouts::at(commands, root, r, single.id, Readout::Crew);
         }
@@ -285,5 +305,46 @@ fn single_card(
             let colour = style.color(&extra.race, Some(ratio));
             commands.entity(root).with_child((node(r), readouts::bind(single.id, Readout::Crew), GuiImage::new(name).with_color(colour)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sta_content::gui_cfg::{GuiLayout, Rect};
+
+    #[test]
+    fn crew_readout_shows_now_and_max() {
+        assert_eq!(crew_readout(7, 12), "7/12");
+        assert_eq!(crew_readout(0, 0), "0/0");
+    }
+
+    fn layout(canvas: (i32, i32), size: Vec2) -> StockLayout {
+        let mut cfg = GuiLayout { canvas, ..Default::default() };
+        cfg.rects.insert("infoSingleCrewDotArea".into(), Rect { x: 89, y: 69, w: 7, h: 7 });
+        cfg.rects.insert("infoSingleCrewTextLabelArea".into(), Rect { x: 87, y: 68, w: 63, h: 9 });
+        StockLayout::new(&cfg, size)
+    }
+
+    #[test]
+    fn crew_label_clears_the_dot_at_4_3_and_widescreen() {
+        for size in [Vec2::new(1024.0, 768.0), Vec2::new(1920.0, 1080.0), Vec2::new(3440.0, 1440.0)] {
+            let l = layout((640, 480), size);
+            let origin = Vec2::new(10.0, 20.0);
+            let raw = l.at(origin, "infoSingleCrewTextLabelArea").unwrap();
+            let dot = l.at(origin, "infoSingleCrewDotArea").unwrap();
+            assert!(raw.x < dot.right() && dot.x < raw.right(), "the cfg rectangles overlap");
+            let fitted = crew_label_rect(raw, Some(dot));
+            assert!(fitted.x >= dot.right(), "{size:?}: label starts at {} inside the dot ending {}", fitted.x, dot.right());
+            assert_eq!(fitted.right(), raw.right());
+            assert_eq!((fitted.y, fitted.h), (raw.y, raw.h));
+        }
+    }
+
+    #[test]
+    fn a_label_clear_of_the_dot_is_unchanged() {
+        let label = R::new(50.0, 0.0, 20.0, 9.0);
+        assert_eq!(crew_label_rect(label, Some(R::new(10.0, 0.0, 7.0, 7.0))), label);
+        assert_eq!(crew_label_rect(label, None), label);
     }
 }

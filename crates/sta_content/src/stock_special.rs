@@ -1,0 +1,563 @@
+//! Stock special-weapon payloads used by the shared order and projectile path.
+
+use sta_core::{Fixed, Tick};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    IonStorm,
+    Ultritium,
+    Nebula,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hazard {
+    pub radius: Fixed,
+    pub damage: Fixed,
+    pub lifetime: Tick,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beam {
+    ShieldDisruptor,
+    ClairvoyantLink,
+    PsionicDisruption,
+    PlasmaCannon {
+        crew: Fixed,
+        civilians: Fixed,
+    },
+    BioPulse {
+        charge: Tick,
+        rate: Fixed,
+        min: u8,
+        max: u8,
+    },
+    ResourceExtraction {
+        rate: Fixed,
+        conversion: Fixed,
+        interval: Tick,
+    },
+    Colony {
+        rate: Fixed,
+    },
+    TechAssimilation {
+        time: Tick,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aura {
+    Cloak,
+    Weapons { damage: Fixed, range: Fixed },
+    Sensors { fraction: Fixed },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockSpecial {
+    GravityMine {
+        fraction: Fixed,
+        radius: Fixed,
+    },
+    RomulanSpy,
+    Clairvoyance,
+    ComputerOverride,
+    Repulsion {
+        force: Fixed,
+        cone_cos: Option<Fixed>,
+    },
+    SpeedBoost {
+        multiplier: Fixed,
+    },
+    HoloEmitter,
+    Nanites {
+        ai_duration: Tick,
+    },
+    Insanity,
+    Field {
+        kind: FieldKind,
+        growth: Tick,
+        shrink: Tick,
+        scale: Fixed,
+    },
+    Singularity {
+        radius: Fixed,
+        growth: Tick,
+        shrink: Tick,
+    },
+    TransientRift,
+    NebulaFlux {
+        radius: Fixed,
+        damage: Fixed,
+    },
+    Beam {
+        effect: Beam,
+        drain: Fixed,
+        reach: Fixed,
+    },
+    Drones {
+        damage: Fixed,
+    },
+    Aura {
+        effect: Aura,
+        interval: Tick,
+    },
+    FluxWave {
+        radius: Fixed,
+        growth: Tick,
+        shrink: Tick,
+        disable: Tick,
+    },
+    ShareTechnology,
+    CubeFusion {
+        count: usize,
+        metal: Fixed,
+        reach: Fixed,
+    },
+    QuantumSingularity {
+        min: Fixed,
+        max: Fixed,
+        step: Fixed,
+        sectors: u8,
+    },
+}
+
+impl StockSpecial {
+    pub(crate) fn digest(self, c: &mut crate::digest::Canon) {
+        let name = match self {
+            Self::GravityMine { fraction, radius } => {
+                c.fixed("slow", fraction).fixed("detect_radius", radius);
+                "gravity_mine"
+            }
+            Self::RomulanSpy => "romulan_spy",
+            Self::Clairvoyance => "clairvoyance",
+            Self::ComputerOverride => "computer_override",
+            Self::Repulsion { force, cone_cos } => {
+                c.fixed("force", force);
+                if let Some(cos) = cone_cos {
+                    c.fixed("cone_cos", cos);
+                }
+                "repulsion"
+            }
+            Self::SpeedBoost { multiplier } => {
+                c.fixed("speed_multiplier", multiplier);
+                "speed_boost"
+            }
+            Self::HoloEmitter => "holo_emitter",
+            Self::Nanites { ai_duration } => {
+                c.int("ai_duration", ai_duration);
+                "nanites"
+            }
+            Self::Insanity => "insanity",
+            Self::Field {
+                kind,
+                growth,
+                shrink,
+                scale,
+            } => {
+                c.int("growth", growth)
+                    .int("shrink", shrink)
+                    .fixed("scale", scale);
+                match kind {
+                    FieldKind::IonStorm => "ion_storm",
+                    FieldKind::Ultritium => "ultritium",
+                    FieldKind::Nebula => "generated_nebula",
+                }
+            }
+            Self::Singularity {
+                radius,
+                growth,
+                shrink,
+            } => {
+                c.fixed("radius", radius)
+                    .int("growth", growth)
+                    .int("shrink", shrink);
+                "singularity"
+            }
+            Self::TransientRift => "transient_rift",
+            Self::NebulaFlux { radius, damage } => {
+                c.fixed("radius", radius).fixed("damage", damage);
+                "nebula_flux"
+            }
+            Self::Beam {
+                effect,
+                drain,
+                reach,
+            } => {
+                c.fixed("drain", drain).fixed("reach", reach);
+                match effect {
+                    Beam::ShieldDisruptor => "shield_disruptor_beam",
+                    Beam::ClairvoyantLink => "clairvoyant_link",
+                    Beam::PsionicDisruption => "psionic_disruption",
+                    Beam::PlasmaCannon { crew, civilians } => {
+                        c.fixed("crew", crew).fixed("civilians", civilians);
+                        "accelerated_plasma"
+                    }
+                    Beam::BioPulse {
+                        charge,
+                        rate,
+                        min,
+                        max,
+                    } => {
+                        c.int("charge", charge)
+                            .fixed("rate", rate)
+                            .int("min", min)
+                            .int("max", max);
+                        "bio_pulse"
+                    }
+                    Beam::ResourceExtraction {
+                        rate,
+                        conversion,
+                        interval,
+                    } => {
+                        c.fixed("rate", rate)
+                            .fixed("conversion", conversion)
+                            .int("interval", interval);
+                        "resource_extraction"
+                    }
+                    Beam::Colony { rate } => {
+                        c.fixed("rate", rate);
+                        "colony_beam"
+                    }
+                    Beam::TechAssimilation { time } => {
+                        c.int("assimilation_time", time);
+                        "tech_assimilation_beam"
+                    }
+                }
+            }
+            Self::Drones { damage } => {
+                c.fixed("damage", damage);
+                "drones"
+            }
+            Self::Aura { effect, interval } => {
+                c.int("interval", interval);
+                match effect {
+                    Aura::Cloak => "cloak_aura",
+                    Aura::Weapons { damage, range } => {
+                        c.fixed("damage", damage).fixed("range", range);
+                        "weapon_aura"
+                    }
+                    Aura::Sensors { fraction } => {
+                        c.fixed("sensor_fraction", fraction);
+                        "sensor_aura"
+                    }
+                }
+            }
+            Self::FluxWave {
+                radius,
+                growth,
+                shrink,
+                disable,
+            } => {
+                c.fixed("radius", radius)
+                    .int("growth", growth)
+                    .int("shrink", shrink)
+                    .int("disable", disable);
+                "flux_wave"
+            }
+            Self::ShareTechnology => "share_technology",
+            Self::CubeFusion {
+                count,
+                metal,
+                reach,
+            } => {
+                c.int("ships", count as u64)
+                    .fixed("metal", metal)
+                    .fixed("reach", reach);
+                "cube_fusion"
+            }
+            Self::QuantumSingularity {
+                min,
+                max,
+                step,
+                sectors,
+            } => {
+                c.fixed("search_min", min)
+                    .fixed("search_max", max)
+                    .fixed("search_step", step)
+                    .int("search_sectors", sectors);
+                "quantum_singularity"
+            }
+        };
+        c.raw("stock_effect", name);
+    }
+}
+
+use crate::odf::Reader;
+
+pub(crate) fn parse(
+    launcher: &mut Reader<'_>,
+    ordnance: Option<&sta_odf::Odf>,
+    class: &str,
+    ord_class: Option<&str>,
+    a1: bool,
+) -> Option<(StockSpecial, sta_core::Tick)> {
+    if class == "speed_boost" && !a1 {
+        return Some((
+            StockSpecial::SpeedBoost {
+                multiplier: Fixed::from_f64(
+                    launcher
+                        .num("speedModifier")
+                        .unwrap_or(3.0)
+                        .clamp(1.0, 10.0),
+                ),
+            },
+            0,
+        ));
+    }
+    if !a1 {
+        match class {
+            "techassim" => return Some((StockSpecial::ShareTechnology, 0)),
+            "fusingweapon"
+                if launcher.odf.str("fusedClass").is_some()
+                    && launcher.odf.str("multiReqClass0").is_some()
+                    && launcher.odf.raw("multiReqClass1").is_none() =>
+            {
+                let count = launcher
+                    .odf
+                    .i64("multiReqMin0")
+                    .filter(|n| (2..=32).contains(n))? as usize;
+                return Some((
+                    StockSpecial::CubeFusion {
+                        count,
+                        metal: launcher.fixed("fusingMetalCost"),
+                        reach: launcher.fixed("initialDistance"),
+                    },
+                    0,
+                ));
+            }
+            "quantumeffect"
+                if launcher.odf.str("shipID").is_some()
+                    && launcher.odf.str("wormholeID").is_some() =>
+            {
+                let min = launcher.fixed("minRadius");
+                let max = launcher.fixed("maxRadius").max(min);
+                return Some((
+                    StockSpecial::QuantumSingularity {
+                        min,
+                        max,
+                        step: launcher.fixed("deltaRadius").max(Fixed::ONE),
+                        sectors: launcher.odf.i64("numSections").unwrap_or(16).clamp(1, 64) as u8,
+                    },
+                    sta_core::seconds_to_ticks(10.0),
+                ));
+            }
+            "biopulse"
+                if launcher.odf.str("multiReqClass0").is_some()
+                    && launcher.odf.str("multiReqClass1").is_some() =>
+            {
+                let min = launcher.odf.i64("multiReqMin1").unwrap_or(4).clamp(1, 32);
+                let max = launcher.odf.i64("multiReqMax1").unwrap_or(8).clamp(min, 32);
+                let charge = launcher
+                    .ticks("chargeDelay")
+                    .saturating_add(launcher.ticks("mainDelay"));
+                let drain = launcher.fixed("specialEnergyLossRate");
+                return Some((
+                    StockSpecial::Beam {
+                        effect: Beam::BioPulse {
+                            charge,
+                            rate: launcher.fixed("damageRate"),
+                            min: min as u8,
+                            max: max as u8,
+                        },
+                        drain,
+                        reach: launcher.fixed("range"),
+                    },
+                    charge.saturating_add(sta_core::seconds_to_ticks(15.0)),
+                ));
+            }
+            "drones_weapon" => {
+                return Some((
+                    StockSpecial::Drones {
+                        damage: launcher.fixed("damageBase")
+                            * Fixed::from_f64(
+                                launcher.num("numDrones").unwrap_or(1.0).clamp(1.0, 100.0),
+                            ),
+                    },
+                    launcher.ticks("duration"),
+                ));
+            }
+            "rangedobjectaffector" => {
+                let factor = |r: &mut Reader<'_>, key| {
+                    Fixed::from_f64(r.num(key).unwrap_or(1.0).clamp(0.0, 10.0))
+                };
+                let effect = match launcher.odf.i64("affectorType").unwrap_or(0) {
+                    0 => Aura::Cloak,
+                    1 => Aura::Weapons {
+                        damage: factor(launcher, "damageFactor"),
+                        range: factor(launcher, "rangeFactor"),
+                    },
+                    2 => Aura::Sensors {
+                        fraction: factor(launcher, "percentReduction").min(Fixed::ONE),
+                    },
+                    _ => return None,
+                };
+                let interval =
+                    sta_core::seconds_to_ticks(launcher.num("timeBetween").unwrap_or(0.5).max(0.0))
+                        .max(1);
+                return Some((StockSpecial::Aura { effect, interval }, 0));
+            }
+            _ => {}
+        }
+    }
+    let mut ord = Reader {
+        odf: ordnance?,
+        file: launcher.file,
+        warnings: launcher.warnings,
+    };
+    let duration = ord.ticks("specialValue");
+    let effect = match (class, ord_class) {
+        ("minelayer", Some("gravmine")) => StockSpecial::GravityMine {
+            fraction: Fixed::from_f64(
+                ord.num("slowPercent").unwrap_or(10.0).clamp(0.0, 100.0) / 100.0,
+            ),
+            radius: Fixed::from_f64(ord.num("detectRadius").unwrap_or(50.0).max(0.0)),
+        },
+        ("cannon", Some("romulanspy")) => {
+            return Some((StockSpecial::RomulanSpy, ord.ticks("lifeSpan")));
+        }
+        ("areacannon", Some("clairvoyance")) if !a1 => StockSpecial::Clairvoyance,
+        ("cannon", Some("override")) => StockSpecial::ComputerOverride,
+        ("cannon", Some("rfield")) => StockSpecial::Repulsion {
+            force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
+            cone_cos: None,
+        },
+        ("cannon", Some("repulsionwave")) => StockSpecial::Repulsion {
+            force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
+            cone_cos: Some(
+                crate::weapon::fire_arc(
+                    ord.num("waveArc")
+                        .unwrap_or(90.0)
+                        .clamp(0.0, 360.0)
+                        .to_radians()
+                        / 2.0,
+                )
+                .min_dot,
+            ),
+        },
+        ("areacannon", Some("holoemitter")) => StockSpecial::HoloEmitter,
+        ("cannon", Some("nanitesordnance")) => StockSpecial::Nanites {
+            ai_duration: sta_core::seconds_to_ticks(
+                ord.num("AIeffectTime").unwrap_or(10.0).max(0.0),
+            ),
+        },
+        ("areacannon", Some("insanity")) if !a1 => StockSpecial::Insanity,
+        ("cannon", Some("ionstorm_tp")) => StockSpecial::Field {
+            kind: FieldKind::IonStorm,
+            growth: 0,
+            shrink: 0,
+            scale: Fixed::ONE,
+        },
+        ("cannon", Some("utribeam")) => StockSpecial::Field {
+            kind: FieldKind::Ultritium,
+            growth: ord.ticks("lifeSpan"),
+            shrink: 0,
+            scale: Fixed::ONE + ord.fixed("scaleValue") * ord.fixed("scaleCount"),
+        },
+        ("nebgeneration", Some("nebcreator")) if !a1 => {
+            let growth = ord.ticks("growTime");
+            let shrink = ord.ticks("shrinkTime");
+            return Some((
+                StockSpecial::Field {
+                    kind: FieldKind::Nebula,
+                    growth,
+                    shrink,
+                    scale: ord.fixed("maxSize").max(Fixed::ONE),
+                },
+                growth
+                    .saturating_add(ord.ticks("stableTime"))
+                    .saturating_add(shrink),
+            ));
+        }
+        ("toggleweapon", Some("blackholecreator")) => {
+            // Growth and shrink rates and full-size hold are read from data.
+            let seconds = |ord: &mut Reader<'_>, key, default: f64| {
+                sta_core::seconds_to_ticks(ord.num(key).unwrap_or(default).max(0.0))
+            };
+            let growth = seconds(&mut ord, "expansionTime", 10.0);
+            let shrink = seconds(&mut ord, "retractionTime", 5.0);
+            let hold = seconds(&mut ord, "timeAtMaxSize", 5.0);
+            let radius =
+                ord.fixed("Radius") * Fixed::from_f64(ord.num("maxScale").unwrap_or(10.1).max(0.0));
+            return Some((
+                StockSpecial::Singularity {
+                    radius,
+                    growth,
+                    shrink,
+                },
+                growth.saturating_add(hold).saturating_add(shrink),
+            ));
+        }
+        ("transriftweapon", Some("trans_rift")) if !a1 => {
+            // The original initializes both apertures with ten seconds.
+            return Some((
+                StockSpecial::TransientRift,
+                sta_core::seconds_to_ticks(10.0),
+            ));
+        }
+        ("targneb", Some("nebulaflux")) if !a1 => StockSpecial::NebulaFlux {
+            radius: ord.fixed("damage_range"),
+            damage: ord.fixed("damage"),
+        },
+        ("toggleweapon", Some("fluxwave")) if !a1 => {
+            let growth = ord.ticks("expansionTime");
+            let shrink = ord.ticks("retractionTime");
+            return Some((
+                StockSpecial::FluxWave {
+                    radius: ord.fixed("Radius") * ord.fixed("maxScale"),
+                    growth,
+                    shrink,
+                    disable: ord.ticks("duration"),
+                },
+                growth
+                    .saturating_add(ord.ticks("timeAtMaxSize"))
+                    .saturating_add(shrink),
+            ));
+        }
+        _ if !a1 => {
+            let beam = match (class, ord_class) {
+                ("toggleweapon", Some("shield_disruptor")) => Beam::ShieldDisruptor,
+                ("toggleweapon", Some("cvoyantlink")) => Beam::ClairvoyantLink,
+                ("toggleweapon", Some("psidisrupt")) => Beam::PsionicDisruption,
+                ("toggleweapon", Some("accelcannon")) => Beam::PlasmaCannon {
+                    crew: ord.fixed("maxCrewMembersKilled"),
+                    civilians: ord.fixed("maxCiviliansKilled"),
+                },
+                ("cannon", Some("colonybm")) => Beam::Colony {
+                    rate: ord.fixed("transferAmount") / ord.fixed("transferTime").max(Fixed::ONE),
+                },
+                ("toggleweapon", Some("resourceextractionbeam")) => Beam::ResourceExtraction {
+                    rate: ord.fixed("drainRate"),
+                    conversion: Fixed::from_f64(
+                        ord.num("conversionRate").unwrap_or(1.0).clamp(0.0, 1_000.0),
+                    ),
+                    interval: ord.ticks("extractionInterval").max(1),
+                },
+                ("toggleweapon", Some("tech_assim_beam")) => Beam::TechAssimilation {
+                    time: ord.ticks("assimilationTime"),
+                },
+                _ => return None,
+            };
+            let drain = if matches!(beam, Beam::Colony { .. } | Beam::PlasmaCannon { .. }) {
+                Fixed::ZERO
+            } else {
+                ord.fixed("specialEnergyCost")
+            };
+            let reach = ord.fixed("targetRange");
+            let duration = match beam {
+                Beam::Colony { .. } => ord.ticks("transferTime").max(1),
+                Beam::PlasmaCannon { .. } => sta_core::seconds_to_ticks(5.0),
+                Beam::PsionicDisruption | Beam::ClairvoyantLink => Tick::MAX,
+                _ => ord.ticks("lifeSpan"),
+            };
+            return Some((
+                StockSpecial::Beam {
+                    effect: beam,
+                    drain,
+                    reach,
+                },
+                duration,
+            ));
+        }
+        _ => return None,
+    };
+    Some((effect, duration))
+}

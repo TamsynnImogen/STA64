@@ -36,6 +36,7 @@ fn installed_defiant_unit_attaches_visible_hull() {
     }
     let def = defs.first().expect("installed ContentDb has an fdestroy unit");
     let key = def.key;
+    let model_shields = db.profile().is_armada2();
     let expected_scale = if def.scale > sta_sim::Fixed::ZERO {
         def.scale.to_f32()
     } else {
@@ -54,7 +55,12 @@ fn installed_defiant_unit_attaches_visible_hull() {
         .init_resource::<crate::render::moons::MoonVariants>()
         .init_resource::<TextureCache>()
         .init_resource::<PartCache>()
-        .init_resource::<UnitModels>();
+        .init_resource::<UnitModels>()
+        .insert_resource(SimLink::new(
+            Box::new(sta_sim::Sim::new(0)),
+            Box::new(sta_sim::command::LocalRouter::new()),
+            PlayerId(0),
+        ));
     let root = app
         .world_mut()
         .spawn((
@@ -73,7 +79,7 @@ fn installed_defiant_unit_attaches_visible_hull() {
     let world = app.world_mut();
     assert!(world.get::<NeedsModel>(root).is_none(), "unit attachment did not run");
     let models = world.resource::<UnitModels>();
-    let (path, model) = models
+    let CachedUnitModel { path, model, .. } = models
         .models
         .get(&model_key)
         .and_then(Option::as_ref)
@@ -86,6 +92,9 @@ fn installed_defiant_unit_attaches_visible_hull() {
         world.get::<SelectRadius>(root).is_some(),
         "attached unit has no selection radius"
     );
+    if model_shields {
+        assert!(world.get::<ShieldHull>(root).is_some(), "attached unit has no fitted shield hull");
+    }
 
     let mut q = world.query::<(
         Entity,

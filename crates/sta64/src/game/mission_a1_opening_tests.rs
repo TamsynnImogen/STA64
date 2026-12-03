@@ -225,6 +225,26 @@ fn install_gated_a1_fed2_and_fed3_openings_hand_the_game_over() {
     }
 }
 
+/// Armada I Federation 5 opens looking at a sun, a scenery prop no sim object carries (#1479):
+/// the shot reaches the camera with the prop's place, and the music is requested with it.
+#[test]
+fn install_gated_a1_fed5_opening_looks_at_its_sun() {
+    use sta_sim::present::Arg;
+    let Some(run) = drive_mission(3.0, "fed5.bzn") else { return };
+    let place = run.log.iter().find_map(|(_, p)| match p {
+        Presentation::Call { name, args } if name == "A1.CineractiveShot" => args.iter().find_map(|a| match a {
+            Arg::Position(p) => Some(*p),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let place = crate::render::units::to_bevy(place.expect("the first shot targets a place").to_f32());
+    let last = run.frames.last().unwrap();
+    let focus = run.app.world().resource::<CinematicCamera>().target.expect("the shot holds the camera").focus;
+    assert!(last.locked && focus.distance(place) < 1.0, "the camera looks at the sun: {focus:?} / {place:?}");
+    assert!(!run.started.is_empty(), "the opening's first sound plays");
+}
+
 /// Install-gated: Armada I Federation 3, past its opening, with the transporter driven the way the speed rail's
 /// button drives it: the HUD's own button check and target pick on the live view, then the order it sends,
 /// through the same command queue. Rules asserted: the button is there for a crewed own selection; the pick

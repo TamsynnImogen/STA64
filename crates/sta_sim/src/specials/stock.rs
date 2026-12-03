@@ -1,0 +1,1276 @@
+//! Gameplay for legacy effects used by the Armada I and II weapon classes.
+
+use serde::{Deserialize, Serialize};
+use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
+use sta_content::{A2Effect, A2SpecialDef, ContentDb, WeaponDef};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
+
+use super::{Effect, Shot, Specials, a1, target_ok};
+use crate::Sim;
+use crate::combat::weapons::flat;
+use crate::command::Target;
+use crate::relations::Diplomacy;
+use crate::view::UnitFlags;
+use crate::world::{Entity, EntityKind, NEUTRAL};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Status {
+    Slow(Fixed),
+    Intel {
+        observer: PlayerId,
+        fleet: bool,
+    },
+    Override {
+        previous: PlayerId,
+        perceived: PlayerId,
+        controller: PlayerId,
+    },
+    Drift {
+        dx: Fixed,
+        dz: Fixed,
+    },
+    Boost(u8),
+    Disguise {
+        previous: PlayerId,
+        as_owner: PlayerId,
+    },
+    Nanites(PlayerId),
+    Field {
+        started: Tick,
+    },
+    Drones,
+    Aura(u8),
+    Assimilated(sta_core::ContentKey),
+    Portal,
+    Rogue,
+}
+
+impl Status {
+    pub(super) fn matches(self, effect: StockSpecial) -> bool {
+        matches!(
+            (self, effect),
+            (Self::Slow(_), StockSpecial::GravityMine { .. })
+                | (
+                    Self::Intel { .. },
+                    StockSpecial::RomulanSpy
+                        | StockSpecial::Clairvoyance
+                        | StockSpecial::Beam {
+                            effect: Beam::ClairvoyantLink,
+                            ..
+                        }
+                )
+                | (
+                    Self::Override { .. },
+                    StockSpecial::ComputerOverride | StockSpecial::Insanity
+                )
+                | (Self::Drift { .. }, StockSpecial::Repulsion { .. })
+                | (Self::Boost(_), StockSpecial::SpeedBoost { .. })
+                | (Self::Disguise { .. }, StockSpecial::HoloEmitter)
+                | (Self::Nanites(_), StockSpecial::Nanites { .. })
+                | (Self::Field { .. }, StockSpecial::Field { .. })
+                | (Self::Drones, StockSpecial::Drones { .. })
+                | (Self::Aura(_), StockSpecial::Aura { .. })
+                | (
+                    Self::Assimilated(_),
+                    StockSpecial::Beam {
+                        effect: Beam::TechAssimilation { .. },
+                        ..
+                    } | StockSpecial::ShareTechnology
+                )
+                | (
+                    Self::Portal | Self::Rogue,
+                    StockSpecial::QuantumSingularity { .. }
+                )
+        )
+    }
+
+    pub(super) fn slot(self) -> Option<u8> {
+        match self {
+            Self::Boost(slot) | Self::Aura(slot) => Some(slot),
+            _ => None,
+        }
+    }
+}
+
+impl Specials {
+    /// Percent of normal travel speed left by a gravity mine.
+    pub(crate) fn gravity_slow(&self, id: EntityId, tick: Tick) -> Option<Fixed> {
+        self.a2.effects.iter().find_map(|e| match e.status {
+            super::Status::Stock(Status::Slow(fraction)) if e.target == id && e.until > tick => {
+                Some(fraction)
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn stock_boost(&self, db: &ContentDb, id: EntityId, tick: Tick) -> Fixed {
+        self.a2
+            .effects
+            .iter()
+            .find_map(|e| {
+                if e.target != id
+                    || e.until <= tick
+                    || !matches!(e.status, super::Status::Stock(Status::Boost(_)))
+                {
+                    return None;
+                }
+                match db.weapon(e.weapon)?.a2_special?.effect {
+                    A2Effect::Stock(StockSpecial::SpeedBoost { multiplier }) => Some(multiplier),
+                    _ => None,
+                }
+            })
+            .unwrap_or(Fixed::ONE)
+    }
+
+    pub(crate) fn intel(
+        &self,
+        owner: PlayerId,
+        tick: Tick,
+    ) -> impl Iterator<Item = (EntityId, bool)> + '_ {
+        self.a2.effects.iter().filter_map(move |e| match e.status {
+            super::Status::Stock(Status::Intel { observer, fleet })
+                if owner == observer && e.until > tick =>
+            {
+                Some((e.target, fleet))
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn command_jammed(&self, owner: PlayerId, tick: Tick) -> bool {
+        self.a2
+            .effects
+            .iter()
+            .any(|e| e.status == super::Status::Stock(Status::Nanites(owner)) && e.until > tick)
+    }
+
+    pub(crate) fn assimilated(
+        &self,
+        id: EntityId,
+    ) -> impl Iterator<Item = sta_core::ContentKey> + '_ {
+        self.a2.assimilated(id)
+    }
+
+    pub(crate) fn rogue(&self, id: EntityId, tick: Tick) -> bool {
+        self.a2.effects.iter().any(|e| {
+            e.target == id
+                && e.until > tick
+                && matches!(
+                    e.status,
+                    super::Status::Stock(
+                        Status::Rogue
+                            | Status::Override {
+                                controller: NEUTRAL,
+                                ..
+                            }
+                    )
+                )
+        })
+    }
+
+    pub(crate) fn temporarily_controlled_by(&self, unit: &Entity, tick: Tick) -> Option<PlayerId> {
+        self.a2.effects.iter().find_map(|e| match e.status {
+            super::Status::Stock(Status::Override {
+                previous,
+                controller,
+                ..
+            }) if e.target == unit.id && unit.owner == controller && e.until > tick => {
+                Some(previous)
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn auras<'a>(
+        &'a self,
+        db: &'a ContentDb,
+        units: &'a crate::world::Entities,
+        tick: Tick,
+        target: &'a Entity,
+        dip: Diplomacy<'a>,
+    ) -> impl Iterator<Item = Aura> + 'a {
+        self.a2.effects.iter().filter_map(move |row| {
+            if row.until <= tick || !matches!(row.status, super::Status::Stock(Status::Aura(_))) {
+                return None;
+            }
+            let source = units.get(row.source)?;
+            let weapon = db.weapon(row.weapon)?;
+            if !dip.confirmed_ally(source.owner, target.owner)
+                || !a1::in_range(source.pos, target.pos, weapon.range)
+            {
+                return None;
+            }
+            match weapon.a2_special?.effect {
+                A2Effect::Stock(StockSpecial::Aura { effect, .. }) => Some(effect),
+                _ => None,
+            }
+        })
+    }
+
+    pub(crate) fn generated_nebulae<'a>(
+        &'a self,
+        db: &'a ContentDb,
+        units: &'a crate::world::Entities,
+        tick: Tick,
+    ) -> impl Iterator<Item = (sta_core::ContentKey, Vec3, Fixed)> + 'a {
+        self.a2.effects.iter().filter_map(move |e| {
+            let super::Status::Stock(Status::Field { started }) = e.status else {
+                return None;
+            };
+            if e.until <= tick {
+                return None;
+            }
+            let A2Effect::Stock(StockSpecial::Field {
+                kind: FieldKind::Nebula,
+                growth,
+                shrink,
+                scale,
+            }) = db.weapon(e.weapon)?.a2_special?.effect
+            else {
+                return None;
+            };
+            let unit = units.get(e.target)?;
+            let radius = db.unit(unit.def)?.special_hazard?.radius;
+            Some((
+                unit.def,
+                unit.pos,
+                radius * scale * field_fraction(tick, started, e.until, growth, shrink),
+            ))
+        })
+    }
+}
+
+impl Sim {
+    pub(super) fn step_stock_beam(
+        &mut self,
+        db: &ContentDb,
+        w: &WeaponDef,
+        channel: &mut super::channel::Channel,
+        source: &Entity,
+        target: &Entity,
+        rule: (Beam, Fixed, Fixed),
+    ) -> bool {
+        let (beam, drain, reach) = rule;
+        if reach > Fixed::ZERO
+            && !a1::in_range(source.pos, target.pos, reach * Fixed::from_f64(1.33))
+        {
+            return false;
+        }
+        let ticks = Fixed::from_int(TICK_HZ as i32);
+        if !self.a2_channel_energy(source.id, drain / ticks) {
+            return false;
+        }
+        let apply = |sim: &mut Sim, status, time| {
+            sim.specials.a2.record_effect(Effect {
+                target: target.id,
+                source: source.id,
+                weapon: w.key,
+                status,
+                until: sim.tick.saturating_add(time),
+            });
+        };
+        use crate::command::Subsystem;
+        match beam {
+            Beam::ShieldDisruptor => apply(
+                self,
+                super::Status::Disable(Subsystem::Shields),
+                u64::from(TICK_HZ),
+            ),
+            Beam::ClairvoyantLink => apply(
+                self,
+                super::Status::Stock(Status::Intel {
+                    observer: source.owner,
+                    fleet: false,
+                }),
+                u64::from(TICK_HZ) / 2,
+            ),
+            Beam::PsionicDisruption => {
+                for sub in [Subsystem::Engines, Subsystem::Weapons] {
+                    apply(self, super::Status::Disable(sub), 2);
+                }
+            }
+            Beam::PlasmaCannon { crew, civilians } => {
+                self.colonies.lose_population(target.id, civilians / ticks);
+                self.a2_lose_crew(target.id, crew / ticks);
+            }
+            Beam::BioPulse { rate, min, max, .. } => {
+                let support = self
+                    .bio_pulse_support(db, source, w)
+                    .take(usize::from(max))
+                    .count();
+                if support < usize::from(min) {
+                    return false;
+                }
+                if self.tick >= channel.next_pulse {
+                    self.events.push(crate::event::SimEvent::Hit {
+                        target: target.id,
+                        by: source.id,
+                        weapon: w.key,
+                        facing: crate::combat::weapons::facing(
+                            target.heading,
+                            target.pos,
+                            source.pos,
+                        ),
+                        shield: Fixed::ZERO,
+                        hull: rate * Fixed::from_int(support as i32) / ticks,
+                        at: target.pos,
+                    });
+                }
+            }
+            Beam::ResourceExtraction {
+                rate,
+                conversion,
+                interval,
+            } => {
+                if self.tick >= channel.next_pulse {
+                    channel.next_pulse = self.tick.saturating_add(interval);
+                    let time =
+                        Fixed::from_int(interval.min(86_400 * u64::from(TICK_HZ)) as i32) / ticks;
+                    let amount = (rate * time).min(target.hull[0]);
+                    let delivered =
+                        self.economy
+                            .collect_extracted(db, source, target, amount * conversion);
+                    if delivered <= Fixed::ZERO {
+                        return false;
+                    }
+                    self.events.push(crate::event::SimEvent::Hit {
+                        target: target.id,
+                        by: source.id,
+                        weapon: w.key,
+                        facing: 0,
+                        shield: Fixed::ZERO,
+                        hull: amount.min(delivered / conversion),
+                        at: target.pos,
+                    });
+                }
+            }
+            Beam::Colony { rate } => {
+                let Some(people) = self.planet_population(target.id) else {
+                    return false;
+                };
+                let amount = source.crew.map_or(Fixed::ZERO, |c| {
+                    (c[0] - Fixed::ONE).max(Fixed::ZERO).min(rate / ticks)
+                });
+                if amount <= Fixed::ZERO || !self.edit_planet_population(target.id, people + amount)
+                {
+                    return false;
+                }
+                self.a2_lose_crew(source.id, amount);
+            }
+            Beam::TechAssimilation { .. } => {
+                if self.tick >= channel.next_pulse {
+                    self.assimilate_weapon(db, source, target, w.key);
+                    return false;
+                }
+                apply(self, super::Status::Disable(Subsystem::Engines), 2);
+            }
+        }
+        true
+    }
+
+    // Stock data names the frigate and the participating battleship class.
+    // An available battleship contributes while it stays in formation range.
+    fn bio_pulse_support<'a>(
+        &'a self,
+        db: &ContentDb,
+        source: &'a Entity,
+        w: &'a WeaponDef,
+    ) -> impl Iterator<Item = EntityId> + 'a {
+        let battleship = w.stock_secondary.as_deref().and_then(|n| db.key(n));
+        self.units.iter().filter_map(move |u| {
+            (Some(u.def) == battleship
+                && u.owner == source.owner
+                && u.id != source.id
+                && u.hull[0] > Fixed::ZERO
+                && !u.is_unfinished()
+                && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+                && !self.specials.stasis(u.id, self.tick)
+                && a1::in_range(source.pos, u.pos, w.range))
+            .then_some(u.id)
+        })
+    }
+
+    fn assimilate_weapon(
+        &mut self,
+        db: &ContentDb,
+        source: &Entity,
+        target: &Entity,
+        acquire: sta_core::ContentKey,
+    ) {
+        let Some(def) = db.unit(target.def) else {
+            return;
+        };
+        let eligible: Vec<_> = super::super::specials_indexed(db, def)
+            .filter_map(|(_, _, w)| {
+                (w.assimilatable.is_some()
+                    && (w.a2_special.is_some() || w.a1_special.is_some())
+                    && w.kind != sta_content::WeaponKind::PointDefence
+                    && !self.specials.assimilated(source.id).any(|key| key == w.key))
+                .then_some(w.key)
+            })
+            .collect();
+        if !eligible.is_empty() {
+            let pick = self.rng.next_u64() % eligible.len() as u64;
+            self.add_assimilated(db, source.id, eligible[pick as usize], acquire);
+        }
+    }
+
+    fn add_assimilated(
+        &mut self,
+        db: &ContentDb,
+        id: EntityId,
+        weapon: sta_core::ContentKey,
+        acquire: sta_core::ContentKey,
+    ) -> bool {
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else {
+            return false;
+        };
+        let capacity = def.stats.max_extra_weapons.unwrap_or(0).clamp(0, 32) as usize;
+        if self.specials.assimilated(id).count() >= capacity
+            || self.specials.assimilated(id).any(|key| key == weapon)
+        {
+            return false;
+        }
+        self.specials.a2.record_effect(Effect {
+            source: id,
+            target: id,
+            weapon: acquire,
+            until: Tick::MAX,
+            status: super::Status::Stock(Status::Assimilated(weapon)),
+        });
+        true
+    }
+
+    pub(super) fn cast_stock(
+        &mut self,
+        db: &ContentDb,
+        caster: &Entity,
+        weapon: &WeaponDef,
+        rule: A2SpecialDef,
+        slot: u8,
+        target: Target,
+    ) -> Option<bool> {
+        let A2Effect::Stock(effect) = rule.effect else {
+            return None;
+        };
+        let launch = |shots: &mut Vec<Shot>, at, target, delay| {
+            shots.push(Shot {
+                source: caster.id,
+                owner: caster.owner,
+                target,
+                weapon: weapon.key,
+                at,
+                expires: self.tick.saturating_add(delay),
+            });
+        };
+        match effect {
+            StockSpecial::GravityMine { .. } => {
+                if target != Target::None {
+                    return Some(false);
+                }
+                launch(
+                    &mut self.specials.a2.shots,
+                    caster.pos,
+                    EntityId(0),
+                    rule.flight.max(1),
+                );
+            }
+            StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. } => {
+                if target != Target::None || caster.kind != EntityKind::Craft {
+                    return Some(false);
+                }
+                self.specials.a2.record_effect(Effect {
+                    target: caster.id,
+                    source: caster.id,
+                    weapon: weapon.key,
+                    status: super::Status::Stock(if matches!(effect, StockSpecial::Aura { .. }) {
+                        Status::Aura(slot)
+                    } else {
+                        Status::Boost(slot)
+                    }),
+                    until: Tick::MAX,
+                });
+            }
+            StockSpecial::Repulsion {
+                cone_cos: Some(cos),
+                ..
+            } => {
+                let Target::Point(point) = target else {
+                    return Some(false);
+                };
+                let (mut direction, distance) = flat(caster.pos, point);
+                if distance == Fixed::ZERO {
+                    direction = caster.heading;
+                }
+                let dip = Diplomacy::new(&self.players, &self.relations);
+                for unit in self
+                    .units
+                    .iter()
+                    .filter(|u| u.kind == EntityKind::Craft && u.id != caster.id)
+                {
+                    if target_ok(db, weapon, rule, caster, unit, dip) {
+                        let (dir, distance) = flat(caster.pos, unit.pos);
+                        if distance == Fixed::ZERO
+                            || dir.0 * direction.0 + dir.1 * direction.1 >= cos
+                        {
+                            launch(
+                                &mut self.specials.a2.shots,
+                                caster.pos,
+                                unit.id,
+                                rule.flight.max(1),
+                            );
+                        }
+                    }
+                }
+            }
+            StockSpecial::Field { kind, .. } => {
+                let Some(field) = weapon
+                    .stock_object
+                    .as_deref()
+                    .and_then(|n| db.key(n))
+                    .and_then(|k| db.unit(k))
+                else {
+                    return Some(false);
+                };
+                if field.special_hazard.is_none() {
+                    return Some(false);
+                }
+                let point = match (kind, target) {
+                    (FieldKind::Nebula, Target::None) => caster.pos,
+                    (FieldKind::IonStorm | FieldKind::Ultritium, Target::Point(point)) => point,
+                    _ => return Some(false),
+                };
+                let delay = if kind == FieldKind::IonStorm {
+                    point_travel(caster.pos, point, weapon.shot_speed)
+                } else {
+                    0
+                };
+                if rule.flight > 0 && delay > rule.flight {
+                    return Some(false);
+                }
+                launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
+            }
+            StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } => {
+                let point = match target {
+                    Target::None => caster.pos,
+                    Target::Entity(id) => self.units.get(id).map_or(caster.pos, |u| u.pos),
+                    _ => return Some(false),
+                };
+                if matches!(effect, StockSpecial::Singularity { .. })
+                    && caster.flags.contains(UnitFlags::IMMORTAL)
+                {
+                    return Some(false);
+                }
+                launch(
+                    &mut self.specials.a2.shots,
+                    point,
+                    EntityId(0),
+                    rule.duration.max(1),
+                );
+            }
+            StockSpecial::NebulaFlux { .. } => {
+                let Target::Point(point) = target else {
+                    return Some(false);
+                };
+                if !self.in_nebula_at(point) {
+                    return Some(false);
+                }
+                let delay = point_travel(caster.pos, point, weapon.shot_speed);
+                if rule.flight > 0 && delay > rule.flight {
+                    return Some(false);
+                }
+                launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
+            }
+            StockSpecial::Beam {
+                effect: Beam::BioPulse { min, .. },
+                ..
+            } => {
+                if weapon.stock_object.as_deref().and_then(|n| db.key(n)) != Some(caster.def)
+                    || self
+                        .bio_pulse_support(db, caster, weapon)
+                        .take(usize::from(min))
+                        .count()
+                        < usize::from(min)
+                {
+                    return Some(false);
+                }
+                return None;
+            }
+            StockSpecial::ShareTechnology => {
+                let Target::Entity(donor) = target else {
+                    return Some(false);
+                };
+                let weapons: Vec<_> = self.specials.assimilated(donor).collect();
+                let recipients: Vec<_> = self
+                    .units
+                    .iter()
+                    .filter(|u| {
+                        u.owner == caster.owner
+                            && u.hull[0] > Fixed::ZERO
+                            && !u.is_unfinished()
+                            && u.id != donor
+                    })
+                    .map(|u| u.id)
+                    .collect();
+                let mut shared = false;
+                for id in recipients {
+                    for &key in &weapons {
+                        shared |= self.add_assimilated(db, id, key, weapon.key);
+                    }
+                }
+                if !shared {
+                    return Some(false);
+                }
+            }
+            StockSpecial::CubeFusion {
+                count,
+                metal,
+                reach,
+            } => {
+                return Some(
+                    target == Target::None
+                        && self.fuse_cubes(db, caster, weapon, count, metal, reach),
+                );
+            }
+            StockSpecial::QuantumSingularity {
+                min,
+                max,
+                step,
+                sectors,
+            } => {
+                if target != Target::None {
+                    return Some(false);
+                }
+                let (Some(portal), Some(vessel)) = (
+                    weapon
+                        .stock_object
+                        .as_deref()
+                        .and_then(|s| db.key(s))
+                        .and_then(|k| db.unit(k)),
+                    weapon
+                        .stock_secondary
+                        .as_deref()
+                        .and_then(|s| db.key(s))
+                        .and_then(|k| db.unit(k)),
+                ) else {
+                    return Some(false);
+                };
+                if portal.class.0 != "wormhole_obj"
+                    || EntityKind::of_def(vessel) != EntityKind::Craft
+                {
+                    return Some(false);
+                }
+                let Some(point) = self.singularity_exit(caster, min, max, step, sectors) else {
+                    return Some(false);
+                };
+                let Some(gate) =
+                    self.spawn_unqueued_def(portal.key, NEUTRAL, point, caster.heading)
+                else {
+                    return Some(false);
+                };
+                let Some(ship) =
+                    self.spawn_unqueued_def(vessel.key, NEUTRAL, point, caster.heading)
+                else {
+                    self.retire(gate);
+                    return Some(false);
+                };
+                for (id, status, until) in [
+                    (
+                        gate,
+                        Status::Portal,
+                        self.tick.saturating_add(rule.duration.max(1)),
+                    ),
+                    (ship, Status::Rogue, Tick::MAX),
+                ] {
+                    self.specials.a2.record_effect(Effect {
+                        target: id,
+                        source: caster.id,
+                        weapon: weapon.key,
+                        status: super::Status::Stock(status),
+                        until,
+                    });
+                }
+            }
+            _ => return None,
+        }
+        Some(true)
+    }
+
+    fn fuse_cubes(
+        &mut self,
+        db: &ContentDb,
+        caster: &Entity,
+        w: &WeaponDef,
+        count: usize,
+        metal: Fixed,
+        reach: Fixed,
+    ) -> bool {
+        let (Some(fused), Some(part)) = (
+            w.stock_object
+                .as_deref()
+                .and_then(|s| db.key(s))
+                .and_then(|k| db.unit(k)),
+            w.stock_secondary.as_deref().and_then(|s| db.key(s)),
+        ) else {
+            return false;
+        };
+        if caster.def != part
+            || EntityKind::of_def(fused) != EntityKind::Craft
+            || fused.a1_officer_upgrade_gain.is_some()
+        {
+            return false;
+        }
+        let mut ships = self
+            .units
+            .iter()
+            .filter(|u| {
+                u.id != caster.id
+                    && u.owner == caster.owner
+                    && u.def == part
+                    && u.hull[0] > Fixed::ZERO
+                    && !u.is_unfinished()
+                    && a1::in_range(u.pos, caster.pos, reach)
+                    && !self.specials.stasis(u.id, self.tick)
+            })
+            .map(|u| (flat(caster.pos, u.pos).1, u.id))
+            .collect::<Vec<_>>();
+        ships.sort_unstable();
+        if ships.len() < count.saturating_sub(1) {
+            return false;
+        }
+        if metal > Fixed::ZERO
+            && !self
+                .economy
+                .spend(caster.owner, sta_content::resources::METAL as u8, metal)
+        {
+            return false;
+        }
+        let result = self
+            .spawn_unqueued_def(fused.key, caster.owner, caster.pos, caster.heading)
+            .expect("validated fusion class");
+        self.autonomy.copy_to(caster.id, result);
+        for part in ships
+            .into_iter()
+            .take(count - 1)
+            .map(|(_, id)| id)
+            .chain([caster.id])
+        {
+            self.weapons.retarget_replacement_shots(part, result);
+            self.retire(part);
+            self.events.push(crate::event::SimEvent::Replaced {
+                old: part,
+                new: result,
+                select: part == caster.id,
+            });
+        }
+        true
+    }
+
+    fn singularity_exit(
+        &self,
+        caster: &Entity,
+        min: Fixed,
+        max: Fixed,
+        step: Fixed,
+        sectors: u8,
+    ) -> Option<Vec3> {
+        let mut radius = min;
+        let angle = Fixed::from_bits(26_986_075_409) / Fixed::from_int(i32::from(sectors));
+        for _ in 0..128 {
+            if radius > max {
+                break;
+            }
+            let mut dir = caster.heading;
+            for _ in 0..sectors {
+                let point = Vec3 {
+                    x: caster.pos.x + dir.0 * radius,
+                    z: caster.pos.z + dir.1 * radius,
+                    ..caster.pos
+                };
+                if self.bounds.is_none_or(|(lo, hi)| {
+                    point.x >= lo.x && point.x <= hi.x && point.z >= lo.z && point.z <= hi.z
+                }) && self.units.iter().all(|u| {
+                    !a1::in_range(point, u.pos, self.body_radius(u.def) + Fixed::from_int(30))
+                }) {
+                    return Some(point);
+                }
+                dir = crate::kinematics::rotate_by(dir, angle);
+            }
+            radius = radius + step;
+        }
+        None
+    }
+
+    pub(super) fn step_stock_point(
+        &mut self,
+        db: &ContentDb,
+        w: &WeaponDef,
+        rule: A2SpecialDef,
+        shot: Shot,
+        effect: StockSpecial,
+    ) -> bool {
+        match effect {
+            StockSpecial::Field { kind, .. } => {
+                if shot.expires > self.tick {
+                    self.specials.a2.shots.push(shot);
+                } else if let Some(def) = w
+                    .stock_object
+                    .as_deref()
+                    .and_then(|name| db.key(name))
+                    .and_then(|key| db.unit(key))
+                    && let Some(hazard) = def.special_hazard
+                {
+                    let owner = if kind == FieldKind::Ultritium {
+                        shot.owner
+                    } else {
+                        NEUTRAL
+                    };
+                    let life = if kind == FieldKind::Nebula {
+                        rule.duration
+                    } else {
+                        hazard.lifetime
+                    };
+                    if let Some(id) =
+                        self.spawn_unqueued_def(def.key, owner, shot.at, (Fixed::ZERO, Fixed::ONE))
+                    {
+                        self.specials.a2.record_effect(Effect {
+                            target: id,
+                            source: shot.source,
+                            weapon: w.key,
+                            status: super::Status::Stock(Status::Field { started: self.tick }),
+                            until: self.tick.saturating_add(life.max(1)),
+                        });
+                    }
+                }
+            }
+            StockSpecial::Singularity {
+                radius,
+                growth,
+                shrink,
+            } => {
+                if shot.expires > self.tick {
+                    if self.units.contains(shot.source) {
+                        self.despawn(shot.source, Some(shot.source));
+                    }
+                    let frac = field_fraction(
+                        self.tick,
+                        shot.expires.saturating_sub(rule.duration.max(1)),
+                        shot.expires,
+                        growth,
+                        shrink,
+                    );
+                    self.stock_area_damage(
+                        shot,
+                        radius * frac,
+                        w.damage / Fixed::from_int(TICK_HZ as i32),
+                        |_| true,
+                    );
+                    self.specials.a2.shots.push(shot);
+                }
+            }
+            StockSpecial::NebulaFlux { radius, damage } => {
+                if shot.expires > self.tick {
+                    self.specials.a2.shots.push(shot);
+                } else {
+                    let inside = self.nebula_contents();
+                    self.stock_area_damage(shot, radius, damage, |u| inside.contains(u.id));
+                }
+            }
+            StockSpecial::FluxWave {
+                radius,
+                growth,
+                shrink,
+                disable,
+            } => {
+                if shot.expires > self.tick {
+                    let radius = radius
+                        * field_fraction(
+                            self.tick,
+                            shot.expires.saturating_sub(rule.duration.max(1)),
+                            shot.expires,
+                            growth,
+                            shrink,
+                        );
+                    let dip = Diplomacy::new(&self.players, &self.relations);
+                    for u in self.units.iter().filter(|u| {
+                        u.kind == EntityKind::Craft
+                            && u.hull[0] > Fixed::ZERO
+                            && dip.view(shot.owner, u.owner) == crate::view::Relation::Enemy
+                            && a1::in_range(shot.at, u.pos, radius)
+                    }) {
+                        for system in [
+                            crate::command::Subsystem::Engines,
+                            crate::command::Subsystem::Weapons,
+                        ] {
+                            self.specials.a2.record_effect(Effect {
+                                target: u.id,
+                                source: shot.source,
+                                weapon: w.key,
+                                status: super::Status::Disable(system),
+                                until: self.tick.saturating_add(disable.max(1)),
+                            });
+                        }
+                    }
+                    self.specials.a2.shots.push(shot);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn stock_area_damage(
+        &mut self,
+        shot: Shot,
+        radius: Fixed,
+        damage: Fixed,
+        affects: impl Fn(&Entity) -> bool,
+    ) {
+        if radius <= Fixed::ZERO || damage <= Fixed::ZERO {
+            return;
+        }
+        self.events.extend(
+            self.units
+                .iter()
+                .filter(|u| {
+                    matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                        && u.hull[0] > Fixed::ZERO
+                        && a1::in_range(shot.at, u.pos, radius)
+                        && affects(u)
+                })
+                .map(|u| crate::event::SimEvent::Hit {
+                    target: u.id,
+                    by: shot.source,
+                    weapon: shot.weapon,
+                    facing: crate::combat::weapons::facing(u.heading, u.pos, shot.at),
+                    shield: Fixed::ZERO,
+                    hull: damage,
+                    at: u.pos,
+                }),
+        );
+    }
+
+    pub(super) fn mine_target(
+        &self,
+        db: &ContentDb,
+        w: &WeaponDef,
+        shot: Shot,
+        radius: Fixed,
+    ) -> Option<EntityId> {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        self.units
+            .iter()
+            .filter(|u| {
+                (u.kind == EntityKind::Craft
+                    || u.kind == EntityKind::Station && w.base.can_attack_stations == Some(true))
+                    && u.hull[0] > Fixed::ZERO
+                    && !u.is_unfinished()
+                    && dip.view(shot.owner, u.owner) == crate::view::Relation::Enemy
+                    && !u.flags.contains(UnitFlags::CLOAKED)
+                    && db.unit(u.def).is_some_and(|d| super::valid_def(w, d))
+                    && a1::in_range(shot.at, u.pos, radius)
+            })
+            .min_by_key(|u| (flat(shot.at, u.pos).1, u.id))
+            .map(|u| u.id)
+    }
+
+    pub(super) fn impact_stock(
+        &mut self,
+        db: &ContentDb,
+        w: &WeaponDef,
+        rule: A2SpecialDef,
+        shot: Shot,
+        effect: StockSpecial,
+    ) -> Option<Status> {
+        let unit = self.units.get(shot.target)?.clone();
+        let status = match effect {
+            StockSpecial::GravityMine { fraction, .. } => {
+                let cumulative = self
+                    .specials
+                    .gravity_slow(unit.id, self.tick)
+                    .unwrap_or(Fixed::ONE)
+                    * fraction;
+                self.specials.a2.effects.retain(|e| {
+                    e.target != unit.id
+                        || !matches!(e.status, super::Status::Stock(Status::Slow(_)))
+                });
+                self.specials.a2.record_effect(Effect {
+                    target: unit.id,
+                    source: shot.source,
+                    weapon: w.key,
+                    status: super::Status::Stock(Status::Slow(cumulative)),
+                    until: Tick::MAX,
+                });
+                return None;
+            }
+            StockSpecial::RomulanSpy | StockSpecial::Clairvoyance => Status::Intel {
+                observer: shot.owner,
+                fleet: effect == StockSpecial::RomulanSpy
+                    && db
+                        .unit(unit.def)
+                        .is_some_and(|d| d.is_starbase || d.class.0 == "starbase"),
+            },
+            StockSpecial::ComputerOverride | StockSpecial::Insanity => {
+                if unit.kind != EntityKind::Craft
+                    || !db
+                        .rules()
+                        .race_boarding(self.unit_race(unit.id).unwrap_or(""))
+                        .can_be_commandeered
+                    || self.specials.a2.effects.iter().any(|e| {
+                        e.target == unit.id
+                            && matches!(e.status, super::Status::Stock(Status::Override { .. }))
+                    })
+                {
+                    return None;
+                }
+                let controller = if effect == StockSpecial::Insanity {
+                    NEUTRAL
+                } else {
+                    shot.owner
+                };
+                let perceived = self.perceived_owner(unit.id)?;
+                if unit.owner == controller
+                    || !self.transfer_owner(PlayerId::SCRIPT, unit.id, controller)
+                {
+                    return None;
+                }
+                self.set_perceived_owner(unit.id, controller);
+                Status::Override {
+                    previous: unit.owner,
+                    perceived,
+                    controller,
+                }
+            }
+            StockSpecial::Repulsion { force, .. } if unit.kind == EntityKind::Craft => {
+                let from = self.units.get(shot.source).map_or(shot.at, |s| s.pos);
+                let (direction, _) = flat(from, unit.pos);
+                Status::Drift {
+                    dx: direction.0 * force,
+                    dz: direction.1 * force,
+                }
+            }
+            StockSpecial::HoloEmitter if unit.kind == EntityKind::Craft => {
+                if self.specials.a2.effects.iter().any(|e| {
+                    e.target == unit.id
+                        && matches!(e.status, super::Status::Stock(Status::Disguise { .. }))
+                }) {
+                    return None;
+                }
+                let previous = self.perceived_owner(unit.id)?;
+                if !self.set_perceived_owner(unit.id, shot.owner) {
+                    return None;
+                }
+                Status::Disguise {
+                    previous,
+                    as_owner: shot.owner,
+                }
+            }
+            StockSpecial::Nanites { ai_duration } if unit.owner.is_player() => {
+                if self.specials.command_jammed(unit.owner, self.tick) {
+                    return None;
+                }
+                let timer = if self.ai_seats.contains(&unit.owner) {
+                    ai_duration
+                } else {
+                    rule.duration
+                };
+                self.specials.a2.record_effect(Effect {
+                    target: unit.id,
+                    source: shot.source,
+                    weapon: w.key,
+                    status: super::Status::Stock(Status::Nanites(unit.owner)),
+                    until: self.tick.saturating_add(timer.max(1)),
+                });
+                return None;
+            }
+            StockSpecial::Drones { .. } => Status::Drones,
+            _ => return None,
+        };
+        Some(status)
+    }
+
+    pub(super) fn step_stock(&mut self, db: &ContentDb, effect: Effect, status: Status) -> bool {
+        let tick_rate = Fixed::from_int(TICK_HZ as i32);
+        match status {
+            Status::Drift { dx, dz } => {
+                let Some(unit) = self.units.get(effect.target) else {
+                    return false;
+                };
+                if !self.specials.stasis(unit.id, self.tick) {
+                    let at = Vec3 {
+                        x: unit.pos.x + dx / tick_rate,
+                        z: unit.pos.z + dz / tick_rate,
+                        ..unit.pos
+                    };
+                    self.edit_position(unit.id, at);
+                }
+            }
+            Status::Boost(_) | Status::Aura(_) => {
+                let Some(w) = db.weapon(effect.weapon) else {
+                    return false;
+                };
+                let Some(u) = self.units.get(effect.target) else {
+                    return false;
+                };
+                if u.flags.contains(UnitFlags::WEAPONS_OFF) || u.hull[0] <= Fixed::ZERO {
+                    return false;
+                }
+                if !self.specials.stasis(u.id, self.tick) {
+                    let rate = w.energy_cost / tick_rate;
+                    if rate > Fixed::ZERO {
+                        let Some(energy) = self.specials.energy_mut(u.id) else {
+                            return false;
+                        };
+                        *energy = (*energy - rate).max(Fixed::ZERO);
+                        return *energy > Fixed::ZERO;
+                    }
+                }
+            }
+            Status::Drones => {
+                let Some(w) = db.weapon(effect.weapon) else {
+                    return false;
+                };
+                let Some(A2Effect::Stock(StockSpecial::Drones { damage })) =
+                    w.a2_special.map(|r| r.effect)
+                else {
+                    return false;
+                };
+                if let Some(unit) = self.units.get(effect.target) {
+                    self.events.push(crate::event::SimEvent::Hit {
+                        target: unit.id,
+                        by: effect.source,
+                        weapon: effect.weapon,
+                        facing: 0,
+                        shield: Fixed::ZERO,
+                        hull: damage / tick_rate,
+                        at: unit.pos,
+                    });
+                }
+            }
+            Status::Rogue
+            | Status::Override {
+                controller: NEUTRAL,
+                ..
+            } => {
+                let Some(u) = self.units.get(effect.target) else {
+                    return false;
+                };
+                if u.owner != NEUTRAL {
+                    return false;
+                }
+                let pos = u.pos;
+                let closest = self
+                    .units
+                    .iter()
+                    .filter(|t| {
+                        t.owner != NEUTRAL
+                            && t.hull[0] > Fixed::ZERO
+                            && matches!(t.kind, EntityKind::Craft | EntityKind::Station)
+                            && !t.flags.contains(UnitFlags::CLOAKED)
+                    })
+                    .min_by_key(|t| (flat(pos, t.pos).1, t.id))
+                    .map(|t| (t.id, t.pos));
+                if let Some((id, point)) = closest {
+                    self.weapons.set_attack(effect.target, id);
+                    if !a1::in_range(pos, point, Fixed::from_int(200)) {
+                        self.set_target(effect.target, Some(point));
+                    }
+                }
+            }
+            Status::Field { started } => {
+                let Some(w) = db.weapon(effect.weapon) else {
+                    return false;
+                };
+                let Some(unit) = self.units.get(effect.target) else {
+                    return false;
+                };
+                let Some(hazard) = db.unit(unit.def).and_then(|def| def.special_hazard) else {
+                    return false;
+                };
+                let Some(A2Effect::Stock(StockSpecial::Field {
+                    kind,
+                    growth,
+                    shrink,
+                    scale,
+                })) = w.a2_special.map(|rule| rule.effect)
+                else {
+                    return false;
+                };
+                if kind != FieldKind::Nebula {
+                    let frac = field_fraction(self.tick, started, effect.until, growth, shrink);
+                    let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
+                    let damage = if kind == FieldKind::IonStorm {
+                        hazard.damage / tick_rate
+                    } else {
+                        hazard.damage
+                    };
+                    let field = Shot {
+                        source: effect.source,
+                        target: unit.id,
+                        owner: unit.owner,
+                        weapon: w.key,
+                        at: unit.pos,
+                        expires: effect.until,
+                    };
+                    self.stock_area_damage(field, radius, damage, |u| {
+                        kind == FieldKind::IonStorm || u.owner != field.owner
+                    });
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    pub(super) fn expire_stock(&mut self, effect: Effect, status: Status) {
+        match status {
+            Status::Override {
+                previous,
+                perceived,
+                controller,
+            } if self
+                .units
+                .get(effect.target)
+                .is_some_and(|u| u.owner == controller) =>
+            {
+                let owner = if self.victory.is_eliminated(previous) {
+                    NEUTRAL
+                } else {
+                    previous
+                };
+                if self.transfer_owner(PlayerId::SCRIPT, effect.target, owner) {
+                    self.set_perceived_owner(effect.target, perceived);
+                }
+            }
+            Status::Disguise { previous, as_owner }
+                if self.perceived_owner(effect.target) == Some(as_owner) =>
+            {
+                self.set_perceived_owner(effect.target, previous);
+            }
+            Status::Field { .. } | Status::Portal => {
+                self.retire(effect.target);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn field_fraction(tick: Tick, started: Tick, until: Tick, growth: Tick, shrink: Tick) -> Fixed {
+    let ratio = |num, den| {
+        if den == 0 || num >= den {
+            Fixed::ONE
+        } else {
+            Fixed::from_bits(((i128::from(num) << 32) / i128::from(den)) as i64)
+        }
+    };
+    ratio(tick.saturating_sub(started), growth).min(ratio(until.saturating_sub(tick), shrink))
+}
+
+fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {
+    if speed <= Fixed::ZERO {
+        return 0;
+    }
+    let distance = flat(from, to).1;
+    (u128::from(distance.to_bits().max(0) as u64) * u128::from(TICK_HZ))
+        .div_ceil(u128::from(speed.to_bits() as u64)) as Tick
+}

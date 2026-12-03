@@ -507,8 +507,12 @@ pub(crate) struct Sky;
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
 struct BackgroundObject;
 
+/// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebugOverlay(pub bool);
+
 #[derive(Component)]
-struct MapHud;
+pub(crate) struct MapHud;
 
 /// Frames per second, top right.
 #[derive(Component)]
@@ -607,6 +611,7 @@ impl Plugin for MapPlugin {
             .add_plugins(crate::render::stock::StockBackgroundsPlugin)
             .add_plugins(crate::render::strategic::StrategicPlugin)
             .init_resource::<crate::render::strategic::Silhouettes>()
+            .init_resource::<DebugOverlay>()
             .init_resource::<crate::input::camera_tactical::TacticalView>()
             .add_message::<crate::input::select::CameraFocus>()
             .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
@@ -1843,20 +1848,25 @@ fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>
 }
 
 /// The map view's debug text sits where a match puts its command grid, so a match
-/// starts with it hidden; F11 shows or hides it. The bare map view shows it.
-fn hud_toggle(
+/// starts with it hidden; F11 shows or hides it (and debug overlays such as move-order lines).
+/// The bare map view starts with debug overlays visible.
+pub(crate) fn hud_toggle(
     keys: Res<ButtonInput<KeyCode>>,
     skirmish: Option<Res<crate::game::SkirmishCfg>>,
     instant: Option<Res<ActiveMatch>>,
     editor: Option<Res<crate::editor::AuthoringRun>>,
-    mut shown: Local<Option<bool>>,
+    mut seeded: Local<bool>,
+    mut debug: ResMut<DebugOverlay>,
     mut q: Query<&mut Visibility, With<MapHud>>,
 ) {
-    let shown = shown.get_or_insert(skirmish.is_none() && instant.is_none());
-    if keys.just_pressed(KeyCode::F11) {
-        *shown = !*shown;
+    if !*seeded {
+        *seeded = true;
+        debug.0 = skirmish.is_none() && instant.is_none();
     }
-    let want = if *shown && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };
+    if keys.just_pressed(KeyCode::F11) {
+        debug.0 = !debug.0;
+    }
+    let want = if debug.0 && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut q {
         if *v != want {
             *v = want;

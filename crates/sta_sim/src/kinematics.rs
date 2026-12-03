@@ -559,8 +559,34 @@ impl Sim {
                 u.stats.max_speed = (own.0 * speed).min(cap.map_or(Fixed::from_bits(i64::MAX), |v| v.0));
                 u.stats.turn_omega = own.2 * turn;
             }
+            if let Some(db) = db {
+                let boost = self.specials.stock_boost(db, u.id, self.tick);
+                if boost > Fixed::ONE {
+                    u.stats.max_speed = (own.0 * boost).min(cap.map_or(crate::speed_override::MAX_OVERRIDE, |v| v.0));
+                }
+                if let Some(slow) = self.specials.gravity_slow(u.id, self.tick) {
+                    // Gravity mines stack down to half combat speed in Armada II.
+                    // Armada I slows the margin above combat speed instead.
+                    // Read from the executables, static.
+                    let combat = u.stats.combat_speed;
+                    let speed = if db.profile() == sta_content::Profile::Sta1Classic {
+                        combat + (u.stats.max_speed - combat).max(Fixed::ZERO) * slow
+                    } else {
+                        (u.stats.max_speed * slow).max(combat / Fixed::from_int(2))
+                    };
+                    u.stats.max_speed = speed.min(u.stats.max_speed);
+                    u.stats.warp_speed = Fixed::ZERO;
+                }
+            }
             if let Ok(i) = pace_caps.binary_search_by_key(&u.id, |c| c.0) {
-                u.stats.max_speed = u.stats.max_speed.min(pace_caps[i].1);
+                if let Some(imp) = pace_caps[i].1.impulse {
+                    u.stats.max_speed = u.stats.max_speed.min(imp);
+                }
+                if let Some(wrp) = pace_caps[i].1.warp
+                    && u.stats.warp_speed > u.stats.max_speed
+                {
+                    u.stats.warp_speed = u.stats.warp_speed.min(wrp).max(u.stats.max_speed + Fixed::from_bits(1));
+                }
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.

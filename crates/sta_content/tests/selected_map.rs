@@ -101,6 +101,7 @@ fn source_map() -> sta_bzn::Map {
         resized: false,
         declared_object_count: 2,
         object_refs: vec![0, 0],
+        payload_refs: Vec::new(),
         initial_positions: vec![[10.0, 2.0, 20.0], [90.0, 0.0, 80.0]],
         mission_title: [0; 64],
         mission_reference: 0,

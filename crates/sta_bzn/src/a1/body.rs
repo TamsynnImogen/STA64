@@ -15,6 +15,12 @@ pub struct MapData {
     /// Serialized reference tokens in the same order as `Map::objects`.
     /// These are data, never addresses to dereference in this process.
     pub object_refs: Vec<u32>,
+    /// Per object, in the same order: the reference token the object's class payload opens with, when it
+    /// opens with one (`None` otherwise; token 0 is a null reference). A wormhole's is its partner
+    /// (the first field of its class payload in a map save; read from the executable, static, and from data),
+    /// matching another object's `object_refs` token. Data, never an address. Empty when no object has
+    /// one, and read as all `None`.
+    pub payload_refs: Vec<Option<u32>>,
     /// Resized prefix positions used by the native factory before the final matrix.
     pub initial_positions: Vec<[f32; 3]>,
     pub mission_title: [u8; 64],
@@ -360,6 +366,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     }
     let mut objects = Vec::with_capacity(indices.len());
     let mut object_refs = Vec::with_capacity(indices.len());
+    let mut payload_refs = Vec::with_capacity(indices.len());
     let mut initial_positions = Vec::with_capacity(indices.len());
     for at in indices {
         let mut o = Reader { recs: &recs, at };
@@ -379,6 +386,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
         let mut transform = floats::<12>(o.bytes(11, 48, "transform Matrix34")?, matrix_at)?;
         let p = coords.point([transform[9], transform[10], transform[11]], matrix_at)?;
         transform[9..12].copy_from_slice(&p);
+        payload_refs.push(recs.get(matrix_at + 1).filter(|r| is(r, 8, 4)).map(|r| u32::from_le_bytes(r.data.try_into().unwrap())));
         objects.push(MapObject {
             odf,
             entity_id,
@@ -391,6 +399,9 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
         });
     }
 
+    if payload_refs.iter().all(Option::is_none) {
+        payload_refs.clear();
+    }
     r.at = mission_at;
     let mission_type = r.string(2, Some(40), "mission class text40")?;
     if !matches!(mission_type.as_str(), "EmptyMission" | "Inst4XMission") {
@@ -493,6 +504,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             resized,
             declared_object_count,
             object_refs,
+            payload_refs,
             initial_positions,
             mission_title,
             mission_reference,

@@ -7,7 +7,7 @@
 //! | section | state |
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, perceived owners, eliminations, pending start-effect rows |
-//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement |
+//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _,
+        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
     } = s;
 }
 
@@ -183,6 +183,8 @@ impl Sim {
         // LUA-41: the mission switches (nothing is hashed at the default).
         self.mission_switches.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
+        // #1480: Armada I wormhole links (nothing is hashed before a gate exists).
+        self.wormhole_links.hash_into(&mut h);
         h.0
     }
 
@@ -371,6 +373,9 @@ impl Sim {
                 }
                 if !self.mission_switches.is_default() {
                     row(None, "mission switches (script)", format!("{:?}", self.mission_switches));
+                }
+                if !self.wormhole_links.is_empty() {
+                    row(None, "wormhole links (hash)", block("wormhole links", &|h| self.wormhole_links.hash_into(h)));
                 }
                 for (id, course) in self.movement.rows() {
                     row(Some(id), "formation", course.formation.to_string());

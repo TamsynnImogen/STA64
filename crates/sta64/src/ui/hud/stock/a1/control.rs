@@ -9,11 +9,12 @@
 //! and destroy, guard, decommission, self-destruct, back), and the build page (a builder's list
 //! in the free slots, with cancel and back where the header puts them).
 //!
+//! The alert levels are offered to every craft and to armed stations; a station has the Orders
+//! button and page too, an unarmed one without the levels (measured on the original).
+//!
 //! The commands the sim cannot take are drawn locked (disabled) on mobile craft, so the grid keeps
-//! the stock slot positions: Repair, Stand Down, the alert states, Patrol and Guard
-//! (their sim orders or the HUD's target pick are later work; TODO lines in the
-//! PR). A station shows none of the Orders-page commands, locked or not: which of them the stock
-//! HUD shows for a station is not measured (TODO line). Self-Destruct uses a shared A2 immediate
+//! the stock slot positions: Repair, Stand Down, Patrol and Guard (their sim orders or the HUD's
+//! target pick are later work). A station shows none of those. Self-Destruct uses a shared A2 immediate
 //! special when the selected craft carry one; otherwise its old locked control remains.
 //! Not drawn: Transport Special, Upgrade and
 //! Research Upgrade (later). Transport has no control-grid slot where the install's command data gives it none; it
@@ -23,6 +24,7 @@
 use bevy::prelude::*;
 use sta_content::{A2Effect, A2Target, ButtonSlots, SlotCommand, button_slots::SLOTS};
 use sta_sim::ContentKey;
+use sta_sim::command::AlertState;
 use sta_sim::specials::{SpecialKind, specials_indexed};
 
 use super::super::{StockState, layout::StockLayout};
@@ -55,6 +57,7 @@ fn button(slot: u8, label: &str, act: Act, look: Look, icons: &[&str]) -> Button
         verbose: None,
         sprite_names: icons.iter().map(|s| (*s).to_owned()).collect(),
         keep_label: false,
+        requirements: Vec::new(),
     }
 }
 
@@ -83,11 +86,12 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
     let builder = caps.build.then(|| model::builder(feed)).flatten();
     let mobile = caps.move_order;
     let ready = Look::Ready;
+    let alert = || !commands::alert_units(feed, &feed.own_selection()).is_empty();
     Some(match c {
         SlotCommand::Move if mobile => ("Move", &["b_move"], Act::Target(TargetMode::Move), ready),
         SlotCommand::Attack if caps.attack => ("Attack", &["b_attack"], Act::Target(TargetMode::Attack), ready),
         SlotCommand::Stop if caps.stop => ("Stop", &["b_stop"], Act::Stop, ready),
-        SlotCommand::Orders if mobile => ("Orders", &["b_order"], Act::OpenOrders, ready),
+        SlotCommand::Orders if mobile || commands::stations_only(feed) => ("Orders", &["b_order"], Act::OpenOrders, ready),
         SlotCommand::Harvest if caps.mine => ("Harvest", &["b_harvest"], Act::Target(TargetMode::Mine), ready),
         SlotCommand::Recrew if caps.recrew => {
             ("Recrew", &["b_recrew"], Act::Recrew, if caps.recrew_ready { ready } else { Look::Locked })
@@ -97,9 +101,9 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
         // The sim refuses or has no player order for these yet: shown, disabled.
         SlotCommand::Repair if mobile => ("Repair", &["b_repair"], Act::Order(UnitOrder::Unavailable), Look::Locked),
         SlotCommand::StandDown if mobile => ("Stand down", &["b_standdown"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::GreenAlert if mobile => ("Green alert", &["b_galert"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::YellowAlert if mobile => ("Yellow alert", &["b_yalert"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::RedAlert if mobile => ("Red alert", &["b_ralert"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::GreenAlert if alert() => ("Green alert", &["b_galert"], Act::Alert(AlertState::Green), ready),
+        SlotCommand::YellowAlert if alert() => ("Yellow alert", &["b_yalert"], Act::Alert(AlertState::Yellow), ready),
+        SlotCommand::RedAlert if alert() => ("Red alert", &["b_ralert"], Act::Alert(AlertState::Red), ready),
         SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Order(UnitOrder::Unavailable), Look::Locked),
         SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Order(UnitOrder::Unavailable), Look::Locked),
         SlotCommand::Decommission if mobile => ("Decommission", &["b_decom"], Act::Target(TargetMode::Decommission), Look::Ready),
@@ -233,21 +237,26 @@ fn annotate(button: &mut Button, feed: &HudFeed, strings: Option<&Strings>) {
     if costs::shortfall(feed, *what).is_none() && costs::crew_shortfall(feed, *what) {
         line.push_str(&format!(" ({})", crate::ui::i18n::trf("short of: {0}", &[&tr("crew")])));
     }
-    if line.is_empty() {
-        return;
-    }
     // The game's hotkey marker (`^Build`) is not shown in this composed text.
     let resolve = |t: &str| strings.map_or(t, |s| s.tooltip_text(t)).replace('^', "");
-    let (open, close) = match strings {
-        Some(s) => (s.tooltip_text("GUI_CP_START_EXTRA").to_owned(), s.tooltip_text("GUI_CP_END_EXTRA").to_owned()),
-        None => ("(".into(), ")".into()),
-    };
-    let (open, close) = if open == "GUI_CP_START_EXTRA" || close == "GUI_CP_END_EXTRA" { ("(".into(), ")".into()) } else { (open, close) };
-    button.tip = format!("{} {open}{line}{close}", resolve(&button.tip));
-    button.verbose = Some(match button.verbose.as_deref() {
-        Some(v) => format!("{}\n{line}", resolve(v)),
-        None => line,
-    });
+    if !line.is_empty() {
+        let open = resolve("GUI_CP_START_EXTRA");
+        let close = resolve("GUI_CP_END_EXTRA");
+        let (open, close) = if open == "GUI_CP_START_EXTRA" || close == "GUI_CP_END_EXTRA" { ("(", ")") } else { (&*open, &*close) };
+        button.tip = format!("{} {open}{line}{close}", resolve(&button.tip));
+        button.verbose = Some(match button.verbose.as_deref() {
+            Some(v) => format!("{}\n{line}", resolve(v)),
+            None => line,
+        });
+    }
+    if !button.requirements.is_empty() {
+        let mut verbose = resolve(button.verbose.as_deref().unwrap_or(&button.tip));
+        for unmet in &button.requirements {
+            verbose.push('\n');
+            verbose.push_str(&super::super::tooltip_text::requirement(unmet, &resolve));
+        }
+        button.verbose = Some(verbose);
+    }
 }
 
 /// Spawn the grid's buttons into `parent`, one per slot rectangle the sheet has.
@@ -285,7 +294,7 @@ pub(in crate::ui::hud) fn spawn_grid(
 /// Orders the page back to the top when its selection is gone or cannot take orders.
 pub(in crate::ui::hud) fn settle_page(feed: &HudFeed, page: Page) -> Page {
     match page {
-        Page::Orders if !commands::shared(feed).move_order => Page::Top,
+        Page::Orders if !commands::shared(feed).move_order && !commands::stations_only(feed) => Page::Top,
         Page::Build if !commands::shared(feed).build || model::builder(feed).is_none() => Page::Top,
         Page::Formations | Page::Native(_) => Page::Top,
         other => other,

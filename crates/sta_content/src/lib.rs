@@ -48,6 +48,7 @@ pub mod ghost_light;
 pub mod strings;
 pub mod unit;
 pub mod weapon;
+pub mod stock_special;
 
 pub use button_slots::{ButtonSlots, SlotCommand};
 pub use aip::{Aip, AipList, AipValue, AipVar, BuildItem};
@@ -75,7 +76,7 @@ pub use rules::{A1DogfightRules, ApproachRules, AutonomyRules, CfgRules, CrewRul
 pub use digest::{ContentDigest, DigestEntry, EntryDiff};
 pub use profile::{resolve_features, DetectStep, Detection, Overrides, ROOTS_ASSET_VERSION, FEATURE_NAMES, ODF_KEY_PREFIX};
 pub use techtree::{Availability, BuildOption, CapacityList, Condition, Owned, Requirement, TechEntry, TechState, TechTree, TtSource, Unmet};
-pub use map::{MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos};
+pub use map::{MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos, WormholeLink};
 pub use sta_core::{ContentKey, Fixed, Vec3};
 
 /// Why content could not be loaded or built.

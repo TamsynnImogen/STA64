@@ -59,11 +59,13 @@ impl LabelKind {
 }
 
 /// A map label no object of the built sim carries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LabelGap {
     pub label: String,
     pub odf: String,
     pub kind: LabelKind,
+    /// The object's place on the map, game space.
+    pub pos: [f32; 3],
 }
 
 /// The labelled objects of `map` whose label is not in `carried` (the labels the
@@ -82,7 +84,8 @@ pub fn find_label_gaps(map: &sta_bzn::Map, carried: &BTreeSet<String>, class_of:
         if kind == LabelKind::Prop && o.odf.to_ascii_lowercase().contains("light") {
             kind = LabelKind::Light;
         }
-        out.push(LabelGap { label: label.to_owned(), odf: o.odf.to_ascii_lowercase(), kind });
+        let t = &o.transform;
+        out.push(LabelGap { label: label.to_owned(), odf: o.odf.to_ascii_lowercase(), kind, pos: [t[9], t[10], t[11]] });
     }
     out
 }

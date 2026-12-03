@@ -8,7 +8,7 @@ use crate::map_labels::{LabelGap, LabelKind};
 use crate::runtime::{MissionEndState, MissionRuntime};
 
 fn gap(label: &str, odf: &str, kind: LabelKind) -> LabelGap {
-    LabelGap { label: label.into(), odf: odf.into(), kind }
+    LabelGap { label: label.into(), odf: odf.into(), kind, pos: [10.0, 20.0, 30.0] }
 }
 
 fn config() -> (MissionConfig, EntityId, Sim) {
@@ -154,4 +154,36 @@ fn a_get_handle_at_script_chunk_load_records_the_gap() {
     let rt = MissionRuntime::from_source_with_gaps("g.lua", "H = A2.GetHandle('Cloud1')", 1, cfg, region_gaps());
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     assert_eq!(listed(&rt).len(), 1, "{:?}", rt.unsupported());
+}
+
+/// #1479: an opening shot that looks at a labelled sun gets the sun's place; the shot model
+/// places it. Without a handle for the prop the shot was dropped and the camera never moved.
+#[test]
+fn a1_a_shot_at_a_scenery_prop_looks_at_its_place() {
+    use sta_sim::command::{CommandKind, Edit};
+    use sta_sim::present::{Arg, Presentation};
+    let (mut rt, _) = scene(vec![gap("Star", "fx_star", LabelKind::Prop)]);
+    rt.eval::<()>("A1.paths.eye = { {x=0,y=0,z=0} }; local h = A1.GetHandle('star'); assert(h ~= 0 and A1.IsValid(h)); A1.CineractiveShot('eye', 0, h)").unwrap();
+    assert!(listed(&rt).is_empty(), "{:?}", listed(&rt));
+    let shot = rt.take_commands().into_iter().find_map(|c| match c.kind {
+        CommandKind::Edit(Edit::Present(p @ Presentation::Call { .. })) => Some(p),
+        _ => None,
+    });
+    let shot = shot.expect("the shot is raised");
+    let place = Vec3::from_f32([10.0, 20.0, 30.0]);
+    assert!(matches!(&shot, Presentation::Call { args, .. } if args.last() == Some(&Arg::Position(place))), "{shot:?}");
+    let mut camera = crate::cineractive::Cineractive::default();
+    camera.observe(&Presentation::Cineractive { on: true, skippable: true }, 0, &[]);
+    camera.observe(&shot, 0, &[("eye".to_owned(), vec![[0.0; 3]])]);
+    let (_, target) = camera.pose(0.0, &|_| None).expect("a pose");
+    assert_eq!(target, [10.0, 20.0, 30.0]);
+}
+
+/// #1478: stock Armada I only switches scenery lights with their handles, so a loss in a
+/// mission that fetches one is a loss.
+#[test]
+fn a1_a_scenery_light_label_is_no_gap() {
+    let (rt, _) = scene(region_gaps());
+    assert_eq!(rt.eval::<i64>("return A1.GetHandle('Lamp1')").unwrap(), 0);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }

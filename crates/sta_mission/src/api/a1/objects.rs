@@ -91,10 +91,8 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             .find(|(_, l)| l.as_str() == wanted)
             .or_else(|| c.labels.iter().find(|(_, l)| l.eq_ignore_ascii_case(wanted)))
             .map(|(id, _)| *id);
-        if id.is_none() {
-            // LUA-25: a label the map has and the load did not create is a handle gap.
-            c.note_unresolved_label("A1", wanted, true);
-        }
+        // LUA-25: a label the map has and the load did not create is a handle gap.
+        let id = id.or_else(|| c.note_unresolved_label("A1", wanted, true));
         Ok(handle_value(id))
     })?)?;
 

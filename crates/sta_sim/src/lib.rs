@@ -243,6 +243,8 @@ pub struct Sim {
     groups: group::Groups,
     /// Units in their dying phase (#1100, `dying_phase`); saved, and in the digest once any is.
     dying: combat::dying::Dying,
+    /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
+    wormhole_links: wormholes::links::WormholeLinks,
 }
 
 impl Sim {
@@ -295,6 +297,7 @@ impl Sim {
             mission_switches: Default::default(),
             groups: Default::default(),
             dying: Default::default(),
+            wormhole_links: Default::default(),
         }
     }
 
@@ -355,7 +358,10 @@ impl Sim {
 
     fn apply_command(&mut self, c: &command::Command) -> bool {
         use command::{CommandKind, Order};
-        if self.victory.is_eliminated(c.player) {
+        if self.victory.is_eliminated(c.player)
+            || self.ai_seats.contains(&c.player) && matches!(&c.kind, CommandKind::Order(_))
+                && self.specials.command_jammed(c.player, self.tick)
+        {
             return false;
         }
         let order = match &c.kind {
@@ -394,6 +400,7 @@ impl Sim {
                     // A move replaces an attack (SIM-36: the approach would
                     // otherwise steer the craft back to its target).
                     self.weapons.stop_attack(&self.units, c.player, &unlocked);
+                    self.alerts.clear_aims(&self.units, c.player, &unlocked);
                     self.economy.cancel(&self.units, c.player, &unlocked);
                     if let Some(db) = self.content.clone() {
                         let cancel: Vec<_> = unlocked.iter().copied()
@@ -435,6 +442,7 @@ impl Sim {
                 }
                 self.clear_scripted(c.player, &eligible);
                 self.weapons.stop_attack(&self.units, c.player, &eligible);
+                self.alerts.clear_aims(&self.units, c.player, &eligible);
                 self.economy.cancel(&self.units, c.player, &eligible);
                 if let Some(db) = self.content.clone() {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
@@ -559,6 +567,7 @@ impl Sim {
         self.constrain_targets();
         self.watch_orders();
         self.assist_idle();
+        self.step_green_flee();
         self.step_scripted();
         let gravity_wells = self.gravity_wells();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
@@ -611,7 +620,7 @@ impl Sim {
             self.weapons.hold_fire(held);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &mut self.rng, &self.switches, &self.alerts, &mut self.events, &mut self.nav.sight);
+            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight);
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -627,7 +636,7 @@ impl Sim {
             self.recrew.note_hits(&self.units, &db, &self.events[from..], self.tick);
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
-            let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.tick, &self.specials);
+            let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.tick, &self.specials, &variance_modifiers);
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));
             }
@@ -652,10 +661,12 @@ impl Sim {
             combat::casualty::nebula_life_support(&mut self.units, &db, &mut casualties, &life_support_off);
             for (id, by) in killed {
                 lost.extend(self.units.get(id).map(|u| u.owner));
+                lost.extend(self.units.get(id).and_then(|u| self.specials.temporarily_controlled_by(u, self.tick)));
                 self.despawn(id, by);
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from);
-            self.victory.step(&self.units, &mut lost, &mut self.events);
+            self.victory.step(&self.units, &mut lost, &mut self.events,
+                |u| self.specials.temporarily_controlled_by(u, self.tick));
         }
         self.step_colonies();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
@@ -671,11 +682,13 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from);
-            self.inherit_builder_alert(from);
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
             for id in built {
                 self.default_autonomy(id);
+                self.default_alert(id);
             }
+            // After the class default: a yard's product takes its producer's level.
+            self.inherit_builder_alert(from);
             for (unit, rally) in completed.gate_rallies {
                 self.movement.set_waypoints(unit, vec![rally]);
             }
@@ -696,7 +709,7 @@ impl Sim {
         self.tick += 1;
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
-        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick);
+        let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick);
         TickOutput { view: Arc::new(self.build_view_with(sight)), events: std::mem::take(&mut self.events) }
     }
 
@@ -731,7 +744,7 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
-        self.build_view_with(sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, self.tick))
+        self.build_view_with(sensors::compute(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick))
     }
 
     /// The view of the present state, given what each seat sees (the sensor pass on this state).
@@ -799,7 +812,11 @@ impl Sim {
         }
         let perceived_owners = self.perception.iter().map(|(id, &owner)| (id, owner)).collect();
         let active_point_defence = self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.active_point_defence(db, &self.units));
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
+        let sensor_range_overrides = self.units.iter().filter_map(|u| {
+            sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.tick)
+                .map(|range| (u.id, range))
+        }).collect();
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content
@@ -1017,7 +1034,8 @@ impl WorldSource for Sim {
         }
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
-        self.victory.step(&self.units, &mut captured, &mut self.events);
+        self.victory.step(&self.units, &mut captured, &mut self.events,
+            |u| self.specials.temporarily_controlled_by(u, self.tick));
         self.advance()
     }
 

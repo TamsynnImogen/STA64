@@ -627,6 +627,8 @@ fn a_loss_after_an_unsupported_name_is_not_counted_as_a_loss() {
     settle(&mut app, 4);
     assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Abandoned, "blocked, not lost");
     assert_eq!(campaigns(&app).progress.state("tutorials").reached, 0);
+    // The reason stays on the debrief, not only in a timed notice.
+    assert!(campaigns(&app).debrief.as_ref().unwrap().blocked.as_deref().is_some_and(|w| w.contains("NoSuchBinding")), "{:?}", campaigns(&app).debrief);
 }
 
 #[test]
@@ -1137,4 +1139,52 @@ fn an_a1_loss_at_a_late_mission_time_reaches_the_debrief_and_offers_the_retry() 
     assert_eq!(campaigns(&app).progress.state("federation").reached, 0);
     assert!(has(&mut app, CampaignAct::Pick(0)), "retry is offered");
     assert_eq!(campaigns(&app).state("federation", 0), crate::frontend::campaign::MissionState::Ready, "the mission can be started again");
+}
+
+/// A script that issues one objective, then adds another at 1 s and asks to show the display at 2 s.
+const UPDATING_SCRIPT: &str = "local n = 0\nMMM.register(function(t)\n if n == 0 then n = 1 Objectives.objectives:add('First') end\n if n == 1 and t >= 1.0 then n = 2 Objectives.objectives:add('Second') end\n if n == 2 and t >= 2.0 then n = 3 Objectives.visible = true end\n if t > 1e9 then Mission:finish(true, 0) end\nend)\n";
+
+fn objectives_run(layout: sta_mission::campaign::ShellLayout) -> (App, Vec<bool>) {
+    let mut app = app(with_tutorial_script(UPDATING_SCRIPT));
+    app.world_mut().resource_mut::<Campaigns>().book.layout = layout;
+    start_direct(&mut app);
+    let items = |a: &App| a.world().resource::<ObjectivesView>().items.len();
+    let vis = |a: &App| a.world().resource::<ObjectivesView>().visible;
+    let mut seen = Vec::new();
+    // Opens with the first objective; the player dismisses it.
+    until(&mut app, 300, |a| vis(a) && items(a) >= 1);
+    seen.push(items(&app) == 1);
+    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    // The second objective arrives: the modal comes up again (Armada I) and shows both.
+    until(&mut app, 400, |a| items(a) == 2);
+    settle(&mut app, 3);
+    seen.push(vis(&app));
+    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    // Dismissed, it stays closed until the script's next show request.
+    settle(&mut app, 5);
+    seen.push(vis(&app));
+    for _ in 0..400 {
+        if app.world().resource::<MissionHandle>().with(|rt| rt.eval::<bool>("return Objectives.visible").unwrap_or(false)) && app.world().resource::<SimLink>().curr().tick > 90 {
+            break;
+        }
+        app.update();
+    }
+    settle(&mut app, 5);
+    seen.push(vis(&app));
+    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    settle(&mut app, 20);
+    seen.push(vis(&app));
+    (app, seen)
+}
+
+#[test]
+fn armada_i_objective_updates_reopen_the_modal_once_and_dismissing_keeps_it_closed() {
+    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada1);
+    assert_eq!(seen, [true, true, false, true, false], "first open, reopened by the update, closed after dismissal, reopened by the show request, closed again");
+}
+
+#[test]
+fn armada_ii_objective_updates_do_not_reopen_the_modal() {
+    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada2);
+    assert_eq!(seen, [true, false, false, false, false], "Armada II keeps its once-per-mission open");
 }

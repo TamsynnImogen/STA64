@@ -30,6 +30,7 @@ fn map(paths: Vec<AiPath>) -> MapData {
         resized: false,
         declared_object_count: 0,
         object_refs: Vec::new(),
+        payload_refs: Vec::new(),
         initial_positions: Vec::new(),
         mission_title: [0; 64],
         mission_reference: 0,

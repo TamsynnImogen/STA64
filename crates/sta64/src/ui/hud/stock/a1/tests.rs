@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use sta_content::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, ButtonSlots, ContentDb, DefRef, GuiCfg, Hardpoint, SlotCommand, UnitDef, WeaponDef, WeaponKind};
-use sta_sim::command::{CommandKind, Order};
+use sta_sim::command::{AlertState, CommandKind, Order};
 use sta_sim::fake::ScriptedSource;
 use sta_sim::view::PlayerView;
 use sta_sim::production::view::{OfficerUpgradeView, ProductionView};
@@ -20,7 +20,7 @@ use crate::ui::hud::{
     model::{Act, Look, Page, TargetMode, UnitOrder},
     panels::GridCell,
 };
-use crate::ui::{gui_sprites::GuiImage, profile::UiProfile, theme::click};
+use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, theme::click};
 
 /// An authored sheet in Armada I's key family, on the 640 x 480 canvas.
 const CFG: &str = "\
@@ -257,7 +257,7 @@ fn orders_page_has_its_slots_and_locks_what_the_sim_cannot_take() {
     assert_eq!(at(2).unwrap().act, Act::Order(UnitOrder::Scout));
     assert_eq!(at(2).unwrap().look, Look::Ready);
     assert_eq!(at(4).unwrap().look, Look::Locked, "patrol has no HUD pick yet");
-    assert_eq!(at(6).unwrap().look, Look::Locked, "alert states have no player order yet");
+    assert_eq!((at(6).unwrap().act, at(6).unwrap().look), (Act::Alert(AlertState::Red), Look::Ready));
     assert_eq!(at(8).unwrap().act, Act::Back);
     assert_eq!(at(7), None, "cancel belongs to the build page");
     let none = control::buttons(&HudFeed::default(), Page::Orders, &slots, None);
@@ -362,12 +362,12 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
     };
     let before = buttons(&mut app);
     assert!(!before.is_empty());
-    assert_eq!(crew_text(&mut app), ["90"]);
+    assert_eq!(crew_text(&mut app), ["90/100"]);
     set(&mut app, 41, 89);
     app.update();
     app.update();
     assert_eq!(buttons(&mut app), before, "the buttons are not respawned when energy or crew change");
-    assert_eq!(crew_text(&mut app), ["89"], "the crew readout is patched in place");
+    assert_eq!(crew_text(&mut app), ["89/100"], "the crew readout is patched in place");
 }
 
 /// The authored crew label colour and the compatibility renderer's green amount.
@@ -387,7 +387,7 @@ fn the_crew_label_uses_its_cfg_colour_and_the_amount_is_green() {
     let green = Color::srgba(0.0, 1.0, 0.0, 1.0);
     let white = Color::srgb(1.0, 1.0, 1.0);
     assert!(texts.iter().any(|(t, c)| t == "CREW" && *c == white), "{texts:?}");
-    assert!(texts.iter().any(|(t, c)| t == "90" && *c == green), "{texts:?}");
+    assert!(texts.iter().any(|(t, c)| t == "90/100" && *c == green), "{texts:?}");
 }
 
 #[test]
@@ -663,6 +663,19 @@ fn a2_gate_and_tractor_use_authored_rail_slots_and_target_rules() {
 }
 
 #[test]
+fn shared_specials_use_armada_i_rail_slots_and_target_modes() {
+    let area = a2_special_feed(A2Effect::Myotron, A2Target::Immediate, Some(1));
+    let button = speed::buttons(&area, None).remove(0);
+    assert_eq!(button.cell, speed::RAIL_BASE);
+    assert_eq!(button.act, Act::Special(0));
+
+    let aimed = a2_special_feed(A2Effect::Polaron, A2Target::Entity, Some(2));
+    let button = speed::buttons(&aimed, None).remove(0);
+    assert_eq!(button.cell, speed::RAIL_BASE + 1);
+    assert_eq!(button.act, Act::Target(TargetMode::Special(0)));
+}
+
+#[test]
 fn special_rail_uses_authored_slot_and_f2_issues_its_sim_slot() {
     let feed = special_rail_feed(A1SpecialKind::Mines, 2);
     let b = speed::buttons(&feed, None);
@@ -782,4 +795,61 @@ fn pressing_the_rail_button_arms_the_pick_and_the_click_issues_one_transport_ord
     press(&mut low, t);
     assert_eq!(low.world().resource::<HudState>().targeting, None);
     assert!(low.world().resource::<CommandQueue>().0.is_empty());
+}
+
+const ALERT_HEADER: &str = "int BUTTON_LOCATION_ORDERS = 12;\nint BUTTON_LOCATION_ORDER_GREEN_ALERT = 4;\n\
+int BUTTON_LOCATION_ORDER_YELLOW_ALERT = 5;\nint BUTTON_LOCATION_ORDER_RED_ALERT = 6;\nint BUTTON_LOCATION_BACK = 8;";
+
+/// One unit of `def` selected.
+fn lone_feed(db: &Arc<ContentDb>, def: &str) -> HudFeed {
+    let mut source = ScriptedSource::from_json5(
+        &format!("{{ units: [{{ id: 1, def: '{def}', owner: 1, hull: 100, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}] }}"),
+        db,
+    )
+    .unwrap();
+    HudFeed { view: source.step(&[]).view.clone(), player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db.clone()), ..Default::default() }
+}
+
+#[test]
+fn alert_states_are_offered_to_every_craft_and_to_armed_stations_only() {
+    let db = Arc::new(sta_content::fake::db());
+    let slots = ButtonSlots::from_header(ALERT_HEADER).0;
+    // A craft with weapons, one without, an armed station and an unarmed one.
+    for (def, offered) in [("fx_cruiser", true), ("fx_miner", true), ("fx_station", true), ("fx_yard", false)] {
+        let feed = lone_feed(&db, def);
+        let top = control::buttons(&feed, Page::Top, &slots, None);
+        assert!(top.iter().any(|b| b.act == Act::OpenOrders), "{def}: Orders button");
+        let page = control::buttons(&feed, Page::Orders, &slots, None);
+        let alerts: Vec<_> = page.iter().filter(|b| matches!(b.act, Act::Alert(_))).map(|b| (b.cell, b.look)).collect();
+        let expected = if offered { vec![(3, Look::Ready), (4, Look::Ready), (5, Look::Ready)] } else { Vec::new() };
+        assert_eq!(alerts, expected, "{def}");
+        assert_eq!(control::settle_page(&feed, Page::Orders), Page::Orders, "{def}");
+    }
+}
+
+#[test]
+fn alert_buttons_send_the_order_and_light_the_level_in_the_view() {
+    let mut app = app(4.0 / 3.0);
+    app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(ALERT_HEADER).0);
+    app.update();
+    let orders = cell(&mut app, |a| *a == Act::OpenOrders);
+    press(&mut app, orders);
+    for level in [AlertState::Green, AlertState::Yellow, AlertState::Red] {
+        let button = cell(&mut app, |a| *a == Act::Alert(level));
+        press(&mut app, button);
+        let sent = std::mem::take(&mut app.world_mut().resource_mut::<CommandQueue>().0);
+        assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::Alert { units, level: l })] if units == &[EntityId(1)] && *l == level), "{sent:?}");
+    }
+    let lit = |app: &mut App| {
+        app.world_mut().query::<(&GridCell, &GuiActive)>().iter(app.world())
+            .filter_map(|(c, a)| match c.0 { Act::Alert(level) if a.0 => Some(level), _ => None })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lit(&mut app), [AlertState::Red], "no row is red");
+    let mut view = (*app.world().resource::<HudFeed>().view).clone();
+    view.attrs.alerts = vec![(EntityId(1), AlertState::Yellow)];
+    app.world_mut().resource_mut::<HudFeed>().view = Arc::new(view);
+    app.update();
+    app.update();
+    assert_eq!(lit(&mut app), [AlertState::Yellow]);
 }

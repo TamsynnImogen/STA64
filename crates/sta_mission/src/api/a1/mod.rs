@@ -59,6 +59,7 @@ mod seams;
 mod subsystems;
 mod teams;
 mod warp;
+mod wormholes;
 #[cfg(test)]
 mod overload_tests;
 #[cfg(test)]
@@ -566,6 +567,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     table.set("GetAttackLocation", alias(lua, &env, &a2, "GetAttackLocation")?)?;
     replace_object::install(lua, &env, &table)?;
     warp::install(lua, &env, &a2, &table)?;
+    wormholes::install(lua, &env, &table)?;
     // SIM-68: the shield-percent calls on the Armada I pool (before `hold` wraps the table).
     pool::install(lua, &env, &table)?;
     hold::install(lua, &env, &table)?;

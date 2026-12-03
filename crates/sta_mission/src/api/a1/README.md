@@ -120,6 +120,17 @@ below impulse; at or below a crawl a craft has no warp leg (rule from the execut
 see `sta_sim::warp_override`). `GetWarpSpeed` reads the value queued this tick, else the view's, else the
 class value; it does not see an edit the host has taken but the sim has not applied yet (one tick).
 
+`ObstacleAvoidence(on)` is accepted and changes nothing: the engine's switch only reaches a
+steering step that stock Armada I's `RTS_CFG.h` leaves off (`OBSTACLE_AVOIDANCE`; read from the
+executable, static, and from data; measured on the original).
+
+`GetHandle` on a scenery prop's label (a sun) returns a handle that names its place:
+`CineractiveShot` looks at it; no other call finds a unit behind it. A scenery light's label
+answers 0 and is no gap.
+
+`LinkWormHoles(a, b)`, `SetWormholeTeam(gate, team)` and `EnableWormholeTravel(team, on)` are not
+gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_sim::wormholes::links`).
+
 ## Not available until a sim seam exists
 
 Writes are retained as `Call A1.<Name>` and counted in `unsupported()` (also `Load_Rules` and
@@ -128,9 +139,9 @@ gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view 
 `SetPosition PointAt
 Special_Attack SetSpecialWeaponAttackInterval
 AttackMainEnemyBase
-AllowMultipleSpecialWeaponFire SetSpecialForcesFlag TransferFlag LinkWormHoles
-EnableWormholeTravel ObstacleAvoidence PauseSimulation UnpauseSimulation
-EnableLight RecruitSpecialForces SetRace SetWormholeTeam
+AllowMultipleSpecialWeaponFire SetSpecialForcesFlag TransferFlag
+PauseSimulation UnpauseSimulation
+EnableLight RecruitSpecialForces SetRace
 SetOfficers AddOfficers SetTeamCrew AddCrew SetCrew`.
 
 The AI switches `DisableAllAITeams EnableAllAITeams DisableTeam EnableTeam SetIsAITeam` are not

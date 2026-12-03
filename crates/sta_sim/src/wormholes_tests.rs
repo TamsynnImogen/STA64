@@ -339,3 +339,216 @@ fn a_craft_is_never_set_down_outside_the_map() {
     assert!(x <= 8192.0 && z <= 8192.0, "inside the bounds: ({x}, {z})");
     assert!((x - 8190.0).abs() <= 150.0 && (z - 8190.0).abs() <= 150.0, "next to the gate (the map edge may push it in): ({x}, {z})");
 }
+
+// #1480: Armada I wormhole links (map partners, `LinkWormHoles`, removal).
+
+/// Armada I scene: the map places the four `gate_world` gates with the given partner links; a
+/// cruiser `a` of seat 1 at the origin.
+fn linked_world(d: &Arc<ContentDb>, links: &[(u32, Option<u32>)]) -> (Sim, Vec<EntityId>, EntityId) {
+    let mut map = map_with_gates();
+    map.wormhole_links = links.iter().map(|&(gate, partner)| sta_content::WormholeLink { gate, partner }).collect();
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(d), players: vec![seat], options: GameOptions::default() });
+    let g = (0..4).map(|i| sim.labels.iter().find(|(_, l)| l.as_str() == format!("Gate{i}")).map(|(id, _)| id).unwrap()).collect();
+    let a = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    (sim, g, a)
+}
+
+fn script(sim: &mut Sim, e: crate::command::WormholeEdit) {
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Wormhole(e)) }]);
+}
+
+fn near(p: (f32, f32), x: i32, z: i32) -> bool {
+    (p.0 - x as f32).abs() < 200.0 && (p.1 - z as f32).abs() < 200.0
+}
+
+#[test]
+fn a_map_partner_wins_over_the_creation_order_neighbour() {
+    let d = db(true);
+    // The file pairs the first gate with the third and the second with the fourth.
+    let (mut sim, g, a) = linked_world(&d, &[(0, Some(2)), (1, Some(3)), (2, Some(0)), (3, Some(1))]);
+    assert_eq!(sim.gate_pairs(), [(g[0], g[2]), (g[1], g[3]), (g[2], g[0]), (g[3], g[1])]);
+    let at = send_a_onto(&mut sim, a, 1000, 0);
+    assert!(near(at, -3000, 0), "out of the map's partner, not the next gate: {at:?}");
+}
+
+#[test]
+fn a_one_way_or_null_map_partner_is_kept_as_the_file_gives_it() {
+    let d = db(true);
+    // The fourth names the first, which still names the second (creation order); the third names
+    // none and sends a craft out of itself.
+    let (sim, g, _) = linked_world(&d, &[(3, Some(0)), (2, None)]);
+    assert_eq!(sim.gate_pairs(), [(g[0], g[1]), (g[1], g[0]), (g[2], g[2]), (g[3], g[0])]);
+}
+
+#[test]
+fn a_scripted_link_sends_a_craft_to_the_named_gate_and_old_partners_keep_naming_theirs() {
+    let d = db(true);
+    let (mut sim, g, a) = linked_world(&d, &[]);
+    script(&mut sim, crate::command::WormholeEdit::Link(g[0], g[2]));
+    assert_eq!(sim.gate_pairs(), [(g[0], g[2]), (g[1], g[0]), (g[2], g[0]), (g[3], g[2])]);
+    let at = send_a_onto(&mut sim, a, 1000, 0);
+    assert!(near(at, -3000, 0), "out of the linked gate: {at:?}");
+    // The first gate's old partner still sends a craft to it.
+    let b = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(4500, 5000), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let at = send_a_onto(&mut sim, b, 5000, 5000);
+    let first = sim.units.get(g[0]).unwrap().pos;
+    let (fx, fz) = (first.x.to_f32(), first.z.to_f32());
+    assert!(near(at, fx as i32, fz as i32), "the stale partner sends it to the first gate: {at:?}");
+    // Re-linking moves the first gate on; the third keeps naming it.
+    script(&mut sim, crate::command::WormholeEdit::Link(g[0], g[3]));
+    assert_eq!(sim.gate_pairs(), [(g[0], g[3]), (g[1], g[0]), (g[2], g[0]), (g[3], g[0])]);
+}
+
+#[test]
+fn a_link_naming_something_that_is_not_a_gate_is_rejected() {
+    let d = db(true);
+    let (mut sim, g, a) = linked_world(&d, &[]);
+    let before = sim.gate_pairs();
+    script(&mut sim, crate::command::WormholeEdit::Link(g[0], a));
+    script(&mut sim, crate::command::WormholeEdit::Team(a, None));
+    assert_eq!(sim.gate_pairs(), before);
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::Wormhole(crate::command::WormholeEdit::Link(a, g[1]))));
+    assert!(!sim.apply_edit(PlayerId(1), &crate::command::Edit::Wormhole(crate::command::WormholeEdit::Link(g[0], g[1]))), "players may not edit");
+}
+
+#[test]
+fn a_removed_gate_leaves_its_partner_waiting_for_the_next_new_gate() {
+    let d = db(true);
+    let (mut sim, g, _) = linked_world(&d, &[]);
+    assert_eq!(sim.wormhole_links.waiting(), None, "four gates: none waits");
+    assert!(sim.despawn(g[1], None));
+    assert_eq!(sim.gate_pairs(), [(g[0], g[0]), (g[2], g[3]), (g[3], g[2])], "the first gate is unpaired");
+    assert_eq!(sim.wormhole_links.waiting(), Some(g[0]));
+    let new = sim.spawn_def(d.key("fx_gate").unwrap(), PlayerId(255), v(0, 3000), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert_eq!(sim.gate_pairs(), [(g[0], new), (g[2], g[3]), (g[3], g[2]), (new, g[0])]);
+    assert_eq!(sim.wormhole_links.waiting(), None);
+}
+
+#[test]
+fn gates_a_script_builds_pair_with_the_gate_left_waiting() {
+    let d = db(true);
+    // Three map gates: the third waits; the script's first gate pairs with it, its second waits.
+    let (mut sim, a, _) = world(&d);
+    let gate = d.key("fx_gate").unwrap();
+    let ids: Vec<EntityId> = sim.wormhole_links.gates().map(|(id, _)| id).collect();
+    assert_eq!(sim.wormhole_links.waiting(), Some(ids[2]));
+    let x = sim.spawn_def(gate, PlayerId(255), v(-3000, 4000), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let y = sim.spawn_def(gate, PlayerId(255), v(3000, -4000), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert!(sim.gate_pairs().contains(&(ids[2], x)) && sim.gate_pairs().contains(&(x, ids[2])));
+    assert_eq!(sim.wormhole_links.waiting(), Some(y));
+    let at = send_a_onto(&mut sim, a, -3000, 0);
+    assert!(near(at, -3000, 4000), "the third map gate now leads to the script's gate: {at:?}");
+}
+
+#[test]
+fn the_links_survive_a_snapshot_and_a_replay() {
+    let d = db(true);
+    let (sim, g, a) = linked_world(&d, &[(3, Some(0))]);
+    let setup = GameSetup { seed: 3, map: Arc::new(map_with_gates()), content: Arc::clone(&d), players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle }], options: GameOptions::default() };
+    // Snapshot: the restored sim has the same links and digest, and travels the same way.
+    let mut sim = sim;
+    script(&mut sim, crate::command::WormholeEdit::Link(g[0], g[2]));
+    script(&mut sim, crate::command::WormholeEdit::Team(g[1], Some(PlayerId(1))));
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), false));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&d))).unwrap();
+    assert_eq!(restored.wormhole_links, sim.wormhole_links);
+    assert_eq!(restored.wormhole_links.travel(PlayerId(1)), Some(false));
+    assert_eq!(restored.digest(), sim.digest());
+    let (one, two) = (send_a_onto(&mut sim, a, 1000, 0), send_a_onto(&mut restored, a, 1000, 0));
+    assert_eq!(one, two);
+    assert_eq!(restored.digest(), sim.digest());
+    // Replay: a recorded link replays to the same digests.
+    let mut map = map_with_gates();
+    map.wormhole_links = vec![sta_content::WormholeLink { gate: 3, partner: Some(0) }];
+    let setup = GameSetup { map: Arc::new(map), ..setup };
+    let mut rec = crate::replay::Recorder::new(&setup);
+    let edit = |e| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Wormhole(e)) };
+    let (g0, g2) = (g[0], g[2]);
+    rec.step(&[edit(crate::command::WormholeEdit::Link(g0, g2))]);
+    for _ in 0..60 {
+        rec.step(&[]);
+    }
+    let digest = rec.sim().digest();
+    let replay = crate::replay::Replay::decode(&rec.finish().encode()).unwrap();
+    assert_eq!(replay.map.wormhole_links, [sta_content::WormholeLink { gate: 3, partner: Some(0) }]);
+    let played = replay.play(Arc::clone(&d)).unwrap();
+    assert_eq!(played.digest(), digest);
+    assert_eq!(played.wormhole_links, Sim::from_snapshot(&played.snapshot(), Some(Arc::clone(&d))).unwrap().wormhole_links);
+}
+
+#[test]
+fn an_older_snapshot_links_its_gates_in_creation_order() {
+    let d = db(true);
+    let (sim, g, _) = linked_world(&d, &[]);
+    let bytes = crate::snapshot::without_wormhole_links(&sim.snapshot());
+    let old = Sim::from_snapshot(&bytes, Some(Arc::clone(&d))).unwrap();
+    assert_eq!(old.gate_pairs(), [(g[0], g[1]), (g[1], g[0]), (g[2], g[3]), (g[3], g[2])]);
+}
+
+/// Install-gated (`STA64_TEST_A1_INSTALL`, an Armada I root; skipped when unset): on every map of
+/// the install, each wormhole whose file entry carries a partner reference leads where it says,
+/// one-way references included; a null reference leads out of the gate itself. Gates without a
+/// reference (none in the stock maps) keep the creation-order pairing and are not compared.
+#[test]
+fn every_installed_map_links_its_wormholes_as_its_file_names_them() {
+    let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else {
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to the stock Armada I folder");
+        return;
+    };
+    let root = std::path::Path::new(&root);
+    let vfs = sta_vfs::Vfs::mount_install(root, None).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), sta_content::Profile::Sta1Classic, "STA64_TEST_A1_INSTALL must name an Armada I install");
+    let db = Arc::new(db);
+    let (mut maps, mut links) = (0, 0);
+    for entry in std::fs::read_dir(root.join("bzn")).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bzn")) {
+            continue;
+        }
+        let Ok(m) = sta_bzn::parse(&std::fs::read(&path).unwrap()) else { continue };
+        let (map, _) = sta_content::MapDef::from_bzn_in(&m, &db, &vfs, &index);
+        if map.wormhole_links.is_empty() {
+            continue;
+        }
+        let sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map.clone()), content: Arc::clone(&db), players: Vec::new(), options: GameOptions::default() });
+        let at = |id: EntityId| sim.units.get(id).map(|u| u.pos);
+        // A null partner sends a craft out of the gate itself.
+        let pos = |i: u32| map.objects[i as usize].pos;
+        let mut want: Vec<(Vec3, Vec3)> = map.wormhole_links.iter().map(|l| (pos(l.gate), pos(l.partner.unwrap_or(l.gate)))).collect();
+        // Only the gates the file links: one without a reference keeps the creation-order pairing.
+        let linked: Vec<Vec3> = want.iter().map(|w| w.0).collect();
+        let mut got: Vec<(Vec3, Vec3)> = sim.gate_pairs().into_iter().map(|(g, p)| (at(g).unwrap(), at(p).unwrap())).filter(|(g, _)| linked.contains(g)).collect();
+        let key = |p: &(Vec3, Vec3)| (p.0.x, p.0.z, p.1.x, p.1.z);
+        want.sort_by_key(key);
+        got.sort_by_key(key);
+        assert_eq!(got, want, "{}", path.display());
+        maps += 1;
+        links += want.len();
+    }
+    eprintln!("{maps} maps, {links} wormhole links");
+    assert!(maps > 0, "no map with wormholes");
+}
+
+#[test]
+fn a_craft_ordered_into_an_unpaired_gate_comes_out_of_that_gate() {
+    let d = db(true);
+    // `world`'s third gate is left waiting for a partner.
+    let (mut sim, a, _) = world(&d);
+    let at = send_a_onto(&mut sim, a, -3000, 0);
+    assert!(near(at, -3000, 0) && (at.0 + 3000.0).abs() > 50.0, "set down ahead of the same gate: {at:?}");
+    let u = sim.units.get(a).unwrap();
+    assert!(u.target.is_none() && u.speed == Fixed::ZERO, "idle after the exit");
+}
+
+#[test]
+fn neither_the_owner_team_nor_the_travel_switch_stops_an_ordered_craft() {
+    let d = db(true);
+    let (mut sim, g, a) = linked_world(&d, &[]);
+    script(&mut sim, crate::command::WormholeEdit::Team(g[0], Some(PlayerId(2))));
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), false));
+    let at = send_a_onto(&mut sim, a, 1000, 0);
+    assert!(near(at, 5000, 5000), "through to the partner: {at:?}");
+}

@@ -48,10 +48,10 @@ impl Victory {
     }
 
     /// Whether `p` still owns a craft or a station.
-    fn has_assets(units: &Entities, p: PlayerId) -> bool {
+    fn has_assets(units: &Entities, p: PlayerId, previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>) -> bool {
         units
             .iter()
-            .any(|u| u.owner == p && matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+            .any(|u| previous(u).unwrap_or(u.owner) == p && matches!(u.kind, EntityKind::Craft | EntityKind::Station))
     }
 
     /// Eliminate those of `lost` (seats that lost a unit this tick) that have
@@ -61,11 +61,12 @@ impl Victory {
         units: &Entities,
         lost: &mut Vec<PlayerId>,
         events: &mut Vec<SimEvent>,
+        previous: impl Fn(&crate::world::Entity) -> Option<PlayerId>,
     ) {
         lost.sort();
         lost.dedup();
         for &p in lost.iter() {
-            if self.is_eliminated(p) || Self::has_assets(units, p) {
+            if self.is_eliminated(p) || Self::has_assets(units, p, &previous) {
                 continue;
             }
             let at = self.eliminated.binary_search(&p).unwrap_err();

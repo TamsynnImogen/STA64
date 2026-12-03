@@ -108,12 +108,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.edit("SetRace", sta_sim::command::Edit::UnitRace(id, a[1].text().to_owned()))?;
         Ok(Value::Nil)
     })?)?;
-    table.set("SetWormholeTeam", def(lua, env, "SetWormholeTeam", &["hi"], |_, e, _, a| {
-        e.unit("SetWormholeTeam", a[0].id())?;
-        e.team("SetWormholeTeam", a[1].int())?;
-        e.gap("SetWormholeTeam", "no wormhole team edit in the sim seam", args_of(a))?;
-        Ok(Value::Nil)
-    })?)?;
     // SIM-54: the team calls clamp to the team's maximum (Armada I `Team` calls, read from the
     // executable, static; nothing measured, A1 has no bench). Crew is the stock, clamped to the
     // team's crew capacity. For A1 officer progression, the officer pool is the

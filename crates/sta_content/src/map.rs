@@ -57,6 +57,18 @@ pub struct MapDef {
     pub objects: Vec<MapObject>,
     pub regions: Vec<Region>,
     pub scenery: Scenery,
+    /// The wormhole partners the map file names (#1480): one entry per wormhole whose partner the file
+    /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
+    #[serde(default)]
+    pub wormhole_links: Vec<WormholeLink>,
+}
+
+/// A wormhole's partner as the map file names it: indices into [`MapDef::objects`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WormholeLink {
+    pub gate: u32,
+    /// `None`: the file names no partner (a null reference).
+    pub partner: Option<u32>,
 }
 
 /// Where a player slot starts.
@@ -335,7 +347,9 @@ impl MapDef {
 
         // Objects. Warnings are grouped by (ODF, reason) and counted.
         let mut notes = Notes::new();
-        for o in &m.objects {
+        // The `map.objects` index of each BZN object placed as a wormhole.
+        let mut gates: Vec<Option<u32>> = vec![None; m.objects.len()];
+        for (index, o) in m.objects.iter().enumerate() {
             let t = &o.transform;
             let pos = vec3([t[9], t[10], t[11]]);
             let key = db.key(&o.odf).filter(|&k| db.unit(k).is_some());
@@ -389,6 +403,9 @@ impl MapDef {
                     }
                 }
                 _ if key.is_some() => {
+                    if class == "wormhole_obj" {
+                        gates[index] = u32::try_from(map.objects.len()).ok();
+                    }
                     map.objects.push(MapObject {
                         odf: placed_odf,
                         // A wormhole is never a seat's (its BZN team is not an owner; a few stock ones carry 1 or 4).
@@ -405,6 +422,7 @@ impl MapDef {
         for ((odf, why), n) in notes {
             warnings.push(Warning::new(&odf, format!("{}: {n} object(s): {why}", map.name)));
         }
+        map.wormhole_links = wormhole_links(m, &gates, &mut warnings, &map.name);
 
         // Start locations: entry 0 is the neutral slot, entry n is seat n - 1.
         let multiplayer = m.mission_type.trim().to_ascii_lowercase().starts_with("mp");
@@ -447,8 +465,37 @@ impl MapDef {
             objects: Vec::new(),
             regions: Vec::new(),
             scenery: Scenery::default(),
+            wormhole_links: Vec::new(),
         }
     }
+}
+
+/// The partners an Armada I map file names for its placed wormholes (`gates`: the `map.objects` index of each
+/// BZN object placed as one). A wormhole's class payload opens with its partner reference (the only wormhole
+/// field a map save writes; read from the executable, static, and from data): a null
+/// reference is no partner, the reference of another placed wormhole is that one. One-way references are
+/// kept as they are. A reference to anything else is not carried (warned), so that wormhole keeps the
+/// profile's pairing. Empty for other games' maps.
+fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Warning>, name: &str) -> Vec<WormholeLink> {
+    let Some(a1) = m.a1.as_ref().filter(|a| a.payload_refs.len() == m.objects.len() && a.object_refs.len() == m.objects.len()) else {
+        return Vec::new();
+    };
+    let mut links = Vec::new();
+    for (i, gate) in gates.iter().enumerate() {
+        let (Some(gate), Some(reference)) = (*gate, a1.payload_refs[i]) else { continue };
+        let partner = match reference {
+            0 => None,
+            r => match a1.object_refs.iter().position(|&o| o == r).and_then(|j| gates[j]) {
+                Some(p) => Some(p),
+                None => {
+                    warnings.push(Warning::new(&m.objects[i].odf, format!("{name}: a wormhole's partner is not a placed wormhole; not linked")));
+                    continue;
+                }
+            },
+        };
+        links.push(WormholeLink { gate, partner });
+    }
+    links
 }
 
 /// Class label of the weapon that swaps a marker for another object.
@@ -596,6 +643,53 @@ mod tests {
         let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
         assert_eq!(c.counts, Counts { objects: 1, ..Default::default() });
         assert_eq!(c.map.objects.iter().map(|o| (o.odf.as_str(), o.owner, o.label.as_deref())).collect::<Vec<_>>(), [("fx_gate", None, Some("WormholeEntrance1"))]);
+    }
+
+    #[test]
+    fn an_armada_one_map_carries_the_partners_its_wormholes_name() {
+        let fake = crate::fake::db();
+        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+        for w in fake.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for u in fake.units().cloned() {
+            b = b.unit(u);
+        }
+        let db = b.unit(crate::UnitDef::new("fx_gate", "wormhole_obj")).build().unwrap();
+        let gate = |x: f32| obj("fx_gate", 0, "", [x, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        // BZN order: gate, moon, gate, gate, unknown ODF, gate (map.objects: 0 gate, 1 moon, 2, 3, 4 gates).
+        let mut m = sta_bzn::Map {
+            min_extent: [0.0, -500.0, 0.0],
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![gate(1.0), obj("fx_moon", 0, "", [5.0, 0.0, 0.0], [0.0, 0.0, 1.0]), gate(2.0), gate(3.0), obj("nonesuch", 0, "", [6.0, 0.0, 0.0], [0.0, 0.0, 1.0]), gate(4.0)],
+            ..Default::default()
+        };
+        m.a1 = Some(sta_bzn::a1::MapData {
+            header: sta_bzn::a1::Header { version: 2051, save_game_desc: [0; 128], binary_save: true, metadata_offset: 0 },
+            terrain_name: String::new(),
+            source_bounds: ([0.0; 3], [100.0; 3]),
+            resized: false,
+            declared_object_count: 6,
+            object_refs: vec![0x10, 0x20, 0x30, 0x40, 0x50, 0x60],
+            // The first names the fourth BZN object (not its neighbour), which names it back; the
+            // third has a null partner; the sixth names the unknown object and is not linked.
+            payload_refs: vec![Some(0x40), Some(0), Some(0), Some(0x10), None, Some(0x50)],
+            initial_positions: vec![[0.0; 3]; 6],
+            mission_title: [0; 64],
+            mission_reference: 0,
+            paths: Vec::new(),
+            areas: Vec::new(),
+        });
+        let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
+        assert_eq!(c.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), ["fx_gate", "fx_moon", "fx_gate", "fx_gate", "fx_gate"]);
+        assert_eq!(
+            c.map.wormhole_links,
+            [WormholeLink { gate: 0, partner: Some(3) }, WormholeLink { gate: 2, partner: None }, WormholeLink { gate: 3, partner: Some(0) }]
+        );
+        assert!(c.warnings.iter().any(|w| w.message.contains("partner is not a placed wormhole")), "{:?}", c.warnings);
+        // A map without the Armada I body names no partners.
+        m.a1 = None;
+        assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links.is_empty());
     }
 
     #[test]

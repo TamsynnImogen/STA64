@@ -1,14 +1,14 @@
 //! LUA-32: alert status, the last enemy hit and the ally attack counters.
 //!
-//! Rules (read from the executable, static; nothing measured in a running
-//! game; "ne" marks what is not established):
+//! Rules (stock Armada II; read from the executable, static; nothing measured
+//! in a running game; "ne" marks what is not established):
 //!
 //! - **Alert** is one level per craft or station: red (default), yellow,
 //!   green. `Edit::Alert` writes it directly: no voice, no command reset, no
-//!   target clear (the HUD's alert order, which does reset the command, is a
-//!   UI package). A craft's row is dropped when it is set to red. The default
-//!   is red; the engine's class key `defaultGreenAlert`
-//!   is not in the content crate yet (TODO: CON lane). A unit built by a yard
+//!   target clear (the original's HUD order resets the command; under Armada
+//!   II `Order::Alert` does not yet). A craft's row is dropped when it is set
+//!   to red. The default is red, green for a `defaultGreenAlert` class (both
+//!   games). A unit built by a yard
 //!   copies its producer's level (the engine copies it at `FinishBuild`); a
 //!   script spawn starts at the default.
 //! - **Gates** (the engine's fire and idle code, stock A2):
@@ -36,6 +36,9 @@
 //!   automatic pickup goes through its ATTACK command is not established).
 //!   Both teams must be seats here.
 //!
+//! **Armada I** (`Sta1Classic`, `alert::a1`) differs from the above in the gates
+//! and the alert order; see that module.
+//!
 //! State and digest: alert rows, the counters and their last-record times are
 //! hashed only when present; the enemy-hit table is always saved but hashed
 //! only while some unit is not at red, by the stated rule: its readers are the yellow
@@ -52,6 +55,8 @@ use crate::command::AlertState;
 use crate::event::SimEvent;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{EntityKind, Fnv, Table};
+
+pub(crate) mod a1;
 
 /// Yellow alert fires at other targets for 15 s after an enemy hit.
 pub const YELLOW_WINDOW_TICKS: u64 = 15 * TICK_HZ as u64;
@@ -78,6 +83,15 @@ fn state(c: u8) -> AlertState {
     }
 }
 
+/// What a unit may fire at besides its ordered target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opportunity {
+    No,
+    Any,
+    /// Armada I: only units whose own fire target is this one.
+    Attackers,
+}
+
 /// `[team][byTeam]` ship and station counters: `(team, by, ships, stations)`.
 pub type AllyRow = (u8, u8, u32, u32);
 
@@ -87,6 +101,8 @@ pub struct Alerts {
     level: Table<u8>,
     /// The tick of the last enemy hit on each unit.
     enemy_hit: Table<u64>,
+    /// Armada I only: what each shooter last picked to fire at.
+    aim: Table<EntityId>,
     /// Non-zero counters, ascending `(team, by)`.
     ally: Vec<AllyRow>,
     /// The tick of the last counted order of each attacker seat, ascending.
@@ -107,6 +123,11 @@ impl Alerts {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.level.remove(id);
         self.enemy_hit.remove(id);
+        self.aim.remove(id);
+        let aimed: Vec<EntityId> = self.aim.iter().filter(|(_, t)| **t == id).map(|(s, _)| s).collect();
+        for shooter in aimed {
+            self.aim.remove(shooter);
+        }
     }
 
     pub fn state(&self, id: EntityId) -> AlertState {
@@ -124,9 +145,9 @@ impl Alerts {
         }
     }
 
-    /// Nothing that is hashed: no level off red and no counter.
+    /// Nothing that is hashed: no level off red, no fire target and no counter.
     pub(crate) fn is_default(&self) -> bool {
-        self.level.is_empty() && self.ally.is_empty()
+        self.level.is_empty() && self.aim.is_empty() && self.ally.is_empty()
     }
 
     /// Ticks since the last enemy hit on `id` at tick `now`, `None` if never hit.
@@ -134,13 +155,48 @@ impl Alerts {
         self.enemy_hit.get(id).map(|t| now.saturating_sub(*t))
     }
 
-    /// May `id` fire at a target other than its ordered one at tick `now`?
-    pub(crate) fn opportunity_allowed(&self, id: EntityId, now: u64) -> bool {
+    /// What `id` may fire at besides its ordered target at tick `now`.
+    pub(crate) fn opportunity(&self, id: EntityId, now: u64, armada1: bool) -> Opportunity {
         match self.level.get(id).copied() {
-            None => true,
-            Some(YELLOW) => self.since_hit(id, now).is_some_and(|age| age < YELLOW_WINDOW_TICKS),
-            Some(_) => false,
+            None => Opportunity::Any,
+            Some(YELLOW) if armada1 => Opportunity::Attackers,
+            Some(YELLOW) if self.since_hit(id, now).is_some_and(|age| age < YELLOW_WINDOW_TICKS) => Opportunity::Any,
+            Some(_) => Opportunity::No,
         }
+    }
+
+    pub(crate) fn aim_of(&self, shooter: EntityId) -> Option<EntityId> {
+        self.aim.get(shooter).copied()
+    }
+
+    pub(crate) fn set_aim(&mut self, shooter: EntityId, target: EntityId) {
+        self.aim.insert(shooter, target);
+    }
+
+    pub(crate) fn clear_aim(&mut self, shooter: EntityId) {
+        self.aim.remove(shooter);
+    }
+
+    /// A Move or Stop order of `player` ends the fire targets of its units among `ids`.
+    pub(crate) fn clear_aims(&mut self, units: &crate::world::Entities, player: PlayerId, ids: &[EntityId]) {
+        for &id in ids {
+            if units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                self.clear_aim(id);
+            }
+        }
+    }
+
+    pub(crate) fn aim_rows(&self) -> Vec<(EntityId, EntityId)> {
+        self.aim.iter().map(|(s, t)| (s, *t)).collect()
+    }
+
+    /// Restore the aim rows of a snapshot: ascending shooters, both units existing.
+    pub(crate) fn restore_aim(&mut self, rows: Vec<(EntityId, EntityId)>, exists: impl Fn(EntityId) -> bool) -> Option<()> {
+        if rows.iter().any(|&(s, t)| !exists(s) || !exists(t)) {
+            return None;
+        }
+        self.aim = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn levels(&self) -> Vec<(EntityId, AlertState)> {
@@ -202,6 +258,15 @@ impl Alerts {
                 h.u64(*t);
             }
         }
+        // Armada I only, empty otherwise. A cloaked unit at red reads it with no level set.
+        if !self.aim.is_empty() {
+            h.str("alert-aim-v1");
+            h.u64(self.aim.len() as u64);
+            for (s, t) in self.aim.iter() {
+                h.u64(s.0 as u64);
+                h.u64(t.0 as u64);
+            }
+        }
         if !self.ally.is_empty() {
             h.str("ally-attacks-v1");
             h.u64(self.ally.len() as u64);
@@ -260,6 +325,7 @@ impl Alerts {
         Ok(Alerts {
             level: Table::from_rows(r.level).ok_or("alert rows out of order")?,
             enemy_hit: Table::from_rows(r.enemy_hit).ok_or("enemy-hit rows out of order")?,
+            aim: Table::default(),
             ally: r.ally,
             ally_last: r.ally_last,
         })
@@ -272,13 +338,28 @@ impl Sim {
         self.alerts.state(id)
     }
 
+    /// `defaultGreenAlert`: a unit of such a class starts at green (read from the
+    /// executables of both games, static).
+    pub(crate) fn default_alert(&mut self, id: EntityId) {
+        let green = self.content.as_deref().zip(self.units.get(id)).is_some_and(|(db, u)| {
+            db.unit(u.def).is_some_and(|d| d.stats.default_green_alert == Some(true))
+        });
+        if green {
+            self.edit_alert(id, AlertState::Green);
+        }
+    }
+
     /// `Edit::Alert`: a live craft or station (a prop, a shot, a dying unit and
     /// a gone one are rejected). Red drops the row.
     pub(crate) fn order_alert(&mut self, owner: PlayerId, ids: &[EntityId], level: AlertState) -> bool {
         let mut accepted = false;
         for &id in ids {
             if self.unit(id).is_some_and(|u| !owner.is_player() || u.owner == owner) {
-                accepted |= self.edit_alert(id, level);
+                let taken = self.edit_alert(id, level);
+                if taken && level != AlertState::Red && self.armada1() {
+                    self.drop_attack_for_alert(owner, id);
+                }
+                accepted |= taken;
             }
         }
         accepted
@@ -295,10 +376,10 @@ impl Sim {
     }
 
     /// Weapon gate: may `id` fire at something other than its ordered target now?
-    /// (`weapons` reads [`Alerts::opportunity_allowed`] directly; this is the test seam.)
+    /// (`weapons` reads [`Alerts::opportunity`] directly; this is the test seam.)
     #[cfg(test)]
     pub(crate) fn opportunity_fire_allowed(&self, id: EntityId) -> bool {
-        self.alerts.opportunity_allowed(id, self.tick)
+        self.alerts.opportunity(id, self.tick, self.armada1()) != Opportunity::No
     }
 
     /// Idle-assist gate: true for a green unit (red and yellow assist alike).
@@ -352,9 +433,8 @@ impl Sim {
             })
             .collect();
         for (builder, id) in built {
-            let level = self.alerts.state(builder);
-            if level != AlertState::Red && self.units.get(id).is_some() {
-                self.alerts.set(id, level);
+            if self.units.get(id).is_some() {
+                self.alerts.set(id, self.alerts.state(builder));
             }
         }
     }

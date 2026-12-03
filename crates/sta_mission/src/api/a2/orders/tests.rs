@@ -122,6 +122,40 @@ fn at(x: i32) -> Vec3 {
 }
 
 #[test]
+fn named_special_attack_queues_the_mounted_slot_for_both_apis() {
+    use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, WeaponDef, WeaponKind};
+    use sta_sim::command::Target;
+
+    let base = fake::db();
+    let mut db = ContentDb::builder().profile(base.profile());
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_cruiser" {
+            unit.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_jump"), node: "hp01".into(), arc: None });
+        }
+        db = db.unit(unit);
+    }
+    for weapon in base.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    let mut weapon = WeaponDef::new("fixture_jump", "transwarpdrive", WeaponKind::Beam);
+    weapon.a2_special = Some(A2SpecialDef {
+        target: A2Target::Point, effect: A2Effect::TranswarpDrive, duration: 0, flight: 1,
+        max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let s = scene_with(Arc::new(db.weapon(weapon).build().unwrap()),
+        ["fx_cruiser", "fx_cruiser", "fx_station", "fx_frigate"],
+        [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [300.0, 0.0, 0.0], [5000.0, 0.0, 0.0]]);
+    let a = s.ids[0];
+    for api in ["A1", "A2"] {
+        let (_, commands) = run(&s, &format!("{api}.Special_Attack(a, Vector(20, 0, 0), 'FIXTURE_JUMP.ODF')"));
+        assert!(matches!(orders(&commands).as_slice(),
+            [(PlayerId::SCRIPT, Order::Special { units, target: Target::Point(p), .. })]
+                if units == &[a] && *p == at(20)));
+    }
+}
+
+#[test]
 fn goto_a_path_moves_through_its_points_in_order_as_the_owner() {
     let s = scene();
     let (_, commands) = run(&s, "A2.Goto(a, 'P', false, 1)");
@@ -436,8 +470,6 @@ fn impulse_speed_calls_on_a_station_or_an_absent_unit_do_nothing() {
 fn calls_with_no_seam_validate_then_raise_and_are_counted() {
     let s = scene();
     for (script, key) in [
-        ("A2.Special_Attack(a, 'gquanteffect')", "A2.Special_Attack"),
-        ("A2.Special_Attack(a, b, 'gtracbm')", "A2.Special_Attack"),
         ("A2.GetMainEnemyBaseLocation(1)", "A2.GetMainEnemyBaseLocation"),
         ("A2.AttackMainEnemyBase(a, true)", "A2.AttackMainEnemyBase"),
     ] {

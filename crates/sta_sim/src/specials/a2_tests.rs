@@ -125,6 +125,10 @@ fn world() -> Sim {
         .weapon(unknown)
         .build()
         .unwrap();
+    setup(db)
+}
+
+fn setup(db: ContentDb) -> Sim {
     let seat = |p| PlayerSetup {
         id: PlayerId(p),
         team: TeamId(p),
@@ -156,6 +160,264 @@ fn cast(player: u8, id: EntityId, slot: u8, target: Target) -> Command {
             target,
         }),
     }
+}
+
+#[test]
+fn a_gravity_mine_outlives_its_layer_and_only_slows_enemies() {
+    use sta_content::stock_special::StockSpecial;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mine = special("gravity", A2Effect::Stock(StockSpecial::GravityMine {
+            fraction: Fixed::from_f64(0.5), radius: fixed(150),
+        }), A2Target::Immediate, true);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("layer", &["gravity"])).unit(ship("target", &[]))
+            .weapon(mine).build().unwrap();
+        let mut sim = setup(db);
+        let layer = spawn(&mut sim, "layer", 0, 0);
+        let ally = spawn(&mut sim, "target", 0, 20);
+        let enemy = spawn(&mut sim, "target", 1, 400);
+        assert!(sim.step(&[cast(0, layer, 0, Target::None)]).events.iter()
+            .any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == layer)));
+        assert!(sim.despawn(layer, None));
+        assert!(sim.edit_position(enemy, pos(70)));
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for _ in 0..8 {
+            assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest);
+        }
+        assert_eq!(sim.specials.gravity_slow(enemy, sim.tick), Some(Fixed::from_f64(0.5)));
+        assert_eq!(sim.specials.gravity_slow(ally, sim.tick), None);
+    }
+}
+
+#[test]
+fn romulan_spy_grants_the_targets_sight_and_loses_it_at_expiry() {
+    use sta_content::stock_special::StockSpecial;
+    let spy = special("spy", A2Effect::Stock(StockSpecial::RomulanSpy), A2Target::Entity, false);
+    let mut caster = ship("scout", &["spy"]);
+    caster.sensor = fixed(90);
+    let db = ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(caster).unit(ship("target", &[])).weapon(spy).build().unwrap();
+    let mut sim = setup(db);
+    let scout = spawn(&mut sim, "scout", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 70);
+    let remote = spawn(&mut sim, "target", 1, 220);
+    let seen = |sim: &Sim| sim.view().visible_to(PlayerId(0)).iter().any(|u| u.id == remote);
+    assert!(!seen(&sim));
+    sim.step(&[cast(0, scout, 0, Target::Entity(target))]);
+    assert!(seen(&sim));
+    assert_eq!(sim.view().a1_specials.romulan_spies, [target]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(!seen(&sim));
+    assert!(sim.view().a1_specials.romulan_spies.is_empty());
+}
+
+#[test]
+fn override_restores_original_ownership_after_a_save() {
+    use sta_content::stock_special::StockSpecial;
+    let take = special("override_fixture", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["override_fixture"])).unit(ship("target", &[])).weapon(take)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert_eq!(sim.view().unit(target).unwrap().owner, PlayerId(0));
+    assert!(!sim.is_eliminated(PlayerId(1)));
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..8 {
+        assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest);
+    }
+    assert_eq!(sim.view().unit(target).unwrap().owner, PlayerId(1));
+}
+
+#[test]
+fn ion_storm_spawns_its_authored_object_then_damages_and_expires() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 5 });
+    let db = ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+        .weapon(project).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 100);
+    let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+    sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+    for _ in 0..3 { sim.step(&[]); }
+    assert!(sim.view().units.iter().any(|u| u.def == storm));
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..6 {
+        assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest);
+    }
+    assert!(!sim.view().units.iter().any(|u| u.def == storm));
+    assert!(sim.view().unit(target).unwrap().hull[0] < fixed(200));
+}
+
+#[test]
+fn assimilated_weapon_uses_a_real_slot_after_loading() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut sample = special("sample", A2Effect::Damage, A2Target::Entity, false);
+    sample.damage = fixed(35);
+    sample.assimilatable = Some("sample_pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["sample"])).weapon(beam).weapon(sample)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let carrier = spawn(&mut sim, "carrier", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+    for _ in 0..3 { sim.step(&[]); }
+    let db = sim.content.clone().unwrap();
+    let copied = db.key("sample").unwrap();
+    assert_eq!(sim.view().a1_specials.assimilated, [(carrier, copied)]);
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let fired = [cast(0, carrier, 1, Target::Entity(target))];
+    let live = sim.step(&fired);
+    assert_eq!(live.view.digest, loaded.step(&fired).view.digest);
+    assert_eq!(live.view.unit(target).unwrap().hull[0], fixed(165));
+}
+
+#[test]
+fn bio_pulse_needs_its_authored_frigate_and_battleship_group() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let mut beam = special("pulse", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::BioPulse { charge: 2, rate: fixed(30), min: 4, max: 8 },
+        drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    beam.stock_object = Some("frigate".into());
+    beam.stock_secondary = Some("battle".into());
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("frigate", &["pulse"])).unit(ship("battle", &["pulse"]))
+        .unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let frigate = spawn(&mut sim, "frigate", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 90);
+    let battle = spawn(&mut sim, "battle", 0, -20);
+    for x in [-40, -60] { spawn(&mut sim, "battle", 0, x); }
+    spawn(&mut sim, "frigate", 0, -80);
+    let fire = |sim: &mut Sim, id| sim.step(&[cast(0, id, 0, Target::Entity(enemy))])
+        .events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == id));
+    assert!(!fire(&mut sim, frigate));
+    spawn(&mut sim, "battle", 0, -100);
+    assert!(!fire(&mut sim, battle));
+    assert!(fire(&mut sim, frigate));
+    for _ in 0..2 { sim.step(&[]); }
+    assert_eq!(sim.view().unit(enemy).unwrap().hull[0], fixed(196));
+}
+
+#[test]
+fn resource_extraction_respects_the_biomatter_hold_and_available_hull() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("extract", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::ResourceExtraction { rate: fixed(5), conversion: fixed(2), interval: 30 },
+        drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut collector = ship("collector", &["extract"]);
+    collector.miner = true;
+    collector.max_dilithium = fixed(40);
+    collector.max_biomatter = Some(fixed(6));
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(collector)
+        .unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let collector = spawn(&mut sim, "collector", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 90);
+    sim.step(&[cast(0, collector, 0, Target::Entity(enemy))]);
+    assert_eq!(sim.economy.cargo(collector), Some(fixed(6)));
+    assert_eq!(sim.view().unit(enemy).unwrap().hull[0], fixed(197));
+}
+
+#[test]
+fn plasma_overload_delays_only_the_selected_caster_mount_at_launch() {
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = fixed(200);
+    gun.refire = 1;
+    let mut plasma = special(
+        "overload", A2Effect::PlasmaOverload { mount: 1, delay: 5 }, A2Target::Entity, true,
+    );
+    plasma.damage = fixed(60);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["gun", "gun", "overload"]))
+        .unit(ship("target", &["gun"]))
+        .weapon(gun).weapon(plasma).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 100);
+    let fire = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    let fired = |events: &[SimEvent], ship, mount| events.iter().any(|e| matches!(e,
+        SimEvent::Fired { shooter, hardpoint, .. } if *shooter == ship && *hardpoint == mount));
+    assert!(fired(&fire.events, caster, 2));
+    assert!(fired(&fire.events, caster, 0));
+    assert!(!fired(&fire.events, caster, 1));
+    assert!(fired(&fire.events, target, 0));
+    assert!(sim.subsystem_state(target, Subsystem::Weapons).unwrap().0);
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for tick in 1..=5 {
+        let a = sim.step(&[]);
+        let b = restored.step(&[]);
+        assert_eq!(a.events, b.events);
+        assert_eq!(a.view.digest, b.view.digest);
+        assert_eq!(fired(&a.events, caster, 1), tick == 5);
+    }
+}
+
+#[test]
+fn transwarp_drive_jumps_to_empty_space_after_its_delay_in_both_games() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive, A2Target::Point, false);
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drive"]))
+            .weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let at = pos(150);
+        let fire = sim.step(&[cast(0, caster, 0, Target::Point(at))]);
+        assert!(fire.events.iter().any(|e| matches!(e,
+            SimEvent::Fired { shooter, target: Target::Point(p), .. } if *shooter == caster && *p == at)));
+        assert_eq!(fire.view.unit(caster).unwrap().pos, Vec3::ZERO);
+        assert_eq!(fire.view.unit(caster).unwrap().energy.unwrap()[0], fixed(170));
+
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for tick in 1..=3 {
+            let a = sim.step(&[]);
+            let b = restored.step(&[]);
+            assert_eq!(a.view.digest, b.view.digest);
+            assert_eq!(a.view.unit(caster).unwrap().pos, if tick == 3 { at } else { Vec3::ZERO });
+        }
+    }
+}
+
+#[test]
+fn targeted_special_phaser_fires_only_on_a_valid_cast() {
+    let mut beam = special("special_beam", A2Effect::Damage, A2Target::Entity, false);
+    beam.damage = fixed(25);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["special_beam"]))
+        .unit(ship("target", &[]))
+        .weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let ally = spawn(&mut sim, "target", 0, -100);
+    let enemy = spawn(&mut sim, "target", 1, 100);
+    let rejected = sim.step(&[cast(0, caster, 0, Target::Entity(ally))]);
+    assert!(!rejected.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })));
+    assert_eq!(rejected.view.unit(caster).unwrap().energy.unwrap()[0], fixed(200));
+    assert_eq!(rejected.view.unit(enemy).unwrap().hull[0], fixed(200));
+
+    let accepted = sim.step(&[cast(0, caster, 0, Target::Entity(enemy))]);
+    assert_eq!(accepted.view.unit(caster).unwrap().energy.unwrap()[0], fixed(170));
+    assert_eq!(accepted.view.unit(enemy).unwrap().hull[0], fixed(175));
 }
 
 #[test]
@@ -334,4 +596,59 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
     }
     assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(160));
     assert_eq!(sim.view().unit(far).unwrap().hull[0], fixed(200));
+}
+
+/// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
+/// The stock special weapons added three things the pass reads (#1471): a seat's intel on
+/// another seat's craft, a jammed sensor system's override range, and an allied cloak aura. Each
+/// is changed here with nothing else the pass reads changing (no craft moves), so a memo filled
+/// before the effect would answer with the old sight if its inputs left the effect out.
+#[test]
+fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
+    use crate::relations::Diplomacy;
+    use crate::sensors::{Memo, Sight, compute, compute_memo};
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let fresh = |sim: &Sim| -> Sight {
+        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+    };
+    let memoised = |memo: &mut Memo, sim: &Sim| -> Sight {
+        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
+    };
+    let check = |sim: &mut Sim, cast: Command, what: &str| {
+        let mut memo = Memo::default();
+        let before = memoised(&mut memo, sim);
+        sim.step(&[cast]);
+        let after = fresh(sim);
+        assert_ne!(after, before, "{what}: the effect changes what a seat sees");
+        assert_eq!(memoised(&mut memo, sim), after, "{what}: the memo answers as a fresh pass");
+    };
+
+    // Intel: a spy on one enemy craft lends its sensors to the caster's seat.
+    let spy = special("spy", A2Effect::Stock(StockSpecial::RomulanSpy), A2Target::Entity, false);
+    let mut scout = ship("scout", &["spy"]);
+    scout.sensor = fixed(90);
+    let db = ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(scout).unit(ship("target", &[])).weapon(spy).build().unwrap();
+    let mut sim = setup(db);
+    let scout = spawn(&mut sim, "scout", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 70);
+    spawn(&mut sim, "target", 1, 220);
+    check(&mut sim, cast(0, scout, 0, Target::Entity(target)), "intel");
+
+    // A jammed sensor system: the target's seat no longer sees the caster.
+    let mut sim = world();
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 75);
+    sim.step(&[]);
+    check(&mut sim, cast(0, caster, 1, Target::Entity(target)), "jamming");
+
+    // A cloak aura: the enemy seat no longer sees the craft inside it.
+    let aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("cloaker", &["aura"])).unit(ship("target", &[])).weapon(aura).build().unwrap();
+    let mut sim = setup(db);
+    let cloaker = spawn(&mut sim, "cloaker", 0, 0);
+    spawn(&mut sim, "target", 1, 100);
+    sim.step(&[]);
+    check(&mut sim, cast(0, cloaker, 0, Target::None), "cloak aura");
 }

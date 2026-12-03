@@ -105,13 +105,18 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     let v = normalize(k.eye.xyz - w);
     let facing = abs(dot(n, v));
     let rim = pow(1.0 - facing, k.shape.w);
+    let edge_width = max(k.core.w, fwidth(facing));
 
     // What the hit adds at this point: spot, ring, glow, and the mist's light.
     let d = length(w - k.hit.xyz) * k.eye.w;
     let sp = d * k.shape.x;
     let a_spot = k.hit.w * exp(-sp * sp);
     let q = (d - k.now.x) * k.shape.y;
-    let a_ring = k.now.y * exp(-q * q) * clamp(d * 4.0, 0.0, 1.0);
+    // Widen a subpixel ring to the fragment footprint while preserving its energy.
+    let footprint = 0.5 * fwidth(d) * k.shape.y;
+    let ring_scale = inverseSqrt(1.0 + footprint * footprint);
+    let edge_distance = q * ring_scale;
+    let a_ring = k.now.y * ring_scale * exp(-edge_distance * edge_distance) * clamp(d * 4.0, 0.0, 1.0);
     let a_glow = k.now.z * exp(-d * k.shape.z);
     let m_reach = d * k.mist.w;
     let a_haze = k.now.z * exp(-m_reach * m_reach);
@@ -134,7 +139,7 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     // seen face on, a shell is thin and shows little; at its edge the light runs along it
     var e = (spot + ring + field + haze) * (0.55 + 0.45 * rim + 0.25 * (1.0 - facing)) + ray;
     // ...and stops at the silhouette on a soft but definite curve
-    let x = clamp(facing / max(k.core.w, 1e-4), 0.0, 1.0);
+    let x = clamp(facing / max(edge_width, 1e-4), 0.0, 1.0);
     e = e * x * x * (3.0 - 2.0 * x);
     var c = k.col.rgb * e;
     let hot = clamp(spot * spot * k.core.x, 0.0, 1.0); // the core of a hit goes white

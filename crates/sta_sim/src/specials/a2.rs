@@ -1,13 +1,14 @@
-//! Armada II special ordnance and timed effects. Casts, impacts and status
+//! Shared Armada I and II special ordnance and timed effects. Casts, impacts and status
 //! durations are deterministic sim state, separate from ordinary gun fire.
 
 use serde::{Deserialize, Serialize};
 use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, UnitDef, WeaponDef};
+use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{SpecialKind, Specials, a1, specials_indexed};
 use crate::Sim;
-use crate::combat::weapons::{facing, flat};
+use crate::combat::weapons::{facing, flat, shot_reload};
 use crate::command::{Subsystem, Target};
 use crate::event::SimEvent;
 use crate::relations::Diplomacy;
@@ -18,6 +19,8 @@ use crate::world::{Entities, Entity, EntityKind, Fnv};
 mod channel;
 #[path = "a2_federation.rs"]
 mod federation;
+#[path = "stock.rs"]
+mod stock;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {
@@ -35,6 +38,8 @@ struct Shot {
     owner: PlayerId,
     target: EntityId,
     weapon: ContentKey,
+    // A transwarp drive targets its caster. Its point and completion tick
+    // occupy the same fields as a travelling shot's position and expiry.
     at: Vec3,
     expires: Tick,
 }
@@ -58,6 +63,7 @@ enum Status {
     Destruct(u8),
     Regenerate(u8),
     Chant,
+    Stock(stock::Status),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -86,7 +92,23 @@ fn weapon_at<'a>(
     Some((mount, w, w.a2_special?))
 }
 
+fn weapon_at_with<'a>(
+    db: &'a ContentDb, def: &'a UnitDef, slot: u8,
+    extra: impl Iterator<Item = ContentKey>,
+) -> Option<(usize, &'a WeaponDef, A2SpecialDef)> {
+    let (mount, _, w) = super::with_assimilated(db, def, extra).nth(usize::from(slot))?;
+    Some((mount, w, w.a2_special?))
+}
+
 fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation) -> bool {
+    use sta_content::stock_special::Beam;
+    if let A2Effect::Stock(StockSpecial::Beam { effect, .. }) = rule.effect {
+        match effect {
+            Beam::PlasmaCannon { .. } => return def.planet_role == Some(sta_content::PlanetRole::Producer) && relation == Relation::Enemy,
+            Beam::Colony { .. } => return def.planet_role == Some(sta_content::PlanetRole::Producer) && relation == Relation::Ally,
+            _ => {}
+        }
+    }
     if rule.effect == A2Effect::HoloGenerator {
         return relation == Relation::Enemy && EntityKind::of_def(def) == EntityKind::Craft;
     }
@@ -157,8 +179,10 @@ fn target_ok(
 
 /// Whether the mounted Armada II special meets its current tech requirement.
 pub fn a2_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
-    view.unit(unit).and_then(|u| db.unit(u.def)).and_then(|def| weapon_at(db, def, slot))
-        .is_some_and(|(_, weapon, _)| a1::researched_in_view(view, db, unit, weapon))
+    view.unit(unit).and_then(|u| db.unit(u.def))
+        .and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)))
+        .is_some_and(|(_, weapon, _)| view.a1_specials.assimilated_for(unit).any(|key| key == weapon.key)
+            || a1::researched_in_view(view, db, unit, weapon))
 }
 
 /// Whether the selected ship can arm or activate this special now.
@@ -169,7 +193,7 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
     let Some(def) = db.unit(u.def) else {
         return false;
     };
-    let Some((_, w, _)) = weapon_at(db, def, slot) else {
+    let Some((_, w, _)) = weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)) else {
         return false;
     };
     u.hull[0] > Fixed::ZERO
@@ -184,7 +208,7 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
                     .cooling
                     .binary_search(&(unit, slot))
                     .is_err()
-                && a1::researched_in_view(view, db, unit, w)
+                && a2_special_researched(view, db, unit, slot)
                 && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost)
 }
 
@@ -199,7 +223,7 @@ pub fn a2_special_target_ok(
     let Some(u) = view.unit(unit) else {
         return false;
     };
-    let Some((_, w, rule)) = db.unit(u.def).and_then(|def| weapon_at(db, def, slot)) else {
+    let Some((_, w, rule)) = db.unit(u.def).and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
     };
     match (rule.target, target) {
@@ -235,6 +259,13 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    pub(super) fn assimilated(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
+        self.effects.iter().filter_map(move |e| match e.status {
+            Status::Stock(stock::Status::Assimilated(key)) if e.target == id => Some(key),
+            _ => None,
+        })
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.cooling.is_empty()
             && self.shots.is_empty()
@@ -261,7 +292,7 @@ impl State {
     pub(crate) fn valid(&self, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> bool {
         let by_slot = |id, slot| {
             let db = db?;
-            weapon_at(db, db.unit(units.get(id)?.def)?, slot)
+            weapon_at_with(db, db.unit(units.get(id)?.def)?, slot, self.assimilated(id))
         };
         let by_key = |weapon| db?.weapon(weapon)?.a2_special;
         self.federation.valid(tick, units, db) && self.cooling
@@ -272,10 +303,16 @@ impl State {
                 .iter()
                 .all(|&(id, slot, until)| until >= tick && by_slot(id, slot).is_some())
             && self.shots.iter().all(|s| {
-                units.contains(s.target)
-                    && s.expires >= tick
+                s.expires >= tick
                     && by_key(s.weapon)
-                        .is_some_and(|w| !matches!(w.effect, A2Effect::SelfDestruct(_)))
+                        .is_some_and(|w| match w.effect {
+                            A2Effect::SelfDestruct(_) => false,
+                            A2Effect::TranswarpDrive => s.source == s.target && units.contains(s.target),
+                            A2Effect::Stock(StockSpecial::GravityMine { .. } | StockSpecial::Field { .. }
+                                | StockSpecial::Singularity { .. } | StockSpecial::NebulaFlux { .. } | StockSpecial::FluxWave { .. })
+                                if s.target == EntityId(0) => true,
+                            _ => units.contains(s.target),
+                        })
             })
             && self.channels.iter().all(|c| {
                 c.until >= tick
@@ -317,6 +354,20 @@ impl State {
                         | (Status::Drain, A2Effect::MicroDrain { .. })
                         | (Status::Remodulate, A2Effect::Remodulate)
                         | (Status::Chant, A2Effect::DeathChant { .. }) => true,
+                        (Status::Disable(_), A2Effect::Stock(StockSpecial::FluxWave { .. }
+                            | StockSpecial::Beam { effect: sta_content::stock_special::Beam::ShieldDisruptor
+                                | sta_content::stock_special::Beam::PsionicDisruption
+                                | sta_content::stock_special::Beam::TechAssimilation { .. }, .. })) => true,
+                        (Status::Stock(status), A2Effect::Stock(effect)) => {
+                            status.matches(effect)
+                                && status.slot().is_none_or(|slot| by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon))
+                                && match status {
+                                    stock::Status::Assimilated(key) => db.and_then(|db| db.weapon(key))
+                                        .is_some_and(|w| w.assimilatable.is_some() && (w.a2_special.is_some() || w.a1_special.is_some())),
+                                    stock::Status::Field { started } => started <= tick && e.until > started,
+                                    _ => true,
+                                }
+                        }
                         _ => false,
                     }
             })
@@ -339,7 +390,7 @@ impl State {
         }
     }
 
-    pub(super) fn merge_view(&self, view: &mut a1::SpecialView, tick: Tick) {
+    pub(super) fn merge_view(&self, view: &mut a1::SpecialView, tick: Tick, db: Option<&ContentDb>) {
         if self.is_empty() {
             return;
         }
@@ -355,6 +406,7 @@ impl State {
                 Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => {
                     Some((e.target, slot))
                 }
+                Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
                 _ => None,
             }));
         view.active.extend(
@@ -364,6 +416,23 @@ impl State {
                 .map(|c| (c.source, c.slot)),
         );
         view.active.extend(self.federation.active(tick));
+        view.assimilated.extend(self.effects.iter().filter_map(|e| match e.status {
+            Status::Stock(stock::Status::Assimilated(key)) => Some((e.target, key)),
+            _ => None,
+        }));
+        view.scrambled.extend(self.effects.iter().filter_map(|e| match e.status {
+            Status::Stock(stock::Status::Nanites(player)) if e.until > tick => Some((player, e.until)),
+            _ => None,
+        }));
+        if let Some(db) = db {
+            view.romulan_spies.extend(self.effects.iter().filter_map(|e| {
+                (e.until > tick && matches!(e.status, Status::Stock(stock::Status::Intel { .. }))
+                    && db.weapon(e.weapon)?.a2_special?.effect == A2Effect::Stock(StockSpecial::RomulanSpy))
+                    .then_some(e.target)
+            }));
+            view.romulan_spies.sort_unstable();
+            view.romulan_spies.dedup();
+        }
         view.active.sort_unstable();
     }
 }
@@ -373,7 +442,9 @@ impl Specials {
         self.a2
             .effects
             .iter()
-            .any(|e| e.target == id && e.status == Status::Disable(sub) && e.until > now)
+            .any(|e| e.target == id && e.until > now
+                && (e.status == Status::Disable(sub)
+                    || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { .. }))))
             || sub == Subsystem::Engines
                 && self
                     .a2
@@ -393,7 +464,7 @@ impl Specials {
         self.a2
             .effects
             .iter()
-            .filter_map(|e| matches!(e.status, Status::Disable(_)).then_some(e.target))
+            .filter_map(|e| matches!(e.status, Status::Disable(_) | Status::Stock(stock::Status::Drift { .. })).then_some(e.target))
             .chain(
                 self.a2
                     .channels
@@ -419,7 +490,7 @@ impl Specials {
         db: Option<&ContentDb>,
     ) -> a1::SpecialView {
         let mut view = self.a1.view(tick, units, db);
-        self.a2.merge_view(&mut view, tick);
+        self.a2.merge_view(&mut view, tick, db);
         view
     }
 }
@@ -435,7 +506,7 @@ impl Sim {
     ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
-        let (mount, w, rule) = weapon_at(db, def, slot)?;
+        let (mount, w, rule) = weapon_at_with(db, def, slot, self.specials.assimilated(id))?;
         debug_assert_eq!(SpecialKind::of(w), Some(SpecialKind::A2(rule.target)));
         if (player.is_player() && caster.owner != player)
             || caster.hull[0] <= Fixed::ZERO
@@ -451,6 +522,14 @@ impl Sim {
             A2Effect::Regeneration(_) => Some(Status::Regenerate(slot)),
             _ => None,
         };
+        if matches!(rule.effect, A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))
+            && target == Target::None
+            && let Some(index) = self.specials.a2.effects.iter().position(|e|
+                e.target == id && matches!(e.status, Status::Stock(status) if status.slot() == Some(slot)))
+        {
+            self.specials.a2.effects.remove(index);
+            return Some(true);
+        }
         if let Some(toggle) = toggle
             && target == Target::None
             && let Some(index) = self
@@ -488,7 +567,8 @@ impl Sim {
             || self.specials.stasis(id, self.tick)
             || self.specials.is_gemini(id)
             || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.tick)
-            || !a1::researched_in_world(db, &self.units, dip, &caster, w)
+            || !self.specials.assimilated(id).any(|key| key == w.key)
+                && !a1::researched_in_world(db, &self.units, dip, &caster, w)
             || self
                 .specials
                 .energy_of(id)
@@ -524,6 +604,32 @@ impl Sim {
         {
             return Some(false);
         }
+        if rule.effect == A2Effect::TranswarpDrive {
+            if caster.kind != EntityKind::Craft || !matches!(target, Target::Point(_))
+                || self.specials.a2.shots.iter().any(|s| s.source == id && s.target == id && s.weapon == w.key)
+            {
+                return Some(false);
+            }
+            self.charge_a2_special(db, &caster, def, w, slot, cooldown);
+            self.stop_for_transwarp(caster.owner, id);
+            self.specials.a2.shots.push(Shot {
+                source: id, owner: caster.owner, target: id, weapon: w.key, at,
+                expires: self.tick.saturating_add(rule.flight.max(1)),
+            });
+            self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+            return Some(true);
+        }
+        if matches!(rule.effect, A2Effect::Stock(_))
+            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, target)
+        {
+            if accepted {
+                if self.units.contains(id) {
+                    self.charge_a2_special(db, &caster, def, w, slot, cooldown);
+                }
+                self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+            }
+            return Some(accepted);
+        }
         if rule.effect.sustained_beam() && !matches!(target, Target::Entity(t) if t != id) {
             return Some(false);
         }
@@ -538,7 +644,7 @@ impl Sim {
         if let Some(accepted) = self.activate_federation(db, &caster, w, rule, slot, target) {
             if accepted {
                 if self.units.contains(id) {
-                    self.charge_a2_special(id, def, w, slot, cooldown);
+                    self.charge_a2_special(db, &caster, def, w, slot, cooldown);
                 }
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             }
@@ -567,7 +673,10 @@ impl Sim {
             return Some(false);
         }
 
-        self.charge_a2_special(id, def, w, slot, cooldown);
+        self.charge_a2_special(db, &caster, def, w, slot, cooldown);
+        if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
+            self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
+        }
         if let Some(status) = toggle {
             self.specials.a2.record_effect(Effect {
                 target: id,
@@ -596,10 +705,11 @@ impl Sim {
             });
             let expires = self.tick.saturating_add(rule.flight.max(1));
             if rule.effect.sustained_beam() {
-                let delay = if let A2Effect::HoldingBeam { delay, .. } = rule.effect {
-                    delay
-                } else {
-                    0
+                let delay = match rule.effect {
+                    A2Effect::HoldingBeam { delay, .. } => delay,
+                    A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::BioPulse { charge, .. }, .. }) => charge,
+                    A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { time }, .. }) => time,
+                    _ => 0,
                 };
                 self.specials.a2.channels.push(channel::Channel {
                     source: id,
@@ -625,20 +735,55 @@ impl Sim {
         Some(true)
     }
 
+    fn delay_plasma_mount(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, delay: Tick) {
+        let slot = specials_indexed(db, def)
+            .position(|(index, kind, _)| index == mount && matches!(kind, SpecialKind::A2(_)))
+            .and_then(|slot| u8::try_from(slot).ok());
+        if let Some(slot) = slot {
+            let cooling = &mut self.specials.a2.cooling;
+            match cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1)) {
+                Ok(index) => cooling[index].2 = cooling[index].2.max(self.tick).saturating_add(delay),
+                Err(index) => cooling.insert(index, (caster.id, slot, self.tick.saturating_add(delay))),
+            }
+        } else {
+            self.weapons.init_mounts(self.tick, db, caster.id, def, &mut self.rng);
+            self.weapons.delay_mount(self.tick, caster.id, def.hardpoints.len(), mount, delay);
+        }
+    }
+
+    fn stop_for_transwarp(&mut self, player: PlayerId, id: EntityId) {
+        self.apply_command(&crate::command::Command {
+            player,
+            seq: 0,
+            kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+        });
+    }
+
     fn tractor_target_disabled(&self, w: &WeaponDef, target: EntityId) -> bool {
         matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
     }
 
-    fn charge_a2_special(&mut self, id: EntityId, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
+    fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
+        let id = caster.id;
         self.specials.ensure_pool(id, def);
-        if !matches!(w.a2_special.expect("A2 special").effect, A2Effect::Regeneration(_))
+        if !matches!(w.a2_special.expect("A2 special").effect,
+            A2Effect::Regeneration(_) | A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))
+            && !matches!(w.a2_special.expect("A2 special").effect, A2Effect::Stock(StockSpecial::Beam { drain, .. }) if drain > Fixed::ZERO)
             && let Some(energy) = self.specials.energy_mut(id)
         {
             *energy = *energy - w.energy_cost;
         }
         if w.refire > 0 {
-            let row = (id, slot, self.tick.saturating_add(w.refire));
+            let features = db.weapon_features(w);
+            let upgrade = if db.profile().is_armada2() && features.weapon_shot_timing {
+                use crate::ship_upgrades::{Effect, ShipUpgrades};
+                ShipUpgrades::collect(db, &self.units).multiplier(caster.owner, Effect::WeaponReload)
+            } else {
+                Fixed::ONE
+            };
+            let delay = if upgrade == Fixed::ONE { w.refire } else { shot_reload(true, w, upgrade, &mut self.rng) };
+            let row = (id, slot, self.tick.saturating_add(delay));
             match cooldown {
                 Ok(i) => self.specials.a2.cooling[i] = row,
                 Err(i) => self.specials.a2.cooling.insert(i, row),
@@ -660,11 +805,17 @@ impl Sim {
                 if matches!(effect.status, Status::Destruct(_)) {
                     lost.extend(self.a2_self_destruct(db, effect));
                 }
+                if let Status::Stock(status) = effect.status {
+                    self.expire_stock(effect, status);
+                }
                 continue;
             }
             match effect.status {
                 Status::Drain => lost.extend(self.a2_drain(db, effect)),
                 Status::Regenerate(_) if !self.a2_regenerate(db, effect) => {
+                    self.specials.a2.effects.retain(|e| *e != effect);
+                }
+                Status::Stock(status) if !self.step_stock(db, effect, status) => {
                     self.specials.a2.effects.retain(|e| *e != effect);
                 }
                 _ => {}
@@ -677,13 +828,41 @@ impl Sim {
             }
         }
         for mut shot in std::mem::take(&mut self.specials.a2.shots) {
-            if shot.expires <= self.tick {
-                continue;
-            }
             let Some(w) = db.weapon(shot.weapon) else {
                 continue;
             };
             let Some(rule) = w.a2_special else { continue };
+            if let A2Effect::Stock(effect) = rule.effect
+                && shot.target == EntityId(0)
+                && self.step_stock_point(db, w, rule, shot, effect)
+            {
+                continue;
+            }
+            if rule.effect == A2Effect::TranswarpDrive {
+                if self.tick < shot.expires {
+                    self.specials.a2.shots.push(shot);
+                } else if self.units.get(shot.source)
+                    .is_some_and(|u| u.owner == shot.owner && u.hull[0] > Fixed::ZERO)
+                    && self.edit_position(shot.source, shot.at)
+                {
+                    // The native drive sets a movement command at launch and
+                    // stops on arrival. Use Stop for charge-up in STA64.
+                    self.stop_for_transwarp(shot.owner, shot.source);
+                }
+                continue;
+            }
+            if shot.expires <= self.tick {
+                continue;
+            }
+            if let A2Effect::Stock(StockSpecial::GravityMine { radius, .. }) = rule.effect
+                && shot.target == EntityId(0)
+            {
+                shot.target = self.mine_target(db, w, shot, radius).unwrap_or(EntityId(0));
+                if shot.target == EntityId(0) {
+                    self.specials.a2.shots.push(shot);
+                    continue;
+                }
+            }
             let Some(t) = self
                 .units
                 .get(shot.target)
@@ -718,7 +897,8 @@ impl Sim {
         let status = match rule.effect {
             A2Effect::Myotron => Some(Status::Disable(Subsystem::Weapons)),
             A2Effect::DeathChant { .. } => Some(Status::Chant),
-            A2Effect::Plasma => None,
+            A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage => None,
+            A2Effect::Stock(stock) => self.impact_stock(db, w, rule, shot, stock).map(Status::Stock),
             A2Effect::Commando(size) => {
                 let party = crate::combat::boarding::Party {
                     arrive: self.tick,
@@ -770,6 +950,7 @@ impl Sim {
             | A2Effect::ShieldProjector(_)
             | A2Effect::ShieldInversion(_)
             | A2Effect::TranswarpGate
+            | A2Effect::TranswarpDrive
             | A2Effect::GalaxySeparate
             | A2Effect::GalaxyIntegrate { .. }
             | A2Effect::HoloGenerator

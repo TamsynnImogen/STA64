@@ -513,8 +513,10 @@ fn corrupt_groups_snapshot_records_are_refused() {
     let _a = spawn(&mut sim, "fx_cruiser", 0, v(0, 0), ahead);
     let _b = spawn(&mut sim, "fx_cruiser", 0, v(100, 0), ahead);
     let bytes = sim.snapshot();
-    // Base without the trailing 2-byte empty GroupsRec ([1, 0]).
-    let prefix = &bytes[..bytes.len() - 2];
+    // Base without the trailing 2-byte empty GroupsRec ([1, 0]) and the 1-byte weapon-research
+    // cutoff after it (format 62), then the 2-byte empty alert fire targets (format 63)
+    // and the 4-byte empty wormhole links (format 64).
+    let prefix = &bytes[..bytes.len() - 9];
 
     // Format 59 loads cleanly with no groups.
     let mut v59 = prefix.to_vec();
@@ -525,13 +527,13 @@ fn corrupt_groups_snapshot_records_are_refused() {
 
     // Unknown GroupsRec version (3) is refused.
     let mut bad_ver = prefix.to_vec();
-    bad_ver.extend_from_slice(&[3, 0]);
+    bad_ver.extend_from_slice(&[3, 0, 0]);
     assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 
-    // Non-empty MoveModeRec in format 61 is refused.
-    let mut bad_mm = bytes[..bytes.len() - 13].to_vec();
+    // Non-empty MoveModeRec in the current format is refused.
+    let mut bad_mm = bytes[..bytes.len() - 20].to_vec();
     bad_mm.extend_from_slice(&[1, 1, 1, 0]); // MoveModeRec: version 1, 1 row (unit 1, Formation)
-    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0]); // beams..groups
+    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0]); // beams..groups, cutoff, alert fire targets, wormhole links
     assert!(matches!(Sim::from_snapshot(&bad_mm, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 }
 
@@ -587,8 +589,8 @@ fn format_59_snapshot_with_valid_move_mode_row_loads_without_groups_and_steps_on
     sim.step(&[mv(0, &[a], v(0, 2000), None)]);
     let bytes = sim.snapshot();
     // Build a format 59 snapshot whose format-52 MoveModeRec has a valid row `(a, MoveMode::Group)`.
-    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60).
-    let mut v59 = bytes[..bytes.len() - 13].to_vec();
+    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60, 20 in format 64).
+    let mut v59 = bytes[..bytes.len() - 20].to_vec();
     v59[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
     v59.extend_from_slice(&[1, 1, a.0 as u8, 1]); // MoveModeRec: version 1, 1 row (a, Group)
     v59.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]); // beams, dying, ramps, warp_on, flights
@@ -660,4 +662,56 @@ fn formation_with_nonzero_leader_slot_offset_still_routes_leader_to_destination(
         let follower = g.members.iter().find(|m| m.entity != g.leader).unwrap().entity;
         assert_ne!(sim.unit(follower).unwrap().target, Some(leader_target), "{mode:?}: follower keeps relative offset");
     }
+}
+
+#[test]
+fn built_in_formation_kinds_round_trip_and_plan_through_content_slots() {
+    use sta_content::BuiltIn;
+    use sta_sim::group::{
+        BuiltInFormation, GroupFormation, built_in_formation_kind,
+        decode_built_in_formation_kind,
+    };
+
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    for (built, expected_tag) in [
+        (BuiltIn::X, BuiltInFormation::X),
+        (BuiltIn::Cross, BuiltInFormation::Cross),
+        (BuiltIn::Sheet, BuiltInFormation::Sheet),
+    ] {
+        let kind = built_in_formation_kind(built);
+        assert_eq!(decode_built_in_formation_kind(kind), Some(built));
+
+        let mut sim = sim_with(db.clone());
+        let a = spawn(&mut sim, "fx_cruiser", 0, v(-80, 0), (Fixed::ZERO, Fixed::ONE));
+        let b = spawn(&mut sim, "fx_cruiser", 0, v(0, 0), (Fixed::ZERO, Fixed::ONE));
+        let c = spawn(&mut sim, "fx_cruiser", 0, v(80, 0), (Fixed::ZERO, Fixed::ONE));
+        let d = spawn(&mut sim, "fx_cruiser", 0, v(160, 0), (Fixed::ZERO, Fixed::ONE));
+        let units = vec![a, b, c, d];
+        sim.step(&[
+            order(0, Order::Formation { units: units.clone(), kind }),
+            mv(1, &units, v(0, 2000), Some(MoveMode::Formation)),
+        ]);
+        let g = sim.group_of(a).expect("group formed");
+        assert_eq!(g.formation, GroupFormation::BuiltIn(expected_tag));
+        let offsets: Vec<_> = g.members.iter().map(|m| m.offset).collect();
+        assert!(offsets.iter().any(|&o| o != Vec3::ZERO), "{built:?}: members spread into slots");
+
+        let snap = sim.snapshot();
+        let restored = Sim::from_snapshot(&snap, Some(db.clone())).expect("snapshot round-trips");
+        assert_eq!(restored.group_of(a).unwrap().formation, GroupFormation::BuiltIn(expected_tag));
+    }
+
+    // Without formation files, built-in kinds 4..=6 are rejected by formation_kind_valid.
+    let no_frm_db = Arc::new(sta_content::fake::db());
+    let mut sim = sim_with(no_frm_db);
+    let a = spawn(&mut sim, "fx_cruiser", 0, v(-40, 0), (Fixed::ZERO, Fixed::ONE));
+    let b = spawn(&mut sim, "fx_cruiser", 0, v(40, 0), (Fixed::ZERO, Fixed::ONE));
+    sim.step(&[
+        order(0, Order::Formation { units: vec![a, b], kind: built_in_formation_kind(BuiltIn::X) }),
+        mv(1, &[a, b], v(0, 2000), Some(MoveMode::Formation)),
+    ]);
+    assert_eq!(
+        sim.group_of(a).unwrap().formation,
+        GroupFormation::Fallback(sta_sim::movement::FORM_NONE)
+    );
 }

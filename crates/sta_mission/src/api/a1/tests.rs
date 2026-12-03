@@ -314,12 +314,23 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsYellowAlert", "assert(A1.IsYellowAlert(a) == false)", Fine),
     ("IsGreenAlert", "assert(A1.IsGreenAlert(a) == false)", Fine),
     ("IsDerelict", "assert(A1.IsDerelict(a) == false and A1.IsDerelict(0) == true)", Fine),
-    ("IsThereARomulanSpyOnShip", "A1.IsThereARomulanSpyOnShip(a)", Fail),
+    ("IsThereARomulanSpyOnShip", "assert(not A1.IsThereARomulanSpyOnShip(a))", Fine),
     ("GetTranswarpExitWormhole", "A1.GetTranswarpExitWormhole(a)", Fail),
     ("AddTransporterEffect", "A1.AddTransporterEffect(a)", Fine),
     ("ClearRestrictions", "A1.ClearRestrictions(f)", Fine),
-    ("EnableWormholeTravel", "A1.EnableWormholeTravel(a, true)", Fine),
+    ("EnableWormholeTravel", "A1.EnableWormholeTravel(1, true)", Fine),
 ];
+
+/// A loss in a mission that calls `ObstacleAvoidence` stays a loss: the host marks a run
+/// blocked when anything is listed as unsupported (#1478).
+#[test]
+fn obstacle_avoidence_is_not_a_gap() {
+    let s = scene();
+    let rt = runtime(&s);
+    rt.eval::<()>("A1.ObstacleAvoidence(false); A1.ObstacleAvoidence(true)").unwrap();
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert!(rt.eval::<()>("A1.ObstacleAvoidence(0)").is_err(), "the argument is still checked");
+}
 
 #[test]
 fn every_imported_function_has_a_valid_call() {
@@ -801,8 +812,7 @@ fn seam_gap_queries_name_what_is_missing() {
     let message = fails(&s, "A1.InStopMode(a)");
     assert!(message.contains("not available") && message.contains("order state"), "{message}");
     let rt = runtime(&s);
-    let _ = rt.eval::<()>("A1.IsThereARomulanSpyOnShip(a)");
-    assert!(rt.unsupported().iter().any(|(k, _)| k.starts_with("A1.IsThereARomulanSpyOnShip")));
+    assert!(!rt.eval::<bool>("return A1.IsThereARomulanSpyOnShip(a)").unwrap());
 }
 
 #[test]
@@ -1076,4 +1086,53 @@ fn dead_handles_get_the_graded_answers_and_live_ones_are_unchanged() {
     for call in ["GetDistance(a, t)", "GetDistance(t, a)", "GetDistance(0, t)", "GetDistance(99999, t)", "GetRealShieldPercent(t)", "GetCrew(t)", "GetLocation(t)"] {
         assert!(rt.eval::<()>(&format!("local _ = A1.{call}")).is_err(), "{call}");
     }
+}
+
+/// #1478: a camera call queued behind a held order, on a handle that names nothing, does
+/// nothing when replayed; it is not an unsupported use that would block a later loss.
+#[test]
+fn a_held_call_on_no_object_is_not_a_gap() {
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("held.lua", "A1.paths.Q = { {x=40,y=0,z=0} }; h = A1.BuildObject('fx_cruiser', 1, 'Q', 0)", 3, cfg);
+    rt.eval::<()>("A1.Stop(h, 1); A1.CineractiveShot(0, 0)").expect("both held");
+    let out = sim.step(&rt.take_commands());
+    use sta_sim::setup::Controller;
+    rt.think(&out.view, &out.events, &mut Vec::new());
+    rt.eval::<()>("A1.GetTime()").unwrap();
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+/// #1480: the wormhole calls send `Edit::Wormhole`, are not gaps, and take a team (not a
+/// handle) as `EnableWormholeTravel`'s first argument; -1 is any team for `SetWormholeTeam`.
+#[test]
+fn wormhole_calls_queue_wormhole_edits() {
+    use sta_sim::command::WormholeEdit;
+    let s = scene();
+    let (rt, commands) = run(&s, "A1.LinkWormHoles(a, b); A1.SetWormholeTeam(a, -1); A1.SetWormholeTeam(a, 1); A1.EnableWormholeTravel(1, false)");
+    let edits: Vec<WormholeEdit> = commands
+        .iter()
+        .map(|c| match c.kind {
+            CommandKind::Edit(Edit::Wormhole(w)) if c.player == PlayerId::SCRIPT => w,
+            ref other => panic!("not a wormhole edit: {other:?}"),
+        })
+        .collect();
+    let team = match edits[2] {
+        WormholeEdit::Team(_, Some(team)) => team,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        edits,
+        [
+            WormholeEdit::Link(s.ids[0], s.ids[1]),
+            WormholeEdit::Team(s.ids[0], None),
+            WormholeEdit::Team(s.ids[0], Some(team)),
+            WormholeEdit::Travel(team, false),
+        ]
+    );
+    assert!(rt.unsupported().iter().all(|(k, _)| !k.contains("Wormhole")), "{:?}", rt.unsupported());
+    // A dead handle raises; so does a team number that names no team.
+    fails(&s, "A1.LinkWormHoles(a, 999999)");
+    fails(&s, "A1.EnableWormholeTravel(99, true)");
 }

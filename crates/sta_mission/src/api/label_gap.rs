@@ -12,9 +12,15 @@
 
 use std::collections::BTreeMap;
 
+use sta_core::EntityId;
+
 use crate::map_labels::{LabelGap, LabelKind};
 
 use super::Ctx;
+
+/// Handles of labelled scenery props start here: far above real entity ids, below the
+/// pending-spawn tokens. Such a handle names a place, not a unit.
+const SCENERY_BASE: u32 = 0x3000_0000;
 
 #[derive(Default)]
 pub(crate) struct LabelGaps {
@@ -32,16 +38,40 @@ impl LabelGaps {
     pub(crate) fn hits(&self) -> impl Iterator<Item = (&String, &u32)> {
         self.hits.iter()
     }
+
+    /// The handle of the prop labelled `label` (a key of `by_label`).
+    fn scenery_handle(&self, label: &str) -> Option<EntityId> {
+        let n = self.by_label.keys().position(|k| k == label)?;
+        Some(EntityId(SCENERY_BASE + u32::try_from(n).ok()?))
+    }
+
+    /// Where the prop a scenery handle names stands.
+    pub(crate) fn scenery_place(&self, handle: EntityId) -> Option<[f32; 3]> {
+        let n = handle.0.checked_sub(SCENERY_BASE)?;
+        self.by_label.values().nth(usize::try_from(n).ok()?).filter(|g| g.kind == LabelKind::Prop).map(|g| g.pos)
+    }
 }
 
 impl Ctx {
     /// A `GetHandle(label)` of binding `api` (`A1`, `A2`) found no object: record the
     /// gap when the map has the label. `ignore_case` is set for A1, whose lookup also matches without case.
-    pub fn note_unresolved_label(&mut self, api: &str, label: &str, ignore_case: bool) {
+    ///
+    /// Two A1 cases are no gap. A scenery prop's label gets a handle naming its place, which the
+    /// camera can look at (the returned value): the original's openings look at suns, which are
+    /// such props (measured). Other calls find no unit behind it. A scenery light's label is only
+    /// used to switch the light (`EnableLight`; read from data), which changes nothing but the look.
+    pub fn note_unresolved_label(&mut self, api: &str, label: &str, ignore_case: bool) -> Option<EntityId> {
         let found = self.label_gaps.by_label.get(label).or_else(|| {
             ignore_case.then(|| self.label_gaps.by_label.values().find(|g| g.label.eq_ignore_ascii_case(label))).flatten()
         });
-        let Some(g) = found else { return };
+        let g = found?;
+        if api == "A1" {
+            match g.kind {
+                LabelKind::Light => return None,
+                LabelKind::Prop => return self.label_gaps.scenery_handle(&g.label),
+                _ => {}
+            }
+        }
         let why = match g.kind {
             LabelKind::Wormhole => "wormhole object, not placed".to_owned(),
             k => format!("{} `{}` is in the map, the load creates no labelled object", k.name(), g.odf),
@@ -49,6 +79,7 @@ impl Ctx {
         let key = format!("{api}.GetHandle: label '{}': {why}", g.label);
         *self.label_gaps.hits.entry(key).or_default() += 1;
         self.gap("GetHandle", &[]);
+        None
     }
 }
 

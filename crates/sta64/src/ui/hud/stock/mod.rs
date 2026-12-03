@@ -151,6 +151,7 @@ fn menu_button(id: u32, name: &str) -> Button {
         verbose: verbose.map(str::to_owned),
         sprite_names,
         keep_label: false,
+        requirements: Vec::new(),
     }
 }
 
@@ -200,11 +201,22 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             for (cell, record) in formations.into_iter().enumerate() {
                 let stem = record.odf.trim_end_matches(".odf");
                 // Stock SET_FORMATION command ODFs pass 1-based `param` (`m_formationID + 1`).
+                // When no `.frm` file matches, `param == 3` and `param == 4` map to
+                // `BuiltIn::X` and `BuiltIn::Sheet`.
                 let mapped = content_formations.and_then(|fs| {
-                    let id = record.param?.checked_sub(1)?;
-                    let f = fs.by_id(id)?;
-                    let kind = f.id.and_then(sta_sim::group::content_formation_kind)?;
-                    Some((f.name.to_uppercase(), kind))
+                    let param = record.param?;
+                    if let Some(f) = param.checked_sub(1).and_then(|id| fs.by_id(id))
+                        && let Some(kind) = f.id.and_then(sta_sim::group::content_formation_kind)
+                    {
+                        return Some((f.name.to_uppercase(), kind));
+                    }
+                    let built = match param {
+                        3 => sta_content::BuiltIn::X,
+                        4 => sta_content::BuiltIn::Sheet,
+                        _ => return None,
+                    };
+                    let kind = sta_sim::group::built_in_formation_kind(built);
+                    Some((stem.to_uppercase(), kind))
                 });
                 let (label, act, look) = match mapped {
                     Some((name, kind)) => (name, Act::Formation(kind), Look::Ready),
@@ -219,6 +231,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
                     verbose: record.verbose.clone(),
                     sprite_names: record.formation_sprite_names(),
                     keep_label: false,
+                    requirements: Vec::new(),
                 });
             }
         }
@@ -299,6 +312,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             verbose: Some("GUI_CP_BACK_VTOOLTIP".into()),
             sprite_names: vec!["b_back".into()],
             keep_label: false,
+            requirements: Vec::new(),
         });
     }
     buttons
@@ -429,7 +443,7 @@ fn spawn_button(
     // command's hotkey slot with the key bound for it where STA64 has a binding (interim: Stop only).
     match &b.act {
         Act::Build { builder, what, .. } => {
-            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *builder, *what)) {
+            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *builder, *what, &b.requirements)) {
                 tip = tip.stock_build(parts);
             }
         }
@@ -647,6 +661,7 @@ pub(super) fn refresh(
         hud.page = Page::Top;
         next = buttons(&feed, hud.page, &state.native);
     }
+    model::scramble_buttons(&feed, &mut next);
     if state.page != hud.page {
         state.build_page = 0;
     }
@@ -754,6 +769,11 @@ pub(super) fn active(
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
             Act::Target(mode) => hud.targeting == Some(*mode),
+            // Lit when every selected unit that takes a level is at this one.
+            Act::Alert(level) => {
+                let units = super::commands::alert_units(&feed, &feed.own_selection());
+                !units.is_empty() && units.into_iter().all(|id| super::commands::alert_level(&feed, id) == *level)
+            }
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)
                     || feed.view.point_defence_on(id, *slot)),

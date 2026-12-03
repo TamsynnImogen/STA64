@@ -225,6 +225,30 @@ fn complete_a1_map_retains_metadata_placements_mission_aois_and_paths() {
 }
 
 #[test]
+fn a_payload_that_opens_with_a_reference_keeps_it_per_object() {
+    // Three gates' worth of placements: the first names the third (a partner), the second's
+    // payload opens with a number (no reference), the third's with a null reference.
+    let mut f = Fixture::new(true);
+    f.body(false, 3);
+    f.object("first", "gate_a", 1, [10.0, 0.0, 10.0], 0, 0x0100);
+    f.add("partner_1", 8, &0x0300_u32.to_le_bytes());
+    f.add("payload_1", 9, &floats(&[10.0, 0.0, 10.0]));
+    f.object("second", "gate_b", 2, [20.0, 0.0, 20.0], 0, 0x0200);
+    f.add("payload_2", 4, &7_i32.to_le_bytes());
+    f.object("third", "gate_c", 3, [30.0, 0.0, 30.0], 0, 0x0300);
+    f.add("partner_3", 8, &0_u32.to_le_bytes());
+    f.mission("EmptyMission");
+    f.add("aoi_count", 4, &0_i32.to_le_bytes());
+    f.add("path_count", 4, &0_i32.to_le_bytes());
+    let map = parse(&f.bytes).unwrap();
+    let a1 = map.a1.as_ref().unwrap();
+    assert_eq!(a1.object_refs, [0x0100, 0x0200, 0x0300]);
+    assert_eq!(a1.payload_refs, [Some(0x0300), None, Some(0)]);
+    // A map whose payloads open with no reference keeps none.
+    assert!(parse(&populated(false, "EmptyMission").bytes).unwrap().a1.unwrap().payload_refs.is_empty());
+}
+
+#[test]
 fn resize_maps_xz_only_for_objects_transforms_and_path_points() {
     let fixture = populated(true, "EmptyMission");
     let map = parse(&fixture.bytes).unwrap();
@@ -373,6 +397,11 @@ fn original_a1_corpus_has_complete_nonempty_map_bodies() {
         assert!(!map.objects.is_empty(), "{}", path.display());
         assert_eq!(map.objects.len(), a1.declared_object_count, "{}", path.display());
         assert_eq!(a1.object_refs.len(), map.objects.len(), "{}", path.display());
+        // Every payload reference (a wormhole's partner) is null or names an object of the map.
+        assert!(a1.payload_refs.is_empty() || a1.payload_refs.len() == map.objects.len(), "{}", path.display());
+        for r in a1.payload_refs.iter().flatten().filter(|&&r| r != 0) {
+            assert!(a1.object_refs.contains(r), "{}: payload reference {r:#x} names no object", path.display());
+        }
         assert!(!map.mission_type.is_empty(), "{}", path.display());
         objects += map.objects.len();
         count += 1;

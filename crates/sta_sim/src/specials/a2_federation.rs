@@ -96,7 +96,8 @@ impl Federation {
             g.until >= tick
                 && g.ends[0] != g.ends[1]
                 && !g.ends.contains(&g.source)
-                && effect(g.source, g.slot) == Some(A2Effect::TranswarpGate)
+                && matches!(effect(g.source, g.slot), Some(A2Effect::TranswarpGate
+                    | A2Effect::Stock(sta_content::stock_special::StockSpecial::TransientRift)))
                 && g.ends.iter().all(|&id| {
                     units
                         .get(id)
@@ -241,7 +242,7 @@ impl Sim {
     ) -> Option<bool> {
         let accepted =
             match rule.effect {
-                A2Effect::TranswarpGate => {
+                A2Effect::TranswarpGate | A2Effect::Stock(sta_content::stock_special::StockSpecial::TransientRift) => {
                     let (Some(FederationWeaponDef::Gate { portal }), Target::Point(at)) =
                         (&weapon.federation, target)
                     else {
@@ -291,6 +292,9 @@ impl Sim {
                         ends: [first, second],
                         until: self.tick.saturating_add(rule.duration.max(1)),
                     });
+                    if rule.effect != A2Effect::TranswarpGate {
+                        self.apply_movement(source.owner, &crate::command::Order::move_to(vec![source.id], entry, false));
+                    }
                     true
                 }
                 A2Effect::HoloGenerator => {

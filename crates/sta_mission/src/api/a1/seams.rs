@@ -100,7 +100,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.edit("PointAt", sta_sim::command::Edit::Heading(unit.id, heading))?;
         Ok(Value::Nil)
     })?)?;
-    table.set("Special_Attack", gap_write(lua, env, "Special_Attack", &["hvs", "hhs", "hs"], "special weapons are named; the order takes a slot index")?)?;
+    table.set("Special_Attack", super::alias(lua, env, a2, "Special_Attack")?)?;
     table.set("SetSpecialWeaponAttackInterval", gap_write(lua, env, "SetSpecialWeaponAttackInterval", &["if"], "no special-weapon interval seam in the sim")?)?;
     // AI team orders.
     // `AI_Attack(unit, target | point)` / `AI_Attack(unit)`: the A2 order of the same name (SIM-56).
@@ -131,7 +131,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("DestroyEngines", gap_write(lua, env, "DestroyEngines", &["h"], "no subsystem destruction in the sim seam")?)?;
     table.set("DestroySensors", gap_write(lua, env, "DestroySensors", &["h"], "no subsystem destruction in the sim seam")?)?;
     table.set("AllowMultipleSpecialWeaponFire", gap_write(lua, env, "AllowMultipleSpecialWeaponFire", &["hb"], "no special-weapon rule seam in the sim")?)?;
-    // Objects, flags and wormholes.
+    // Objects and flags (the wormhole calls are in `wormholes`).
     // `SetSpecialForcesFlag(craft, on)` (LUA-28): the flag is the sim's `Switches.special_forces`.
     // Read from the Armada I executable, static: a live craft takes the flag, anything else is left
     // alone.
@@ -147,9 +147,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("TransferFlag", gap_write(lua, env, "TransferFlag", &["ii"], "flag transfer between ships has no sim seam")?)?;
-    table.set("LinkWormHoles", gap_write(lua, env, "LinkWormHoles", &["hh"], "no wormhole link edit in the sim seam")?)?;
-    table.set("EnableWormholeTravel", gap_write(lua, env, "EnableWormholeTravel", &["hb"], "no wormhole travel switch in the sim seam")?)?;
-    table.set("ObstacleAvoidence", gap_write(lua, env, "ObstacleAvoidence", &["b"], "no obstacle-avoidance switch in the sim seam")?)?;
+    // The engine's own spelling. Its one reader, the craft's extra avoidance steering, also needs
+    // the `RTS_CFG.h` key `OBSTACLE_AVOIDANCE`, which stock Armada I leaves at 0 (read from the
+    // executable, static, and from data), so the call changes nothing there (measured on the
+    // original). STA64 does not model that steering: an accepted call, not a gap.
+    table.set("ObstacleAvoidence", def(lua, env, "ObstacleAvoidence", &["b"], |_, e, _, a| {
+        e.call("ObstacleAvoidence", args_of(a))?;
+        Ok(Value::Nil)
+    })?)?;
     table.set("PauseSimulation", gap_write(lua, env, "PauseSimulation", &[""], "no pause request in the sim seam")?)?;
     table.set("UnpauseSimulation", gap_write(lua, env, "UnpauseSimulation", &[""], "no pause request in the sim seam")?)?;
     table.set("EnableLight", gap_write(lua, env, "EnableLight", &["hb"], "no light switch in the sim seam")?)?;
@@ -207,8 +212,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("strength_team_2", no_data(lua, env, "strength_team_2", &[""], "no team strength metric in the world view")?)?;
     table.set("hot_float_value", no_data(lua, env, "hot_float_value", &[""], "no team strength metric in the world view")?)?;
 
+    table.set("IsThereARomulanSpyOnShip", def(lua, env, "IsThereARomulanSpyOnShip", &["h"], |_, e, _, a| {
+        let unit = e.unit("IsThereARomulanSpyOnShip", a[0].id())?;
+        Ok(Value::Boolean(e.ctx.borrow().view.a1_specials.romulan_spies.binary_search(&unit.id).is_ok()))
+    })?)?;
+
     // Queries with no data behind them.
-    table.set("IsThereARomulanSpyOnShip", no_data(lua, env, "IsThereARomulanSpyOnShip", &["h"], "the world view carries no boarding or spy state")?)?;
     table.set("GetTranswarpExitWormhole", no_data(lua, env, "GetTranswarpExitWormhole", &["h"], "the world view carries no transwarp links")?)?;
     table.set("GetNearestTranswarpGate", no_data(lua, env, "GetNearestTranswarpGate", &["h"], "no transwarp gate classification in the world view")?)?;
 

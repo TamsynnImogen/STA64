@@ -377,7 +377,7 @@ pub fn fill_grid(commands: &mut Commands, theme: &Theme, panel: Entity, buttons:
                 // Keep the class text and costs together at both hover delays,
                 // including classes without an authored verbose description.
                 if let Act::Build { builder, what, .. } = &b.act
-                    && let Some(parts) = model::build_tip_parts(feed, *builder, *what)
+                    && let Some(parts) = model::build_tip_parts(feed, *builder, *what, &b.requirements)
                 {
                     tip = tip.stock_build(parts);
                 }

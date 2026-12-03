@@ -28,7 +28,7 @@
 use super::impacts::ImpactFxPlugin;
 use super::stock_explosions::{ExplosionAssets, StockExplosion, StockRing};
 use super::stock_flares::{Flare, FlareKind};
-use super::stock_shield_hits::{CapMesh, ShieldCap, ShieldCapAssets, cap_geometry};
+use super::stock_shield_hits::{CapLoadState, CapMesh, ShieldCap, ShieldCapAssets, cap_geometry};
 use super::stock_shields_down::{BandPart, ShieldsDown, band_geometry, build_assets};
 use super::stock_shots::{ShotPath, StockShot, StockShotMaterial};
 use super::warp_flash::WarpHull;
@@ -523,7 +523,10 @@ fn battle_app() -> App {
     let cap = cap_geometry(&model).expect("the authored cap");
     let (mesh, texture) = (cap.mesh, image.clone());
     let cap_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
-    app.insert_resource(ShieldCapAssets { mesh: cap_mesh, texture, flipbook: cap.flipbook, r_db: cap.r_db });
+    app.insert_resource(ShieldCapAssets { mesh: cap_mesh, texture, flipbook: cap.flipbook, r_db: cap.r_db, smooth_ripple: cap.smooth_ripple });
+    // As a successful load leaves it: the first frame's try on the empty mount found no cap (#1471 then falls back
+    // to the procedural ripple), the authored one stands in for the mount's.
+    app.insert_resource(CapLoadState { tried: true, loaded: true });
     let bands = band_geometry(&model).expect("the authored bands");
     let down = app
         .world_mut()

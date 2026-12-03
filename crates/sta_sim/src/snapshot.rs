@@ -95,8 +95,19 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// with no groups).
 /// Format 61 adds per-follower G6 stuck-slot watch and solo-planning state to the movement group
 /// record (SIM-77, ADR 0011 G6); format 60 still loads with fresh watches on every member.
+/// Format 62 is the first of the stock special weapons (#1471): the special-effect rows may carry
+/// their stock effect tags, a sim loaded from it applies Roots level-2 shield research to shield
+/// capacity, and it appends the last projectile id that was launched with the shooter's weapon
+/// research already in its damage (Armada II; those launched later take it on impact). 50 to 61
+/// still load: no stock effect can be in them, the shield memo keeps the earlier capacity rule,
+/// and every projectile in flight counts as already scaled.
+/// Format 63 appends the Armada I fire targets read by its yellow alert (#1473); 50 to 62
+/// load with none, so each is picked up again at the shooter's next shot.
+/// Format 64 appends the Armada I wormhole links (#1480): each gate's partner and owner team, the
+/// gate waiting for a partner and the per-team travel switches. 50 to 63 still load: their gates
+/// are linked again in creation order (id order), as they were paired then.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 61;
+pub const FORMAT_VERSION: u16 = 64;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -124,6 +135,16 @@ pub const PRE_GROUPS_FORMAT: u16 = 59;
 /// The last format without per-follower G6 watch state in movement groups (still loads).
 #[doc(hidden)]
 pub const PRE_FOLLOWER_STATE_FORMAT: u16 = 60;
+/// The last format before the stock special weapons (still loads, with the earlier shield
+/// research rule and every projectile in flight already scaled by weapon research).
+#[doc(hidden)]
+pub const PRE_STOCK_SPECIALS_FORMAT: u16 = 61;
+/// The last format without the alert fire targets (still loads).
+#[doc(hidden)]
+pub const PRE_ALERT_AIM_FORMAT: u16 = 62;
+/// The last format without the wormhole links (still loads).
+#[doc(hidden)]
+pub const PRE_WORMHOLE_LINKS_FORMAT: u16 = 63;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -173,7 +194,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -336,6 +357,13 @@ struct WarpRampRec {
 struct FlightRec {
     version: u8,
     rows: Vec<(u32, crate::combat::flight::Flight)>,
+}
+
+/// Format 63 (#1473): `(shooter, target)` fire targets, ascending shooter ids.
+#[derive(Serialize, Deserialize)]
+struct AlertAimRec {
+    version: u8,
+    rows: Vec<(EntityId, EntityId)>,
 }
 
 /// Format 54 (#1100): the units in their dying phase under `dying_phase`, by unit id.
@@ -625,6 +653,9 @@ impl Sim {
         out.extend(postcard::to_allocvec(&!self.match_warp_off).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&FlightRec { version: 1, rows: self.weapons.flights_rec() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.groups.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -637,9 +668,11 @@ impl Sim {
     ) -> Result<Sim, SnapshotError> {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
-        if saved != given && !(format == PRE_DIRECTORS_CUT_FORMAT
-            && content.as_ref().is_some_and(|db| db.matches_pre_directors_cut_hash(saved)))
-        {
+        let legacy_hash = || content.as_ref().is_some_and(|db| {
+            format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
+                || format < FORMAT_VERSION && db.matches_pre_damaged_scan_hash(saved)
+        });
+        if saved != given && !legacy_hash() {
             return Err(SnapshotError::ContentMismatch { saved, given });
         }
         let corrupt_postcard = |e: postcard::Error| SnapshotError::Corrupt(e.to_string());
@@ -788,6 +821,27 @@ impl Sim {
         if directors_cut && !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
             return Err(SnapshotError::Corrupt("Director's Cut requires Armada I content".into()));
         }
+        // Formats 50 to 61 carry no weapon-research cutoff (#1471): every projectile in flight
+        // was launched with the research in its damage.
+        let (legacy_damage_through, rest) = if format > PRE_STOCK_SPECIALS_FORMAT {
+            let (through, rest) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(through), rest)
+        } else {
+            (None, rest)
+        };
+        let (aim_rows, rest): (Vec<(EntityId, EntityId)>, _) = if format <= PRE_ALERT_AIM_FORMAT {
+            (Vec::new(), rest)
+        } else {
+            let (record, rest): (AlertAimRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            if record.version != 1 { return Err(SnapshotError::Corrupt("unknown alert fire target record version".into())); }
+            (record.rows, rest)
+        };
+        let (wormhole_links, rest) = if format > PRE_WORMHOLE_LINKS_FORMAT {
+            let (record, rest): (crate::wormholes::links::WormholeLinksRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(record), rest)
+        } else {
+            (None, rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -891,6 +945,11 @@ impl Sim {
             }
         }
         let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
+            weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
+        } else if legacy_damage_through.is_some_and(|through| through != 0) {
+            return Err(corrupt("legacy weapon damage"));
+        }
         if !weapons.set_beams(content.as_deref(), beam_rows) {
             return Err(corrupt("beams"));
         }
@@ -944,14 +1003,15 @@ impl Sim {
         }
         let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, b.tick, |id| units.contains(id))
             .ok_or_else(|| SnapshotError::Corrupt("engagement rows out of order, from the future or of an unknown entity".into()))?;
-        let alerts = crate::alert::Alerts::from_rec(
+        let mut alerts = crate::alert::Alerts::from_rec(
             alert_rec,
             b.tick,
             |id| units.get(id).map(|u| u.kind),
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        alerts.restore_aim(aim_rows, |id| units.contains(id)).ok_or_else(|| corrupt("alert fire targets"))?;
         let specials = crate::specials::Specials::from_rec(b.specials)
-            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref()) && s.a2.valid(b.tick, &units, content.as_deref()))
+            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref(), s) && s.a2.valid(b.tick, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
@@ -1038,11 +1098,35 @@ impl Sim {
             mission_switches,
             groups,
             dying,
+            wormhole_links: Default::default(),
         };
+        match wormhole_links {
+            Some(record) => {
+                sim.wormhole_links = crate::wormholes::links::WormholeLinks::from_rec(record, |id| sim.units.contains(id)).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+            }
+            // Formats 50 to 63 paired Armada I gates by id order: link them again that way.
+            None => {
+                let ids: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+                for id in ids {
+                    sim.wormhole_made(id);
+                }
+            }
+        }
         sim.refresh_seat_rules();
-        sim.restore_ship_upgrade_memo();
+        // Format 62 stores the same fields, with Roots level-2 shield capacity applied.
+        sim.restore_ship_upgrade_memo(format <= PRE_STOCK_SPECIALS_FORMAT);
         Ok(sim)
     }
+}
+
+/// Test helper: `bytes` as format 63 wrote them (no wormhole links record).
+#[cfg(test)]
+pub(crate) fn without_wormhole_links(bytes: &[u8]) -> Vec<u8> {
+    let mut parts = chain::split(bytes);
+    parts.pop();
+    let mut out = parts.concat();
+    out[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
+    out
 }
 
 /// Test helper: `bytes` with the colony record replaced.

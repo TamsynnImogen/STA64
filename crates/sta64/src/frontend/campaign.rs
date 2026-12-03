@@ -88,6 +88,8 @@ pub struct Debrief {
     pub transition: Transition,
     /// Why the progress file could not be written, if it could not.
     pub save_error: Option<String>,
+    /// Why the mission could not be finished (the script reached calls STA64 does not support), if so.
+    pub blocked: Option<String>,
 }
 
 /// Where a campaign book's progress is kept.
@@ -297,6 +299,11 @@ impl Campaigns {
     /// Record a finished mission: the result goes into the progress, the progress is saved
     /// and the debrief is set. `None` when the book has no such mission.
     pub fn finish(&mut self, campaign: &str, mission: usize, result: RunResult) -> Option<&Debrief> {
+        self.finish_blocked(campaign, mission, result, None)
+    }
+
+    /// `finish`, with the reason the script could not be finished (kept on the debrief for the player to read).
+    pub fn finish_blocked(&mut self, campaign: &str, mission: usize, result: RunResult, blocked: Option<String>) -> Option<&Debrief> {
         // The runner is only used for its rule (`record`: the stock shell's), never to run.
         let mut runner = CampaignRunner::with_progress(self.book.clone(), self.progress.clone());
         let transition = runner.record(campaign, mission, result == RunResult::Won).ok()?;
@@ -316,7 +323,7 @@ impl Campaigns {
             Transition::Next { mission, .. } => *mission,
             _ => mission,
         };
-        self.debrief = Some(Debrief { campaign: campaign.to_owned(), mission, result, transition, save_error });
+        self.debrief = Some(Debrief { campaign: campaign.to_owned(), mission, result, transition, save_error, blocked });
         self.debrief.as_ref()
     }
 }
@@ -824,6 +831,9 @@ fn debrief(p: &mut Box_, ctx: &Ctx) {
             Transition::Lost { .. } => {
                 b.spawn(para(t, tr("Your progress is unchanged."), t.text_size, t.text));
             }
+        }
+        if let Some(why) = &d.blocked {
+            b.spawn(para(t, trf("This mission cannot be finished yet: its script reached calls STA64 does not support ({0}). It was not counted as a loss.", &[why]), t.text_size, t.warn));
         }
         if let Some(e) = &d.save_error {
             b.spawn(para(t, trf("Progress could not be saved: {0}", &[e]), t.small_size, t.bad));

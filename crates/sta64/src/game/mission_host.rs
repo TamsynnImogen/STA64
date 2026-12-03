@@ -74,6 +74,7 @@ use bevy::prelude::*;
 use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
+use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
 use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_start, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
@@ -112,6 +113,8 @@ pub struct MissionLaunch {
     seat: (PlayerId, PlayerNumbering),
     /// The map's named paths for `A2.paths`.
     paths: Vec<(String, Vec<[f32; 3]>)>,
+    /// Labels of the map's scenery props, which no sim object carries.
+    scenery: Vec<LabelGap>,
     /// The AIPs the script may load (AI-06).
     aips: sta_ai::AipLibrary,
     /// The seats' start values from the map's team table.
@@ -146,6 +149,7 @@ impl MissionLaunch {
             reader,
             seat: campaigns.host.seat(),
             paths: campaigns.host.map_paths(c, m),
+            scenery: campaigns.host.map_label_gaps(c, m, &Default::default()),
             aips: campaigns.host.aip_library(),
             start_stock: campaigns.host.start_stock(c, m),
         })
@@ -172,7 +176,7 @@ impl MissionLaunch {
 
     /// Load the script over the built game and share it between the link and the host.
     pub fn attach(&self, setup: &GameSetup, sim: &Sim) -> Result<MissionHandle, String> {
-        let runtime = launch_runtime_with_start(&self.script, self.reader.clone(), self.seed, self.seat, setup, sim, self.paths.clone(), Vec::new(), self.start_stock.clone()).map_err(|e| e.to_string())?;
+        let runtime = launch_runtime_with_start(&self.script, self.reader.clone(), self.seed, self.seat, setup, sim, self.paths.clone(), self.scenery.clone(), self.start_stock.clone()).map_err(|e| e.to_string())?;
         let hub = sta_ai::MissionAiHub::new(self.aips.clone());
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
         Ok(MissionHandle { runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })), removals: ScriptRemovals::default() })
@@ -408,14 +412,28 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     }
 }
 
+/// What [`open_objectives_panel`] reads to decide on a re-open.
+#[derive(bevy::ecs::system::SystemParam)]
+struct ObjectivesReopen<'w> {
+    handle: Option<Res<'w, MissionHandle>>,
+    campaigns: Option<Res<'w, Campaigns>>,
+}
+
 /// The panel opens once for a mission, when it has text or objectives and no cineractive is on.
 /// After the presentation consumer, so a cineractive the script's first tick began is seen.
+///
+/// Armada I layout only (interim, not measured against the original): it opens again, once, when the
+/// script has since added an objective, loaded objective text or asked to show the display, as soon as no
+/// cineractive is on; closing it keeps it closed until the next such call. Whether the original pauses
+/// the game while it is open is not measured and not done. Armada II keeps the once-per-mission open.
 fn open_objectives_panel(
     run: Res<MissionRun>,
+    reopen: ObjectivesReopen,
     link: Res<SimLink>,
     cine: Res<crate::ui::presentation::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
     mut opened: Local<(Option<(String, usize)>, u64)>,
+    mut seen_attention: Local<u64>,
 ) {
     let tick = link.curr().tick;
     let key = (run.campaign.clone(), run.mission);
@@ -424,9 +442,20 @@ fn open_objectives_panel(
         opened.0 = None;
     }
     opened.1 = tick;
-    if opened.0 != Some(key.clone()) && (!view.items.is_empty() || !view.briefing.is_empty()) && !cine.on {
-        view.visible = true;
-        opened.0 = Some(key);
+    let attention = reopen.handle.as_ref().map_or(0, |h| h.with(MissionRuntime::objectives_attention));
+    let has_content = !view.items.is_empty() || !view.briefing.is_empty();
+    if opened.0 != Some(key.clone()) {
+        if has_content && !cine.on {
+            view.visible = true;
+            opened.0 = Some(key);
+            *seen_attention = attention;
+        }
+    } else if attention != *seen_attention && has_content && !cine.on {
+        // A cineractive leaves the update pending: it is shown when the cineractive ends.
+        if reopen.campaigns.as_ref().is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1) {
+            view.visible = true;
+        }
+        *seen_attention = attention;
     }
 }
 
@@ -528,7 +557,6 @@ fn finish_mission(
     fade: Option<ResMut<crate::ui::presentation::FadeState>>,
     cineractive: Option<ResMut<crate::ui::presentation::CineractiveState>>,
     camera: Option<ResMut<crate::input::camera_cinematic::CinematicCamera>>,
-    mut notices: MessageWriter<Notice>,
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
@@ -562,13 +590,12 @@ fn finish_mission(
         Some(o) if o.won => RunResult::Won,
         // Blocked: STA64 could not do what the script needed, so the player did not lose.
         Some(_) if run.blocked.is_some() => {
-            notices.write(Notice::new(Severity::Warn, format!("This mission cannot be finished yet: its script reached calls STA64 does not support ({}). It was not counted as a loss.", run.blocked.as_deref().unwrap_or_default())));
             RunResult::Abandoned
         }
         Some(_) => RunResult::Lost,
         None => RunResult::Abandoned,
     };
-    if campaigns.finish(&run.campaign, run.mission, result).is_some() {
+    if campaigns.finish_blocked(&run.campaign, run.mission, result, run.blocked.clone()).is_some() {
         next.set(Screen::Debrief);
     } else {
         next.set(Screen::Missions);
@@ -600,6 +627,18 @@ impl MissionHost for ClientHost {
 
     fn map_paths(&self, _: &Campaign, mission: &CampaignMission) -> Vec<(String, Vec<[f32; 3]>)> {
         read_map_paths(&self.vfs, &mission.bzn)
+    }
+
+    /// Armada I scenery props only: its scripts aim the camera at them (the suns of an opening).
+    /// The other unlabelled kinds are not recorded by the client.
+    fn map_label_gaps(&self, _: &Campaign, mission: &CampaignMission, carried: &std::collections::BTreeSet<String>) -> Vec<LabelGap> {
+        if sta_content::Profile::detect(&self.vfs) != sta_content::Profile::Sta1Classic {
+            return Vec::new();
+        }
+        let (index, _) = sta_content::OdfIndex::build(&self.vfs);
+        let mut gaps = read_map_label_gaps(&self.vfs, &index, &mission.bzn, carried);
+        gaps.retain(|g| g.kind == LabelKind::Prop);
+        gaps
     }
 
     fn start_stock(&self, _: &Campaign, mission: &CampaignMission) -> sta_mission::start_stock::StartStock {

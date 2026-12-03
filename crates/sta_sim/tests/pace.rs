@@ -58,7 +58,17 @@ fn authored_db(slowdown_cfg: Option<&str>) -> Arc<ContentDb> {
     slow.radius = fx(50);
     slow.stats.ship_type = Some("a".into());
 
-    let mut db = b.unit(fast).unit(slow).build().expect("builds");
+    let mut warp_fast = fast.clone();
+    warp_fast.odf = "fx_warp_fast".into();
+    warp_fast.movement.warp_speed = fx(600);
+    warp_fast.stats.ship_type = Some("a".into());
+
+    let mut warp_slow = slow.clone();
+    warp_slow.odf = "fx_warp_slow".into();
+    warp_slow.movement.warp_speed = fx(400);
+    warp_slow.stats.ship_type = Some("b".into());
+
+    let mut db = b.unit(fast).unit(slow).unit(warp_fast).unit(warp_slow).build().expect("builds");
     db = db.with_formations(base.formations().clone());
     let mut header = String::new();
     if let Some(val) = slowdown_cfg {
@@ -252,5 +262,56 @@ fn pace_simulation_is_deterministic_across_runs_and_snapshot() {
         let x = a.step(&[]);
         let y = restored.step(&[]);
         assert_eq!(x.view.digest, y.view.digest, "tick {tick}");
+    }
+}
+
+#[test]
+fn multi_craft_move_warp_enters_warp_together_and_travels_together() {
+    let mut sim = sim_with(authored_db(None));
+    let leader = spawn(&mut sim, "fx_warp_fast", v(-60, 0));
+    let ahead = spawn(&mut sim, "fx_warp_fast", v(60, 80));
+    let slow = spawn(&mut sim, "fx_warp_slow", v(0, -60));
+    let members = [leader, ahead, slow];
+
+    sim.step(&[order(
+        0,
+        Order::MoveWarp { units: members.to_vec(), to: v(0, 12000), queue: false },
+    )]);
+    assert_eq!(sim.group_of(leader).unwrap().leader, leader);
+
+    let mut first_warp_tick = [None; 3];
+    let mut all_at_warp_together = false;
+    for tick in 1..=160 {
+        sim.step(&[]);
+        let mut all_warping = true;
+        for (i, &id) in members.iter().enumerate() {
+            let u = sim.unit(id).unwrap();
+            if u.speed > u.stats.max_speed {
+                first_warp_tick[i].get_or_insert(tick);
+            } else {
+                all_warping = false;
+            }
+        }
+        if all_warping {
+            all_at_warp_together = true;
+        }
+    }
+
+    let entries: Vec<u32> = first_warp_tick
+        .into_iter()
+        .map(|t| t.expect("every warp-capable member must enter warp"))
+        .collect();
+    let spread_ticks = entries.iter().max().unwrap() - entries.iter().min().unwrap();
+    assert!(
+        spread_ticks <= 40,
+        "group members should enter warp together, entry ticks: {entries:?}"
+    );
+    assert!(all_at_warp_together, "all members should be at warp simultaneously mid-trip");
+
+    let leader_pos = sim.unit(leader).unwrap().pos;
+    for &id in &members {
+        let pos = sim.unit(id).unwrap().pos;
+        let d = dist_xz(pos, leader_pos);
+        assert!(d < 500.0, "member {id:?} drifted too far from leader during warp: {d}");
     }
 }

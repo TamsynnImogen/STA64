@@ -595,6 +595,12 @@ impl ContentDb {
             }).cloned().collect()).hash64() == hash
     }
 
+    /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
+    pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
+        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64() == hash
+    }
+
     /// The keyed digest of every resolved sim-visible rule (D10): what
     /// peers compare, and what names the first differing key when they
     /// disagree. See [`crate::digest`].
@@ -845,8 +851,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
-        max_dilithium: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
+        max_dilithium: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
@@ -918,6 +924,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
             None => "-".to_owned(),
             Some(r) => format!("{{map={};construction={}}}", confinement_text(Some(r)), confinement_text(db.construction_confinement(u.key))),
         });
+    if let Some(capacity) = u.max_biomatter {
+        c.fixed("max_biomatter", capacity);
+    }
     // Peers using the old constructor behavior would diverge on Evolution.
     if u.is_evolver() {
         c.flag("evolves_in_place", true);
@@ -1257,13 +1266,16 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _,
-        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _,
+        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _,
         ignore_shot_delay_effects: _, ordnance_defence: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, base: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
     let mut c = Canon::new();
+    if let Some(tech) = &w.assimilatable {
+        c.text("assimilatable", tech);
+    }
     c
         .text("class", &w.class.0)
         .raw("kind", match w.kind {
@@ -1357,16 +1369,20 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
             crate::A2Effect::Commando(_) => "commando",
             crate::A2Effect::Regeneration(_) => "regeneration",
             crate::A2Effect::Plasma => "plasma",
+            crate::A2Effect::PlasmaOverload { .. } => "plasma_overload",
+            crate::A2Effect::Damage => "damage",
             crate::A2Effect::HoldingBeam { .. } => "holding_beam",
             crate::A2Effect::AutoAssimilator(_) => "auto_assimilator",
             crate::A2Effect::ShieldProjector(_) => "shield_projector",
             crate::A2Effect::ShieldInversion(_) => "shield_inversion",
             crate::A2Effect::DeathChant { .. } => "death_chant",
             crate::A2Effect::TranswarpGate => "transwarp_gate",
+            crate::A2Effect::TranswarpDrive => "transwarp_drive",
             crate::A2Effect::GalaxySeparate => "galaxy_separate",
             crate::A2Effect::GalaxyIntegrate { .. } => "galaxy_integrate",
             crate::A2Effect::HoloGenerator => "holo_generator",
             crate::A2Effect::TractorBeam(_) => "tractor_beam",
+            crate::A2Effect::Stock(_) => "stock",
         });
         match s.effect {
             crate::A2Effect::RestoreShields(value)
@@ -1392,6 +1408,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
             crate::A2Effect::MicroDrain { system, per_second } => {
                 special.int("system", system).fixed("per_second", per_second);
             }
+            crate::A2Effect::PlasmaOverload { mount, delay } => {
+                special.int("disable_mount", mount).int("disable_ticks", delay);
+            }
+            crate::A2Effect::Stock(stock) => stock.digest(&mut special),
             _ => {}
         }
         match &w.federation {
@@ -1409,6 +1429,18 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
             .int("max_targets", s.max_targets)
             .int("hit_condition", s.hit_condition)
             .flag("projectile", s.projectile);
+        if let Some(object) = &w.stock_object {
+            special.text("spawned_object", object);
+            // The launcher consumes these parameters. Static map nebulae
+            // already digest the radius of each placed region separately.
+            if let Some(hazard) = db.key(object).and_then(|key| db.unit(key)).and_then(|u| u.special_hazard) {
+                special.raw("object_hazard", &group(Canon::new().fixed("radius", hazard.radius)
+                    .fixed("damage", hazard.damage).int("lifetime", hazard.lifetime)));
+            }
+        }
+        if let Some(secondary) = &w.stock_secondary {
+            special.text("secondary_object", secondary);
+        }
         c.raw("a2_special", &group(&mut special));
     }
     // SIM-73: the keys of the hit roll and of per-target damage, only under their
@@ -1516,6 +1548,16 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
     out.extend(db.formations.digest_entries());
     out.push(DigestEntry::new("content:profile", db.lineage()));
     out.push(DigestEntry::new("content:features", features_text(&db.features)));
+    if db.profile.is_armada2() {
+        let ranges: Vec<_> = db.defs.iter().filter_map(|(name, def)| match def {
+            Def::Unit(u) => u.stats.damaged_scan.filter(|&range| range != Fixed::ZERO)
+                .map(|range| format!("{}:{}", quoted(name), fixed_text(range))),
+            _ => None,
+        }).collect();
+        if !ranges.is_empty() {
+            out.push(DigestEntry::new("content:damaged-scan", ranges.join(",")));
+        }
+    }
     if db.a1_officers() {
         out.push(DigestEntry::new("content:a1-officer-progression", "enabled"));
     }

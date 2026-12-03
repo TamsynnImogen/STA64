@@ -135,6 +135,7 @@ impl Plugin for OverlaysPlugin {
         app.init_resource::<Selection>()
             .init_resource::<GaugeStyle>()
             .init_resource::<OrderTargets>()
+            .init_resource::<crate::map::DebugOverlay>()
             .init_resource::<OverlayCounts>()
             .init_resource::<HoverReadout>()
             .init_resource::<readout::BarArt>()
@@ -204,6 +205,7 @@ fn sync_overlays(
     ents: Res<SimEntities>,
     link: Res<SimLink>,
     targets: Res<OrderTargets>,
+    debug: Res<crate::map::DebugOverlay>,
     assets: Res<OverlayAssets>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     units: Query<(Option<&SelectRadius>, Option<&MarkColour>, Option<&TeamColour>, Option<&HullShare>)>,
@@ -241,7 +243,7 @@ fn sync_overlays(
                 want.insert((*id, OverlayKind::ShieldBar), root);
             }
         }
-        if targets.0.contains_key(id) {
+        if debug.0 && targets.0.contains_key(id) {
             want.insert((*id, OverlayKind::Line), root);
         }
     }
@@ -894,8 +896,43 @@ mod tests {
     }
 
     #[test]
+    fn move_order_line_requires_f11_debug_mode() {
+        let mut app = rig(TWO);
+        app.init_resource::<ButtonInput<KeyCode>>();
+        // Simulate an active match so hud_toggle seeds DebugOverlay(false).
+        app.insert_resource(crate::game::SkirmishCfg {
+            seat: 0,
+            opponent: crate::app::Opponent::Idle,
+            race: None,
+            opponent_race: None,
+        });
+        app.add_systems(Update, crate::map::hud_toggle.before(sync_overlays));
+        select(&mut app, &[1]);
+        app.world_mut().resource_mut::<OrderTargets>().0.insert(EntityId(1), SimVec3::from_f32([30.0, 0.0, 0.0]));
+        app.update();
+        app.update();
+        assert!(!app.world().resource::<crate::map::DebugOverlay>().0);
+        assert_eq!(counts(&app).lines, 0, "move-order line must stay hidden with debug mode off");
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
+        app.update();
+        assert!(app.world().resource::<crate::map::DebugOverlay>().0);
+        assert_eq!(counts(&app).lines, 1, "F11 on shows the move-order line");
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
+        app.update();
+        assert!(!app.world().resource::<crate::map::DebugOverlay>().0);
+        assert_eq!(counts(&app).lines, 0, "F11 off despawns the move-order line");
+    }
+
+    #[test]
     fn ring_takes_the_team_colour_and_target_makes_a_line() {
         let mut app = rig(TWO);
+        app.world_mut().resource_mut::<crate::map::DebugOverlay>().0 = true;
         select(&mut app, &[1]);
         app.world_mut().resource_mut::<OrderTargets>().0.insert(EntityId(1), SimVec3::from_f32([30.0, 0.0, 0.0]));
         app.update();
