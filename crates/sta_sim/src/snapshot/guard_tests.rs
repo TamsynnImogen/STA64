@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 64);
+    assert_eq!(FORMAT_VERSION, 65);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,52 +42,23 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
-    // Format 63 is the same record chain before the wormhole links (four bytes: version 1, no
-    // gates, none waiting, no travel switch); format 62 also lacks the alert fire targets before
-    // that (two bytes: version 1, no rows); format 61 also lacks the weapon-research cutoff before that (one byte: no
-    // projectile launched before the format); format 59 also lacks the groups record before it
-    // (two bytes: version 1, no groups); format 58 also lacks the torpedo flights record before
-    // that (two bytes, no rows); format 56 also lacks the warp option before that (one byte);
-    // format 54 also lacks the warp ramp record before that (two bytes, no rows); format 53 also
-    // lacks the dying record before that (two bytes, no rows); format 52 also lacks the beams
-    // record before that (two bytes, no rows); format 51 also lacks the move-mode record before
-    // that (two bytes, no rows); format 50 also lacks the Director's Cut field before that (one
-    // byte).
-    let mut old = bytes[..bytes.len() - 4].to_vec();
-    old[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 6].to_vec();
-    old[4..6].copy_from_slice(&PRE_ALERT_AIM_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 7].to_vec();
-    old[4..6].copy_from_slice(&PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 9].to_vec();
-    old[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 11].to_vec();
-    old[4..6].copy_from_slice(&PRE_FLIGHT_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 12].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 14].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_RAMP_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 16].to_vec();
-    old[4..6].copy_from_slice(&PRE_DYING_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 18].to_vec();
-    old[4..6].copy_from_slice(&PRE_BEAMS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 20].to_vec();
-    old[4..6].copy_from_slice(&PRE_MOVE_MODE_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 21].to_vec();
-    old[4..6].copy_from_slice(&PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
-    let previous = Sim::from_snapshot(&old, sim.content.clone()).unwrap();
-    assert!(!previous.directors_cut);
-    assert_eq!(previous.snapshot(), bytes);
+    for (record, format) in [
+        (chain::REPAIR_MOTIONS, PRE_REPAIR_DOCK_FORMAT),
+        (chain::WORMHOLE_LINKS, PRE_WORMHOLE_LINKS_FORMAT),
+        (chain::ALERT_AIM, PRE_ALERT_AIM_FORMAT),
+        (chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT),
+        (chain::GROUPS, PRE_GROUPS_FORMAT),
+        (chain::FLIGHTS, PRE_FLIGHT_FORMAT),
+        (chain::WARP_ALLOWED, PRE_WARP_OPTION_FORMAT),
+        (chain::WARP_RAMP, PRE_WARP_RAMP_FORMAT),
+        (chain::DYING, PRE_DYING_FORMAT),
+        (chain::BEAMS, PRE_BEAMS_FORMAT),
+        (chain::MOVE_MODE, PRE_MOVE_MODE_FORMAT),
+        (chain::DIRECTORS_CUT, PRE_DIRECTORS_CUT_FORMAT),
+    ] {
+        let old = chain::legacy(&bytes, record, format);
+        assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
+    }
     // The guard's job tag is the second byte from the end of the scripted record; an unknown tag
     // is what a build without guards would meet.
     let rows = sim.scripted.to_rows();
@@ -180,13 +151,7 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
             mode: Some(MoveMode::Formation),
         }),
     }]);
-    // Format 61 is the current chain before the weapon-research cutoff (one byte: no projectile),
-    // the alert fire targets (two bytes) and the wormhole links (four bytes).
-    let current = sim.snapshot();
-    let bytes61 = &current[..current.len() - 7];
-    let v2_len = sim.groups().to_v2_bytes_len();
-    let mut v60 = bytes61[..bytes61.len() - v2_len].to_vec();
-    v60[4..6].copy_from_slice(&crate::snapshot::PRE_FOLLOWER_STATE_FORMAT.to_le_bytes());
+    let mut v60 = chain::legacy(&sim.snapshot(), chain::GROUPS, PRE_FOLLOWER_STATE_FORMAT);
     v60.extend_from_slice(&sim.groups().to_v1_bytes());
 
     let mut loaded = Sim::from_snapshot(&v60, Some(content)).expect("format 60 loads");

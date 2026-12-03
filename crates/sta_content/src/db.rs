@@ -262,8 +262,8 @@ impl ContentDb {
             }
         }).collect();
         let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons);
-        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None })));
-        warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None })));
+        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile.is_armada2()));
+        warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         self.digest = digest_of(&self);
         (self, warnings)
     }
@@ -593,7 +593,13 @@ impl ContentDb {
     /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
     pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
         self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64() == hash
+            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:")).cloned().collect()).hash64() == hash
+    }
+
+    /// Earlier yard queues did not use ship bounds or the station's default repair node.
+    pub fn matches_pre_repair_dock_hash(&self, hash: u64) -> bool {
+        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !entry.key.starts_with("repair-dock:")).cloned().collect()).hash64() == hash
     }
 
     /// The keyed digest of every resolved sim-visible rule (D10): what
@@ -848,7 +854,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
         free_unit: _, dock: _, transwarp_gate: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
-        crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
+        crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
@@ -1606,13 +1612,25 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
                         crate::a1_physics::dynamics_text(p),
                     ));
                 }
+                let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
+                let implicit = u.repair.repair_hardpoint.is_none();
+                let mut dock = Canon::new();
                 if let Some(attachment) = u.repair_attachment {
-                    let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                     let value = Canon::new()
                         .raw("origin", &vector(attachment.origin))
                         .list("axes", attachment.axes.map(vector))
                         .finish();
-                    out.push(DigestEntry::new(digest::key("repair-geometry:", name), value));
+                    if implicit {
+                        dock.raw("attachment", &value);
+                    } else {
+                        out.push(DigestEntry::new(digest::key("repair-geometry:", name), value));
+                    }
+                }
+                if let Some(bounds) = u.repair_bounds {
+                    dock.raw("min", &vector(bounds.min)).raw("max", &vector(bounds.max));
+                }
+                if u.repair_bounds.is_some() || (implicit && u.repair_attachment.is_some()) {
+                    out.push(DigestEntry::new(digest::key("repair-dock:", name), dock.finish()));
                 }
             }
             Def::Weapon(w) => {

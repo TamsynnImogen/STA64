@@ -267,10 +267,9 @@ mod tests {
         spawn(&mut sim, "damage", 0, 800);
         let bytes = sim.snapshot();
         let mut restored = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
-        let mut old = bytes;
-        // The empty weapon-research cutoff, alert fire target and wormhole links records.
-        assert_eq!(old.split_off(old.len() - 7), [0, 1, 0, 1, 0, 0, 0]);
-        old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
+        use crate::snapshot::{PRE_STOCK_SPECIALS_FORMAT, chain};
+        assert_eq!(chain::split(&bytes)[chain::UPGRADED_ORDNANCE], [0]);
+        let old = chain::legacy(&bytes, chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT);
         let legacy = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         let mut legacy = Sim::from_snapshot(&legacy.snapshot(), Some(db)).unwrap();
         sim.despawn(shooter, None);
@@ -317,9 +316,8 @@ mod tests {
         assert!(sim.edit_subsystem_switch(observer, Subsystem::Sensors, true));
         assert!(sees(&sim, far));
 
-        let mut legacy = sim.snapshot();
-        legacy.truncate(legacy.len() - 7);
-        legacy[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
+        use crate::snapshot::{PRE_STOCK_SPECIALS_FORMAT, chain};
+        let mut legacy = chain::legacy(&sim.snapshot(), chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT);
         let old_hash = sta_content::ContentDigest::from_entries(db.digest().entries().iter()
             .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64();
         legacy[10..18].copy_from_slice(&old_hash.to_le_bytes());
@@ -386,13 +384,13 @@ mod tests {
 
         // The old build stored the base capacity when only the level-2 pod was held.
         sim.units.get_mut(ship).unwrap().shields.max = n(100);
-        let mut old = sim.snapshot();
-        let current = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
+        let bytes = sim.snapshot();
+        let current = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
         assert_eq!(current.unit(ship).unwrap().shields.max, n(100), "preserve authored changes in current saves");
         // Format 61 predates the stock special weapons: the earlier shield capacity rule, and no
         // in-flight weapon damage cutoff record.
-        old[4..6].copy_from_slice(&crate::snapshot::PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
-        old.truncate(old.len() - 7);
+        use crate::snapshot::{PRE_STOCK_SPECIALS_FORMAT, chain};
+        let old = chain::legacy(&bytes, chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT);
         let mut restored = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
         assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
 

@@ -328,6 +328,17 @@ impl Production {
         self.rallies.remove_entity(id);
     }
 
+    pub(crate) fn repair_rally(
+        &self, db: &ContentDb, units: &Entities, yard: EntityId, bounds: Option<(Vec3, Vec3)>,
+    ) -> Option<Vec3> {
+        let station = units.get(yard)?;
+        self.rallies.destination(yard, station.owner, units).or_else(|| {
+            let def = db.unit(station.def)?;
+            let out = launch::place(def, station.pos, station.heading);
+            launch::default_rally(def, station.pos, out.heading, bounds)
+        })
+    }
+
     pub(crate) fn clear_builder_rally(&mut self, id: EntityId) {
         self.rallies.remove_builder(id);
     }

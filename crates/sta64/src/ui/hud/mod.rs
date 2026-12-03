@@ -547,16 +547,11 @@ fn press(
         }
     }
     if !clicked_order && let Some((keys, bindings)) = hotkeys {
-        let repair = if command_profile == sta_content::Profile::Sta1Classic {
-            Act::Order(UnitOrder::Repair)
-        } else {
-            Act::Target(TargetMode::Repair)
-        };
         let patrol = if target_mode_available(&feed, TargetMode::Patrol) { TargetMode::Patrol } else { TargetMode::Rally };
         let actions = [
             (Action::Move, Act::Target(TargetMode::Move)),
             (Action::OrdersMenu, Act::OpenOrders),
-            (Action::Repair, repair),
+            (Action::Repair, Act::Order(UnitOrder::Repair)),
             (Action::PriorityRepair, Act::Order(UnitOrder::Repair)),
             (Action::Attack, Act::Target(TargetMode::Attack)),
             (Action::Guard, Act::Target(TargetMode::Guard)),
@@ -1397,7 +1392,7 @@ mod target_tests {
     }
 
     #[test]
-    fn stock_a2_repair_key_arms_the_click_and_shift_repair_dispatches_directly() {
+    fn stock_a2_repair_and_priority_repair_both_dispatch_directly() {
         use crate::input::keys::KeyBindings;
         let mut feed = feed(&[1]);
         let fake = feed.content.take().unwrap();
@@ -1410,15 +1405,11 @@ mod target_tests {
             .add_message::<SelectionChanged>()
             .init_resource::<KeyBindings>()
             .init_resource::<Selection>();
-        app.world_mut().spawn((SimEntity(EntityId(3)), SelectRadius(10.0), GlobalTransform::default()));
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
         app.world_mut().run_system_once(press).unwrap();
-        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Repair));
-        assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
-        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert_eq!(app.world().resource::<HudState>().targeting, None);
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
-            [CommandKind::Order(Order::Repair { yard: Some(EntityId(3)), .. })]));
+            [CommandKind::Order(Order::Repair { yard: None, .. })]));
 
         app.world_mut().resource_mut::<CommandQueue>().0.clear();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);

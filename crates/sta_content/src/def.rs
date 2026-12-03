@@ -500,8 +500,9 @@ pub struct UnitDef {
     pub casualty: CasualtyDef,
     /// Authored repair metadata only; no profile or runtime policy is implied.
     pub repair: RepairDef,
-    /// Raw composed SOD transform of the authored repair node, when readable.
+    /// Raw composed SOD transform of the repair node, when readable.
     pub repair_attachment: Option<crate::repair_geometry::RepairAttachment>,
+    pub repair_bounds: Option<crate::repair_geometry::RepairBounds>,
     pub research_slots: Vec<ResearchSlot>,
     pub research_build: Vec<ResearchBuildSlot>,
     /// Station upgrade pods use the station origin instead of an external slot.
@@ -719,6 +720,12 @@ pub struct NebulaEffects {
 }
 
 impl UnitDef {
+    /// Armada II's yard model animates on dock/undock unless the ODF opts out.
+    pub fn animates_repair(&self, profile: crate::Profile) -> bool {
+        profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()
+            && self.raw.bool("repairAnimation") != Some(false)
+    }
+
     /// Legacy ShipyardClass enables repairs by default. An authored flag
     /// overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
@@ -808,6 +815,7 @@ impl UnitDef {
             casualty: CasualtyDef::default(),
             repair: RepairDef::default(),
             repair_attachment: None,
+            repair_bounds: None,
             research_slots: Vec::new(),
             research_build: Vec::new(),
             research_station_upgrade: false,

@@ -67,11 +67,12 @@ Ctrl+V resets the cinematic camera framing. Press S or Space to stop
 selected units, T to arm Transport, and Y to select units of the same type.
 O toggles point defence where available (Shift+O in Armada I).
 
-To repair a damaged ship, right-click a friendly repair yard. In Armada II
-and Fleet Operations, R arms Repair so you can click a yard. Shift+R
-in stock Armada II, X in Fleet Operations 4 and Roots, and R in Armada I
-send the ship to an eligible yard automatically. Options → Controls rejects
-overlapping bindings.
+Press R to send damaged ships to an eligible repair yard. Armada II ranks
+yards by travel time and queue length. Right-click a friendly yard to choose
+it yourself. In Armada II-family profiles ships align to the yard's repair
+hardpoint, and the yard sends them to its rally point when they are done.
+Shift+R in stock Armada II and X in Fleet Operations 4 and Roots also
+send ships to a yard automatically. Options → Controls rejects overlapping bindings.
 
 For now `sta64` opens a model viewer over every model the mounted install
 exposes. Left/Right steps through models, T cycles team colour, left-drag
