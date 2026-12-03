@@ -52,6 +52,7 @@ fn setup(db: Arc<ContentDb>, regions: Vec<Region>, objects: Vec<(&str, u8, Vec3)
             pos,
             heading: (Fixed::ONE, Fixed::ZERO),
             label: None,
+            initial: None,
         })
         .collect();
     GameSetup {

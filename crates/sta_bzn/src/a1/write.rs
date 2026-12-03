@@ -7,8 +7,9 @@
 //!   only the type byte; the original's upper bits are not a stable field-name
 //!   hash);
 //! - the native class payload between placements (CON-40) is not written, except
-//!   a light's colour record shape (CON-41) so the colour survives, and the
-//!   reference a payload opens with (a wormhole's partner, #1480);
+//!   a light's colour record shape (CON-41), the reference a payload opens with (a
+//!   wormhole's partner, #1480) and a craft's crew and health
+//!   ([`super::A1CraftState`]) so they survive;
 //! - the header is the original's form: CRLF lines, the 128-byte description as
 //!   256 lower-case hex digits.
 //!
@@ -149,6 +150,36 @@ fn light(o: &mut Out, colour: [f32; 3], pos: [f32; 3]) {
     let mut name = b"Directional light".to_vec();
     name.resize(32, 0);
     o.rec(2, &name);
+}
+
+/// A craft's crew and health ([`super::A1CraftState`]) in the record shape the reader takes
+/// them from: the craft's `curShieldDelay`, `curCrew`, `m_nameIndex`, then the game-object
+/// block with the other fields at their stock defaults (zero, false, an empty name and race,
+/// `aiProcess` true, `perceivedTeam` the object's team).
+fn craft_state(o: &mut Out, s: super::A1CraftState, team: i32, pos: [f32; 3]) {
+    o.float(0.0);
+    o.float(s.crew);
+    o.int(0);
+    o.vec3(pos);
+    o.float(0.0);
+    o.float(f32::from_bits(0x7149_F2CA));
+    for _ in 0..3 {
+        o.vec3([0.0; 3]);
+    }
+    o.rec(2, &[0; 32]);
+    o.boolean(false);
+    o.int(0);
+    o.int(0);
+    o.boolean(false);
+    o.float(s.health_ratio);
+    o.float(s.health_ratio * s.max_health);
+    o.float(s.max_health);
+    for _ in 0..3 {
+        o.float(0.0);
+    }
+    o.boolean(true);
+    o.int(team);
+    o.rec(2, &[0; 64]);
 }
 
 pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError> {
@@ -324,6 +355,10 @@ fn write_object(
         finite("light colour", &colour)?;
         light(o, colour, source_point(initial)?);
     }
+    if let Some(state) = obj.a1_state {
+        finite("craft state", &[state.crew, state.health_ratio, state.max_health])?;
+        craft_state(o, state, obj.team, at);
+    }
     Ok(())
 }
 
@@ -361,10 +396,14 @@ mod tests {
                         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, p[0], p[1], p[2],
                     ],
                     light_colour: light,
+                    a1_state: None,
                 }
             };
         let objects = vec![
-            object("bcruiser", -7, [1000.0, 10.0, 2000.5], 1, "Flagship", None),
+            MapObject {
+                a1_state: Some(crate::a1::A1CraftState { crew: 0.0, health_ratio: 0.0, max_health: 6000.0 }),
+                ..object("bcruiser", -7, [1000.0, 10.0, 2000.5], 1, "Flagship", None)
+            },
             object(
                 "dlight",
                 9,

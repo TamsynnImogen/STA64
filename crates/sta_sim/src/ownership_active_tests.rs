@@ -323,6 +323,7 @@ fn active_snapshot_and_same_build_replay_continue_in_both_payment_modes() {
             pos: Vec3::ZERO,
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         });
         let setup = setup(prepaid, map);
         let db = Arc::clone(&setup.content);

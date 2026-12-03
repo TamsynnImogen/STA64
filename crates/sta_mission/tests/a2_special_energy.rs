@@ -27,6 +27,7 @@ fn scene_with_content(content: Arc<ContentDb>) -> (Sim, Arc<ContentDb>, EntityId
             pos: Vec3::from_f32([x as f32, 0.0, 0.0]),
             heading: (Fixed::ONE, Fixed::ZERO),
             label: Some(label.into()),
+            initial: None,
         })
         .collect();
     let setup = GameSetup {

@@ -55,6 +55,7 @@ fn installed_resource_weapons_pay_their_odf_amounts_per_second() {
                 pos: Vec3::ZERO,
                 heading: (Fixed::ZERO, Fixed::ONE),
                 label: None,
+                initial: None,
             }];
             let mut sim = Sim::from_setup(&GameSetup {
                 seed: 1,

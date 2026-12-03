@@ -56,6 +56,7 @@ fn setup(content: Arc<ContentDb>, bounds: (Vec3, Vec3), placed: &[Vec3]) -> Game
             pos,
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     GameSetup {

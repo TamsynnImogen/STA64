@@ -254,6 +254,7 @@ impl Generator<'_> {
             initial_position: Some([x, y, z]),
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z],
             light_colour: None,
+            a1_state: None,
         });
     }
 
@@ -492,6 +493,7 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
             initial_position: Some(centre),
             transform: [1.0, 0.0, 0.0, up[0], up[1], up[2], front[0], front[1], front[2], centre[0], centre[1], centre[2]],
             light_colour: None,
+            a1_state: None,
         });
     }
     Map {

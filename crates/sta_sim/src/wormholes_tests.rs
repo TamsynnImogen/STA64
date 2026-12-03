@@ -59,7 +59,7 @@ fn world_of(db: &Arc<ContentDb>, gates: &[(i32, i32)], scripted: &[(i32, i32)]) 
     let mut map = sta_content::MapDef::empty();
     let h = (Fixed::ONE, Fixed::ZERO);
     for (i, &(x, z)) in gates.iter().enumerate() {
-        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: Some(format!("G{i}")) });
+        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: Some(format!("G{i}")), initial: None });
     }
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(db), players: vec![seat], options: GameOptions::default() });
@@ -229,7 +229,7 @@ fn map_with_gates() -> sta_content::MapDef {
     let mut map = sta_content::MapDef::empty();
     let h = (Fixed::ONE, Fixed::ZERO);
     for (i, (x, z)) in [(1000, 0), (5000, 5000), (-3000, 0), (-3000, 4000)].into_iter().enumerate() {
-        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: Some(format!("Gate{i}")) });
+        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: Some(format!("Gate{i}")), initial: None });
     }
     map
 }
@@ -321,7 +321,7 @@ fn two_map_gates_without_labels_do_not_pair() {
     let mut map = sta_content::MapDef::empty();
     let h = (Fixed::ONE, Fixed::ZERO);
     for (x, z) in [(1000, 0), (5000, 5000)] {
-        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: None });
+        map.objects.push(sta_content::MapObject { odf: "fx_gate".into(), owner: None, pos: v(x, z), heading: h, label: None, initial: None });
     }
     let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(&d), players: vec![seat], options: GameOptions::default() });

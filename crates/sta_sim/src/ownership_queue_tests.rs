@@ -439,6 +439,7 @@ fn unstarted_queue_snapshot_and_same_build_replay_continue_deterministically() {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let setup = setup(true, map);
     let content = Arc::clone(&setup.content);

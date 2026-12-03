@@ -173,6 +173,7 @@ pub(crate) fn armed() -> ScreenData {
         pos: SimVec3::from_f32([x, 0.0, z]),
         heading: (sta_sim::Fixed::from_int(h as i32), sta_sim::Fixed::ZERO),
         label: None,
+        initial: None,
     };
     map.objects.extend([ship("fx_cruiser", 0, -300.0, 0.0, 1.0), ship("fx_cruiser", 0, -300.0, 200.0, 1.0), ship("fx_frigate", 1, 500.0, 50.0, -1.0)]);
     let entry = data.maps.iter_mut().find(|m| m.def.name == map.name).expect("the fake map");

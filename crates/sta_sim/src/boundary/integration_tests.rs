@@ -197,6 +197,7 @@ fn actual_force_commands_replay_with_star1_and_current_seam() {
             pos: Vec3::ZERO,
             heading: (Fixed::ONE, Fixed::ZERO),
             label: Some("craft".into()),
+            initial: None,
         });
     let mut recording = Recorder::with_interval(&setup, 10);
     let id = EntityId(1);

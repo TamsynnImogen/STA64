@@ -44,6 +44,7 @@ fn setup() -> GameSetup {
         pos,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     })
     .collect();
     GameSetup {

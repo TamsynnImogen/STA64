@@ -24,7 +24,10 @@
 //! passes); the carrier keeps its shields; no `transporter`, `canCommandeer` or
 //! `canBeCommandeered` (every crewed craft can transport); no capture command; no
 //! planets. After an Armada I capture, what happens to production, officers and
-//! the unit cap is not established.
+//! the unit cap is not established. A boarding loss that empties the crew latches the
+//! target derelict, which empties its health pool (#1484; the latch measured on the
+//! original, the order kill-then-capture read from the executable): a unit taken by a
+//! boarding fight starts at health 0 and regenerates from there.
 //!
 //! **Allies** (Armada II family, measured on stock Armada II): the boarder's own
 //! view decides enemy or friend; a friend or ally gains crew up to its maximum
@@ -705,7 +708,10 @@ impl Sim {
         let takes = kills > now;
         let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
         let Some(t) = self.units.get_mut(p.target) else { return };
-        kill_crew(t, &mut ctx, kills);
+        // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
+        if kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat {
+            super::casualty::a1_empty_health(t);
+        }
         let emptied = t.crew.is_some_and(|c| c[0] <= Fixed::ZERO);
         if takes && survivors > Fixed::ZERO && emptied && self.capture(p.target, &p) {
             if let Some(t) = self.units.get_mut(p.target) {

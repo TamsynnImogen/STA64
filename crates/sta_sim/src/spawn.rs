@@ -72,6 +72,9 @@ impl Sim {
                 .spawn_unqueued_def(key, owner, o.pos, o.heading)
                 .expect("key resolved to a unit");
             sim.confinement.map_loaded(sim.units.get_mut(id).expect("spawned"));
+            if let Some(state) = o.initial {
+                sim.apply_initial_state(id, state);
+            }
             if let Some(label) = &o.label {
                 sim.labels.insert(id, label.clone());
             }
@@ -81,6 +84,46 @@ impl Sim {
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         (sim, warnings)
+    }
+
+    /// A map object's stored crew and hull ([`sta_content::InitialState`]) in place of its
+    /// definition's, then the derelict check the original runs on every loaded craft (read
+    /// from the executable, static; measured on Armada I: the stored derelicts load derelict).
+    /// A stored hull of 0 is a unit at health 0, alive until its next hit.
+    fn apply_initial_state(&mut self, id: EntityId, s: sta_content::InitialState) {
+        let Some(u) = self.units.get_mut(id) else { return };
+        if s.max_hull > Fixed::ZERO {
+            u.hull = [s.hull.max(crate::combat::casualty::A1_HEALTH_ZERO).min(s.max_hull), s.max_hull];
+        }
+        if let Some([_, max]) = u.crew {
+            u.crew = Some([s.crew.max(Fixed::ZERO).min(max), max]);
+            self.crew_written(id);
+        }
+    }
+
+    /// The derelict check after a unit's crew was written (a script's `SetCrew`, a map's
+    /// stored crew), where a derelict latch exists: the casualty model's profiles
+    /// (`crew_loss_on_hit`, whose `casualty::step` clears the latch) and Armada I
+    /// (`a1_compat`). Armada I's `SetCrew` runs its `CheckDerelict`, which latches under 1
+    /// crew (emptying the health pool) and clears the latch at 1 or more (read from the
+    /// executable, static; measured on the original: `SetCrew` 0 and 0.5 latch, 5 clears).
+    pub(crate) fn crew_written(&mut self, id: EntityId) {
+        let Some(db) = self.content.clone() else { return };
+        let Some(u) = self.units.get_mut(id) else { return };
+        let Some(def) = db.unit(u.def) else { return };
+        let features = db.unit_features(def);
+        if !features.crew_loss_on_hit && !features.a1_compat {
+            return;
+        }
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+        let latched = crate::combat::casualty::check_derelict(u, &mut ctx);
+        if features.a1_compat {
+            if latched {
+                crate::combat::casualty::a1_empty_health(u);
+            } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
+                crate::combat::casualty::clear_derelict(u, def, &mut ctx);
+            }
+        }
     }
 
     /// Spawn an entity at the definition's starting hull and shield strengths.
@@ -366,17 +409,10 @@ impl Sim {
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)) else {
                     return false;
                 };
-                let Some([now, max]) = u.crew else { return false };
+                let Some([_, max]) = u.crew else { return false };
                 // Cap: the current maximum crew (read from the executable, static).
-                let _ = now;
                 u.crew = Some([value.max(Fixed::ZERO).min(max), max]);
-                // Then the derelict check, only where the casualty model runs
-                // (`crew_loss_on_hit`): `casualty::step` is what clears the latch.
-                let casualty = self.content.as_deref().is_some_and(|db| db.unit(u.def).is_some_and(|d| db.unit_features(d).crew_loss_on_hit));
-                if casualty {
-                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
-                    crate::combat::casualty::check_derelict(u, &mut ctx);
-                }
+                self.crew_written(id);
                 true
             }
             Edit::MaxHull(id, v) => self.edit_max_hull(id, v),
@@ -465,6 +501,7 @@ mod tests {
             pos,
             heading: (Fixed::ONE, Fixed::ZERO),
             label: None,
+            initial: None,
         }
     }
 

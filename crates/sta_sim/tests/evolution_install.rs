@@ -37,6 +37,7 @@ fn game(db: Arc<ContentDb>, embryo_odf: &str, embryo_at: Vec3) -> (Sim, sta_core
             pos: embryo_at,
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         }],
         ..MapDef::empty()
     };

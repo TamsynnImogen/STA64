@@ -58,6 +58,7 @@ fn federation_research_uses_the_installed_socket_and_tech_tree() {
             pos: Vec3::ZERO,
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         }],
         ..MapDef::empty()
     };
@@ -168,6 +169,7 @@ fn federation_ship_upgrade_advances_the_authored_button_and_socket() {
             objects: vec![MapObject {
                 odf: station_odf, owner: Some(0), pos: Vec3::ZERO,
                 heading: (Fixed::ZERO, Fixed::ONE), label: None,
+                initial: None,
             }],
             ..MapDef::empty()
         }),

@@ -228,6 +228,7 @@ pub fn two_bases() -> MapDef {
         pos: v(0, 0, 0),
         heading: (Fixed::ZERO, Fixed::ONE),
         label: Some("moon".into()),
+        initial: None,
     }];
     map.regions = vec![
         Region {

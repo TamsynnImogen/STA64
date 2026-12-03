@@ -18,6 +18,7 @@ fn scene() -> Sim {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 13,

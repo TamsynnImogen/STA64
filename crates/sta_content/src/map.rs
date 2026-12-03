@@ -118,6 +118,36 @@ pub struct MapObject {
     pub heading: (Fixed, Fixed),
     /// The map's label for it (missions find objects by label).
     pub label: Option<String>,
+    /// The crew and hull the map gives it in place of its definition's, when the map stores
+    /// them (Armada I mission maps: see [`InitialState`]).
+    pub initial: Option<InitialState>,
+}
+
+/// What a placed craft or station starts with when the map says so.
+///
+/// Armada I mission maps store each craft's crew, health ratio and maximum health; the
+/// original loads the maximum from the map, the health as `maximum x ratio` (a ratio above 1
+/// is taken as 1) and the crew as stored, then runs its derelict check (read from the
+/// executable, static). Their derelicts are stored with crew 0 and health 0, and load that way
+/// in the original (measured).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InitialState {
+    pub crew: Fixed,
+    /// Current hull; may be 0.
+    pub hull: Fixed,
+    pub max_hull: Fixed,
+}
+
+impl InitialState {
+    /// From an Armada I craft's stored values; `None` when the stored maximum health is not
+    /// positive (no stock map has one).
+    fn from_a1(s: &sta_bzn::a1::A1CraftState) -> Option<InitialState> {
+        (s.max_health > 0.0).then(|| InitialState {
+            crew: fx(s.crew.max(0.0)),
+            hull: fx(s.max_health * s.health_ratio.clamp(0.0, 1.0)),
+            max_hull: fx(s.max_health),
+        })
+    }
 }
 
 /// What a region does to things inside it.
@@ -413,6 +443,7 @@ impl MapDef {
                         pos,
                         heading: unit_xz(t[6], t[8]),
                         label: text(&o.label),
+                        initial: o.a1_state.as_ref().and_then(InitialState::from_a1),
                     });
                     counts.objects += 1;
                 }
@@ -789,6 +820,26 @@ mod tests {
         assert_eq!(m.starts.iter().map(|s| s.slot).collect::<Vec<_>>(), [0, 1]);
         b.start_locs.clear();
         assert!(MapDef::from_bzn(&b, &db).0.starts.is_empty());
+    }
+
+    /// #1484: an Armada I craft's stored crew and health become the object's initial state:
+    /// health = maximum x ratio, a ratio above 1 taken as 1; nothing for an object without them.
+    #[test]
+    fn an_armada_one_craft_carries_its_stored_crew_and_health() {
+        let db = crate::fake::db();
+        let mut b = sample();
+        let craft = |crew, health_ratio, max_health| Some(sta_bzn::a1::A1CraftState { crew, health_ratio, max_health });
+        b.objects[1].a1_state = craft(0.0, 0.0, 250.0);
+        let station = |m: &MapDef| m.objects.iter().find(|o| o.odf == "fx_station").unwrap().initial;
+        let at = |c: i32, h: i32, m: i32| Some(InitialState { crew: Fixed::from_int(c), hull: Fixed::from_int(h), max_hull: Fixed::from_int(m) });
+        assert_eq!(station(&MapDef::from_bzn(&b, &db).0), at(0, 0, 250));
+        b.objects[1].a1_state = craft(30.0, 0.5, 250.0);
+        assert_eq!(station(&MapDef::from_bzn(&b, &db).0), Some(InitialState { crew: Fixed::from_int(30), hull: fx(125.0), max_hull: Fixed::from_int(250) }));
+        b.objects[1].a1_state = craft(30.0, 3.0, 250.0);
+        assert_eq!(station(&MapDef::from_bzn(&b, &db).0), at(30, 250, 250));
+        b.objects[1].a1_state = craft(30.0, 1.0, 0.0);
+        assert_eq!(station(&MapDef::from_bzn(&b, &db).0), None, "no positive maximum");
+        assert_eq!(station(&MapDef::from_bzn(&sample(), &db).0), None);
     }
 
     #[test]

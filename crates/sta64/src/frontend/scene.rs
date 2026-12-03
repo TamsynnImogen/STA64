@@ -947,7 +947,7 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
         let heading = (Fixed::from_f64(yaw.sin() as f64), Fixed::from_f64(yaw.cos() as f64));
         lo =sta_sim::Vec3 { x: lo.x.min(pos.x), y: lo.y.min(pos.y), z: lo.z.min(pos.z) };
         hi = sta_sim::Vec3 { x: hi.x.max(pos.x), y: hi.y.max(pos.y), z: hi.z.max(pos.z) };
-        placed.push((i, MapObject { odf, owner: Some(0), pos, heading, label: Some(s.name.clone()) }));
+        placed.push((i, MapObject { odf, owner: Some(0), pos, heading, label: Some(s.name.clone()), initial: None }));
     }
     map.bounds = (lo, hi);
     map.objects = placed.iter().map(|(_, o)| o.clone()).collect();
