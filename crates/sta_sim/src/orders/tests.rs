@@ -170,17 +170,52 @@ fn attack_at_a_point_flies_there_firing_nothing_then_stops() {
     sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(100, 600), AHEAD).unwrap();
     let go = order(1, 0, Order::AttackPoint { units: vec![s], at: v(0, 1500) });
     let mut fired_on_the_way = 0;
+    let mut top = Fixed::ZERO;
     let mut ev = Vec::new();
     for i in 0..(60 * HZ) {
         ev.extend(WorldSource::step(&mut sim, &if i == 0 { vec![go.clone()] } else { vec![] }).events);
         if sim.scripted.job(s).is_some() {
             fired_on_the_way = fired_by(&ev, s);
         }
+        top = top.max(sim.unit(s).unwrap().speed);
     }
     assert_eq!(fired_on_the_way, 0);
+    // At combat speed, not impulse (stock, measured).
+    let combat = sim.unit(s).unwrap().stats.combat_speed;
+    assert!(combat < sim.unit(s).unwrap().stats.max_speed && top > Fixed::ZERO && top <= combat, "top {top:?}, combat {combat:?}");
     assert!(sim.scripted.job(s).is_none());
     let d = flat(pos(&sim, s), v(0, 1500));
     assert!(d <= n(360) && d > n(150), "stopped {d:?} from the point");
+}
+
+/// #1151: the player's armed Attack on open space is an attack at that point. An unarmed craft
+/// in the selection drops it and keeps its course; the order replays and survives a snapshot.
+#[test]
+fn a_players_attack_at_a_point_leaves_unarmed_craft_alone_and_replays() {
+    let make = || {
+        let (mut sim, db) = game_on(3000);
+        let armed = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let unarmed = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), v(200, 0), AHEAD).unwrap();
+        sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(100, 600), AHEAD).unwrap();
+        run(&mut sim, vec![order(1, 0, Order::move_to(vec![unarmed], v(200, -1500), false))], 1);
+        let ev = run(&mut sim, vec![order(1, 1, Order::AttackPoint { units: vec![armed, unarmed], at: v(0, 1500) })], 4 * HZ);
+        assert!(matches!(sim.scripted.job(armed), Some(crate::orders::Job::AttackPoint { .. })));
+        assert!(sim.scripted.job(unarmed).is_none(), "an unarmed craft drops the attack");
+        assert_eq!(sim.unit(unarmed).unwrap().target, Some(v(200, -1500)), "and keeps its course");
+        assert_eq!(fired_by(&ev, armed), 0, "fires nothing on the way");
+        (sim, db)
+    };
+    let (mut x, db) = make();
+    let (mut y, _) = make();
+    assert_eq!(x.digest(), y.digest());
+    let mut z = Sim::from_snapshot(&x.snapshot(), Some(db)).unwrap();
+    assert_eq!(z.digest(), x.digest());
+    for tick in 0..(40 * HZ) {
+        let (a, b, c) = (x.step(&[]), y.step(&[]), z.step(&[]));
+        assert_eq!(a.view.digest, b.view.digest, "tick {tick}");
+        assert_eq!(a.view.digest, c.view.digest, "tick {tick}");
+    }
+    assert_eq!(x.snapshot(), z.snapshot());
 }
 
 #[test]
