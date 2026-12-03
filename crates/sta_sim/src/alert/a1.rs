@@ -15,7 +15,7 @@
 //! - **Alert order**: yellow and green cancel the current attack; red keeps it.
 //! - Idle craft do not travel to help others at any level (`idle_assist` is off).
 //! - **Computer seats engage** (#1483; read from the executable, static, and
-//!   measured): an idle craft of a computer seat at red, not cloaked, whose class
+//!   measured): an idle craft of a computer seat at red, not cloaked, not derelict, whose class
 //!   `canAttack` (default 1) and that has a weapon that is not switched off
 //!   (`WEAPONS_OFF`, as for the assist; a weapons-off nebula is no such switch,
 //!   measured: the craft still answers from inside), takes an attack order on the
@@ -106,6 +106,7 @@ impl Sim {
                     && !u.flags.contains(UnitFlags::CLOAKED)
                     && !u.flags.contains(UnitFlags::DYING)
                     && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !self.subsystems.get(u.id).is_some_and(|r| r.derelict)
                     && u.target.is_none()
                     && self.weapons.attack_of(u.id).is_none()
                     && self.scripted.job(u.id).is_none()
