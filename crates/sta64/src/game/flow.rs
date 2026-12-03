@@ -285,6 +285,12 @@ fn drive_load(
                 if let Some(i) = b.maps.iter().position(|n| *n == m.setup.map.name) {
                     b.index = i;
                     b.dirty = true;
+                } else if super::random_map::seed(&m.setup.map.name).is_some()
+                    && m.setup.content.profile() == sta_content::Profile::Sta2Classic
+                {
+                    b.maps.push(m.setup.map.name.clone());
+                    b.index = b.maps.len() - 1;
+                    b.dirty = true;
                 } else {
                     let name = m.setup.map.name.clone();
                     warn!("start: {name} is not in the mount");
@@ -489,6 +495,10 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
         if map.slots() >= 2 {
             maps.push(map);
         }
+    }
+    if db.profile() == sta_content::Profile::Sta2Classic {
+        let seed = crate::frontend::screens::menu_random() as u32;
+        maps.push(MapEntry::new(super::random_map::preview(vfs, &index, &db, seed)));
     }
     let data_dir = install_root.map(|r| if r.join("Data").is_dir() { r.join("Data") } else { r.to_path_buf() });
     let (mods, notes) = data_dir.as_deref().map(ScreenData::mods_in).unwrap_or_default();

@@ -418,7 +418,7 @@ fn track_scroll(mut boxes: Query<(&ScrollBox, &ComputedNode, &mut ScrollPosition
     }
 }
 
-fn menu_random() -> u64 {
+pub(crate) fn menu_random() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
     crate::clock::splitmix64(now)
 }
@@ -428,7 +428,7 @@ pub(crate) fn on_buttons(
     mut clicks: MessageReader<ButtonClicked>,
     acts: Query<&Act>,
     mut next: ResMut<NextState<Screen>>,
-    data: Res<ScreenData>,
+    mut data: ResMut<ScreenData>,
     draft: Option<ResMut<SetupDraft>>,
     mut browse: ResMut<Browse>,
     mut selected: ResMut<SelectedMod>,
@@ -440,7 +440,7 @@ pub(crate) fn on_buttons(
     mut notices: Option<ResMut<Messages<crate::ui::notices::Notice>>>,
     launch_options: Res<ModLaunchOptions>,
     flow: Option<Res<crate::game::flow::FlowConfig>>,
-    (mut open_editor, picker): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>),
+    (mut open_editor, picker, mounted): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>, Option<Res<crate::viewer::Mounted>>),
 ) {
     use crate::ui::notices::{Notice, Severity};
     let Some(mut draft) = draft else { return };
@@ -460,7 +460,15 @@ pub(crate) fn on_buttons(
                 }
             }
             Act::PickMap => {
+                if let Some(mount) = &mounted
+                    && let Some(row) = data.maps.iter().position(|map| crate::game::random_map::seed(&map.def.name).is_some())
+                {
+                    let (index, _) = sta_content::OdfIndex::build(&mount.0);
+                    let map = crate::game::random_map::preview(&mount.0, &index, &data.content, menu_random() as u32);
+                    data.maps[row] = MapEntry::new(map);
+                }
                 browse.map = draft.map;
+                browse.lobby_maps = false;
                 *map_return = MapReturn::default();
                 next.set(Screen::MapSelect);
             }

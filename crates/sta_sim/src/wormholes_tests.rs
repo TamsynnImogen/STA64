@@ -373,6 +373,35 @@ fn a_map_partner_wins_over_the_creation_order_neighbour() {
 }
 
 #[test]
+fn armada_two_uses_both_authored_pairs_and_keeps_them_on_load() {
+    let d = db(false);
+    let (mut sim, g, a) = linked_world(&d, &[(0, Some(2)), (1, Some(3)), (2, Some(0)), (3, Some(1))]);
+    let expected = [(g[0], g[2]), (g[1], g[3]), (g[2], g[0]), (g[3], g[1])];
+    assert_eq!(sim.gate_pairs(), expected);
+    let loaded = Sim::from_snapshot(&sim.snapshot(), Some(d)).unwrap();
+    assert_eq!(loaded.gate_pairs(), expected);
+    let at = send_a_onto(&mut sim, a, 1000, 0);
+    assert!(near(at, -3000, 0), "actual exit: {at:?}");
+    sim.despawn(g[2], None);
+    assert_eq!(sim.gate_pairs(), [(g[1], g[3]), (g[3], g[1])]);
+}
+
+#[test]
+fn installed_armada_two_mission_loads_multiple_pairs() {
+    let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else { return };
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    let bytes = vfs.read("bzn/a2_kling10.bzn").unwrap().unwrap();
+    let bzn = sta_bzn::parse(&bytes).unwrap();
+    let (map, _) = sta_content::MapDef::from_bzn_in(&bzn, &db, &vfs, &index);
+    assert_eq!(map.wormhole_links.len(), 4);
+    let sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map), content: Arc::new(db),
+        players: Vec::new(), options: GameOptions::default() });
+    assert_eq!(sim.gate_pairs().len(), 4);
+}
+
+#[test]
 fn a_one_way_or_null_map_partner_is_kept_as_the_file_gives_it() {
     let d = db(true);
     // The fourth names the first, which still names the second (creation order); the third names

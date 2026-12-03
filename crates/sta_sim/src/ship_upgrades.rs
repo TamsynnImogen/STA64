@@ -53,7 +53,13 @@ impl ShipUpgrades {
                 UpgradeSystem::LifeSupport => Effect::LifeSupport,
                 UpgradeSystem::Sensors => Effect::Sensors,
             };
-            upgrades.set(owner, effect, tier, pod.multiplier);
+            if db.profile() == Profile::Sta2Classic && pod.system == UpgradeSystem::Engines {
+                // Completed pods arrive in entity order. In stock the newest
+                // completed engine pod writes the shared team modifier (static).
+                upgrades.0.entry(owner).or_default()[Effect::Engines as usize] = Some((tier, pod.multiplier));
+            } else {
+                upgrades.set(owner, effect, tier, pod.multiplier);
+            }
             // The native replacement keeps the first shield/weapon upgrade's
             // separate stat while the later pod in that chain remains held.
             let earlier_effect = match effect {
@@ -210,6 +216,21 @@ mod tests {
     fn spawn(sim: &mut Sim, name: &str, player: u8, x: i32) -> EntityId {
         let key = sim.content().unwrap().key(name).unwrap();
         sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    }
+
+    #[test]
+    fn stock_engine_slot_uses_the_latest_pod_even_when_its_tier_is_lower() {
+        let db = ContentDb::builder().profile(Profile::Sta2Classic)
+            .unit(pod("engine_two", UpgradeSystem::Engines, 2, 1.25))
+            .unit(pod("engine_three", UpgradeSystem::Engines, 3, 1.5))
+            .build().unwrap();
+        let player = PlayerId(0);
+        let two = db.key("engine_two").unwrap();
+        let three = db.key("engine_three").unwrap();
+        for (first, last, expected) in [(three, two, 1.25), (two, three, 1.5)] {
+            let upgrades = ShipUpgrades::from_defs(&db, [(player, first), (player, last)].into_iter());
+            assert_eq!(upgrades.multiplier(player, Effect::Engines), Fixed::from_f64(expected));
+        }
     }
 
     #[test]

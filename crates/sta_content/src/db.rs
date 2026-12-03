@@ -847,7 +847,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
@@ -1030,6 +1030,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
                 .opt_fixed("speed_limit", n.speed_limit)
                 .opt_fixed("max_speed_fraction", n.max_speed_fraction),
         ));
+    }
+    if let Some(hole) = u.black_hole {
+        c.list("black_hole", [hole.radius, hole.event_radius, hole.force].map(fixed_text));
     }
     if u.system_hit_points.iter().any(|f| *f != Fixed::ZERO) {
         c.list("system_hit_points", u.system_hit_points.map(fixed_text));
@@ -1509,7 +1512,21 @@ fn condition_text(c: &crate::Condition) -> String {
     match c {
         C::Have { odf, must_not: false } => format!("have:{}", quoted(odf)),
         C::Have { odf, must_not: true } => format!("lack:{}", quoted(odf)),
-        C::Ally(r) => format!("ally:{}", quoted(r)),
+        C::OtherTeam(requirement) => {
+            let kind = if requirement.ally { "ally" } else { "enemy" };
+            if requirement.ally && requirement.objects.is_empty()
+                && let Some(race) = &requirement.race
+            {
+                return format!("ally:{}", quoted(race));
+            }
+            let race = requirement.race.as_deref().map_or_else(|| "-".into(), quoted);
+            let objects = requirement.objects.iter().map(|(odf, absent)| {
+                format!("{}:{}", if *absent { "lack" } else { "have" }, quoted(odf))
+            });
+            let mut fields = Canon::new();
+            fields.raw("race", &race).list("objects", objects);
+            format!("{kind}:{}", group(&mut fields))
+        }
         C::Race(r) => format!("race:{}", quoted(r)),
         // The tooltips are display text.
         C::Unique { max, .. } => format!("unique:{max}"),

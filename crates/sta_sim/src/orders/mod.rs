@@ -52,6 +52,7 @@
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
 mod guard;
+pub use guard::can_guard_kind;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -339,6 +340,9 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
+                if player.is_player() && self.armada1() {
+                    self.order_alert(player, &ids, crate::command::AlertState::Red);
+                }
                 for &id in &ids {
                     self.set_target(id, None);
                     self.scripted.rows.insert(id, Job::Guard { ward: *ward });

@@ -672,6 +672,7 @@ pub struct ActiveMod(pub Option<String>);
 pub struct Browse {
     /// Map select: index into [`ScreenData::maps`].
     pub map: usize,
+    pub(crate) lobby_maps: bool,
     /// Mod select: 0 is the base game, `n` is `mods[n - 1]`.
     pub mod_row: usize,
     pub mod_no_intro: bool,

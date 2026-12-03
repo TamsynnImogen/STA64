@@ -19,31 +19,41 @@
 //! when that enemy dies, is not seen or leaves the leash. Anything else in
 //! range is left to the fire at targets of opportunity every moving or idle
 //! craft has. The order ends (the craft stops) when the ward is gone, dying or
-//! no craft. A player may guard an own or allied craft; scripts and the bench
-//! any craft. Self-guarding is refused.
+//! no valid ward. A player may guard an own or friendly craft. Armada I also
+//! allows stations and neutral resources, as described in the game manual.
+//! Self-guarding is refused.
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::{db_radius, flat};
 use crate::combat::targeting;
 use crate::movement::approach;
 use crate::relations::Diplomacy;
+use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
 /// The smallest station distance from the ward (authored, not measured).
 pub const MIN_SPACING: i32 = 100;
 
+/// Armada II's script order uses craft. Armada I's player order can also use
+/// stationary targets, including a starbase or an asteroid (game manual).
+pub fn can_guard_kind(profile: Profile, kind: EntityKind) -> bool {
+    kind == EntityKind::Craft || (profile == Profile::Sta1Classic && matches!(kind, EntityKind::Station | EntityKind::Resource))
+}
+
 impl Sim {
-    /// The ward as a live craft (hull left, a craft).
+    /// The ward as a live object eligible for this profile.
     fn live_ward(&self, ward: EntityId) -> Option<&Entity> {
-        self.units.get(ward).filter(|w| w.kind == EntityKind::Craft && w.hull[0] > Fixed::ZERO)
+        let profile = self.content.as_deref().map_or(Profile::Native, ContentDb::profile);
+        self.units.get(ward).filter(|w| can_guard_kind(profile, w.kind) && w.hull[0] > Fixed::ZERO
+            && !w.flags.contains(UnitFlags::DYING) && !w.is_unfinished())
     }
 
     /// The crafts of `ids` (already the ones `player` may give a scripted order)
     /// that may guard `ward`: not the ward itself, and for a player's seat not
-    /// an enemy's ward. Empty when the ward is not a live craft.
+    /// an enemy's ward.
     pub(super) fn guard_takers(&self, player: PlayerId, ids: Vec<EntityId>, ward: EntityId) -> Vec<EntityId> {
         let Some(w) = self.live_ward(ward) else { return Vec::new() };
         let dip = Diplomacy::new(&self.players, &self.relations);

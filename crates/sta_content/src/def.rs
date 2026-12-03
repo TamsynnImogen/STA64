@@ -566,6 +566,8 @@ pub struct UnitDef {
     /// What a `nebula_obj` does to the craft inside it (SIM-75); `None` for
     /// every other class.
     pub nebula_effects: Option<NebulaEffects>,
+    /// Armada I map black-hole gravity and capture parameters.
+    pub black_hole: Option<BlackHoleDef>,
     pub special_hazard: Option<crate::stock_special::Hazard>,
     /// `avoidMe = 1`: other units steer around and keep out of this one
     /// (moons and balls in Fleet Operations, SIM-21).
@@ -828,6 +830,7 @@ impl UnitDef {
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
             nebula_effects: None,
+            black_hole: None,
             special_hazard: None,
             avoid_me: false,
             hidden: false,
@@ -838,6 +841,13 @@ impl UnitDef {
             raw: Arc::new(raw),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlackHoleDef {
+    pub radius: Fixed,
+    pub event_radius: Fixed,
+    pub force: Fixed,
 }
 
 /// How a weapon delivers damage.

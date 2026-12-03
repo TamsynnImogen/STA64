@@ -1060,22 +1060,6 @@ fn rebuild(
         let bzn = format!("bzn/{name}.bzn");
         if vfs.0.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
     });
-    let bytes = match crate::editor::read_map(&vfs.0, &path) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            catalogue.report("Cannot open map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
-    let map = match sta_bzn::parse(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            catalogue.report("Cannot read map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
     // The sim's side: the mount's content, the map converted to a `MapDef`, a
     // `GameSetup` and the sim from it.
     let (content, index, races) = match catalogue.content(&vfs.0) {
@@ -1083,6 +1067,28 @@ fn rebuild(
         Err(e) => {
             browser.info = format!("{header}\ncontent: {e}");
             return;
+        }
+    };
+    let random = (!authoring && content.profile() == sta_content::Profile::Sta2Classic)
+        .then(|| crate::game::random_map::seed(&name)).flatten();
+    let (map, source_bytes) = if let Some(seed) = random {
+        (crate::game::random_map::generate(&vfs.0, &index, &content, seed), None)
+    } else {
+        let bytes = match crate::editor::read_map(&vfs.0, &path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                catalogue.report("Cannot open map", &format!("{path}: {e}"));
+                browser.info = format!("{header}\n{e}");
+                return;
+            }
+        };
+        match sta_bzn::parse(&bytes) {
+            Ok(map) => (map, Some(bytes)),
+            Err(e) => {
+                catalogue.report("Cannot read map", &format!("{path}: {e}"));
+                browser.info = format!("{header}\n{e}");
+                return;
+            }
         }
     };
     // A match from the multiplayer lobby (INT-M5): the sim is the host's `Start` over this
@@ -1166,7 +1172,9 @@ fn rebuild(
     // HUD reads them). A map without names gives an empty table.
     let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of(&map, sim.labels.iter().map(|(id, l)| (id, l.as_str())));
     let mut placed = Placed::of(&sim);
-    if authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)) {
+    if let Some(bytes) = source_bytes
+        && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
+    {
         let mut source_placements = Placed::of(&sim);
         let ids = map.objects.iter().enumerate().filter_map(|(index, object)| {
             let key = content.key(&object.odf)?;

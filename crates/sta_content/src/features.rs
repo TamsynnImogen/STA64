@@ -77,8 +77,8 @@ pub struct Features {
     /// (SIM-34; measured on stock A2 and Roots).
     pub pd_energy: bool,
     /// Point defence fires through one per-weapon timer that may go into debt
-    /// (the Roots engine, SIM-34; measured). Off: no rate limit once
-    /// `pd_energy` is on.
+    /// (the Roots engine, SIM-34; measured). Stock point-defence lasers fire
+    /// without that limit. Fleet Ops ordnance defence uses a regular cooldown.
     pub pd_debt_timer: bool,
     /// Weapons start with a random initial reload and every shot reloads
     /// `shotDelay` plus 0 to 5 % jitter; special orders are refused while
@@ -96,8 +96,8 @@ pub struct Features {
     /// life-support drain and the derelict latch. Off: a hit is shields, then
     /// hull. On in every Armada II family profile (the stock routines run
     /// under `FleetOpsHook.dll` too, read from the executable, static; the
-    /// profiles differ only by data keys); off for Native (turning it on would re-pin every golden digest) and for A1, whose
-    /// executable was not analysed.
+    /// profiles differ by data keys). Armada I uses the original single health
+    /// pool with its own crew-loss law. Native uses the simple hit model.
     pub crew_loss_on_hit: bool,
     /// An attack approach stops `0.2 W + 5` inside weapon range, or 80 from
     /// 100 up (the Roots engine, SIM-36; read from the executable, measured).
@@ -130,28 +130,25 @@ pub struct Features {
     pub assist_on_ally_fire: bool,
     /// A shot at a moving craft can miss (SIM-73): `hitChance`, its row for
     /// the target's ODF and the to-hit modifiers decide (`sta_sim::combat::hit_roll`;
-    /// read from the stock Armada II executable, static, not measured). Off
-    /// everywhere until measured: every shot hits.
+    /// read from the stock Armada II executable, static). Enabled in stock Armada II.
     pub weapon_hit_roll: bool,
     /// A hit does the ordnance's `damageBase` row for the target's ODF when it
-    /// has one (SIM-73; read from the executable, static, not measured). Off
-    /// everywhere until measured: the plain `damageBase`.
+    /// has one (SIM-73; read from the executable, static). Enabled in stock Armada II.
     pub weapon_target_damage: bool,
     /// A weapon fires only at what its target masks allow (SIM-73):
     /// `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`,
     /// `targetAlliedBuildings`, `targetEnemyPlanetsOnly`, `targetLocation` and
     /// the shooter's `canAttackPlanets` / `canOnlyAttackPlanets`
     /// (`sta_sim::combat::hit_roll::can_target`; read from the stock Armada II
-    /// executable, static, not measured). Off everywhere until measured.
+    /// executable, static). Enabled in stock Armada II.
     pub weapon_target_masks: bool,
     /// SIM-46 (Roots): a carrier whose `weldingAnimSpeed` is 0 may be ordered
     /// to transport attack a target that still has shields; never by an AI
     /// seat. On in Fo4 (the Roots engine); off elsewhere.
     pub transport_attack_by_weld: bool,
     /// A fully cloaked craft fires only its weapons with `cloakEnable` set
-    /// (SIM-73; read from the stock Armada II executable, static, not
-    /// measured). Off everywhere until measured: the cloak device's
-    /// `disableWeapons` alone decides.
+    /// (SIM-73; read from the stock Armada II executable, static). Enabled in
+    /// stock Armada II. Other profiles use the cloak device's `disableWeapons`.
     pub weapon_cloak_fire: bool,
     /// A weapon whose `crewAffectsWeaponDelay` is on (default) reloads
     /// `weaponYellow` / `weaponRed` times slower at yellow / red crew status

@@ -223,10 +223,15 @@ impl Sim {
     /// A yard `ship` (owned by `owner`) may repair at.
     pub(super) fn repair_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
+            let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
+                crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner)
+            } else {
+                self.repair_team(y.owner, owner)
+            };
             y.kind == EntityKind::Station
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
-                && self.repair_team(y.owner, owner)
+                && friendly
                 && db.unit(y.def).is_some_and(|d| d.repair.repair_facility == Some(true))
         })
     }
@@ -302,7 +307,11 @@ impl Sim {
                             queued: self.repairs.len_at(y.id),
                         })
                         .collect();
-                    select_a2_yard(&candidates, speed)
+                    if db.profile() == sta_content::Profile::Sta1Classic {
+                        candidates.into_iter().min_by_key(|candidate| (candidate.surface_distance, candidate.id)).map(|candidate| candidate.id)
+                    } else {
+                        select_a2_yard(&candidates, speed)
+                    }
                 }
             };
             let Some(y) = chosen else { continue };

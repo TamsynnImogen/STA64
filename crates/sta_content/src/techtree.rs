@@ -15,8 +15,7 @@
 //! A `.tt` entry's prerequisites become one [`Requirement`] of
 //! [`Condition::Have`]s, so there is a single evaluator ([`TechTree::availability`]).
 //!
-//! How the XML is read (inferred from the installed files; the game's own
-//! code was not consulted):
+//! How the XML is read (from installed data and the original team requirement evaluator):
 //!
 //! - Requirements of an object without a `logicGroups` attribute must all
 //!   hold. Requirements sharing a `logicGroups` value form one group whose
@@ -26,7 +25,7 @@
 //! - A requirement's conditions all hold together. `race="x"` on a
 //!   requirement is a condition too: the player must be race `x`.
 //! - `<obj>` needs the named ODF owned (`mustNotHave="true"` inverts it),
-//!   `<ally race=…>` needs an ally of that race, `<capList>` names a
+//!   `<ally>` and `<enemy>` test one other team and its holdings, `<capList>` names a
 //!   `<capacitylist>`: it holds while the owned members' `capValue`s, each
 //!   times its count, sum to less than `maxCapValue`. `<cap/>` with no list
 //!   is a unique-research cap: the object itself counts against its own
@@ -63,14 +62,30 @@ pub enum Condition {
     /// The player owns (or is building, as the caller counts) the ODF.
     /// `must_not`: it must not.
     Have { odf: String, must_not: bool },
-    /// The player has an ally of this race.
-    Ally(String),
+    /// One other team must satisfy all of these conditions.
+    OtherTeam(TeamRequirement),
     /// The player is this race.
     Race(String),
     /// Unique research: the object counts against its own cap.
     Unique { max: i64, tooltip: String, tooltip_reached: String, tooltip_over: String },
     /// A named [`CapacityList`] still has room.
     CapList(String),
+}
+
+/// A Fleet Operations `<ally>` or `<enemy>` requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamRequirement {
+    pub ally: bool,
+    pub race: Option<String>,
+    /// Required ODF stems and their `mustNotHave` flags.
+    pub objects: Vec<(String, bool)>,
+}
+
+impl TeamRequirement {
+    /// Check the holdings of a single qualifying team.
+    pub fn matches_objects(&self, has: impl Fn(&str) -> bool) -> bool {
+        self.objects.iter().all(|(odf, must_not)| has(odf) != *must_not)
+    }
 }
 
 /// A set of conditions that hold together.
@@ -139,6 +154,11 @@ pub trait TechState {
     fn race(&self) -> &str;
     /// Whether the player has an ally of this race.
     fn has_ally(&self, race: &str) -> bool;
+    /// Whether one live other team meets the full requirement.
+    fn has_other_team(&self, requirement: &TeamRequirement) -> bool {
+        requirement.ally && requirement.objects.is_empty()
+            && requirement.race.as_deref().is_some_and(|race| self.has_ally(race))
+    }
 }
 
 /// A [`TechState`] held as plain data.
@@ -190,6 +210,8 @@ pub enum Unmet {
     Forbidden(String),
     /// Needs an ally of this race.
     NoAlly(String),
+    /// Needs an enemy of this race with the required holdings.
+    NoEnemy(String),
     /// Only this race can build it.
     WrongRace(String),
     /// A capacity list is full.
@@ -616,9 +638,10 @@ impl TechTree {
                         out.push(Unmet::Missing(odf.clone()));
                     }
                 }
-                Condition::Ally(race) => {
-                    if !state.has_ally(race) {
-                        out.push(Unmet::NoAlly(race.clone()));
+                Condition::OtherTeam(requirement) => {
+                    if !state.has_other_team(requirement) {
+                        let race = requirement.race.clone().unwrap_or_default();
+                        out.push(if requirement.ally { Unmet::NoAlly(race) } else { Unmet::NoEnemy(race) });
                     }
                 }
                 Condition::Race(race) => {
@@ -1035,10 +1058,18 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         for c in &r.children {
             match c.name.as_str() {
                 "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false) }),
-                "ally" => match c.attr("race") {
-                    Some(race) => req.conditions.push(Condition::Ally(race.trim().to_ascii_lowercase())),
-                    None => warnings.push(Warning::new(name, format!("{odf}: <ally> without race"))),
-                },
+                "ally" | "enemy" => {
+                    let race = c.attr("race").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
+                    let mut objects = Vec::new();
+                    for child in &c.children {
+                        if child.name == "obj" {
+                            objects.push((stem(&child.text), child.flag("mustNotHave", false)));
+                        } else {
+                            warnings.push(Warning::new(name, format!("{odf}: unknown team requirement element <{}>", child.name)));
+                        }
+                    }
+                    req.conditions.push(Condition::OtherTeam(TeamRequirement { ally: c.name == "ally", race, objects }));
+                }
                 "capList" => req.conditions.push(Condition::CapList(c.text.trim().to_ascii_lowercase())),
                 "cap" => req.conditions.push(Condition::Unique {
                     max: int_attr(name, c, "maxCapValue", warnings).unwrap_or(1),

@@ -254,6 +254,48 @@ pub(crate) fn start(app: &mut App, setup: GameSetup, speed: MatchSpeed) {
     settle(app, 3);
 }
 
+#[test]
+fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
+    let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else { return };
+    let root = std::path::Path::new(&root);
+    let mount = sta_vfs::Vfs::mount_install(root, None).unwrap();
+    let mut catalogue = crate::map::Catalogue::default();
+    let mut screens = crate::game::flow::front_end_data(&mount, &mut catalogue, Some(root)).unwrap().screens;
+    let row = screens.maps.iter().position(|entry| crate::game::random_map::seed(&entry.def.name).is_some()).unwrap();
+    let mut draft = crate::frontend::screens::SetupDraft::new(&screens);
+    draft.set_map(&screens, row);
+    let mut setup = draft.to_setup(&screens).unwrap();
+    let name = setup.map.name.clone();
+    assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());
+    setup.content = crate::map::with_map_tech_tree(setup.content, &mount, "tech1.tt", &name, false);
+
+    let dir = temp_dir("random-map");
+    let mut a = app(&dir, false);
+    a.world_mut().remove_resource::<MapFiles>();
+    a.insert_resource(Mounted(mount)).insert_resource(screens.clone());
+    start(&mut a, setup, MatchSpeed::Normal);
+    run(&mut a, 5);
+    let digest = a.world().resource::<SimLink>().real_curr().digest;
+    a.world_mut().write_message(SaveMatch { description: "Random map".into(), overwrite: None });
+    a.update();
+    let saved = drain::<SaveOutcome>(&mut a);
+    let [SaveOutcome::Saved { path, .. }] = saved.as_slice() else { panic!("{saved:?}") };
+
+    screens.maps.remove(row);
+    a.insert_resource(screens);
+    a.world_mut().write_message(LoadMatch { path: path.clone() });
+    let mut outcome = Vec::new();
+    for _ in 0..300 {
+        a.update();
+        outcome.extend(drain::<LoadOutcome>(&mut a));
+        if !outcome.is_empty() { break; }
+    }
+    assert!(matches!(outcome.as_slice(), [LoadOutcome::Loaded { tick: 5, .. }]), "{outcome:?}");
+    assert_eq!(a.world().resource::<SimLink>().real_curr().digest, digest);
+    assert_eq!(a.world().resource::<ActiveMatch>().setup.map.name, name);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The scripted orders: a move for everything, a stop, a second move, at fixed ticks.
 fn script(link: &mut SimLink, tick: u64) {
     let me = link.player();

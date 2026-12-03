@@ -72,7 +72,8 @@ mod pd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use sta_content::{Aip, Availability, ContentDb, Owned, Profile, Unmet, WeaponKind};
+use sta_content::techtree::TeamRequirement;
+use sta_content::{Aip, Availability, ContentDb, Owned, Profile, TechState, Unmet, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::command::{Command, CommandKind, Order};
@@ -239,7 +240,7 @@ fn armed_craft(db: &ContentDb, key: ContentKey) -> bool {
     })
 }
 
-fn produces_armed_craft(db: &ContentDb, state: &Owned, producer: ContentKey) -> bool {
+fn produces_armed_craft(db: &ContentDb, state: &impl TechState, producer: ContentKey) -> bool {
     let Some(unit) = db.unit(producer) else { return false };
     match db.tech_tree() {
         Some(tree) => tree.build_options(db, &unit.odf, state, true).iter().any(|option| {
@@ -313,6 +314,35 @@ struct Own {
     role: Role,
     finished: bool,
     welding: bool,
+}
+
+#[derive(Clone)]
+struct PlanningTech<'a> {
+    own: Owned,
+    db: &'a ContentDb,
+    view: &'a WorldView,
+    player: PlayerId,
+}
+
+impl PlanningTech<'_> {
+    fn with(mut self, odf: &str, count: u32) -> Self {
+        self.own = self.own.with(odf, count);
+        self
+    }
+}
+
+impl TechState for PlanningTech<'_> {
+    fn count(&self, odf: &str) -> u32 { self.own.count(odf) }
+
+    fn race(&self) -> &str { self.own.race() }
+
+    fn has_ally(&self, race: &str) -> bool {
+        self.has_other_team(&TeamRequirement { ally: true, race: Some(race.into()), objects: Vec::new() })
+    }
+
+    fn has_other_team(&self, requirement: &TeamRequirement) -> bool {
+        sta_sim::tech::other_team_in_view(self.db, self.view, self.player, requirement)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -625,6 +655,7 @@ impl SkirmishController {
                 state = state.with(name, n);
             }
         }
+        let state = PlanningTech { own: state, db: &db, view, player: self.cfg.player };
         for q in self.queued.values() {
             for &(_, k) in q {
                 *total.entry(k).or_default() += 1;

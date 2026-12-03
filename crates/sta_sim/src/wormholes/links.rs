@@ -38,8 +38,8 @@ pub(crate) struct Gate {
     pub owner: Option<PlayerId>,
 }
 
-/// Every Armada I gate's links, the waiting gate and the travel switches. Empty for other
-/// profiles.
+/// Linked map gates. Armada I also keeps its dynamically built gates, the
+/// waiting gate and the travel switches here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WormholeLinks {
     gates: BTreeMap<EntityId, Gate>,
@@ -71,6 +71,11 @@ impl WormholeLinks {
             None => self.waiting = Some(id),
         }
         self.gates.insert(id, Gate { partner, owner: None });
+    }
+
+    /// Place a gate whose partner comes from the map file.
+    pub(crate) fn track(&mut self, id: EntityId) {
+        self.gates.entry(id).or_insert(Gate { partner: None, owner: None });
     }
 
     /// The map's partner for `gate`, one way. False when either is not a gate.
@@ -109,12 +114,12 @@ impl WormholeLinks {
     }
 
     /// An entity left the world.
-    pub(crate) fn removed(&mut self, id: EntityId) {
+    pub(crate) fn removed(&mut self, id: EntityId, a1: bool) {
         let Some(gone) = self.gates.remove(&id) else { return };
         if self.waiting == Some(id) {
             self.waiting = None;
         }
-        if let Some(p) = gone.partner
+        if a1 && let Some(p) = gone.partner
             && let Some(partner) = self.gates.get_mut(&p)
         {
             partner.partner = None;

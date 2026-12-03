@@ -733,9 +733,8 @@ fn place_build(
 /// read from the executable, static). So a command that needs an object (attack, mine, colonize, transport,
 /// capture, trade, an entity-aimed special weapon) is refused; a move is a warp move unless `plain` (Alt held,
 /// Armada I content: `input::orders::minimap_plain`); a rally, a repair or decommission "anywhere",
-/// a point-aimed special weapon are the ground decision's. INTERIM: what the original gives for an armed attack or
-/// patrol on open ground is not established (STA64 has no ground attack order; patrol and guard are not armed modes),
-/// so those stay refused.
+/// a point-aimed special weapon use the ground decision. Patrol also uses the map point. Guard
+/// requires picking a unit in the main view.
 pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
     let heights: Vec<f32> = feed.own_selection().iter().filter_map(|id| feed.view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
     let y = if heights.is_empty() { 0.0 } else { heights.iter().sum::<f32>() / heights.len() as f32 };
@@ -831,13 +830,15 @@ fn order_at_aim(
 /// The cursor of an armed pick, `valid` when a click would give an order (the table of
 /// `input::context::decide`). INTERIM: armed Attack over open space or an own ship, which the
 /// original answers with the attack cursor (measured), shows the refusal here because STA64 gives no
-/// order there; Patrol, Guard and special weapons are not armed modes of STA64 yet.
+/// order there.
 pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
     use crate::ui::cursor::{CursorAction as A, action_cursor};
     // The action table's rows (Armada II: read from the executable, static); the invalid column when refused.
     let row = match mode {
         TargetMode::Move => Some(A::Go),
         TargetMode::Attack => Some(A::Attack),
+        TargetMode::Patrol => Some(A::Patrol),
+        TargetMode::Guard => Some(A::Guard),
         TargetMode::Mine => Some(A::Mine),
         TargetMode::Colonize => Some(A::Colonize),
         TargetMode::Transport => Some(A::Transport),
@@ -892,7 +893,7 @@ fn armed_cursor(
 fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
     let c = commands::shared(feed);
     match mode {
-        TargetMode::Move => c.move_order,
+        TargetMode::Move | TargetMode::Patrol | TargetMode::Guard => c.move_order,
         TargetMode::Attack => c.attack,
         TargetMode::Mine => c.mine,
         TargetMode::Rally => c.rally,
@@ -944,6 +945,30 @@ fn target_order(
             let u = feed.view.unit(id)?;
             if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || !enemy_target(feed, u.owner) { return None; }
             vec![Order::Attack { units: ids.clone(), target: id }]
+        }
+        TargetMode::Patrol => {
+            let to = point?;
+            let orders: Vec<_> = ids.iter().filter_map(|&id| {
+                let from = feed.view.unit(id)?.pos;
+                (to != from).then_some(Order::Patrol { units: vec![id], points: vec![to, from] })
+            }).collect();
+            if orders.is_empty() { return None; }
+            orders
+        }
+        TargetMode::Guard => {
+            let ward = target?;
+            let unit = feed.view.unit(ward)?;
+            let db = feed.content.as_deref()?;
+            let kind = EntityKind::of_def(db.unit(unit.def)?);
+            if enemy_target(feed, unit.owner)
+                || unit.hull[0] <= sta_core::Fixed::ZERO || unit.flags.contains(UnitFlags::DYING)
+                || !model::finished(unit) || !sta_sim::orders::can_guard_kind(db.profile(), kind)
+            {
+                return None;
+            }
+            ids.retain(|&id| id != ward);
+            if ids.is_empty() { return None; }
+            vec![Order::Guard { units: ids.clone(), ward }]
         }
         TargetMode::Mine => {
             let id = target?;
@@ -1183,6 +1208,23 @@ mod target_tests {
             view: Arc::new(WorldView { units: vec![make(1, "fx_cruiser", 1), make(2, "fx_miner", 1), make(3, "fx_yard", 1), make(4, "fx_cruiser", 2), make(5, "fx_moon", 255)], ..Default::default() }),
             player: PlayerId(1), selected: selected.iter().copied().map(EntityId).collect(), content: Some(Arc::new(db)), ..Default::default()
         }
+    }
+
+    #[test]
+    fn patrol_loops_back_and_guard_requires_a_friendly_craft() {
+        let selected = EntityId(1);
+        let f = feed(&[selected.0]);
+        let from = f.view.unit(selected).unwrap().pos;
+        let to = SimVec3::from_f32([100.0, 0.0, 250.0]);
+        let (patrol, _) = target_order(&f, TargetMode::Patrol, None, Some(to)).unwrap();
+        assert!(matches!(patrol.as_slice(), [Order::Patrol { units, points }]
+            if units == &[selected] && points == &[to, from]));
+        assert!(target_order(&f, TargetMode::Patrol, None, Some(from)).is_none());
+
+        let (guard, _) = target_order(&f, TargetMode::Guard, Some(EntityId(2)), None).unwrap();
+        assert!(matches!(guard.as_slice(), [Order::Guard { units, ward: EntityId(2) }] if units == &[selected]));
+        assert!(target_order(&f, TargetMode::Guard, Some(EntityId(4)), None).is_none());
+        assert!(target_order(&f, TargetMode::Guard, Some(selected), None).is_none());
     }
 
     fn trade_feed() -> HudFeed {

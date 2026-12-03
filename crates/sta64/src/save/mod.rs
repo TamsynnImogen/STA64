@@ -93,7 +93,7 @@ impl std::fmt::Display for SaveBlock {
             SaveBlock::Cutscene => write!(f, "A game cannot be saved while a cutscene plays"),
             SaveBlock::Movie => write!(f, "A game cannot be saved while a movie plays"),
             SaveBlock::Controller(seat) => write!(f, "The computer player of seat {} cannot be saved yet", seat.0),
-            SaveBlock::NoMapFile => write!(f, "This match's map has no map file (a generated or unsaved map); it cannot be saved yet"),
+            SaveBlock::NoMapFile => write!(f, "This match's map is unavailable for saving"),
             SaveBlock::McpSeat => write!(f, "A game with a seat under the MCP bridge cannot be saved"),
             SaveBlock::NoSaveFolder => write!(f, "No folder for saves is known on this machine"),
         }
@@ -233,7 +233,16 @@ impl Env<'_> {
     }
 
     /// The path and hash of the map file a match on `name` was built from.
-    fn find_map(&self, name: &str) -> Option<(String, u64)> {
+    fn find_map(&self, name: &str, db: &sta_content::ContentDb) -> Option<(String, u64)> {
+        if db.profile() == sta_content::Profile::Sta2Classic
+            && let Some(seed) = crate::game::random_map::seed(name)
+        {
+            let mount = self.mounted.as_deref()?;
+            let (index, _) = sta_content::OdfIndex::build(&mount.0);
+            let map = crate::game::random_map::generate(&mount.0, &index, db, seed);
+            let bytes = sta_bzn::write::write(&map).ok()?;
+            return Some((format!("random-map/{name}"), file_hash(&bytes)));
+        }
         ["bzn", "sol"].into_iter().find_map(|ext| {
             let path = format!("bzn/{name}.{ext}");
             self.read_map(&path).map(|bytes| (path, file_hash(&bytes)))
@@ -295,7 +304,7 @@ fn cache_facts(mut commands: Commands, env: Env<'_>, link: Option<ResMut<SimLink
         .into_iter()
         .find(|(_, i)| !i.and_then(|i| refs.get(i)).is_some_and(|c| c.save_state().is_some()))
         .map(|(seat, _)| seat);
-    commands.insert_resource(MatchFacts { map: env.find_map(&active.setup.map.name), controller });
+    commands.insert_resource(MatchFacts { map: env.find_map(&active.setup.map.name, &active.setup.content), controller });
 }
 
 fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>) {
@@ -451,8 +460,7 @@ fn setup_of(header: &container::Header, map: &Arc<sta_content::MapDef>, content:
 
 /// What a header's map file says: read once, then compared with each header that names it.
 pub(crate) struct MapFacts {
-    /// Index of the map in `ScreenData::maps`.
-    index: usize,
+    map: Arc<sta_content::MapDef>,
     hash: u64,
     content: Arc<sta_content::ContentDb>,
 }
@@ -464,12 +472,25 @@ pub(crate) type MapCache = std::collections::HashMap<String, Result<Arc<MapFacts
 /// The map a header names: present in the registry and readable by the exact path, with its hash and
 /// the content it runs on. The one place both a load and the list read a map.
 fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> Result<MapFacts, String> {
-    let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
     let missing = || SaveError::MapMissing { path: header.map.path.clone() }.to_string();
-    let index = screen.maps.iter().position(|m| m.def.name == name).ok_or_else(missing)?;
+    if let Some(name) = header.map.path.strip_prefix("random-map/") {
+        if screen.content.profile() != sta_content::Profile::Sta2Classic {
+            return Err(missing());
+        }
+        let seed = crate::game::random_map::seed(name).ok_or_else(missing)?;
+        let mount = env.mounted.as_deref().ok_or_else(missing)?;
+        let (index, _) = sta_content::OdfIndex::build(&mount.0);
+        let bzn = crate::game::random_map::generate(&mount.0, &index, &screen.content, seed);
+        let bytes = sta_bzn::write::write(&bzn).map_err(|error| error.to_string())?;
+        let content = match_content(env, screen, &bytes, name);
+        let map = sta_content::MapDef::convert_bzn_named_in(&bzn, name, &content, &mount.0, &index).map;
+        return Ok(MapFacts { map: Arc::new(map), hash: file_hash(&bytes), content });
+    }
+    let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
+    let entry = screen.maps.iter().find(|m| m.def.name == name).ok_or_else(missing)?;
     let bytes = env.read_map(&header.map.path).ok_or_else(missing)?;
     let content = match_content(env, screen, &bytes, name);
-    Ok(MapFacts { index, hash: file_hash(&bytes), content })
+    Ok(MapFacts { map: entry.def.clone(), hash: file_hash(&bytes), content })
 }
 
 /// The checks a header allows once its map is known: the map is the one saved from, and the content
@@ -506,9 +527,8 @@ fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraContr
     let screen = screen.ok_or("no game content is loaded")?;
     let facts = map_facts(env, screen, &header)?;
     header_check(&facts, &header)?;
-    let (entry, hash, content) = (&screen.maps[facts.index], facts.hash, facts.content.clone());
-    let setup = setup_of(&header, &entry.def, content.clone());
-    let loaded = container::load(&bytes, content, Some(MapSource { hash, map: entry.def.clone() })).map_err(|e| e.to_string())?;
+    let setup = setup_of(&header, &facts.map, facts.content.clone());
+    let loaded = container::load(&bytes, facts.content, Some(MapSource { hash: facts.hash, map: facts.map })).map_err(|e| e.to_string())?;
     let (record, left_out) = match ClientRecord::decode(loaded.client.version, &loaded.client.data) {
         Ok(ok) => ok,
         Err(why) => (ClientRecord::default(), vec![format!("the whole client record ({why})")]),

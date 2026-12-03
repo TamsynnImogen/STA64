@@ -457,7 +457,7 @@ impl Sim {
             }
             Order::Build { builder, what, at } => {
                 let Some(db) = self.content.clone() else { return false };
-                if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, &self.units, &self.players, &self.ai_seats, *builder, *what) {
+                if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, self, *builder, *what) {
                     return false;
                 }
                 self.clear_scripted(c.player, &[*builder]);
@@ -594,6 +594,7 @@ impl Sim {
         self.restore_targets(held);
         self.restore_targets(routed);
         self.step_wormholes(&gate_goers);
+        let fallen_into_wells = self.step_black_holes();
         self.separate_units();
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
@@ -613,6 +614,7 @@ impl Sim {
             let from = self.events.len();
             let mut lost = self.step_a2_specials(&db);
             lost.extend(died);
+            lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());

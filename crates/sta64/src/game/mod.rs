@@ -23,6 +23,7 @@ pub mod mission_convert;
 pub mod mission_host;
 pub mod net_match;
 pub mod net_overlay;
+pub(crate) mod random_map;
 
 use std::sync::Arc;
 

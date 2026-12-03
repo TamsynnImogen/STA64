@@ -412,9 +412,11 @@ pub(crate) fn directors_caption(ctx: &Ctx) -> Option<String> {
 
 fn map_select(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
-    let titles: Vec<String> = ctx.data.maps.iter().map(|m| format!("{}  ({} players)", m.title(), m.slots())).collect();
+    let titles: Vec<String> = ctx.data.maps.iter()
+        .filter(|map| !ctx.browse.lobby_maps || crate::game::random_map::seed(&map.def.name).is_none())
+        .map(|m| format!("{}  ({} players)", m.title(), m.slots())).collect();
     let scroll = ctx.scroll.offset;
-    let picked = (!titles.is_empty()).then_some(ctx.browse.map.min(titles.len() - 1));
+    let picked = titles.len().checked_sub(1).map(|last| ctx.browse.map.min(last));
     content(ctx.theme, move |p| {
         let rows: Vec<&str> = titles.iter().map(String::as_str).collect();
         p.spawn(scroll_list(&t, &rows, picked, scroll, MapList));

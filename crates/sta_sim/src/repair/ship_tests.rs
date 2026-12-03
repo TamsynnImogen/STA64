@@ -93,6 +93,35 @@ fn rejected(ev: &[SimEvent]) -> bool {
 }
 
 #[test]
+fn fleet_ops_cloak_blocks_manual_automatic_and_ongoing_repairs() {
+    use crate::view::UnitFlags;
+    use sta_content::Profile;
+
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_on(Some(profile), 150);
+        let (rship, ship) = (w.rship, w.ship);
+        let cloak = |w: &mut W, on| {
+            let unit = w.sim.units.get_mut(rship).unwrap();
+            unit.flags = unit.flags.with(UnitFlags::CLOAKED, on);
+        };
+        w.sim.autonomy.set_for_test(rship, [2, 0]);
+        cloak(&mut w, true);
+        w.sim.auto_repair();
+        assert!(w.sim.repairs().beam_of(rship).is_none());
+        assert!(rejected(&w.order(vec![rship], ship)));
+
+        cloak(&mut w, false);
+        assert!(!rejected(&w.order(vec![rship], ship)));
+        assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
+        cloak(&mut w, true);
+        let before = w.hull(ship);
+        w.run(1);
+        assert!(w.sim.repairs().beam_of(rship).is_none());
+        assert_eq!(w.hull(ship), before);
+    }
+}
+
+#[test]
 fn a_repair_ship_beams_an_ally_in_range_at_its_repair_rate_and_stops_when_it_is_whole() {
     let mut w = world(150);
     let (rship, ship) = (w.rship, w.ship);
