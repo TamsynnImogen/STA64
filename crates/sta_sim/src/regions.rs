@@ -22,6 +22,9 @@
 
 use sta_content::{Region, RegionKind, RegionShape};
 
+pub(crate) mod state;
+pub use state::RegionState;
+
 use crate::Sim;
 use crate::spatial::{Solid, push_from_solid};
 use sta_core::Fixed;

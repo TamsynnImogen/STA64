@@ -57,7 +57,9 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 11 (#1484) carries the crew and hull a map stores for a placed unit
 /// (`MapObject::initial`, a new field of the embedded map's objects): format 10 is refused,
 /// not migrated.
-pub const FORMAT_VERSION: u16 = 11;
+/// Format 12 (#1485) carries the map's nebula labels (`MapDef::region_labels`, a new field of the
+/// embedded map): earlier formats are refused, not migrated.
+pub const FORMAT_VERSION: u16 = 12;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -760,7 +762,7 @@ mod tests {
             map: MapDef {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
-                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(),
+                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), region_labels: Vec::new(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());

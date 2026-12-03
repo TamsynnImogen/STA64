@@ -70,6 +70,10 @@ pub struct WorldView {
     /// it heads, by shot id. Empty when the switch is off. Derived from the weapons state; no state of its own.
     #[serde(default)]
     pub shot_rows: Vec<ShotRow>,
+    /// The map's nebulae a mission moved or removed (#1485), ascending index into `MapDef::regions`: a
+    /// removed one is drawn nowhere, a moved one at `drawn`. Every other region is as the map placed it.
+    #[serde(default)]
+    pub region_rows: Vec<(u32, crate::regions::RegionState)>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.

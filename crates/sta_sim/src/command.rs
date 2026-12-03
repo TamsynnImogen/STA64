@@ -458,6 +458,20 @@ pub enum Edit {
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
+    /// A nebula the map placed, moved or removed by a mission (#1485; rules in
+    /// `regions::state`). Rejected for an index that is no nebula of the map
+    /// and for a removed one. SCRIPT/BENCH only. Appended tag 50.
+    Region(RegionEdit),
+}
+
+/// What an [`Edit::Region`] does to the map region it names by its index in
+/// `MapDef::regions` (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegionEdit {
+    /// `RemoveObject`: drawing gone, effect withdrawn at its drawn position.
+    Remove(u32),
+    /// `SetPosition`: the drawing moves; the effect stays.
+    Move(u32, Vec3),
 }
 
 /// What an [`Edit::Wormhole`] does (appended variants only).
@@ -740,6 +754,18 @@ mod tests {
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), None)), vec![49, 1, 1, 0]),
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), Some(PlayerId(2)))), vec![49, 1, 1, 1, 2]),
             (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
+    }
+
+    #[test]
+    fn region_edit_appends_tag_50() {
+        let edits = [
+            (Edit::Region(RegionEdit::Remove(3)), vec![50, 0, 3]),
+            (Edit::Region(RegionEdit::Move(1, Vec3::ZERO)), vec![50, 1, 1, 0, 0, 0]),
         ];
         for (edit, bytes) in edits {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");

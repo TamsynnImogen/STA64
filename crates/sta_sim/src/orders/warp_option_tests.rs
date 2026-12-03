@@ -210,7 +210,7 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     sim.step(&[warp_move(s)]);
     let bytes = sim.snapshot();
     // The option's byte comes before the empty flights and groups records, the weapon-research
-    // cutoff, the alert fire targets, the wormhole links and the idle seats.
+    // cutoff, the alert fire targets, the wormhole links, the idle seats and the region state.
     let tail = |b: &[u8]| 12 + crate::snapshot::idle_seats_tail(b);
     assert_eq!(bytes[bytes.len() - tail(&bytes)], 0, "the option's byte: off");
     let mut back = Sim::from_snapshot(&bytes, Some(Arc::clone(&db))).unwrap();

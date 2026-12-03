@@ -391,6 +391,8 @@ impl Sim {
             Edit::Alert(id, to) => self.edit_alert(id, to),
             Edit::MissionSwitch(which, on) => self.edit_mission_switch(which, on),
             Edit::Wormhole(w) => self.edit_wormhole(w),
+            Edit::Region(crate::command::RegionEdit::Remove(i)) => self.region_states.remove(&self.regions, i),
+            Edit::Region(crate::command::RegionEdit::Move(i, to)) => self.region_states.move_to(&self.regions, i, to),
             Edit::Present(ref p) => {
                 if matches!(p, crate::present::Presentation::Cineractive { on: false, .. }) {
                     self.reset_all_impulse();

@@ -593,6 +593,13 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] #1480: Armada I `EnableWormholeTravel` is stored and saved but read by nothing: its reader in the original is path planning through gate pairs (LUA-34). The switch read off for every team at the start of a skirmish; whether AI seats start otherwise is not established.
 - [ ] #1480 (side finding on the bench): the original's Armada I `Goto` moved a freshly built skirmish craft only after `SetSpecialForcesFlag(h, 1)`. Check STA64's `A1.Goto` and how mission-map craft get that flag.
 - [?] #1480: in the Armada I campaign mission of the report, send the ship into the first wormhole: it should come out of the wormhole the mission links it to, not the next one on the map.
+- [?] #1485: in the Armada I campaign mission of the report, destroy the derelict station: the red nebulae vanish at once; the shifting cluster's places may still burn with nothing drawn (the original does the same, measured).
+- [ ] #1485: a nebula a mission moved or removed is still drawn on the minimap and still gates the fog at its map place (`RadarStatics`, `FogRegions`, `SightGate`); whether the original's minimap and sensor hide layer follow is not measured (static: `SetPosition` updates no grid).
+- [ ] #1485: Armada I asteroid-field labels and `RemoveObject`/`SetPosition` on them are not carried (no stock mission uses them; not measured); `GetLocation`/`GetDistance` on a nebula handle answer the dead-handle constants (the original reads the nebula's place).
+- [ ] #1485: the route planner keeps a removed nebula's path cost (the original adds the cost once at load; whether removal takes it away is not read).
+- [ ] #1485: the Armada I proximity searches never count or find a nebula or other map region (the original's object list holds them); `GetNearestEnemy`'s square search and the nearest searches' tie order are read from the executable only.
+- [ ] #1485: Armada I `PauseSimulation`/`UnpauseSimulation` have no sim seam (unsupported in the reported mission).
+- [ ] #1485: re-run the reported Armada I mission headless on main after #1484 with `mission_playthrough --plan` (measured on STA64).
 - [ ] LUA-25 (#737): do NOT wire `map_label_gaps` into the client host while `handle_gap` is global; first narrow the taint to the gapped label's own handle uses.
 - [ ] LUA-25 (#737): add the no-gap control to the label-gap test for the never-existing handle read, and rename the scenery-light test and its assertion message to "light-named prop".
 - [ ] LUA-30 (#740): the A2 `DestroyCritical` has no kind gate (it kills a prop or resource with hull, the A1 one skips those): check it against the stock A2 scripts.

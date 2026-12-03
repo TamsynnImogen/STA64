@@ -74,7 +74,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// (`MapObject::initial`, #1484) and marks the Armada I derelict rule changes.
 /// 39 uses snapshot format 65 for the idle seats and marks the Armada I idle rule for computer
 /// seats and the hiding-nebula fire rule (#1483).
-pub const PROTOCOL_VERSION: u16 = 39;
+/// 40 appends `Edit::Region`, tag 50, carries the map's nebula labels in `MapDef`
+/// (`region_labels`) and uses snapshot format 66 for the moved and removed nebulae (#1485).
+pub const PROTOCOL_VERSION: u16 = 40;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1790,6 +1792,15 @@ mod tests {
         }
     }
 
+    /// `Edit::Region`, Edit tag 50 (protocol 40): the golden covers it.
+    fn region_sample(seq: u32) -> Command {
+        Command {
+            player: PlayerId::SCRIPT,
+            seq,
+            kind: CommandKind::Edit(Edit::Region(sta_sim::command::RegionEdit::Remove(7))),
+        }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1898,6 +1909,7 @@ mod tests {
                 mission_switch_sample(6),
                 resource_grant_sample(7),
                 wormhole_sample(8),
+                region_sample(9),
             ],
             schedule: vec![
                 Scheduled {
@@ -2207,7 +2219,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 39);
+        assert_eq!(PROTOCOL_VERSION, 40);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2215,9 +2227,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 39 (#1483's idle seats): the header carries the number,
+    /// Pinned with protocol 40 (#1485's moved and removed nebulae): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 11454247135354000086;
+    const GOLDEN: u64 = 18050301008954951072;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

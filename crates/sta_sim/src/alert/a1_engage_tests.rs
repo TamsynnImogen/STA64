@@ -240,14 +240,17 @@ fn the_idle_seats_survive_a_snapshot_and_older_formats_load_with_none() {
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).expect("loads");
     assert_eq!(back.idle_seats, sim.idle_seats);
     assert_eq!(back.digest(), sim.digest());
-    let mut old = bytes[..bytes.len() - 2].to_vec();
+    // The idle seats record (two bytes: one seat) and the records after it, which format 64 lacks too.
+    let tail = crate::snapshot::idle_seats_tail(&bytes);
+    let mut old = bytes[..bytes.len() - tail].to_vec();
     old[4..6].copy_from_slice(&crate::snapshot::PRE_IDLE_SEATS_FORMAT.to_le_bytes());
     let back = Sim::from_snapshot(&old, sim.content.clone()).expect("format 64 loads");
     assert!(back.idle_seats.is_empty());
     // An unknown seat is refused.
     for bad in [[1u8, 9], [1, 3]] {
-        let mut forged = bytes[..bytes.len() - 2].to_vec();
+        let mut forged = bytes[..bytes.len() - tail].to_vec();
         forged.extend_from_slice(&bad);
+        forged.extend_from_slice(&bytes[bytes.len() - tail + 2..]);
         assert!(Sim::from_snapshot(&forged, sim.content.clone()).is_err(), "{bad:?}");
     }
 }
