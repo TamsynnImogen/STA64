@@ -220,7 +220,8 @@ fn settled(s: &material::SpriteState) -> bool {
 /// Advance sprite-node animations and sprite flipbooks.
 ///
 /// An adopted node (ADR 0009) keeps `main`'s rule, only while shown and only on change, with its
-/// colour going to its slot and its uv to its look's shared material (written at most once per look
+/// colour going to its slot (for a node no view saw last frame, after visibility and once a view sees
+/// it: [`material::write_seen_slots`]) and its uv to its look's shared material (written at most once per look
 /// and frame, as every shown node of a look has the same uv); with parity mode (S5) its material
 /// component is marked changed whenever its own material would have been written on `main`, in
 /// `PostUpdate` after visibility and only if some view sees the node ([`material::mark_seen_changes`]).
@@ -272,9 +273,11 @@ pub fn animate(
         Option<&mut MeshMaterial3d<material::SpriteMaterial>>,
         &mut SpriteKeys,
         Entity,
+        Option<&ViewVisibility>,
     )>,
     flip: Query<&UvFlipbook>,
     mut marks: Option<ResMut<material::ParityMarks>>,
+    mut stale: Option<ResMut<material::StaleSlots>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut looks: Option<ResMut<Assets<material::SpriteMaterial>>>,
     slots: Option<Res<material::SpriteSlots>>,
@@ -288,7 +291,7 @@ pub fn animate(
     let all = tables.is_changed();
     played.refresh(table, t, all);
     writes.clear();
-    for (f, fade, nimbus, still, mut vis, state, mut drawn, mut keys, node) in &mut fx {
+    for (f, fade, nimbus, still, mut vis, state, mut drawn, mut keys, node, seen) in &mut fx {
         let resolved = keys.keys.filter(|_| !f.is_changed() && keys.generation == played.generation);
         let (anim, sprite) = match resolved {
             Some(k) => k,
@@ -368,7 +371,17 @@ pub fn animate(
         }
         if c != st.colour || uv != st.uv {
             if c != st.colour {
-                writes.push((st.tag.clone(), material::linear(c)));
+                // A node no view saw last frame gets its slot after visibility, and only once a view
+                // sees it (S5 as amended, #1457); `ViewVisibility` here is still last frame's.
+                match stale.as_deref_mut() {
+                    Some(stale) if seen.is_some_and(|v| !v.get()) => stale.insert(node),
+                    stale => {
+                        writes.push((st.tag.clone(), material::linear(c)));
+                        if let Some(stale) = stale {
+                            stale.remove(node);
+                        }
+                    }
+                }
             }
             st.colour = c;
             st.uv = uv;
