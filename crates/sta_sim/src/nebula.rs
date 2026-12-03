@@ -13,7 +13,10 @@
 //!
 //! **Several nebulae.** Each kind (definition) that covers a craft acts once,
 //! however many of its nebulae overlap there; different kinds all act, in
-//! ascending content-key order.
+//! ascending content-key order. A nebula a mission moved keeps acting at its map
+//! position; one it removed takes its effect away at its drawn position, which can
+//! leave a kind acting where nothing is drawn (`regions::state`): a kind covers a
+//! craft where the signed count of its covering nebulae is not zero.
 //!
 //! **Effects, per tick, scaled by the tick's length.** Live craft and
 //! stations:
@@ -63,12 +66,13 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, Region, RegionKind, RegionShape};
+use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, Region};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
+use crate::regions::state::RegionStates;
 
 mod shields;
 pub(crate) use shields::{NebulaShields, NebulaShieldsRec};
@@ -81,6 +85,14 @@ struct Field {
     key: ContentKey,
     centre: Vec3,
     radius: Fixed,
+    /// +1, or -1 where a removed nebula left its drawn position (`regions::state`).
+    sign: i32,
+}
+
+/// The kinds of `covering` (key and sign) whose signs do not sum to zero, ascending and unique.
+fn signed_kinds(mut covering: Vec<(ContentKey, i32)>) -> Vec<ContentKey> {
+    covering.sort_by_key(|c| c.0);
+    covering.chunk_by(|a, b| a.0 == b.0).filter(|g| g.iter().map(|c| c.1).sum::<i32>() != 0).map(|g| g[0].0).collect()
 }
 
 /// The kinds of nebula each craft is in this tick: ascending ids, each with
@@ -136,13 +148,12 @@ fn covers_centre(cx: Fixed, cz: Fixed, centre: Vec3, radius: Fixed) -> bool {
     dx * dx + dy * dy + dz * dz <= radius * radius
 }
 
-/// The map's nebula regions that have effects.
-fn region_fields<'a>(db: &'a ContentDb, regions: &'a [Region]) -> impl Iterator<Item = Field> + 'a {
-    regions.iter().filter(|r| r.kind == RegionKind::Nebula).filter_map(move |r| {
-        let RegionShape::Sphere { centre, radius } = r.shape else { return None };
-        let key = db.key(&r.odf)?;
+/// The map's nebula regions that have effects, as moved and removed by a mission (`states`).
+fn region_fields<'a>(db: &'a ContentDb, regions: &'a [Region], states: &'a RegionStates) -> impl Iterator<Item = Field> + 'a {
+    states.contributions(regions).filter_map(move |(i, centre, radius, sign)| {
+        let key = db.key(&regions[i as usize].odf)?;
         effects(db, key)?;
-        Some(Field { key, centre, radius })
+        Some(Field { key, centre, radius, sign })
     })
 }
 
@@ -153,17 +164,18 @@ pub(crate) struct FieldMemo {
     content: Arc<ContentDb>,
     bounds: Option<(Vec3, Vec3)>,
     regions: Vec<Region>,
+    states: RegionStates,
     index: FieldIndex,
 }
 
 impl FieldMemo {
-    fn new(db: Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region]) -> FieldMemo {
-        let fields = region_fields(&db, regions).collect();
-        FieldMemo { index: FieldIndex::new(fields), content: db, bounds, regions: regions.to_vec() }
+    fn new(db: Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region], states: &RegionStates) -> FieldMemo {
+        let fields = region_fields(&db, regions, states).collect();
+        FieldMemo { index: FieldIndex::new(fields), content: db, bounds, regions: regions.to_vec(), states: states.clone() }
     }
 
-    fn holds(&self, db: &Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region]) -> bool {
-        Arc::ptr_eq(&self.content, db) && self.bounds == bounds && self.regions == regions
+    fn holds(&self, db: &Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region], states: &RegionStates) -> bool {
+        Arc::ptr_eq(&self.content, db) && self.bounds == bounds && self.regions == regions && self.states == *states
     }
 }
 
@@ -227,11 +239,11 @@ impl FieldIndex {
         index
     }
 
-    /// The keys of the nebulae covering the cell centred on `(cx, cz)`, in field order.
-    fn covering(&self, cx: Fixed, cz: Fixed, out: &mut Vec<ContentKey>) {
+    /// The keys and signs of the nebulae covering the cell centred on `(cx, cz)`, in field order.
+    fn covering(&self, cx: Fixed, cz: Fixed, out: &mut Vec<(ContentKey, i32)>) {
         let (x, z) = (cx.to_bits() as i128, cz.to_bits() as i128);
         if self.all || x.abs() > Self::SAFE || z.abs() > Self::SAFE {
-            out.extend(self.fields.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| f.key));
+            out.extend(self.fields.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| (f.key, f.sign)));
             return;
         }
         let (i, j) = ((x - self.origin.0).div_euclid(self.side), (z - self.origin.1).div_euclid(self.side));
@@ -241,7 +253,7 @@ impl FieldIndex {
         for &n in &self.buckets[(j * self.width + i) as usize] {
             let f = &self.fields[n as usize];
             if covers_centre(cx, cz, f.centre, f.radius) {
-                out.push(f.key);
+                out.push((f.key, f.sign));
             }
         }
     }
@@ -303,29 +315,30 @@ pub(crate) struct Holds {
 
 impl Sim {
     fn nebula_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
-        region_fields(db, &self.regions).chain(self.generated_fields(db))
+        region_fields(db, &self.regions, &self.region_states).chain(self.generated_fields(db))
     }
 
     /// The nebulae special weapons have raised this tick.
     fn generated_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
         self.specials.generated_nebulae(db, &self.units, self.tick).filter_map(move |(key, centre, radius)| {
             effects(db, key)?;
-            (radius > Fixed::ZERO).then_some(Field { key, centre, radius })
+            (radius > Fixed::ZERO).then_some(Field { key, centre, radius, sign: 1 })
         })
     }
 
     pub(crate) fn in_nebula_at(&self, at: Vec3) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
         let (origin, end) = self.bounds.map_or((Vec3::ZERO, None), |(lo, hi)| (lo, Some(hi)));
-        self.nebula_fields(db).any(|f| covers(at, origin, end, f.centre, f.radius))
+        let covering = self.nebula_fields(db).filter(|f| covers(at, origin, end, f.centre, f.radius)).map(|f| (f.key, f.sign)).collect();
+        !signed_kinds(covering).is_empty()
     }
 
     /// Who is in which kind of nebula, from the current positions.
     pub(crate) fn nebula_contents(&mut self) -> Inside {
         let Some(db) = self.content.clone() else { return Inside::default() };
         let memo = match self.nav.nebula_fields.take() {
-            Some(m) if m.holds(&db, self.bounds, &self.regions) => m,
-            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions)),
+            Some(m) if m.holds(&db, self.bounds, &self.regions, &self.region_states) => m,
+            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions, &self.region_states)),
         };
         self.nav.nebula_fields = Some(Arc::clone(&memo));
         let index = &memo.index;
@@ -340,15 +353,13 @@ impl Sim {
         let mut rows = Vec::new();
         for u in self.units.iter().filter(|u| affected(u)) {
             let Some((cx, cz)) = cell_centre(u.pos, origin, end) else { continue };
-            let mut keys = Vec::new();
-            index.covering(cx, cz, &mut keys);
-            keys.extend(generated.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| f.key));
-            if keys.is_empty() {
-                continue;
+            let mut covering = Vec::new();
+            index.covering(cx, cz, &mut covering);
+            covering.extend(generated.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| (f.key, f.sign)));
+            let keys = signed_kinds(covering);
+            if !keys.is_empty() {
+                rows.push((u.id, keys));
             }
-            keys.sort();
-            keys.dedup();
-            rows.push((u.id, keys));
         }
         Inside { rows }
     }
@@ -456,3 +467,6 @@ impl Sim {
 pub(crate) mod tests;
 #[cfg(test)]
 mod shield_tests;
+
+#[cfg(test)]
+mod region_state_tests;

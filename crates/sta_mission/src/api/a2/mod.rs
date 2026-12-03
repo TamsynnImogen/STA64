@@ -16,7 +16,7 @@ use super::Shared;
 
 mod autonomy_call;
 mod camera;
-mod conditions;
+pub(crate) mod conditions;
 mod dll_objects;
 mod controls;
 mod handles;

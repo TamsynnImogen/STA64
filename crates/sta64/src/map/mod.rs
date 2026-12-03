@@ -634,7 +634,7 @@ impl Plugin for MapPlugin {
                     ),
                     input,
                     rebuild.in_set(MapRebuild),
-                    crate::render::stock::nebula::switch,
+                    (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
                     crate::input::camera_tactical::update
@@ -1256,7 +1256,9 @@ fn rebuild(
     let mut nebulae = 0usize;
     let mut units = 0usize;
     // Cache each class's recipe lookup, including misses, together with its radius and centres.
-    type NebulaClass = (Option<sta_surface::nebula::NebulaRecipe>, f32, Vec<[f32; 3]>);
+    // With each centre's map region (#1485: a mission may move or remove it).
+    type NebulaClass = (Option<sta_surface::nebula::NebulaRecipe>, f32, Vec<[f32; 3]>, Vec<Option<u32>>);
+    let mut regions_taken = vec![false; map_def.regions.len()];
     let mut gas = std::collections::BTreeMap::<String, NebulaClass>::new();
     let mut stock_nebulae = Vec::new();
     let mut hidden = 0usize;
@@ -1282,6 +1284,12 @@ fn rebuild(
             hidden += 1;
             continue;
         }
+        // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
+        let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
+            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, &o.odf, o.transform[9], o.transform[11])
+        } else {
+            None
+        };
         // Gather each class's recipe once, independent of the current render profile.
         let gas_class = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj") || c.eq_ignore_ascii_case("latinum"));
         let has_gas = if gas_class {
@@ -1289,10 +1297,11 @@ fn rebuild(
             let entry = gas.entry(key.clone()).or_insert_with(|| {
                 let latinum = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("latinum"));
                 let radius = if latinum { FIELD_RADIUS } else { crate::ui::radar_layers::nebula_radius(odf) };
-                (crate::render::nebula::recipe(&vfs.0, &key), radius, Vec::new())
+                (crate::render::nebula::recipe(&vfs.0, &key), radius, Vec::new(), Vec::new())
             });
             if entry.0.is_some() {
                 entry.2.push([o.transform[9], o.transform[10], -o.transform[11]]);
+                entry.3.push(region);
                 // The gas masking finds its nebula's region by place: made here when the map declares none.
                 fog_regions.region_or_add(sta_content::RegionKind::Nebula, o.transform[9], o.transform[11], entry.1);
                 if gas_volumes { nebulae += 1; }
@@ -1311,7 +1320,7 @@ fn rebuild(
                 let c = hue / hue.max_element().max(1e-3);
                 let start = odf.f32("glow_falloff_start").unwrap_or(60.0) * 8.0;
                 let reach = start + odf.f32("glow_falloff_range").unwrap_or(60.0) * 8.0;
-                commands.spawn((
+                let light = commands.spawn((
                     PointLight {
                         color: Color::srgb(c.x, c.y, c.z),
                         intensity: 1.4 * strength * crate::render::planet::KEY_LUX * 4.0 * std::f32::consts::PI * start * start,
@@ -1321,7 +1330,10 @@ fn rebuild(
                     },
                     Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),
                     ChildOf(root),
-                ));
+                )).id();
+                if let Some(r) = region {
+                    commands.entity(light).insert(crate::render::stock::nebula::MapRegion(r));
+                }
             }
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {
@@ -1460,6 +1472,9 @@ fn rebuild(
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             let radius = crate::ui::radar_layers::nebula_radius(odf);
             commands.entity(entity).insert(crate::render::nebula::NebulaBoards { radius });
+            if let Some(r) = region {
+                commands.entity(entity).insert(crate::render::stock::nebula::MapRegion(r));
+            }
         }
         let units_before = units;
         let mut is_sim_object = false;
@@ -1620,12 +1635,15 @@ fn rebuild(
     // per-object visibility states (#1144).
     commands.insert_resource(fog_regions);
     // Nebula fields, one per class with a recipe.
-    let gas: Vec<_> = gas.into_values().filter_map(|(recipe, radius, pos)| recipe.filter(|_| !pos.is_empty()).map(|recipe| (recipe, radius, pos))).collect();
+    let (gas, gas_regions): (Vec<_>, Vec<_>) = gas
+        .into_values()
+        .filter_map(|(recipe, radius, pos, regions)| recipe.filter(|_| !pos.is_empty()).map(|recipe| ((recipe, radius, pos), regions)))
+        .unzip();
     let classes = if gas_volumes { gas.len() } else { 0 };
     if !gas.is_empty() {
         // The chained profile system prepares fields for an initial Refit load or a later switch.
         commands.entity(root).insert(crate::render::stock::nebula::MapNebulae {
-            gas, boards: stock_nebulae, fields: Vec::new(), volumetric: false,
+            gas, gas_regions, boards: stock_nebulae, fields: Vec::new(), volumetric: false,
         });
     }
 

@@ -57,6 +57,8 @@ mod presentation;
 mod replace_object;
 mod seams;
 mod subsystems;
+mod proximity;
+mod regions;
 mod teams;
 mod warp;
 mod wormholes;

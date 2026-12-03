@@ -55,9 +55,12 @@ fn a2_matches_the_label_exactly() {
 }
 
 #[test]
-fn a1_a_label_in_the_map_and_unresolved_is_a_handle_gap_and_matches_without_case() {
+fn a1_a_label_in_the_map_and_unresolved_is_a_handle_gap_matched_exactly() {
     let (rt, _) = scene(region_gaps());
-    assert!(rt.eval::<bool>("local h = A1.GetHandle('cloud1') return h == nil or h == 0").unwrap());
+    // The original compares case-sensitively (read from the Armada I executable, static).
+    assert_eq!(rt.eval::<i64>("return A1.GetHandle('cloud1')").unwrap(), 0);
+    assert!(listed(&rt).is_empty(), "'cloud1' names nothing in the map");
+    assert!(rt.eval::<bool>("local h = A1.GetHandle('Cloud1') return h == nil or h == 0").unwrap());
     let l = listed(&rt);
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].starts_with("A1.GetHandle: label 'Cloud1'"), "{l:?}");

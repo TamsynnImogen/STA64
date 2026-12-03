@@ -173,6 +173,8 @@ pub struct MissionConfig {
     pub content: Option<Arc<ContentDb>>,
     /// Map labels by entity (`sim.labels`), for `EntityFinder` and `label`.
     pub labels: BTreeMap<EntityId, String>,
+    /// The map's nebula labels (`MapDef::region_labels`, #1485), for `A1.GetHandle`.
+    pub region_labels: Vec<sta_content::RegionLabel>,
     /// The map's named paths in file order, `(label, points)`, for `A2.paths` (CON-47).
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     /// The map's bounds, `(min, max)`, for `IsShipAliveAndOffMap`; `None` when the
@@ -225,6 +227,8 @@ pub(crate) struct Ctx {
     pub seed: u64,
     pub content: Option<Arc<ContentDb>>,
     pub labels: BTreeMap<EntityId, String>,
+    /// The map's nebula labels ([`MissionConfig::region_labels`]).
+    pub region_labels: Vec<sta_content::RegionLabel>,
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     pub view: WorldView,
@@ -343,6 +347,7 @@ impl Ctx {
             seed,
             content: cfg.content,
             labels: cfg.labels,
+            region_labels: cfg.region_labels,
             paths: cfg.paths,
             map_bounds: cfg.map_bounds,
             label_gaps: label_gap::LabelGaps::default(),
@@ -387,6 +392,14 @@ impl Ctx {
 
     pub fn unit(&self, id: EntityId) -> Option<&UnitView> {
         self.view.unit(id)
+    }
+
+    /// Whether the map's nebula `index` is still there for a script: not removed in the view and no
+    /// removal of it queued this tick (#1485).
+    pub fn region_present(&self, index: u32) -> bool {
+        let removed = self.view.region_rows.binary_search_by_key(&index, |r| r.0).is_ok_and(|i| self.view.region_rows[i].1.removed);
+        let queued = self.commands.iter().any(|c| matches!(c.kind, CommandKind::Edit(Edit::Region(sta_sim::command::RegionEdit::Remove(i))) if i == index));
+        !removed && !queued
     }
 
     /// Alive: in the view and not dying.

@@ -24,8 +24,8 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns (header plus forty-four records).
-pub(super) const LEN: usize = 45;
+/// Number of segments [`split`] returns (header plus forty-five records).
+pub(super) const LEN: usize = 46;
 pub(super) const GROUPS: usize = 41;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
@@ -82,6 +82,7 @@ pub(super) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<u32>(&mut rest, &mut out);
     cut::<AlertAimRec>(&mut rest, &mut out);
     cut::<crate::wormholes::links::WormholeLinksRec>(&mut rest, &mut out);
+    cut::<crate::regions::state::RegionStatesRec>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

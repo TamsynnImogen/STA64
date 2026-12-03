@@ -21,7 +21,7 @@ use sta_core::{EntityId, PlayerId, TICK_HZ};
 use sta_sim::world::EntityKind;
 use sta_sim::view::UnitFlags;
 
-mod derelict;
+pub(crate) mod derelict;
 
 use crate::api::search::{Query, near};
 use crate::api::{ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
