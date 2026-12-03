@@ -2207,7 +2207,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 38);
+        assert_eq!(PROTOCOL_VERSION, 39);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2215,7 +2215,7 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 38 (#1484's stored crew and hull of map objects): the header carries the number,
+    /// Pinned with protocol 39 (#1483's idle seats): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
     const GOLDEN: u64 = 16818750994380436840;
 
