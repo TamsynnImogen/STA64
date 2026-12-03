@@ -11,6 +11,16 @@
 //!   [`PoseSprite`]) at the flight's place, interpolated between views; a chain hop (the flight's target
 //!   changes) jumps to the place the sim gives, with nothing drawn between targets (measured). A shot whose
 //!   `Sprite` is missing, not in the sprite tables or not additive, or that has no `Radius`, keeps the quad.
+//! - **Engine Overload** (ordnance class `warpcoreoverload`): no shot at the fire; one beam per target, each the
+//!   stock shots' ribbon (`Radius` its full width, the `Sprite` strip with `spriteDuration`, grown over the first
+//!   tenth of `lifeSpan` and retracted over the last, no fade; the class reads no `travelTimeFraction`, the tenth is
+//!   the engine's default), started at the shooter's hardpoint of this weapon nearest the target, the shield hit
+//!   when it reaches the target (read from the executable, static; measured). The sim raises one hit per target in
+//!   the fire tick, and each starts its beam. The fallback flare the original has for a target without a shield
+//!   hit is not drawn: an Armada I craft's single pool is never empty while it lives, so that path is not reached
+//!   on ships (measured).
+//! - **Engineering Team** (`fedrepairteam`) and **self-destruct**: nothing at the fire (measured), not the
+//!   degenerate shot a fire at no one would otherwise draw.
 //! - **Their trails**: each shot carries a spray emitter the original names in its code, not in the data
 //!   ([`CHAIN_PULSAR_TRAIL`], [`GEMINI_TRAIL`]; the ordnance's `smoke` keys are not read by Armada I). It is the
 //!   sprite tables' `@emitter` of that name run by the SOD emitters' code (`render/particles.rs`): at most one
@@ -61,6 +71,18 @@ pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table:
     let sprite = table.sprite(name)?;
     let half = weapon.look.radius.filter(|r| *r > 0.0)?;
     (spr_anim::sprite_blend(&sprite.material) == SpriteBlend::Add).then(|| (name.to_ascii_lowercase(), half))
+}
+
+/// Under the Stock look, whether `def`'s fire draws nothing itself: Engine Overload (its beams start from its hits,
+/// [`beam_per_hit`]), Engineering Team and self-destruct.
+pub fn nothing_at_fire(def: &sta_content::WeaponDef) -> bool {
+    matches!(def.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload | A1SpecialKind::EngineeringTeam))
+        || matches!(def.a2_special.map(|s| s.effect), Some(sta_content::A2Effect::SelfDestruct(_)))
+}
+
+/// Under the Stock look, whether each hit of `def` starts a beam at its target from the shooter: Engine Overload.
+pub fn beam_per_hit(def: &sta_content::WeaponDef) -> bool {
+    def.a1_special.is_some_and(|s| s.kind == A1SpecialKind::EngineOverload)
 }
 
 /// The chain pulsar shot's trail: a lookup name of the sprite tables' `@emitter` entries that the original's

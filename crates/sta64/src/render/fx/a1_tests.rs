@@ -202,6 +202,97 @@ fn under_stock_the_chain_pulsar_carries_its_trail_emitter_where_it_is_drawn() {
     assert_eq!(refit.world_mut().query::<&Emitter>().iter(refit.world()).count(), 0);
 }
 
+/// A world with ship 1 (two hardpoints mounting the Engine Overload, the Engineering Team and the self-destruct) and
+/// ships 2 to 5, scripted to raise `events` (JSON5 event bodies at a tick), drawn by every weapon effect.
+fn fire_app(profile: RenderProfile, events: &[(u64, String)]) -> App {
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = ["w_overload", "w_overload", "w_team", "w_destruct"]
+        .iter()
+        .enumerate()
+        .map(|(i, w)| sta_content::Hardpoint { weapon: sta_content::DefRef::new(*w), node: format!("hp_{i}"), arc: None })
+        .collect();
+    let mut overload = special("w_overload", "warpcoreoverload", A1SpecialKind::EngineOverload, Some("chainspr"), Some(10.0));
+    overload.look.life_span = Some(0.8);
+    let team = special("w_team", "fedrepairteam", A1SpecialKind::EngineeringTeam, None, None);
+    let mut destruct = WeaponDef::new("w_destruct", "selfdestruct", WeaponKind::Projectile);
+    destruct.a2_special = Some(sta_content::A2SpecialDef {
+        target: sta_content::A2Target::Immediate,
+        effect: sta_content::A2Effect::SelfDestruct(Fixed::from_int(100)),
+        duration: 0,
+        flight: 0,
+        max_targets: 0,
+        hit_condition: 0,
+        projectile: false,
+    });
+    let db = ContentBuilder::default().weapon(overload).weapon(team).weapon(destruct).unit(ship).build().unwrap();
+    let mut ev = String::new();
+    for (at, body) in events {
+        let body = ["w_overload", "w_team", "w_destruct"].iter().fold(body.clone(), |b, w| b.replace(w, &db.key(w).unwrap().0.to_string()));
+        ev += &format!("{{ at: {at}, event: {body} }},");
+    }
+    let units: String = (1..=5).map(|i| format!("{{ id: {i}, def: \"t_ship\", owner: {}, hull: 100, rails: [{{ at: 0, pos: {{ x: {}, y: 0, z: {} }} }}] }},", u32::from(i > 1), i * 50, i * 100)).collect();
+    let inner = ScriptedSource::from_json5(&format!("{{ units: [{units}], events: [{ev}] }}"), &db).unwrap();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+        .add_plugins(SimLinkPlugin)
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SpriteTables(Arc::new(table())))
+        .insert_resource(SimLink::new(Box::new(inner), Box::new(LocalRouter::new()), PlayerId(0)))
+        .insert_resource(profile)
+        .add_plugins(super::super::weapons::WeaponFxPlugin);
+    configure_sets(&mut app);
+    app
+}
+
+fn drawn(app: &mut App) -> (Vec<(super::super::stock_shots::ShotPath, f32, sta_sim::command::Target)>, usize) {
+    let stock = app.world_mut().query::<&super::super::stock_shots::StockShot>().iter(app.world()).map(|s| (s.path, s.radius, s.target)).collect();
+    let refit = app.world_mut().query::<&super::super::weapons::WeaponFx>().iter(app.world()).count();
+    (stock, refit)
+}
+
+#[test]
+fn under_stock_an_engine_overload_draws_one_ribbon_per_target_hit_and_nothing_at_the_fire() {
+    let mut events = vec![(2, "{ Fired: { shooter: 1, weapon: w_overload, hardpoint: 0, target: \"None\" } }".to_owned())];
+    for t in 2..=5 {
+        events.push((2, format!("{{ Hit: {{ target: {t}, by: 1, weapon: w_overload, facing: 0, shield: 0, hull: 0, at: {{ x: 0, y: 0, z: 0 }} }} }}")));
+    }
+    let mut stock = fire_app(RenderProfile::Stock, &events);
+    for _ in 0..4 {
+        stock.update();
+    }
+    let (mut shots, refit) = drawn(&mut stock);
+    shots.sort_by_key(|s| format!("{:?}", s.2));
+    let want: Vec<_> = (2..=5).map(|t| (super::super::stock_shots::ShotPath::Ribbon, 10.0, sta_sim::command::Target::Entity(EntityId(t)))).collect();
+    assert_eq!(shots, want, "one ribbon of full width Radius at each target");
+    assert_eq!(refit, 0, "no degenerate shot at the fire");
+    // The Remaster look draws what it always did: the fire's own drawing, no stock ribbon.
+    let mut remaster = fire_app(RenderProfile::Refit, &events);
+    for _ in 0..4 {
+        remaster.update();
+    }
+    let (shots, refit) = drawn(&mut remaster);
+    assert!(shots.is_empty() && refit > 0, "{shots:?} {refit}");
+}
+
+#[test]
+fn under_stock_the_engineering_team_and_the_self_destruct_draw_nothing_at_the_fire() {
+    let events = vec![
+        (2, "{ Fired: { shooter: 1, weapon: w_team, hardpoint: 2, target: { Entity: 2 } } }".to_owned()),
+        (3, "{ Fired: { shooter: 1, weapon: w_destruct, hardpoint: 3, target: \"None\" } }".to_owned()),
+    ];
+    let mut stock = fire_app(RenderProfile::Stock, &events);
+    let mut remaster = fire_app(RenderProfile::Refit, &events);
+    let mut refit_drawn = 0;
+    for _ in 0..6 {
+        stock.update();
+        remaster.update();
+        assert_eq!(drawn(&mut stock), (Vec::new(), 0));
+        refit_drawn += drawn(&mut remaster).1;
+    }
+    assert!(refit_drawn > 0, "the Remaster look keeps its drawing");
+}
+
 #[test]
 fn switching_the_look_redraws_the_flight_the_other_way() {
     let mut app = app(RenderProfile::Stock, "w_chain");
