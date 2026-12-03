@@ -1348,6 +1348,12 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Hover pick (#1164, #1404): a click still uses the old ray pick, so the ringed unit and the clicked unit can differ; whether the original's click takes the hovered object is not established. The Fleet Operations family follows the Armada II reading INTERIM (not read for it); Armada I and STA64's own content keep the ray pick.
 - [ ] Menu buttons stock palette (#1147, #1408, #1416): not established, left as on main: an allied planet; whether a button or a build item drawn as unavailable can be clicked (no action now, INTERIM); an Evolve button over several classes (not drawn); Armada I and Fleet Operations packed data; a class with every menu role; the Build button drawn as unavailable for a mixed selection (only two builders of one class were staged). The palette rules on the mod family follow the Armada II frames, INTERIM; measure them there.
 
+### Follow-ups from the mission endings check (#1445, 2026-12-03)
+- [ ] Held-back end, order with a parameter (#1445): `SetCommandWhatWhoParamVO` with the give-resource command (read from the executable, static) has no order in the sim seam; the object it names stays tainted, and a team-wide count over its team holds back a later win. Needs a give-resource order (a cargo ship carrying a resource to the target's station) or a reasoned exception.
+- [ ] Held-back end, Armada II wormhole link (#1445): `A2.LinkWormholes` stays unsupported, since the sim's link edit (#1480) takes Armada I gates only and Armada II pairs are still the stateless map pair; a later distance read on the gate holds back the win. Needs the Armada II gate links in the sim.
+- [ ] Presentation-only calls taint nothing (#1445, `PRESENTATION_ONLY` in `api/taint.rs`) INTERIM: STA64's own reasoning (a camera shot or a title changes no object); not measured on the original.
+- [ ] Ending check limits (#1445): an entry sets one flag, so a terminal rule that needs several flags and a unit at a place (a returned ship) is not reached by any single entry; tutorial sequences wait on player actions the headless check does not make. Both are limits of the check, not mission defects.
+
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
 What the original games read or do that STA64 does not yet, so original

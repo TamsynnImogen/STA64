@@ -201,6 +201,20 @@ pub(super) fn token_problem(lua: &Lua, raw: u32) -> Option<&'static str> {
     }
 }
 
+/// The hull a `BuildObject` token's object is built with, while its spawn is still pending:
+/// `(current, max)` as the sim will spawn it (the definition's initial hull and maximum). The
+/// original's object exists from the call on (module docs, "Same-tick use"), so its health can be
+/// read at once (#1445). `None` for anything else.
+pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+    if raw < TOKEN_BASE {
+        return None;
+    }
+    let st = lua.app_data_ref::<St>()?;
+    let st = st.borrow();
+    let handle = st.pending.get(&raw)?;
+    matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)).then(|| (handle.hint.hull[0], handle.hint.hull[1]))
+}
+
 fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {
     if args.len() == n {
         Ok(())

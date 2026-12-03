@@ -18,8 +18,13 @@ fn odf_stem(name: &str) -> &str {
 
 fn health(lua: &Lua, ctx: &Shared, name: &'static str, max: bool) -> mlua::Result<mlua::Function> {
     let c = ctx.clone();
-    lua.create_function(move |_, args: MultiValue| {
+    lua.create_function(move |lua, args: MultiValue| {
         let id = handle(name, &args, 1)?;
+        // A `BuildObject` handle whose object STA64 has not spawned yet: the original's object
+        // exists from the call on, with the hull its definition gives (#1445).
+        if let Some(hull) = super::dll_objects::pending_hull(lua, id.0) {
+            return Ok((if max { hull.1 } else { hull.0 }).to_f32() as f64);
+        }
         // A handle naming nothing live answers -1 (LUA-21; read from the executable, static).
         let c = c.borrow();
         let Some(u) = c.alive(id) else {
