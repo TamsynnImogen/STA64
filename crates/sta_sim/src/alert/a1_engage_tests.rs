@@ -186,16 +186,22 @@ fn the_special_forces_flag_does_not_stop_the_answer() {
 }
 
 #[test]
-fn a_human_seat_green_or_can_not_attack_ship_stays_in_the_nebula() {
-    let cases: [(&str, [Control; 2], &str, bool); 3] = [
-        ("human seat", [Control::Remote, Control::Human], "e_ship", false),
-        ("green", [Control::Human, Control::Idle], "e_ship", true),
-        ("canAttack = 0", [Control::Human, Control::Idle], "e_meek", false),
+fn a_human_seat_green_weapons_off_or_can_not_attack_ship_stays_in_the_nebula() {
+    let cases: [(&str, [Control; 2], &str, Option<Edit>); 4] = [
+        ("human seat", [Control::Remote, Control::Human], "e_ship", None),
+        ("green", [Control::Human, Control::Idle], "e_ship", Some(Edit::Alert(EntityId(0), AlertState::Green))),
+        ("weapons switched off", [Control::Human, Control::Idle], "e_ship", Some(Edit::Weapons(EntityId(0), false))),
+        ("canAttack = 0", [Control::Human, Control::Idle], "e_meek", None),
     ];
-    for (name, controls, odf, green) in cases {
+    for (name, controls, odf, edit) in cases {
         let (mut sim, ship, sniper) = pursuit(controls, odf, |sim, ship| {
-            if green {
-                assert!(script(sim, Edit::Alert(ship, AlertState::Green)));
+            let edit = match edit {
+                Some(Edit::Alert(_, level)) => Some(Edit::Alert(ship, level)),
+                Some(Edit::Weapons(_, on)) => Some(Edit::Weapons(ship, on)),
+                other => other,
+            };
+            if let Some(e) = edit {
+                assert!(script(sim, e), "{name}");
             }
         });
         let start = sim.unit(ship).unwrap().pos;

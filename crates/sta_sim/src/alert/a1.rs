@@ -16,7 +16,9 @@
 //! - Idle craft do not travel to help others at any level (`idle_assist` is off).
 //! - **Computer seats engage** (#1483; read from the executable, static, and
 //!   measured): an idle craft of a computer seat at red, not cloaked, whose class
-//!   `canAttack` (default 1) and that has a weapon, takes an attack order on the
+//!   `canAttack` (default 1) and that has a weapon that is not switched off
+//!   (`WEAPONS_OFF`, as for the assist; a weapons-off nebula is no such switch,
+//!   measured: the craft still answers from inside), takes an attack order on the
 //!   nearest enemy it may fire at within its attack range minus [`ENGAGE_MARGIN`],
 //!   edges apart (both radii taken off the centre distance). With none, when an
 //!   enemy hit it within the last second and that attacker is alive, it takes an
@@ -25,6 +27,8 @@
 //!   seat's craft takes no such order (measured). A computer seat is every seat
 //!   no human drives: AI seats and idle ones (the original marks every
 //!   non-player team of a mission so, even with its planner off; measured).
+//!   The sim cannot tell an idle seat from one an outside agent drives (both
+//!   are `Control::Idle`), so an agent-driven seat's idle craft engage too.
 //!   **Interim:** the original flies to where the attacker was and fights what
 //!   it finds there; here the order follows the attacker. The idle state's
 //!   leash around its hold point and its dogfight manoeuvre are not modelled
@@ -92,32 +96,38 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
+        let ready: Vec<(EntityId, Fixed)> = self
+            .units
+            .iter()
+            .filter(|u| {
+                u.kind == EntityKind::Craft
+                    && self.computer_seat(u.owner)
+                    && self.alerts.state(u.id) == AlertState::Red
+                    && !u.flags.contains(UnitFlags::CLOAKED)
+                    && !u.flags.contains(UnitFlags::DYING)
+                    && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && u.target.is_none()
+                    && self.weapons.attack_of(u.id).is_none()
+                    && self.scripted.job(u.id).is_none()
+                    && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                    && !self.production.is_deploying(u.id)
+                    && !self.production.is_welding(u.id)
+                    && !self.economy.is_mining(u.id)
+            })
+            .filter_map(|u| {
+                let def = db.unit(u.def).filter(|d| crate::movement::approach::class_may_attack(d))?;
+                crate::movement::approach::attack_range(&db, def).map(|range| (u.id, range))
+            })
+            .collect();
+        if ready.is_empty() {
+            return;
+        }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let mut visibility = None;
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
-        for u in self.units.iter() {
-            let idle = u.kind == EntityKind::Craft
-                && self.computer_seat(u.owner)
-                && self.alerts.state(u.id) == AlertState::Red
-                && !u.flags.contains(UnitFlags::CLOAKED)
-                && !u.flags.contains(UnitFlags::DYING)
-                && u.target.is_none()
-                && self.weapons.attack_of(u.id).is_none()
-                && self.scripted.job(u.id).is_none()
-                && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
-                && !self.production.is_deploying(u.id)
-                && !self.production.is_welding(u.id)
-                && !self.economy.is_mining(u.id);
-            if !idle {
-                continue;
-            }
-            let Some(def) = db.unit(u.def).filter(|d| crate::movement::approach::class_may_attack(d)) else { continue };
-            let Some(range) = crate::movement::approach::attack_range(&db, def) else { continue };
-            let seen = visibility
-                .get_or_insert_with(|| crate::sensors::compute(&self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick))
-                .iter()
-                .find(|(p, _)| *p == u.owner)
-                .map_or(&[][..], |(_, ids)| ids.as_slice());
+        for (id, range) in ready {
+            let Some(u) = self.units.get(id) else { continue };
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
             let screened = |t: &Entity| hidden.binary_search(&t.id).is_ok() && hidden.binary_search(&u.id).is_err();
             let reach = range - Fixed::from_int(ENGAGE_MARGIN);
             let near = self
