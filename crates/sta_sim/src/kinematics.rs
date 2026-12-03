@@ -506,6 +506,7 @@ impl Sim {
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| (u.mobile() || drifts(db, u)) && !self.dying.contains(u.id)) {
+            if self.repairs.guided(u.id) { continue; }
             if !u.mobile() {
                 // Engines offline and still moving: it coasts, held by the same confinement
                 // as a craft under power.
@@ -609,7 +610,7 @@ impl Sim {
         }
         if self.confinement.is_active() {
             for u in self.units.iter_mut() {
-                if self.confinement.ticks(u) {
+                if !self.repairs.guided(u.id) && self.confinement.ticks(u) {
                     let previous = u.pos;
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
                     crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.trade_dock_of(u.id));

@@ -366,7 +366,7 @@ impl Sim {
                 id: u.id,
                 pos: u.pos,
                 radius: self.body_radius(u.def),
-                movable: !self.production.is_welding(u.id),
+                movable: !self.production.is_welding(u.id) && !self.repairs.guided(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();

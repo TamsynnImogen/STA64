@@ -756,6 +756,7 @@ impl Sim {
         // Only the view changes: state and digest do not.
         let mut hidden: Vec<EntityId> = Vec::new();
         let docked = self.economy.docked_stations(&self.units);
+        let repair_docks = self.repairs.docked_yards();
         let units = self.units.iter().map(|entity| {
             let mut view = entity.view();
             if self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden) {
@@ -767,7 +768,7 @@ impl Sim {
                 view.flags = view.flags.with(view::UnitFlags::SELECTABLE, false);
             }
             view.flags = view.flags.with(view::UnitFlags::BUILDING, self.production.is_welding(entity.id));
-            view.flags = view.flags.with(view::UnitFlags::DOCKED, docked.contains(&entity.id));
+            view.flags = view.flags.with(view::UnitFlags::DOCKED, docked.contains(&entity.id) || repair_docks.binary_search(&entity.id).is_ok());
             if self.specials.shields_held(entity.id, self.tick) {
                 for pool in &mut view.shields { pool[0] = Fixed::ZERO; }
             }

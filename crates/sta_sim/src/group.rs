@@ -492,11 +492,6 @@ impl Groups {
         postcard::to_allocvec(&rec).expect("v1 groups serialise")
     }
 
-    #[cfg(test)]
-    pub(crate) fn to_v2_bytes_len(&self) -> usize {
-        postcard::to_allocvec(&self.to_rec()).expect("v2 groups serialise").len()
-    }
-
     /// Upgrade a format-60 `GroupsRecV1` (pre-SIM-77) by giving every member
     /// a fresh [`FollowerState::default()`] (G6 watches start anew on load).
     pub(crate) fn from_rec_v1(

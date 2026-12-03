@@ -89,19 +89,24 @@ pub(crate) fn read_sod(vfs: &sta_vfs::Vfs, key: &str) -> ModelSod {
 /// `ScaleSOD`, whatever render model replaces it. A unit with a render
 /// replacement but no readable SOD gets [`FALLBACK_RADIUS`] and a warning;
 /// one with no model at all keeps zero.
-pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>) -> Vec<Warning> {
-    let mut circles: BTreeMap<String, Option<f32>> = BTreeMap::new();
+pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, repair_bounds: bool) -> Vec<Warning> {
+    let mut geometry = BTreeMap::new();
     let mut warnings = Vec::new();
     for u in units {
+        u.repair_bounds = None;
         let key = u.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         if key.is_empty() {
             continue;
         }
-        let c = *circles.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
-            ModelSod::Sod(s) => Some(bounding_circle(&s)),
-            ModelSod::RenderOnly => Some(-1.0),
-            ModelSod::Missing => None,
+        let (c, bounds) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
+            ModelSod::Sod(s) => (
+                Some(bounding_circle(&s)),
+                repair_bounds.then(|| crate::repair_geometry::hull_bounds(&s)).flatten(),
+            ),
+            ModelSod::RenderOnly => (Some(-1.0), None),
+            ModelSod::Missing => (None, None),
         });
+        u.repair_bounds = bounds;
         let scale = u.scale.to_f32();
         let scale = if scale > 0.0 { scale } else { 1.0 };
         match c {
