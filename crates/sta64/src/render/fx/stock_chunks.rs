@@ -9,9 +9,10 @@
 //!   the executable, static; measured for the tick). The original's rule is "the player can see the craft and it is not
 //!   being decommissioned"; "the player can see the craft" is that the unit has a drawn entity here. The event names a
 //!   killer for a destruction by weapons and combat, and for a self-destruct (the craft names itself), so those throw
-//!   pieces; a decommission names none and throws none (as the original). INTERIM, where this stand-in differs from the
-//!   original: a self-destruct throws pieces with the larger chunk factor the original uses for it, not applied here (the
-//!   factor is not modelled); a script's lethal damage edit names no killer, so it throws none, where the original's
+//!   pieces; a decommission names none and throws none (as the original). A self-destruct (the unit names itself while
+//!   the view before showed its self-destruct counting down, `stock_explosions::self_destruct_radius`) throws them
+//!   [`SELF_DESTRUCT_CHUNK_SPEED`](super::stock_explosions::SELF_DESTRUCT_CHUNK_SPEED) times as fast (read from the
+//!   executable, static). INTERIM, where this stand-in differs from the original: a script's lethal damage edit names no killer, so it throws none, where the original's
 //!   scripted damage gives the full death sequence; a death whose killer the sim does not know throws none; a mine
 //!   destroyed by weapons throws pieces, where the original's mines throw none (the client does not tell a mine from the
 //!   data it holds here). A stored cause of destruction is a later slice.
@@ -251,6 +252,7 @@ fn spawn_pieces(
     live: Query<(Entity, &HullPiece)>,
     mut cache: ResMut<PieceCache>,
     meshes: Option<ResMut<Assets<Mesh>>>,
+    link: Option<Res<crate::sim_link::SimLink>>,
 ) {
     let stock = stock_pieces(profile.as_deref(), effects.as_deref());
     let (Some(mut meshes), Some(content), Some(ents)) = (meshes, content, ents) else {
@@ -266,12 +268,16 @@ fn spawn_pieces(
     let mut alive: std::collections::VecDeque<(f64, Entity)> = alive.into();
     for SimMsg(ev) in msgs.read() {
         // A removal that names no killer draws none (the module header lists what that leaves out).
-        let SimEvent::Destroyed { id, by: Some(_) } = ev else { continue };
+        let SimEvent::Destroyed { id, by: Some(by) } = ev else { continue };
         if !stock || settings.max_chunks == 0 {
             continue;
         }
         // A unit without a drawn entity is one the player cannot see.
         let Some(&root) = ents.0.get(id) else { continue };
+        let self_destructed = link.as_deref().map(|l| l.prev()).is_some_and(|view| {
+            view.unit(*id).and_then(|u| content.0.unit(u.def)).is_some_and(|def| super::stock_explosions::self_destruct_radius(&content.0, view, def, *id, Some(*by)).is_some())
+        });
+        let speed = if self_destructed { super::stock_explosions::SELF_DESTRUCT_CHUNK_SPEED } else { 1.0 };
         let mut index = 0;
         for e in children.iter_descendants(root) {
             let Ok((tris, at, source, standard)) = parts.get(e) else { continue };
@@ -287,6 +293,7 @@ fn spawn_pieces(
                 }
                 let patch_radius = piece.radius * scale.max_element();
                 let (velocity, axis, spin, life) = motion(*id, tick, index, &settings, part_radius, patch_radius);
+                let velocity = velocity * speed;
                 let origin = at.transform_point(piece.centre);
                 let spawned = cmds
                     .spawn((
