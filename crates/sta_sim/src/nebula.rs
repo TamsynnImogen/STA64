@@ -61,7 +61,9 @@
 //! voice, the AI's handling (see TODO.md). A map without nebula effects takes
 //! the early return: no draws, no change to its digests.
 
-use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, RegionKind, RegionShape};
+use std::sync::Arc;
+
+use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
 use crate::view::UnitFlags;
@@ -101,6 +103,11 @@ impl Inside {
 /// Whether the cell of `p` is covered by a nebula at `centre` of `radius`.
 /// `origin` is the map's minimum corner, `end` its maximum (none: unbounded).
 pub(crate) fn covers(p: Vec3, origin: Vec3, end: Option<Vec3>, centre: Vec3, radius: Fixed) -> bool {
+    cell_centre(p, origin, end).is_some_and(|(cx, cz)| covers_centre(cx, cz, centre, radius))
+}
+
+/// The centre (X, Z) of the cell of `p`, `None` off the map.
+fn cell_centre(p: Vec3, origin: Vec3, end: Option<Vec3>) -> Option<(Fixed, Fixed)> {
     let cell = i64::from(CELL) << 32;
     let mid = |v: Fixed, lo: Fixed, hi: Option<Fixed>| -> Option<Fixed> {
         let off = (v - lo).to_bits();
@@ -117,14 +124,127 @@ pub(crate) fn covers(p: Vec3, origin: Vec3, end: Option<Vec3>, centre: Vec3, rad
         }
         Some(lo + Fixed::from_bits(i * cell + cell / 2))
     };
-    let (Some(cx), Some(cz)) = (mid(p.x, origin.x, end.map(|e| e.x)), mid(p.z, origin.z, end.map(|e| e.z))) else {
-        return false;
-    };
+    Some((mid(p.x, origin.x, end.map(|e| e.x))?, mid(p.z, origin.z, end.map(|e| e.z))?))
+}
+
+/// Whether a cell centred on `(cx, cz)` at height 0 is covered by a nebula at `centre` of `radius`.
+fn covers_centre(cx: Fixed, cz: Fixed, centre: Vec3, radius: Fixed) -> bool {
     let (dx, dy, dz) = (cx - centre.x, centre.y, cz - centre.z);
     if dx.abs() > radius || dy.abs() > radius || dz.abs() > radius {
         return false;
     }
     dx * dx + dy * dy + dz * dz <= radius * radius
+}
+
+/// The map's nebula regions that have effects.
+fn region_fields<'a>(db: &'a ContentDb, regions: &'a [Region]) -> impl Iterator<Item = Field> + 'a {
+    regions.iter().filter(|r| r.kind == RegionKind::Nebula).filter_map(move |r| {
+        let RegionShape::Sphere { centre, radius } = r.shape else { return None };
+        let key = db.key(&r.odf)?;
+        effects(db, key)?;
+        Some(Field { key, centre, radius })
+    })
+}
+
+/// The [`FieldIndex`] of a map, kept from tick to tick (outside the digest and snapshots) while
+/// the content, the map bounds and the regions it was built from stay the same.
+pub(crate) struct FieldMemo {
+    /// Held so that its address, which identifies it, cannot be reused by other content.
+    content: Arc<ContentDb>,
+    bounds: Option<(Vec3, Vec3)>,
+    regions: Vec<Region>,
+    index: FieldIndex,
+}
+
+impl FieldMemo {
+    fn new(db: Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region]) -> FieldMemo {
+        let fields = region_fields(&db, regions).collect();
+        FieldMemo { index: FieldIndex::new(fields), content: db, bounds, regions: regions.to_vec() }
+    }
+
+    fn holds(&self, db: &Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region]) -> bool {
+        Arc::ptr_eq(&self.content, db) && self.bounds == bounds && self.regions == regions
+    }
+}
+
+/// The nebulae with effects, bucketed in squares (XZ) by the square each one's bounds
+/// `centre ± radius` touch, so a cell centre is tested only against the nebulae whose
+/// bounds can hold it. [`covers_centre`] is the test either way: the buckets only skip
+/// nebulae it would refuse. Coordinates beyond [`FieldIndex::SAFE`] (where the test's
+/// differences could wrap) are tested against every nebula.
+struct FieldIndex {
+    fields: Vec<Field>,
+    /// Fixed bits of the lower corner (X, Z) and the bucket side.
+    origin: (i128, i128),
+    side: i128,
+    width: i128,
+    height: i128,
+    /// Per bucket, row-major, the indices into `fields` (ascending).
+    buckets: Vec<Vec<u32>>,
+    /// Some nebula lies beyond the safe range: every lookup tests them all.
+    all: bool,
+}
+
+impl FieldIndex {
+    /// Bits a coordinate or radius may reach for the buckets to be used.
+    const SAFE: i128 = 1 << 60;
+    /// The most buckets a side has.
+    const SIDE: i128 = 64;
+
+    fn new(fields: Vec<Field>) -> FieldIndex {
+        let bounds = |f: &Field| {
+            let (x, z, r) = (f.centre.x.to_bits() as i128, f.centre.z.to_bits() as i128, f.radius.to_bits() as i128);
+            (x - r, z - r, x + r, z + r)
+        };
+        let all = fields.iter().any(|f| {
+            let (x0, z0, x1, z1) = bounds(f);
+            [x0, z0, x1, z1].iter().any(|v| v.abs() > Self::SAFE)
+        });
+        let mut index = FieldIndex { fields, origin: (0, 0), side: 1, width: 0, height: 0, buckets: Vec::new(), all };
+        let spans: Vec<_> = index.fields.iter().map(bounds).filter(|(x0, z0, x1, z1)| x0 <= x1 && z0 <= z1).collect();
+        if all || spans.is_empty() {
+            return index;
+        }
+        let lo = spans.iter().fold((i128::MAX, i128::MAX), |a, s| (a.0.min(s.0), a.1.min(s.1)));
+        let hi = spans.iter().fold((i128::MIN, i128::MIN), |a, s| (a.0.max(s.2), a.1.max(s.3)));
+        let side = ((hi.0 - lo.0).max(hi.1 - lo.1) / Self::SIDE + 1).max(1);
+        index.origin = lo;
+        index.side = side;
+        index.width = (hi.0 - lo.0) / side + 1;
+        index.height = (hi.1 - lo.1) / side + 1;
+        index.buckets = vec![Vec::new(); (index.width * index.height) as usize];
+        for (n, f) in index.fields.iter().enumerate() {
+            let (x0, z0, x1, z1) = bounds(f);
+            if x0 > x1 || z0 > z1 {
+                continue;
+            }
+            for j in (z0 - lo.1) / side..=(z1 - lo.1) / side {
+                for i in (x0 - lo.0) / side..=(x1 - lo.0) / side {
+                    index.buckets[(j * index.width + i) as usize].push(n as u32);
+                }
+            }
+        }
+        index
+    }
+
+    /// The keys of the nebulae covering the cell centred on `(cx, cz)`, in field order.
+    fn covering(&self, cx: Fixed, cz: Fixed, out: &mut Vec<ContentKey>) {
+        let (x, z) = (cx.to_bits() as i128, cz.to_bits() as i128);
+        if self.all || x.abs() > Self::SAFE || z.abs() > Self::SAFE {
+            out.extend(self.fields.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| f.key));
+            return;
+        }
+        let (i, j) = ((x - self.origin.0).div_euclid(self.side), (z - self.origin.1).div_euclid(self.side));
+        if i < 0 || j < 0 || i >= self.width || j >= self.height {
+            return;
+        }
+        for &n in &self.buckets[(j * self.width + i) as usize] {
+            let f = &self.fields[n as usize];
+            if covers_centre(cx, cz, f.centre, f.radius) {
+                out.push(f.key);
+            }
+        }
+    }
 }
 
 /// Tick length in seconds.
@@ -183,15 +303,15 @@ pub(crate) struct Holds {
 
 impl Sim {
     fn nebula_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
-        self.regions.iter().filter(|r| r.kind == RegionKind::Nebula).filter_map(move |r| {
-            let RegionShape::Sphere { centre, radius } = r.shape else { return None };
-            let key = db.key(&r.odf)?;
-            effects(db, key)?;
-            Some(Field { key, centre, radius })
-        }).chain(self.specials.generated_nebulae(db, &self.units, self.tick).filter_map(move |(key, centre, radius)| {
+        region_fields(db, &self.regions).chain(self.generated_fields(db))
+    }
+
+    /// The nebulae special weapons have raised this tick.
+    fn generated_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
+        self.specials.generated_nebulae(db, &self.units, self.tick).filter_map(move |(key, centre, radius)| {
             effects(db, key)?;
             (radius > Fixed::ZERO).then_some(Field { key, centre, radius })
-        }))
+        })
     }
 
     pub(crate) fn in_nebula_at(&self, at: Vec3) -> bool {
@@ -201,10 +321,16 @@ impl Sim {
     }
 
     /// Who is in which kind of nebula, from the current positions.
-    pub(crate) fn nebula_contents(&self) -> Inside {
-        let Some(db) = self.content.as_deref() else { return Inside::default() };
-        let fields: Vec<Field> = self.nebula_fields(db).collect();
-        if fields.is_empty() {
+    pub(crate) fn nebula_contents(&mut self) -> Inside {
+        let Some(db) = self.content.clone() else { return Inside::default() };
+        let memo = match self.nav.nebula_fields.take() {
+            Some(m) if m.holds(&db, self.bounds, &self.regions) => m,
+            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions)),
+        };
+        self.nav.nebula_fields = Some(Arc::clone(&memo));
+        let index = &memo.index;
+        let generated: Vec<Field> = self.generated_fields(&db).collect();
+        if index.fields.is_empty() && generated.is_empty() {
             return Inside::default();
         }
         let (origin, end) = match self.bounds {
@@ -213,7 +339,10 @@ impl Sim {
         };
         let mut rows = Vec::new();
         for u in self.units.iter().filter(|u| affected(u)) {
-            let mut keys: Vec<ContentKey> = fields.iter().filter(|f| covers(u.pos, origin, end, f.centre, f.radius)).map(|f| f.key).collect();
+            let Some((cx, cz)) = cell_centre(u.pos, origin, end) else { continue };
+            let mut keys = Vec::new();
+            index.covering(cx, cz, &mut keys);
+            keys.extend(generated.iter().filter(|f| covers_centre(cx, cz, f.centre, f.radius)).map(|f| f.key));
             if keys.is_empty() {
                 continue;
             }
