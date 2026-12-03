@@ -730,12 +730,11 @@ fn place_build(
 
 /// What an armed pick gives when the click is on the minimap at the map point `at` (x, z): the same decision as the
 /// main view's click on open ground, with no object (a click over a unit's blip gives the point, never the unit:
-/// read from the executable, static). So a command that needs an object (attack, mine, colonize, transport,
-/// capture, trade, an entity-aimed special weapon) is refused; a move is a warp move unless `plain` (Alt held,
-/// Armada I content: `input::orders::minimap_plain`); a rally, a repair or decommission "anywhere",
-/// a point-aimed special weapon are the ground decision's. INTERIM: what the original gives for an armed attack or
-/// patrol on open ground is not established (STA64 has no ground attack order; patrol and guard are not armed modes),
-/// so those stay refused.
+/// read from the executable, static). So a command that needs an object (mine, colonize, transport, capture,
+/// trade, an entity-aimed special weapon) is refused; a move is a warp move unless `plain` (Alt held, Armada I
+/// content: `input::orders::minimap_plain`); an attack is an attack at the point (#1151), and a rally, a repair or
+/// decommission "anywhere", a point-aimed special weapon are the ground decision's. Patrol and guard are not armed
+/// modes of STA64 yet.
 pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
     let heights: Vec<f32> = feed.own_selection().iter().filter_map(|id| feed.view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
     let y = if heights.is_empty() { 0.0 } else { heights.iter().sum::<f32>() / heights.len() as f32 };
@@ -829,9 +828,9 @@ fn order_at_aim(
 }
 
 /// The cursor of an armed pick, `valid` when a click would give an order (the table of
-/// `input::context::decide`). INTERIM: armed Attack over open space or an own ship, which the
-/// original answers with the attack cursor (measured), shows the refusal here because STA64 gives no
-/// order there; Patrol, Guard and special weapons are not armed modes of STA64 yet.
+/// `input::context::decide`). Armed Attack over open space or an own unit is an attack at that point or on that
+/// unit and shows the attack cursor (measured, #1151); Patrol, Guard and special weapons are not armed modes of
+/// STA64 yet.
 pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
     use crate::ui::cursor::{CursorAction as A, action_cursor};
     // The action table's rows (Armada II: read from the executable, static); the invalid column when refused.
@@ -939,12 +938,21 @@ fn target_order(
             if picked.is_empty() { return None; }
             vec![Order::Move { units: picked, to: point?, queue: false, mode: None }]
         }
-        TargetMode::Attack => {
-            let id = target?;
-            let u = feed.view.unit(id)?;
-            if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || !enemy_target(feed, u.owner) { return None; }
-            vec![Order::Attack { units: ids.clone(), target: id }]
-        }
+        TargetMode::Attack => match target.filter(|&id| !(ids.len() == 1 && ids[0] == id)) {
+            Some(id) => {
+                let u = feed.view.unit(id)?;
+                // An own unit is attacked as an enemy is (measured on stock Armada II: the ship fired at it and its hull
+                // fell). INTERIM, not measured: an ally's or a neutral's unit stays refused.
+                let own = u.owner == feed.player;
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || !(own || enemy_target(feed, u.owner)) { return None; }
+                vec![Order::Attack { units: ids.clone(), target: id }]
+            }
+            // Open space, or the one selected unit itself: an attack at the point under the pointer (Armada II:
+            // the unit's own action over a point in attack mode is an attack at that point, and a unit gives no
+            // action over itself, so the point under it is taken; read from the executable, static; the
+            // cursor over open space is measured).
+            None => vec![Order::AttackPoint { units: ids.clone(), at: point? }],
+        },
         TargetMode::Mine => {
             let id = target?;
             let u = feed.view.unit(id)?;
@@ -1367,8 +1375,15 @@ mod target_tests {
         let f = feed(&[1]);
         assert!(matches!(target_order(&f, TargetMode::Move, None, p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Move { units, to, .. }] if units == &[EntityId(1)] && Some(*to) == p)));
         assert!(matches!(target_order(&f, TargetMode::Attack, Some(EntityId(4)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Attack { target: EntityId(4), .. }])));
-        assert!(target_order(&f, TargetMode::Attack, Some(EntityId(1)), p).is_none());
         assert!(target_order(&f, TargetMode::Attack, Some(EntityId(99)), p).is_none());
+        // #1151: open space, and the one selected unit itself, are an attack at the point.
+        for target in [None, Some(EntityId(1))] {
+            assert!(matches!(target_order(&f, TargetMode::Attack, target, p), Some((orders, ids))
+                if ids == [EntityId(1)] && matches!(orders.as_slice(), [Order::AttackPoint { units, at }] if units == &[EntityId(1)] && Some(*at) == p)));
+        }
+        assert!(target_order(&f, TargetMode::Attack, None, None).is_none(), "no point under the pointer");
+        // An own unit other than the one selected is attacked (#1151, measured).
+        assert!(matches!(target_order(&f, TargetMode::Attack, Some(EntityId(2)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Attack { target: EntityId(2), .. }])));
         let f = feed(&[2]);
         assert!(matches!(target_order(&f, TargetMode::Mine, Some(EntityId(5)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Mine { node: EntityId(5), .. }])));
         assert!(target_order(&f, TargetMode::Mine, Some(EntityId(4)), p).is_none());
@@ -1451,8 +1466,11 @@ mod target_tests {
             assert_eq!(world.resource::<crate::ui::cursor::WantedCursor>().0, expected);
         };
         check(&mut world, "c_attack");
-        // The same click rule rejects a dying target.
+        // A dying unit is not under the pointer: the click is an attack at the point there (#1151), as the cursor says.
         Arc::make_mut(&mut world.resource_mut::<HudFeed>().view).units[3].flags = UnitFlags::DYING;
+        check(&mut world, "c_attack");
+        // With no own selection nothing is offered.
+        world.resource_mut::<HudFeed>().selected.clear();
         check(&mut world, "c_noattack");
         // HUD capture and missing aim force the normal pointer, even if Input ran with stale capture.
         world.resource_mut::<HudPointer>().0 = true;
@@ -1535,20 +1553,26 @@ mod target_tests {
 
         app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Attack);
         app.world_mut().resource_mut::<CommandQueue>().0.clear();
+        // A dying unit is not under the pointer: cursor and click agree on an attack at the point (#1151).
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[3].flags = UnitFlags::DYING;
         app.world_mut().run_system_once(armed_cursor).unwrap();
-        assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_noattack");
+        assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_attack");
         app.world_mut().run_system_once(place_on_click).unwrap();
-        assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Attack));
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::AttackPoint { .. })]));
+        app.world_mut().resource_mut::<CommandQueue>().0.clear();
+        app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Attack);
 
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[3].flags = UnitFlags::SELECTABLE;
         Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).visibility = vec![(PlayerId(1), vec![EntityId(1)])];
         app.insert_resource(crate::render::units::LocalPlayer(Some(PlayerId(1))));
+        // An enemy the player does not see is not under the pointer: the click is on open space, an attack at the
+        // point (#1151), and the cursor says so.
         app.world_mut().run_system_once(armed_cursor).unwrap();
-        assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_noattack");
+        assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_attack");
         app.world_mut().run_system_once(place_on_click).unwrap();
-        assert!(app.world().resource::<CommandQueue>().0.is_empty());
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::AttackPoint { units, .. })] if units == &[EntityId(1)]));
+        app.world_mut().resource_mut::<CommandQueue>().0.clear();
+        app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Attack);
 
         // A stale selection is cleared by the existing click path before presentation.
         app.world_mut().resource_mut::<HudFeed>().selected = vec![EntityId(99)];
@@ -1624,8 +1648,8 @@ mod target_tests {
     }
 
     /// Each armed command through the minimap: the ground decision of the main view with no object (read from the
-    /// executable, static). A move is a warp move, a rally and the point-aimed commands are the ground decision's;
-    /// every command that needs an object is refused and stays armed.
+    /// executable, static). A move is a warp move, an attack is an attack at the point, a rally and the point-aimed
+    /// commands are the ground decision's; every command that needs an object is refused and stays armed.
     #[test]
     fn armed_commands_from_the_minimap_follow_the_ground_decision_and_object_commands_stay_refused() {
         let at = Vec2::new(300.0, 400.0);
@@ -1636,8 +1660,10 @@ mod target_tests {
         assert!(matches!(orders.as_slice(), [Order::Move { .. }]), "a plain move when Alt is held: {orders:?}");
         let y = a2_feed(&[3]);
         assert!(matches!(minimap_target_order(&y, TargetMode::Rally, at, false), Some((orders, _)) if matches!(orders.as_slice(), [Order::Rally { at: Target::Point(_), .. }])));
+        assert!(matches!(minimap_target_order(&f, TargetMode::Attack, at, false), Some((orders, _))
+            if matches!(orders.as_slice(), [Order::AttackPoint { units, at }] if units == &[EntityId(1)] && *at == SimVec3::from_f32([300.0, 0.0, 400.0]))));
         // Object commands: no click on the minimap names an object.
-        for (selected, mode) in [(&[1][..], TargetMode::Attack), (&[2], TargetMode::Mine), (&[1], TargetMode::Transport), (&[1], TargetMode::TransportAttack), (&[1], TargetMode::Colonize), (&[1], TargetMode::TradeSource), (&[1], TargetMode::TradeDestination)] {
+        for (selected, mode) in [(&[2][..], TargetMode::Mine), (&[1], TargetMode::Transport), (&[1], TargetMode::TransportAttack), (&[1], TargetMode::Colonize), (&[1], TargetMode::TradeSource), (&[1], TargetMode::TradeDestination)] {
             assert!(minimap_target_order(&a2_feed(selected), mode, at, false).is_none(), "{mode:?} needs an object");
         }
     }
@@ -1679,11 +1705,11 @@ mod target_tests {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
         minimap_click(&mut app, Secondary, true);
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Move { .. })]));
-        // An armed attack: the point names no object, so it is refused and stays armed.
-        let mut app = minimap_app(a2_feed(&[1]), HudState { targeting: Some(TargetMode::Attack), ..Default::default() });
+        // An armed mine: the point names no object, so it is refused and stays armed.
+        let mut app = minimap_app(a2_feed(&[2]), HudState { targeting: Some(TargetMode::Mine), ..Default::default() });
         minimap_click(&mut app, Secondary, true);
         assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Attack));
+        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Mine));
         // A rally from a producer.
         let mut app = minimap_app(a2_feed(&[3]), HudState { targeting: Some(TargetMode::Rally), ..Default::default() });
         minimap_click(&mut app, Secondary, true);

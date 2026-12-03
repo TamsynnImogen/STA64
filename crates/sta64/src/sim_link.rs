@@ -506,7 +506,9 @@ impl OrderKind {
         Some(match order {
             Order::Move { .. } => OrderKind::Move,
             Order::Stop { .. } => OrderKind::Stop,
-            Order::Attack { .. } => OrderKind::Attack,
+            // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
+            // read from the executable, static).
+            Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
             Order::Build { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
             Order::Special { .. } => OrderKind::Special,

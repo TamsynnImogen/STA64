@@ -584,7 +584,8 @@ impl Sim {
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.
-        let warps = self.steer_warp_moves(&gravity_wells, &speed_caps, &routed, &held);
+        let mut warps = self.steer_warp_moves(&gravity_wells, &speed_caps, &routed, &held);
+        warps.extend(self.attack_point_plans());
         if !warps.is_empty() {
             plans.extend(warps);
             plans.sort_by_key(|p| p.0);
