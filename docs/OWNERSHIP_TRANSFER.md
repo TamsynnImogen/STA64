@@ -57,6 +57,9 @@ dedicated content tests for the crew contribution; `sta_sim/src/{world,ownership
 lib,victory}.rs`, production/economy helpers and dedicated ownership tests; and
 the narrow client context/HUD mining and producer eligibility checks. No native
 data, dependency, Lua wrapper, new resource slot or platform branch is added.
+A planet that colonization or an empty population hands over (SIM-30) does not
+keep its former owner as the perceived one, unlike a plain transfer (#1437).
+
 Colonization, population/crew recruitment, orbital mining, multi-resource nodes,
 research attachments and ownership weapon hooks are not currently represented;
 they must remain visible limitations rather than fabricated transfer effects.
