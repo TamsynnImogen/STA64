@@ -286,7 +286,8 @@ pub(super) fn spawn_impacts(
     sprites: Option<Res<super::stock_shots::ShotSprites>>,
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
-    mut logged: Local<bool>,
+    // One parameter: the system is at Bevy's limit of sixteen.
+    (mut logged, link): (Local<bool>, Option<Res<crate::sim_link::SimLink>>),
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -395,13 +396,21 @@ pub(super) fn spawn_impacts(
                     Transform::from_translation(s.pos),
                 ));
             }
-            SimEvent::Destroyed { id, .. } => {
+            SimEvent::Destroyed { id, by } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
                 let p = s.pos;
+                let born = clock.now() * TICK_HZ as f64;
+                let self_destruct = |db: &sta_content::ContentDb, def| {
+                    let view = link.as_ref()?.prev();
+                    super::stock_explosions::self_destruct_radius(db, view, db.unit(def)?, *id, *by)
+                };
                 if stock
                     && let (Some(queue), Some(content), Some(def)) = (explosions.as_mut(), content.as_ref(), s.def)
-                    && let Some(req) = super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, clock.now() * TICK_HZ as f64)
+                    && let Some(req) = match self_destruct(&content.0, def) {
+                        Some(radius) => super::stock_explosions::self_destruct_request(&content.0, def, *id, p, s.heading, radius, born),
+                        None => super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, born),
+                    }
                 {
                     queue.0.push(req);
                     continue;
