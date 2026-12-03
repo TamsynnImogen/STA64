@@ -423,7 +423,7 @@ fn visible_runtime(view: WorldView, numbering: PlayerNumbering) -> MissionRuntim
 fn is_visible_to_team_uses_configured_player_numbers_and_snapshot_membership() {
     let (sim, _, id) = scene();
     let mut view = (*sim.view()).clone();
-    view.visibility = vec![(PlayerId(0), vec![id]), (PlayerId(1), vec![]), (PlayerId(7), vec![id])];
+    view.scanned = vec![(PlayerId(0), vec![id]), (PlayerId(1), vec![]), (PlayerId(7), vec![id])];
     // The supplied visibility list is authoritative, including for cloaked units.
     view.units.iter_mut().find(|unit| unit.id == id).unwrap().flags = UnitFlags::CLOAKED;
     for (numbering, visible, hidden, eighth) in [
@@ -442,7 +442,7 @@ fn is_visible_to_team_uses_configured_player_numbers_and_snapshot_membership() {
         );
         let mut fresh = view.clone();
         fresh.tick += 1;
-        fresh.visibility = vec![(PlayerId(0), vec![]), (PlayerId(1), vec![id]), (PlayerId(7), vec![])];
+        fresh.scanned = vec![(PlayerId(0), vec![]), (PlayerId(1), vec![id]), (PlayerId(7), vec![])];
         assert!(
             rt.eval::<bool>(&format!("return A2.IsVisibleToTeam({},{visible})", id.0))
                 .unwrap()
@@ -505,14 +505,14 @@ fn is_visible_to_team_rejects_invalid_player_numbers_before_missing_entity_check
 fn is_visible_to_team_missing_or_dying_is_false_and_empty_visibility_is_omniscient() {
     let (sim, _, id) = scene();
     let mut view = (*sim.view()).clone();
-    view.visibility.clear();
+    view.scanned.clear();
     let mut rt = visible_runtime(view.clone(), PlayerNumbering::Slots);
     assert!(
         rt.eval::<bool>(&format!("return A2.IsVisibleToTeam({},7)", id.0))
             .unwrap()
     );
     assert!(!rt.eval::<bool>("return A2.IsVisibleToTeam(99999,7)").unwrap());
-    view.visibility = vec![(PlayerId(0), vec![id, EntityId(99999)])];
+    view.scanned = vec![(PlayerId(0), vec![id, EntityId(99999)])];
     view.units.iter_mut().find(|unit| unit.id == id).unwrap().flags = UnitFlags::DYING;
     view.tick += 1;
     let mut commands = Vec::new();

@@ -23,7 +23,7 @@ use sta_sim::view::UnitFlags;
 
 mod derelict;
 
-use crate::api::search::{Query, near};
+use crate::api::search::{Query, Seen, near};
 use crate::api::{ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
 
 /// Resource ids in the world view: 0 dilithium, 1 latinum, 2 metal.
@@ -199,7 +199,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             owner,
             odf: odf.as_deref(),
             exclude: EntityId::NONE,
-            seen_by: Some(observer),
+            seen_by: Some(Seen::OwnScan(observer)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)
@@ -216,7 +216,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             owner: team_filter(c, name, int(name, a, 2)?)?,
             odf: odf.as_deref(),
             exclude: centre.id,
-            seen_by: Some(centre.owner),
+            seen_by: Some(Seen::OwnScan(centre.owner)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)

@@ -31,7 +31,7 @@ mod objectives;
 mod objects;
 mod fleets;
 mod orders;
-mod queries;
+pub(in crate::api) mod queries;
 mod random;
 mod resource_calls;
 mod shared_calls;

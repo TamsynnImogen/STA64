@@ -1,9 +1,10 @@
 //! Read-only DLL-shaped object queries over the latest mission view.
 
-use mlua::{Lua, MultiValue, Table, Value};
+use mlua::{Function, Lua, MultiValue, Table, Value};
+use sta_core::{EntityId, PlayerId};
 
 use super::objects::{handle, integer};
-use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Shared, dist, pos_f64};
+use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
 
 mod station;
 
@@ -113,24 +114,28 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             Ok(set.unwrap_or(&def.race).eq_ignore_ascii_case(race.as_ref()))
         })?,
     )?;
-    let c = ctx.clone();
-    table.set(
-        "IsVisibleToTeam",
-        lua.create_function(move |_, args: MultiValue| {
-            let id = handle("IsVisibleToTeam", &args, 2)?;
-            let team = integer("IsVisibleToTeam", &args[1])?;
-            let team = u8::try_from(team)
-                .map_err(|_| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
-            let c = c.borrow();
-            let player = c
-                .player_numbering
-                .decode(team)
-                .filter(|player| player.is_player())
-                .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
-            Ok(c.alive(id).is_some() && c.sees(player, id))
-        })?,
-    )?;
+    // A team's own scan (its units, its sensors, borrowed intel sight), not a confirmed ally's:
+    // read from the executable, static (Armada II).
+    table.set("IsVisibleToTeam", is_visible_to_team(lua, ctx, Ctx::scans)?)?;
     Ok(())
+}
+
+/// `IsVisibleToTeam(object, team)` over the sight `sees` answers from.
+pub(in crate::api) fn is_visible_to_team(lua: &Lua, ctx: &Shared, sees: fn(&Ctx, PlayerId, EntityId) -> bool) -> mlua::Result<Function> {
+    let c = ctx.clone();
+    lua.create_function(move |_, args: MultiValue| {
+        let id = handle("IsVisibleToTeam", &args, 2)?;
+        let team = integer("IsVisibleToTeam", &args[1])?;
+        let team = u8::try_from(team)
+            .map_err(|_| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
+        let c = c.borrow();
+        let player = c
+            .player_numbering
+            .decode(team)
+            .filter(|player| player.is_player())
+            .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
+        Ok(c.alive(id).is_some() && sees(&c, player, id))
+    })
 }
 
 #[cfg(test)]

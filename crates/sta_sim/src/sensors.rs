@@ -71,6 +71,16 @@ pub(crate) fn range_override(
 /// What each seat sees: `(player, entity ids ascending)`, ascending player.
 pub type Sight = Vec<(PlayerId, Vec<EntityId>)>;
 
+/// One sensor pass, per seat.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Passes {
+    /// What each seat sees, its confirmed allies' sight included.
+    pub shared: Sight,
+    /// Each seat's own scan: its entities, their sensors and the ones it borrows through an
+    /// intel effect. No ally's sight.
+    pub own: Sight,
+}
+
 /// One entity as the sensor pass reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Seer {
@@ -152,7 +162,7 @@ impl Inputs {
 }
 
 /// The sensor pass on its inputs alone.
-fn sight(inputs: &Inputs) -> Sight {
+fn sight(inputs: &Inputs) -> Passes {
     let bodies: Vec<Body> = inputs.seers.iter().map(|e| Body { id: e.id, pos: e.pos, radius: Fixed::ZERO, movable: false }).collect();
     let grid = Grid::build(&bodies, CELL_LOG2);
 
@@ -179,7 +189,8 @@ fn sight(inputs: &Inputs) -> Sight {
 
     let n = inputs.players.len();
     let mut visible = vec![false; inputs.seers.len()];
-    inputs
+    let listed = |seen: &[bool]| -> Vec<EntityId> { inputs.seers.iter().zip(seen).filter_map(|(e, &seen)| seen.then_some(e.id)).collect() };
+    let shared = inputs
         .players
         .iter()
         .enumerate()
@@ -192,13 +203,14 @@ fn sight(inputs: &Inputs) -> Sight {
                     }
                 }
             }
-            let ids = inputs.seers.iter().zip(&visible).filter_map(|(e, &seen)| seen.then_some(e.id)).collect();
-            (player, ids)
+            (player, listed(&visible))
         })
-        .collect()
+        .collect();
+    let own = inputs.players.iter().zip(&own).map(|(&player, seen)| (player, listed(seen))).collect();
+    Passes { shared, own }
 }
 
-/// What each seat sees ([`Sight`]). Seats with no mission override share sight with their
+/// What each seat sees ([`Passes`]). Seats with no mission override share sight with their
 /// team; a mission relation shares it only between mutual allies (SIM-63, read from the
 /// executable: confirmed Ally).
 pub fn compute(
@@ -208,10 +220,10 @@ pub fn compute(
     specials: &Specials,
     subsystems: &Subsystems,
     tick: Tick,
-) -> Sight {
+) -> Passes {
     // No seats (bench, legacy): nothing to compute.
     if dip.players.is_empty() {
-        return Vec::new();
+        return Passes::default();
     }
     sight(&Inputs::read(units, content, dip, specials, subsystems, tick))
 }
@@ -228,7 +240,7 @@ pub fn compute(
 /// each seat sees.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Memo {
-    last: Option<(Inputs, Sight)>,
+    last: Option<(Inputs, Passes)>,
     /// Passes answered from the memo and passes computed, for the tests.
     #[cfg(test)]
     pub(crate) counts: (u64, u64),
@@ -246,7 +258,7 @@ pub(crate) fn compute_memo(
     specials: &Specials,
     subsystems: &Subsystems,
     tick: Tick,
-) -> Sight {
+) -> Passes {
     let inputs = Inputs::read(units, content, dip, specials, subsystems, tick);
     #[cfg(test)]
     if memo.off {
@@ -312,6 +324,20 @@ mod tests {
             options: GameOptions::default(),
         };
         Sim::from_setup(&setup)
+    }
+
+    #[test]
+    fn a_seats_own_scan_leaves_out_what_only_an_ally_sees() {
+        let mut sim = sim();
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let mut spawn = |player: u8, x: i32| sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(player), at(x, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let (mine, allys) = (spawn(0, 0), spawn(1, 5000));
+        let out = sim.step(&[]);
+        let holds = |units: Vec<&crate::view::UnitView>, id| units.iter().any(|u| u.id == id);
+        assert!(holds(out.view.visible_to(PlayerId(0)), allys), "allies share sight");
+        assert!(holds(out.view.scanned_by(PlayerId(0)), mine), "own units");
+        assert!(!holds(out.view.scanned_by(PlayerId(0)), allys), "not by the ally's sight");
+        assert!(holds(out.view.scanned_by(PlayerId(1)), allys));
     }
 
     /// The memo against a run that never uses it, tick for tick, through everything that
@@ -442,7 +468,7 @@ mod tests {
 
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(0)), (PlayerId(2), TeamId(1))];
         let seen = compute(&units, Some(&db), Diplomacy::plain(&seats), &Specials::default(), &Subsystems::default(), 0);
-        assert_eq!(seen, vec![
+        assert_eq!(seen.shared, vec![
             (PlayerId(0), vec![far, enemy, ally]),
             (PlayerId(1), vec![far, enemy, ally]),
             (PlayerId(2), vec![enemy, ally]),

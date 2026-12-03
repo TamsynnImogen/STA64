@@ -495,8 +495,8 @@ impl Ctx {
     /// The units `viewer` sees as a script reads them, ascending id: `WorldView::visible_to`,
     /// except that a unit of a seat that does not share sight with `viewer` is left out in
     /// the tick after it first appeared (sensors have not scanned it yet). STA64's own
-    /// one-tick rule, not measured in the original. Every script visibility read goes through
-    /// here, so they agree within a tick.
+    /// one-tick rule, not measured in the original. This is the allied view; the Armada II
+    /// script sight queries read [`Ctx::scanned_ids`].
     pub fn visible_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
         self.view
             .visible_to(viewer)
@@ -512,6 +512,27 @@ impl Ctx {
             .visible_to(viewer)
             .iter()
             .any(|u| u.id == id && (!self.fresh.contains(&id) || self.shares_sight(viewer, u.owner)))
+    }
+
+    /// The units `viewer`'s own scan holds as an Armada II script sight query reads them,
+    /// ascending id: `WorldView::scanned_by`, so a confirmed ally's sight does not count (read
+    /// from the executable, static). Another seat's unit is left out in the tick after it first
+    /// appeared, as in [`Ctx::visible_ids`].
+    pub fn scanned_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
+        self.view
+            .scanned_by(viewer)
+            .into_iter()
+            .filter(|u| !self.fresh.contains(&u.id) || viewer == u.owner)
+            .map(|u| u.id)
+            .collect()
+    }
+
+    /// Whether `viewer`'s own scan holds `id` (see [`Ctx::scanned_ids`]).
+    pub fn scans(&self, viewer: PlayerId, id: EntityId) -> bool {
+        self.view
+            .scanned_by(viewer)
+            .iter()
+            .any(|u| u.id == id && (!self.fresh.contains(&id) || viewer == u.owner))
     }
 
     /// How `from` stands toward `to`: script override, else the view.

@@ -630,12 +630,12 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
 #[test]
 fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
     use crate::relations::Diplomacy;
-    use crate::sensors::{Memo, Sight, compute, compute_memo};
+    use crate::sensors::{Memo, Passes, compute, compute_memo};
     use sta_content::stock_special::{Aura, StockSpecial};
-    let fresh = |sim: &Sim| -> Sight {
+    let fresh = |sim: &Sim| -> Passes {
         compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
     };
-    let memoised = |memo: &mut Memo, sim: &Sim| -> Sight {
+    let memoised = |memo: &mut Memo, sim: &Sim| -> Passes {
         compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
     };
     let check = |sim: &mut Sim, cast: Command, what: &str| {
