@@ -190,13 +190,12 @@ fn calls_without_data_raise_and_are_counted_never_guessed() {
         ("A2.IsShipAliveAndOffMap(a)", "IsShipAliveAndOffMap"),
         ("A2.IsCargoShipReadyToLoad(a)", "IsCargoShipReadyToLoad"),
         ("A2.IsCargoShipFullAndReadyToSend(a)", "IsCargoShipFullAndReadyToSend"),
-        ("A2.GetLatinumTraded(0, 1)", "GetLatinumTraded"),
     ] {
         let e = rt.eval::<bool>(&format!("return {call}")).expect_err(call).to_string();
         assert!(e.contains(&format!("A2.{name}")), "{e}");
     }
     let counted = rt.unsupported();
-    assert_eq!(counted.len(), 4, "{counted:?}");
+    assert_eq!(counted.len(), 3, "{counted:?}");
     assert!(counted.iter().all(|(_, n)| *n == 1));
 }
 

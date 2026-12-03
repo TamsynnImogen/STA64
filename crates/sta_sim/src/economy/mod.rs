@@ -281,6 +281,9 @@ pub struct Economy {
     miners: Table<Miner>,
     docks: Table<dock::Ticket>,
     traders: Table<trade::Merchant>,
+    /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
+    /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
+    latinum_traded: Vec<((PlayerId, PlayerId), Fixed)>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -320,7 +323,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
