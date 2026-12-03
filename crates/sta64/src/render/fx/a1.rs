@@ -201,6 +201,9 @@ impl Plugin for A1FxPlugin {
     }
 }
 
+/// Ordnance models by name and field-ness: the loaded model's path and data, `None` for one not found.
+type LoadedModels = std::collections::HashMap<String, Option<(String, std::sync::Arc<sta_assets::model::Model>)>>;
+
 /// Spawn each new ordnance model's scene (the units' model code), loading each model once; a field is scaled to its
 /// `Radius`, drawn unlit and added.
 #[allow(clippy::too_many_arguments)]
@@ -214,7 +217,7 @@ fn attach_models(
     mut images: ResMut<Assets<Image>>,
     mut cache: ResMut<crate::render::textures::TextureCache>,
     mut parts: ResMut<crate::render::model_scene::PartCache>,
-    mut models: Local<std::collections::HashMap<String, Option<(String, std::sync::Arc<sta_assets::model::Model>)>>>,
+    mut models: Local<LoadedModels>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
 ) {
     let formats = device.map(|d| bevy::image::CompressedImageFormats::from_features(d.features())).unwrap_or(bevy::image::CompressedImageFormats::BC);
