@@ -504,20 +504,21 @@ pub fn paint(
             } else {
                 commands.entity(entity).insert(node);
             }
-            if let Some(mut background) = background {
+            if let Some(mut background) = background
+                && background.0 != Color::NONE
+            {
                 background.0 = Color::NONE;
             }
         } else if image.is_some() {
             commands.entity(entity).remove::<ImageNode>();
         }
         if let Some(children) = children {
+            let want = if found.is_some() && !button.keep_label { Visibility::Hidden } else { Visibility::Inherited };
             for child in children.iter() {
-                if let Ok(mut visibility) = labels.get_mut(child) {
-                    *visibility = if found.is_some() && !button.keep_label {
-                        Visibility::Hidden
-                    } else {
-                        Visibility::Inherited
-                    };
+                if let Ok(mut visibility) = labels.get_mut(child)
+                    && *visibility != want
+                {
+                    *visibility = want;
                 }
             }
         }
@@ -546,13 +547,17 @@ pub fn paint(
                 if fallback.is_none() {
                     commands.entity(entity).insert(GuiImageFallbackColor(background.0));
                 }
-                background.0 = Color::NONE;
+                if background.0 != Color::NONE {
+                    background.0 = Color::NONE;
+                }
             }
         } else {
             if image.is_some() {
                 commands.entity(entity).remove::<ImageNode>();
             }
-            if let (Some(mut background), Some(fallback)) = (background, fallback) {
+            if let (Some(mut background), Some(fallback)) = (background, fallback)
+                && background.0 != fallback.0
+            {
                 background.0 = fallback.0;
             }
         }
