@@ -108,7 +108,7 @@ fn the_reference_point_is_the_face_at_the_picked_index_of_the_whole_list() {
     let tris = [speck(0.0), speck(50.0), speck(100.0), speck(0.5)];
     // Pick index 1 (face 1), leaving [0, 3, 2]; then index 1 again: face 3, but the reference is face 1's corner (the
     // original's quirk), so face 0 does not join it.
-    assert_eq!(cut_with(&tris, 1.0, |_| 1), vec![vec![1], vec![3], vec![0], vec![2]]);
+    assert_eq!(cut_with(&tris, 1.0, |_| 1), vec![vec![1], vec![3], vec![2], vec![0]]);
     // Picked first, face 0 is its own reference and takes face 3.
     assert_eq!(cut_with(&tris, 1.0, |_| 0)[0], vec![0, 3]);
 }
