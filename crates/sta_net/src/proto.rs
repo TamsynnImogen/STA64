@@ -83,7 +83,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// after their leader or target, moves route through pairs).
 /// 46 uses snapshot format 71 for the latinum tally of cargo ships (#1445), which the digest
 /// covers. (44 and 45 are reserved for other changes.)
-pub const PROTOCOL_VERSION: u16 = 46;
+/// 47 carries the map's Armada I asteroid belts in `MapDef` (`belt_paths`, `belts`) and uses snapshot
+/// format 72 for them (#1482).
+pub const PROTOCOL_VERSION: u16 = 47;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2226,7 +2228,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 46);
+        assert_eq!(PROTOCOL_VERSION, 47);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2234,9 +2236,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 46 (#1445's latinum tally): the header carries the number,
+    /// Pinned with protocol 47 (#1482's asteroid belts): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 18387716037996656412;
+    const GOLDEN: u64 = 8018561932928056218;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

@@ -671,6 +671,7 @@ impl Plugin for MapPlugin {
         } else {
             app.add_systems(Startup, setup);
         }
+        app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
         app.add_systems(
                 Update,
                 (
@@ -1351,7 +1352,7 @@ fn rebuild(
         }
         // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
         let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
-            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, &o.odf, o.transform[9], o.transform[11])
+            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::Nebula, &o.odf, o.transform[9], o.transform[11])
         } else {
             None
         };
@@ -1414,6 +1415,9 @@ fn rebuild(
             let orbit = odf.f32("orbitingSpeed").unwrap_or(0.0).to_radians();
             let tumble = odf.f32("rotationSpeed").unwrap_or(0.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
+            // An Armada I field bound to a belt moves with the sim (#1482).
+            let belt = crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::AsteroidField, &o.odf, o.transform[9], o.transform[11])
+                .filter(|r| map_def.belts.iter().any(|b| b.region == *r));
             let field = commands
                 .spawn((
                     to_bevy(&Matrix34 { m: o.transform }),
@@ -1423,6 +1427,9 @@ fn rebuild(
                     Spin { axis: Vec3::Y, speed: orbit },
                 ))
                 .id();
+            if let Some(region) = belt {
+                commands.entity(field).insert(crate::render::belts::BeltField(region));
+            }
             for _ in 0..count {
                 let name = ROCKS[(rng.next() * ROCKS.len() as f32) as usize % ROCKS.len()];
                 let Some((path, model)) = catalogue.model(&vfs.0, name) else { continue };

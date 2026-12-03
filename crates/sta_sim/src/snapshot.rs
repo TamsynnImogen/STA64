@@ -116,8 +116,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 71 (#1445; 70 is reserved by other work) appends the latinum tally: what each team's
 /// cargo ships unloaded at each team's stations, for `GetLatinumTraded`. 50 to 69 still load,
 /// with an empty tally.
+/// Format 72 (#1482) appends the Armada I asteroid belts: each moving field's path, offset and place
+/// on it (the fields' live centres are the regions' own). 50 to 71 load with none.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 71;
+pub const FORMAT_VERSION: u16 = 72;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -167,6 +169,9 @@ pub const PRE_WORMHOLE_TRANSIT_FORMAT: u16 = 66;
 /// The last format without the latinum tally (still loads).
 #[doc(hidden)]
 pub const PRE_LATINUM_TRADED_FORMAT: u16 = 69;
+/// The last format without the asteroid belts (still loads).
+#[doc(hidden)]
+pub const PRE_ASTEROID_BELTS_FORMAT: u16 = 71;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -216,7 +221,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -682,6 +687,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.region_states.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_transit.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.latinum_traded_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.belts.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -895,6 +901,12 @@ impl Sim {
             (record, rest)
         } else {
             (crate::economy::trade::LatinumTradedRec { version: 1, rows: Vec::new() }, rest)
+        };
+        let (belts, rest) = if format > PRE_ASTEROID_BELTS_FORMAT {
+            let (record, rest): (crate::belts::BeltsRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(record), rest)
+        } else {
+            (None, rest)
         };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
@@ -1157,7 +1169,11 @@ impl Sim {
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
+            belts: Default::default(),
         };
+        if let Some(record) = belts {
+            sim.belts = crate::belts::Belts::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        }
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -1207,6 +1223,14 @@ pub(crate) fn without_region_states(bytes: &[u8]) -> Vec<u8> {
     parts.truncate(chain::REGION_STATES);
     let mut out = parts.concat();
     out[4..6].copy_from_slice(&PRE_REGION_STATE_FORMAT.to_le_bytes());
+    out
+}
+
+/// Test helper: `bytes` as format 71 wrote them (no asteroid belts record).
+#[cfg(test)]
+pub(crate) fn without_belts(bytes: &[u8]) -> Vec<u8> {
+    let mut out = chain::before(bytes, chain::BELTS);
+    out[4..6].copy_from_slice(&PRE_ASTEROID_BELTS_FORMAT.to_le_bytes());
     out
 }
 

@@ -600,6 +600,12 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] #1485: Armada I asteroid-field labels and `RemoveObject`/`SetPosition` on them are not carried (no stock mission uses them; not measured); `GetLocation`/`GetDistance` on a nebula handle answer the dead-handle constants (the original reads the nebula's place).
 - [ ] #1485: the route planner keeps a removed nebula's path cost (the original adds the cost once at load; whether removal takes it away is not read).
 - [ ] #1485: the Armada I proximity searches never count or find a nebula or other map region (the original's object list holds them); `GetNearestEnemy`'s square search and the nearest searches' tie order are read from the executable only.
+- [?] #1482: in the Armada I campaign mission of the report, watch the asteroid belts: patches drift along their paths, jump back to the start at the end, and push ships aside without harm.
+- [ ] `[A1]` moving asteroid belts with OBSTACLE_AVOIDANCE on: a craft about to be hit by a belt field stops and holds (read from the executable, static; stock cfg has it off) (#1482).
+- [ ] `[A1]` moving asteroid belts: the minimap and HUD footprints stay at the field's start place (`RadarStatics`, `object_footprints`, `ghost`); the original minimap is not measured (#1482).
+- [ ] `[A1]` moving asteroid belts remembered under fog keep moving in STA64 (the original's remembered copy does not animate; a moving field's copy is not measured) (#1482).
+- [ ] `[A1]` `ASTEROID_BELT_PATHING_COST` / `ASTEROID_BELT_PATHING_DISTANCE`: read by the cfg loader, consumer not traced (#1482).
+- [ ] `[A1]` a moving asteroid belt over a build site: the original's behaviour is not measured; STA64's site checks read the live regions (#1482).
 - [ ] #1485: Armada I `PauseSimulation`/`UnpauseSimulation` have no sim seam (unsupported in the reported mission).
 - [ ] #1485: re-run the reported Armada I mission headless on main after #1484 with `mission_playthrough --plan` (measured on STA64).
 - [ ] LUA-25 (#737): do NOT wire `map_label_gaps` into the client host while `handle_gap` is global; first narrow the taint to the gapped label's own handle uses.

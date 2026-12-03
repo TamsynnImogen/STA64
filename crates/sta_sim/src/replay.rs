@@ -59,7 +59,9 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// not migrated.
 /// Format 12 (#1485) carries the map's nebula labels (`MapDef::region_labels`, a new field of the
 /// embedded map): earlier formats are refused, not migrated.
-pub const FORMAT_VERSION: u16 = 12;
+/// Format 13 (#1482) carries the map's Armada I asteroid belts (`MapDef::belt_paths` and `belts`, new
+/// fields of the embedded map): earlier formats are refused, not migrated.
+pub const FORMAT_VERSION: u16 = 13;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -762,7 +764,7 @@ mod tests {
             map: MapDef {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
-                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), region_labels: Vec::new(),
+                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());

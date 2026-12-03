@@ -80,6 +80,10 @@ pub struct WorldView {
     /// Craft in an Armada I wormhole's entry or exit queue, ascending id (#1481).
     #[serde(default)]
     pub transit_rows: Vec<TransitRow>,
+    /// The live centres of the Armada I asteroid fields that move along a belt path (#1482), ascending index
+    /// into `MapDef::regions`. Every other region stands where the map placed it.
+    #[serde(default)]
+    pub field_centres: Vec<(u32, Vec3)>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.

@@ -20,11 +20,12 @@ pub(crate) struct MapNebulae {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MapRegion(pub u32);
 
-/// The map region of a nebula object at `(x, z)` (game space) of class `odf`: the first of `regions`
-/// not yet `taken` that is a nebula of that class standing there (both come from the one map object).
-pub(crate) fn match_region(regions: &[sta_content::Region], taken: &mut [bool], odf: &str, x: f32, z: f32) -> Option<u32> {
+/// The map region of a nebula or asteroid-field object (`kind`) at `(x, z)` (game space) of class `odf`:
+/// the first of `regions` not yet `taken` of that kind and class standing there (both come from the one
+/// map object).
+pub(crate) fn match_region(regions: &[sta_content::Region], taken: &mut [bool], kind: sta_content::RegionKind, odf: &str, x: f32, z: f32) -> Option<u32> {
     let i = regions.iter().enumerate().position(|(i, r)| {
-        !taken[i] && r.kind == sta_content::RegionKind::Nebula && r.odf.eq_ignore_ascii_case(odf)
+        !taken[i] && r.kind == kind && r.odf.eq_ignore_ascii_case(odf)
             && matches!(r.shape, sta_content::RegionShape::Sphere { centre, .. } if (centre.x.to_f32() - x).abs() < 2.0 && (centre.z.to_f32() - z).abs() < 2.0)
     })?;
     taken[i] = true;
@@ -232,10 +233,11 @@ mod tests {
             Region { kind: RegionKind::Nebula, odf: "blue".into(), shape: at(500, 20) },
         ];
         let mut taken = vec![false; regions.len()];
-        assert_eq!(match_region(&regions, &mut taken, "RED", 10.5, 19.5), Some(1));
-        assert_eq!(match_region(&regions, &mut taken, "red", 10.0, 20.0), Some(2), "a second object at the same place takes the next");
-        assert_eq!(match_region(&regions, &mut taken, "red", 10.0, 20.0), None);
-        assert_eq!(match_region(&regions, &mut taken, "blue", 10.0, 20.0), None, "not there");
+        assert_eq!(match_region(&regions, &mut taken, RegionKind::Nebula, "RED", 10.5, 19.5), Some(1));
+        assert_eq!(match_region(&regions, &mut taken, RegionKind::Nebula, "red", 10.0, 20.0), Some(2), "a second object at the same place takes the next");
+        assert_eq!(match_region(&regions, &mut taken, RegionKind::Nebula, "red", 10.0, 20.0), None);
+        assert_eq!(match_region(&regions, &mut taken, RegionKind::Nebula, "blue", 10.0, 20.0), None, "not there");
+        assert_eq!(match_region(&regions, &mut taken, RegionKind::AsteroidField, "red", 10.0, 20.0), Some(0), "an asteroid field by its kind");
     }
 
     /// #1485: a removed nebula is no longer drawn, a moved one is drawn at its new place.

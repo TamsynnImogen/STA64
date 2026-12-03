@@ -76,7 +76,7 @@ pub use rules::{A1DogfightRules, ApproachRules, AutonomyRules, CfgRules, CrewRul
 pub use digest::{ContentDigest, DigestEntry, EntryDiff};
 pub use profile::{resolve_features, DetectStep, Detection, Overrides, ROOTS_ASSET_VERSION, FEATURE_NAMES, ODF_KEY_PREFIX};
 pub use techtree::{Availability, BuildOption, CapacityList, Condition, Owned, Requirement, TechEntry, TechState, TechTree, TtSource, Unmet};
-pub use map::{InitialState, MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos, RegionLabel, WormholeLink};
+pub use map::{AsteroidBelt, BeltPath, InitialState, MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos, RegionLabel, WormholeLink};
 pub use sta_core::{ContentKey, Fixed, Vec3};
 
 /// Why content could not be loaded or built.
