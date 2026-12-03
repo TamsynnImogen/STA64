@@ -1791,7 +1791,7 @@ mod tests {
         }
     }
 
-    /// `Edit::Region`, Edit tag 50 (protocol 39): the golden covers it.
+    /// `Edit::Region`, Edit tag 50 (protocol 40): the golden covers it.
     fn region_sample(seq: u32) -> Command {
         Command {
             player: PlayerId::SCRIPT,
