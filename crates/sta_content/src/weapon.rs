@@ -502,7 +502,9 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::Plasma if !a1 => {
                 // The ordnance initializer adds disableTime to the caster's
                 // weapon timer. disableWeapon is the one-based weapon slot.
-                // Read from the executable, static.
+                // The Armada I executable reads neither key, so its plasma
+                // cannon only does ordnance damage. Read from the
+                // executables, static.
                 let mount = ord.i64("disableWeapon").and_then(|n| u32::try_from(n).ok())
                     .and_then(|n| n.checked_sub(1));
                 let delay = o.ticks("disableTime");
@@ -854,5 +856,19 @@ mod look_tests {
         let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), false, true, &mut Vec::new()).0;
         assert_eq!(weapon.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload));
         assert_eq!(weapon.energy_cost, Fixed::from_int(600));
+    }
+
+    #[test]
+    fn only_armada_ii_plasma_cannons_delay_a_caster_weapon() {
+        let launch = sta_odf::resolve("w", &mut |_| Some(
+            "classLabel = \"launcher\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n".to_owned()
+        )).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some(
+            "classLabel = \"plasmacannon\"\ndisableWeapon = 2\ndisableTime = 3\n".to_owned()
+        )).unwrap();
+        let effect = |a1, a2| weapon_def_for_profile("w", &launch, Some(&ordnance), a1, a2, &mut Vec::new())
+            .0.a2_special.map(|s| s.effect);
+        assert_eq!(effect(false, true), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
+        assert_eq!(effect(true, false), Some(A2Effect::Plasma));
     }
 }
