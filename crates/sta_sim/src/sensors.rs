@@ -77,8 +77,8 @@ struct Seer {
     id: EntityId,
     owner: PlayerId,
     pos: Vec3,
-    /// Hidden from sensors without a detector: the cloaked flag, or a craft inside an allied
-    /// cloak aura (a stock special weapon).
+    /// Hidden from sensors without a detector: the cloaked flag. (An allied cloak aura hides
+    /// nothing: it lets craft already cloaked fire; `Specials::cloak_enhanced`.)
     cloaked: bool,
     /// How far it sees this tick: its definition's range, or the [`range_override`] of a
     /// failed or jammed sensor system, times its owner's upgrades; zero for a projectile or a
@@ -93,7 +93,7 @@ struct Seer {
 /// needs no claim about which systems ran between two passes.
 ///
 /// Read from the world to build it ([`Inputs::read`]): per entity its id, owner, position, the
-/// cloaked flag and whether an allied cloak aura covers it, its definition's sensor range (or
+/// cloaked flag, its definition's sensor range (or
 /// the default without one), the [`range_override`] of its sensor system (failed, switched off
 /// or held on this tick), its owner's sensor upgrades, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
@@ -122,9 +122,7 @@ impl Inputs {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
                 let range = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                let aura = e.kind == EntityKind::Craft
-                    && content.is_some_and(|db| specials.auras(db, units, tick, e, dip).any(|aura| aura == sta_content::stock_special::Aura::Cloak));
-                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED) || aura, range, detector }
+                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED), range, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();

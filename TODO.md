@@ -1588,7 +1588,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] ships screen (22): `barHeight`, `bottomY`, `filterButton`, `filterButtonH`, `filterButtonSpace`, `individualBarThin`, `SCROLL_DOWN_BUTTON_DOWN`, `SCROLL_DOWN_BUTTON_NORMAL`, `SCROLL_DOWN_BUTTON_OVER`, `SCROLL_TAB_HEIGHT`, `SCROLL_TAB_NORMAL`, `SCROLL_TAB_WIDTH`, `SCROLL_UP_BUTTON_DOWN`, `SCROLL_UP_BUTTON_NORMAL`, `SCROLL_UP_BUTTON_OVER`, `shipFilterButtonRect`, `shipsArrowDownRect`, `shipsArrowUpRect`, `shipsScrollAreaRect`, `topBarY`, `ship1Data`, `ship1Image`
 - [ ] [A2] beam (1): `travelTimeFraction`
 - [ ] [A1 A2] wormhole generator (3): `drainRate`, `wormholeID`, `lifetime`
-- [ ] [A2] ranged object affector (9): `affectorType`, `timeBetween`, `wave_Effect`, `cycleColorBlue`, `cycleColorGreen`, `cycleColorRed`, `damageFactor`, `rangeFactor`, `percentReduction`
+- [ ] [A2] ranged object affector (4): `wave_Effect`, `cycleColorBlue`, `cycleColorGreen`, `cycleColorRed`
 - [ ] [A1 A2] computer override (4): `particleArt`, `ownerSystemDuration`, `targetSystemDuration`, `timeBetweenSystems`
 - [ ] [A1 A2] fusing weapon (1): `initialDistance`
 - [ ] [A2] fusing weapon (6): `finalDistance`, `fusedClass`, `eventCancel`, `fusingMetalCost`, `saucerFormation`, `disbandTime`
