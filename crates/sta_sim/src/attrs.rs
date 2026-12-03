@@ -77,6 +77,10 @@ pub struct AttrsView {
     /// can draw the slot the sim assigned.
     #[serde(default)]
     pub group_targets: Vec<(EntityId, sta_core::Vec3)>,
+    /// Latinum each team's cargo ships unloaded at each team's stations, `(from, to, amount)`
+    /// ascending (#1445, `GetLatinumTraded`); rows above zero only.
+    #[serde(default)]
+    pub latinum_traded: Vec<(PlayerId, PlayerId, Fixed)>,
 }
 
 /// One seat's derived team numbers.
@@ -150,6 +154,7 @@ impl Attrs {
             match_warp_off: false,
             move_modes: Vec::new(),
             group_targets: Vec::new(),
+            latinum_traded: Vec::new(),
         }
     }
 

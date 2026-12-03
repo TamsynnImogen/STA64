@@ -127,6 +127,13 @@ impl Scripted {
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
         self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. })).map(|(id, _)| id).collect()
     }
+    /// Every guard with its ward, ascending guard id.
+    pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
+        self.rows.iter().filter_map(|(id, j)| match j {
+            Job::Guard { ward } => Some((id, *ward)),
+            _ => None,
+        }).collect()
+    }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
         self.rows.iter().map(|(id, j)| (id, j.clone())).collect()
     }
@@ -456,7 +463,7 @@ impl Sim {
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick) } else { Vec::new() };
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared } else { Vec::new() };
         let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else {

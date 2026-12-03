@@ -493,6 +493,11 @@ impl Weapons {
         self.attack.get(unit).copied()
     }
 
+    /// The units ordered to attack `target`, ascending.
+    pub(crate) fn attackers_of(&self, target: EntityId) -> Vec<EntityId> {
+        self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
+    }
+
     /// The crafts that hold fire on the next step (ascending, deduplicated).
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
         ids.sort();
@@ -886,7 +891,7 @@ impl Weapons {
                     // are. An unknown owner in a configured game sees nothing.
                     let seen = (!teams.players.is_empty()).then(|| {
                         let visibility = visibility.get_or_insert_with(|| {
-                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick)
+                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
                         });
                         visibility.iter().find(|(player, _)| *player == u.owner)
                             .map_or(&[][..], |(_, ids)| ids.as_slice())

@@ -128,7 +128,7 @@ impl Sim {
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
             let Some(u) = self.units.get(id) else { continue };
-            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
+            let seen = visibility.shared.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
             let screened = |t: &Entity| hidden.binary_search(&t.id).is_ok() && hidden.binary_search(&u.id).is_err();
             let reach = range - Fixed::from_int(ENGAGE_MARGIN);
             let near = self
@@ -193,7 +193,8 @@ impl Sim {
             let cell = |v: Fixed| (v - corner).to_bits().div_euclid(Fixed::from_int(FLEE_CELL).to_bits());
             (cell(from - reach)..=cell(from + reach)).contains(&cell(at))
         };
-        let refuge = self.regions.iter().find_map(|r| match r.shape {
+        // A nebula a mission removed has left the original's nebula list (read from the executable, static).
+        let refuge = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).find_map(|(_, r)| match r.shape {
             sta_content::RegionShape::Sphere { centre, .. } if r.odf.eq_ignore_ascii_case(AI_REFUGE_NEBULA) => Some(centre),
             _ => None,
         });

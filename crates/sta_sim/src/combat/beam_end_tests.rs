@@ -285,7 +285,7 @@ fn a_beam_in_flight_is_in_the_digest_and_an_empty_list_is_not() {
     // record, the empty groups record (version 2, no groups; SIM-77), the weapon-research
     // cutoff (no projectile launched before the format; #1471), the empty alert fire
     // target record (#1473) and the empty wormhole links record (version 1, no gates, none
-    // waiting, no travel switch; #1480), then the idle seats (#1483).
+    // waiting, no travel switch; #1480), then the idle seats (#1483) and the records after them.
     let idle = crate::snapshot::idle_seats_tail(&bytes);
     let end = bytes.len() - idle;
     assert_eq!(&bytes[end - 18..end], [1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0], "the records: version 1, no rows; the option");
@@ -401,7 +401,7 @@ fn a_beam_row_with_an_unknown_weapon_is_corrupt_and_one_with_a_removed_unit_is_n
     // The beams record, then the empty dying record (#1100), empty warp ramp record (#1102),
     // the warp option's byte, empty flights record, empty groups record (SIM-76), the
     // weapon-research cutoff (#1471), the alert fire targets (#1473), the wormhole links (#1480)
-    // and the idle seats (#1483) close the file.
+    // and the idle seats (#1483) and the records after them close the file.
     let record = postcard::to_allocvec(&(1u8, g.sim.weapons.beams_rec())).unwrap();
     let idle = crate::snapshot::idle_seats_tail(&good);
     let tail = record.len() + 16 + idle;

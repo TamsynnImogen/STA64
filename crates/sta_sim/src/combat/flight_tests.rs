@@ -339,7 +339,7 @@ fn a_snapshot_in_flight_loads_to_the_same_game() {
 /// The snapshot as the format before the flights record wrote it: the same bytes without it
 /// (and without the empty groups record appended in format 60 and the weapon-research cutoff
 /// appended in format 62, the alert fire targets of format 63, the wormhole links of format 64
-/// and the idle seats of format 65).
+/// and the idle seats of format 65 with the records after them).
 fn as_previous_format(bytes: &[u8], rows: &[(u32, super::flight::Flight)]) -> Vec<u8> {
     let record = postcard::to_allocvec(&(1u8, rows.to_vec())).unwrap();
     let mut old = bytes[..bytes.len() - record.len() - 9 - crate::snapshot::idle_seats_tail(bytes)].to_vec();
@@ -434,9 +434,11 @@ fn a_malformed_flights_record_is_refused() {
     off.until_fired();
     let bytes = off.sim.snapshot();
     let record = postcard::to_allocvec(&(1u8, Vec::<(u32, super::flight::Flight)>::new())).unwrap();
-    let mut forged = bytes[..bytes.len() - record.len() - 7].to_vec();
+    let idle = crate::snapshot::idle_seats_tail(&bytes);
+    let mut forged = bytes[..bytes.len() - record.len() - 9 - idle].to_vec();
     forged.extend(postcard::to_allocvec(&(1u8, vec![good])).unwrap());
-    forged.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0]);
+    forged.extend_from_slice(&[2, 0, 0, 1, 0, 1, 0, 0, 0]);
+    forged.extend_from_slice(&bytes[bytes.len() - idle..]);
     assert!(Sim::from_snapshot(&forged, off.sim.content.clone()).is_err());
 }
 
