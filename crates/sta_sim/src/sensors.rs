@@ -217,8 +217,9 @@ pub fn compute(
 }
 
 /// The last sensor pass with the inputs it read (#1017). The sim asks for the same sight up to
-/// three times a tick (the attack approach, the weapons step, the view); where the inputs of a
-/// pass equal the stored ones, value for value, the stored result is that pass's result.
+/// five times a tick (the scripted orders, the idle assist, the attack approach, the weapons
+/// step, the view); where the inputs of a pass equal the stored ones, value for value, the
+/// stored result is that pass's result.
 ///
 /// Never wrong, at worst unused: it holds no claim about the world, only a value and the value
 /// it was computed from. A sim rebuilt from a snapshot starts with an empty memo; a cloned sim

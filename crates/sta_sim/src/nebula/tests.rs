@@ -21,7 +21,7 @@ fn f(x: f64) -> Fixed {
 }
 
 /// A `nebula_obj` definition from ODF text, as the content loader makes one.
-fn nebula(odf: &str, text: &str) -> UnitDef {
+pub(crate) fn nebula(odf: &str, text: &str) -> UnitDef {
     let text = format!("classLabel = \"nebula_obj\"\nunitName = \"{odf}\"\n{text}");
     let stems = [odf.to_owned()];
     let (db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone()))
@@ -329,6 +329,6 @@ fn no_cloak_inside() {
 
 #[test]
 fn a_map_without_effect_nebulae_has_no_rows() {
-    let s = sim(vec![]);
+    let mut s = sim(vec![]);
     assert!(s.nebula_contents().is_empty());
 }

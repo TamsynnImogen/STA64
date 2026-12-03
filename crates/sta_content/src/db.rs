@@ -493,8 +493,10 @@ impl ContentDb {
     }
 
     pub fn key(&self, odf: &str) -> Option<ContentKey> {
-        let name = odf.to_ascii_lowercase();
-        self.defs.binary_search_by(|(n, _)| n.as_str().cmp(&name)).ok().map(|i| ContentKey(i as u32))
+        // The names are lower case: compare against `odf` lowered byte by byte, as
+        // `to_ascii_lowercase` would, without allocating it.
+        let lowered = || odf.bytes().map(|b| b.to_ascii_lowercase());
+        self.defs.binary_search_by(|(n, _)| n.bytes().cmp(lowered())).ok().map(|i| ContentKey(i as u32))
     }
 
     /// The (lower-cased) name of a key.

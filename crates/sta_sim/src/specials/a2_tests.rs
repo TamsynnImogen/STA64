@@ -259,6 +259,30 @@ fn ion_storm_spawns_its_authored_object_then_damages_and_expires() {
 }
 
 #[test]
+fn a_raised_nebula_holds_the_craft_inside_it() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let mut raise = special("raise_gas", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::Nebula, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Immediate, false);
+    raise.stock_object = Some("gas_fixture".into());
+    let mut gas = crate::nebula::tests::nebula("gas_fixture", "craft_speed_coefficient = 1\ndisableShields = 1\n");
+    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 5 });
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["raise_gas"])).unit(ship("target", &[])).unit(gas)
+        .weapon(raise).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let near = spawn(&mut sim, "target", 1, 40);
+    let far = spawn(&mut sim, "target", 1, 400);
+    assert!(sim.nebula_contents().is_empty());
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    for _ in 0..3 { sim.step(&[]); }
+    let inside = sim.nebula_contents();
+    assert!(inside.contains(caster) && inside.contains(near));
+    assert!(!inside.contains(far));
+}
+
+#[test]
 fn assimilated_weapon_uses_a_real_slot_after_loading() {
     use sta_content::stock_special::{Beam, StockSpecial};
     let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
