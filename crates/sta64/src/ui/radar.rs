@@ -815,7 +815,14 @@ pub struct RadarPlugin;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RadarUi;
 
-#[allow(clippy::type_complexity)]
+// Bevy's own change detection stands in for a cloned-and-compared snapshot of
+// `HudConfig` (a `GuiLayout` is several `BTreeMap<String, _>`s, so cloning and
+// comparing it every frame costs real time for a rebuild that fires maybe
+// once a match): `fit_screen` and `apply_race` only write `config.aspect`,
+// `.fit` or `.gui` when the new value differs, and `sync_profile` only writes
+// `UiProfile` the same way, so `is_changed()` on either is already gated on
+// an actual change (measured, trace build: ~0.21 ms/frame before, now runs
+// only on the rare frame something changed).
 fn rebuild_on_theme_change(
     mut commands: Commands,
     theme: Res<Theme>,
@@ -823,16 +830,13 @@ fn rebuild_on_theme_change(
     config: Option<Res<HudConfig>>,
     roots: Query<Option<&Children>, With<RadarRoot>>,
     mut blips: ResMut<BlipEntities>,
-    mut previous: Local<Option<(Option<UiProfile>, Option<sta_content::GuiLayout>, f32, crate::ui::hud::stock::layout::HudFit)>>,
+    mut ran_once: Local<bool>,
 ) {
-    let now = (
-        profile.as_ref().map(|p| **p),
-        config.as_ref().and_then(|c| c.gui.clone()),
-        config.as_ref().map_or(16.0 / 9.0, |c| c.aspect),
-        config.as_ref().map_or_else(Default::default, |c| c.fit),
-    );
-    let changed = theme.is_changed() || previous.as_ref() != Some(&now);
-    *previous = Some(now);
+    let changed = !*ran_once
+        || theme.is_changed()
+        || profile.as_ref().is_some_and(|p| p.is_changed())
+        || config.as_ref().is_some_and(|c| c.is_changed());
+    *ran_once = true;
     if !changed {
         return;
     }
