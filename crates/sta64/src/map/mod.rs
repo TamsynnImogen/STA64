@@ -632,7 +632,9 @@ impl Plugin for MapPlugin {
                             .or_else(resource_exists::<crate::sim_link::SimHeld>)
                             .or_else(not(crate::editor::play_mode)),
                     ),
-                    input,
+                    input.run_if(crate::ui::ingame_menu::menu_closed)
+                        .run_if(crate::cheats::input::game_input_free)
+                        .run_if(not(crate::ui::presentation::cutscene_running)),
                     rebuild.in_set(MapRebuild),
                     crate::render::stock::nebula::switch,
                     radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
@@ -853,7 +855,8 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
         browser.index = (browser.index as isize + s).rem_euclid(n) as usize;
         browser.dirty = true;
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
+    if crate::input::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -898,14 +901,15 @@ fn radar_camera(
     feed.camera = Some(out);
 }
 
-/// WASD and the window edges move the camera's focus over the map plane; the
-/// focus stays over the map and the zoom within its size.
+/// The window edges and camera keys move the focus over the map plane.
+/// The browser uses WASD; a match or editor playtest uses the arrows.
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     limits: Res<CameraLimits>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    (skirmish, instant, editor): (Option<Res<crate::game::SkirmishCfg>>, Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
     // A script's camera shot may sit outside the player's overview heights.
@@ -918,12 +922,18 @@ fn pan_keys(
             if c.y <= b { 1.0 } else if c.y >= ht - b { -1.0 } else { 0.0 },
         ))
     });
+    let pan = if skirmish.is_some() || instant.is_some() || editor.is_some() {
+        [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowRight, KeyCode::ArrowLeft]
+    } else {
+        [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
+    };
+    let keyboard_pan = crate::input::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
         let mut d = Vec3::ZERO;
-        for (k, v) in [(KeyCode::KeyW, fwd), (KeyCode::KeyS, -fwd), (KeyCode::KeyD, right), (KeyCode::KeyA, -right)] {
-            if keys.pressed(k) {
+        for (k, v) in pan.into_iter().zip([fwd, -fwd, right, -right]) {
+            if keyboard_pan && keys.pressed(k) {
                 d += v;
             }
         }
@@ -1839,15 +1849,19 @@ fn fps(
     }
 }
 
-fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, mut q: Query<&mut Text, With<MapHud>>) {
+fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, mut q: Query<&mut Text, With<MapHud>>) {
     if !browser.is_changed() {
         return;
     }
-    let keys = if skirmish.is_some() || instant.is_some() { "" } else { "Left/Right map  PgUp/PgDn x10  " };
+    let camera = if skirmish.is_some() || instant.is_some() || editor.is_some() {
+        "arrow keys pan  Home reset"
+    } else {
+        "Left/Right map  PgUp/PgDn x10  WASD pan  R reset"
+    };
     for mut t in &mut q {
         t.0 = format!(
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move  Space stop\n\
-             {keys}Tab icons  WASD pan  middle-drag orbit  wheel zoom  R reset  F11 hide this",
+             {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this",
             env!("CARGO_PKG_VERSION"),
             browser.mount_summary,
             browser.info

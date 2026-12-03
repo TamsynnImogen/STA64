@@ -34,6 +34,7 @@
 //! Repair-other (SIM-41): a repair ship votes Repair on a damaged ship (hull short) of its own
 //! player or a confirmed ally, giving `Order::Repair` with the ship as target; the sim takes
 //! only the repair ships (a ship short only of a system is judged by the sim, not voted on).
+//! A damaged mobile ship also votes Repair when aimed at a friendly repair yard.
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
@@ -80,6 +81,7 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Repair { units, yard: Some(t) } if db.is_some_and(|db| view.unit(*t).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft)) => {
             keep(units, &|db, id| is_repair_ship(db, view, id))
         }
+        Order::Repair { units, yard: Some(_) } => keep(units, &|db, id| can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id)),
         Order::Move { units, .. } => units.clone(),
         _ => Vec::new(),
     }
@@ -87,6 +89,39 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
 
 fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
+}
+
+/// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
+pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
+    view.unit(target).is_some_and(|yard| {
+        let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
+            is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player)
+        } else {
+            yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team)
+        };
+        friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
+            && yard.progress.is_none_or(|p| p >= Fixed::ONE)
+            && db.unit(yard.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile()))
+    })
+}
+
+fn can_dock_for_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    view.unit(id).is_some_and(|ship| {
+        !ship.flags.contains(UnitFlags::DYING) && !ship.flags.contains(UnitFlags::BUILDING) && !ship.flags.contains(UnitFlags::ENGINES_OFF)
+            && db.unit(ship.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft
+                && def.movement.max_speed > Fixed::ZERO && def.repair.can_shipyard_repair != Some(false))
+    })
+}
+
+fn needs_visible_repairs(view: &WorldView, id: EntityId) -> bool {
+    view.unit(id).is_some_and(|ship| {
+        ship.hull[0] < ship.hull[1]
+            || ship.shields.iter().any(|[now, max]| now < max)
+            || ship.flags.contains(UnitFlags::WEAPONS_OFF)
+            || ship.crew.is_some_and(|[now, max]| {
+                max - now >= Fixed::ONE && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= Fixed::ONE)
+            })
+    })
 }
 
 /// The clicking player or a confirmed ally of theirs (a stated Ally relation, else the same team).
@@ -176,6 +211,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
         && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
     let resource = is_resource(db, view, target);
+    let repair_yard = repair_yard_for(db, view, me, target);
     let damaged_friend = is_friend(view, me, t.owner)
         && t.hull[0] < t.hull[1]
         && db.unit(t.def).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft);
@@ -186,7 +222,8 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
                 Some(Vote::Mine)
             } else if enemy && id != target && is_armed(db, view, id) {
                 Some(Vote::Attack)
-            } else if damaged_friend && id != target && is_repair_ship(db, view, id) {
+            } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id))
+                || (damaged_friend && id != target && is_repair_ship(db, view, id)) {
                 Some(Vote::Repair)
             } else if trade_station && id != target && is_cargo_ship(db, view, id) {
                 Some(Vote::Trade)

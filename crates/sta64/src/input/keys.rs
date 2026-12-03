@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use sta_content::Profile;
 use sta_sim::movement::{FORM_COLUMN, FORM_LINE, FORM_WEDGE};
 
 /// A bindable action. The file names are the [`Action::name`]s.
@@ -34,6 +35,18 @@ pub enum Action {
     Group(u8),
     /// Stop the selected units.
     Stop,
+    Move,
+    OrdersMenu,
+    Repair,
+    PriorityRepair,
+    Attack,
+    Guard,
+    Patrol,
+    Scout,
+    Search,
+    Transport,
+    Colonize,
+    Decommission,
     /// Toggle the selected units' point defence (UI-31).
     PointDefence,
     /// Set the selection's formation: one of the `movement::FORM_*` kinds.
@@ -52,7 +65,7 @@ pub enum Action {
     /// `pauseGame` to the Pause key).
     PauseGame,
     /// `select_next_ship` (UI-32): on Roots every damaged combat ship on screen, elsewhere the
-    /// next own ship. Stock binds it to `[` and Roots to W (W pans the camera here).
+    /// next own ship. Stock A2 binds it to `[` and Roots to W.
     SelectNextShip,
     /// Held with the reveal modifier: cycle the map grid's mode (grid, grid with height bars, none). STA64's own
     /// binding (interim); Alt+G by default.
@@ -65,7 +78,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 40] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -94,6 +107,18 @@ impl Action {
         Action::GridToggle,
         Action::ToggleTactical,
         Action::MoveModeModifier,
+        Action::Move,
+        Action::OrdersMenu,
+        Action::Repair,
+        Action::PriorityRepair,
+        Action::Attack,
+        Action::Guard,
+        Action::Patrol,
+        Action::Scout,
+        Action::Search,
+        Action::Transport,
+        Action::Colonize,
+        Action::Decommission,
     ];
 
     pub fn name(self) -> String {
@@ -104,6 +129,18 @@ impl Action {
             Action::SelectType => "select_type".into(),
             Action::Group(n) => format!("group{}", n + 1),
             Action::Stop => "stop".into(),
+            Action::Move => "move".into(),
+            Action::OrdersMenu => "orders_menu".into(),
+            Action::Repair => "repair".into(),
+            Action::PriorityRepair => "priority_repair".into(),
+            Action::Attack => "attack".into(),
+            Action::Guard => "guard".into(),
+            Action::Patrol => "patrol".into(),
+            Action::Scout => "scout".into(),
+            Action::Search => "search".into(),
+            Action::Transport => "transport".into(),
+            Action::Colonize => "colonize".into(),
+            Action::Decommission => "decommission".into(),
             Action::PointDefence => "point_defence".into(),
             Action::Formation(FORM_LINE) => "formation_line".into(),
             Action::Formation(FORM_COLUMN) => "formation_column".into(),
@@ -130,6 +167,11 @@ impl Action {
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct KeyBindings(BTreeMap<Action, Vec<KeyCode>>);
 
+pub(crate) fn plain_modifiers(keys: &ButtonInput<KeyCode>) -> bool {
+    !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight,
+        KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
+}
+
 const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -142,15 +184,41 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
+const PROFILES: [Profile; 6] = [
+    Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4,
+];
+
+const MODIFIERS: [Action; 5] = [
+    Action::AddModifier, Action::GroupModifier, Action::CentreModifier, Action::RevealModifier, Action::MoveModeModifier,
+];
+
+fn needs_shift(action: Action, profile: Profile) -> bool {
+    matches!((action, profile), (Action::PriorityRepair, Profile::Sta2Classic | Profile::Fo3 | Profile::Native)
+        | (Action::Decommission | Action::Scout | Action::PointDefence, Profile::Sta1Classic))
+}
+
+// Installed Input.map action keys, with profile-specific cases in game_keys.
+const ORDER_KEYS: [(Action, KeyCode); 12] = [
+    (Action::Move, KeyCode::KeyM), (Action::OrdersMenu, KeyCode::KeyO),
+    (Action::Repair, KeyCode::KeyR), (Action::PriorityRepair, KeyCode::KeyR),
+    (Action::Attack, KeyCode::KeyA), (Action::Guard, KeyCode::KeyG),
+    (Action::Patrol, KeyCode::KeyP), (Action::Scout, KeyCode::KeyE),
+    (Action::Search, KeyCode::KeyK), (Action::Transport, KeyCode::KeyT),
+    (Action::Colonize, KeyCode::Insert), (Action::Decommission, KeyCode::Delete),
+];
+
 impl Default for KeyBindings {
     fn default() -> Self {
         let mut m = BTreeMap::new();
         m.insert(Action::AddModifier, vec![KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         m.insert(Action::GroupModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
         m.insert(Action::CentreModifier, vec![KeyCode::AltLeft, KeyCode::AltRight]);
-        m.insert(Action::SelectType, vec![KeyCode::KeyT]);
+        m.insert(Action::SelectType, vec![KeyCode::KeyY]);
         m.insert(Action::Stop, vec![KeyCode::KeyS, KeyCode::Space]);
-        m.insert(Action::PointDefence, vec![KeyCode::KeyP]);
+        for (action, key) in ORDER_KEYS {
+            m.insert(action, vec![key]);
+        }
+        m.insert(Action::PointDefence, vec![KeyCode::KeyO]);
         m.insert(Action::Formation(FORM_LINE), vec![KeyCode::F1]);
         m.insert(Action::Formation(FORM_COLUMN), vec![KeyCode::F2]);
         m.insert(Action::Formation(FORM_WEDGE), vec![KeyCode::F3]);
@@ -190,6 +258,91 @@ impl KeyBindings {
         self.keys(a).iter().any(|k| keys.just_pressed(*k))
     }
 
+    /// Effective match defaults follow the mounted behaviour profile. User keys take precedence.
+    pub fn game_keys(&self, action: Action, profile: Profile) -> &[KeyCode] {
+        use Action::*;
+        use KeyCode::*;
+        use sta_content::Profile::*;
+        let keys = self.keys(action);
+        match (action, profile, keys) {
+            (PriorityRepair, Sta1Classic, _) => &[],
+            (OrdersMenu, profile, _) if profile != Sta1Classic => &[],
+            (Formation(_), Sta1Classic, _) => &[],
+            (PriorityRepair, Fo4 | FleetOps4, [KeyR]) => &[KeyX],
+            (Guard, Sta1Classic, [KeyG]) => &[KeyU],
+            (Search, Sta1Classic, [KeyK]) => &[KeyD],
+            (Decommission, Sta1Classic, [Delete]) => &[KeyD],
+            (SelectNextShip, Sta1Classic, [BracketLeft]) => &[KeyN],
+            (SelectNextShip, Fo4 | FleetOps4, [BracketLeft]) => &[KeyW],
+            (ToggleTactical, Sta1Classic, [CapsLock]) => &[KeyZ],
+            _ => keys,
+        }
+    }
+
+    pub fn game_just_pressed(&self, action: Action, profile: Profile, keys: &ButtonInput<KeyCode>) -> bool {
+        let blocked_by_modifier = [Action::GroupModifier, Action::CentreModifier, Action::RevealModifier, Action::MoveModeModifier]
+            .into_iter().any(|modifier| self.pressed(modifier, keys));
+        !blocked_by_modifier
+            && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) == needs_shift(action, profile)
+            && !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
+            && self.game_keys(action, profile).iter().any(|key| keys.just_pressed(*key))
+    }
+
+    /// Check the effective bindings in each profile because settings are shared across installs.
+    pub fn conflict(&self) -> Option<(Action, Option<Action>, String)> {
+        use Action::*;
+        use KeyCode::*;
+        for profile in PROFILES {
+            let mut used = BTreeMap::new();
+            for action in Action::ALL {
+                let chord = match action {
+                    Group(_) => 0, // Group digits can fire with held modifiers.
+                    Capture | RevealFog | RevealShroud | GridToggle => 3,
+                    _ if MODIFIERS.contains(&action) => 0,
+                    _ if needs_shift(action, profile) => 2,
+                    _ => 1,
+                };
+                for &key in self.game_keys(action, profile) {
+                    let modifier = match action {
+                        Capture => self.keys(GroupModifier),
+                        RevealFog | RevealShroud | GridToggle => self.keys(RevealModifier),
+                        _ => &[],
+                    };
+                    let reserved = matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | Tab | KeyH | F7 | F8 | F9 | F10 | F11)
+                        || profile == Profile::Sta1Classic && matches!(key, F1 | F2 | F3 | F4 | F5)
+                        || key == KeyV && modifier.iter().any(|key| matches!(key, ControlLeft | ControlRight))
+                        || key == KeyO && modifier.iter().any(|key| matches!(key, AltLeft | AltRight));
+                    if reserved {
+                        return Some((action, None, format!("{key:?} is reserved in {profile:?}")));
+                    }
+                    if let Some((_, &other)) = used.iter().find(|&(&(bound, kind), &other)| {
+                        key == bound && action != other
+                            && (kind == chord || kind == 0 || chord == 0)
+                            && !matches!((other, action), (GroupModifier, MoveModeModifier) | (CentreModifier, RevealModifier))
+                    }) {
+                        return Some((action, Some(other), format!("{key:?} is shared by {} and {} in {profile:?}", other.name(), action.name())));
+                    }
+                    used.insert((key, chord), action);
+                }
+            }
+        }
+        None
+    }
+
+    /// Recover hand-edited and older files while preserving unrelated custom bindings.
+    pub fn restore_conflicting_defaults(&mut self) -> Vec<String> {
+        let defaults = Self::default();
+        let mut warnings = Vec::new();
+        while let Some((action, other, message)) = self.conflict() {
+            let reset = if self.keys(action) != defaults.keys(action) { action } else {
+                other.expect("default bindings have no conflicts")
+            };
+            self.0.insert(reset, defaults.keys(reset).to_vec());
+            warnings.push(format!("{message}. Restored the default for {}", reset.name()));
+        }
+        warnings
+    }
+
     /// `action = Key, Key` lines.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
@@ -221,7 +374,8 @@ impl KeyBindings {
         let mut bad = Vec::new();
         for k in keys.split(',').map(str::trim).filter(|k| !k.is_empty()) {
             match parse_key(k) {
-                Some(k) => ok.push(k),
+                Some(k) if !ok.contains(&k) => ok.push(k),
+                Some(_) => {}
                 None => bad.push(k),
             }
         }
@@ -247,7 +401,7 @@ fn parse_key(s: &str) -> Option<KeyCode> {
         KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6,
         Digit7, Digit8, Digit9, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, ShiftLeft, ShiftRight,
         ControlLeft, ControlRight, AltLeft, AltRight, Space, Tab, Backquote, CapsLock, Home, End, Numpad0, Numpad1,
-        Numpad2,
+        Numpad2, Insert, Delete,
         Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, Escape, Pause, BracketLeft, BracketRight,
     ];
     CANDIDATES.iter().copied().find(|k| format!("{k:?}") == s)
@@ -256,6 +410,45 @@ fn parse_key(s: &str) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_defaults_leave_each_shortcut_a_single_owner() {
+        assert_eq!(KeyBindings::default().conflict(), None);
+        let mut bindings = KeyBindings::default();
+        bindings.rebind(Action::Repair, KeyCode::KeyS);
+        assert!(matches!(bindings.conflict(), Some((Action::Repair, Some(Action::Stop), _))));
+        bindings.rebind(Action::Repair, KeyCode::F7);
+        assert!(matches!(bindings.conflict(), Some((Action::Repair, None, _))));
+    }
+
+    #[test]
+    fn legacy_settings_conflicts_release_the_order_keys() {
+        let mut bindings = KeyBindings::from_text("point_defence = KeyP\nselect_type = KeyT\nstop = KeyB\n");
+        assert_eq!(bindings.restore_conflicting_defaults().len(), 2);
+        assert_eq!(bindings.keys(Action::PointDefence), [KeyCode::KeyO]);
+        assert_eq!(bindings.keys(Action::SelectType), [KeyCode::KeyY]);
+        assert_eq!(bindings.keys(Action::Stop), [KeyCode::KeyB]);
+    }
+
+    #[test]
+    fn stock_repair_and_priority_repair_use_distinct_chords() {
+        let bindings = KeyBindings::default();
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyR);
+        assert!(bindings.game_just_pressed(Action::Repair, Profile::Sta2Classic, &keys));
+        assert!(!bindings.game_just_pressed(Action::PriorityRepair, Profile::Sta2Classic, &keys));
+        keys.press(KeyCode::ShiftLeft);
+        assert!(!bindings.game_just_pressed(Action::Repair, Profile::Sta2Classic, &keys));
+        assert!(bindings.game_just_pressed(Action::PriorityRepair, Profile::Sta2Classic, &keys));
+        keys = ButtonInput::default();
+        keys.press(KeyCode::KeyX);
+        assert!(bindings.game_just_pressed(Action::PriorityRepair, Profile::Fo4, &keys));
+        assert!(bindings.game_just_pressed(Action::PriorityRepair, Profile::FleetOps4, &keys));
+        keys = ButtonInput::default();
+        keys.press(KeyCode::AltLeft);
+        keys.press(KeyCode::KeyG);
+        assert!(!bindings.game_just_pressed(Action::Guard, Profile::Sta2Classic, &keys));
+    }
 
     #[test]
     fn text_round_trips_and_overrides_defaults() {
@@ -298,10 +491,10 @@ mod tests {
     #[test]
     fn point_defence_defaults_and_rebinding_survive_settings_text() {
         let mut b = KeyBindings::default();
-        assert_eq!(b.keys(Action::PointDefence), [KeyCode::KeyP]);
-        assert_eq!(KeyBindings::from_text("stop = KeyS\n").keys(Action::PointDefence), [KeyCode::KeyP]);
-        b.rebind(Action::PointDefence, KeyCode::KeyO);
-        assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::PointDefence), [KeyCode::KeyO]);
+        assert_eq!(b.keys(Action::PointDefence), [KeyCode::KeyO]);
+        assert_eq!(KeyBindings::from_text("stop = KeyS\n").keys(Action::PointDefence), [KeyCode::KeyO]);
+        b.rebind(Action::PointDefence, KeyCode::KeyB);
+        assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::PointDefence), [KeyCode::KeyB]);
     }
 
     #[test]

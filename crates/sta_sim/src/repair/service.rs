@@ -232,7 +232,7 @@ impl Sim {
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
                 && friendly
-                && db.unit(y.def).is_some_and(|d| d.repair.repair_facility == Some(true))
+                && db.unit(y.def).is_some_and(|d| d.is_repair_facility(db.profile()))
         })
     }
 

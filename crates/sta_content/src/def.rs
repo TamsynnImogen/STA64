@@ -719,6 +719,12 @@ pub struct NebulaEffects {
 }
 
 impl UnitDef {
+    /// Legacy ShipyardClass enables repairs by default. An authored flag
+    /// overrides that default, including on other station classes.
+    pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
+        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native && self.class.0 == "shipyard")
+    }
+
     /// Armada II creates a freighter transfer interface for these classes.
     pub fn receives_freight(&self) -> bool {
         matches!(self.class.0.as_str(), "starbase" | "mining" | "trading_station")

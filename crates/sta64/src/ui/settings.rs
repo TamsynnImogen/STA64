@@ -4,7 +4,7 @@
 //! ([`platform::config_dir`]): `<config>/settings.cfg`. It holds
 //!
 //! - the key bindings, as `action = Key, Key` lines in [`KeyBindings::to_text`]'s own
-//!   format (`select_type = KeyT`);
+//!   format (`select_type = KeyY`);
 //! - `max_selection`, Refit's `MaxSelection` with its range ([`MaxSelection`], 17..=120);
 //! - `ui_profile = lcars | stock` ([`UiPreference`]);
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
@@ -201,6 +201,7 @@ impl Stored {
             }
         }
         s.settings.lcars_ui = s.lcars;
+        warnings.extend(s.bindings.restore_conflicting_defaults());
         (s, warnings)
     }
 
@@ -583,9 +584,9 @@ mod tests {
         let file = dir.join("config/settings.cfg");
         let mut a = app(&file, false, false);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::ControlRight);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyG);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyH);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyB);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(75);
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
         a.world_mut().resource_mut::<Settings>().set_number(SettingKey::MusicVolume, 33.0);
@@ -597,9 +598,9 @@ mod tests {
         let b = app(&file, false, false);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::ControlRight]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyG]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyH]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyB]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyI]);
         assert_eq!(b.world().resource::<MaxSelection>().get(), 75);
         assert!(b.world().resource::<UiPreference>().lcars);
         assert!(b.world().resource::<Settings>().lcars_ui);
@@ -628,9 +629,9 @@ mod tests {
         assert_eq!(a.world().resource::<MaxSelection>().get(), 40);
         drop(a);
         // Older: no version, one key; the rest default.
-        std::fs::write(&file, "select_type = KeyZ\n").unwrap();
+        std::fs::write(&file, "select_type = KeyQ\n").unwrap();
         let a = app(&file, false, false);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyZ]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltLeft, KeyCode::AltRight]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyF]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyV]);
@@ -762,7 +763,7 @@ mod tests {
     #[test]
     fn the_text_round_trips() {
         let mut s = Stored::default();
-        s.bindings.rebind(Action::Stop, KeyCode::KeyX);
+        s.bindings.rebind(Action::Stop, KeyCode::KeyB);
         s.max_selection = MaxSelection::new(120);
         s.lcars = true;
         s.settings.fullscreen = true;
