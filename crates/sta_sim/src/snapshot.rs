@@ -106,8 +106,12 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 64 appends the Armada I wormhole links (#1480): each gate's partner and owner team, the
 /// gate waiting for a partner and the per-team travel switches. 50 to 63 still load: their gates
 /// are linked again in creation order (id order), as they were paired then.
+/// Format 69 (#1481; 65 to 68 are reserved by other work) appends the Armada I wormhole
+/// transit: each gate's opening state and scale, the craft sent through a gate with the order
+/// they carry, and the craft in a gate's queue with their splines. 50 to 64 still load with every
+/// gate closed and no craft in a queue (they had none: travel was one tick).
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 64;
+pub const FORMAT_VERSION: u16 = 69;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -145,6 +149,9 @@ pub const PRE_ALERT_AIM_FORMAT: u16 = 62;
 /// The last format without the wormhole links (still loads).
 #[doc(hidden)]
 pub const PRE_WORMHOLE_LINKS_FORMAT: u16 = 63;
+/// The last format without the wormhole transit (still loads).
+#[doc(hidden)]
+pub const PRE_WORMHOLE_TRANSIT_FORMAT: u16 = 64;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -194,7 +201,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -656,6 +663,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.wormhole_transit.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -838,6 +846,12 @@ impl Sim {
         };
         let (wormhole_links, rest) = if format > PRE_WORMHOLE_LINKS_FORMAT {
             let (record, rest): (crate::wormholes::links::WormholeLinksRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
+            (Some(record), rest)
+        } else {
+            (None, rest)
+        };
+        let (wormhole_transit, rest) = if format > PRE_WORMHOLE_TRANSIT_FORMAT {
+            let (record, rest): (crate::wormholes::transit::TransitsRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
             (Some(record), rest)
         } else {
             (None, rest)
@@ -1099,7 +1113,11 @@ impl Sim {
             groups,
             dying,
             wormhole_links: Default::default(),
+            wormhole_transit: Default::default(),
         };
+        if let Some(record) = wormhole_transit {
+            sim.wormhole_transit = crate::wormholes::transit::Transits::from_rec(record, |id| sim.units.contains(id)).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        }
         match wormhole_links {
             Some(record) => {
                 sim.wormhole_links = crate::wormholes::links::WormholeLinks::from_rec(record, |id| sim.units.contains(id)).map_err(|why| SnapshotError::Corrupt(why.into()))?;
@@ -1119,14 +1137,21 @@ impl Sim {
     }
 }
 
-/// Test helper: `bytes` as format 63 wrote them (no wormhole links record).
+/// Test helper: `bytes` as format 63 wrote them (no wormhole links or transit record).
 #[cfg(test)]
 pub(crate) fn without_wormhole_links(bytes: &[u8]) -> Vec<u8> {
     let mut parts = chain::split(bytes);
     parts.pop();
+    parts.pop();
     let mut out = parts.concat();
     out[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
     out
+}
+
+/// Test helper: `bytes` cut into its records.
+#[cfg(test)]
+pub(crate) fn chain_parts(bytes: &[u8]) -> Vec<Vec<u8>> {
+    chain::split(bytes)
 }
 
 /// Test helper: `bytes` with the colony record replaced.

@@ -479,6 +479,11 @@ impl Weapons {
         self.attack.get(unit).copied()
     }
 
+    /// The units ordered to attack `target`, ascending.
+    pub(crate) fn attackers_of(&self, target: EntityId) -> Vec<EntityId> {
+        self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
+    }
+
     /// The crafts that hold fire on the next step (ascending, deduplicated).
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
         ids.sort();

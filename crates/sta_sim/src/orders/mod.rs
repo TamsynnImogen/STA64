@@ -122,6 +122,13 @@ impl Scripted {
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
         self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. })).map(|(id, _)| id).collect()
     }
+    /// Every guard with its ward, ascending guard id.
+    pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
+        self.rows.iter().filter_map(|(id, j)| match j {
+            Job::Guard { ward } => Some((id, *ward)),
+            _ => None,
+        }).collect()
+    }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
         self.rows.iter().map(|(id, j)| (id, j.clone())).collect()
     }
