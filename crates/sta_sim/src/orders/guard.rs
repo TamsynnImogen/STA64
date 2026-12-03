@@ -5,8 +5,9 @@
 //! command's target object; the script call needs both objects to be live craft and tests
 //! no owner and no special-forces flag; its parameter and voice flag are not applied. The
 //! guard fires at the ward's attacker, else at targets of opportunity, keeps a station
-//! beside the ward and stops when the ward is no live craft. Not modelled: fleet-leader
-//! formation, following the ward through a wormhole, special weapons.
+//! beside the ward and stops when the ward is no live craft. On Armada I a guard whose ward goes
+//! into a wormhole takes the same gate and guards again on the far side (the original's follow,
+//! #1481, `crate::wormholes`). Not modelled: fleet-leader formation, special weapons.
 //!
 //! STA64's reading (the numbers are authored, **not measured**): the order is
 //! [`Job::Guard`]. The craft keeps a station at `spacing` from the ward on the

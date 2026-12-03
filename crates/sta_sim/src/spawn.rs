@@ -243,6 +243,7 @@ impl Sim {
         self.dying.remove(id);
         self.leave_group(id);
         self.wormhole_links.removed(id);
+        self.wormhole_transit.removed(id);
         if let Some(by) = destroyed_by {
             self.events.push(SimEvent::Destroyed { id, by });
         }

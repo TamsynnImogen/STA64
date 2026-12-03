@@ -361,7 +361,8 @@ impl Sim {
         let bodies: Vec<Body> = self
             .units
             .iter()
-            .filter(|u| u.kind == EntityKind::Craft)
+            // #1481: a craft in a wormhole's queue flies its spline; it neither pushes nor is pushed.
+            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id))
             .map(|u| Body {
                 id: u.id,
                 pos: u.pos,

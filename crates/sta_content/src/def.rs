@@ -239,6 +239,25 @@ pub struct Hardpoint {
     pub arc: Option<FireArc>,
 }
 
+/// A wormhole gate's (`wormhole_obj`) transit keys (#1481): how it opens and closes and how a
+/// craft flies into it. Each `None` where the file has none (or a negative value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WormholeTransitDef {
+    /// `AnimationTime`, seconds from closed to open and back.
+    pub animation_time: Option<Fixed>,
+    /// `ClosedScale`, `OpenScale`: the model's uniform scale closed and open.
+    pub closed_scale: Option<Fixed>,
+    pub open_scale: Option<Fixed>,
+    /// `SpeedEffectRange`, `MaxSpeedFactor`: where a craft starts to speed up, and the factor
+    /// at the centre.
+    pub speed_effect_range: Option<Fixed>,
+    pub max_speed_factor: Option<Fixed>,
+    /// `ScaleEffectRange`, `MaxScaleFactor`: where a craft starts to stretch, and the stretch at
+    /// the centre.
+    pub scale_effect_range: Option<Fixed>,
+    pub max_scale_factor: Option<Fixed>,
+}
+
 /// Where a finished unit leaves its builder (SIM-16), in the builder's own
 /// frame (+z ahead, model units times `ScaleSOD`, XZ only). See [`crate::launch`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,6 +544,8 @@ pub struct UnitDef {
     pub dock: Option<LaunchPoint>,
     /// Model node named `gate` on a station with a wormhole-generator weapon.
     pub transwarp_gate: Option<LaunchPoint>,
+    /// A wormhole gate's transit keys (#1481); all `None` for any other class.
+    pub wormhole_transit: WormholeTransitDef,
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
     /// not read, the unit takes no room.
     pub radius: Fixed,
@@ -811,6 +832,7 @@ impl UnitDef {
             free_unit: None,
             dock: None,
             transwarp_gate: None,
+            wormhole_transit: WormholeTransitDef::default(),
             radius: Fixed::ZERO,
             sounds: SoundRefs::default(),
             fx: FxRefs::default(),

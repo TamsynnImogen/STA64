@@ -18,9 +18,10 @@
 //! - **Owner team** (`SetWormholeTeam`): stored per gate, none at first; a map save does not
 //!   carry it (read from data and the executable, static). It stops nobody: a craft of another
 //!   team ordered into the gate goes through. The original reads it only to save and load it.
-//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team. It stops no craft
-//!   ordered into a gate either; its reader in the original is the path planner's routing
-//!   through gate pairs, which STA64 does not model.
+//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team, off until set (human
+//!   and computer teams of a campaign mission or a directly loaded map start off: measured). It
+//!   stops no craft ordered into a gate either; its reader is the routing of a team's attacks
+//!   and moves through gate pairs (`super::transit`, #1481).
 
 use std::collections::BTreeMap;
 
@@ -135,6 +136,11 @@ impl WormholeLinks {
     #[cfg(test)]
     pub(crate) fn waiting(&self) -> Option<EntityId> {
         self.waiting
+    }
+
+    /// Whether `team` may route through gate pairs (off until a script turns it on).
+    pub(crate) fn travel_on(&self, team: PlayerId) -> bool {
+        self.travel.get(&team).copied().unwrap_or(false)
     }
 
     #[cfg(test)]
