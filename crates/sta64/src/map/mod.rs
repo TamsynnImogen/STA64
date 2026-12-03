@@ -834,13 +834,13 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>) {
+fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
     }
     // A match stays on its map: the browser's keys are the map viewer's.
-    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none();
+    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none() && seat.is_none_or(|seat| seat.0.is_none());
     let step = [
         (KeyCode::ArrowRight, 1),
         (KeyCode::ArrowLeft, -1),
@@ -909,7 +909,7 @@ fn pan_keys(
     limits: Res<CameraLimits>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    (skirmish, instant, editor): (Option<Res<crate::game::SkirmishCfg>>, Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>),
+    (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
     // A script's camera shot may sit outside the player's overview heights.
@@ -922,7 +922,7 @@ fn pan_keys(
             if c.y <= b { 1.0 } else if c.y >= ht - b { -1.0 } else { 0.0 },
         ))
     });
-    let pan = if skirmish.is_some() || instant.is_some() || editor.is_some() {
+    let pan = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
         [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowRight, KeyCode::ArrowLeft]
     } else {
         [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
@@ -1849,11 +1849,11 @@ fn fps(
     }
 }
 
-fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, mut q: Query<&mut Text, With<MapHud>>) {
+fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>, mut q: Query<&mut Text, With<MapHud>>) {
     if !browser.is_changed() {
         return;
     }
-    let camera = if skirmish.is_some() || instant.is_some() || editor.is_some() {
+    let camera = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
         "arrow keys pan  Home reset"
     } else {
         "Left/Right map  PgUp/PgDn x10  WASD pan  R reset"
