@@ -174,20 +174,41 @@ jobs:
           printf '[profile.release.package.sta64]\ncodegen-units = 16\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - run: cargo test --locked -p sta64 --release
 
+  # #1299: the converter's committed expected files are the output of the Python
+  # tools under one pinned CPython (`tests/staleness/mod.rs`). The other jobs use
+  # whatever `python3` the runner has and skip the comparison on another version;
+  # this one installs the pinned version and fails instead of skipping.
+  converter-staleness:
+    name: converter staleness
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked -p sta_mission_convert --test a1 --test core --test drl --test dsl --test dsl_lift
+        env:
+          STA64_REQUIRE_PINNED_PYTHON: "1"
+
   # One stable name for branch protection: green when every job that was
   # needed passed, and a skipped sta64 job (PR touched nothing it depends on)
   # counts as green.
   result:
     name: CI result
-    needs: [changes, core, game]
+    needs: [changes, core, converter-staleness, game]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - run: |
-          echo "changes: ${{ needs.changes.result }}, core: ${{ needs.core.result }}, game: ${{ needs.game.result }}"
+          echo "changes: ${{ needs.changes.result }}, core: ${{ needs.core.result }}, converter staleness: ${{ needs.converter-staleness.result }}, game: ${{ needs.game.result }}"
           # game may be skipped only when changes succeeded (PR touched nothing sta64 uses)
           [ "${{ needs.changes.result }}" = success ] || exit 1
-          case "${{ needs.core.result }} ${{ needs.game.result }}" in
+          case "${{ needs.core.result }} ${{ needs.converter-staleness.result }} ${{ needs.game.result }}" in
             *failure*|*cancelled*) exit 1 ;;
           esac
