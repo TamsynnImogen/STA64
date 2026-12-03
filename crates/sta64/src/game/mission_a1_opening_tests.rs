@@ -1,4 +1,4 @@
-//! Install-gated (`STA64_TEST_A1_INSTALL`, needs `python3` and `objdump`): the opening of
+//! Install-gated (`STA64_TEST_A1_INSTALL`): the opening of
 //! Armada I Federation 1, converted on this machine and driven headless from the screens with no
 //! input, asserting the order and timing a player sees: sounds, cineractive, fades, camera, and
 //! the hand-over to the RTS view with the HUD, after the voice line has ended.
