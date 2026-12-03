@@ -1,15 +1,33 @@
 //! Persistent A1 special poses, reconciled with the simulation view each frame.
 //! The view owns lifetimes; losing an effect removes its drawing immediately.
+//!
+//! Under the Stock look ([`Effect::SpecialWeapons`] registered as stock here) a kind the original draws
+//! is drawn its way, and every other kind keeps the Remaster look's procedural quad in both looks:
+//!
+//! - **Chain pulsar and gemini shots** (ordnance classes `chainpulsar` and `manheimeffect`): a screen-aligned
+//!   square of half size `Radius` with the ordnance's `Sprite`, the sprite table's flipbook with the
+//!   `spriteDuration` override, added to the frame (read from the executable, static; the half size and the
+//!   flight measured for the chain pulsar). It is the stock shots' sprite drawing (`stock_shots.rs`,
+//!   [`PoseSprite`]) at the flight's place, interpolated between views; a chain hop (the flight's target
+//!   changes) jumps to the place the sim gives, with nothing drawn between targets (measured). A shot whose
+//!   `Sprite` is missing, not in the sprite tables or not additive, or that has no `Radius`, keeps the quad.
 
 use std::collections::BTreeSet;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use sta_assets::a2fmt::spr::SpriteTable;
+use sta_assets::spr_anim::{self, SpriteBlend};
 use sta_content::A1SpecialKind;
 use sta_sim::ContentKey;
+use sta_sim::specials::EffectView;
 
 use super::quad::{self, FxQuadMaterial, Look};
+use super::stock_shots::PoseSprite;
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
+use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+use crate::render::sprites::SpriteTables;
 use crate::render::units::to_bevy;
 use crate::render::{fog::FogState, units::LocalPlayer};
 use crate::sim_link::{ContentRes, SimLink};
@@ -27,17 +45,57 @@ pub(super) fn tracked(kind: A1SpecialKind) -> bool {
     )
 }
 
+/// The stock sprite a chain pulsar or gemini shot is drawn with under the Stock look: its `Sprite` (lower
+/// case) and half size `Radius`, when the sprite is an additive one of the table and `Radius` is above 0.
+pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table: &SpriteTable) -> Option<(String, f32)> {
+    if !matches!(kind, A1SpecialKind::ChainPulsar | A1SpecialKind::Gemini) {
+        return None;
+    }
+    let name = weapon.look.sprite.as_deref()?;
+    let sprite = table.sprite(name)?;
+    let half = weapon.look.radius.filter(|r| *r > 0.0)?;
+    (spr_anim::sprite_blend(&sprite.material) == SpriteBlend::Add).then(|| (name.to_ascii_lowercase(), half))
+}
+
 #[derive(Component)]
 pub struct A1Fx {
     pub id: u64,
     pub weapon: ContentKey,
     pub kind: A1SpecialKind,
+    /// Drawn the stock way ([`PoseSprite`]), not as a procedural quad.
+    pub stock: bool,
+}
+
+/// What decides whether a kind is drawn the stock way.
+#[derive(SystemParam)]
+struct StockLook<'w> {
+    profile: Option<Res<'w, RenderProfile>>,
+    effects: Option<Res<'w, ProfileEffects>>,
+    tables: Option<Res<'w, SpriteTables>>,
+}
+
+impl StockLook<'_> {
+    /// The stock sprite of `weapon` when the Stock look draws `kind` (see [`stock_sprite`]).
+    fn sprite(&self, weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<(String, f32)> {
+        let (profile, effects, tables) = (self.profile.as_deref()?, self.effects.as_deref()?, self.tables.as_deref()?);
+        (effects.implementation(*profile, Effect::SpecialWeapons) == RenderProfile::Stock).then(|| stock_sprite(weapon, kind, &tables.0)).flatten()
+    }
+}
+
+/// Where a stock-drawn flight is this frame: between the previous view's place and this one's, unless the
+/// flight changed target (a chain hop), which jumps.
+fn flight_point(link: &SimLink, effect: &EffectView, alpha: f32) -> Vec3 {
+    let now = Vec3::from(effect.at.to_f32());
+    let then = link.prev().a1_specials.effects.iter().find(|e| e.id == effect.id && e.target == effect.target).map_or(now, |e| Vec3::from(e.at.to_f32()));
+    to_bevy(then.lerp(now, alpha).to_array())
 }
 
 pub struct A1FxPlugin;
 
 impl Plugin for A1FxPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<ProfileEffects>();
+        app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::SpecialWeapons);
         app.add_systems(
             Update,
             sync.in_set(GameSet::Interpolate)
@@ -54,7 +112,7 @@ fn clear(mut commands: Commands, q: Query<Entity, With<A1Fx>>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync(
     mut commands: Commands,
     link: Res<SimLink>,
@@ -65,12 +123,14 @@ fn sync(
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<FxQuadMaterial>>>,
-    q: Query<(Entity, &A1Fx, &MeshMaterial3d<FxQuadMaterial>)>,
+    stock: StockLook,
+    mut q: Query<(Entity, &A1Fx, Option<&MeshMaterial3d<FxQuadMaterial>>, Option<&mut PoseSprite>)>,
     mut positions: Query<&mut Transform, With<A1Fx>>,
 ) {
     let (Some(mut meshes), Some(mut mats)) = (meshes, mats) else {
         return;
     };
+    let alpha = clock.alpha();
     let eye = camera.single().ok().map(|c| c.translation());
     let mut matched = BTreeSet::new();
     let visible = |effect: &sta_sim::specials::EffectView| {
@@ -83,7 +143,7 @@ fn sync(
         })
     };
     let effects = &link.curr().a1_specials.effects;
-    for (entity, fx, material) in &q {
+    for (entity, fx, material, pose) in &mut q {
         let Some(effect) = effects.iter().find(|e| e.id == fx.id && visible(e)) else {
             commands.entity(entity).try_despawn();
             continue;
@@ -96,7 +156,18 @@ fn sync(
             commands.entity(entity).try_despawn();
             continue;
         }
+        // The look changed (F7) or the sprite went: drawn anew below.
+        let sprite = stock.sprite(weapon, fx.kind);
+        if sprite.is_some() != fx.stock {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
         matched.insert(fx.id);
+        if let (Some(mut pose), Some((name, half))) = (pose, sprite) {
+            *pose = PoseSprite { sprite: name, at: flight_point(&link, effect, alpha), half };
+            continue;
+        }
+        let Some(material) = material else { continue };
         let pos = to_bevy(effect.at.to_f32());
         let half = visual_radius(effect, weapon);
         if let Ok(mut tf) = positions.get_mut(entity) {
@@ -121,15 +192,16 @@ fn sync(
         let Some(kind) = weapon.a1_special.map(|s| s.kind).filter(|k| tracked(*k)) else {
             continue;
         };
+        let fx = |stock| A1Fx { id: effect.id, weapon: effect.weapon, kind, stock };
+        if let Some((sprite, half)) = stock.sprite(weapon, kind) {
+            commands.spawn((fx(true), PoseSprite { sprite, at: flight_point(&link, effect, alpha), half }));
+            continue;
+        }
         let pos = to_bevy(effect.at.to_f32());
         let half = visual_radius(effect, weapon);
         let look = visual_look(weapon, kind);
         commands.spawn((
-            A1Fx {
-                id: effect.id,
-                weapon: effect.weapon,
-                kind,
-            },
+            fx(false),
             Mesh3d(meshes.add(quad::rectangle())),
             MeshMaterial3d(mats.add(quad::material(&look))),
             quad::billboard(eye, pos, Vec2::splat(half)),
@@ -167,3 +239,7 @@ fn visual_look(weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Look {
         },
     }
 }
+
+#[cfg(test)]
+#[path = "a1_tests.rs"]
+mod tests;
