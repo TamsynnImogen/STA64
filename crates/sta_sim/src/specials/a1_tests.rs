@@ -39,6 +39,10 @@ fn craft(name: &str, weapons: &[&str]) -> UnitDef {
 }
 
 fn world(tech: Option<&str>, cases: &[K]) -> Sim {
+    world_with(tech, cases, Fixed::from_int(6000))
+}
+
+fn world_with(tech: Option<&str>, cases: &[K], shot_speed: Fixed) -> Sim {
     let mut builder = ContentDb::builder()
         .profile(Profile::Sta1Classic)
         .features(Profile::Sta1Classic.features());
@@ -55,7 +59,7 @@ fn world(tech: Option<&str>, cases: &[K]) -> Sim {
             },
         );
         w.range = Fixed::from_int(400);
-        w.shot_speed = Fixed::from_int(6000);
+        w.shot_speed = shot_speed;
         w.energy_cost = Fixed::from_int(60);
         w.refire = 2;
         w.damage = if matches!(kind, K::Mines | K::ChainPulsar) {
@@ -188,6 +192,64 @@ fn mines_wait_for_a_hostile_and_follow_it_only_after_research() {
     );
     assert_eq!(out.view.unit(ally).unwrap().hull[0], Fixed::from_int(200));
     assert!(out.view.a1_specials.effects.is_empty());
+}
+
+fn mine_hits(sim: &mut Sim, target: EntityId) -> bool {
+    (0..4).any(|_| {
+        sim.step(&[])
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Hit { target: t, .. } if *t == target))
+    })
+}
+
+/// Lays a mine with nothing in range, then puts `target` beside it.
+fn mine_beside(sim: &mut Sim, caster: EntityId, target: EntityId) -> bool {
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert!(!rejected(&out.events));
+    sim.units.get_mut(target).unwrap().pos = pos(120);
+    mine_hits(sim, target)
+}
+
+#[test]
+fn mines_take_every_owner_but_a_mutual_ally() {
+    use crate::view::Relation;
+    // The neutral owner (no seat), which also holds a mission's derelicts.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let neutral = spawn(&mut sim, "ship", 7, 3000);
+    assert!(mine_beside(&mut sim, caster, neutral));
+
+    // A seat the caster counts as an ally while it counts the caster as an enemy.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let other = spawn(&mut sim, "ship", 2, 3000);
+    sim.relations.set(PlayerId(1), PlayerId(2), Relation::Ally, Relation::Enemy);
+    assert!(mine_beside(&mut sim, caster, other));
+
+    // Allied both ways: never taken.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let friend = spawn(&mut sim, "ship", 3, 3000);
+    assert!(!mine_beside(&mut sim, caster, friend));
+    assert_eq!(sim.step(&[]).view.a1_specials.effects.len(), 1, "the mine still waits");
+}
+
+#[test]
+fn a_mine_whose_target_is_gone_is_spent() {
+    // A slow mine, so it is still on its way when its target goes.
+    let mut sim = world_with(None, &[K::Mines], Fixed::from_int(30));
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let first = spawn(&mut sim, "ship", 2, 170);
+    let second = spawn(&mut sim, "ship", 2, 3000);
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert!(!rejected(&out.events));
+    let out = sim.step(&[]);
+    assert_eq!(out.view.a1_specials.effects[0].target, Some(first));
+    sim.retire(first);
+    sim.units.get_mut(second).unwrap().pos = pos(60);
+    assert!(!mine_hits(&mut sim, second));
+    assert!(sim.step(&[]).view.a1_specials.effects.is_empty());
 }
 
 #[test]
