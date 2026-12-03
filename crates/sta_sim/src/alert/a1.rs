@@ -128,7 +128,7 @@ impl Sim {
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
             let Some(u) = self.units.get(id) else { continue };
-            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
+            let seen = visibility.shared.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
             let screened = |t: &Entity| hidden.binary_search(&t.id).is_ok() && hidden.binary_search(&u.id).is_err();
             let reach = range - Fixed::from_int(ENGAGE_MARGIN);
             let near = self

@@ -142,3 +142,21 @@ fn a2_first_story_mission_opening_destroys_none_of_the_players_ships() {
     assert!(lost.is_empty(), "the player's ships were destroyed in the opening: {lost:?}\n{log}");
     assert!(p.outcome.is_none(), "the opening ended the mission:\n{log}");
 }
+
+/// #1438: the second mission of that campaign has a line that waits for the player to see an
+/// allied team's object. The ally's own sight must not satisfy it: the opening asks for one
+/// message, its own.
+#[test]
+fn a2_second_story_mission_opening_requests_one_message() {
+    let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
+        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to an Armada II (stock) root");
+        return;
+    };
+    let conv = support::convert(Path::new(&install), "playthrough-a2-opening", &[], false);
+    let (book, host) = mounted(&install, &conv);
+    let second = book.campaign("federation").and_then(|c| c.missions.get(1)).expect("a second mission");
+    assert!(conv.run.written().contains(&format!("{}.lua", second.stem().to_ascii_lowercase())), "its script was converted");
+    let p = run_plan(&host, &book, "federation", second.index, "idle.lua", 30 * 10);
+    let lines = p.of("present").filter(|e| e.what.starts_with("Sound {")).count();
+    assert_eq!(lines, 1, "{}", dump(&p));
+}

@@ -14,10 +14,10 @@ use sta_sim::present::Presentation;
 use sta_sim::view::{Relation, UnitView};
 
 use super::{A, Env, Flag, TOKEN_BASE, alias, def};
-use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, dist, pos_f64, vector};
+use crate::api::{ABSENT_AMOUNT, Ctx, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, dist, pos_f64, vector};
 
 pub(super) use crate::api::search::stem;
-use crate::api::search::{Query, near, odf_ok};
+use crate::api::search::{Query, Seen, near, odf_ok};
 
 /// The ODF filter of an argument: nil or empty matches every unit.
 fn filter(a: &A) -> Option<&str> {
@@ -76,7 +76,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("DisableWeapons", alias(lua, env, a2, "DisableWeapons")?)?;
     table.set("DisableEngines", alias(lua, env, a2, "DisableEngines")?)?;
     table.set("SetSpecialEnergy", alias(lua, env, a2, "SetSpecialEnergy")?)?;
-    table.set("IsVisibleToTeam", alias(lua, env, a2, "IsVisibleToTeam")?)?;
+    // The allied view: Armada I's own rule is not established (its executable is not read).
+    let shared = lua.create_table()?;
+    shared.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::sees)?)?;
+    table.set("IsVisibleToTeam", alias(lua, env, &shared, "IsVisibleToTeam")?)?;
     table.set("UnderAttack", alias(lua, env, a2, "UnderAttack")?)?;
     for name in ["IsRedAlert", "IsYellowAlert", "IsGreenAlert"] {
         table.set(name, alias(lua, env, a2, name)?)?;
@@ -237,7 +240,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let observer = e.team("CountVisibleUnits", a[0].int())?;
         let owner = e.team_filter("CountVisibleUnits", a[1].int())?;
         let c = e.ctx.borrow();
-        let q = Query { center: (0.0, 0.0, 0.0), radius: f64::INFINITY, owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: Some(observer), unfinished_named: false };
+        let q = Query { center: (0.0, 0.0, 0.0), radius: f64::INFINITY, owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: Some(Seen::Shared(observer)), unfinished_named: false };
         Ok(Value::Integer(near(&c, &q).len() as i64))
     })?)?;
 
@@ -246,7 +249,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let owner = e.team_filter("CountVisibleUnitsNearObject", a[2].int())?;
         let centre = e.unit("CountVisibleUnitsNearObject", a[0].id())?;
         let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(centre.pos), radius: a[1].num(), owner, odf: filter(&a[4]), exclude: centre.id, seen_by: Some(centre.owner), unfinished_named: false };
+        let q = Query { center: pos_f64(centre.pos), radius: a[1].num(), owner, odf: filter(&a[4]), exclude: centre.id, seen_by: Some(Seen::Shared(centre.owner)), unfinished_named: false };
         Ok(Value::Integer(near(&c, &q).len() as i64))
     })?)?;
 
