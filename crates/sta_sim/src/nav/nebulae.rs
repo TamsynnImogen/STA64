@@ -23,7 +23,7 @@ pub(crate) struct NebulaPlan {
     regions: Vec<Region>,
     pub(super) nebulae: Vec<Nebula>,
     /// The nebulae's hazards, in order.
-    pub(super) hazards: Vec<Hazard>,
+    pub(super) hazards: Arc<[Hazard]>,
     /// The extent of `hazards` (none without any).
     pub(super) extent: Option<Extent>,
     /// `None`: every test scans all nebulae.
@@ -32,7 +32,7 @@ pub(crate) struct NebulaPlan {
 
 impl NebulaPlan {
     pub(super) fn new(content: Option<Arc<ContentDb>>, regions: &[Region], nebulae: Vec<Nebula>) -> NebulaPlan {
-        let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
+        let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).collect();
         let extent = hazards.iter().map(hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let buckets = Buckets::new(&nebulae);
         NebulaPlan { content, regions: regions.to_vec(), nebulae, hazards, extent, buckets }
@@ -271,7 +271,7 @@ mod tests {
         let plan = plan(9, 200);
         let mut lo = (i64::MAX, i64::MAX);
         let mut hi = (i64::MIN, i64::MIN);
-        for h in &plan.hazards {
+        for h in plan.hazards.iter() {
             let (x0, z0, x1, z1) = match h.shape {
                 Solid::Sphere { centre, radius } => (centre.x - radius, centre.z - radius, centre.x + radius, centre.z + radius),
                 Solid::Box { min, max } => (min.x, min.z, max.x, max.z),

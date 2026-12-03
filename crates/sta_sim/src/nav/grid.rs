@@ -6,6 +6,7 @@
 //! lower index and every target computes the same field.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use sta_core::{Fixed, Vec3};
 
@@ -53,6 +54,28 @@ pub(crate) struct Hazard {
     pub cost: u32,
 }
 
+/// A grid's hazards: the map's nebulae, one list shared by every unit's spec (built once per
+/// [`NebulaPlan`](super::nebulae::NebulaPlan)), then the unit's own (the warp layer's fields).
+/// Equal when both parts hold the same hazards in the same order; the shared part is compared
+/// by address first, which is what spares the cache a compare of every nebula per unit.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Hazards {
+    pub shared: Arc<[Hazard]>,
+    pub own: Vec<Hazard>,
+}
+
+impl Hazards {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Hazard> {
+        self.shared.iter().chain(&self.own)
+    }
+}
+
+impl PartialEq for Hazards {
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.shared, &other.shared) || self.shared == other.shared) && self.own == other.own
+    }
+}
+
 /// Where a unit may be: a rectangle (XZ) and what lies outside it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Area {
@@ -77,7 +100,7 @@ pub(crate) struct Spec {
     /// The craft's body radius.
     pub body: Fixed,
     pub solids: Vec<Solid>,
-    pub hazards: Vec<Hazard>,
+    pub hazards: Hazards,
     pub area: Option<Area>,
 }
 
@@ -207,7 +230,7 @@ impl Grid {
         }
         // Hazards: the dearest one covering a cell sets its cost.
         let mut hazard = vec![None::<u32>; n];
-        for hz in &spec.hazards {
+        for hz in spec.hazards.iter() {
             let r = Spec::hazard_reach(hz);
             let (x0, z0, x1, z1) = extent(&hz.shape, r);
             let (i0, i1) = spec.range(x0, x1, spec.origin.0, spec.width);
@@ -996,7 +1019,7 @@ mod search_tests {
                 _ => 100,
             })
             .collect();
-        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Vec::new(), area: None };
+        let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
         let mut g = Grid { spec, cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new() };
         g.label();
         g
