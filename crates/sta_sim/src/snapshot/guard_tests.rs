@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 64);
+    assert_eq!(FORMAT_VERSION, 65);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,6 +42,18 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
+    // Format 64 is the same record chain before the idle seats; the older formats below lack
+    // them too, so a load of one is given the seats back before it is written again.
+    let idle = idle_seats_tail(&bytes);
+    let base = &bytes[..bytes.len() - idle];
+    let reload = |old: &[u8]| {
+        let mut back = Sim::from_snapshot(old, sim.content.clone()).unwrap();
+        back.idle_seats.clone_from(&sim.idle_seats);
+        back
+    };
+    let mut old = base.to_vec();
+    old[4..6].copy_from_slice(&PRE_IDLE_SEATS_FORMAT.to_le_bytes());
+    assert_eq!(reload(&old).snapshot(), bytes);
     // Format 63 is the same record chain before the wormhole links (four bytes: version 1, no
     // gates, none waiting, no travel switch); format 62 also lacks the alert fire targets before
     // that (two bytes: version 1, no rows); format 61 also lacks the weapon-research cutoff before that (one byte: no
@@ -53,39 +65,39 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     // record before that (two bytes, no rows); format 51 also lacks the move-mode record before
     // that (two bytes, no rows); format 50 also lacks the Director's Cut field before that (one
     // byte).
-    let mut old = bytes[..bytes.len() - 4].to_vec();
+    let mut old = base[..base.len() - 4].to_vec();
     old[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 6].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 6].to_vec();
     old[4..6].copy_from_slice(&PRE_ALERT_AIM_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 7].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 7].to_vec();
     old[4..6].copy_from_slice(&PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 9].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 9].to_vec();
     old[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 11].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 11].to_vec();
     old[4..6].copy_from_slice(&PRE_FLIGHT_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 12].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 12].to_vec();
     old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 14].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 14].to_vec();
     old[4..6].copy_from_slice(&PRE_WARP_RAMP_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 16].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 16].to_vec();
     old[4..6].copy_from_slice(&PRE_DYING_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 18].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 18].to_vec();
     old[4..6].copy_from_slice(&PRE_BEAMS_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 20].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 20].to_vec();
     old[4..6].copy_from_slice(&PRE_MOVE_MODE_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    let mut old = bytes[..bytes.len() - 21].to_vec();
+    assert_eq!(reload(&old).snapshot(), bytes);
+    let mut old = base[..base.len() - 21].to_vec();
     old[4..6].copy_from_slice(&PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
-    let previous = Sim::from_snapshot(&old, sim.content.clone()).unwrap();
+    let previous = reload(&old);
     assert!(!previous.directors_cut);
     assert_eq!(previous.snapshot(), bytes);
     // The guard's job tag is the second byte from the end of the scripted record; an unknown tag
@@ -181,9 +193,9 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
         }),
     }]);
     // Format 61 is the current chain before the weapon-research cutoff (one byte: no projectile),
-    // the alert fire targets (two bytes) and the wormhole links (four bytes).
+    // the alert fire targets (two bytes), the wormhole links (four bytes) and the idle seats.
     let current = sim.snapshot();
-    let bytes61 = &current[..current.len() - 7];
+    let bytes61 = &current[..current.len() - 7 - idle_seats_tail(&current)];
     let v2_len = sim.groups().to_v2_bytes_len();
     let mut v60 = bytes61[..bytes61.len() - v2_len].to_vec();
     v60[4..6].copy_from_slice(&crate::snapshot::PRE_FOLLOWER_STATE_FORMAT.to_le_bytes());

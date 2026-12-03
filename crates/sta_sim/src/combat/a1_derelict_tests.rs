@@ -154,8 +154,9 @@ fn armed_attack() -> (Sim, EntityId, EntityId) {
         b = b.unit(u.clone());
     }
     let d = Arc::new(b.build().unwrap());
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
-    let setup = GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    // Human seats: a computer seat's idle craft would take an attack order of its own (#1483).
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0, Control::Human), seat(1, Control::Remote)], options: GameOptions::default() };
     let mut sim = Sim::from_setup(&setup);
     let key = d.key("fx_cruiser").unwrap();
     let at = |x| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };

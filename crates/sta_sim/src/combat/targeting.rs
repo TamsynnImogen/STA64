@@ -93,6 +93,11 @@ impl Engagement {
         }
     }
 
+    /// The last hit `id` took within the window: `(tick, attacker)`.
+    pub(crate) fn hit_of(&self, id: EntityId) -> Option<(u64, EntityId)> {
+        self.hit.get(id).copied()
+    }
+
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("engagement-v1");
         h.u64(self.hit.len() as u64);
@@ -257,9 +262,10 @@ impl Sim {
         }
     }
 
-    /// After the weapons stepped: note this tick's hits and shots.
+    /// After the weapons stepped: note this tick's hits and shots (for the assist,
+    /// and under Armada I for its computer seats' answer to an attacker).
     pub(crate) fn record_engagement(&mut self, from: usize) {
-        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) {
+        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
             let tick = self.tick;
             let events = std::mem::take(&mut self.events);
             self.engagement.record(tick, &events[from..]);

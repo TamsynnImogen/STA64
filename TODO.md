@@ -699,7 +699,10 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] SIM-75 (#1035): which unit types besides freighters `disableWeapons` spares is not established; none is spared.
 - [ ] SIM-75 (#1035): the life-support drain of `disableCrew` runs only under the casualty model (`crew_loss_on_hit`); Armada I and native profiles get none yet.
 - [ ] SIM-75 (#1035): phase-cloaked craft are not affected in the original; STA64 has no phase cloak yet.
-- [ ] SIM-75 (#1035) not built: `disableSensors` (sensor range down to the damaged range), `hideContents` (hidden from enemy sensors; who still sees into the nebula is not established; a target in a hiding nebula is not an automatic target for a craft outside one), `clearEffects`, the effects tied to `nebulaType`, `lifeTimer`.
+- [ ] SIM-75 (#1035) not built: `disableSensors` (sensor range down to the damaged range; read from the executable, static, not applied), `clearEffects` (not read), the effects tied to `nebulaType`, `lifeTimer`. `hideContents` fire rule applied (#1483); whether the original draws a unit in a hiding nebula for outside players is not measured, and shots already under way when the target goes in are not stopped (not measured).
+- [ ] Nebula `disableWeapons` exemption by unit type (#1483): freighters and one more class are spared in the original (read from the executable, static); the second class is not identified, not measured; none is spared here.
+- [ ] Armada I idle state (#1483): the leash around the hold point and the dogfight manoeuvre (read from the executable, static); a computer seat's answer to an attacker follows the attacker instead of flying to where it was (interim).
+- [ ] Armada I `disableShields` (#1483): the single health pool is held at 0 inside and back to full soon after leaving (measured once); check STA64's Armada I recharge after leaving matches.
 - [ ] SIM-75 (#1035) not built: the computer voice on entering a hazardous nebula and the warning on low crew or shields (client cue), the nebula's `ambientSound`.
 - [ ] SIM-75 (#1035) not built: the AI avoids damaging and crew-killing nebulae when choosing explore and queue spots, and AI craft flee into a repairing nebula.
 - [ ] SIM-75 (#1035): Armada I rule not modelled: there a nebula's kind follows its ODF name, so definitions with other names share one kind (read from the executable, static); STA64 keys every definition as its own kind. Needs a profile table, not a hard-coded list.
@@ -1540,7 +1543,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] smooth (8): `backwardAccel`, `pitchAlpha`, `pitchOmega`, `rollCoupling`, `pitchAlphaFractionAtRest`, `pitchOmegaFractionAtRest`, `pitchDefault`, `pitchDefaultSpeed`
 - [ ] [A1 A2] fireball explosion (5): `Length`, `dbName`, `shockwave`, `shockwaveDelay`, `shockwaveMinimum`
 - [ ] [A2] fireball explosion (1): `blameTheShooter`
-- [ ] [A1 A2] nebula (8): `blue_glow_range`, `green_glow_range`, `one_in_n_chance_of_light_source`, `red_glow_range`, `min_speed_change`, `speed_change_period_divisor`, `speed_change_range`, `clearEffects` (SIM-75 reads the effect keys; `disableSensors` and `hideContents` are read, not applied)
+- [ ] [A1 A2] nebula (8): `blue_glow_range`, `green_glow_range`, `one_in_n_chance_of_light_source`, `red_glow_range`, `min_speed_change`, `speed_change_period_divisor`, `speed_change_range`, `clearEffects` (SIM-75 reads the effect keys; `disableSensors` is read, not applied; `hideContents` applied to fire, #1483)
 - [ ] [A2] nebula (2): `canWeBuildInHere`, `nebulaType`
 - [ ] [A1] shipyard (1): `dockingBuffer`
 - [ ] [A1 A2] shipyard (1): `buildAnimation`
