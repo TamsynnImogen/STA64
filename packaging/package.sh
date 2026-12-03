@@ -3,9 +3,9 @@
 #
 #   packaging/package.sh <linux|windows|macos> <arch> <binary> <version> <out dir>
 #
-# linux   -> sta64-<version>-linux-<arch>.tar.gz   (sta64, desktop entry, icon, README)
-# windows -> sta64-<version>-windows-<arch>.zip    (sta64.exe with its embedded icon, README)
-# macos   -> sta64-<version>-macos-<arch>.zip      (STA64.app: Info.plist, icns, binary)
+# linux   -> sta64-<version>-linux-<arch>.tar.gz   (sta64, desktop entry, icon, README, licences)
+# windows -> sta64-<version>-windows-<arch>.zip    (sta64.exe with its embedded icon, README, licences)
+# macos   -> sta64-<version>-macos-<arch>.zip      (STA64.app: Info.plist, icns, binary, licences)
 # Prints the artefact path. Used by .github/workflows/release.yml; runs locally too.
 set -euo pipefail
 os=${1:?os}; arch=${2:?arch}; bin=${3:?binary}; ver=${4:?version}; out=${5:?out dir}
@@ -15,6 +15,11 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+
+# Our licence and the notices of what the binary contains travel with every copy.
+copy_licences() {
+    cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/THIRD-PARTY-NOTICES.txt" "$1/"
+}
 
 copy_mcp() {
     local d="$1"
@@ -31,6 +36,7 @@ linux)
     cp "$root/assets/icons/STA64.png" "$d/sta64.png"
     cp "$root/README.md" "$d/"
     copy_mcp "$d"
+    copy_licences "$d"
     tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
     echo "$out/$name.tar.gz" ;;
 windows)
@@ -38,6 +44,7 @@ windows)
     cp "$bin" "$d/sta64.exe"
     cp "$root/README.md" "$d/"
     copy_mcp "$d"
+    copy_licences "$d"
     (cd "$stage" && 7z a -tzip -bso0 "$out/$name.zip" "$name")
     echo "$out/$name.zip" ;;
 macos)
@@ -51,6 +58,7 @@ macos)
     done
     iconutil -c icns "$iconset" -o "$app/Contents/Resources/STA64.icns"
     copy_mcp "$app/Contents/Resources"
+    copy_licences "$app/Contents/Resources"
     cp "$root/README.md" "$stage/"
     (cd "$stage" && ditto -c -k --keepParent STA64.app "$out/$name.zip")
     echo "$out/$name.zip" ;;

@@ -88,6 +88,14 @@ and on macOS under `~/Library/Application Support/sta64/logs`. A
 `STA64_DATA_DIR` override puts the logs in that folder's `logs` subdirectory.
 For a crash, review and share the matching crash report and session log.
 
+## Licence
+
+STA64 is licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
+Release archives also carry [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+After a change to `Cargo.lock`, regenerate it with
+`python3 tools/third_party_notices.py`; CI checks that it is current and that
+every dependency's licence is on the list in that script.
+
 ## Docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine structure and rules
