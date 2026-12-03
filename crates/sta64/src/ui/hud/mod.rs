@@ -541,7 +541,7 @@ fn press(
                 {
                     clicked_pd_slot = Some(*slot);
                 }
-                if let Some(order) = command(&feed, other) {
+                for order in model::press_commands(&feed, other) {
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
