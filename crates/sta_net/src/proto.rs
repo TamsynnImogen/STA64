@@ -72,7 +72,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// (`wormhole_links`) and uses snapshot format 64 for the Armada I wormhole links (#1480).
 /// 38 carries the crew and hull a map stores for a placed unit in `MapDef`'s objects
 /// (`MapObject::initial`, #1484) and marks the Armada I derelict rule changes.
-pub const PROTOCOL_VERSION: u16 = 38;
+/// 39 uses snapshot format 65 for the idle seats and marks the Armada I idle rule for computer
+/// seats and the hiding-nebula fire rule (#1483).
+pub const PROTOCOL_VERSION: u16 = 39;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2205,7 +2207,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 38);
+        assert_eq!(PROTOCOL_VERSION, 39);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2213,9 +2215,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 38 (#1484's stored crew and hull of map objects): the header carries the number,
+    /// Pinned with protocol 39 (#1483's idle seats): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 16818750994380436840;
+    const GOLDEN: u64 = 11454247135354000086;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

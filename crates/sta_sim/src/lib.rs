@@ -156,6 +156,11 @@ pub struct Sim {
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
+    /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
+    /// commands, so like the AI seats they are computer seats for the Armada I
+    /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
+    /// under Armada I once any exists (snapshot format 65).
+    idle_seats: Vec<PlayerId>,
     /// What spawns resolve against; `None` for a sim made with [`Sim::new`].
     content: Option<Arc<ContentDb>>,
     /// A1 match rule for using dogfight movement in combat.
@@ -256,6 +261,7 @@ impl Sim {
             labels: Table::new(),
             players: Vec::new(),
             ai_seats: Vec::new(),
+            idle_seats: Vec::new(),
             content: None,
             directors_cut: false,
             match_warp_off: false,
@@ -574,6 +580,9 @@ impl Sim {
         // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
         let nebulae = self.nebula_contents();
         let speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
+        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
+        // #1483: before the approach, so a new attack order steers this tick.
+        self.step_computer_engage(&hidden);
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         let gate_goers = self.wormhole_goers();
@@ -619,6 +628,7 @@ impl Sim {
             held.extend(self.scripted.holding_fire());
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
+            self.weapons.set_hidden(hidden);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
             let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight);
@@ -847,6 +857,7 @@ impl Sim {
                 h.u64(p.0 as u64);
             }
         }
+        self.hash_idle_seats(&mut h);
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);
         self.groups.hash_into(&mut h);

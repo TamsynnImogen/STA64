@@ -761,7 +761,8 @@ fn an_allied_targets_shields_drop_for_the_transfer_and_return_in_full_after_the_
 
 /// The full digest after an authored Armada I run: a carrier boards a nearly down enemy of low crew,
 /// the second party arrives and captures it. New pin (SIM-71); moved by #1484: the boarding loss
-/// latches the target derelict before the capture re-crews it, and the latch empties its health.
+/// latches the target derelict before the capture re-crews it, and the latch empties its health;
+/// moved by #1483 (the idle seats and the last attackers are hashed under Armada I).
 #[test]
 fn an_armada_one_boarding_run_is_pinned() {
     let mut w = world_with(a1_db(&[("alpha", 1.25), ("beta", 0.75)], 400.0, &|_, _| {}), PlayerId(1), "beta", 300);
@@ -775,7 +776,7 @@ fn an_armada_one_boarding_run_is_pinned() {
     assert_eq!(w.sim.digest(), A1_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const A1_RUN_DIGEST: u64 = 0x3400_c38d_8d51_f306;
+const A1_RUN_DIGEST: u64 = 0x515d_4a8c_3abf_261b;
 
 // SIM-46 transport attack (Roots, `transport_attack_by_weld`).
 

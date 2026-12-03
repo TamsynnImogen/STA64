@@ -13,26 +13,52 @@
 //!   without one it stays. An AI seat's craft takes the map's first refuge
 //!   nebula instead when that is closer, or there is no yard.
 //! - **Alert order**: yellow and green cancel the current attack; red keeps it.
-//! - Idle craft do not travel to help at any level (`idle_assist` is off).
+//! - Idle craft do not travel to help others at any level (`idle_assist` is off).
+//! - **Computer seats engage** (#1483; read from the executable, static, and
+//!   measured): an idle craft of a computer seat at red, not cloaked, not derelict, whose class
+//!   `canAttack` (default 1) and that has a weapon that is not switched off
+//!   (`WEAPONS_OFF`, as for the assist; a weapons-off nebula is no such switch,
+//!   measured: the craft still answers from inside), takes an attack order on the
+//!   nearest enemy it may fire at within its attack range minus [`ENGAGE_MARGIN`],
+//!   edges apart (both radii taken off the centre distance). With none, when an
+//!   enemy hit it within the last second and that attacker is alive, it takes an
+//!   attack order on the attacker, which brings it out of a weapons-off nebula
+//!   (measured). The special-forces flag does not stop it (measured); a human
+//!   seat's craft takes no such order (measured). A computer seat is every seat
+//!   no human drives: AI seats and idle ones (the original marks every
+//!   non-player team of a mission so, even with its planner off; measured).
+//!   The sim cannot tell an idle seat from one an outside agent drives (both
+//!   are `Control::Idle`), so an agent-driven seat's idle craft engage too.
+//!   **Interim:** the original flies to where the attacker was and fights what
+//!   it finds there; here the order follows the attacker. The idle state's
+//!   leash around its hold point and its dogfight manoeuvre are not modelled
+//!   (read from the executable, static; not measured).
 //!
 //! Not modelled: the original also offers an AI seat's craft its AI's base
 //! point when closer still. STA64's AI keeps no such point.
 
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
+use sta_content::ContentDb;
 
 use crate::Sim;
 use crate::command::{AlertState, Order};
 use crate::view::{Relation, UnitFlags};
-use crate::world::{Entity, EntityKind};
+use crate::world::{Entity, EntityKind, Fnv};
 
 #[cfg(test)]
 #[path = "a1_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "a1_engage_tests.rs"]
+mod engage_tests;
 
 /// A friend's hit counts within this far along each map axis.
 const FLEE_REACH: i32 = 400;
 /// The cells that reach is rounded out to.
 const FLEE_CELL: i32 = 200;
+/// How much short of its attack range a computer seat's idle craft looks for a
+/// target, edge to edge (an engine constant, read from the executable, static).
+const ENGAGE_MARGIN: i32 = 25;
 /// The nebula an AI seat's craft flees into: a lookup name by which the original selects
 /// it (read from the executable, static; measured on the original).
 const AI_REFUGE_NEBULA: &str = "mnebula4";
@@ -40,6 +66,91 @@ const AI_REFUGE_NEBULA: &str = "mnebula4";
 impl Sim {
     pub(crate) fn armada1(&self) -> bool {
         self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+    }
+
+    /// Whether no human drives `seat`: an AI seat or an idle one.
+    pub(crate) fn computer_seat(&self, seat: PlayerId) -> bool {
+        self.ai_seats.contains(&seat) || self.idle_seats.contains(&seat)
+    }
+
+    /// The idle seats are read only by the Armada I idle rule: hashed under Armada I, once any exists.
+    pub(crate) fn hash_idle_seats(&self, h: &mut Fnv) {
+        if self.armada1() && !self.idle_seats.is_empty() {
+            h.str("a1-idle-seats");
+            h.u64(self.idle_seats.len() as u64);
+            for p in &self.idle_seats {
+                h.u64(p.0 as u64);
+            }
+        }
+    }
+
+    /// Whether the last attacker of each unit must be kept for [`Sim::step_computer_engage`].
+    pub(crate) fn a1_keeps_attackers(&self) -> bool {
+        self.armada1() && (!self.ai_seats.is_empty() || !self.idle_seats.is_empty())
+    }
+
+    /// Computer seats' idle craft at red take up the fight (see the module docs).
+    /// `hidden`: the units inside a hiding nebula this tick, ascending.
+    pub(crate) fn step_computer_engage(&mut self, hidden: &[EntityId]) {
+        if !self.a1_keeps_attackers() {
+            return;
+        }
+        let Some(db) = self.content.clone() else { return };
+        let ready: Vec<(EntityId, Fixed)> = self
+            .units
+            .iter()
+            .filter(|u| {
+                u.kind == EntityKind::Craft
+                    && self.computer_seat(u.owner)
+                    && self.alerts.state(u.id) == AlertState::Red
+                    && !u.flags.contains(UnitFlags::CLOAKED)
+                    && !u.flags.contains(UnitFlags::DYING)
+                    && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !self.subsystems.get(u.id).is_some_and(|r| r.derelict)
+                    && u.target.is_none()
+                    && self.weapons.attack_of(u.id).is_none()
+                    && self.scripted.job(u.id).is_none()
+                    && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                    && !self.production.is_deploying(u.id)
+                    && !self.production.is_welding(u.id)
+                    && !self.economy.is_mining(u.id)
+            })
+            .filter_map(|u| {
+                let def = db.unit(u.def).filter(|d| crate::movement::approach::class_may_attack(d))?;
+                crate::movement::approach::attack_range(&db, def).map(|range| (u.id, range))
+            })
+            .collect();
+        if ready.is_empty() {
+            return;
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
+        let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        for (id, range) in ready {
+            let Some(u) = self.units.get(id) else { continue };
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
+            let screened = |t: &Entity| hidden.binary_search(&t.id).is_ok() && hidden.binary_search(&u.id).is_err();
+            let reach = range - Fixed::from_int(ENGAGE_MARGIN);
+            let near = self
+                .units
+                .iter()
+                .filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, Some(seen), Some(&self.switches)) && !screened(t))
+                .filter_map(|t| {
+                    let d = crate::combat::weapons::flat(u.pos, t.pos).1;
+                    (d - radius(&db, u) - radius(&db, t) <= reach).then_some((d, t.id))
+                })
+                .min();
+            let answer = || {
+                let (_, by) = self.engagement.hit_of(u.id)?;
+                self.units.get(by).filter(|t| crate::combat::targeting::candidate(&db, u, t, dip, &self.perception, None, None)).map(|t| t.id)
+            };
+            if let Some(t) = near.map(|n| n.1).or_else(answer) {
+                orders.push((u.id, t));
+            }
+        }
+        for (u, t) in orders {
+            self.weapons.set_attack(u, t);
+        }
     }
 
     /// The alert order's own effect at yellow and green: the attack of `id` ends.
@@ -141,4 +252,8 @@ impl Sim {
             self.apply_movement(owner, &Order::Move { units: vec![id], to, queue: false, mode: None });
         }
     }
+}
+
+fn radius(db: &ContentDb, e: &Entity) -> Fixed {
+    db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius)
 }

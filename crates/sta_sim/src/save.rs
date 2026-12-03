@@ -329,7 +329,8 @@ fn check_seats(seats: &[SeatRec], local: Option<PlayerId>) -> Result<(), SaveErr
 }
 
 /// The setup a header or a replay records against the sim's own: the seats
-/// and their teams, which seats a computer plays, the Director's Cut option.
+/// and their teams, which seats a computer plays or nobody drives, the
+/// Director's Cut option.
 /// A mismatch refuses, so a forged header cannot leave a computer seat
 /// without its controller or give the rebuilt replay another setup than the
 /// game's.
@@ -349,6 +350,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<()
     sim_ai.sort();
     if ai != sim_ai {
         return bad("the computer seats differ");
+    }
+    let mut idle: Vec<PlayerId> = seats.iter().filter(|s| matches!(s.control, ControlRec::Idle)).map(|s| s.id).collect();
+    idle.sort();
+    if idle != sim.idle_seats {
+        return bad("the idle seats differ");
     }
     if options.directors_cut != sim.directors_cut {
         return bad("the Director's Cut option differs");
