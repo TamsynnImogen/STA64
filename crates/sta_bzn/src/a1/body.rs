@@ -226,6 +226,49 @@ fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
 /// The record types of one block of the team table.
 pub(super) const TEAM_SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
 
+/// What an Armada I mission map stores for a placed craft (ships and stations are both
+/// crafts), read from the object's native class payload.
+///
+/// The payload of a craft in a mission map (read from the executable, static: the craft and
+/// game-object serializers) ends with the craft's three records `curShieldDelay`, `curCrew`,
+/// `m_nameIndex` (stations put their own records before them), then the game object's block:
+/// position, `euler` (two floats, three vectors), a 32-byte name, `isSelected`, `isVisible`,
+/// `seen`, `Invincible`, `healthRatio`, `curHealth`, `maxHealth`, the three special energy
+/// floats, `aiProcess`, `perceivedTeam` and the 64-byte race. On load the original takes
+/// `maxHealth` from the map, sets the health to `maxHealth x healthRatio` (a ratio above 1 is
+/// taken as 1; `curHealth` is not read back) and the crew to `curCrew`, then runs its derelict
+/// check. In the stock campaign maps every craft with `healthRatio` 0 also has `curCrew` 0:
+/// the map's derelicts (read from data; measured on the original: they load at health 0,
+/// crew 0, derelict).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct A1CraftState {
+    pub crew: f32,
+    /// As stored; the importer applies the original's clamp.
+    pub health_ratio: f32,
+    pub max_health: f32,
+}
+
+/// The game-object block that closes every object payload of a mission map, as record type and size.
+const GAME_OBJECT: [(u32, usize); 20] = [
+    (9, 12), (5, 4), (5, 4), (9, 12), (9, 12), (9, 12), (2, 32), (1, 1), (4, 4), (4, 4),
+    (1, 1), (5, 4), (5, 4), (5, 4), (5, 4), (5, 4), (5, 4), (1, 1), (4, 4), (2, 64),
+];
+
+/// [`A1CraftState`] of the object payload `recs[from..to]`: the game-object block, preceded by the
+/// craft's `curShieldDelay`, `curCrew`, `m_nameIndex`. `None` for objects that are not crafts and for
+/// values that are not finite.
+fn craft_state(recs: &[Rec<'_>], from: usize, to: usize) -> Option<A1CraftState> {
+    let at = (from + 3..=to.checked_sub(GAME_OBJECT.len())?).find(|&i| {
+        GAME_OBJECT.iter().zip(&recs[i..]).all(|(&(k, n), r)| is(r, k, n))
+    })?;
+    if !(is(&recs[at - 3], 5, 4) && is(&recs[at - 2], 5, 4) && is(&recs[at - 1], 4, 4)) {
+        return None;
+    }
+    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
+    let state = A1CraftState { crew: f(&recs[at - 2]), health_ratio: f(&recs[at + 11]), max_health: f(&recs[at + 13]) };
+    [state.crew, state.health_ratio, state.max_health].iter().all(|v| v.is_finite()).then_some(state)
+}
+
 /// The map's team table: nine blocks of seven numeric records right before the mission descriptor; the last two
 /// records of a block are the hull and map colour entries. `None` when the records do not have that shape.
 fn team_block(recs: &[Rec<'_>], mission_at: usize) -> Option<Vec<[u32; 7]>> {
@@ -369,7 +412,8 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     let mut object_refs = Vec::with_capacity(indices.len());
     let mut payload_refs = Vec::with_capacity(indices.len());
     let mut initial_positions = Vec::with_capacity(indices.len());
-    for at in indices {
+    let ends: Vec<usize> = indices.iter().skip(1).copied().chain([mission_at]).collect();
+    for (at, end) in indices.into_iter().zip(ends) {
         let mut o = Reader { recs: &recs, at };
         let odf = strip_odf(&o.string(7, Some(8), "PrjID eight bytes")?);
         if odf.is_empty() {
@@ -397,6 +441,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             initial_position: Some(position),
             transform,
             light_colour: light_colour(&recs, matrix_at + 1),
+            a1_state: craft_state(&recs, matrix_at + 1, end),
         });
     }
 

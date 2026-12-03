@@ -21,6 +21,7 @@ fn scene() -> (GameSetup, Sim, EntityId) {
         pos: Vec3::from_f32([0.0, 0.0, 0.0]),
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     }];
     let setup = GameSetup {
         seed: 72,

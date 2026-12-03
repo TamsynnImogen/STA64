@@ -49,6 +49,7 @@ fn setup() -> GameSetup {
         pos,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     };
     map.objects = vec![
         object("fx_yard", 0, p(0, 0)),

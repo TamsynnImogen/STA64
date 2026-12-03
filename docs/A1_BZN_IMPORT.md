@@ -76,7 +76,16 @@ EntityID(4,4), pos(9,12), team(4,4), label(2,40), obj_addr(8,4),
 transform(11,48). The native writer names these fields. Scan **framed records**
 only, starting at the declared object list; retain original order and require
 exact agreement with the count. Preserve the serialized reference token.
-Native class payload between prefixes is not imported as simulation state.
+Native class payload between prefixes is not imported as simulation state,
+except a craft's crew and health (#1484, `MapObject::a1_state`): a craft's
+payload (ships and stations) ends with `curShieldDelay`, `curCrew`,
+`m_nameIndex` and the game-object block (position, euler, name text32,
+`isSelected`, `isVisible`, `seen`, `Invincible`, `healthRatio`, `curHealth`,
+`maxHealth`, the three special energy floats, `aiProcess`, `perceivedTeam`,
+race text64). The original loads `maxHealth` from the map, health as
+`maxHealth x healthRatio` (ratio above 1 taken as 1, `curHealth` not read) and
+the crew as stored, then runs its derelict check (read from the executable,
+static; the map's crewless crafts load derelict at health 0, measured).
 The exact PrjID width comes from the original GameObject reader's eight-byte
 argument and its exact-size check. The reference/A2FO signature allowance of
 variable-width names is too permissive here; all 17,595 originals use eight bytes.
@@ -182,7 +191,8 @@ the layout above, replacing `WriteError::Armada1`. It reads its own output back
 and returns only bytes that reproduce the `Map`. Not written, by design: the upper
 24 bits of each tag (zero; the native readers compare the type byte), padding
 after a text's NUL (zero), and the native class payload between placements (CON-40),
-except a light's colour shape. A resized map is written with its source bounds and
+except a light's colour shape and a craft's crew and health (the game-object block
+with its other fields at defaults). A resized map is written with its source bounds and
 positions mapped back; where float rounding makes that inexact the write fails
 (`WriteError::A1NotExact`).
 

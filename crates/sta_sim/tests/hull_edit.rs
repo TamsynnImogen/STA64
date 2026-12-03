@@ -28,6 +28,7 @@ fn setup() -> GameSetup {
             pos: at(x),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     GameSetup {

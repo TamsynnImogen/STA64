@@ -97,6 +97,7 @@ fn classic_freighter_unloads_at_the_authored_fbase_dock() {
                 pos: Vec3::ZERO,
                 heading,
                 label: None,
+                initial: None,
             },
             MapObject {
                 odf: "ffreight".into(),
@@ -104,6 +105,7 @@ fn classic_freighter_unloads_at_the_authored_fbase_dock() {
                 pos: freighter_pos,
                 heading,
                 label: None,
+                initial: None,
             },
             // Closer to the starting freighter, but does not receive Latinum.
             MapObject {
@@ -116,6 +118,7 @@ fn classic_freighter_unloads_at_the_authored_fbase_dock() {
                 },
                 heading,
                 label: None,
+                initial: None,
             },
             // Also a closer non-receiver for Latinum.
             MapObject {
@@ -128,6 +131,7 @@ fn classic_freighter_unloads_at_the_authored_fbase_dock() {
                 },
                 heading,
                 label: None,
+                initial: None,
             },
             MapObject {
                 odf: "fbase".into(),
@@ -135,6 +139,7 @@ fn classic_freighter_unloads_at_the_authored_fbase_dock() {
                 pos: base_pos,
                 heading,
                 label: None,
+                initial: None,
             },
         ],
         ..MapDef::empty()

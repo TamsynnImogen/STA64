@@ -199,11 +199,14 @@ fn a1_arguments_are_checked() {
 }
 
 #[test]
-fn the_armada_one_profile_has_no_casualty_model_and_the_crew_pair_reads_derelict() {
-    // Pins the divergence documented in derelict.rs: Sta1Classic never latches, so a
-    // CraftCannotDie craft whose crew is set to 0 is not topped up and reads derelict.
+fn the_armada_one_profile_latches_on_a_crew_write() {
+    // #1484: Armada I's `SetCrew` runs the engine's check too, so a CraftCannotDie craft
+    // whose crew is set to 0 is topped up and does not read derelict; any other latches.
     let mut s = scene_with(Profile::Sta1Classic);
     s.edit(&[Edit::Immortal(s.ids[0], true), Edit::UnitCrew(s.ids[0], Fixed::ZERO)]);
-    assert!(!s.latched(0), "the sim has no latch under the Armada I profile");
-    assert!(truth(&s.runtime(), "A1.IsDerelict(a)"), "the crew pair still reads derelict (known divergence)");
+    assert!(!s.latched(0));
+    assert!(!truth(&s.runtime(), "A1.IsDerelict(a)"), "topped up, not derelict");
+    s.edit(&[Edit::Immortal(s.ids[0], false), Edit::UnitCrew(s.ids[0], Fixed::ZERO)]);
+    assert!(s.latched(0));
+    assert!(truth(&s.runtime(), "A1.IsDerelict(a)"));
 }

@@ -69,6 +69,9 @@ pub struct MapObject {
     pub transform: [f32; 12],
     /// Light objects (`dlight`): `lightColorRed/Green/Blue`, text maps only for now.
     pub light_colour: Option<[f32; 3]>,
+    /// Armada I binary maps: the crew and health a placed craft (ships and stations) starts
+    /// with. `None` for every other object and format.
+    pub a1_state: Option<a1::A1CraftState>,
 }
 
 /// A player start location (`SLPos`, `SLType`, `SLLkTeam`, `SLLkRace` in text
@@ -690,6 +693,7 @@ fn parse_text(text: &str) -> Map {
                 (Some(r), Some(g), Some(b)) => Some([r, g, b].map(|v| v.parse().unwrap_or(1.0))),
                 _ => None,
             },
+            a1_state: None,
         });
     }
     m.paths = paths::from_fields(&fs);

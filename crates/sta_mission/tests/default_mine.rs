@@ -39,6 +39,7 @@ fn default_mining_uses_shared_planet_capability_for_world_and_pending_nodes() {
         .into_iter().enumerate().map(|(index, odf)| MapObject {
             odf: odf.into(), owner: Some(0), pos: point(index as i32 * 20, 0, 0),
             heading: (Fixed::ZERO, Fixed::ONE), label: Some(format!("obj_{index}")),
+            initial: None,
         }).collect();
     config.map = Arc::new(map);
     let mut sim = Sim::from_setup(&config);
@@ -69,6 +70,7 @@ fn setup(objects: &[(&str, u8, Vec3)]) -> (GameSetup, Sim, Arc<ContentDb>) {
             pos: *pos,
             heading: (Fixed::ZERO, Fixed::ONE),
             label: Some(format!("obj_{index}")),
+            initial: None,
         })
         .collect();
     let setup = GameSetup {
