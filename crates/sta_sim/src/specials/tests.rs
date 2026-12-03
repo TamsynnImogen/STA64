@@ -267,7 +267,7 @@ fn a_hit_decloaks_only_when_the_data_says_so() {
         assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked));
         let db = sim.content().unwrap().clone();
         let mut events = vec![hit(c)];
-        sim.specials.react(&mut sim.units, &db, &mut events, 0);
+        sim.specials.react(&mut sim.units, &db, &mut events, 0, &[]);
         assert_eq!(
             sim.unit(c).unwrap().flags.contains(UnitFlags::CLOAKED),
             !decloaks,

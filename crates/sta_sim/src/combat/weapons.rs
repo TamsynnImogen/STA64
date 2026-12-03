@@ -63,6 +63,10 @@ use crate::ship_upgrades::{Effect, ShipUpgrades};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, Fnv, Table};
 
+/// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
+/// its damage, while the range factor applies to every weapon. Read from the executable, static.
+const AURA_DAMAGE_CLASSES: &[&str] = &["phaser", "photontorpedo", "shieldremovingtorpedo"];
+
 /// The XZ-plane direction from `from` to `to`, normalised, and the distance.
 pub(crate) fn flat(from: Vec3, to: Vec3) -> ((Fixed, Fixed), Fixed) {
     let (dx, dz) = (to.x - from.x, to.z - from.z);
@@ -867,7 +871,10 @@ impl Weapons {
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
                     .find_map(|aura| match aura {
-                        Aura::Weapons { damage, range } => Some((damage, range)),
+                        Aura::Weapons { damage, range } => Some((
+                            if AURA_DAMAGE_CLASSES.contains(&w.class.0.as_str()) { damage } else { Fixed::ONE },
+                            range,
+                        )),
                         _ => None,
                     }).unwrap_or((Fixed::ONE, Fixed::ONE));
                 let target = if specials.rogue(u.id, tick) {

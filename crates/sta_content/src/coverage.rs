@@ -75,6 +75,8 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "percentnebulawarn", "dockingspeedfactor", "decommissionvalue", "ainame",
     // SIM-65: read by the path planner.
     "addtoplanner",
+    // The ranged object affector (#1354): kind, factors and interval.
+    "affectortype", "timebetween", "damagefactor", "rangefactor", "percentreduction",
     // SIM-74: the crew-status reload multipliers (race ODF).
     "weaponyellow", "weaponred",
     // SIM-75: nebula effects (`disablesensors`, `hidecontents` read, not applied yet).

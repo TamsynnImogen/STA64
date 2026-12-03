@@ -623,15 +623,15 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
 }
 
 /// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
-/// The stock special weapons added three things the pass reads (#1471): a seat's intel on
-/// another seat's craft, a jammed sensor system's override range, and an allied cloak aura. Each
-/// is changed here with nothing else the pass reads changing (no craft moves), so a memo filled
-/// before the effect would answer with the old sight if its inputs left the effect out.
+/// The stock special weapons added two things the pass reads (#1471): a seat's intel on
+/// another seat's craft and a jammed sensor system's override range. Each is changed here with
+/// nothing else the pass reads changing (no craft moves), so a memo filled before the effect
+/// would answer with the old sight if its inputs left the effect out.
 #[test]
-fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
+fn the_sensor_memo_follows_intel_and_jamming() {
     use crate::relations::Diplomacy;
     use crate::sensors::{Memo, Sight, compute, compute_memo};
-    use sta_content::stock_special::{Aura, StockSpecial};
+    use sta_content::stock_special::StockSpecial;
     let fresh = |sim: &Sim| -> Sight {
         compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
     };
@@ -665,14 +665,92 @@ fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
     let target = spawn(&mut sim, "target", 1, 75);
     sim.step(&[]);
     check(&mut sim, cast(0, caster, 1, Target::Entity(target)), "jamming");
+}
 
-    // A cloak aura: the enemy seat no longer sees the craft inside it.
-    let aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+/// The cloak aura acts only on allied craft that are already cloaked: inside it, a cloaked
+/// craft whose device holds its weapons off fires, and firing does not end its cloak. It hides
+/// no craft. Read from the executable, static.
+#[test]
+fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = fixed(200);
+    gun.refire = 1;
+    let mut device = WeaponDef::new("cloak", "cloakingdeviceimp", WeaponKind::Beam);
+    device.effect_ticks = 1;
+    device.disable_weapons = true;
+    let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+    aura.energy_cost = Fixed::ZERO;
+    aura.range = fixed(300);
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(ship("cloaker", &["aura"])).unit(ship("target", &[])).weapon(aura).build().unwrap();
+        .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+        .weapon(gun).weapon(device).weapon(aura).build().unwrap();
     let mut sim = setup(db);
     let cloaker = spawn(&mut sim, "cloaker", 0, 0);
-    spawn(&mut sim, "target", 1, 100);
-    sim.step(&[]);
-    check(&mut sim, cast(0, cloaker, 0, Target::None), "cloak aura");
+    let booster = spawn(&mut sim, "booster", 0, -50);
+    spawn(&mut sim, "target", 1, 150);
+    let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on: true }) };
+    let fired = |sim: &mut Sim, first: &[Command], ticks: u32| {
+        let mut shots = 0;
+        for tick in 0..ticks {
+            let out = sim.step(if tick == 0 { first } else { &[] });
+            shots += out.events.iter().filter(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == cloaker)).count();
+        }
+        shots
+    };
+    let seen_by_enemy = |sim: &Sim, id| sim.view().visible_to(PlayerId(1)).iter().any(|u| u.id == id);
+
+    assert_eq!(fired(&mut sim, &[cloak], 6), 0, "cloaked, its device holds its weapons off");
+    assert_eq!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Cloaked));
+    assert!(fired(&mut sim, &[cast(0, booster, 0, Target::None)], 6) > 0, "inside the aura it fires");
+    assert_eq!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Cloaked), "and stays cloaked");
+    assert!(seen_by_enemy(&sim, booster), "the aura hides no craft");
+    assert!(!seen_by_enemy(&sim, cloaker));
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..4 {
+        assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
+    }
+    assert_eq!(fired(&mut sim, &[cast(0, booster, 0, Target::None)], 6), 0, "the aura switched off: weapons held off again");
+}
+
+/// A weapon-enhancer aura multiplies the damage of an allied craft's phaser and torpedo
+/// classes only; other ordnance classes keep theirs. Read from the executable, static.
+#[test]
+fn a_weapon_aura_multiplies_only_its_ordnance_classes() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let hull_lost = |class: &str, aura_on: bool| {
+        let mut gun = WeaponDef::new("gun", class, WeaponKind::Beam);
+        gun.range = fixed(200);
+        gun.refire = 10_000;
+        gun.damage = fixed(10);
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura {
+            effect: Aura::Weapons { damage: fixed(2), range: Fixed::ONE }, interval: 1,
+        }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic)
+            .unit(ship("shooter", &["gun"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+            .weapon(gun).weapon(aura).build().unwrap();
+        let mut sim = setup(db);
+        let booster = spawn(&mut sim, "booster", 0, -350);
+        if aura_on {
+            sim.step(&[cast(0, booster, 0, Target::None)]);
+            sim.units.get_mut(booster).unwrap().pos = pos(-50);
+        }
+        spawn(&mut sim, "shooter", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 150);
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        fixed(200) - sim.view().unit(target).unwrap().hull[0]
+    };
+    for class in ["phaser", "photontorpedo", "shieldremovingtorpedo"] {
+        let plain = hull_lost(class, false);
+        assert!(plain > Fixed::ZERO, "{class}");
+        assert_eq!(hull_lost(class, true), plain * fixed(2), "{class}");
+    }
+    let plain = hull_lost("pulse", false);
+    assert!(plain > Fixed::ZERO);
+    assert_eq!(hull_lost("pulse", true), plain, "another class keeps its damage");
 }
