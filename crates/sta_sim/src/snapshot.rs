@@ -106,8 +106,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 64 appends the Armada I wormhole links (#1480): each gate's partner and owner team, the
 /// gate waiting for a partner and the per-team travel switches. 50 to 63 still load: their gates
 /// are linked again in creation order (id order), as they were paired then.
+/// Format 65 appends the idle seats (`Control::Idle`), computer seats for the Armada I idle
+/// rule (#1483). 50 to 64 still load with none, the rule they were played under.
 /// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 64;
+pub const FORMAT_VERSION: u16 = 65;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -145,6 +147,9 @@ pub const PRE_ALERT_AIM_FORMAT: u16 = 62;
 /// The last format without the wormhole links (still loads).
 #[doc(hidden)]
 pub const PRE_WORMHOLE_LINKS_FORMAT: u16 = 63;
+/// The last format without the idle seats (still loads).
+#[doc(hidden)]
+pub const PRE_IDLE_SEATS_FORMAT: u16 = 64;
 
 #[cfg(test)]
 #[path = "snapshot/recrew_tests.rs"]
@@ -194,7 +199,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -656,6 +661,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.weapons.legacy_damage_through()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.idle_seats).expect("snapshot serialises"));
         out
     }
 
@@ -842,6 +848,16 @@ impl Sim {
         } else {
             (None, rest)
         };
+        let (idle_seats, rest): (Vec<PlayerId>, _) = if format > PRE_IDLE_SEATS_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if idle_seats.windows(2).any(|w| w[0] >= w[1])
+            || idle_seats.iter().any(|p| !b.players.iter().any(|q| q.0 == *p) || b.ai_seats.contains(p))
+        {
+            return Err(SnapshotError::Corrupt("idle seats out of order, unknown or AI seats".into()));
+        }
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -1057,6 +1073,7 @@ impl Sim {
             labels,
             players: b.players,
             ai_seats: b.ai_seats,
+            idle_seats,
             content,
             directors_cut,
             match_warp_off: !allow_warp,
@@ -1119,11 +1136,17 @@ impl Sim {
     }
 }
 
+/// Test helper: the length of the idle seats record that closes `bytes` (format 65).
+#[cfg(test)]
+pub(crate) fn idle_seats_tail(bytes: &[u8]) -> usize {
+    chain::split(bytes)[chain::IDLE_SEATS].len()
+}
+
 /// Test helper: `bytes` as format 63 wrote them (no wormhole links record).
 #[cfg(test)]
 pub(crate) fn without_wormhole_links(bytes: &[u8]) -> Vec<u8> {
     let mut parts = chain::split(bytes);
-    parts.pop();
+    parts.truncate(chain::IDLE_SEATS - 1);
     let mut out = parts.concat();
     out[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
     out

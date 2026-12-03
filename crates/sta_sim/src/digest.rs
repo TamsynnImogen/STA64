@@ -65,7 +65,7 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
+        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
         production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
     } = s;
@@ -111,6 +111,7 @@ impl Sim {
                 h.u64(p.0 as u64);
             }
         }
+        self.hash_idle_seats(&mut h);
         h.u64(self.units.next_id().0 as u64);
         h.u64(self.units.len() as u64);
         for e in self.units.iter() {
@@ -329,6 +330,9 @@ impl Sim {
                 row(None, "players", format!("{:?}", self.players.iter().map(|&(p, t)| (p.0, t.0)).collect::<Vec<_>>()));
                 if !self.ai_seats.is_empty() {
                     row(None, "ai seats", format!("{:?}", self.ai_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
+                }
+                if self.armada1() && !self.idle_seats.is_empty() {
+                    row(None, "idle seats", format!("{:?}", self.idle_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
                 }
                 row(None, "next entity id", self.units.next_id().0.to_string());
                 row(None, "entity count", self.units.len().to_string());

@@ -318,6 +318,10 @@ pub struct Weapons {
     /// construction ship flying to its site or building). Set by the sim
     /// before each step from production state; not state of its own.
     held: Vec<EntityId>,
+    /// Units inside a hiding nebula this tick (`hideContents`), ascending: only
+    /// a unit that is itself in one may fire at them. Set by the sim before each
+    /// step; not state of its own.
+    hidden: Vec<EntityId>,
     /// Units whose attack ended this step because the target is gone; the
     /// sim takes them right after the step (not state of its own).
     ended: Vec<EntityId>,
@@ -360,6 +364,7 @@ impl Weapons {
             legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
+            hidden: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
         })
@@ -484,6 +489,17 @@ impl Weapons {
         ids.sort();
         ids.dedup();
         self.held = ids;
+    }
+
+    /// The units inside a hiding nebula on the next step (ascending).
+    pub(crate) fn set_hidden(&mut self, ids: Vec<EntityId>) {
+        self.hidden = ids;
+    }
+
+    /// Whether a hiding nebula keeps `shooter` from firing at `target`: the
+    /// target is inside one and the shooter is not (see `nebula`).
+    pub(crate) fn screened(&self, shooter: EntityId, target: EntityId) -> bool {
+        self.hidden.binary_search(&target).is_ok() && self.hidden.binary_search(&shooter).is_err()
     }
 
     /// The units whose attack ended in the last step (their target is gone).
@@ -806,6 +822,7 @@ impl Weapons {
                 let keeps = units.get(aim).is_some_and(|t| {
                     t.hull[1] > Fixed::ZERO
                         && !t.flags.contains(UnitFlags::DYING)
+                        && !self.screened(u.id, t.id)
                         && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
                         && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
                         && (self.attack.get(u.id) == Some(&t.id)
@@ -850,7 +867,7 @@ impl Weapons {
                     }).unwrap_or((Fixed::ONE, Fixed::ONE));
                 let target = if specials.rogue(u.id, tick) {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
-                        target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
+                        target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id) && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
                 } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() {
                     // Seatless legacy/bench sources are omniscient, as their views
@@ -1143,6 +1160,7 @@ impl Weapons {
                 && allowed(t)
                 && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
                 && !unseen(t)
+                && !self.screened(u.id, t.id)
                 && t.hull[1] > Fixed::ZERO
                 && !t.flags.contains(UnitFlags::DYING)
                 && flat(u.pos, t.pos).1 <= range
@@ -1169,7 +1187,7 @@ impl Weapons {
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && returns(t));
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && !self.screened(u.id, t.id) && returns(t));
                     let best = super::targeting::best(db, u, reach, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best

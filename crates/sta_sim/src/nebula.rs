@@ -55,10 +55,20 @@
 //!   established; here impulse and warp speed are both scaled by the fraction
 //!   and bounded by the cap.
 //!
+//! **Hidden contents** (`hideContents`; read from the executable, static, on both
+//! engines; measured on Armada I): a unit inside a hiding kind cannot be fired at
+//! by a unit that is not itself inside a hiding kind. It is not picked
+//! automatically and an ordered attack on it fires nothing (the order stays).
+//! It is still seen: target choice, orders and the view keep it (measured: the
+//! original's visibility mask keeps it). A unit inside fires out as usual when
+//! its own weapons are on. Shots and beams already under way when the target
+//! goes in are not stopped (not measured). Whether the original draws a hidden
+//! unit for outside players is not measured; the client draws it.
+//!
 //! Shields after leaving, Armada II family: see [`shields`] (snapshot format 39).
 //!
-//! Not yet: `disableSensors`, `hideContents`, `clearEffects`, the entry
-//! voice, the AI's handling (see TODO.md). A map without nebula effects takes
+//! Not yet: `disableSensors`, `clearEffects`, the entry voice, the AI's
+//! handling (see TODO.md). A map without nebula effects takes
 //! the early return: no draws, no change to its digests.
 
 use std::sync::Arc;
@@ -351,6 +361,17 @@ impl Sim {
             rows.push((u.id, keys));
         }
         Inside { rows }
+    }
+
+    /// The units inside a kind with `hideContents` this tick, ascending.
+    pub(crate) fn nebula_hidden(&self, inside: &Inside) -> Vec<EntityId> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        inside
+            .rows
+            .iter()
+            .filter(|(_, keys)| keys.iter().filter_map(|k| effects(db, *k)).any(|e| e.hide_contents))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// `(craft, impulse cap, warp cap)` ascending, for the movement step.

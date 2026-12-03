@@ -72,7 +72,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// (`wormhole_links`) and uses snapshot format 64 for the Armada I wormhole links (#1480).
 /// 38 carries the crew and hull a map stores for a placed unit in `MapDef`'s objects
 /// (`MapObject::initial`, #1484) and marks the Armada I derelict rule changes.
-pub const PROTOCOL_VERSION: u16 = 38;
+/// 39 uses snapshot format 65 for the idle seats and marks the Armada I idle rule for computer
+/// seats and the hiding-nebula fire rule (#1483).
+pub const PROTOCOL_VERSION: u16 = 39;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
