@@ -13,10 +13,13 @@
 //!   map). A destroyed or removed map gate ends travel for the rest of the game (the count is
 //!   taken every tick). Grade: pointers read from data; not measured in the original.
 //!   A random map places its gates in linked pairs: one pair travels, several do not.
-//! - **Partners (Armada I).** Armada I pairs gates by creation order: each new gate pairs with the
-//!   one left unpaired, so the 1st pairs with the 2nd, the 3rd with the 4th. Here the
-//!   live gates, in id (creation) order, pair in twos; this matches the original until a
-//!   paired gate is destroyed (its partner is then re-paired in the original, not here).
+//! - **Partners (Armada I).** Each gate names the gate a craft entering it comes out of, kept in
+//!   [`links::WormholeLinks`] (#1480): a new gate pairs with the one left waiting (creation
+//!   order), a map file's partners are written over that, one way, and a script's
+//!   `LinkWormHoles(a, b)` makes `a` and `b` name each other while gates that named either keep
+//!   naming it. A gate that names none sends a craft out of itself. Read from the executable,
+//!   static, and measured on the original (pairing, links, one-way travel, removal, a gate with
+//!   no partner).
 //! - **Who goes through.** A craft flying its last leg onto the gate (its target within
 //!   [`ON_GATE`] of the centre and no further legs queued: a move ordered onto the gate
 //!   entity) enters it; craft passing by, or on an earlier leg of a longer course, do not.
@@ -46,6 +49,8 @@ use sta_core::{EntityId, Fixed, Vec3};
 use crate::Sim;
 use crate::view::UnitFlags;
 
+pub(crate) mod links;
+
 /// A move whose last point is this close to a gate centre is a move into the gate.
 const ON_GATE: i32 = 5;
 /// How far from the centre a craft is taken in, beyond its `tooCloseToTurn`, and how far
@@ -69,8 +74,47 @@ fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
 }
 
 impl Sim {
-    /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I pairs every
-    /// gate in creation order; the Armada II family pairs exactly two map gates; nothing else does.
+    /// A new entity: an Armada I gate (`wormhole_obj`) joins the links, pairing in creation order.
+    pub(crate) fn wormhole_made(&mut self, id: EntityId) {
+        let Some(db) = self.content.as_deref().filter(|db| db.features().a1_compat) else { return };
+        if self.units.get(id).and_then(|e| db.unit(e.def)).is_some_and(|d| d.class.0 == WORMHOLE_CLASS) {
+            self.wormhole_links.made(id);
+        }
+    }
+
+    /// The map's partners (`MapDef::wormhole_links`) over the creation-order pairing; `placed` is
+    /// the entity each map object became.
+    pub(crate) fn link_map_wormholes(&mut self, links: &[sta_content::WormholeLink], placed: &[Option<EntityId>]) {
+        let at = |i: u32| placed.get(i as usize).copied().flatten();
+        for l in links {
+            let Some(gate) = at(l.gate) else { continue };
+            let partner = match l.partner {
+                Some(p) => match at(p) {
+                    Some(p) => Some(p),
+                    None => continue,
+                },
+                None => None,
+            };
+            self.wormhole_links.set_partner(gate, partner);
+        }
+    }
+
+    /// `Edit::Wormhole`: false for an entity that is not an Armada I gate.
+    pub(crate) fn edit_wormhole(&mut self, e: crate::command::WormholeEdit) -> bool {
+        use crate::command::WormholeEdit;
+        match e {
+            WormholeEdit::Link(a, b) => self.wormhole_links.link(a, b),
+            WormholeEdit::Team(gate, team) => self.wormhole_links.set_owner(gate, team),
+            WormholeEdit::Travel(team, on) => {
+                self.wormhole_links.set_travel(team, on);
+                true
+            }
+        }
+    }
+
+    /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I gates by
+    /// their links (an unpaired gate is its own partner); the Armada II family pairs exactly two
+    /// map gates; nothing else does.
     fn gate_pairs(&self) -> Vec<(EntityId, EntityId)> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let a1 = db.features().a1_compat;
@@ -78,27 +122,31 @@ impl Sim {
         if !a1 && !family {
             return Vec::new();
         }
-        let is_gate = |e: &crate::world::Entity| {
-            db.unit(e.def).is_some_and(|d| if a1 { d.class.0 == WORMHOLE_CLASS } else { d.class.0.eq_ignore_ascii_case(WORMHOLE_CLASS) })
-        };
         let temporary = &self.specials.a2.federation;
         let mut pairs: Vec<_> = temporary.gate_pairs(self.tick).collect();
+        let live = |id: EntityId| self.units.get(id).is_some_and(|e| !e.flags.contains(UnitFlags::DYING));
+        if a1 {
+            // A gate with no live partner sends a craft out of itself (measured on the original).
+            pairs.extend(self.wormhole_links.gates().filter(|&(gate, _)| live(gate)).map(|(gate, g)| (gate, g.partner.filter(|&p| live(p)).unwrap_or(gate))));
+            pairs.sort_unstable();
+            return pairs;
+        }
         let gates: Vec<EntityId> = self
             .units
             .iter()
-            .filter(|e| !e.flags.contains(UnitFlags::DYING) && is_gate(e))
+            .filter(|e| !e.flags.contains(UnitFlags::DYING) && db.unit(e.def).is_some_and(|d| d.class.0.eq_ignore_ascii_case(WORMHOLE_CLASS)))
             // The Armada II family pairs only the gates the map made, which are the labelled
             // entities (a script's gate has no sim label); a map gate with no label is not
             // counted (none of the stock, Roots and mod maps has one).
-            .filter(|e| (a1 || self.labels.get(e.id).is_some()) && !temporary.gate_ends().any(|id| id == e.id))
+            .filter(|e| self.labels.get(e.id).is_some() && !temporary.gate_ends().any(|id| id == e.id))
             .map(|e| e.id)
             .collect();
         // Armada II family: exactly two map gates are a pair; any other number is not paired
         // until LUA-33 carries the partner pointers.
-        if !a1 && gates.len() != 2 {
+        if gates.len() != 2 {
             return pairs;
         }
-        pairs.extend(gates.chunks_exact(2).flat_map(|p| [(p[0], p[1]), (p[1], p[0])]));
+        pairs.extend([(gates[0], gates[1]), (gates[1], gates[0])]);
         pairs.sort_unstable();
         pairs
     }

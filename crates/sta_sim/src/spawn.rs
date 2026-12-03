@@ -53,6 +53,7 @@ impl Sim {
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
+        let mut placed = Vec::with_capacity(s.map.objects.len());
         for o in &s.map.objects {
             let Some(key) = s
                 .content
@@ -63,6 +64,7 @@ impl Sim {
                     &o.odf,
                     format!("{}: not a unit definition; not spawned", s.map.name),
                 ));
+                placed.push(None);
                 continue;
             };
             let owner = o.owner.map_or(NEUTRAL, PlayerId);
@@ -73,7 +75,9 @@ impl Sim {
             if let Some(label) = &o.label {
                 sim.labels.insert(id, label.clone());
             }
+            placed.push(Some(id));
         }
+        sim.link_map_wormholes(&s.map.wormhole_links, &placed);
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         (sim, warnings)
@@ -114,6 +118,7 @@ impl Sim {
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
         self.events.push(SimEvent::Spawned { id });
+        self.wormhole_made(id);
         self.register_lifecycle(id);
         self.default_autonomy(id);
         self.default_alert(id);
@@ -187,6 +192,7 @@ impl Sim {
         self.alerts.remove(id);
         self.dying.remove(id);
         self.leave_group(id);
+        self.wormhole_links.removed(id);
         if let Some(by) = destroyed_by {
             self.events.push(SimEvent::Destroyed { id, by });
         }
@@ -334,6 +340,7 @@ impl Sim {
             Edit::WarpSpeed(id, to) => self.edit_warp_speed(id, to),
             Edit::Alert(id, to) => self.edit_alert(id, to),
             Edit::MissionSwitch(which, on) => self.edit_mission_switch(which, on),
+            Edit::Wormhole(w) => self.edit_wormhole(w),
             Edit::Present(ref p) => {
                 if matches!(p, crate::present::Presentation::Cineractive { on: false, .. }) {
                     self.reset_all_impulse();

@@ -931,6 +931,8 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
     map.objects.clear();
     map.regions.clear();
     map.starts.clear();
+    // The links index the base map's objects, which are gone.
+    map.wormhole_links.clear();
     let mut substituted = Vec::new();
     let mut placed: Vec<(usize, MapObject)> = Vec::new();
     let (mut lo, mut hi) = map.bounds;

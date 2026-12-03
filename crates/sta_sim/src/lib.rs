@@ -243,6 +243,8 @@ pub struct Sim {
     groups: group::Groups,
     /// Units in their dying phase (#1100, `dying_phase`); saved, and in the digest once any is.
     dying: combat::dying::Dying,
+    /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
+    wormhole_links: wormholes::links::WormholeLinks,
 }
 
 impl Sim {
@@ -295,6 +297,7 @@ impl Sim {
             mission_switches: Default::default(),
             groups: Default::default(),
             dying: Default::default(),
+            wormhole_links: Default::default(),
         }
     }
 

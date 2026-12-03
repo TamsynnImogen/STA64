@@ -52,7 +52,9 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// their commands no longer decode alike.
 /// Format 9 (#1102) records the match option "warp allowed" (a new field of the options in the
 /// header): format 8 is refused, not migrated.
-pub const FORMAT_VERSION: u16 = 9;
+/// Format 10 (#1480) carries the map's wormhole partners (`MapDef::wormhole_links`, a new field of
+/// the embedded map): format 9 is refused, not migrated.
+pub const FORMAT_VERSION: u16 = 10;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -722,9 +724,15 @@ mod tests {
         struct LegacyCommand { player: PlayerId, seq: u32, kind: LegacyKind }
         #[derive(Deserialize)]
         struct LegacyLogged { tick: Tick, command: LegacyCommand }
+        // The map as it was written, before it carried wormhole partners (#1480).
+        #[derive(Deserialize)]
+        struct LegacyMap {
+            name: String, label: Option<String>, mission: Option<String>, bounds: (Vec3, Vec3),
+            starts: Vec<sta_content::StartPos>, objects: Vec<sta_content::MapObject>, regions: Vec<sta_content::Region>, scenery: sta_content::Scenery,
+        }
         #[derive(Deserialize)]
         struct LegacyReplay {
-            seam_rev: u32, content_hash: u64, seed: u64, map: MapDef,
+            seam_rev: u32, content_hash: u64, seed: u64, map: LegacyMap,
             players: Vec<SeatRec>, commands: Vec<LegacyLogged>, digests: Vec<(Tick,u64)>, end_tick: Tick,
         }
         let (old, rest): (LegacyReplay, _) = postcard::take_from_bytes(&NATIVE_V1[6..]).unwrap();
@@ -742,7 +750,11 @@ mod tests {
         }).collect();
         let mut replay = Replay { seam_rev: old.seam_rev, content_hash: old.content_hash,
             lineage: String::new(), packs: Vec::new(), peers: Vec::new(),
-            seed: old.seed, map: old.map, players: old.players, commands,
+            seed: old.seed, players: old.players, commands,
+            map: MapDef {
+                name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
+                objects: old.map.objects, regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(),
+            },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());
         assert_eq!(replay.seam_rev, 1);

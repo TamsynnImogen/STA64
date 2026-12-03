@@ -494,7 +494,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] A1 converter: resolve string arguments held in registers (`CountUnits(team, R.eax)` in rom5/finale4, `CountUnitsNearPoint` in borg3/borg5/rom3)
 - [ ] Carry the LUA-17 converter-runtime guard (`is not alive` answers 0) into the LUA-15 Rust port
 - [ ] View order state (moving / attacking) to replace the A1 `InQueue`/`InAttackMode` approximations
-- [ ] Wormhole links: A2 map pairing and `LinkWormholes`/`LinkWormHoles`, `StuffIntoWormhole`
+- [ ] Wormhole links: Armada II map pairing (partner pointers of A2 binary maps), A2 `LinkWormholes` (unlinks the old partner), `StuffIntoWormhole` (the Armada I links landed with #1480)
 - [ ] Playthrough plan and reference for A2 a2_fed01 once SetRelation and Colonize land
 - [ ] Smooth the quarter-size gas (a small blur or temporal accumulation as Refit has) and a graphics-menu choice of nebula resolution.
 - [ ] Skip march steps outside the envelope before the flow/swirl reads (per-step cost, ~20 texture reads).
@@ -576,11 +576,15 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Render (#732): `render::gpu_shaders::rock_planet_and_nebula_pipelines_build` fails when run in one process with the other GPU tests (pre-existing on main), passes alone: isolate the test.
 - [ ] Render (#732): the planet halo (additive) and the cloud shell (blended) sort-tie at the same origin and depth bias: fix the bias if dense clouds dim the halo.
 - [ ] LUA-24 (#734): wormhole props are selectable and tinted in the UI for map gates seated to a team (`map/mod.rs` adds a select radius from the BZN team): key the select radius and the tint on the sim owner, or exclude `wormhole_obj` as the neighbouring code does. The study wanted them "not counted" by `CountUnits`; not filtered.
-- [ ] LUA-24 (#734): id-order gate pairing over live gates is reachable on stock maps (a script-built gate pairs with an odd leftover map gate; removing a gate shifts later pairs): fix with the gate link package; re-record the install-derived goldens.
+- [x] LUA-24 (#734): id-order gate pairing over live gates is reachable on stock maps (a script-built gate pairs with an odd leftover map gate; removing a gate shifts later pairs): fix with the gate link package; re-record the install-derived goldens.
 - [ ] LUA-24 (#763): maps with a gate count other than two get travel only after LUA-33 reads the partner pointers; recheck then, and re-check `a2_borg05`, `a2_kling05` and `a2_kling06` when the team travel switch and gate routing land.
 - [ ] LUA-24 (#763): HUD cursor for a right-click on a wormhole.
 - [ ] LUA-24 (#763): queued, patrol, escort and follow orders onto a gate are not carried through, a destroyed map gate ends travel for the game, and a craft with no qualifying exit spot may rest on the gate's centre: revisit with LUA-34.
-- [ ] LUA-24 (#763): `EnableWormholeTravel`, `LinkWormholes`, `StuffIntoWormhole` and `SetWormholeDeleteOnTransport` are still gaps while travel is always on for two-gate maps: a mission that keeps a gate closed gets a teleport instead.
+- [ ] LUA-24 (#763): the Armada II `EnableWormholeTravel`, `LinkWormholes`, `StuffIntoWormhole` and `SetWormholeDeleteOnTransport` are still gaps while travel is always on for two-gate maps: a mission that keeps a gate closed gets a teleport instead (the Armada I calls are bound since #1480).
+- [ ] #1480: the Armada I exit distance ahead of the gate was measured on the original for one craft class (research notes); `GATE_REACH` is still the unmeasured value. Set it with LUA-34's exit spline, checking other craft classes.
+- [ ] #1480: Armada I `EnableWormholeTravel` is stored and saved but read by nothing: its reader in the original is path planning through gate pairs (LUA-34). The switch read off for every team at the start of a skirmish; whether AI seats start otherwise is not established.
+- [ ] #1480 (side finding on the bench): the original's Armada I `Goto` moved a freshly built skirmish craft only after `SetSpecialForcesFlag(h, 1)`. Check STA64's `A1.Goto` and how mission-map craft get that flag.
+- [?] #1480: in the Armada I campaign mission of the report, send the ship into the first wormhole: it should come out of the wormhole the mission links it to, not the next one on the map.
 - [ ] LUA-25 (#737): do NOT wire `map_label_gaps` into the client host while `handle_gap` is global; first narrow the taint to the gapped label's own handle uses.
 - [ ] LUA-25 (#737): add the no-gap control to the label-gap test for the never-existing handle read, and rename the scenery-light test and its assertion message to "light-named prop".
 - [ ] LUA-30 (#740): the A2 `DestroyCritical` has no kind gate (it kills a prop or resource with hull, the A1 one skips those): check it against the stock A2 scripts.

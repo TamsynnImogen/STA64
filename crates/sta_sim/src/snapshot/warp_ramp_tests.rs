@@ -7,9 +7,9 @@ use crate::command::{Command, CommandKind, Order};
 use crate::movement::approach::{ENTERING, IN_WARP, Ramp, WARP_OUT};
 use crate::movement::approach_tests;
 
-/// The record's place: before the warp option's byte, the torpedo flights, the groups record and
-/// the weapon-research cutoff.
-const RAMPS: usize = chain::LEN - 6;
+/// The record's place: before the warp option's byte, the torpedo flights, the groups record, the
+/// weapon-research cutoff and the records appended after it.
+const RAMPS: usize = chain::GROUPS - 3;
 
 fn v(z: i32) -> Vec3 {
     Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(z) }
