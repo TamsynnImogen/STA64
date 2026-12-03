@@ -207,6 +207,23 @@ impl Specials {
         })
     }
 
+    /// Cloaked craft inside an allied cloak aura, ascending. The aura acts only on
+    /// craft already cloaked: they may fire without their cloak device holding
+    /// their weapons off, and firing does not end the cloak. It hides no craft.
+    /// Read from the executable, static.
+    pub(crate) fn cloak_enhanced(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick, dip: Diplomacy<'_>) -> Vec<EntityId> {
+        let any = self.a2.effects.iter().any(|row| row.until > tick
+            && matches!(row.status, super::Status::Stock(Status::Aura(_))));
+        if !any || self.cloak.is_empty() {
+            return Vec::new();
+        }
+        units.iter()
+            .filter(|e| e.kind == EntityKind::Craft && e.flags.contains(UnitFlags::CLOAKED)
+                && self.auras(db, units, tick, e, dip).any(|aura| aura == Aura::Cloak))
+            .map(|e| e.id)
+            .collect()
+    }
+
     pub(crate) fn generated_nebulae<'a>(
         &'a self,
         db: &'a ContentDb,

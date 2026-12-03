@@ -618,7 +618,8 @@ impl Sim {
             self.nebula_shields_tail(&shields_off);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
-            self.specials.step(&mut self.units, &db, &mut self.events);
+            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.tick, relations::Diplomacy::new(&self.players, &self.relations));
+            self.specials.step(&mut self.units, &db, &mut self.events, &cloak_enhanced);
             self.forget_hits_of_cloakers(cloak_from);
             let from = self.events.len();
             let mut lost = self.step_a2_specials(&db);
@@ -675,7 +676,7 @@ impl Sim {
                 lost.extend(self.units.get(id).and_then(|u| self.specials.temporarily_controlled_by(u, self.tick)));
                 self.despawn(id, by);
             }
-            self.specials.react(&mut self.units, &db, &mut self.events, from);
+            self.specials.react(&mut self.units, &db, &mut self.events, from, &cloak_enhanced);
             self.victory.step(&self.units, &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.tick));
         }
