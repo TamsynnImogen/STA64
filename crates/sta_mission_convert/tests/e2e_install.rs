@@ -15,8 +15,9 @@
 //! this crate's test build; both tests convert the install several times).
 //!
 //! No Python and no `objdump`: the decoder is the crate's own (`disasm::disassemble`), in this
-//! process. The library cannot reach either tool because it never starts a process: the last test
-//! reads the crate's own sources and asserts that no process-spawning call is in them.
+//! process. Neither the library nor the game's hook around it can reach either tool because they
+//! never start a process: the last test reads the crate's sources and the hook's files in the client
+//! and asserts that no process-spawning call is in them, on every platform and without an install.
 
 #[path = "parity/harness.rs"]
 mod harness;
@@ -237,27 +238,39 @@ fn scripts(out: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// The library never starts a process, so it cannot reach Python or `objdump` whatever the
-/// environment holds: no source of the crate calls the standard library's process spawning.
+/// The client's files of the in-game conversion (the hook and the screens' side of it), relative
+/// to this crate. Their tests' child process is in a file of its own, which is not listed.
+const CLIENT_HOOK_FILES: [&str; 2] = ["../sta64/src/game/mission_convert.rs", "../sta64/src/game/convert_frontend.rs"];
+
+/// Neither the library nor the game's hook starts a process, so they cannot reach Python or
+/// `objdump` whatever the environment holds: no source of the crate and none of the hook's files
+/// calls the standard library's process spawning.
 #[test]
-fn the_library_never_spawns_a_process() {
+fn neither_the_library_nor_the_hook_spawns_a_process() {
+    fn scan(p: &Path, hits: &mut Vec<String>) {
+        let text = fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("process::Command") || code.contains("Command::new") {
+                hits.push(format!("{}:{}", p.display(), n + 1));
+            }
+        }
+    }
     fn walk(dir: &Path, hits: &mut Vec<String>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, hits);
             } else if p.extension().is_some_and(|x| x == "rs") {
-                let text = fs::read_to_string(&p).unwrap();
-                for (n, line) in text.lines().enumerate() {
-                    let code = line.split("//").next().unwrap_or("");
-                    if code.contains("process::Command") || code.contains("Command::new") {
-                        hits.push(format!("{}:{}", p.display(), n + 1));
-                    }
-                }
+                scan(&p, hits);
             }
         }
     }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut hits = Vec::new();
-    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut hits);
+    walk(&here.join("src"), &mut hits);
+    for file in CLIENT_HOOK_FILES {
+        scan(&here.join(file), &mut hits);
+    }
     assert!(hits.is_empty(), "a process is spawned at {hits:?}");
 }

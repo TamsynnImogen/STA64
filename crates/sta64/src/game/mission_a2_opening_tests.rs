@@ -1,4 +1,4 @@
-//! Install-gated (`STA64_TEST_A2_INSTALL`, needs `python3` and `objdump`): the opening of an
+//! Install-gated (`STA64_TEST_A2_INSTALL`): the opening of an
 //! Armada II campaign mission (`STA64_TEST_A2_BZN`, default the first Klingon mission), converted on
 //! this machine and driven headless from the screens with no input. It writes a per-frame trace of
 //! what the host does (presentation requests, sounds started and stopped, fade, cineractive, camera)
