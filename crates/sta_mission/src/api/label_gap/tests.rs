@@ -166,7 +166,7 @@ fn a1_a_shot_at_a_scenery_prop_looks_at_its_place() {
     use sta_sim::command::{CommandKind, Edit};
     use sta_sim::present::{Arg, Presentation};
     let (mut rt, _) = scene(vec![gap("Star", "fx_star", LabelKind::Prop)]);
-    rt.eval::<()>("A1.paths.eye = { {x=0,y=0,z=0} }; local h = A1.GetHandle('star'); assert(h ~= 0 and A1.IsValid(h)); A1.CineractiveShot('eye', 0, h)").unwrap();
+    rt.eval::<()>("A1.paths.eye = { {x=0,y=0,z=0} }; local h = A1.GetHandle('Star'); assert(h ~= 0 and A1.IsValid(h)); A1.CineractiveShot('eye', 0, h)").unwrap();
     assert!(listed(&rt).is_empty(), "{:?}", listed(&rt));
     let shot = rt.take_commands().into_iter().find_map(|c| match c.kind {
         CommandKind::Edit(Edit::Present(p @ Presentation::Call { .. })) => Some(p),

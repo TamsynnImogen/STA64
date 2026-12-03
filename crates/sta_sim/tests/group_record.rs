@@ -515,8 +515,8 @@ fn corrupt_groups_snapshot_records_are_refused() {
     let bytes = sim.snapshot();
     // Base without the trailing 2-byte empty GroupsRec ([1, 0]) and the 1-byte weapon-research
     // cutoff after it (format 62), then the 2-byte empty alert fire targets (format 63)
-    // and the 4-byte empty wormhole links (format 64).
-    let prefix = &bytes[..bytes.len() - 9];
+    // the 4-byte empty wormhole links (format 64) and the 2-byte empty region state (format 66).
+    let prefix = &bytes[..bytes.len() - 11];
 
     // Format 59 loads cleanly with no groups.
     let mut v59 = prefix.to_vec();
@@ -531,9 +531,9 @@ fn corrupt_groups_snapshot_records_are_refused() {
     assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 
     // Non-empty MoveModeRec in the current format is refused.
-    let mut bad_mm = bytes[..bytes.len() - 20].to_vec();
+    let mut bad_mm = bytes[..bytes.len() - 22].to_vec();
     bad_mm.extend_from_slice(&[1, 1, 1, 0]); // MoveModeRec: version 1, 1 row (unit 1, Formation)
-    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0]); // beams..groups, cutoff, alert fire targets, wormhole links
+    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0]); // beams..groups, cutoff, alert fire targets, wormhole links, region state
     assert!(matches!(Sim::from_snapshot(&bad_mm, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
 }
 
@@ -589,8 +589,8 @@ fn format_59_snapshot_with_valid_move_mode_row_loads_without_groups_and_steps_on
     sim.step(&[mv(0, &[a], v(0, 2000), None)]);
     let bytes = sim.snapshot();
     // Build a format 59 snapshot whose format-52 MoveModeRec has a valid row `(a, MoveMode::Group)`.
-    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60, 20 in format 64).
-    let mut v59 = bytes[..bytes.len() - 20].to_vec();
+    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60, 22 in format 66).
+    let mut v59 = bytes[..bytes.len() - 22].to_vec();
     v59[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
     v59.extend_from_slice(&[1, 1, a.0 as u8, 1]); // MoveModeRec: version 1, 1 row (a, Group)
     v59.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]); // beams, dying, ramps, warp_on, flights

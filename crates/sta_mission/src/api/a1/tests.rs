@@ -389,7 +389,7 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.BuildObject('fx_cruiser', 0, 'Missing', 0)",
         "A1.CineractiveShot(a, 0)",
         "A1.FadeIn(1, 0)",
-        "A1.SetPosition(0, 'P')",
+        "A1.SetPosition(a, 'Missing')",
     ] {
         fails(&s, script);
     }
@@ -400,7 +400,7 @@ fn errors_from_reused_a2_calls_name_the_a1_table() {
     let s = scene();
     let message = fails(&s, "A1.CraftCannotDie(a, 1)");
     assert!(message.contains("A1.CraftCannotDie") && !message.contains("A2."), "{message}");
-    let message = fails(&s, "A1.RemoveObject(999)");
+    let message = fails(&s, "A1.RemoveObject(-1)");
     assert!(message.contains("A1.RemoveObject"), "{message}");
 }
 

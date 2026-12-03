@@ -338,10 +338,10 @@ fn a_snapshot_in_flight_loads_to_the_same_game() {
 
 /// The snapshot as the format before the flights record wrote it: the same bytes without it
 /// (and without the empty groups record appended in format 60 and the weapon-research cutoff
-/// appended in format 62, the alert fire targets of format 63 and the wormhole links of format 64).
+/// appended in format 62, the alert fire targets of format 63, the wormhole links of format 64 and the region state of format 66).
 fn as_previous_format(bytes: &[u8], rows: &[(u32, super::flight::Flight)]) -> Vec<u8> {
     let record = postcard::to_allocvec(&(1u8, rows.to_vec())).unwrap();
-    let mut old = bytes[..bytes.len() - record.len() - 9].to_vec();
+    let mut old = bytes[..bytes.len() - record.len() - 11].to_vec();
     old[4..6].copy_from_slice(&crate::snapshot::PRE_FLIGHT_FORMAT.to_le_bytes());
     old
 }
@@ -393,9 +393,9 @@ fn a_malformed_flights_record_is_refused() {
     let good = rows[0];
     let with = |rows: Vec<(u32, super::flight::Flight)>| {
         let record = postcard::to_allocvec(&(1u8, g.sim.weapons.flights_rec())).unwrap();
-        let mut forged = bytes[..bytes.len() - record.len() - 9].to_vec();
+        let mut forged = bytes[..bytes.len() - record.len() - 11].to_vec();
         forged.extend(postcard::to_allocvec(&(1u8, rows)).unwrap());
-        forged.extend_from_slice(&[2, 0, 0, 1, 0, 1, 0, 0, 0]);
+        forged.extend_from_slice(&[2, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0]);
         Sim::from_snapshot(&forged, g.sim.content.clone()).map(|_| ())
     };
     assert!(with(vec![good]).is_ok());
@@ -431,9 +431,9 @@ fn a_malformed_flights_record_is_refused() {
     off.until_fired();
     let bytes = off.sim.snapshot();
     let record = postcard::to_allocvec(&(1u8, Vec::<(u32, super::flight::Flight)>::new())).unwrap();
-    let mut forged = bytes[..bytes.len() - record.len() - 7].to_vec();
+    let mut forged = bytes[..bytes.len() - record.len() - 9].to_vec();
     forged.extend(postcard::to_allocvec(&(1u8, vec![good])).unwrap());
-    forged.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0]);
+    forged.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 1, 0]);
     assert!(Sim::from_snapshot(&forged, off.sim.content.clone()).is_err());
 }
 
