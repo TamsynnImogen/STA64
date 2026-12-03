@@ -671,7 +671,8 @@ fn a_creeping_solid_is_built_once_while_its_cells_hold_and_again_when_they_chang
     let mut cache = Cache::default();
     let (id, grid) = cache.grid(creep_spec(sphere_at(Fixed::from_int(2000), Fixed::from_int(2000))));
     let goal = grid.cell_of(v(3000, 3000));
-    let field = cache.field(id, &grid, goal);
+    let start = grid.cell_of(v(100, 100));
+    let field = cache.field(id, &grid, goal, start);
     assert_eq!(cache.builds, 1);
     let mut changed = 0;
     // A drift of 0.05 of a unit a step along x and 0.025 along z, over 4 cell widths in x.
@@ -684,7 +685,7 @@ fn a_creeping_solid_is_built_once_while_its_cells_hold_and_again_when_they_chang
         assert!(g.same_cells(&fresh), "step {step}: a stale grid");
         if cache.builds == before {
             if again == id {
-                assert!(Arc::ptr_eq(&cache.field(again, &g, goal), &field), "step {step}: the field is reused");
+                assert!(Arc::ptr_eq(&cache.field(again, &g, goal, start), &field), "step {step}: the field is reused");
             }
         } else {
             changed += 1;
