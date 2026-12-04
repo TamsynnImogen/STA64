@@ -2124,6 +2124,9 @@ mod cfg_tests {
         let mut rules = Rules::default().with_approach(ApproachRules { min_move_warp_distance: Fixed::from_int(1100), too_close_to_warp: Fixed::from_int(900) }).with_warp(Some(false));
         // The two warp planner keys are digested only when they differ from STA64's defaults (#1148).
         rules = rules.with_warp_routing(WarpRoutingRules { buffer: WarpRoutingRules::DEFAULT_BUFFER + Fixed::ONE, cost: WarpRoutingRules::DEFAULT_COST + 1 });
+        let (ferengi, _) = Rules::from_header("float cfgTSTATION_TIME_BETWEEN_FERENGI = 90;");
+        rules.ferengi_visit_ticks = ferengi.ferengi_visit_ticks;
+        assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
         rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), officers: None };
         rules.cfg.facing_weight = Some(Fixed::ONE);
