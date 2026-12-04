@@ -13,7 +13,7 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::view::{Relation, WorldView};
 use sta_sim::{Sim, SimEvent, WorldSource};
 
-use crate::api::MissionConfig;
+use crate::api::{MissionConfig, PlayerNumbering};
 use crate::runtime::MissionRuntime;
 
 #[path = "warp_tests.rs"]
@@ -947,6 +947,32 @@ fn is_valid_by_spawn_state() {
     assert!(!rt.eval::<bool>("return A1.IsValid(bad)").unwrap(), "stays failed on a second ask");
     // Dead: a handle that names nothing live.
     assert!(rt.eval::<bool>("return A1.IsValid(4242)").unwrap());
+}
+
+/// A victory cutscene builds its story objects for team 0 whatever their class (#1556): they
+/// must reach the sim and the view as neutral units, not fail the step.
+#[test]
+fn build_object_puts_a_craft_or_station_on_team_0() {
+    use sta_sim::setup::Controller;
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some((*sim.view()).clone()),
+        player_numbering: PlayerNumbering::ArmadaTeams,
+        ..MissionConfig::default()
+    };
+    let src = "A1.paths.Q = { {x=40,y=0,z=0} }; yard = A1.BuildObject('fx_yard', 0, 'Q', 0); ship = A1.BuildObject('fx_cruiser', 0, 'Q', 0)";
+    let mut rt = MissionRuntime::from_source_with("neutral.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let mut later = Vec::new();
+    rt.think(&out.view, &out.events, &mut later);
+    assert!(rt.eval::<bool>("return A1.Exists(yard) and A1.Exists(ship)").unwrap());
+    for odf in ["fx_yard", "fx_cruiser"] {
+        let key = s.db.key(odf).unwrap();
+        assert!(out.view.units.iter().any(|u| u.def == key && u.owner == sta_sim::world::NEUTRAL), "{odf}");
+    }
 }
 
 #[test]
