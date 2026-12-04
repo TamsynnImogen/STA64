@@ -548,10 +548,18 @@ pub type MainCamera = (
 pub(crate) struct Sky;
 
 /// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
-/// map, drawn before the scene.
+/// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
-struct BackgroundObject;
+pub(crate) struct BackgroundObject;
+
+/// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
+/// shroud and the fog laid over them wherever those cover the ground behind (measured on the
+/// original). Drawn by the background camera, they get exactly that from the layers it draws after
+/// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
+pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
+    profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
+}
 
 /// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1530,7 +1538,7 @@ fn rebuild(
         };
         let entity = commands.spawn((tf, if has_gas && gas_volumes { Visibility::Hidden } else { Visibility::Inherited }, ChildOf(parent))).id();
         if has_gas { stock_nebulae.push(entity); }
-        if background_obj {
+        if background_obj || odf.class_label().is_some_and(|c| planet_under_the_layers(content.profile(), c)) {
             commands.entity(entity).insert(BackgroundObject);
         }
         // A stock nebula drawn as billboards: its puffs fade near and behind others.

@@ -282,7 +282,9 @@ pub fn sync_units(
             let Some(def) = content.0.unit(u.def).filter(|d| u.owner == sta_sim::world::NEUTRAL && is_scenery_class(&d.class.0)) else { continue };
             // #1146: a planet never seen is not drawn (a backdrop object stays as it was; not decided). Rule and
             // grade: `render::fog_objects`. Out of sight it stays drawn as before.
-            let background = def.class.0.eq_ignore_ascii_case("background_obj");
+            // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
+            let background = def.class.0.eq_ignore_ascii_case("background_obj")
+                || crate::map::planet_under_the_layers(content.0.profile(), &def.class.0);
             let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), def.radius.to_f32());
             if background || sight != crate::render::fog_objects::Sight::Never {
                 want.entry(u.id).or_insert(u);
@@ -681,6 +683,9 @@ pub(crate) fn attach_models(
         if override_model.is_some() {
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
+        }
+        if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
+            ctx.commands.entity(e).insert(crate::map::BackgroundObject);
         }
         if def.class.0.eq_ignore_ascii_case("planet_obj") {
             model_scene::spawn_planet_nimbus(&mut ctx, &def.model, e);
@@ -1524,6 +1529,56 @@ mod view_tests {
             app.update();
         }
         assert!(app.world().get::<OutOfSight>(planet_entity).is_none() && app.world().get::<GhostLight>(planet_entity).is_none());
+    }
+
+    /// #1545: an Armada I planet is drawn with its ground never explored, and is not dimmed into a still copy
+    /// once seen; Armada II withholds it (the test above).
+    #[test]
+    fn an_armada_one_planet_is_drawn_on_ground_never_explored() {
+        use crate::render::fog::{FogGrid, FogState};
+        use crate::render::fog_objects::OutOfSight;
+        use sta_content::Profile;
+        use sta_sim::world::NEUTRAL;
+        for (profile, drawn) in [(Profile::Sta1Classic, true), (Profile::Sta2Classic, false)] {
+            let db = sta_content::ContentDb::builder()
+                .profile(profile)
+                .unit(sta_content::UnitDef::new("t_planet", "planet_obj"))
+                .build()
+                .unwrap();
+            let mut planet = unit(2, NEUTRAL.0, 100, UnitFlags::default());
+            planet.def = db.key("t_planet").unwrap();
+            let v = view(0, vec![unit(1, 1, 100, UnitFlags::default()), planet], vec![(PlayerId(1), vec![EntityId(1)])]);
+            let mut app = app_with(Box::new(Views(vec![v], 0)), Some(PlayerId(1)));
+            app.insert_resource(ContentRes(Arc::new(db)));
+            let mut grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
+            app.insert_resource(FogState { grid: grid.clone(), updates: 1 });
+            for _ in 0..3 {
+                app.update();
+            }
+            let found = app.world().resource::<SimEntities>().0.get(&EntityId(2)).copied();
+            assert_eq!(found.is_some(), drawn, "{profile:?}: never explored");
+            // Seen once and out of sight again: Armada I keeps the live model.
+            let at = unit(2, 0, 100, UnitFlags::default()).pos;
+            let c = grid.cell_of(at.x.to_f32(), at.z.to_f32()).unwrap();
+            grid.set_cell_for_test(c % grid.w, c / grid.w, false, true);
+            app.insert_resource(FogState { grid, updates: 2 });
+            for _ in 0..3 {
+                app.update();
+            }
+            let planet = app.world().resource::<SimEntities>().0[&EntityId(2)];
+            assert_eq!(app.world().get::<OutOfSight>(planet).is_none(), drawn, "{profile:?}: explored, out of sight");
+        }
+    }
+
+    #[test]
+    fn only_an_armada_one_planet_goes_under_the_layers() {
+        use crate::map::planet_under_the_layers;
+        use sta_content::Profile;
+        assert!(planet_under_the_layers(Profile::Sta1Classic, "planet_obj"));
+        assert!(!planet_under_the_layers(Profile::Sta1Classic, "background_obj"));
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+            assert!(!planet_under_the_layers(profile, "planet_obj"), "{profile:?}");
+        }
     }
 
     #[test]
