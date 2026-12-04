@@ -22,7 +22,7 @@ fn db_of(profile: sta_content::Profile, a1: bool) -> Arc<ContentDb> {
     }
     for u in fake.units().cloned() {
         // A copy of the cruiser with `borgPhysics`.
-        if u.odf == "fx_cruiser" {
+        if a1 && u.odf == "fx_cruiser" {
             let mut cube = u.clone();
             cube.odf = "fx_cube".into();
             cube.a1_borg = Some(sta_content::A1Borg { max_rotation_speed: Fixed::ONE, rotation_acceleration: Fixed::ONE, rotation_stiffness: Fixed::ONE, too_slow_to_turn: Fixed::ONE });
