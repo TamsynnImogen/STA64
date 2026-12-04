@@ -308,6 +308,10 @@ impl Sim {
             }
             Edit::Kill(id) => self.despawn(id, None),
             Edit::Remove(id) => self.despawn_removed(id),
+            Edit::ScriptPause(on) => {
+                self.script_paused = on;
+                true
+            }
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
             Edit::SetRelation { from, to, relation } => {

@@ -43,6 +43,7 @@ pub mod alert;
 #[cfg(test)]
 mod alert_tests;
 pub mod mission_switches;
+mod script_pause;
 #[cfg(test)]
 mod mission_switches_tests;
 #[cfg(test)]
@@ -250,6 +251,8 @@ pub struct Sim {
     nebula_shields: nebula::NebulaShields,
     /// Mission-wide switches (LUA-41), saved; hashed only when not the default.
     mission_switches: mission_switches::MissionSwitches,
+    /// A script has the world paused (`script_pause`); saved, and in the digest while it is.
+    script_paused: bool,
     /// Movement groups (SIM-76, ADR 0011 G1-G4); saved, and in the digest once any has been created.
     groups: group::Groups,
     /// Units in their dying phase (#1100, `dying_phase`); saved, and in the digest once any is.
@@ -315,6 +318,7 @@ impl Sim {
             recycles: Default::default(),
             nebula_shields: Default::default(),
             mission_switches: Default::default(),
+            script_paused: false,
             groups: Default::default(),
             dying: Default::default(),
             wormhole_links: Default::default(),
@@ -756,6 +760,11 @@ impl Sim {
         self.prune_groups();
         self.constrain_targets();
         self.refresh_ship_upgrades();
+        self.end_tick()
+    }
+
+    /// Counts the tick and hands out its view and events.
+    fn end_tick(&mut self) -> TickOutput {
         self.tick += 1;
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
@@ -981,6 +990,7 @@ impl Sim {
         self.hash_warp_overrides(&mut h);
         // LUA-41: the mission switches (nothing is hashed at the default).
         self.mission_switches.hash_into(&mut h);
+        self.hash_script_pause(&mut h);
         // SIM-46: transporter orders, parties in flight, shield holds (nothing is hashed without them).
         if !self.transports.is_empty() {
             self.transports.hash_into(&mut h);
@@ -1094,6 +1104,11 @@ impl WorldSource for Sim {
         // this batch can restore an asset. No transient candidate is persisted.
         self.victory.step(&self.units, &mut captured, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.tick));
+        if self.script_paused {
+            // Between ticks nothing is pending: the weapons pass that reads this list is not run.
+            self.team_changes.clear();
+            return self.end_tick();
+        }
         self.advance()
     }
 

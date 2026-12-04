@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
+        production: _, victory: _, specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
 
@@ -183,6 +183,7 @@ impl Sim {
         self.hash_warp_overrides(&mut h);
         // LUA-41: the mission switches (nothing is hashed at the default).
         self.mission_switches.hash_into(&mut h);
+        self.hash_script_pause(&mut h);
         self.confinement.hash_into(&mut h);
         // #1480: Armada I wormhole links (nothing is hashed before a gate exists).
         self.wormhole_links.hash_into(&mut h);
@@ -385,6 +386,9 @@ impl Sim {
                 }
                 if !self.mission_switches.is_default() {
                     row(None, "mission switches (script)", format!("{:?}", self.mission_switches));
+                }
+                if self.script_paused {
+                    row(None, "script pause", "on".to_owned());
                 }
                 if !self.wormhole_links.is_empty() {
                     row(None, "wormhole links (hash)", block("wormhole links", &|h| self.wormhole_links.hash_into(h)));

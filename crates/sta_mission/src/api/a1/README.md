@@ -142,7 +142,6 @@ gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view 
 Special_Attack SetSpecialWeaponAttackInterval
 AttackMainEnemyBase
 AllowMultipleSpecialWeaponFire SetSpecialForcesFlag TransferFlag
-PauseSimulation UnpauseSimulation
 EnableLight RecruitSpecialForces SetRace
 SetOfficers AddOfficers SetTeamCrew AddCrew SetCrew`.
 
@@ -182,7 +181,8 @@ labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Ed
 
 ## Dead-handle answers (LUA-21)
 
-`GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
+`Goto` and `Attack` do nothing when the unit or the target they name is no live object (read from the
+executable, static). `GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
 executable's constants for a handle that names nothing live (1e30, -33.0, -1.0, the zero vector),
 instead of raising. Read from the executable, static; not measured. A live object of any kind answers
 as before. In the path form `GetDistance(h, path, i)` an absent handle answers 1e30 before the path is looked up; for a

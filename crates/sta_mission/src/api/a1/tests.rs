@@ -380,7 +380,6 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.RemoveObject(-1)",
         "A1.SetImpulseSpeed(a, 0/0)",
         "A1.SetImpulseSpeed(a, -1)",
-        "A1.Goto(a, 0, 1)",
         "A1.ShowTitle(0, 0, 200, 70, 'T')",
         "A1.RemoveTitle(9, true)",
         "A1.SetRelation(0, 1, 7)",
@@ -654,6 +653,32 @@ fn orders_are_sent_as_the_owner() {
             (PlayerId(0), Order::Build { builder: st, what: frigate, at: None }),
         ]
     );
+}
+
+#[test]
+fn pause_and_unpause_simulation_queue_the_sims_script_pause() {
+    use sta_sim::command::Edit;
+    let s = scene();
+    let (rt, commands) = run(&s, "A1.PauseSimulation(); A1.UnpauseSimulation()");
+    assert!(matches!(commands[0].kind, CommandKind::Edit(Edit::ScriptPause(true))), "{commands:?}");
+    assert!(matches!(commands[1].kind, CommandKind::Edit(Edit::ScriptPause(false))), "{commands:?}");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
+fn goto_and_attack_on_a_destroyed_ship_do_nothing() {
+    let mut s = scene();
+    let dying = s.ids[1];
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    for dead in ["0", "99999", "b"] {
+        let script = format!(
+            "A1.Goto({dead}, 'P', 1); A1.Goto({dead}, a, 1); A1.Goto(a, {dead}, 1)
+             A1.Attack({dead}, a, 1); A1.Attack(a, {dead}, 1); A1.Attack({dead}, A1.GetLocation(a))"
+        );
+        let (rt, commands) = run(&s, &script);
+        assert!(commands.is_empty(), "{dead}: {commands:?}");
+        assert!(rt.unsupported().is_empty(), "{dead}: {:?}", rt.unsupported());
+    }
 }
 
 #[test]

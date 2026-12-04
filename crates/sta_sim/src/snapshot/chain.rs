@@ -24,8 +24,8 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns (header plus fifty-one records).
-pub(super) const LEN: usize = 52;
+/// Number of segments [`split`] returns (header plus fifty-two records).
+pub(super) const LEN: usize = 53;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -105,6 +105,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::belts::BeltsRec>(&mut rest, &mut out);
     cut::<crate::repair::DockMotionsRec>(&mut rest, &mut out);
     cut::<CommandPolicyRec>(&mut rest, &mut out);
+    cut::<bool>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

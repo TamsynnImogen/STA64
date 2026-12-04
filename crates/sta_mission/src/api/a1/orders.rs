@@ -25,11 +25,13 @@ const ATTACK_MODE_SECONDS: u32 = 3;
 
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     // `Goto(unit, path, int)` moves along the path's points in order;
-    // `Goto(unit, target, int)` moves to the target's position.
+    // `Goto(unit, target, int)` moves to the target's position. A handle that names nothing live, as
+    // unit or as target, does nothing (read from the executable, static).
     table.set("Goto", def(lua, env, "Goto", &["hsi", "hhi"], |lua, e, ov, a| {
         let id = a[0].id();
+        let Some(unit) = e.ordered("Goto", id)? else { return Ok(Value::Nil) };
         // Check everything before queueing the first leg, so a failure leaves nothing queued.
-        if !e.unit("Goto", id)?.owner.is_player() {
+        if !unit.owner.is_player() {
             return Err(mlua::Error::runtime("A1.Goto: object has no player owner"));
         }
         if ov == 0 {
@@ -42,8 +44,8 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 send(e, "Goto", id, |units| Order::Move { units, to, queue: n > 0, mode: None })?;
             }
         } else {
-            let to = e.unit("Goto", a[1].id())?.pos;
-            send(e, "Goto", id, |units| Order::Move { units, to, queue: false, mode: None })?;
+            let Some(target) = e.ordered("Goto", a[1].id())? else { return Ok(Value::Nil) };
+            send(e, "Goto", id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?;
         }
         Ok(Value::Nil)
     })?)?;
@@ -51,11 +53,16 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Stop", a[0].id(), |units| Order::Stop { units })?;
         Ok(Value::Nil)
     })?)?;
-    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30).
+    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A handle that names
+    // nothing live, as unit or as target, does nothing (read from the executable, static).
     table.set("Attack", def(lua, env, "Attack", &["hhi", "hv"], |_, e, ov, a| {
+        let id = a[0].id();
+        if e.ordered("Attack", id)?.is_none() {
+            return Ok(Value::Nil);
+        }
         if ov == 0 {
-            let target = e.unit("Attack", a[1].id())?.id;
-            send(e, "Attack", a[0].id(), |units| Order::Attack { units, target })?;
+            let Some(target) = e.ordered("Attack", a[1].id())? else { return Ok(Value::Nil) };
+            send(e, "Attack", id, |units| Order::Attack { units, target: target.id })?;
         } else {
             // LUA-30: the same command with a point (read from the executable, static), bound to the Armada II
             // rule of `AI_Attack(point)`: `AttackPoint` flies to weapon range and fires at nothing on the way;
@@ -64,7 +71,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 A::Vec(v) => *v,
                 _ => unreachable!("overload 1 is a Vector"),
             };
-            send(e, "Attack", a[0].id(), |units| Order::AttackPoint { units, at: to })?;
+            send(e, "Attack", id, |units| Order::AttackPoint { units, at: to })?;
         }
         Ok(Value::Nil)
     })?)?;
