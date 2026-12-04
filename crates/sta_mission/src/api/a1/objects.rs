@@ -321,7 +321,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                 .as_ref()
                 .and_then(|db| db.key(stem(odf)))
                 .ok_or_else(|| mlua::Error::runtime(format!("A1.BuildObject: unknown ODF '{odf}'")))?;
-            crate::api::spawn::queue_spawn(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
+            crate::api::spawn::queue_spawn_any_class(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
         };
         let crate::api::entity_ref::EntityRef::Spawn(spawn) = handle else {
             return Err(mlua::Error::runtime("A1.BuildObject: spawn was not queued"));
