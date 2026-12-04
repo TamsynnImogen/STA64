@@ -508,7 +508,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Politics by Other Means (Roots, tutorials 4): the mission opens black and fades in on the Federation fleet (camera on a path, no HUD, no shroud), a voice line plays at 3 s, cuts to the Dominion relay at 26 s, fades out and the game appears with HUD and the objectives panel (never black, never an empty panel)
 - [ ] A1 converter: resolve string arguments held in registers (`CountUnits(team, R.eax)` in rom5/finale4, `CountUnitsNearPoint` in borg3/borg5/rom3)
 - [ ] Carry the LUA-17 converter-runtime guard (`is not alive` answers 0) into the LUA-15 Rust port
-- [ ] View order state (moving / attacking) to replace the A1 `InQueue`/`InAttackMode` approximations
+- [ ] View order state (moving / attacking) to replace the A1 `InAttackMode` approximation
 - [ ] Wormhole links: Armada II map pairing (partner pointers of A2 binary maps), A2 `LinkWormholes` (unlinks the old partner), `StuffIntoWormhole` (the Armada I links landed with #1480)
 - [ ] Playthrough plan and reference for A2 a2_fed01 once SetRelation and Colonize land
 - [ ] Smooth the quarter-size gas (a small blur or temporal accumulation as Refit has) and a graphics-menu choice of nebula resolution.
@@ -656,7 +656,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] SIM-66 (#770): when the A1 model is switched on by content, rerun `tools/campaign_readiness.py --a1` before and after, the fed1 win and lose playthroughs and the opening camera timings; bench the Borg-physics ship lag and spin, a 90 degree order at cruise, and escort and attack approaches under the model.
 - [ ] Mission openings (#772): `OPENING_TICKS` fits a set-up one script update late; one more update late still shows the default camera first. A removal is listed only for a unit alive at the call, and the removal log is bounded if no host takes it.
 - [ ] HUD (#773): add an "Anchored" third HUD layout choice once UI-37's anchored form (ADR 0008 H5/H7 layout file) exists.
-- [ ] A1 `InQueue` (#775): bind to a gate-travel queue state (ordered onto, waiting at, or being carried through a gate) once the sim exposes one; replace the speed approximation.
+- [x] A1 `InQueue` (#775, done by #1548): answers from the sim's wormhole transit rows.
 - [x] A1 bridge panel (#775, done by #799 and #815): a panel for bridge-scene calls and the clip viewscreen (clips play fullscreen today).
 - [x] LUA-36 (#778, done by #827): guard order: a script guard command with a parameter (`a2_borg04`) still ends as a counted gap after the build receipt because the sim has no guard order; a new `Order` tag (protocol bump) is a ledger decision.
 - [ ] a2_kling03 (#778): fails early on an empty team 1 in the idle run: cause not investigated.
@@ -677,7 +677,8 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Armada I stock HUD (#795): remaining are the speed rail (specials, transport, tractor beam, merged across a selection), system icons, dialogs and tooltips, the officers readout and dilithium bar, build-list paging, locked orders (stand down, patrol, guard, repair), transport and upgrade slots (UI-40 and later); the other entries of a station's Orders page (the original shows one besides the alert states) are not offered.
 - [ ] Armada I stock HUD: resource readout text alignment (fix in work).
 - [ ] Clips (#799, #815): measure where the original's bridge scene puts its clip during play and during a cineractive, then replace `HudLayout::viewscreen`; draw the bridge backdrop and layers if wanted. Accepted for now: a clip keeps playing unseen while the HUD briefly has no panel, and keeps playing while paused; `BridgeScene::from_call` runs twice per call.
-- [ ] Clips (#815): the fed1 wide shot is held too long and the clip starts late because `A1.InQueue` is speed-based; fix with the gate-queue seam (see the #775 line).
+- [ ] Clips (#815, #1548): check in a playtest that the fed1 wide shot and its clip now follow the wormhole exit without a pause.
+- [ ] A1 `InQueue` (#1548): the original also answers true for a craft in a yard-launch or dock queue (read from the executable, static); the sim has no state for those, add it if a mission or mod depends on it.
 - [ ] SIM-46 (#800, #823): remaining are planets, assault ships' faster capture, the HUD transport-attack button (the sim takes `Order::Transport { attack: true }` on Fo4 since SIM-46's transport attack), the Roots and Fleet Operations deltas, the HUD transport button and hotkey, the Armada I speed-rail button and mission bindings.
 - [ ] SIM-46 (#823): the Armada I transport rule is read from the executable (static) and not measured (needs an Armada I scene harness): range, shield gate and kills; what follows an Armada I capture (production queue, officers, unit cap) is not established; the shield drop on an own-team target is assumed equal to the measured allied case; the gate reads the hull pool when a unit has no shield maximum and must move with any change to the single-pool representation; an allied target captured by an enemy before the hold ends gets full shields back (fix with the captured-carrier shield restore); no test covers planets or refused capture on Armada I, nor a save and reload mid-transfer.
 - [ ] Tooltips (#819): the first frame of a tooltip uses the previous frame's box size, so changed text may sit for the old size for one frame.
