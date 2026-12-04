@@ -94,9 +94,11 @@ executables), and the delay of `FailMission` /
   held and replayed after the spawn receipt, as on `A2` (`hold.rs`).
 - `AI_Attack(unit, target | point)` / `AI_Attack(unit)` is A2's order of the same name: the
   first argument is a unit handle (read from data, Federation 1).
-- `InQueue(unit)` answers whether the craft is under way (speed above zero) and
-  `InAttackMode(unit)` whether it fired within the last 3 s: the view carries no order
-  queue, so both are approximations (not measured).
+- `InQueue(unit)` answers whether the craft is in a wormhole gate's entry or exit queue
+  (queue stage above zero; read from the executable, static; flying under orders and the gate
+  queue measured). Yard-launch and dock queues are not covered.
+- `InAttackMode(unit)` answers whether it fired within the last 3 s: the view carries no
+  order state, so it is an approximation (not measured).
 
 ## LUA-30 (sim-backed)
 

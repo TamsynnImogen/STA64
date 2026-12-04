@@ -602,6 +602,17 @@ fn switches_alerts_speed_and_resources_become_edits() {
     );
 }
 
+/// A craft under way is in no queue; one flying a wormhole spline is, at any speed (#1548).
+#[test]
+fn in_queue_means_in_a_wormhole_queue_not_under_way() {
+    use sta_sim::view::{TransitPhase, TransitRow};
+    let mut s = scene();
+    let [a, b, ..] = s.ids;
+    s.view.units.iter_mut().find(|u| u.id == a).unwrap().speed = Fixed::from_int(20);
+    s.view.transit_rows = vec![TransitRow { id: b, gate: b, phase: TransitPhase::Exiting, stretch: Fixed::ONE, pitch: Fixed::ZERO }];
+    run(&s, "assert(A1.InQueue(a) == false, 'under way'); assert(A1.InQueue(b) == true, 'leaving a gate')");
+}
+
 #[test]
 fn a1_impulse_speed_on_an_absent_handle_does_nothing() {
     let s = scene();
