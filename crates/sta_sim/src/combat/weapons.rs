@@ -63,6 +63,10 @@ use crate::ship_upgrades::{Effect, ShipUpgrades};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, Fnv, Table};
 
+/// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
+/// its damage, while the range factor applies to every weapon. Read from the executable, static.
+const AURA_DAMAGE_CLASSES: &[&str] = &["phaser", "photontorpedo", "shieldremovingtorpedo"];
+
 /// The XZ-plane direction from `from` to `to`, normalised, and the distance.
 pub(crate) fn flat(from: Vec3, to: Vec3) -> ((Fixed, Fixed), Fixed) {
     let (dx, dz) = (to.x - from.x, to.z - from.z);
@@ -122,14 +126,19 @@ pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
 /// scripts and the bench): an armed unit that is not the target and that the
 /// player may order. The target's own validity is checked by the caller.
 pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId, target: EntityId) -> bool {
-    id != target
-        && units
-            .get(id)
-            .is_some_and(|u| {
-                !u.is_unfinished()
-                    && (!player.is_player() || u.owner == player)
-                    && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
-            })
+    id != target && takes_attack_order(db, units, player, id)
+}
+
+/// Does `id` take an attack order from `player` at all, on a unit or at a point: an armed,
+/// finished unit the player may order. The others drop the order and keep what they were
+/// doing (Armada II: the craft's check of a new command refuses an attack to a craft that cannot attack or
+/// has no weapons, read from the executable, static; measured for an attack on a unit).
+pub(crate) fn takes_attack_order(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId) -> bool {
+    units.get(id).is_some_and(|u| {
+        !u.is_unfinished()
+            && (!player.is_player() || u.owner == player)
+            && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
+    })
 }
 
 /// Can a player order this craft to attack (HUD, right-click, hotkey)? Armed
@@ -318,6 +327,10 @@ pub struct Weapons {
     /// construction ship flying to its site or building). Set by the sim
     /// before each step from production state; not state of its own.
     held: Vec<EntityId>,
+    /// Units inside a hiding nebula this tick (`hideContents`), ascending: only
+    /// a unit that is itself in one may fire at them. Set by the sim before each
+    /// step; not state of its own.
+    hidden: Vec<EntityId>,
     /// Units whose attack ended this step because the target is gone; the
     /// sim takes them right after the step (not state of its own).
     ended: Vec<EntityId>,
@@ -325,6 +338,10 @@ pub struct Weapons {
     /// crew status, ascending id; absent means 1. Set by the sim before each step from
     /// the unit's race and crew; not state of its own.
     crew_delay: Vec<(EntityId, Fixed)>,
+    /// Armada I guards' fire targets this tick (`Sim::guard_fire_targets`): fired at whatever the
+    /// alert level and without an attack order, so without the approach. Ascending guard id. Set by
+    /// the sim before each step from the guard orders, alerts and hits; not state of its own.
+    guard_fire: Vec<(EntityId, EntityId)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -360,8 +377,10 @@ impl Weapons {
             legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
+            hidden: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
+            guard_fire: Vec::new(),
         })
     }
 
@@ -479,11 +498,35 @@ impl Weapons {
         self.attack.get(unit).copied()
     }
 
+    /// The units ordered to attack `target`, ascending.
+    pub(crate) fn attackers_of(&self, target: EntityId) -> Vec<EntityId> {
+        self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
+    }
+
     /// The crafts that hold fire on the next step (ascending, deduplicated).
+    pub(crate) fn set_guard_fire(&mut self, rows: Vec<(EntityId, EntityId)>) {
+        self.guard_fire = rows;
+    }
+
+    fn guard_target(&self, id: EntityId) -> Option<EntityId> {
+        self.guard_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.guard_fire[i].1)
+    }
+
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
         ids.sort();
         ids.dedup();
         self.held = ids;
+    }
+
+    /// The units inside a hiding nebula on the next step (ascending).
+    pub(crate) fn set_hidden(&mut self, ids: Vec<EntityId>) {
+        self.hidden = ids;
+    }
+
+    /// Whether a hiding nebula keeps `shooter` from firing at `target`: the
+    /// target is inside one and the shooter is not (see `nebula`).
+    pub(crate) fn screened(&self, shooter: EntityId, target: EntityId) -> bool {
+        self.hidden.binary_search(&target).is_ok() && self.hidden.binary_search(&shooter).is_err()
     }
 
     /// The units whose attack ended in the last step (their target is gone).
@@ -625,7 +668,7 @@ impl Weapons {
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default());
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -643,7 +686,10 @@ impl Weapons {
         alerts: &mut crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
+        // The AI and the idle seats: whose picks may be derelicts.
+        (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
     ) -> Vec<(usize, Fixed)> {
+        let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
         let mut variance_modifiers = Vec::new();
@@ -806,9 +852,11 @@ impl Weapons {
                 let keeps = units.get(aim).is_some_and(|t| {
                     t.hull[1] > Fixed::ZERO
                         && !t.flags.contains(UnitFlags::DYING)
+                        && !self.screened(u.id, t.id)
                         && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
                         && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
                         && (self.attack.get(u.id) == Some(&t.id)
+                            || self.guard_target(u.id) == Some(t.id)
                             || opportunity == Opportunity::Any
                             || opportunity == Opportunity::Attackers && self.fires_at(db, t, u, alerts))
                 });
@@ -845,24 +893,27 @@ impl Weapons {
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
                     .find_map(|aura| match aura {
-                        Aura::Weapons { damage, range } => Some((damage, range)),
+                        Aura::Weapons { damage, range } => Some((
+                            if AURA_DAMAGE_CLASSES.contains(&w.class.0.as_str()) { damage } else { Fixed::ONE },
+                            range,
+                        )),
                         _ => None,
                     }).unwrap_or((Fixed::ONE, Fixed::ONE));
                 let target = if specials.rogue(u.id, tick) {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
-                        target.hull[0] > Fixed::ZERO && flat(u.pos, target.pos).1 <= w.range
+                        target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id) && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
-                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() {
+                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some() {
                     // Seatless legacy/bench sources are omniscient, as their views
                     // are. An unknown owner in a configured game sees nothing.
                     let seen = (!teams.players.is_empty()).then(|| {
                         let visibility = visibility.get_or_insert_with(|| {
-                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick)
+                            crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
                         });
                         visibility.iter().find(|(player, _)| *player == u.owner)
                             .map_or(&[][..], |(_, ids)| ids.as_slice())
                     });
-                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, switches, (opportunity, alerts), masked, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, &mut scored)
                 } else {
                     None
                 };
@@ -870,7 +921,7 @@ impl Weapons {
                     continue;
                 };
                 // A second mount does not move it, except onto the ordered target.
-                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id)) {
+                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id)) {
                     alerts.set_aim(u.id, t.id);
                 }
                 if self.mounts.get(u.id).is_none() {
@@ -1115,7 +1166,7 @@ impl Weapons {
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
         seen: Option<&[EntityId]>,
-        switches: &crate::switches::SwitchTable,
+        (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
         (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
         // `(reach, best)` of an earlier mount of `u` this tick: the best-scoring candidate
@@ -1138,16 +1189,27 @@ impl Weapons {
                 super::hit_roll::can_target(db, w, u, t, stance)
             })
         };
+        // Under the population rules no weapon fires at an unowned planet, also on an attack
+        // order (measured, stock Armada II 1.1, with a mission-script order; a player's click
+        // was not measured).
+        let unowned_planet = |t: &Entity| {
+            t.owner == crate::world::NEUTRAL && db.rules().population().is_some() && db.unit(t.def).is_some_and(|d| d.planet_role.is_some())
+        };
         let hittable = |t: &Entity| {
             t.id != u.id
                 && allowed(t)
+                && !unowned_planet(t)
                 && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
                 && !unseen(t)
+                && !self.screened(u.id, t.id)
                 && t.hull[1] > Fixed::ZERO
                 && !t.flags.contains(UnitFlags::DYING)
                 && flat(u.pos, t.pos).1 <= range
                 && in_arc(u.heading, arc, u.pos, t.pos)
         };
+        if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
+            return Some(t);
+        }
         if let Some(t) = self.attack.get(u.id).and_then(|&t| units.get(t)) {
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
@@ -1169,7 +1231,7 @@ impl Weapons {
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches)) && returns(t));
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t));
                     let best = super::targeting::best(db, u, reach, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
@@ -1180,7 +1242,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || !returns(t) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

@@ -282,7 +282,9 @@ pub fn sync_units(
             let Some(def) = content.0.unit(u.def).filter(|d| u.owner == sta_sim::world::NEUTRAL && is_scenery_class(&d.class.0)) else { continue };
             // #1146: a planet never seen is not drawn (a backdrop object stays as it was; not decided). Rule and
             // grade: `render::fog_objects`. Out of sight it stays drawn as before.
-            let background = def.class.0.eq_ignore_ascii_case("background_obj");
+            // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
+            let background = def.class.0.eq_ignore_ascii_case("background_obj")
+                || crate::map::planet_under_the_layers(content.0.profile(), &def.class.0);
             let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), def.radius.to_f32());
             if background || sight != crate::render::fog_objects::Sight::Never {
                 want.entry(u.id).or_insert(u);
@@ -600,8 +602,9 @@ pub(crate) fn attach_models(
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
         }
-        if content.0.profile().is_armada2() && override_model.is_none() && let Some(shield) = shield {
-            commands.entity(e).insert(shield.scaled(model_scale, def.stats.shield_pad.map(sta_sim::Fixed::to_f32)));
+        if override_model.is_none() && let Some(shield) = shield {
+            let pad = def.stats.shield_pad.map(sta_sim::Fixed::to_f32);
+            commands.entity(e).insert(shield.placed(model_scale, pad, content.0.profile().is_armada2()));
         }
         let radius = bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5).unwrap_or(if def.resource.is_some() { 0.0 } else { 20.0 }) * model_scale;
         let centre = bounds.map(|(lo, hi)| crate::render::strategic::centre_for_bounds(lo, hi, model_scale)).unwrap_or_default();
@@ -681,6 +684,9 @@ pub(crate) fn attach_models(
         if override_model.is_some() {
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
+        }
+        if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
+            ctx.commands.entity(e).insert(crate::map::BackgroundObject);
         }
         if def.class.0.eq_ignore_ascii_case("planet_obj") {
             model_scene::spawn_planet_nimbus(&mut ctx, &def.model, e);
@@ -772,24 +778,61 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
 }
 
 /// Place each unit between its last two ticks.
-pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut q: Query<(&SimEntity, &mut Transform)>) {
+pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut scaled: Local<HashSet<Entity>>, mut q: Query<(Entity, &SimEntity, &mut Transform)>) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
     let pod_axes: std::collections::BTreeMap<_, _> = link.production().iter()
         .filter_map(|row| row.research.as_ref())
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (u, mut tf) in &mut q {
+    for (e, u, mut tf) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
         tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
             .map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
+        let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
+        let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
-            || Transform::IDENTITY.looking_to(Vec3::new(h[0], 0.0, -h[1]), Vec3::Y).rotation,
+            || {
+                let level = (1.0 - pitch * pitch).max(0.0).sqrt();
+                Transform::IDENTITY.looking_to(Vec3::new(h[0] * level, pitch, -h[1] * level), Vec3::Y).rotation
+            },
             research_rotation,
         );
+        // Only units with a wormhole row are scaled here, and set back once the row is gone
+        // (several ticks may pass between two frames, so the last view cannot say which those were).
+        let scale = match pose {
+            Some((_, scale)) => {
+                scaled.insert(e);
+                Some(scale)
+            }
+            None => scaled.remove(&e).then_some(Vec3::ONE),
+        };
+        if let Some(scale) = scale
+            && tf.scale != scale
+        {
+            tf.scale = scale;
+        }
     }
+}
+
+/// The pitch (sine above the plane) and scale of `id` from the Armada I wormhole rows of the two
+/// views around the frame (#1481): a gate takes its opening scale, uniformly; a craft in a gate's
+/// queue is drawn nose along its spline, `stretch` times longer along its forward axis and
+/// `1 / stretch` across it (read from the executable, static, and measured). `None` for anything
+/// else. A craft that changed gates since the last view is not blended across the two.
+fn wormhole_pose(prev: &WorldView, curr: &WorldView, id: EntityId, alpha: f32) -> Option<(f32, Vec3)> {
+    let lerp = |a: sta_sim::Fixed, b: sta_sim::Fixed| a.to_f32() + (b.to_f32() - a.to_f32()) * alpha;
+    if let Some(gate) = curr.wormhole_gate(id) {
+        let from = prev.wormhole_gate(id).unwrap_or(gate);
+        return Some((0.0, Vec3::splat(lerp(from.scale, gate.scale).max(0.0))));
+    }
+    let row = curr.transit(id)?;
+    let from = prev.transit(id).filter(|p| p.gate == row.gate).unwrap_or(row);
+    let s = lerp(from.stretch, row.stretch).max(f32::EPSILON);
+    // Short of straight up or down, where the look-at has no sideways axis.
+    Some((lerp(from.pitch, row.pitch).clamp(-0.999, 0.999), Vec3::new(1.0 / s, 1.0 / s, s)))
 }
 
 #[cfg(test)]
@@ -1101,6 +1144,62 @@ mod view_tests {
 
     fn view(tick: u64, units: Vec<UnitView>, visibility: Vec<(PlayerId, Vec<EntityId>)>) -> WorldView {
         WorldView { tick, units, visibility, ..WorldView::default() }
+    }
+
+    /// #1552: an idle Armada I gate is drawn at its closed scale and grows with its row; a craft
+    /// in a gate's queue dives and stretches, is not drawn between the two gates on the tick it
+    /// is transported, climbs out, and is level and unscaled afterwards.
+    #[test]
+    fn wormhole_rows_scale_the_gate_and_pitch_and_stretch_the_craft() {
+        use sta_sim::view::{GateRow, GateState, TransitPhase, TransitRow};
+        let (gate, craft) = (EntityId(1), EntityId(2));
+        let q = |n: i32| Fixed::from_int(n) / Fixed::from_int(4);
+        // (gate scale, craft x, transit row: gate, phase, stretch, pitch), in quarters.
+        let step = |tick: u64, scale: i32, x: i32, row: Option<(u32, TransitPhase, i32, i32)>| {
+            let mut v = view(tick, vec![unit(1, 0, 100, UnitFlags::default()), unit(2, 1, 100, UnitFlags::default())], Vec::new());
+            v.units[1].pos.x = Fixed::from_int(x);
+            v.wormhole_gates = vec![GateRow { id: gate, state: GateState::Opening, scale: q(scale) }];
+            v.transit_rows = row.into_iter().map(|(g, phase, stretch, pitch)| TransitRow { id: craft, gate: EntityId(g), phase, stretch: q(stretch), pitch: q(pitch) }).collect();
+            v
+        };
+        let views = vec![
+            step(0, 2, 0, None),
+            step(1, 10, 10, Some((1, TransitPhase::Entering, 8, -2))),
+            step(2, 10, 5000, Some((3, TransitPhase::Exiting, 8, 2))),
+            step(3, 2, 5010, None),
+        ];
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Views(views.clone(), 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .add_systems(Update, place);
+        let g = app.world_mut().spawn((SimEntity(gate), Transform::IDENTITY)).id();
+        let c = app.world_mut().spawn((SimEntity(craft), Transform::IDENTITY)).id();
+        let tf = |app: &App, e| *app.world().get::<Transform>(e).unwrap();
+        // Frames at the end of a tick (alpha one), so each frame shows its view as it is.
+        let frame = |app: &mut App, i: usize, alpha: f64| {
+            let mut clock = AnimClock::new(crate::clock::ClockMode::Bench { step: alpha / 30.0 }, 0);
+            clock.begin_frame(0.0);
+            clock.end_frame();
+            app.insert_resource(clock);
+            app.world_mut().resource_mut::<SimLink>().feed(Arc::new(views[i].clone()));
+            app.update();
+        };
+        let show = |app: &mut App, i: usize| frame(app, i, 1.0);
+        show(&mut app, 0);
+        assert_eq!(tf(&app, g).scale, Vec3::splat(0.5), "closed");
+        assert_eq!(tf(&app, c).scale, Vec3::ONE);
+        show(&mut app, 1);
+        assert_eq!(tf(&app, g).scale, Vec3::splat(2.5), "open");
+        assert_eq!(tf(&app, c).scale, Vec3::new(0.5, 0.5, 2.0), "longer along the forward axis, thinner across it");
+        assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y + 0.5).abs() < 1e-3, "nose down on the way in");
+        // Mid-frame after the transport: at the far gate, not half way there.
+        frame(&mut app, 2, 0.5);
+        assert_eq!(tf(&app, c).translation.x, 5000.0);
+        assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y - 0.5).abs() < 1e-3, "nose up on the way out");
+        show(&mut app, 3);
+        assert_eq!(tf(&app, c).scale, Vec3::ONE, "set back");
+        assert!((tf(&app, c).rotation * Vec3::NEG_Z).y.abs() < 1e-3, "level");
+        assert_eq!(tf(&app, g).scale, Vec3::splat(0.5), "closed again");
     }
 
     /// One view of unit 1 at `hull` of 100, with system `off` (view order) offline, if any.
@@ -1524,6 +1623,56 @@ mod view_tests {
             app.update();
         }
         assert!(app.world().get::<OutOfSight>(planet_entity).is_none() && app.world().get::<GhostLight>(planet_entity).is_none());
+    }
+
+    /// #1545: an Armada I planet is drawn with its ground never explored, and is not dimmed into a still copy
+    /// once seen; Armada II withholds it (the test above).
+    #[test]
+    fn an_armada_one_planet_is_drawn_on_ground_never_explored() {
+        use crate::render::fog::{FogGrid, FogState};
+        use crate::render::fog_objects::OutOfSight;
+        use sta_content::Profile;
+        use sta_sim::world::NEUTRAL;
+        for (profile, drawn) in [(Profile::Sta1Classic, true), (Profile::Sta2Classic, false)] {
+            let db = sta_content::ContentDb::builder()
+                .profile(profile)
+                .unit(sta_content::UnitDef::new("t_planet", "planet_obj"))
+                .build()
+                .unwrap();
+            let mut planet = unit(2, NEUTRAL.0, 100, UnitFlags::default());
+            planet.def = db.key("t_planet").unwrap();
+            let v = view(0, vec![unit(1, 1, 100, UnitFlags::default()), planet], vec![(PlayerId(1), vec![EntityId(1)])]);
+            let mut app = app_with(Box::new(Views(vec![v], 0)), Some(PlayerId(1)));
+            app.insert_resource(ContentRes(Arc::new(db)));
+            let mut grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
+            app.insert_resource(FogState { grid: grid.clone(), updates: 1 });
+            for _ in 0..3 {
+                app.update();
+            }
+            let found = app.world().resource::<SimEntities>().0.get(&EntityId(2)).copied();
+            assert_eq!(found.is_some(), drawn, "{profile:?}: never explored");
+            // Seen once and out of sight again: Armada I keeps the live model.
+            let at = unit(2, 0, 100, UnitFlags::default()).pos;
+            let c = grid.cell_of(at.x.to_f32(), at.z.to_f32()).unwrap();
+            grid.set_cell_for_test(c % grid.w, c / grid.w, false, true);
+            app.insert_resource(FogState { grid, updates: 2 });
+            for _ in 0..3 {
+                app.update();
+            }
+            let planet = app.world().resource::<SimEntities>().0[&EntityId(2)];
+            assert_eq!(app.world().get::<OutOfSight>(planet).is_none(), drawn, "{profile:?}: explored, out of sight");
+        }
+    }
+
+    #[test]
+    fn only_an_armada_one_planet_goes_under_the_layers() {
+        use crate::map::planet_under_the_layers;
+        use sta_content::Profile;
+        assert!(planet_under_the_layers(Profile::Sta1Classic, "planet_obj"));
+        assert!(!planet_under_the_layers(Profile::Sta1Classic, "background_obj"));
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+            assert!(!planet_under_the_layers(profile, "planet_obj"), "{profile:?}");
+        }
     }
 
     #[test]

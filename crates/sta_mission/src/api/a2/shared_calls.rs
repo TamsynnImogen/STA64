@@ -48,6 +48,29 @@ fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'stati
     )
 }
 
+/// The two per-mission switches, true at the start of each mission, that allow the neutral Ferengi
+/// trader and the Ferengi marauders (read from the executable, static). STA64 has neither, so
+/// `false` is carried out as it stands and only `true`, which allows what cannot happen, is a gap.
+fn ferengi_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
+    for name in ["FerengiCanSteal", "FerengiCanTrade"] {
+        let c = ctx.clone();
+        table.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                arity(name, &args, 1)?;
+                let allowed = boolean(name, &args[0])?;
+                let on = matches!(allowed, Arg::Bool(true));
+                submit(&c, name, vec![allowed])?;
+                if on {
+                    c.borrow_mut().unsupported(&format!("A2.{name}: no Ferengi traders/marauders in the sim"));
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    Ok(())
+}
+
 /// The AI switches (LUA-20): validated by the DLL's signature and retained as a presentation call
 /// like the others here, and queued as one request each for the host's AI hub
 /// (`api::ai_switch`; unlike the calls above they are not counted as unsupported).
@@ -97,9 +120,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // so it is an accepted no-op, not a gap. A1's `ObstacleAvoidence` is read there and is not this call.
     call(lua, ctx, table, "ObstacleAvoidance", "b", None)?;
     // `PathPlanning`, `CollisionPrevention` and `AllowWarp` are sim edits now (`switch_calls`, LUA-41).
-    for name in ["FerengiCanSteal", "FerengiCanTrade"] {
-        call(lua, ctx, table, name, "b", Some("no global switch in the sim seam"))?;
-    }
+    ferengi_switches(lua, ctx, table)?;
     ai_switches(lua, ctx, table)?;
     call(lua, ctx, table, "SetClippingDistance", "n", None)?;
     call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s", None)?;
@@ -146,6 +167,23 @@ mod tests {
     use crate::runtime::MissionRuntime;
 
     #[test]
+    fn forbidding_the_ferengi_is_done_and_only_allowing_them_is_a_gap() {
+        for name in ["FerengiCanSteal", "FerengiCanTrade"] {
+            let mut rt = MissionRuntime::from_source_with("s.lua", "", 1, MissionConfig::default());
+            rt.eval::<()>(&format!("A2.{name}(false)")).unwrap();
+            assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+            rt.eval::<()>(&format!("A2.{name}(true)")).unwrap();
+            let counted = rt.unsupported();
+            assert_eq!(counted.len(), 1, "{counted:?}");
+            assert!(counted[0].0.contains(name) && counted[0].1 == 1, "{counted:?}");
+            for bad in ["(0)", "()", "(false, false)"] {
+                assert!(rt.eval::<()>(&format!("A2.{name}{bad}")).is_err(), "{name}{bad}");
+            }
+            assert_eq!(rt.take_commands().len(), 2);
+        }
+    }
+
+    #[test]
     fn calls_are_checked_by_signature_and_counted_when_they_change_state() {
         let mut rt = MissionRuntime::from_source_with("s.lua", "", 1, MissionConfig::default());
         rt.eval::<()>("A2.MuteSounds(5.0); A2.FadeRemove(); A2.ObstacleAvoidance(false); A2.SetRelation(1, 8, 2); A2.CineractiveEnd()")
@@ -157,9 +195,9 @@ mod tests {
         assert_eq!(rt.take_commands().len(), 4, "every valid call retains its request");
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
         assert!(!counted.iter().any(|k| k.contains("ObstacleAvoidance")), "its flag is never read: not a gap (LUA-36)");
-        assert!(rt.eval::<()>("A2.FerengiCanSteal(true)").is_ok());
+        rt.eval::<()>("A2.ClearShroud()").unwrap();
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
-        assert!(counted.iter().any(|k| k.contains("A2.FerengiCanSteal")), "the other global switches stay counted");
+        assert!(counted.iter().any(|k| k.contains("A2.ClearShroud")), "the other global switches stay counted");
         assert!(!counted.iter().any(|k| k.contains("SetRelation")), "SetRelation is a sim edit now");
         assert!(!counted.iter().any(|k| k.contains("MuteSounds")), "a presentation hint is not a gap");
     }

@@ -283,7 +283,8 @@ fn a_beam_in_flight_is_in_the_digest_and_an_empty_list_is_not() {
     use crate::snapshot::{PRE_BEAMS_FORMAT, chain};
     assert_eq!(chain::split(&bytes)[chain::BEAMS], [1, 0], "version 1, no beam rows");
     let old = chain::legacy(&bytes, chain::BEAMS, PRE_BEAMS_FORMAT);
-    let previous = Sim::from_snapshot(&old, Some(g.db.clone())).unwrap();
+    let mut previous = Sim::from_snapshot(&old, Some(g.db.clone())).unwrap();
+    previous.idle_seats.clone_from(&g.sim.idle_seats);
     assert_eq!(previous.digest(), g.sim.digest());
     assert_eq!(previous.snapshot(), bytes, "and is written back in the current format");
 }

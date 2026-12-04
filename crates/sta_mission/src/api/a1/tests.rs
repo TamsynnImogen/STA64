@@ -13,7 +13,7 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::view::{Relation, WorldView};
 use sta_sim::{Sim, SimEvent, WorldSource};
 
-use crate::api::MissionConfig;
+use crate::api::{MissionConfig, PlayerNumbering};
 use crate::runtime::MissionRuntime;
 
 #[path = "warp_tests.rs"]
@@ -389,7 +389,7 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.BuildObject('fx_cruiser', 0, 'Missing', 0)",
         "A1.CineractiveShot(a, 0)",
         "A1.FadeIn(1, 0)",
-        "A1.SetPosition(0, 'P')",
+        "A1.SetPosition(a, 'Missing')",
     ] {
         fails(&s, script);
     }
@@ -400,7 +400,7 @@ fn errors_from_reused_a2_calls_name_the_a1_table() {
     let s = scene();
     let message = fails(&s, "A1.CraftCannotDie(a, 1)");
     assert!(message.contains("A1.CraftCannotDie") && !message.contains("A2."), "{message}");
-    let message = fails(&s, "A1.RemoveObject(999)");
+    let message = fails(&s, "A1.RemoveObject(-1)");
     assert!(message.contains("A1.RemoveObject"), "{message}");
 }
 
@@ -571,7 +571,7 @@ fn object_calls_reuse_the_a2_commands() {
     assert_eq!(
         kinds,
         vec![
-            CommandKind::Edit(Edit::Kill(b)),
+            CommandKind::Edit(Edit::Remove(b)),
             CommandKind::Edit(Edit::Immortal(a, true)),
             CommandKind::Edit(Edit::Engines(a, false)),
             CommandKind::Order(Order::Cloak { units: vec![a], on: true }),
@@ -600,6 +600,17 @@ fn switches_alerts_speed_and_resources_become_edits() {
             CommandKind::Edit(Edit::Cargo(PlayerId(1), 0, Fixed::from_int(750))),
         ]
     );
+}
+
+/// A craft under way is in no queue; one flying a wormhole spline is, at any speed (#1548).
+#[test]
+fn in_queue_means_in_a_wormhole_queue_not_under_way() {
+    use sta_sim::view::{TransitPhase, TransitRow};
+    let mut s = scene();
+    let [a, b, ..] = s.ids;
+    s.view.units.iter_mut().find(|u| u.id == a).unwrap().speed = Fixed::from_int(20);
+    s.view.transit_rows = vec![TransitRow { id: b, gate: b, phase: TransitPhase::Exiting, stretch: Fixed::ONE, pitch: Fixed::ZERO }];
+    run(&s, "assert(A1.InQueue(a) == false, 'under way'); assert(A1.InQueue(b) == true, 'leaving a gate')");
 }
 
 #[test]
@@ -672,7 +683,8 @@ fn queries_read_the_view() {
              A1.GetNearestObjectNearMe(a, 400, 0, 'fx_station', -1, false), A1.GetNearestStarbase(b, 0), A1.GetShieldPercent(a) >= 0",
         )
         .unwrap();
-    assert_eq!((r.0, r.1, r.2, r.3), (1, 4, 2, i64::from(s.ids[2].0)));
+    // The centre object is counted (#1485).
+    assert_eq!((r.0, r.1, r.2, r.3), (1, 4, 3, i64::from(s.ids[2].0)));
     // The fake station has no `is_starbase` flag, so the A2 station
     // classification (reused here) finds none.
     assert_eq!(r.4, 0);
@@ -948,6 +960,32 @@ fn is_valid_by_spawn_state() {
     assert!(rt.eval::<bool>("return A1.IsValid(4242)").unwrap());
 }
 
+/// A victory cutscene builds its story objects for team 0 whatever their class (#1556): they
+/// must reach the sim and the view as neutral units, not fail the step.
+#[test]
+fn build_object_puts_a_craft_or_station_on_team_0() {
+    use sta_sim::setup::Controller;
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some((*sim.view()).clone()),
+        player_numbering: PlayerNumbering::ArmadaTeams,
+        ..MissionConfig::default()
+    };
+    let src = "A1.paths.Q = { {x=40,y=0,z=0} }; yard = A1.BuildObject('fx_yard', 0, 'Q', 0); ship = A1.BuildObject('fx_cruiser', 0, 'Q', 0)";
+    let mut rt = MissionRuntime::from_source_with("neutral.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let mut later = Vec::new();
+    rt.think(&out.view, &out.events, &mut later);
+    assert!(rt.eval::<bool>("return A1.Exists(yard) and A1.Exists(ship)").unwrap());
+    for odf in ["fx_yard", "fx_cruiser"] {
+        let key = s.db.key(odf).unwrap();
+        assert!(out.view.units.iter().any(|u| u.def == key && u.owner == sta_sim::world::NEUTRAL), "{odf}");
+    }
+}
+
 #[test]
 fn dilithium_writes_in_one_tick_build_on_each_other() {
     let s = scene();
@@ -971,7 +1009,7 @@ fn remove_all_craft_filters_by_team() {
     let killed: BTreeSet<EntityId> = commands
         .iter()
         .map(|c| match &c.kind {
-            CommandKind::Edit(Edit::Kill(id)) => *id,
+            CommandKind::Edit(Edit::Remove(id)) => *id,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -1135,4 +1173,123 @@ fn wormhole_calls_queue_wormhole_edits() {
     // A dead handle raises; so does a team number that names no team.
     fails(&s, "A1.LinkWormHoles(a, 999999)");
     fails(&s, "A1.EnableWormholeTravel(99, true)");
+}
+
+/// A runtime over `s` whose map has the labelled nebulae `labels` (region index, label).
+fn runtime_with_nebulae(s: &Scene, labels: &[(u32, &str)]) -> MissionRuntime {
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some(s.view.clone()),
+        region_labels: labels.iter().map(|&(region, l)| sta_content::RegionLabel { region, label: l.to_owned() }).collect(),
+        ..MissionConfig::default()
+    };
+    let mut rt = MissionRuntime::from_source_with("a1.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("a = {}; {PRELUDE}", s.ids[0].0)).unwrap();
+    rt.take_commands();
+    rt
+}
+
+fn region_edits(commands: &[Command]) -> Vec<sta_sim::command::RegionEdit> {
+    commands
+        .iter()
+        .filter_map(|c| match c.kind {
+            CommandKind::Edit(Edit::Region(e)) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #1485: a labelled nebula is found by its exact label after the units; `RemoveObject` and
+/// `SetPosition` on its handle send `Edit::Region`, and once it is removed its handle names nothing.
+#[test]
+fn a_labelled_nebula_can_be_found_moved_and_removed() {
+    use sta_sim::command::RegionEdit;
+    let s = scene();
+    let mut rt = runtime_with_nebulae(&s, &[(2, "Cloud"), (5, "Cloud"), (7, "Other")]);
+    let h: i64 = rt.eval("return A1.GetHandle('Cloud')").unwrap();
+    assert_ne!(h, 0);
+    assert_eq!(rt.eval::<i64>("return A1.GetHandle('cloud')").unwrap(), 0, "the label is matched with its case");
+    assert!(rt.eval::<bool>("local h = A1.GetHandle('Cloud') return A1.Exists(h) and A1.IsAlive(h) and not A1.DoesNotExist(h)").unwrap());
+    rt.eval::<()>("local h = A1.GetHandle('Cloud') A1.SetPosition(h, 'Q') A1.RemoveObject(h)").unwrap();
+    // Queued for removal this tick: the label now finds the next nebula of that label.
+    assert_ne!(rt.eval::<i64>("return A1.GetHandle('Cloud')").unwrap(), h);
+    assert_eq!(region_edits(&rt.take_commands()), [RegionEdit::Move(2, Vec3::from_f32([500.0, 0.0, 0.0])), RegionEdit::Remove(2)]);
+    // Removed in the view: gone for every call.
+    let mut view = s.view.clone();
+    view.region_rows = vec![(2, sta_sim::RegionState { removed: true, drawn: Vec3::ZERO })];
+    use sta_sim::setup::Controller;
+    rt.think(&view, &[], &mut Vec::new());
+    rt.take_commands();
+    rt.eval::<()>(&format!("h = {h}")).unwrap();
+    assert!(rt.eval::<bool>("return not A1.Exists(h) and A1.DoesNotExist(h) and not A1.IsAlive(h)").unwrap());
+    rt.eval::<()>("A1.RemoveObject(h) A1.SetPosition(h, 'Q')").unwrap();
+    assert!(region_edits(&rt.take_commands()).is_empty(), "a removed nebula is not removed or moved again");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+/// #1485: the handle-taking calls a removal script makes answer the original's constant for a handle
+/// naming nothing live (0, never existed, dying), as calls of the table itself (no converted wrapper).
+#[test]
+fn void_calls_and_searches_on_dead_handles_answer_without_raising() {
+    let mut s = scene();
+    let dying = s.ids[1];
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    let mut rt = runtime(&s);
+    for dead in ["0", "99999", "b"] {
+        rt.eval::<()>(&format!("A1.RemoveObject({dead}) A1.SetPosition({dead}, 'Q')")).unwrap_or_else(|e| panic!("{dead}: {e}"));
+        let n: (i64, i64, i64, i64, i64) = rt
+            .eval(&format!(
+                "return A1.CountUnitsNearObject({dead}, 1000, -1, nil), A1.CountVisibleUnitsNearObject({dead}, 1000, -1, false, nil), \
+                 A1.GetNearestStarbase({dead}, -1), A1.GetNearestEnemy({dead}, 1000), A1.GetNearestObjectNearMe(99999, 1000, -1, nil, -1, false)"
+            ))
+            .unwrap_or_else(|e| panic!("{dead}: {e}"));
+        assert_eq!(n, (0, 0, 0, 0, 0), "{dead}");
+    }
+    assert!(rt.take_commands().is_empty());
+    // A dying object still searches round itself.
+    assert_eq!(rt.eval::<i64>("return A1.GetNearestObjectNearMe(b, 150, 0, nil, -1, false)").unwrap(), i64::from(s.ids[0].0));
+}
+
+/// #1485: the `...Near...` searches: the centre counted, a point by its index, ground-plane distance,
+/// a negative radius unlimited, a derelict left out.
+#[test]
+fn proximity_searches_follow_the_executable() {
+    let mut s = scene();
+    // Lift the far frigate: the distance is taken in the ground plane.
+    let far = s.ids[3];
+    s.view.units.iter_mut().find(|u| u.id == far).unwrap().pos = Vec3::from_f32([5000.0, 900.0, 0.0]);
+    let rt = runtime(&s);
+    let n: (i64, i64, i64, i64, i64) = rt
+        .eval(
+            "return A1.CountUnitsNearObject(a, 50, -1, nil), A1.CountUnitsNearPoint('P', 15, -1, nil, 2), \
+             A1.CountUnitsNearPoint('P', 15, -1, nil, 3), A1.CountUnitsNearObject(far, 1, -1, nil), A1.CountUnitsNearObject(a, -1, -1, nil)",
+        )
+        .unwrap();
+    // a itself; nothing within 15 of (30, 0, 0); no point 3; the frigate itself; every unit.
+    assert_eq!(n, (1, 0, 0, 1, 4));
+    assert_eq!(rt.eval::<i64>("return A1.CountUnitsNearPoint('P', 25, -1, nil, 0)").unwrap(), 1, "a within 25 of point 0");
+    assert_eq!(rt.eval::<i64>("return A1.CountUnitsNearPoint('Nowhere', 25, -1, nil, 0)").unwrap(), 0, "no such path");
+
+    // A derelict craft is not counted.
+    let mut d = scene();
+    let b = d.ids[1];
+    d.view.units.iter_mut().find(|u| u.id == b).unwrap().crew = Some([Fixed::ZERO, Fixed::from_int(10)]);
+    let rt = runtime(&d);
+    assert_eq!(rt.eval::<i64>("return A1.CountUnitsNearObject(a, 150, -1, nil)").unwrap(), 1, "only a");
+    assert_eq!(rt.eval::<i64>("return A1.GetNearestObjectNearMe(a, 150, -1, nil, -1, false)").unwrap(), 0);
+}
+
+#[test]
+fn a_minimap_message_names_the_object_or_the_path_point_it_pings() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.MinimapMessage(b, 6, 0.5); A1.MinimapMessage('P', 7, 0.25, 2)");
+    let half = Fixed::from_f64(0.5);
+    let quarter = Fixed::from_f64(0.25);
+    assert_eq!(
+        presented(&commands),
+        [
+            call("MinimapMessage", vec![Arg::Entity(s.ids[1]), Arg::Int(6), Arg::Num(half)]),
+            call("MinimapMessage", vec![Arg::Text("P".into()), Arg::Int(7), Arg::Num(quarter), Arg::Int(2)]),
+        ]
+    );
 }

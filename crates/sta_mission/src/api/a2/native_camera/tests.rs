@@ -249,7 +249,6 @@ fn invalid_arity_types_range_strings_and_handles_queue_nothing() {
         format!("A2.CineractiveShot({}, {})", first.0, "'missing'"),
         format!("A2.CineractiveShot('p',-1,{})", first.0),
         format!("A2.CineractiveShot('p',2147483648,{})", first.0),
-        "A2.CineractiveShot('p',0,999999)".to_owned(),
         format!("A2.CineractiveShot('p',string.char(0),{})", first.0),
         format!("A2.CineractiveShot(string.char(0),0,{})", first.0),
         format!("A2.CineractiveShot(string.char(255),0,{})", first.0),
@@ -268,14 +267,40 @@ fn dying_entity_validation_uses_the_current_view() {
     sim.units.get_mut(second).unwrap().flags = UnitFlags::DYING;
     let out = sim.step(&[]);
     rt.think(&out.view, &out.events, &mut Vec::new());
+    assert!(rt.eval::<()>(&format!("A2.CenterCamera({})", second.0)).is_err());
+    assert!(rt.take_commands().is_empty());
+    // A shot may frame a dying object.
+    rt.eval::<()>(&format!("A2.CineractiveShot({}, {})", first.0, second.0)).unwrap();
+    let commands = rt.take_commands();
+    assert!(matches!(
+        &commands[..],
+        [c] if matches!(&c.kind, CommandKind::Edit(Edit::Present(p))
+            if *p == call("CineractiveShot", vec![Arg::Entity(first), Arg::Entity(second)]))
+    ));
+}
+
+#[test]
+fn a_shot_of_an_object_that_is_gone_is_skipped_without_an_error() {
+    let (setup, sim, first, _) = scene();
+    let mut rt = runtime(&sim, &setup);
     for script in [
-        format!("A2.CenterCamera({})", second.0),
-        format!("A2.CineractiveShot({}, {})", first.0, second.0),
-        format!("A2.CineractiveShot('p',0,{})", second.0),
+        format!("A2.CineractiveShot({}, 999999)", first.0),
+        "A2.CineractiveShot(0, false)".to_owned(),
+        "A2.CineractiveShot('p',0,999999)".to_owned(),
+        "A2.CineractiveShot(999999,'p',0)".to_owned(),
+        "A2.CineractiveShot(nil, nil)".to_owned(),
+        "A2.CineractiveShot('p',0,nil)".to_owned(),
     ] {
-        assert!(rt.eval::<()>(&script).is_err(), "{script}");
-        assert!(rt.take_commands().is_empty());
+        rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
+        let commands = rt.take_commands();
+        assert!(matches!(
+            &commands[..],
+            [c] if matches!(&c.kind, CommandKind::Edit(Edit::Present(p)) if *p == call("CineractiveShot", Vec::new()))
+        ), "{script}");
     }
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert!(rt.eval::<()>("A2.CineractiveShot(999999, {})").is_err());
+    assert!(rt.eval::<()>("A2.CineractiveShot(0x40000000, false)").is_err());
 }
 
 #[test]

@@ -9,8 +9,8 @@
 //! outline; and black strips where the square is not map. In the stock look
 //! the dots are filled squares of a few texels of the 128 x 128 grid, with no
 //! ring ([`Blip::texels`]).
-//! Pings and last-known enemies need seam data the views do not carry yet (see
-//! the notes on [`RadarFeed`]).
+//! A mission script's pings are `radar_ping`; event pings and last-known enemies need seam
+//! data the views do not carry yet (see the notes on [`RadarFeed`]).
 //!
 //! - Colours: player-owned blips use the loaded team palette (and a map's mark
 //!   colour where supplied). Without one, Refit's relation colours remain the
@@ -172,7 +172,7 @@ impl RadarMap {
 /// bench in frame runs, and by tests.
 ///
 /// Not carried by the views yet, so not drawn: fog and shroud masks (needs
-/// the scan grids, SIM-12), pings, last-known enemies.
+/// the scan grids, SIM-12), event pings, last-known enemies.
 #[derive(Resource, Clone)]
 pub struct RadarFeed {
     pub view: Arc<WorldView>,
@@ -590,6 +590,16 @@ pub(super) fn fit_map(feed: Res<RadarFeed>, mut state: ResMut<RadarState>) {
     }
 }
 
+/// The box the square's children lay out in: inside the legacy square's 1 unit border (the
+/// stock display area has none). The percent-placed blips and the fog follow the same box.
+pub(super) fn square_inner(square: &Node) -> Vec2 {
+    let border = |b: Val| match b { Val::Px(b) => b, _ => 0.0 };
+    Vec2::new(
+        match square.width { Val::Px(w) if w > 0.0 => w, _ => RADAR_SIDE },
+        match square.height { Val::Px(h) if h > 0.0 => h, _ => RADAR_SIDE },
+    ) - Vec2::new(border(square.border.left) + border(square.border.right), border(square.border.top) + border(square.border.bottom))
+}
+
 /// Place the blips and the camera outline.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::type_complexity)]
@@ -670,13 +680,7 @@ pub fn refresh(
         }
     }
     // The camera's footprint: four thin white lines, turned to the sides of the trapezoid.
-    // Children lay out in the padding box: inside the legacy square's 1 unit border, the
-    // stock display area has none. The percent-placed blips and the fog follow the same box.
-    let border = |b: Val| match b { Val::Px(b) => b, _ => 0.0 };
-    let side = Vec2::new(
-        match square_node.width { Val::Px(w) if w > 0.0 => w, _ => RADAR_SIDE },
-        match square_node.height { Val::Px(h) if h > 0.0 => h, _ => RADAR_SIDE },
-    ) - Vec2::new(border(square_node.border.left) + border(square_node.border.right), border(square_node.border.top) + border(square_node.border.bottom));
+    let side = square_inner(square_node);
     let lines: Vec<(Vec2, f32, f32)> = match feed.camera {
         Some(c) => (0..4)
             .map(|i| {
@@ -855,6 +859,7 @@ impl Plugin for RadarPlugin {
         }
         app.add_plugins(super::radar_fog::RadarFogPlugin)
             .add_plugins(super::radar_layers::RadarLayersPlugin)
+            .add_plugins(super::radar_ping::RadarPingPlugin)
             .init_resource::<RadarFeed>()
             .init_resource::<RadarState>()
             .init_resource::<BlipEntities>()

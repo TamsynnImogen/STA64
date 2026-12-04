@@ -28,8 +28,8 @@
 //! - It is not selectable in the view (a selected craft is deselected at hull zero: measured,
 //!   once).
 //! - Victory and elimination are counted at removal (read from the executable, static).
-//! - A scripted kill (`Edit::Kill`) removes at once, also during the phase (read from the
-//!   executable, static; seen on the bench).
+//! - A scripted kill (`Edit::Kill`) or removal (`Edit::Remove`) removes at once, also during the
+//!   phase (read from the executable, static; seen on the bench).
 //!
 //! INTERIM (not settled; STA64's behaviour of today, where the phase changes nothing):
 //! - a unit set to zero hull by a script (`Edit::Hull`) and the kills of special weapons,
@@ -179,6 +179,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Guard { units, .. }
         | Decommission { units, .. }
         | Alert { units, .. }
+        | StopTransport { units }
         | Trade { units, .. } => Actors::List(units),
         Rally { builders, .. } => Actors::List(builders),
         Build { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),

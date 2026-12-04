@@ -54,17 +54,14 @@ impl LabelGaps {
 
 impl Ctx {
     /// A `GetHandle(label)` of binding `api` (`A1`, `A2`) found no object: record the
-    /// gap when the map has the label. `ignore_case` is set for A1, whose lookup also matches without case.
+    /// gap when the map has the label (exact case, as both originals compare labels).
     ///
     /// Two A1 cases are no gap. A scenery prop's label gets a handle naming its place, which the
     /// camera can look at (the returned value): the original's openings look at suns, which are
     /// such props (measured). Other calls find no unit behind it. A scenery light's label is only
     /// used to switch the light (`EnableLight`; read from data), which changes nothing but the look.
-    pub fn note_unresolved_label(&mut self, api: &str, label: &str, ignore_case: bool) -> Option<EntityId> {
-        let found = self.label_gaps.by_label.get(label).or_else(|| {
-            ignore_case.then(|| self.label_gaps.by_label.values().find(|g| g.label.eq_ignore_ascii_case(label))).flatten()
-        });
-        let g = found?;
+    pub fn note_unresolved_label(&mut self, api: &str, label: &str) -> Option<EntityId> {
+        let g = self.label_gaps.by_label.get(label)?;
         if api == "A1" {
             match g.kind {
                 LabelKind::Light => return None,

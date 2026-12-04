@@ -12,12 +12,32 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 pub use crate::command::Target;
 
+/// How a unit left the world, on [`SimEvent::Destroyed`] (#1433). Rule (read from the Armada II
+/// executable, static; measured on the original for a weapons kill, a scripted explode and a
+/// self-destruct): the original throws hull pieces only when a unit leaves through its explode
+/// routine and is not being decommissioned; removals that only expire the unit throw none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Removal {
+    /// It exploded: the end of its dying phase (any lethal damage), a scripted explode
+    /// (`Edit::Kill`), a self-destruct.
+    Exploded,
+    /// It was destroyed while a decommission order was under way (the order's own end
+    /// retires the unit without a `Destroyed`).
+    Decommissioned,
+    /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
+    /// site, a production child): no explosion of its own.
+    Removed,
+}
+
 /// Something that happened in a tick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum SimEvent {
     Spawned { id: EntityId },
-    Destroyed { id: EntityId, by: Option<EntityId> },
+    /// A unit left the world. `by`: who destroyed it, if anyone; `cause`: how it left
+    /// (#1433), which the client's hull pieces follow.
+    Destroyed { id: EntityId, by: Option<EntityId>, cause: Removal },
     Fired { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: Target },
     /// `facing`: 0 fore, 1 aft, 2 port, 3 starboard. `shield`/`hull`: damage
     /// taken by each.
@@ -76,6 +96,12 @@ pub enum SimEvent {
     /// destroyed on the same tick and no `Dying` is sent. Appended to preserve every
     /// existing postcard event tag.
     Dying { id: EntityId, by: Option<EntityId> },
+    /// An Armada I wormhole gate starts to open (its definition's `openSound`, #1481).
+    WormholeOpening { gate: EntityId },
+    /// An Armada I wormhole gate starts to close (its definition's `closeSound`, #1481).
+    WormholeClosing { gate: EntityId },
+    /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
+    WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

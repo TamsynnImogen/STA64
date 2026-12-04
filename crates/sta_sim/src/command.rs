@@ -134,6 +134,9 @@ pub enum Order {
     /// Cancel the job currently at this zero-based queue slot, including the head.
     /// The job identity must still match when applied. Appended Order tag 24.
     CancelBuild { builder: EntityId, slot: u32, job: BuildQueueId },
+    /// The transporter button pressed while transporting (#1551): the carriers' transport
+    /// ends and nothing else about them changes (Armada I: measured). Appended last.
+    StopTransport { units: Vec<EntityId> },
     /// Enter a yard repair queue and defer further orders until service ends.
     PriorityRepair { units: Vec<EntityId>, yard: Option<EntityId> },
     AttackMode { units: Vec<EntityId>, mode: AttackMode },
@@ -482,6 +485,25 @@ pub enum Edit {
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
+    /// A nebula the map placed, moved or removed by a mission (#1485; rules in
+    /// `regions::state`). Rejected for an index that is no nebula of the map
+    /// and for a removed one. SCRIPT/BENCH only. Appended tag 50.
+    Region(RegionEdit),
+    /// A script's removal call (`RemoveObject`, `ReplaceObject`, `RemoveAllObjects`,
+    /// `RemoveAllCraft`, `Entity.remove`; #1433): the unit leaves at once, as [`Edit::Kill`] does,
+    /// but its `Destroyed` carries [`Removal::Removed`](crate::Removal::Removed), not an explosion
+    /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 51.
+    Remove(EntityId),
+}
+
+/// What an [`Edit::Region`] does to the map region it names by its index in
+/// `MapDef::regions` (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegionEdit {
+    /// `RemoveObject`: drawing gone, effect withdrawn at its drawn position.
+    Remove(u32),
+    /// `SetPosition`: the drawing moves; the effect stays.
+    Move(u32, Vec3),
 }
 
 /// What an [`Edit::Wormhole`] does (appended variants only).
@@ -772,6 +794,26 @@ mod tests {
     }
 
     #[test]
+    fn region_edit_appends_tag_50() {
+        let edits = [
+            (Edit::Region(RegionEdit::Remove(3)), vec![50, 0, 3]),
+            (Edit::Region(RegionEdit::Move(1, Vec3::ZERO)), vec![50, 1, 1, 0, 0, 0]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
+    }
+
+    #[test]
+    fn remove_edit_appends_tag_51() {
+        let edit = Edit::Remove(EntityId(3));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [51, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[51, 3]).unwrap(), edit);
+        assert_eq!(postcard::to_allocvec(&Edit::Kill(EntityId(3))).unwrap(), [1, 3], "Kill keeps its tag");
+    }
+
+    #[test]
     fn planet_population_edit_appends_tag_46() {
         let edit = Edit::PlanetPopulation(EntityId(1), Fixed::ONE);
         let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -813,6 +855,7 @@ mod tests {
             (22, Order::Alert { units: u.clone(), level: AlertState::Green }),
             (23, Order::Trade { units: u, action: TradeAction::Source(id) }),
             (24, Order::CancelBuild { builder: id, slot: 1, job: BuildQueueId(9) }),
+            (25, Order::StopTransport { units: vec![id] }),
         ];
         for (tag, o) in orders {
             let bytes = postcard::to_allocvec(&o).unwrap();
@@ -822,12 +865,12 @@ mod tests {
     }
 
     #[test]
-    fn command_parity_orders_append_tags_25_through_27() {
+    fn command_parity_orders_append_tags_26_through_28() {
         let units = vec![EntityId(7)];
         for (tag, order) in [
-            (25, Order::PriorityRepair { units: units.clone(), yard: None }),
-            (26, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
-            (27, Order::RecycleResources { units, from: TradeResource::Metal }),
+            (26, Order::PriorityRepair { units: units.clone(), yard: None }),
+            (27, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
+            (28, Order::RecycleResources { units, from: TradeResource::Metal }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], tag);

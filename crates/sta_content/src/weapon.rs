@@ -205,6 +205,7 @@ fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
     });
     ShotLook {
         sprite: o.text("sprite"),
+        geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
         radius: look_num(o, "Radius"),
         length: look_num(o, "Length"),
@@ -502,7 +503,9 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::Plasma if !a1 => {
                 // The ordnance initializer adds disableTime to the caster's
                 // weapon timer. disableWeapon is the one-based weapon slot.
-                // Read from the executable, static.
+                // The Armada I executable reads neither key, so its plasma
+                // cannon only does ordnance damage. Read from the
+                // executables, static.
                 let mount = ord.i64("disableWeapon").and_then(|n| u32::try_from(n).ok())
                     .and_then(|n| n.checked_sub(1));
                 let delay = o.ticks("disableTime");
@@ -754,6 +757,28 @@ mod look_tests {
     }
 
     #[test]
+    fn the_shot_geometry_is_kept_apart_from_the_sprite() {
+        let l = look("antimine", "shotGeometry = \"mine.sod\"\nSprite = \"sp\"\n");
+        assert_eq!((l.geometry.as_deref(), l.sprite.as_deref()), (Some("mine.sod"), Some("sp")));
+        assert_eq!(look("antimine", "Sprite = \"sp\"\n").geometry, None);
+        // An included base file's model reaches the ordnance; the ordnance's own key overrides it.
+        let files = |name: &str| match name.trim_end_matches(".odf") {
+            "w" => Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned()),
+            "base" => Some("shotGeometry = \"base.sod\"\n".to_owned()),
+            "o" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\n".to_owned()),
+            "o2" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\nshotGeometry = \"own.sod\"\n".to_owned()),
+            _ => None,
+        };
+        let w = sta_odf::resolve("w", &mut |n| files(n)).unwrap();
+        let geometry = |ord: &str| {
+            let o = sta_odf::resolve(ord, &mut |n| files(n)).unwrap();
+            weapon_def("w", &w, Some(&o), &mut Vec::new()).0.look.geometry
+        };
+        assert_eq!(geometry("o").as_deref(), Some("base.sod"));
+        assert_eq!(geometry("o2").as_deref(), Some("own.sod"));
+    }
+
+    #[test]
     fn beam_classes_default_the_travel_time_fraction() {
         assert_eq!(look("phaser", "").travel_time_fraction, Some(0.1));
         assert_eq!(look("pdlbeam", "travelTimeFraction = 0.01\n").travel_time_fraction, Some(0.01));
@@ -854,5 +879,19 @@ mod look_tests {
         let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), false, true, &mut Vec::new()).0;
         assert_eq!(weapon.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload));
         assert_eq!(weapon.energy_cost, Fixed::from_int(600));
+    }
+
+    #[test]
+    fn only_armada_ii_plasma_cannons_delay_a_caster_weapon() {
+        let launch = sta_odf::resolve("w", &mut |_| Some(
+            "classLabel = \"launcher\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n".to_owned()
+        )).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some(
+            "classLabel = \"plasmacannon\"\ndisableWeapon = 2\ndisableTime = 3\n".to_owned()
+        )).unwrap();
+        let effect = |a1, a2| weapon_def_for_profile("w", &launch, Some(&ordnance), a1, a2, &mut Vec::new())
+            .0.a2_special.map(|s| s.effect);
+        assert_eq!(effect(false, true), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
+        assert_eq!(effect(true, false), Some(A2Effect::Plasma));
     }
 }

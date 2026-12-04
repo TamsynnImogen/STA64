@@ -28,7 +28,7 @@ pub struct ProgressProbe {
     pub ticks: u64,
     pub ended: Option<bool>,
     /// The script asked for an end that depends on an object that never
-    /// existed (LUA-13): neither a win nor a loss, and why.
+    /// existed (LUA-13): a loss not taken, or a win marked `won, held back`, and why.
     pub end_blocked: Option<String>,
     pub errors: Vec<String>,
     pub rules: u32,
@@ -234,9 +234,12 @@ pub fn probe_mission(host: &VfsHost, book: &CampaignBook, campaign: &str, index:
             p.objectives = a.runtime().objectives().len();
             p.first_objective_tick = first_objective;
             p.reports = hosted.map_or(0, |h| h.reports.len());
-            if let crate::runtime::MissionEndState::Blocked(why) = a.runtime().mission_end(a.sim().tick) {
-                p.end_blocked = Some(why);
-            }
+            p.end_blocked = match a.runtime().mission_end(a.sim().tick) {
+                crate::runtime::MissionEndState::Blocked(why) => Some(why),
+                // Ended for the player, still listed with the ends that rest on a gap.
+                crate::runtime::MissionEndState::HeldWin(why) => Some(format!("won, held back: {why}")),
+                _ => None,
+            };
             Ok((a.sim().tick, ended.map(|o| o.won)))
         }
     }));

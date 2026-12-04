@@ -276,6 +276,9 @@ fn a_sequence_that_never_ends_is_reported_with_its_cap() {
     assert!(!w.ok);
     assert_eq!((w.result, w.ticks), (None, 200));
     assert!(w.note.contains("did not end within 200 ticks"), "{}", w.note);
+    // Where it stands (#1445): the terminal rule it leads to does not hold, no script is left queued.
+    assert!(w.note.contains("rule WinRule: does not hold"), "{}", w.note);
+    assert!(!w.note.contains("script "), "{}", w.note);
 }
 
 #[test]
@@ -437,4 +440,23 @@ fn the_injected_action_fires_exactly_once_in_the_converters_engine() {
     assert_eq!(errs_after, 0);
     assert_eq!((marks, fired), (Some(1), Some(1)), "once over five updates, with a TrashRule in the same tick");
     assert!(trash.unwrap_or(0) >= 3, "the other satisfied rule fired every tick: {trash:?}");
+}
+
+#[test]
+fn the_default_cap_outlasts_a_held_cineractive() {
+    // #1445: a victory sequence that waits on a cineractive released only by the hold cap must
+    // still be able to end within the check's default cap.
+    let hold = u64::from(crate::cineractive::MAX_HOLD_SECS * sta_core::TICK_HZ);
+    assert!(EndingOptions::new(CheatGame::A2).cap > hold);
+}
+
+#[test]
+fn a_held_back_win_ends_the_sequence_but_is_not_credited_as_clean() {
+    // The win step reads after a world-effect gap: the player would see a win, the check says why it is none of its own.
+    let held = script("", "", "").replace("VarOp('p_WIN', 'set', 0)", "A('NoteGap', 'CommandAllShips', 2) A('CountUnits', -1, 0)");
+    let (book, host) = book_and_host([held, good(), good()]);
+    let p = probe_mission(&host, None, &book, "federation", 0, &opts());
+    let t = &p.win_seq[0];
+    assert_eq!((t.ok, t.result), (false, Some(true)), "{t:?}");
+    assert!(t.note.contains("held back"), "{t:?}");
 }

@@ -333,12 +333,26 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         }
     }
     d.avoid_me = odf.bool("avoidMe").unwrap_or(false);
+    if d.class.0 == "wormhole_obj" {
+        let mut key = |k: &str| r.num(k).filter(|v| *v >= 0.0).map(Fixed::from_f64);
+        d.wormhole_transit = crate::WormholeTransitDef {
+            animation_time: key("AnimationTime"),
+            closed_scale: key("ClosedScale"),
+            open_scale: key("OpenScale"),
+            speed_effect_range: key("SpeedEffectRange"),
+            max_speed_factor: key("MaxSpeedFactor"),
+            scale_effect_range: key("ScaleEffectRange"),
+            max_scale_factor: key("MaxScaleFactor"),
+            move_below_combat_area: r.num("moveBelowCombatArea").map(|v| v != 0.0),
+        };
+    }
 
     d.sounds.select = r.text("eventSelect").into_iter().collect();
     d.sounds.ack_move = r.text("eventAcknowledge").into_iter().collect();
     d.sounds.ack_attack = r.text("eventAttack").into_iter().collect();
     d.sounds.ambient = r.text("ambientSound");
     d.fx.explosion = r.text("fireball");
+    d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);
 
     d.special_energy_max = r.fixed("maxSpecialEnergy");
     d.special_energy_rate = r.fixed("specialEnergyRate");
@@ -538,6 +552,17 @@ mod tests {
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    #[test]
+    fn a_wormhole_gate_s_transit_keys_are_read_and_other_classes_have_none() {
+        let (d, w) = unit("classLabel = \"wormhole_obj\"\nAnimationTime = 1.5f\nClosedScale = 0.5\nOpenScale = 3\nSpeedEffectRange = 80\nMaxSpeedFactor = 6\nScaleEffectRange = 70\n");
+        assert!(w.is_empty(), "{w:?}");
+        let t = d.wormhole_transit;
+        assert_eq!((t.animation_time, t.closed_scale, t.open_scale), (Some(Fixed::from_f64(1.5)), Some(Fixed::from_f64(0.5)), Some(Fixed::from_int(3))));
+        assert_eq!((t.speed_effect_range, t.max_speed_factor, t.scale_effect_range, t.max_scale_factor), (Some(Fixed::from_int(80)), Some(Fixed::from_int(6)), Some(Fixed::from_int(70)), None));
+        let (craft, _) = unit("classLabel = \"craft\"\nAnimationTime = 1.5\n");
+        assert_eq!(craft.wormhole_transit, crate::WormholeTransitDef::default());
     }
 
     #[test]

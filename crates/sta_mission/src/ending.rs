@@ -305,9 +305,15 @@ pub struct EndingOptions {
 
 impl EndingOptions {
     pub fn new(game: CheatGame) -> EndingOptions {
-        EndingOptions { game, min_tick: 300, warm_max: 3000, cap: 6000, forced_cap: 5, forced_only: false }
+        EndingOptions { game, min_tick: 300, warm_max: 3000, cap: DEFAULT_CAP, forced_cap: 5, forced_only: false }
     }
 }
+
+/// Ticks a sequence may take by default: two of the longest holds a cineractive may have
+/// ([`crate::cineractive::MAX_HOLD_SECS`], after which the client and the stand-in host release
+/// it). Victory sequences wait on cineractives whose shots never report done headless; with a
+/// cap below that hold the check gave up on sequences that end (#1445).
+pub const DEFAULT_CAP: u64 = 2 * crate::cineractive::MAX_HOLD_SECS as u64 * sta_core::TICK_HZ as u64;
 
 /// One run from the test point.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -540,6 +546,37 @@ fn inject(a: &ActiveMission, action: &str) -> Result<(), String> {
     a.runtime().eval::<()>(&chunk).map_err(|e| format!("cannot fire {action}: {e}"))
 }
 
+/// Where a sequence that did not end stands, so a stall can be told from a short cap: every
+/// script still queued (`name step k/n`, with its outstanding engine waits), the kinds of the
+/// engine waits no host has reported finished (`A2.HostPending`), and per terminal rule
+/// of the entry whether it holds, was trashed, or its condition stopped at a failed call or an
+/// error (a rule whose condition makes a failed call evaluates to false and never fires).
+fn stall_note(a: &ActiveMission, entry: &Entry) -> String {
+    let rules = entry.rules.iter().map(|r| lua_string(r)).collect::<Vec<_>>().join(", ");
+    let chunk = format!(
+        "{}local M = Mission_ local o = {{}} \
+         for _, s in ipairs(M.scripts) do \
+           local w = 0 if A2 and A2.ScriptWaits then local ok, n = pcall(A2.ScriptWaits, s) if ok then w = n end end \
+           o[#o + 1] = 'script ' .. txt(s.name) .. ' step ' .. s.at .. '/' .. #s.steps .. (w > 0 and (' waiting on ' .. w) or '') end \
+         if A2 and A2.HostPending then local ok, l = pcall(A2.HostPending) if ok then \
+           for _, p in ipairs(l) do o[#o + 1] = 'host has not reported a ' .. txt(p.kind) end end end \
+         for _, want in ipairs({{ {rules} }}) do \
+           for _, r in ipairs(M.rules) do if r.name == want then \
+             local st = r.trashed and 'trashed' or ((r.last == 1 or r.last == true) and 'holds' or 'does not hold') \
+             if M.blocked and M.blocked[want] then st = st .. ', condition stopped at ' .. txt(M.blocked[want]) end \
+             if M.conditionErrors and M.conditionErrors[want] then st = st .. ', condition error' end \
+             o[#o + 1] = 'rule ' .. want .. ': ' .. st end end end \
+         return o",
+        crate::sandbox::HOST_TEXT
+    );
+    a.runtime().eval::<Vec<String>>(&chunk).map(|v| v.join("; ")).unwrap_or_else(|e| format!("state unreadable: {e}"))
+}
+
+/// `s` as a Lua string literal.
+fn lua_string(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
 /// Whether an entry's end is no evidence of the entry: the uninjected mission ends the same way
 /// by the same tick.
 fn natural_end(baseline: Option<(bool, u64)>, won: bool, ticks: u64) -> bool {
@@ -653,27 +690,29 @@ fn sequence_trial(book: &CampaignBook, host: &dyn MissionHost, vfs: Option<&Arc<
         }
         let gaps = new_gaps(&before, &gaps_now(a.runtime()));
         let blocked = match a.runtime().mission_end(a.sim().tick) {
-            crate::runtime::MissionEndState::Blocked(why) => Some(why),
+            crate::runtime::MissionEndState::Blocked(why) | crate::runtime::MissionEndState::HeldWin(why) => Some(why),
             _ => None,
         };
-        let last = a.runtime().eval::<Option<String>>("return Mission_.lastStep").ok().flatten();
-        Ok((outcome.map(|o| (o.won, o.tick.saturating_sub(at))), gaps, blocked, last))
+        let stall = if outcome.is_none() && blocked.is_none() { stall_note(a, entry) } else { String::new() };
+        Ok((outcome.map(|o| (o.won, o.tick.saturating_sub(at))), gaps, blocked, stall))
     });
     match res {
         Err(e) | Ok(Err(e)) => t.note = e,
-        Ok(Ok((out, gaps, blocked, last))) => {
+        Ok(Ok((out, gaps, blocked, stall))) => {
             let natural = out.is_some_and(|(w, k)| natural_end(baseline, w, k));
             t.result = out.map(|(w, _)| w);
             t.ticks = out.map_or(opts.cap, |(_, k)| k);
-            t.ok = out.is_some_and(|(w, _)| w == won) && gaps.is_empty() && !natural;
+            // A held-back win ends the mission for the player but is no clean end: not credited.
+            t.ok = out.is_some_and(|(w, _)| w == won) && gaps.is_empty() && !natural && blocked.is_none();
             t.note = match (out, blocked) {
                 (Some((w, _)), _) if w != won && baseline.is_some_and(|(bw, bk)| bw == w && bk <= out.map_or(0, |(_, k)| k)) => {
                     format!("preempted by the mission's own end at tick {} ({})", baseline.map_or(0, |(_, bk)| bk), if w { "won" } else { "lost" })
                 }
                 (Some((w, _)), _) if w != won => format!("ended {} instead", if w { "won" } else { "lost" }),
                 (Some(_), _) if natural => "the mission ends the same way by itself, as soon, without the entry (a natural end, not credited)".to_owned(),
+                (Some(_), Some(why)) => format!("won, but held back by a gap (the player sees a win): {why}"),
                 (None, Some(why)) => format!("end blocked by a gap: {why}"),
-                (None, None) => format!("did not end within {} ticks (last step {})", opts.cap, last.as_deref().unwrap_or("none")),
+                (None, None) => format!("did not end within {} ticks ({})", opts.cap, if stall.is_empty() { "no script queued" } else { &stall }),
                 _ => String::new(),
             };
             t.gaps = gaps;

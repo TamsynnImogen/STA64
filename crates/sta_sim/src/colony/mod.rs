@@ -46,7 +46,7 @@
 //! civilianPopulationModifier x cfgPLANET_CIVILIAN_RATE_MODIFIER x 0.2` per
 //! second, clamped to `[0, cap]`; a value above the cap is cut each tick. An
 //! owned planet with population 0 or less becomes neutral on the next tick
-//! (population kept). Weapon damage that reaches the hull of a planet with a
+//! (population kept), and attacks ordered on it end (`hand_planet`). Weapon damage that reaches the hull of a planet with a
 //! population row costs `0.1 x damage` people and leaves the hull alone.
 //! Crew: each owned finished planet adds `P / cfgPOP_HEAVY x race rate x 4` crew
 //! per second to its owner (`economy::crew`). A planet with no row has
@@ -61,8 +61,9 @@ use sta_content::{ContentDb, PlanetRole, PopulationRules};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::command::Order;
+use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
-use crate::world::{Entity, Fnv, NEUTRAL};
+use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
 
 /// The 0.2 of the growth rule and the 0.1 of the damage rule, as exact 32.32 values
@@ -638,10 +639,48 @@ impl Sim {
     fn finish_colonization(&mut self, ship: EntityId, planet: EntityId, owner: PlayerId, planet_owner: PlayerId) {
         self.colonies.end_process_keeping(ship, false, true);
         // A refused transfer (eliminated seat, unrepresentable owner) keeps the ship.
-        if planet_owner != owner && !self.transfer_owner(PlayerId::SCRIPT, planet, owner) {
+        if planet_owner != owner && !self.hand_planet(planet, owner) {
             return;
         }
         self.retire(ship);
+    }
+
+    /// A planet that is colonized or neutralized changes sides outright: others see
+    /// its new owner, not the former one as after a plain transfer, and an attack
+    /// order given under another relation (enemy, ally, neutral) ends (read from
+    /// the executable, static; measured on stock Armada II for the neutralized
+    /// planet: ordered and automatic fire stop).
+    fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
+        let relations = |sim: &Sim| -> Vec<(EntityId, (bool, bool))> {
+            let Some(seen) = sim.perceived_owner(planet) else { return Vec::new() };
+            let teams = Diplomacy::new(&sim.players, &sim.relations);
+            sim.weapons
+                .attacks()
+                .into_iter()
+                .filter(|&(_, target)| target == planet)
+                .filter_map(|(id, _)| {
+                    let owner = sim.units.get(id)?.owner;
+                    Some((id, (teams.is_enemy(owner, seen), teams.confirmed_ally(owner, seen))))
+                })
+                .collect()
+        };
+        let before = relations(self);
+        if !self.transfer_owner(PlayerId::SCRIPT, planet, to) {
+            return false;
+        }
+        self.perception.remove(planet);
+        let after = relations(self);
+        for (id, relation) in before {
+            if after.contains(&(id, relation)) {
+                continue;
+            }
+            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+            if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
+                u.target = None;
+            }
+            self.approach_warp.end(id);
+        }
+        true
     }
 
     fn step_colony_planets(&mut self, db: &ContentDb, rules: &PopulationRules) {
@@ -654,7 +693,7 @@ impl Sim {
             let (cap, civ, owner) = (rules.cap(pdef.planet_max_population), pdef.planet_civilian_population_modifier, pl.owner);
             let Some(pop) = self.colonies.row(id).map(|r| r.population) else { continue };
             // Max crew 0 neutralizes an owned planet on the next tick; population is kept.
-            let owner = if owner.is_player() && pop <= Fixed::ZERO && self.transfer_owner(PlayerId::SCRIPT, id, NEUTRAL) { NEUTRAL } else { owner };
+            let owner = if owner.is_player() && pop <= Fixed::ZERO && self.hand_planet(id, NEUTRAL) { NEUTRAL } else { owner };
             let step = if owner.is_player() && pop >= rules.cap(1) {
                 growth_per_second(pop, cap, self.seat_crew_rate(db, owner), civ, rules.civilian_rate_modifier) / Fixed::from_int(TICK_HZ as i32)
             } else {

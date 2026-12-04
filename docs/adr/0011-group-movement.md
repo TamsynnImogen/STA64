@@ -153,7 +153,26 @@ choice is STA64's; the originals plan without the mover's size.
   connects consecutive points.
 
 In both modes every member passes an obstacle on the leader's side. This is
-what removes the split. The leader's own route stays as SIM-23 has it:
+what removes the split.
+
+Hazard nebulae (amended for #1543). The leader's route keeps out of the area
+the planner draws round a hazard nebula, but a member's offset can put its
+points inside it. Then:
+
+- *Group move.* A shifted point on the way (not the last one) that lies in
+  that area, while the leader's matching point is not in the nebula, is left
+  out. The follower's own planning then goes round the nebula.
+- *Formation move.* While the leader flies a planner's aim point, a slot point
+  in that area falls back to the aim point. A follower whose leg to its slot
+  point crosses a hazard nebula the slot is not in plans that leg itself.
+- *The destination.* A slot at the destination is never moved, so a member
+  whose slot lies in a nebula flies in.
+
+Measured on stock Armada I's group move: the outer column passing a hazard
+nebula at most grazes its edge, no follower plans a way of its own, and a
+destination slot in a nebula is flown to and held. Keeping the points on the way
+out is STA64's own, so that no member flies through. The formation move near a
+nebula is not measured. The leader's own route stays as SIM-23 has it:
 re-derived each tick from the cost field and not stored, so a station built
 across the way is planned round at once.
 

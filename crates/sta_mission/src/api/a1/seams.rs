@@ -45,11 +45,24 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // Movement and position.
     // SetPosition and PointAt (SIM-57): the Armada II rules (instant, speed
     // zeroed, orders kept; yaw only), read from the Armada II executable and
-    // measured there; the Armada I executable is not measured.
+    // measured there; the Armada I executable is not measured. A handle naming nothing live is a
+    // no-op (read from the executable, static). A nebula's handle moves the nebula's drawing to the
+    // path's first point; its effect stays (#1485; `sta_sim` `regions::state`).
     table.set("SetPosition", def(lua, env, "SetPosition", &["hs"], |lua, e, _, a| {
-        let unit = e.unit("SetPosition", a[0].id())?;
+        let id = a[0].id();
+        if let Some(region) = super::regions::index(id) {
+            if super::regions::present(&e.ctx.borrow(), id) == Some(true) {
+                let to = e.path_point(lua, "SetPosition", a[1].text(), 0)?;
+                e.edit("SetPosition", sta_sim::command::Edit::Region(sta_sim::command::RegionEdit::Move(region, to)))?;
+            }
+            return Ok(Value::Nil);
+        }
+        if e.ctx.borrow().alive(id).is_none() {
+            e.ctx.borrow().dead_handle("A1", "SetPosition", id)?;
+            return Ok(Value::Nil);
+        }
         let to = e.path_point(lua, "SetPosition", a[1].text(), 0)?;
-        e.edit("SetPosition", sta_sim::command::Edit::Position(unit.id, to))?;
+        e.edit("SetPosition", sta_sim::command::Edit::Position(id, to))?;
         Ok(Value::Nil)
     })?)?;
     // Patrol and SearchAndDestroy (SIM-56): the Armada II rules; the Armada I

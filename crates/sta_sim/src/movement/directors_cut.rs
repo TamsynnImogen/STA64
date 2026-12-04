@@ -105,7 +105,9 @@ mod tests {
                     id: PlayerId(seat),
                     team: TeamId(seat),
                     race: "test".into(),
-                    control: Control::Idle,
+                    // Human seats: a computer seat's idle craft takes attack orders of its own
+                    // under Armada I (#1483).
+                    control: if seat == 0 { Control::Human } else { Control::Remote },
                 })
                 .collect(),
             options: GameOptions {

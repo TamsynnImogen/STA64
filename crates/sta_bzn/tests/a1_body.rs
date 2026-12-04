@@ -249,6 +249,36 @@ fn a_payload_that_opens_with_a_reference_keeps_it_per_object() {
 }
 
 #[test]
+fn an_asteroid_field_keeps_its_belt_binding_per_object() {
+    // #1482: the first field's payload opens with a binding to the path "belt"; the second's flag is false.
+    let mut f = Fixture::new(true);
+    f.body(false, 2);
+    f.object("bound", "field_a", 1, [10.0, 0.0, 10.0], 0, 0x0100);
+    f.add("have_belt", 1, &[1]);
+    f.add("offset", 9, &floats(&[-4.0, 0.0, 2.5]));
+    f.add("t", 5, &1.25_f32.to_le_bytes());
+    f.add("time", 5, &1.5_f32.to_le_bytes());
+    f.add("speed", 5, &0.08_f32.to_le_bytes());
+    f.add("label_length", 4, &4_i32.to_le_bytes());
+    f.add("label", 2, b"belt");
+    f.add("payload_1", 9, &floats(&[10.0, 0.0, 10.0]));
+    f.object("free", "field_b", 2, [20.0, 0.0, 20.0], 0, 0x0200);
+    f.add("have_belt", 1, &[0]);
+    f.add("payload_2", 9, &floats(&[20.0, 0.0, 20.0]));
+    f.mission("EmptyMission");
+    f.add("aoi_count", 4, &0_i32.to_le_bytes());
+    f.add("path_count", 4, &0_i32.to_le_bytes());
+    let map = parse(&f.bytes).unwrap();
+    let a1 = map.a1.as_ref().unwrap();
+    assert_eq!(
+        a1.belt_bindings,
+        [Some(sta_bzn::a1::BeltBinding { label: "belt".into(), offset: [-4.0, 0.0, 2.5], closest_t: 1.25, time: 1.5, speed: 0.08 }), None]
+    );
+    // A map with no binding keeps none.
+    assert!(parse(&populated(false, "EmptyMission").bytes).unwrap().a1.unwrap().belt_bindings.is_empty());
+}
+
+#[test]
 fn resize_maps_xz_only_for_objects_transforms_and_path_points() {
     let fixture = populated(true, "EmptyMission");
     let map = parse(&fixture.bytes).unwrap();

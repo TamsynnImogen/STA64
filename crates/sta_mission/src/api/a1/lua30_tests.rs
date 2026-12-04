@@ -217,7 +217,7 @@ fn replace_object_removes_and_builds_at_the_same_place() {
     assert_eq!(*odf, s.db.key("t_other").unwrap());
     assert_eq!(*player, PlayerId(1));
     assert_eq!(*pos, Vec3::from_f32([0.0, 0.0, 100.0]));
-    assert_eq!(got[1], Edit::Kill(s.ids[1]));
+    assert_eq!(got[1], Edit::Remove(s.ids[1]));
     // A pending token as the second object of GetAttackLocation raises, it is not silently "absent".
     let err = s.rt.eval::<()>(&format!("A1.GetAttackLocation(a, {token})")).unwrap_err().to_string();
     assert!(err.contains("still being built"), "{err}");

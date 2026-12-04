@@ -391,8 +391,10 @@ fn make_masks(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     });
 }
 
-fn toggle(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<Mode>) {
-    if keys.just_pressed(KeyCode::Tab) {
+fn toggle(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<Mode>, hud: Option<Res<crate::ui::hud::HudState>>, feed: Option<Res<crate::ui::hud::model::HudFeed>>) {
+    // Tab lays patrol waypoints while that pick is armed.
+    let laying = hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting));
+    if keys.just_pressed(KeyCode::Tab) && !laying {
         *mode = match *mode {
             Mode::Auto => Mode::Always,
             Mode::Always => Mode::Off,

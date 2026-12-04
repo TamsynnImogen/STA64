@@ -68,6 +68,13 @@ pub(crate) struct Merchant {
 
 pub(crate) type TradeRec = Vec<(EntityId, Merchant)>;
 
+/// The latinum tally in a snapshot (#1445): `(from, to, amount bits)`, ascending.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LatinumTradedRec {
+    pub version: u8,
+    pub rows: Vec<(u8, u8, i64)>,
+}
+
 fn operational(unit: &Entity) -> bool {
     unit.hull[0] > Fixed::ZERO
         && !unit.flags.contains(UnitFlags::DYING)
@@ -646,7 +653,12 @@ impl Economy {
                         Cargo::Goods { .. } if hold.amount == Fixed::ZERO => {
                             self.pay_goods(ship, station, units, hold.cargo, def.profit_share);
                         }
-                        Cargo::Resource(resource) => self.unload_resource(owner, resource, amount),
+                        Cargo::Resource(resource) => {
+                            self.unload_resource(owner, resource, amount);
+                            if resource == TradeResource::Latinum {
+                                self.register_latinum_trade(ship_owner, owner, amount);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -809,7 +821,53 @@ impl Economy {
         Some(())
     }
 
+    /// Latinum a ship of `from` unloaded at a station of `to` (#1445): what `GetLatinumTraded(from, to)`
+    /// reads. Rule (read from the Armada II executable, static): a cargo ship unloading a resource
+    /// at a station adds the amount to its own team's tally toward the station's team, whatever
+    /// the two teams are, once the amount is above zero; nothing ever lowers it.
+    fn register_latinum_trade(&mut self, from: PlayerId, to: PlayerId, amount: Fixed) {
+        if amount <= Fixed::ZERO {
+            return;
+        }
+        match self.latinum_traded.binary_search_by_key(&(from, to), |r| r.0) {
+            Ok(i) => self.latinum_traded[i].1 = sum(self.latinum_traded[i].1, amount),
+            Err(i) => self.latinum_traded.insert(i, ((from, to), amount)),
+        }
+    }
+
+    /// The latinum tally, `(from, to, amount)` ascending (#1445).
+    pub(crate) fn latinum_traded_rows(&self) -> Vec<(PlayerId, PlayerId, Fixed)> {
+        self.latinum_traded.iter().map(|&((f, t), a)| (f, t, a)).collect()
+    }
+
+    pub(crate) fn latinum_traded_rec(&self) -> LatinumTradedRec {
+        LatinumTradedRec { version: 1, rows: self.latinum_traded.iter().map(|&((f, t), a)| (f.0, t.0, a.to_bits())).collect() }
+    }
+
+    /// Why a tally record is refused: an unknown version, rows not strictly ascending, an amount
+    /// not above zero.
+    pub(crate) fn restore_latinum_traded(&mut self, rec: LatinumTradedRec) -> Result<(), &'static str> {
+        if rec.version != 1 {
+            return Err("unknown latinum trade record version");
+        }
+        let rows: Vec<((PlayerId, PlayerId), Fixed)> = rec.rows.iter().map(|&(f, t, a)| ((PlayerId(f), PlayerId(t)), Fixed::from_bits(a))).collect();
+        if rows.windows(2).any(|w| w[0].0 >= w[1].0) || rows.iter().any(|r| r.1 <= Fixed::ZERO) {
+            return Err("latinum trade rows out of order or not positive");
+        }
+        self.latinum_traded = rows;
+        Ok(())
+    }
+
     pub(super) fn hash_trade(&self, hash: &mut Fnv) {
+        if !self.latinum_traded.is_empty() {
+            hash.u64(0x6c61_745f_7472_6164);
+            hash.u64(self.latinum_traded.len() as u64);
+            for &((f, t), a) in &self.latinum_traded {
+                hash.u64(u64::from(f.0));
+                hash.u64(u64::from(t.0));
+                hash.fixed(a);
+            }
+        }
         if self.traders.is_empty() {
             return;
         }

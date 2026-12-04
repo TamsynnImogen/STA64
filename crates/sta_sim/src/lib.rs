@@ -60,7 +60,9 @@ pub mod production;
 mod avoid;
 mod nav;
 mod nebula;
+mod belts;
 mod regions;
+pub use regions::RegionState;
 mod watchdog;
 pub mod orders;
 #[cfg(test)]
@@ -107,7 +109,7 @@ pub use sta_core::{ContentKey, EntityId, Fixed, PlayerId, SEAM_REV, TICK_HZ, Tea
 /// Movement limits now live with the rest of a unit's definition.
 pub use sta_content::MoveStats;
 
-pub use event::{MinerPhase, SimEvent};
+pub use event::{MinerPhase, Removal, SimEvent};
 pub use source::WorldSource;
 pub use view::{TickOutput, UnitView, WorldView};
 
@@ -157,6 +159,11 @@ pub struct Sim {
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
+    /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
+    /// commands, so like the AI seats they are computer seats for the Armada I
+    /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
+    /// under Armada I once any exists (snapshot format 65).
+    idle_seats: Vec<PlayerId>,
     /// What spawns resolve against; `None` for a sim made with [`Sim::new`].
     content: Option<Arc<ContentDb>>,
     /// A1 match rule for using dogfight movement in combat.
@@ -165,7 +172,8 @@ pub struct Sim {
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
     /// The map's start positions and regions, kept for the systems that use
-    /// them. Fixed by the setup, so not in the digest.
+    /// them. Fixed by the setup, so not in the digest, except the centres of the
+    /// Armada I asteroid fields that move along a belt (`belts`, #1482).
     starts: Vec<StartPos>,
     regions: Vec<Region>,
     /// The map's playable volume, for build sites; fixed by the setup, so
@@ -248,6 +256,12 @@ pub struct Sim {
     dying: combat::dying::Dying,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
+    /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
+    region_states: regions::state::RegionStates,
+    /// Armada I gate animations and craft going through gates (#1481).
+    wormhole_transit: wormholes::transit::Transits,
+    /// Armada I asteroid fields that move along a belt path (#1482); saved, and in the digest once any is.
+    belts: belts::Belts,
 }
 
 impl Sim {
@@ -259,6 +273,7 @@ impl Sim {
             labels: Table::new(),
             players: Vec::new(),
             ai_seats: Vec::new(),
+            idle_seats: Vec::new(),
             content: None,
             directors_cut: false,
             match_warp_off: false,
@@ -303,6 +318,9 @@ impl Sim {
             groups: Default::default(),
             dying: Default::default(),
             wormhole_links: Default::default(),
+            region_states: Default::default(),
+            wormhole_transit: Default::default(),
+            belts: Default::default(),
         }
     }
 
@@ -357,6 +375,7 @@ impl Sim {
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
+            self.wormholes_after_order(c.player, o);
         }
         ok
     }
@@ -453,7 +472,7 @@ impl Sim {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                 }
                 for site in self.production.cancel_welds(&eligible) {
-                    self.despawn(site, None);
+                    self.despawn_removed(site);
                 }
                 // Immobile actors have no course to stop; their accepted
                 // cleanup must not be reported as a rejected movement order.
@@ -466,7 +485,9 @@ impl Sim {
                     return false;
                 }
                 self.clear_scripted(c.player, &[*builder]);
-                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, *at, self.bounds.as_ref(), &self.regions);
+                // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
+                let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
+                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, *at, self.bounds.as_ref(), &regions);
                 if ok && self.production.is_deploying(*builder) {
                     // A craft sent to build drops its attack (SIM-36: the
                     // approach would otherwise steer it off its site).
@@ -536,6 +557,7 @@ impl Sim {
             | Order::Guard { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
             Order::Transport { units, target, attack } => self.apply_transport(c.player, units, *target, *attack),
+            Order::StopTransport { units } => self.apply_stop_transport(c.player, units),
             Order::Rally { builders, at } => {
                 let Some(db) = self.content.as_deref() else { return false };
                 self.production.order_rally(db, &self.units, c.player, builders, *at)
@@ -583,18 +605,24 @@ impl Sim {
         // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
         let nebulae = self.nebula_contents();
         let speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
+        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
+        // #1483: before the approach, so a new attack order steers this tick.
+        self.step_computer_engage(&hidden);
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
+        self.follow_into_wormholes();
         let gate_goers = self.wormhole_goers();
         self.apply_formation_solo_targets();
-        let routed = self.route_orders(&gravity_wells, &plans);
-        self.update_and_steer_formation_followers();
+        let mut routed = self.route_orders(&gravity_wells, &plans);
+        let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
+        routed.extend(followers);
         let obstacles = self.obstacles();
         let held = self.steer_around(&obstacles);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.
-        let warps = self.steer_warp_moves(&gravity_wells, &speed_caps, &routed, &held);
+        let mut warps = self.steer_warp_moves(&gravity_wells, &speed_caps, &routed, &held);
+        warps.extend(self.attack_point_plans());
         if !warps.is_empty() {
             plans.extend(warps);
             plans.sort_by_key(|p| p.0);
@@ -606,6 +634,8 @@ impl Sim {
         self.step_wormholes(&gate_goers);
         let fallen_into_wells = self.step_black_holes();
         self.separate_units();
+        // #1482: the moving asteroid fields take their places before they push units out.
+        self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
             production::orbit::step(&db, &mut self.units);
@@ -619,7 +649,8 @@ impl Sim {
             self.nebula_shields_tail(&shields_off);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
-            self.specials.step(&mut self.units, &db, &mut self.events);
+            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.tick, relations::Diplomacy::new(&self.players, &self.relations));
+            self.specials.step(&mut self.units, &db, &mut self.events, &cloak_enhanced);
             self.forget_hits_of_cloakers(cloak_from);
             let from = self.events.len();
             let mut lost = self.step_a2_specials(&db);
@@ -630,9 +661,12 @@ impl Sim {
             held.extend(self.scripted.holding_fire());
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
+            self.weapons.set_hidden(hidden);
+            let guard_fire = self.guard_fire_targets();
+            self.weapons.set_guard_fire(guard_fire);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight);
+            let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats));
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -676,7 +710,7 @@ impl Sim {
                 lost.extend(self.units.get(id).and_then(|u| self.specials.temporarily_controlled_by(u, self.tick)));
                 self.despawn(id, by);
             }
-            self.specials.react(&mut self.units, &db, &mut self.events, from);
+            self.specials.react(&mut self.units, &db, &mut self.events, from, &cloak_enhanced);
             self.victory.step(&self.units, &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.tick));
         }
@@ -764,7 +798,8 @@ impl Sim {
     }
 
     /// The view of the present state, given what each seat sees (the sensor pass on this state).
-    fn build_view_with(&self, mut visibility: sensors::Sight) -> WorldView {
+    fn build_view_with(&self, sight: sensors::Passes) -> WorldView {
+        let sensors::Passes { shared: mut visibility, own: mut scanned } = sight;
         // `hidden = 1` objects (start pods, faction objects, map markers) stay in
         // `units` for scripts, but no player sees or picks them (`EntityKind::hidden`).
         // Only the view changes: state and digest do not.
@@ -823,17 +858,18 @@ impl Sim {
             .collect();
         if !hidden.is_empty() {
             // Both lists ascend by id.
-            for (_, seen) in &mut visibility {
+            for (_, seen) in visibility.iter_mut().chain(&mut scanned) {
                 seen.retain(|id| hidden.binary_search(id).is_err());
             }
         }
         let perceived_owners = self.perception.iter().map(|(id, &owner)| (id, owner)).collect();
         let active_point_defence = self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.active_point_defence(db, &self.units));
+        let (wormhole_gates, transit_rows) = self.wormhole_view();
         let sensor_range_overrides = self.units.iter().filter_map(|u| {
             sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.tick)
                 .map(|range| (u.id, range))
         }).collect();
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows() }
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content
@@ -863,6 +899,7 @@ impl Sim {
                 h.u64(p.0 as u64);
             }
         }
+        self.hash_idle_seats(&mut h);
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);
         self.groups.hash_into(&mut h);
@@ -962,6 +999,8 @@ impl Sim {
                 }
             }
         }
+        // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
+        self.belts.hash_into(&mut h, &self.regions);
         h.0
     }
 }

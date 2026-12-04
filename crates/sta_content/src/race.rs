@@ -386,12 +386,15 @@ impl Races {
                         warnings.push(Warning::new(format!("{s}.odf"), "instantActionSlot must be a nonnegative integer"));
                     }
                     interfaces.push(o.raw("interfaceconfiguration").is_some());
-                    if o.raw("crewaccumulationrate").is_some() {
+                    // Armada I gives a race without the key 3 crew per second (read from the
+                    // executable, static).
+                    let a1 = profile == Profile::Sta1Classic;
+                    if a1 || o.raw("crewaccumulationrate").is_some() {
                         let num = |k: &str, default: f32| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
                         crew_rates.push((
                             name.clone(),
                             RaceCrew {
-                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", 0.0)).min(1.0e6)),
+                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 { 3.0 } else { 0.0 })).min(1.0e6)),
                                 planet_modifier: Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3)),
                             },
                         ));

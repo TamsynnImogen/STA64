@@ -220,7 +220,8 @@ fn settled(s: &material::SpriteState) -> bool {
 /// Advance sprite-node animations and sprite flipbooks.
 ///
 /// An adopted node (ADR 0009) keeps `main`'s rule, only while shown and only on change, with its
-/// colour going to its slot and its uv to its look's shared material (written at most once per look
+/// colour going to its slot (for a node no view saw last frame, after visibility and once a view sees
+/// it: [`material::write_seen_slots`]) and its uv to its look's shared material (written at most once per look
 /// and frame, as every shown node of a look has the same uv); with parity mode (S5) its material
 /// component is marked changed whenever its own material would have been written on `main`, in
 /// `PostUpdate` after visibility and only if some view sees the node ([`material::mark_seen_changes`]).
@@ -272,9 +273,11 @@ pub fn animate(
         Option<&mut MeshMaterial3d<material::SpriteMaterial>>,
         &mut SpriteKeys,
         Entity,
+        Option<&ViewVisibility>,
     )>,
     flip: Query<&UvFlipbook>,
     mut marks: Option<ResMut<material::ParityMarks>>,
+    mut stale: Option<ResMut<material::StaleSlots>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut looks: Option<ResMut<Assets<material::SpriteMaterial>>>,
     slots: Option<Res<material::SpriteSlots>>,
@@ -288,7 +291,7 @@ pub fn animate(
     let all = tables.is_changed();
     played.refresh(table, t, all);
     writes.clear();
-    for (f, fade, nimbus, still, mut vis, state, mut drawn, mut keys, node) in &mut fx {
+    for (f, fade, nimbus, still, mut vis, state, mut drawn, mut keys, node, seen) in &mut fx {
         let resolved = keys.keys.filter(|_| !f.is_changed() && keys.generation == played.generation);
         let (anim, sprite) = match resolved {
             Some(k) => k,
@@ -368,7 +371,17 @@ pub fn animate(
         }
         if c != st.colour || uv != st.uv {
             if c != st.colour {
-                writes.push((st.tag.clone(), material::linear(c)));
+                // A node no view saw last frame gets its slot after visibility, and only once a view
+                // sees it (S5 as amended, #1457); `ViewVisibility` here is still last frame's.
+                match stale.as_deref_mut() {
+                    Some(stale) if seen.is_some_and(|v| !v.get()) => stale.insert(node),
+                    stale => {
+                        writes.push((st.tag.clone(), material::linear(c)));
+                        if let Some(stale) = stale {
+                            stale.remove(node);
+                        }
+                    }
+                }
             }
             st.colour = c;
             st.uv = uv;
@@ -406,26 +419,110 @@ pub fn animate(
 }
 
 /// Turn billboard quads to face the camera, whatever their parents' rotation.
+///
+/// A board's rotation is a function of the camera's rotation and its parent's world rotation only.
+/// In a frame where the camera's rotation has the bits of the last run's, the boards visited are
+/// those with an input changed since the last run: those under a parent whose `GlobalTransform`
+/// changed, those whose own `Transform` (written by someone else, or new) or `ChildOf` changed, and
+/// those whose parent has no `GlobalTransform` or is itself a board (kept in [`Facing::orphans`],
+/// visited every frame). Every other board holds the rotation its unchanged inputs give, so the
+/// writes are those of visiting every board. Every board is visited when the camera turned, after a
+/// frame without a main camera, and when an entity with children became a board, stopped being one,
+/// or lost its `GlobalTransform` (which could turn a board's parent into one that is not looked up).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn face_camera(
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     parents: Query<&GlobalTransform, Without<Billboard>>,
-    mut boards: Query<(&mut Transform, &ChildOf), With<Billboard>>,
+    moved: Query<&Children, (Changed<GlobalTransform>, Without<Billboard>)>,
+    new_boards: Query<(), (Added<Billboard>, With<Children>)>,
+    with_children: Query<(), With<Children>>,
+    mut lost_board: RemovedComponents<Billboard>,
+    mut lost_global: RemovedComponents<GlobalTransform>,
+    mut boards: ParamSet<(Query<(Entity, &mut Transform, &ChildOf), With<Billboard>>, Touched)>,
+    mut facing: Local<Facing>,
 ) {
-    let Ok(cam) = camera.single() else { return };
+    // Removal readers are read in full every run, so none carries old events into the next.
+    let mut all = lost_board.read().fold(false, |a, e| a | with_children.contains(e));
+    all |= lost_global.read().fold(false, |a, e| a | with_children.contains(e));
+    all |= !new_boards.is_empty();
+    let Ok(cam) = camera.single() else {
+        facing.camera = None;
+        return;
+    };
     let cam_rot = cam.compute_transform().rotation;
-    for (mut tf, child_of) in &mut boards {
-        let parent_rot = parents
-            .get(child_of.parent())
-            .map(|g| g.compute_transform().rotation)
-            .unwrap_or(Quat::IDENTITY);
-        // Written only when its bits change, so a still camera leaves the boards' transforms
-        // unchanged and systems that watch them (the nebula board fade) can rest. The stored value
-        // is the same either way.
-        let rot = parent_rot.inverse() * cam_rot;
-        if tf.rotation.to_array().map(f32::to_bits) != rot.to_array().map(f32::to_bits) {
-            tf.rotation = rot;
-        }
+    let cam_bits = cam_rot.to_array().map(f32::to_bits);
+    all |= facing.camera != Some(cam_bits);
+    facing.camera = Some(cam_bits);
+    let mut orphans = std::mem::take(&mut facing.orphans);
+    let mut touched = std::mem::take(&mut facing.touched);
+    touched.clear();
+    if !all {
+        touched.extend(boards.p1().iter());
     }
+    let mut boards = boards.p0();
+    if all {
+        orphans.clear();
+        for (e, tf, child_of) in &mut boards {
+            if face(tf, child_of, &parents, cam_rot) {
+                orphans.push(e);
+            }
+        }
+    } else {
+        let mut visit = |e: Entity, orphans: &mut Vec<Entity>| {
+            if let Ok((e, tf, child_of)) = boards.get_mut(e)
+                && face(tf, child_of, &parents, cam_rot)
+            {
+                orphans.push(e);
+            }
+        };
+        let old = std::mem::take(&mut orphans);
+        for e in old {
+            visit(e, &mut orphans);
+        }
+        for children in &moved {
+            for &e in children {
+                visit(e, &mut orphans);
+            }
+        }
+        for &e in &touched {
+            visit(e, &mut orphans);
+        }
+        orphans.sort_unstable();
+        orphans.dedup();
+    }
+    facing.orphans = orphans;
+    facing.touched = touched;
+}
+
+/// Boards whose own transform or parent changed since the last run (by anyone but
+/// [`face_camera`], whose own writes a system does not see).
+type Touched<'w, 's> = Query<'w, 's, Entity, (With<Billboard>, Or<(Changed<Transform>, Changed<ChildOf>)>)>;
+
+/// One board's rotation: its parent's world rotation undone, then the camera's. Returns whether
+/// its parent is not looked up (no `GlobalTransform`, or a board), in which case the parent's
+/// rotation is taken as the identity.
+fn face(mut tf: Mut<Transform>, child_of: &ChildOf, parents: &Query<&GlobalTransform, Without<Billboard>>, cam_rot: Quat) -> bool {
+    let parent = parents.get(child_of.parent()).ok();
+    let parent_rot = parent.map(|g| g.compute_transform().rotation).unwrap_or(Quat::IDENTITY);
+    // Written only when its bits change, so a still camera leaves the boards' transforms
+    // unchanged and systems that watch them (the nebula board fade) can rest. The stored value
+    // is the same either way.
+    let rot = parent_rot.inverse() * cam_rot;
+    if tf.rotation.to_array().map(f32::to_bits) != rot.to_array().map(f32::to_bits) {
+        tf.rotation = rot;
+    }
+    parent.is_none()
+}
+
+/// What [`face_camera`] keeps between runs.
+#[derive(Default)]
+pub struct Facing {
+    /// The camera rotation's bits at the last run; `None` after a run without a main camera.
+    camera: Option<[u32; 4]>,
+    /// Boards whose parent has no `GlobalTransform` or is a board, as of their last visit.
+    orphans: Vec<Entity>,
+    /// Working memory for the boards touched in a run.
+    touched: Vec<Entity>,
 }
 
 pub mod material;
