@@ -218,8 +218,8 @@ nowhere. The CPU gates compare the slots of seen nodes only, and the buffer's
 change events are no longer compared one for one (a frame where only unseen nodes
 changed has none). Grade: read from the Bevy 0.20.1 source (asset events are sent
 by `AssetEventSystems` in `PostUpdate`; extraction reads the frame's events); measured
-on STA64: headless frames of a battle scene on a nebula-heavy map, Stock and Refit
-looks, moving camera, byte-identical to the build before.*
+on STA64: headless frames of a nebula-heavy map (Stock look; a view over the map
+and one among the puffs, still and moving camera), byte-identical to the build before.*
 
 *Tie order. At exactly equal distance, draw order follows the order in which
 Bevy's set of changed entities is iterated: by entity index under the set's
