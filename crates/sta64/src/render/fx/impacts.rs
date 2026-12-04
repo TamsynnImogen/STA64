@@ -613,7 +613,7 @@ impl ShieldHull {
 
     /// The model-space ellipsoid at a unit's scale, with the game's padding: Armada II pads an
     /// absent `shieldPad` by its default ([`Self::scaled`]); Armada I pads only what the key says
-    /// (the unpadded fit is within 2% of the one ship measured on the original; INTERIM).
+    /// (the unpadded fit is close to the one ship measured on the original; INTERIM).
     pub(crate) fn placed(self, scale: f32, pad: Option<f32>, armada2: bool) -> Self {
         self.scaled(scale, if armada2 { pad } else { pad.or(Some(0.0)) })
     }
