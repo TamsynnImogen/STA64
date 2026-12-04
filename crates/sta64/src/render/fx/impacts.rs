@@ -345,8 +345,13 @@ pub(super) fn spawn_impacts(
                     b.seed = Vec3::splat(rand(*target, tick, 0, 20));
                     cmds.spawn((b, a, t));
                 }
-                // The hit that flashes the shield instead (`a1_special_flash`) leaves no spark.
-                let flashes = !ripple && content.as_ref().zip(s.def).is_some_and(|(c, def)| super::stock_shield_hits::a1_special_flash(&c.0, def, *weapon));
+                // The hit that flashes the shield instead (`a1_flash`) leaves no spark. A unit gone with this hit is
+                // judged as it was before it.
+                let flashes = !ripple && content.as_ref().zip(link.as_ref()).is_some_and(|(c, link)| {
+                    let now = link.curr().unit(*target).map(|u| (link.curr(), u, hull.to_f32()));
+                    let seen = now.or_else(|| link.prev().unit(*target).map(|u| (link.prev(), u, 0.0)));
+                    seen.is_some_and(|(view, u, taken)| super::stock_shield_hits::a1_flash(&c.0, view, u, *weapon, taken))
+                });
                 if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
