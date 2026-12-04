@@ -590,7 +590,9 @@ impl StockShots<'_, '_> {
         let radius = radius.map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
         let planet = self.content.as_ref().and_then(|c| c.0.unit(u.def)).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
         let hardpoint = hardpoint.and_then(|n| self.node_offset(id, n)).map(|o| centre + o);
-        Some(Body { centre, heading, radius, shield_hull: shield_hull.copied(), shields_up: u.shields.iter().any(|s| s[0].to_f32() > 0.0), planet, hardpoint })
+        // Armada I's single pool is its shields (`a1_pool_up`): beams end on the ellipsoid and raise no flare.
+        let shields_up = u.shields.iter().any(|s| s[0].to_f32() > 0.0) || self.content.as_ref().is_some_and(|c| stock_shield_hits::a1_pool_up(&c.0, link.curr(), u, 0.0));
+        Some(Body { centre, heading, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint })
     }
 
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
@@ -898,7 +900,7 @@ pub(super) fn update_shots(
                     // damage lands at the end of its life and the shield is still up: an absorbed beam makes a cap, not the
                     // impact flare. No record (no `Hit` delivered): the view decides, as before.
                     let absorbed = at_end_life.is_none() && !body.planet && !s.ignore_shield && ctx.shield_hits_stock() && fractions.before(s.shooter, s.weapon, id, s.fired).is_some();
-                    let flash = ctx.shield_hits_stock() && ctx.content.as_ref().zip(link.curr().unit(id)).is_some_and(|(c, u)| stock_shield_hits::a1_special_flash(&c.0, u.def, s.weapon));
+                    let flash = ctx.shield_hits_stock() && ctx.content.as_ref().zip(link.curr().unit(id)).is_some_and(|(c, u)| stock_shield_hits::a1_flash(&c.0, link.curr(), u, s.weapon, 0.0));
                     if !absorbed && !flash && stock_flares::hull_hit(body, s.ignore_shield) {
                         if let Some(spec) = spec {
                             let flare = Flare {

@@ -20,6 +20,7 @@
 //!   at the `Hit` event, on impact (measured for torpedoes). The pole faces the side the shot came from: the
 //!   reverse of a stock-drawn shot's flight direction; for a shot with no stock drawing, from the target
 //!   toward the shooter (INTERIM, not established).
+//! - **Armada I's single pool** counts as the shields, though the view holds it as hull: [`a1_pool_up`], [`a1_flash`].
 //! - **The model** is the default shield-hit model ([`DEFAULT_MODEL`]), found through the mounted files
 //!   (a mod's replacement included): a spherical cap, drawn at its finest level of detail (INTERIM: the original
 //!   switches level by distance), two-sided, additive.
@@ -61,6 +62,7 @@ use sta_assets::model::{Model, NodeKind};
 use sta_assets::spr_anim;
 use sta_content::{A1SpecialKind, ContentDb, WeaponDef};
 use sta_sim::command::Target;
+use sta_sim::specials::StatusKind;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use super::impacts::facing_dir;
@@ -95,12 +97,27 @@ pub fn shield_fraction(now: f32, max: f32) -> f32 {
     if max > 0.0 { (now / max).clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// Whether a hit of `weapon` on a unit of `target`'s definition draws the shield cap although the view shows the unit
-/// no shields: Armada I's chain pulsar, mines and Engine Overload on a craft of the single pool (measured: each flashes
-/// the shield, coloured by the pool, and leaves no spark). INTERIM: the other Armada I weapons keep the bare-hull hit.
-pub fn a1_special_flash(db: &ContentDb, target: ContentKey, weapon: ContentKey) -> bool {
-    let special = db.weapon(weapon).and_then(|w| w.a1_special).is_some_and(|s| matches!(s.kind, A1SpecialKind::ChainPulsar | A1SpecialKind::Mines | A1SpecialKind::EngineOverload));
-    special && db.unit(target).is_some_and(|d| db.unit_features(d).a1_compat)
+/// Whether Armada I's single pool (`a1_compat`) is a shield on `unit` now, where `taken` is what a hit of this tick
+/// took from it already: a craft or station whose pool is above zero and whose shields no Shield Disruptor holds off
+/// (read from the executable, static; measured: an empty pool that recharges still flashes, red; a disrupted one
+/// flashes for no hit). The view shows such a unit no shields: the pool is its hull.
+pub fn a1_pool_up(db: &ContentDb, view: &sta_sim::WorldView, unit: &sta_sim::UnitView, taken: f32) -> bool {
+    let a1_craft = db.unit(unit.def).is_some_and(|d| db.unit_features(d).a1_compat && !matches!(d.class.0.as_str(), "planet" | "planet_obj"));
+    let disrupted = view.a1_specials.statuses.iter().any(|s| s.unit == unit.id && s.kind == StatusKind::ShieldsDisabled);
+    a1_craft && !disrupted && unit.hull[0].to_f32() + taken > 0.0
+}
+
+/// Whether a hit of `weapon` on `unit` flashes Armada I's shield on the single pool, and so leaves no spark and no
+/// flare: every weapon that does not ignore shields, beams and projectiles alike (measured), while the pool is up
+/// ([`a1_pool_up`]). Of the special weapons only the chain pulsar, mines, Engine Overload and the Shield Disruptor do;
+/// the disruptor's own hit flashes although it has just put the shields off (measured: red).
+pub fn a1_flash(db: &ContentDb, view: &sta_sim::WorldView, unit: &sta_sim::UnitView, weapon: ContentKey, taken: f32) -> bool {
+    let Some(def) = db.weapon(weapon).filter(|w| !w.base.ignore_shield.unwrap_or(false)) else { return false };
+    match def.a1_special.map(|s| s.kind) {
+        None | Some(A1SpecialKind::ChainPulsar | A1SpecialKind::Mines | A1SpecialKind::EngineOverload) => a1_pool_up(db, view, unit, taken),
+        Some(A1SpecialKind::ShieldDisruptor) => db.unit(unit.def).is_some_and(|d| db.unit_features(d).a1_compat),
+        Some(_) => false,
+    }
 }
 
 /// The fraction of a unit as the view shows it: all its shield facings together, or on Armada I's single pool
@@ -421,9 +438,11 @@ pub(super) fn collect_hits(
     // none of the beams has landed yet, so the level before is the pool plus ALL of it, not only the beam's own.
     // INTERIM with #1068; a frame that runs several ticks adds back the earlier ticks' hits too.
     let mut taken: std::collections::BTreeMap<(EntityId, u8), f32> = std::collections::BTreeMap::new();
+    let mut pool_taken: std::collections::BTreeMap<EntityId, f32> = std::collections::BTreeMap::new();
     for ev in &hits {
-        if let SimEvent::Hit { target, facing, shield, .. } = ev {
+        if let SimEvent::Hit { target, facing, shield, hull, .. } = ev {
             *taken.entry((*target, (*facing).min(3))).or_default() += shield.to_f32().max(0.0);
+            *pool_taken.entry(*target).or_default() += hull.to_f32().max(0.0);
         }
     }
     for ev in hits {
@@ -437,8 +456,9 @@ pub(super) fn collect_hits(
             continue;
         }
         let Some(unit) = link.curr().unit(*target) else { continue };
-        let flash = a1_special_flash(&content.0, unit.def, *weapon);
-        if absorbed <= 0.0 && !(flash && hull.to_f32() > 0.0) {
+        let a1 = content.0.unit(unit.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
+        let flash = a1_flash(&content.0, link.curr(), unit, *weapon, hull.to_f32());
+        if absorbed <= 0.0 && !flash {
             continue;
         }
         let Some(body) = ctx.body(&link, *target, alpha, &offsets, None) else { continue };
@@ -453,7 +473,14 @@ pub(super) fn collect_hits(
             if ctx.lands_at_end(def) {
                 continue;
             }
-            fractions.0.push((*by, *weapon, *target, tick, beam_fraction_before(now, taken[&(*target, (*facing).min(3))], max)));
+            let before = if a1 {
+                // The same on Armada I's one pool, which the view and the hit hold as hull (measured: the cap has the
+                // level from before the beam's damage).
+                beam_fraction_before(unit.hull[0].to_f32(), pool_taken[target], unit.hull[1].to_f32())
+            } else {
+                beam_fraction_before(now, taken[&(*target, (*facing).min(3))], max)
+            };
+            fractions.0.push((*by, *weapon, *target, tick, before));
             continue;
         }
         // The side the shot came from: the reverse of a stock-drawn shot's flight, else toward the shooter (INTERIM).
@@ -491,21 +518,19 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
     for r in queue.0.drain(..) {
         let Some(def) = content.0.weapon(r.weapon) else { continue };
         let at_end = sta_sim::combat::weapons::lands_at_end(content.0.features(), def);
+        let a1 = link.curr().unit(r.target).and_then(|u| content.0.unit(u.def)).is_some_and(|d| content.0.unit_features(d).a1_compat);
         let f = r
             .fraction
             .or_else(|| match r.origin {
                 // Under `beam_damage_at_end` the sim has not applied the beam's damage when the cap is made: the pool of
                 // the side the hit will land on, as the view shows it now, is the level before it (#1068).
-                CapOrigin::Beam { .. } if at_end => beam_side_fraction(link.real_curr(), r.shooter, r.target),
-                CapOrigin::Beam { fired } => fractions.before(r.shooter, r.weapon, r.target, fired),
-                CapOrigin::Event => None,
+                CapOrigin::Beam { .. } if at_end && !a1 => beam_side_fraction(link.real_curr(), r.shooter, r.target),
+                CapOrigin::Beam { fired } if !at_end => fractions.before(r.shooter, r.weapon, r.target, fired),
+                CapOrigin::Beam { .. } | CapOrigin::Event => None,
             })
             // No record of the beam's hit (it was not delivered): the pool as the view shows it.
             .unwrap_or_else(|| {
-                link.curr().unit(r.target).map_or(0.0, |u| {
-                    let a1 = content.0.unit(u.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
-                    view_fraction(u, a1)
-                })
+                link.curr().unit(r.target).map_or(0.0, |u| view_fraction(u, a1))
             });
         cmds.spawn((
             ShieldCap {
