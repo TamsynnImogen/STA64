@@ -2,7 +2,8 @@
 //!
 //! STA64 can run a mission and still not do something the original does: an
 //! order with no seam, an edit the sim rejects, a spawn that fails. A mission
-//! end that follows from such a deviation is neither a win nor a loss. This
+//! loss that follows from such a deviation is not taken, and a win that does is
+//! marked as one ([`crate::api::a2`] `mission_end.rs`). This
 //! module follows the deviation, per object, instead of treating every
 //! unsupported call as poison.
 //!
@@ -33,10 +34,10 @@
 //!   a tainted handle, or a handle that never existed (0, never in a view)
 //!   while a handle-producing call has been a gap, or, for a team-wide count,
 //!   when a tainted handle belongs to a team the count covers.
-//! * `SucceedMission` / `FailMission` are blocked when a tainted read came
+//! * `SucceedMission` / `FailMission` are held back when a tainted read came
 //!   before the call. Reads are not tied to the rule that made the call, so
 //!   this over-blocks: a tainted read in an unrelated rule blocks a real end.
-//!   It never reports a win or a loss that rests on a tainted read it saw.
+//!   It never reports a loss, or a clean win, that rests on a tainted read it saw.
 //!
 //! * A gap call that changes the world with no object to name (`SetRelation`,
 //!   `SetPerceivedTeam`) taints every later read.

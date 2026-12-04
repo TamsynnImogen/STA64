@@ -449,3 +449,14 @@ fn the_default_cap_outlasts_a_held_cineractive() {
     let hold = u64::from(crate::cineractive::MAX_HOLD_SECS * sta_core::TICK_HZ);
     assert!(EndingOptions::new(CheatGame::A2).cap > hold);
 }
+
+#[test]
+fn a_held_back_win_ends_the_sequence_but_is_not_credited_as_clean() {
+    // The win step reads after a world-effect gap: the player would see a win, the check says why it is none of its own.
+    let held = script("", "", "").replace("VarOp('p_WIN', 'set', 0)", "A('NoteGap', 'CommandAllShips', 2) A('CountUnits', -1, 0)");
+    let (book, host) = book_and_host([held, good(), good()]);
+    let p = probe_mission(&host, None, &book, "federation", 0, &opts());
+    let t = &p.win_seq[0];
+    assert_eq!((t.ok, t.result), (false, Some(true)), "{t:?}");
+    assert!(t.note.contains("held back"), "{t:?}");
+}

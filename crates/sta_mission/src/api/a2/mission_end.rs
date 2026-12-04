@@ -8,13 +8,17 @@
 //! mission time and a null text.
 //!
 //! STA64 adds one rule of its own (details in [`crate::api::taint`]): an end is
-//! *blocked* when an earlier condition query read an object that a failed or
+//! *held back* when an earlier condition query read an object that a failed or
 //! unsupported call named (or a handle that never existed after a
 //! handle-producing call was a gap, or a team count over such an object). The
-//! end may then have been decided by a gap, not by the mission, so it is
-//! reported with its reason and is neither a win nor a loss
-//! ([`crate::runtime::MissionEndState::Blocked`]). With no such read the end
-//! stands, whatever else is unsupported.
+//! end may then have been decided by a gap, not by the mission. A held-back
+//! loss is not taken: the mission goes on
+//! ([`crate::runtime::MissionEndState::Blocked`], with the reason). A held-back
+//! win ends the mission as won at its time, for the player and the campaign,
+//! and stays told apart with its reason for logs and checks
+//! ([`crate::runtime::MissionEndState::HeldWin`]; STA64's decision, Cedric,
+//! 2026-12-04, #1445: a gap must not stop a campaign from being finished).
+//! With no such read the end stands, whatever else is unsupported.
 
 use mlua::{Lua, MultiValue, Table, Value};
 

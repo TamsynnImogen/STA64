@@ -125,7 +125,7 @@ fn a_gap_blocks_an_end_that_reads_the_missing_handle() {
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local h = A2.GetHandle('Cloud1') if not A2.IsAlive(h) then A2.SucceedMission(0, 0) end").unwrap();
     match rt.mission_end(5) {
-        MissionEndState::Blocked(why) => assert!(why.contains("IsAlive") && why.contains("GetHandle"), "{why}"),
+        MissionEndState::HeldWin(why) => assert!(why.contains("IsAlive") && why.contains("GetHandle"), "{why}"),
         other => panic!("{other:?}"),
     }
 }
@@ -144,11 +144,11 @@ fn a_gap_does_not_block_an_end_that_reads_only_live_objects() {
 fn pinned_over_block_a_gap_taints_a_later_read_of_a_sentinel_handle() {
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local _ = A2.GetHandle('Cloud1') local h = A2.GetHandle('Sentinel') if not A2.IsAlive(h) then A2.SucceedMission(0, 0) end").unwrap();
-    assert!(matches!(rt.mission_end(5), MissionEndState::Blocked(_)), "{:?}", rt.mission_end(5));
+    assert!(matches!(rt.mission_end(5), MissionEndState::HeldWin(_)), "{:?}", rt.mission_end(5));
     // The form is global, not by value: a nonzero handle that never existed is tainted as well.
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local _ = A2.GetHandle('Cloud1') if not A2.IsAlive(424242) then A2.SucceedMission(0, 0) end").unwrap();
-    assert!(matches!(rt.mission_end(5), MissionEndState::Blocked(_)), "{:?}", rt.mission_end(5));
+    assert!(matches!(rt.mission_end(5), MissionEndState::HeldWin(_)), "{:?}", rt.mission_end(5));
 }
 
 #[test]
