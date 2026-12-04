@@ -1,4 +1,4 @@
-//! The Armada I single-selection info panel (`infoSingle*` keys, read from data).
+//! The Armada I info panel (`infoSingle*` and `infoMulti*` keys, read from data).
 //!
 //! Drawn for one selected unit: the race icon (a bar and the race's emblem, read from the
 //! player's sprite table at run time, never shipped), the class and name labels, the wireframe,
@@ -7,12 +7,17 @@
 //! with its dot, coloured by the race's `crewYellowStatus` and `crewRedStatus`.
 //! The sprite bars are drawn clipped to their fill, so the art is the game's own.
 //!
-//! The resource bar follows the shared node feed. Multi-selection (`infoMulti*`) and the
-//! system icons (`infoSystem*`) are later
-//! packages; the Armada II group tiles are not used.
+//! The resource bar follows the shared node feed. The system icons (`infoSystem*`) are a later
+//! package.
+//!
+//! Drawn for several selected units: one tile per unit in selection order, eight at most, each
+//! with its wireframe, shield bar (craft and stations), energy bar (units with special energy)
+//! and crew dot (crewed units), and no text. Clicking is the shared `GroupTile` press: the unit
+//! alone, or out of the selection with Shift. Evidence: read from the executable (static);
+//! grid, bars, tooltips and clicks also measured.
 
 use bevy::{picking::Pickable, prelude::*};
-use sta_sim::{EntityId, Fixed};
+use sta_sim::{EntityId, Fixed, view::UnitView};
 
 use super::super::{
     infobar::InfoStyle,
@@ -20,13 +25,15 @@ use super::super::{
 };
 use crate::ui::hud::readouts::{self, Readout};
 use super::super::info::{StockBar, bar_colours, node, picture, place, readout, text, wireframe_layers_of};
+use super::super::super::panels::GroupTile;
 use crate::ui::{
     gui_sprites::{GuiImage, GuiImageSampling},
     hud::{
         layout::R,
-        model::{self, HudFeed, Info, Single},
+        model::{self, HudFeed, Info, Single, Tile},
     },
-    theme::Theme,
+    notices::Tooltip,
+    theme::{Theme, UiButton, WidgetState},
 };
 use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour};
 
@@ -109,16 +116,32 @@ impl Extra {
     }
 }
 
+/// Tiles of the multi-selection panel: the original makes eight and fills them from the first
+/// eight of the selection (read from the executable, static).
+const GROUP_SLOTS: usize = 8;
+
+fn pool_frac(v: [Fixed; 2]) -> f32 {
+    if v[1] > Fixed::ZERO { (v[0].to_f32() / v[1].to_f32()).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+fn extra_of(feed: &HudFeed, u: &UnitView) -> Extra {
+    Extra {
+        energy: u.energy.map(pool_frac),
+        crew: u.crew.map(|c| (c[0].to_f32() as i64, c[1].to_f32() as i64, pool_frac(c))),
+        race: feed.content.as_deref().and_then(|db| db.unit(u.def)).map(|d| d.race.clone()).unwrap_or_default(),
+    }
+}
+
 /// The extra values of a single selection, `None` for any other selection.
 pub(in crate::ui::hud) fn extra(feed: &HudFeed) -> Option<Extra> {
     let sel = feed.selected_units();
     let [u] = sel.as_slice() else { return None };
-    let frac = |v: [Fixed; 2]| if v[1] > Fixed::ZERO { (v[0].to_f32() / v[1].to_f32()).clamp(0.0, 1.0) } else { 0.0 };
-    Some(Extra {
-        energy: u.energy.map(frac),
-        crew: u.crew.map(|c| (c[0].to_f32() as i64, c[1].to_f32() as i64, frac(c))),
-        race: feed.content.as_deref().and_then(|db| db.unit(u.def)).map(|d| d.race.clone()).unwrap_or_default(),
-    })
+    Some(extra_of(feed, u))
+}
+
+/// The shapes of the units the panel draws: the one selected unit, or the group's tiles.
+pub(in crate::ui::hud) fn shapes(feed: &HudFeed, style: &InfoStyle) -> Vec<Shape> {
+    feed.selected_units().into_iter().take(GROUP_SLOTS).map(|u| extra_of(feed, u).shape(style)).collect()
 }
 
 /// Emblem sprite candidates for a race name or stem (`federation`, `fed`, ...).
@@ -177,14 +200,91 @@ fn sprite_bar(
         .id()
 }
 
-/// The panel's dynamic content: the resource strip, and for one selected unit its card.
+/// The panel's dynamic content: the resource strip, and the selected unit's card or the group's
+/// tiles.
 pub(in crate::ui::hud) fn spawn(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme, style: &InfoStyle, strings: Option<&crate::ui::i18n::Strings>) {
     super::super::info::spawn_resource(commands, root, layout, feed, theme);
     let Some(area) = layout.panel("info") else { return };
     let origin = Vec2::new(area.x, area.y);
-    let Info::Single(single) = model::info(feed) else { return };
-    let extra = extra(feed).unwrap_or_default();
-    single_card(commands, root, layout, feed, theme, style, origin, &single, &extra, strings);
+    match model::info(feed) {
+        Info::None => {}
+        Info::Single(single) => {
+            let extra = extra(feed).unwrap_or_default();
+            single_card(commands, root, layout, feed, theme, style, origin, &single, &extra, strings);
+        }
+        Info::Group(tiles) => {
+            for (slot, tile) in tiles.iter().take(GROUP_SLOTS).enumerate() {
+                group_tile(commands, root, layout, feed, style, origin, slot, tile);
+            }
+        }
+    }
+}
+
+/// One tile: `infoMultiShipIcon_<slot>` in the panel, its parts placed from the tile's corner.
+/// The sprite names used when the sheet's keys are absent are the original's own defaults (read
+/// from the executable, static).
+#[allow(clippy::too_many_arguments)]
+fn group_tile(
+    commands: &mut Commands,
+    root: Entity,
+    layout: &StockLayout,
+    feed: &HudFeed,
+    style: &InfoStyle,
+    origin: Vec2,
+    slot: usize,
+    tile: &Tile,
+) {
+    let cell_key = format!("infoMultiShipIcon_{slot}");
+    let Some(cell) = layout.at(origin, &cell_key) else { return };
+    let Some(unit) = feed.view.unit(tile.id) else { return };
+    let def = feed.content.as_deref().and_then(|db| db.unit(unit.def));
+    let extra = extra_of(feed, unit);
+    let mut tip = Tooltip::new(tile.name.clone());
+    if let Some(details) = def.and_then(|d| d.raw.str("verboseTooltip")) {
+        tip = tip.verbose(details).stock_class_details();
+    }
+    let hit = commands.spawn((GroupTile(tile.id), UiButton, WidgetState::Normal, tip, node(cell), ChildOf(root))).id();
+    // Without this the widget painter would fill the hit area.
+    commands.entity(hit).remove::<BackgroundColor>();
+    let within = |key: &str| {
+        layout.at_within(origin, &cell_key, key).map(|r| R::new(r.x - cell.x, r.y - cell.y, r.w, r.h))
+    };
+    if let (Some(def), Some(r)) = (def, within("infoMultiWireframeIconArea")) {
+        wireframe_layers_of(commands, hit, r, &def.model, Some(tile.id), None, None);
+    }
+    // Craft and stations have the bar; a mineable node does not.
+    if def.is_none_or(|d| crate::ui::hud::status::node_slot(d).is_none())
+        && let Some(r) = within("infoMultiShieldBarArea")
+    {
+        let name = layout.name("infoMultiShieldBar").unwrap_or("small_shield_bar");
+        // As on the single card: the hull fraction stands in when the unit has no shields.
+        let (value, kind, readout) = match tile.shield {
+            Some(s) => (s, StockBar::GroupShield(tile.id, r.w), Readout::Shields),
+            None => (tile.hull, StockBar::Group(tile.id, r.w), Readout::Hull),
+        };
+        let colours = bar_colours(layout, &["infoMultiShieldBarDisableColor"], &["infoMultiShieldBarColor"], shield_tint(value));
+        let bar = sprite_bar(commands, hit, r, name, value, colours, kind);
+        readouts::at(commands, hit, r, tile.id, readout);
+        if layout.colour("infoMultiShieldBarColor").is_none() {
+            commands.entity(bar).insert(LiveTint::Shield(tile.id));
+        }
+    }
+    if unit.energy.is_some_and(|e| e[1] > Fixed::ZERO)
+        && let (Some(energy), Some(r)) = (extra.energy, within("infoMultiEnergyBarArea"))
+    {
+        let name = layout.name("infoMultiEnergyBar").unwrap_or("small_energy_bar");
+        let colours = bar_colours(layout, &["infoMultiEnergyBarDisableColor"], &["infoMultiEnergyBarColor"], Color::WHITE);
+        sprite_bar(commands, hit, r, name, energy, colours, StockBar::GroupEnergy(tile.id, r.w));
+        readouts::at(commands, hit, r, tile.id, Readout::Energy);
+    }
+    if unit.crew.is_some_and(|c| c[1] > Fixed::ZERO)
+        && let (Some((_, _, ratio)), Some(r)) = (extra.crew, within("infoMultiCrewDotArea"))
+    {
+        let name = layout.name("infoMultiCrewDot").unwrap_or("small_crew_dot");
+        let colour = style.color(&extra.race, Some(ratio));
+        // No tooltip of its own: over the dot the tile's shows (measured).
+        commands.entity(hit).with_child((node(r), Pickable::IGNORE, GuiImage::new(name).with_color(colour)));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

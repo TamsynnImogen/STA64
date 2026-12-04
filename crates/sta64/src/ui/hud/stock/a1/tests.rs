@@ -20,7 +20,9 @@ use crate::ui::hud::{
     model::{Act, Look, Page, TargetMode, UnitOrder},
     panels::GridCell,
 };
-use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, theme::click};
+use super::super::info::StockBar;
+use crate::ui::hud::panels::GroupTile;
+use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, sprite_font::SpriteText, theme::click};
 
 /// An authored sheet in Armada I's key family, on the 640 x 480 canvas.
 const CFG: &str = "\
@@ -61,6 +63,22 @@ speedSingleButtonArea = 10 6 24 20
 speedSeparatorArea = 10 6 6 30
 speedSingleButtonGap = 5
 speedSeparator = \"sep_sprite\"
+infoMultiShipIcon_0 = 20 10 44 40
+infoMultiShipIcon_1 = 70 10 44 40
+infoMultiShipIcon_2 = 120 10 44 40
+infoMultiShipIcon_3 = 170 10 44 40
+infoMultiShipIcon_4 = 20 58 44 40
+infoMultiShipIcon_5 = 70 58 44 40
+infoMultiShipIcon_6 = 120 58 44 40
+infoMultiShipIcon_7 = 170 58 44 40
+infoMultiShieldBar = \"multi_shield\"
+infoMultiShieldBarArea = 1 2 40 3
+infoMultiEnergyBar = \"multi_energy\"
+infoMultiEnergyBarArea = 1 35 40 3
+infoMultiEnergyBarColor = 1 0 1
+infoMultiCrewDot = \"multi_dot\"
+infoMultiCrewDotArea = 38 30 4 4
+infoMultiWireframeIconArea = 3 4 32 30
 ";
 
 /// Authored slots: not the install's numbers.
@@ -918,4 +936,134 @@ fn alert_buttons_send_the_order_and_light_the_level_in_the_view() {
     app.update();
     app.update();
     assert_eq!(lit(&mut app), [AlertState::Yellow]);
+}
+
+/// `count` fixture cruisers, all selected; the first has special energy and a crew, the others
+/// neither.
+fn group_feed(count: u32) -> HudFeed {
+    let db = Arc::new(sta_content::fake::db());
+    let units: Vec<String> = (1..=count)
+        .map(|id| format!("{{ id: {id}, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{{ at: 0, pos: {{ x: {id}00, y: 0, z: 0 }} }}] }}"))
+        .collect();
+    let mut source = ScriptedSource::from_json5(&format!("{{ units: [{}] }}", units.join(",")), &db).unwrap();
+    let mut view = (*source.step(&[]).view).clone();
+    for unit in &mut view.units {
+        (unit.energy, unit.crew) = if unit.id == EntityId(1) {
+            (Some([30, 120].map(Fixed::from_int)), Some([9, 10].map(Fixed::from_int)))
+        } else {
+            (None, None)
+        };
+    }
+    HudFeed { view: Arc::new(view), player: PlayerId(1), selected: (1..=count).map(EntityId).collect(), content: Some(db), ..Default::default() }
+}
+
+fn group_app(count: u32) -> App {
+    let mut app = rail_app(group_feed(count));
+    app.world_mut().resource_mut::<Selection>().0 = (1..=count).map(EntityId).collect();
+    app
+}
+
+/// The tiles by unit id.
+fn tiles(app: &mut App) -> Vec<(u32, Entity)> {
+    let mut found: Vec<_> = app.world_mut().query::<(&GroupTile, Entity)>().iter(app.world()).map(|(t, e)| (t.0.0, e)).collect();
+    found.sort_unstable();
+    found
+}
+
+/// A tile's drawn sprites and its live bars, from all its descendants.
+fn parts(app: &mut App, tile: Entity) -> (Vec<(String, R)>, Vec<(StockBar, Val)>) {
+    let (mut images, mut bars) = (Vec::new(), Vec::new());
+    let mut stack = vec![tile];
+    while let Some(entity) = stack.pop() {
+        let world = app.world();
+        if let (Some(image), Some(n)) = (world.get::<GuiImage>(entity), world.get::<Node>(entity))
+            && let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) = (n.left, n.top, n.width, n.height)
+        {
+            images.push((image.names.first().cloned().unwrap_or_default(), R::new(x, y, w, h)));
+        }
+        if let (Some(bar), Some(n)) = (world.get::<StockBar>(entity), world.get::<Node>(entity)) {
+            bars.push((*bar, n.width));
+        }
+        stack.extend(world.get::<Children>(entity).into_iter().flat_map(|c| c.iter()));
+    }
+    (images, bars)
+}
+
+#[test]
+fn a_group_draws_one_tile_per_unit_at_the_sheet_keys() {
+    let mut app = group_app(2);
+    let layout = StockLayout::for_aspect(&layout_cfg(), 4.0 / 3.0);
+    let panel = layout.panel("info").unwrap();
+    let origin = Vec2::new(panel.x, panel.y);
+    let tiles = tiles(&mut app);
+    assert_eq!(tiles.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2]);
+    for (slot, &(_, tile)) in tiles.iter().enumerate() {
+        let cell = layout.at(origin, &format!("infoMultiShipIcon_{slot}")).unwrap();
+        let n = app.world().get::<Node>(tile).unwrap();
+        assert_eq!((n.left, n.top, n.width, n.height), (Val::Px(cell.x), Val::Px(cell.y), Val::Px(cell.w), Val::Px(cell.h)));
+    }
+    let (images, bars) = parts(&mut app, tiles[0].1);
+    let at = |name: &str| images.iter().find(|(n, _)| n == name).map(|i| i.1);
+    // Parts sit at their authored offsets from the tile's corner.
+    let s = layout.scale;
+    for (name, x, y) in [("multi_shield", 1.0, 2.0), ("multi_energy", 1.0, 35.0), ("multi_dot", 38.0, 30.0)] {
+        let r = at(name).unwrap_or_else(|| panic!("{name} missing: {images:?}"));
+        // The bar's fill image sits at the corner of its own track.
+        let r = images.iter().filter(|(n, _)| n == name).map(|i| i.1).find(|r| r.x > 0.0).unwrap_or(r);
+        assert!((r.x - x * s).abs() <= 1.0 && (r.y - y * s).abs() <= 1.0, "{name}: {r:?} at scale {s}");
+    }
+    let wire = images.iter().filter(|(_, r)| (r.w - 32.0 * s).abs() <= 1.0 && (r.h - 30.0 * s).abs() <= 1.0).count();
+    assert_eq!(wire, 5, "the five wireframe layers: {images:?}");
+    assert!(bars.iter().any(|(b, _)| matches!(b, StockBar::GroupEnergy(EntityId(1), _))));
+    // The unit without special energy or crew has neither bar nor dot.
+    let (images, bars) = parts(&mut app, tiles[1].1);
+    assert!(images.iter().any(|(n, _)| n == "multi_shield"));
+    assert!(!images.iter().any(|(n, _)| n == "multi_energy" || n == "multi_dot"), "{images:?}");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(app.world_mut().query::<&SpriteText>().iter(app.world()).filter(|t| t.text.contains("fx_") || t.text.contains('/')).count(), 0, "tiles carry no captions");
+}
+
+#[test]
+fn a_group_larger_than_the_panel_fills_the_first_eight_tiles() {
+    let mut app = group_app(11);
+    assert_eq!(tiles(&mut app).iter().map(|t| t.0).collect::<Vec<_>>(), (1..=8).collect::<Vec<_>>());
+}
+
+#[test]
+fn group_bars_follow_the_units_and_a_tile_click_narrows_the_selection() {
+    let mut app = group_app(3);
+    let tile = tiles(&mut app)[0].1;
+    let fraction = |app: &mut App, energy: bool| {
+        parts(app, tile).1.into_iter().find_map(|(bar, width)| match (bar, width) {
+            (StockBar::GroupEnergy(_, w), Val::Px(now)) if energy => Some(now / w),
+            (StockBar::Group(_, w) | StockBar::GroupShield(_, w), Val::Px(now)) if !energy => Some(now / w),
+            _ => None,
+        }).unwrap()
+    };
+    assert_eq!(fraction(&mut app, true), 0.25);
+    let mut view = (*app.world().resource::<HudFeed>().view).clone();
+    view.units[0].energy = Some([90, 120].map(Fixed::from_int));
+    view.units[0].shields = [[Fixed::ZERO; 2]; 4];
+    view.units[0].hull = [50, 100].map(Fixed::from_int);
+    app.world_mut().resource_mut::<HudFeed>().view = Arc::new(view);
+    app.update();
+    app.update();
+    let tile = tiles(&mut app)[0].1;
+    let fraction = |app: &mut App| parts(app, tile).1;
+    for (bar, width) in fraction(&mut app) {
+        let want = match bar {
+            StockBar::GroupEnergy(_, w) => 0.75 * w,
+            StockBar::Group(_, w) => 0.5 * w,
+            _ => panic!("an unexpected bar"),
+        };
+        assert_eq!(width, Val::Px(want));
+    }
+
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+    press(&mut app, tile);
+    assert_eq!(app.world().resource::<Selection>().0, [EntityId(2), EntityId(3)], "Shift takes the unit out");
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+    let tile = tiles(&mut app).into_iter().find(|t| t.0 == 3).unwrap().1;
+    press(&mut app, tile);
+    assert_eq!(app.world().resource::<Selection>().0, [EntityId(3)], "a plain click keeps only it");
 }
