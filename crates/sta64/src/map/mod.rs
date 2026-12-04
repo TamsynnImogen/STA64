@@ -82,6 +82,7 @@ pub struct MapSeat(pub Option<u8>);
 
 /// The sim's content, loaded once per mount: the database and the ODF index its
 /// map conversions resolve scenery through.
+#[derive(Clone)]
 pub(crate) struct SimContent {
     pub(crate) db: Arc<ContentDb>,
     pub(crate) index: Arc<OdfIndex>,
@@ -266,6 +267,24 @@ pub(crate) fn resource_pick_radius(r: f32) -> f32 {
     if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
 }
 
+pub(crate) fn match_map_path(vfs: &sta_vfs::Vfs, name: &str) -> String {
+    let bzn = format!("bzn/{name}.bzn");
+    if vfs.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
+}
+
+fn read_match_map(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring: bool,
+) -> Result<(sta_bzn::Map, Option<Vec<u8>>), String> {
+    if !authoring && content.profile() == sta_content::Profile::Sta2Classic
+        && let Some(seed) = crate::game::random_map::seed(name)
+    {
+        return Ok((crate::game::random_map::generate(vfs, index, content, seed), None));
+    }
+    let bytes = crate::editor::read_map(vfs, path)?;
+    let map = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
+    Ok((map, Some(bytes)))
+}
+
 /// What the sim is made from: the BZN converted to a `MapDef` (CON-07), a `GameSetup`
 /// over it and the mount's content, and the sim from that (`Sim::from_setup`).
 pub(crate) struct SimSide {
@@ -285,6 +304,27 @@ pub(crate) struct SimSide {
 pub(crate) struct MissionSide {
     pub(crate) handle: crate::game::mission_host::MissionHandle,
     pub(crate) local: Option<crate::game::LocalRace>,
+}
+
+/// Parsed layout and authoritative match state, prepared without touching render ECS or the GPU.
+pub(crate) struct PreparedMatch {
+    pub(crate) map: sta_bzn::Map,
+    pub(crate) bytes: Option<Vec<u8>>,
+    side: SimSide,
+}
+
+pub(crate) fn prepare_match(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, cached: &SimContent, selected: &ActiveMatch,
+    mission: Option<&crate::game::mission_host::MissionLaunch>,
+) -> Result<PreparedMatch, String> {
+    let (map, bytes) = read_match_map(vfs, name, path, &cached.index, &cached.db, false)?;
+    let content = with_map_tech_tree(cached.db.clone(), vfs, &map.tech_tree_file, name, false);
+    let side = if let Some(launch) = mission {
+        build_mission_sim(&map, name, &content, &cached.index, vfs, &cached.races, launch)
+    } else {
+        instant_action_side(&map, name, content, &cached.index, vfs, &cached.races, selected)
+    };
+    Ok(PreparedMatch { map, bytes, side })
 }
 
 /// The content with the tech tree the map names for its game: the mount's default tree when the map
@@ -371,6 +411,16 @@ pub(crate) fn build_sim(
     }
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
     SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
+}
+
+fn instant_action_side(
+    map: &sta_bzn::Map, name: &str, content: Arc<ContentDb>, index: &OdfIndex, vfs: &sta_vfs::Vfs,
+    races: &sta_content::Races, active: &ActiveMatch,
+) -> SimSide {
+    let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
+    let mut side = build_instant_action(converted.map, content, races, active);
+    side.warnings.extend(converted.warnings);
+    side
 }
 
 /// The setup screen already resolved every participant, team and option.
@@ -541,6 +591,7 @@ pub type MainCamera = (
     Without<BackgroundCamera>,
     Without<crate::render::action_camera::ActionCamera>,
     Without<crate::ui::bridge_scene::view::BridgeCamera>,
+    Without<crate::frontend::loading::LoadingCamera>,
 );
 
 #[derive(Component)]
@@ -688,7 +739,9 @@ impl Plugin for MapPlugin {
                             .or_else(resource_exists::<crate::sim_link::SimHeld>)
                             .or_else(not(crate::editor::play_mode)),
                     ),
-                    input,
+                    input.run_if(crate::ui::ingame_menu::menu_closed)
+                        .run_if(crate::cheats::input::game_input_free)
+                        .run_if(not(crate::ui::presentation::cutscene_running)),
                     rebuild.in_set(MapRebuild),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
@@ -888,13 +941,13 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>) {
+fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
     }
     // A match stays on its map: the browser's keys are the map viewer's.
-    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none();
+    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none() && seat.is_none_or(|seat| seat.0.is_none());
     let step = [
         (KeyCode::ArrowRight, 1),
         (KeyCode::ArrowLeft, -1),
@@ -909,7 +962,8 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
         browser.index = (browser.index as isize + s).rem_euclid(n) as usize;
         browser.dirty = true;
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
+    if crate::input::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -954,14 +1008,16 @@ fn radar_camera(
     feed.camera = Some(out);
 }
 
-/// WASD and the window edges move the camera's focus over the map plane; the
-/// focus stays over the map and the zoom within its size.
+/// The window edges and camera keys move the focus over the map plane.
+/// The browser uses WASD; a match or editor playtest uses the arrows.
+#[allow(clippy::type_complexity)]
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     limits: Res<CameraLimits>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
     // A script's camera shot may sit outside the player's overview heights.
@@ -974,12 +1030,18 @@ fn pan_keys(
             if c.y <= b { 1.0 } else if c.y >= ht - b { -1.0 } else { 0.0 },
         ))
     });
+    let pan = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
+        [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowRight, KeyCode::ArrowLeft]
+    } else {
+        [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
+    };
+    let keyboard_pan = crate::input::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
         let mut d = Vec3::ZERO;
-        for (k, v) in [(KeyCode::KeyW, fwd), (KeyCode::KeyS, -fwd), (KeyCode::KeyD, right), (KeyCode::KeyA, -right)] {
-            if keys.pressed(k) {
+        for (k, v) in pan.into_iter().zip([fwd, -fwd, right, -right]) {
+            if keyboard_pan && keys.pressed(k) {
                 d += v;
             }
         }
@@ -1084,7 +1146,9 @@ fn rebuild(
     tables: Res<SpriteTables>,
     teams: Res<TeamColours>,
     mut orbit: Query<&mut Orbit>,
-    (state, editing_map): (MapState, Option<Res<crate::editor::EditorLoad>>),
+    (state, editing_map, mut deployment): (
+        MapState, Option<Res<crate::editor::EditorLoad>>, Option<ResMut<crate::frontend::deployment::Deployment>>,
+    ),
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
@@ -1110,34 +1174,34 @@ fn rebuild(
         browser.info = "No maps under bzn/".into();
         return;
     };
+    let mut prepared_side = None;
+    let mut read_match_map = |vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring| {
+        match deployment.as_mut().and_then(|d| d.take_map(path)) {
+            Some(Ok(prepared)) => {
+                prepared_side = Some(prepared.side);
+                Ok((prepared.map, prepared.bytes))
+            }
+            Some(Err(error)) => Err(error),
+            None => self::read_match_map(vfs, name, path, index, content, authoring),
+        }
+    };
     let header = format!("{name}  ({}/{})", browser.index + 1, browser.maps.len());
     let authoring = editor_path.is_some();
-    let path = editor_path.unwrap_or_else(|| {
-        let bzn = format!("bzn/{name}.bzn");
-        if vfs.0.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
-    });
-    let bytes = match crate::editor::read_map(&vfs.0, &path) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            catalogue.report("Cannot open map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
-    let mut map = match sta_bzn::parse(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            catalogue.report("Cannot read map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
+    let path = editor_path.unwrap_or_else(|| match_map_path(&vfs.0, &name));
     // The sim's side: the mount's content, the map converted to a `MapDef`, a
     // `GameSetup` and the sim from it.
     let (content, index, races) = match catalogue.content(&vfs.0) {
         Ok(c) => (c.db.clone(), c.index.clone(), c.races.clone()),
         Err(e) => {
             browser.info = format!("{header}\ncontent: {e}");
+            return;
+        }
+    };
+    let (mut map, source_bytes) = match read_match_map(&vfs.0, &name, &path, &index, &content, authoring) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            catalogue.report("Cannot load map", &format!("{path}: {error}"));
+            browser.info = format!("{header}\n{error}");
             return;
         }
     };
@@ -1150,7 +1214,10 @@ fn rebuild(
     }
     // The game plays with the tech tree its map names (`techTreeFilename`); a tree the install lacks
     // leaves the default one, with a log line.
-    let content = with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some());
+    let content = prepared_side.as_ref().map_or_else(
+        || with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some()),
+        |side| side.setup.content.clone(),
+    );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
@@ -1170,15 +1237,10 @@ fn rebuild(
         None => None,
     };
     let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } =
-        match (side, mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
+        match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
             (Some(side), _, _, _) => side,
             (None, Some(launch), _, _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
-            (None, None, Some(active), _) => {
-                let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
-                let mut side = build_instant_action(converted.map, content.clone(), &races, active);
-                side.warnings.extend(converted.warnings);
-                side
-            }
+            (None, None, Some(active), _) => instant_action_side(&map, &name, content.clone(), &index, &vfs.0, &races, active),
             (None, None, None, Some(launch)) => {
                 if launch.scene.map_objects() == sta_bench::parse::scene::MapObjects::Strip {
                     map.objects.clear();
@@ -1240,7 +1302,9 @@ fn rebuild(
     // HUD reads them). A map without names gives an empty table.
     let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of(&map, sim.labels.iter().map(|(id, l)| (id, l.as_str())));
     let mut placed = Placed::of(&sim);
-    if authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)) {
+    if let Some(bytes) = source_bytes
+        && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
+    {
         let mut source_placements = Placed::of(&sim);
         let ids = map.objects.iter().enumerate().filter_map(|(index, object)| {
             let key = content.key(&object.odf)?;
@@ -1924,15 +1988,19 @@ fn fps(
     }
 }
 
-fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, mut q: Query<&mut Text, With<MapHud>>) {
+fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>, mut q: Query<&mut Text, With<MapHud>>) {
     if !browser.is_changed() {
         return;
     }
-    let keys = if skirmish.is_some() || instant.is_some() { "" } else { "Left/Right map  PgUp/PgDn x10  " };
+    let camera = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
+        "arrow keys pan  Home reset"
+    } else {
+        "Left/Right map  PgUp/PgDn x10  WASD pan  R reset"
+    };
     for mut t in &mut q {
         t.0 = format!(
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move  Space stop\n\
-             {keys}Tab icons  WASD pan  middle-drag orbit  wheel zoom  R reset  F11 hide this",
+             {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this",
             env!("CARGO_PKG_VERSION"),
             browser.mount_summary,
             browser.info

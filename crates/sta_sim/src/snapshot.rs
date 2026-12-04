@@ -118,8 +118,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// with an empty tally.
 /// Format 72 (#1482) appends the Armada I asteroid belts: each moving field's path, offset and place
 /// on it (the fields' live centres are the regions' own). 50 to 71 load with none.
-/// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 72;
+/// Format 73 appends guided repair docking and departures, priority repairs, combat patterns
+/// and Ferengi encounter state. Earlier snapshots load with those records empty.
+pub const FORMAT_VERSION: u16 = 73;
+type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
+const PRE_PARITY_FORMAT: u16 = 72;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -221,7 +224,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -688,6 +691,9 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.wormhole_transit.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.latinum_traded_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.belts.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.repairs.dock_motions()).expect("snapshot serialises"));
+        let attack_modes: Vec<_> = self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
+        out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
         out
     }
 
@@ -702,7 +708,9 @@ impl Sim {
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
             format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
-                || format < FORMAT_VERSION && db.matches_pre_damaged_scan_hash(saved)
+                || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
+                || format <= PRE_PARITY_FORMAT && db.matches_pre_repair_dock_hash(saved)
+                || format <= PRE_WORMHOLE_LINKS_FORMAT && db.matches_pre_damaged_scan_hash(saved)
         });
         if saved != given && !legacy_hash() {
             return Err(SnapshotError::ContentMismatch { saved, given });
@@ -908,6 +916,17 @@ impl Sim {
         } else {
             (None, rest)
         };
+        let (repair_motions, rest): (crate::repair::DockMotionsRec, _) = if format > PRE_PARITY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let ((priority_repair, attack_modes, ferengi), rest): (CommandPolicyRec, _) =
+            if format > PRE_PARITY_FORMAT {
+                postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+            } else {
+                (CommandPolicyRec::default(), rest)
+            };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -1045,9 +1064,10 @@ impl Sim {
         if scripted.to_rows().iter().any(|(id, j)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft) || matches!(j, crate::orders::Job::Patrol { points, leg } if points.len() < 2 || *leg >= points.len())) {
             return Err(SnapshotError::Corrupt("scripted order entity is not a craft or a patrol has no loop".into()));
         }
-        // A guard's ward is another craft or a station of the snapshot (LUA-39, #1474).
-        if scripted.to_rows().iter().any(|(id, j)| matches!(j, crate::orders::Job::Guard { ward } if ward == id || units.get(*ward).is_none_or(|u| !matches!(u.kind, EntityKind::Craft | EntityKind::Station)))) {
-            return Err(SnapshotError::Corrupt("guard order of a craft that is its own ward or whose ward is no craft or station".into()));
+        if scripted.to_rows().iter().any(|(id, j)| matches!(j, crate::orders::Job::Guard { ward }
+            if ward == id || units.get(*ward).is_none_or(|u| !crate::orders::can_guard(content.as_deref(), u.kind, u.def))))
+        {
+            return Err(SnapshotError::Corrupt("guard order has an invalid ward".into()));
         }
         let relations = crate::relations::Relations::from_rows(&relation_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let switches = crate::switches::SwitchTable::from_rows(switch_rows).ok_or_else(|| corrupt("switch rows"))?;
@@ -1117,6 +1137,7 @@ impl Sim {
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
+        let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), b.tick).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
         let mut sim = Sim {
             tick: b.tick,
             rng: Rng(b.rng),
@@ -1166,6 +1187,8 @@ impl Sim {
             mission_switches,
             groups,
             dying,
+            ferengi,
+            attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -1192,6 +1215,14 @@ impl Sim {
                 }
             }
         }
+        if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
+            return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
+        }
+        if !sim.repairs.restore_priority(priority_repair) || sim.attack_modes.iter().any(|(id, _)| {
+            sim.units.get(id).is_none_or(|u| u.kind != EntityKind::Craft)
+        }) {
+            return Err(corrupt("command policy"));
+        }
         sim.refresh_seat_rules();
         // Format 62 stores the same fields, with Roots level-2 shield capacity applied.
         sim.restore_ship_upgrade_memo(format <= PRE_STOCK_SPECIALS_FORMAT);
@@ -1209,11 +1240,7 @@ pub(crate) fn idle_seats_tail(bytes: &[u8]) -> usize {
 /// Test helper: `bytes` as format 63 wrote them (no wormhole links record).
 #[cfg(test)]
 pub(crate) fn without_wormhole_links(bytes: &[u8]) -> Vec<u8> {
-    let mut parts = chain::split(bytes);
-    parts.truncate(chain::IDLE_SEATS - 1);
-    let mut out = parts.concat();
-    out[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
-    out
+    chain::legacy(bytes, chain::WORMHOLE_LINKS, PRE_WORMHOLE_LINKS_FORMAT)
 }
 
 /// Test helper: `bytes` as format 65 wrote them (no region state record, nor the ones after it).
@@ -1226,18 +1253,18 @@ pub(crate) fn without_region_states(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Test helper: `bytes` as format 66 wrote them (no wormhole transit record or later records).
+#[cfg(test)]
+pub(crate) fn without_wormhole_transit(bytes: &[u8]) -> Vec<u8> {
+    chain::legacy(bytes, chain::WORMHOLE_TRANSIT, PRE_WORMHOLE_TRANSIT_FORMAT)
+}
+
 /// Test helper: `bytes` as format 71 wrote them (no asteroid belts record).
 #[cfg(test)]
 pub(crate) fn without_belts(bytes: &[u8]) -> Vec<u8> {
     let mut out = chain::before(bytes, chain::BELTS);
     out[4..6].copy_from_slice(&PRE_ASTEROID_BELTS_FORMAT.to_le_bytes());
     out
-}
-
-/// Test helper: `bytes` cut into its records.
-#[cfg(test)]
-pub(crate) fn chain_parts(bytes: &[u8]) -> Vec<Vec<u8>> {
-    chain::split(bytes)
 }
 
 /// Test helper: `bytes` with the colony record replaced.
@@ -1276,7 +1303,7 @@ mod scripted_tests;
 
 #[cfg(test)]
 #[path = "snapshot/chain.rs"]
-mod chain;
+pub(crate) mod chain;
 
 #[cfg(test)]
 #[path = "snapshot/confinement_tests.rs"]

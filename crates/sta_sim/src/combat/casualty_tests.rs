@@ -22,6 +22,8 @@ fn num(v: Fixed) -> f64 {
 /// Systems in `system_hit_points` order: engines, weapons, shield generator, life support, sensors.
 #[derive(Clone)]
 struct Cfg {
+    profile: Profile,
+    ignore_shield: bool,
     on: bool,
     protection: Option<f64>,
     cfg_protection: Option<f64>,
@@ -39,6 +41,8 @@ struct Cfg {
 impl Default for Cfg {
     fn default() -> Cfg {
         Cfg {
+            profile: Profile::Sta2Classic,
+            ignore_shield: false,
             on: true,
             protection: None,
             cfg_protection: Some(0.8),
@@ -58,12 +62,14 @@ impl Default for Cfg {
 const PHASER: OrdnanceCrewLoss = OrdnanceCrewLoss { threshold: Fixed::from_int(25), shield: Fixed::from_bits(858_993_459), hull: Fixed::from_bits(429_496_730) };
 
 fn db(c: &Cfg) -> Arc<ContentDb> {
-    let mut features = Profile::Sta2Classic.features();
+    let mut features = c.profile.features();
     features.crew_loss_on_hit = c.on;
-    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(features);
+    let mut b = ContentDb::builder().profile(c.profile).features(features);
     let mut u = UnitDef::new("ship", "craft");
     u.hull = Fixed::from_int(100_000);
-    u.shields.max = Fixed::from_int(100_000);
+    if c.profile != Profile::Sta1Classic {
+        u.shields.max = Fixed::from_int(100_000);
+    }
     u.crew = fx(c.crew);
     u.maximum_crew = Some(fx(c.crew));
     u.sane_crew_loss = c.sane;
@@ -76,6 +82,7 @@ fn db(c: &Cfg) -> Arc<ContentDb> {
     b = b.unit(u);
     let mut w = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
     w.crew_loss = c.loss;
+    w.base.ignore_shield = c.ignore_shield.then_some(true);
     w.damage_variance = fx(c.variance);
     let mut rules = Rules::default();
     rules.cfg.shield_damage_protection = c.cfg_protection.map(fx);
@@ -111,6 +118,43 @@ fn hull(sim: &Sim, id: EntityId) -> f64 {
 
 fn near(a: f64, b: f64, tol: f64) {
     assert!((a - b).abs() <= tol, "{a} vs {b} (+-{tol})");
+}
+
+#[test]
+fn armada_one_applies_the_shield_crew_law_to_its_health_pool() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), ..Cfg::default() });
+    let (mut sim, id) = sim(&content, 1);
+    hit(&mut sim, &content, id, 70.0);
+    near(hull(&sim, id), 99_930.0, 0.001);
+    near(crew(&sim, id), 226.5, 0.001);
+}
+
+#[test]
+fn armada_one_shield_bypassing_hits_can_disable_a_subsystem() {
+    let content = db(&Cfg {
+        profile: Profile::Sta1Classic,
+        ignore_shield: true,
+        hp: 14.0,
+        hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0],
+        crew_loss: [10.0, 0.0, 0.0, 0.0, 0.0],
+        ..Cfg::default()
+    });
+    let (mut sim, id) = sim(&content, 1);
+    hit(&mut sim, &content, id, 70.0);
+    near(hull(&sim, id), 100_000.0, 0.001);
+    near(crew(&sim, id), 224.0, 0.001);
+    assert!(sim.units.get(id).unwrap().flags.contains(UnitFlags::ENGINES_OFF));
+}
+
+#[test]
+fn armada_one_health_can_reach_zero_before_another_hit_kills() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), loss: None, ..Cfg::default() });
+    let (mut sim, id) = sim(&content, 1);
+    sim.units.get_mut(id).unwrap().hull[0] = fx(70.0);
+    hit(&mut sim, &content, id, 70.0);
+    assert_eq!(sim.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
+    hit(&mut sim, &content, id, 1.0);
+    assert_eq!(sim.units.get(id).unwrap().hull[0], Fixed::ZERO);
 }
 
 #[test]

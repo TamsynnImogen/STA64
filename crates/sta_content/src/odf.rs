@@ -443,7 +443,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         });
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
             s, odf, ord.as_deref(), profile == Profile::Sta1Classic || a1_module,
-            matches!(profile, Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) && !a1_module,
+            profile.is_armada2() && !a1_module,
             &mut warnings,
         );
         if let Some(replace) = &def.replace {
@@ -569,7 +569,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             def.a1_officer_upgrade_gain = Some(officer_integer(&file, odf, "officerGain", 15, 1_000_000, &mut warnings));
         }
         let mut native = Overrides::default();
-        if matches!(profile, Profile::Fo4 | Profile::Native)
+        if matches!(profile, Profile::Fo4 | Profile::FleetOps4 | Profile::Native)
             && let Some(on) = queue_instant_deduct(&file, odf, &mut warnings)
         {
             native.insert("pay_on_queue", on);
@@ -588,7 +588,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             h.arc = h.arc.or_else(|| weapon_arcs.get(&w).copied().flatten());
             true
         });
-        if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) || a1_module {
+        if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
             let blast_name = if odf.raw("selfDestruct").is_some() {
                 def.stats.self_destruct.clone()
             } else if def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf))) {

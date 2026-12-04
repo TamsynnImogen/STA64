@@ -6,13 +6,10 @@
 //! - **Who has it.** Armada I (`a1_compat`): as before, unchanged. The Armada II family (the Fo4,
 //!   Fo3 and Sta2Classic profiles: stock Armada II, STA2 Classic, Fleet Operations 3.x, and 4.0
 //!   with Roots): the rule below. Native and any other profile: no gate moves anything, as before.
-//! - **Partners (Armada II family).** Only when the map file placed exactly two gates, counted by
-//!   class (`wormhole_obj`, any case) among the labelled entities the map made, are they a pair, in file
-//!   order; with any other number nothing travels, and a gate a script adds joins no pair, until
-//!   LUA-33 reads the maps' partner pointers (file order is not the partner pointers on every
-//!   map). A destroyed or removed map gate ends travel for the rest of the game (the count is
-//!   taken every tick). Grade: pointers read from data; not measured in the original.
-//!   A random map places its gates in linked pairs: one pair travels, several do not.
+//! - **Partners (Armada II family).** A gate uses the partner pointer saved in
+//!   the map. With no pointers, exactly two labelled map gates pair in file
+//!   order. A gate with an explicit null or destroyed partner cannot transport
+//!   craft. A gate a script adds joins no pair.
 //! - **Partners (Armada I).** Each gate names the gate a craft entering it comes out of, kept in
 //!   [`links::WormholeLinks`] (#1480): a new gate pairs with the one left waiting (creation
 //!   order), a map file's partners are written over that, one way, and a script's
@@ -48,7 +45,6 @@
 //! Generated transwarp endpoints carry an explicit temporary pair. Ordinary
 //! map gates and gate goers are still derived from entities and courses.
 
-use sta_content::Profile;
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
@@ -97,7 +93,18 @@ impl Sim {
     /// The map's partners (`MapDef::wormhole_links`) over the creation-order pairing; `placed` is
     /// the entity each map object became.
     pub(crate) fn link_map_wormholes(&mut self, links: &[sta_content::WormholeLink], placed: &[Option<EntityId>]) {
-        let at = |i: u32| placed.get(i as usize).copied().flatten();
+        if links.is_empty() { return; }
+        let Some(db) = self.content.as_deref() else { return };
+        let family = db.profile().is_armada2();
+        let units = &self.units;
+        let at = |i: u32| placed.get(i as usize).copied().flatten().filter(|&id| {
+            units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0 == WORMHOLE_CLASS)
+        });
+        if family {
+            for id in links.iter().flat_map(|l| [Some(l.gate), l.partner]).flatten().filter_map(at) {
+                self.wormhole_links.track(id);
+            }
+        }
         for l in links {
             let Some(gate) = at(l.gate) else { continue };
             let partner = match l.partner {
@@ -114,9 +121,10 @@ impl Sim {
     /// `Edit::Wormhole`: false for an entity that is not an Armada I gate.
     pub(crate) fn edit_wormhole(&mut self, e: crate::command::WormholeEdit) -> bool {
         use crate::command::WormholeEdit;
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         match e {
-            WormholeEdit::Link(a, b) => self.wormhole_links.link(a, b),
-            WormholeEdit::Team(gate, team) => self.wormhole_links.set_owner(gate, team),
+            WormholeEdit::Link(a, b) => a1 && self.wormhole_links.link(a, b),
+            WormholeEdit::Team(gate, team) => a1 && self.wormhole_links.set_owner(gate, team),
             WormholeEdit::Travel(team, on) => {
                 self.wormhole_links.set_travel(team, on);
                 true
@@ -125,12 +133,12 @@ impl Sim {
     }
 
     /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I gates by
-    /// their links (an unpaired gate is its own partner); the Armada II family pairs exactly two
-    /// map gates; nothing else does.
+    /// their links (an unpaired gate is its own partner). Armada II uses map
+    /// links when present and the two-gate fallback otherwise.
     fn gate_pairs(&self) -> Vec<(EntityId, EntityId)> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let a1 = db.features().a1_compat;
-        let family = matches!(db.profile(), Profile::Fo4 | Profile::Fo3 | Profile::Sta2Classic);
+        let family = db.profile().is_armada2();
         if !a1 && !family {
             return Vec::new();
         }
@@ -140,6 +148,14 @@ impl Sim {
         if a1 {
             // A gate with no live partner sends a craft out of itself (measured on the original).
             pairs.extend(self.wormhole_links.gates().filter(|&(gate, _)| live(gate)).map(|(gate, g)| (gate, g.partner.filter(|&p| live(p)).unwrap_or(gate))));
+            pairs.sort_unstable();
+            return pairs;
+        }
+        if self.wormhole_links.gates().next().is_some() {
+            pairs.extend(self.wormhole_links.gates().filter_map(|(gate, row)| {
+                let partner = row.partner?;
+                (live(gate) && live(partner)).then_some((gate, partner))
+            }));
             pairs.sort_unstable();
             return pairs;
         }

@@ -30,6 +30,7 @@ pub mod command;
 pub mod context;
 pub mod digest;
 pub mod economy;
+mod ferengi;
 pub mod event;
 pub mod fake;
 pub mod group;
@@ -199,6 +200,8 @@ pub struct Sim {
     specials: specials::Specials,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
+    attack_modes: world::Table<command::AttackMode>,
+    ferengi: ferengi::Ferengi,
     /// Crafts in warp on an attack approach (SIM-36); in the digest once any is.
     approach_warp: movement::approach::Warp,
     /// Recent hits and shots for assists (SIM-36); in the digest once any is.
@@ -288,6 +291,8 @@ impl Sim {
             victory: Default::default(),
             specials: Default::default(),
             autonomy: Default::default(),
+            attack_modes: Default::default(),
+            ferengi: Default::default(),
             approach_warp: Default::default(),
             engagement: Default::default(),
             alerts: Default::default(),
@@ -476,7 +481,7 @@ impl Sim {
             }
             Order::Build { builder, what, at } => {
                 let Some(db) = self.content.clone() else { return false };
-                if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, &self.units, &self.players, &self.ai_seats, *builder, *what) {
+                if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, self, *builder, *what) {
                     return false;
                 }
                 self.clear_scripted(c.player, &[*builder]);
@@ -557,7 +562,10 @@ impl Sim {
                 let Some(db) = self.content.as_deref() else { return false };
                 self.production.order_rally(db, &self.units, c.player, builders, *at)
             }
-            Order::Repair { units, yard } => self.apply_repair(c.player, units, *yard),
+            Order::Repair { units, yard } => self.apply_repair(c.player, units, *yard, false),
+            Order::PriorityRepair { units, yard } => self.apply_repair(c.player, units, *yard, true),
+            Order::AttackMode { units, mode } => self.order_attack_mode(c.player, units, *mode),
+            Order::RecycleResources { units, from } => self.recycle_resources(c.player, units, *from),
             Order::Decommission { units, yard } => self.apply_decommission(c.player, units, *yard),
             Order::Recrew { units, on } => self.order_recrew(c.player, units, *on),
             Order::Alert { units, level } => self.order_alert(c.player, units, *level),
@@ -591,6 +599,7 @@ impl Sim {
         self.assist_idle();
         self.step_green_flee();
         self.step_scripted();
+        self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
         // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
@@ -607,7 +616,8 @@ impl Sim {
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
         routed.extend(followers);
-        let held = self.steer_around();
+        let obstacles = self.obstacles();
+        let held = self.steer_around(&obstacles);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.
@@ -617,11 +627,12 @@ impl Sim {
             plans.extend(warps);
             plans.sort_by_key(|p| p.0);
         }
-        self.step_kinematics(&plans, &speed_caps);
+        self.step_kinematics(&plans, &speed_caps, &obstacles);
         self.drift_dying();
         self.restore_targets(held);
         self.restore_targets(routed);
         self.step_wormholes(&gate_goers);
+        let fallen_into_wells = self.step_black_holes();
         self.separate_units();
         // #1482: the moving asteroid fields take their places before they push units out.
         self.belts.step(&mut self.regions);
@@ -644,6 +655,7 @@ impl Sim {
             let from = self.events.len();
             let mut lost = self.step_a2_specials(&db);
             lost.extend(died);
+            lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
@@ -706,7 +718,8 @@ impl Sim {
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = &self.content {
             self.economy.step(&mut self.units, db, self.tick, &self.confinement, &mut self.events);
-            self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs), self.tick, &mut self.rng);
+            self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
+                economy::trade::TradeStep { tick: self.tick, bounds: self.bounds, production: &self.production }, &mut self.rng);
             self.economy.step_passive(&self.units, db, &self.players, &self.ai_seats, self.tick);
             self.economy.step_crew(&self.units, db, &self.attrs, self.tick, &colony_crew);
             let from = self.events.len();
@@ -718,11 +731,14 @@ impl Sim {
             self.inherit_builder_races(from);
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
             for id in built {
+                if let (Some(db), Some(unit)) = (self.content.as_deref(), self.units.get(id)) {
+                    self.ferengi.register(db, unit);
+                }
                 self.default_autonomy(id);
                 self.default_alert(id);
             }
-            // After the class default: a yard's product takes its producer's level.
-            self.inherit_builder_alert(from);
+            // Apply producer settings after the class defaults.
+            self.inherit_builder_ai(from, completed.free_units);
             for (unit, rally) in completed.gate_rallies {
                 self.movement.set_waypoints(unit, vec![rally]);
             }
@@ -789,6 +805,7 @@ impl Sim {
         // Only the view changes: state and digest do not.
         let mut hidden: Vec<EntityId> = Vec::new();
         let docked = self.economy.docked_stations(&self.units);
+        let repair_docks = self.repairs.docked_yards();
         let units = self.units.iter().map(|entity| {
             let mut view = entity.view();
             if self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden) {
@@ -800,7 +817,7 @@ impl Sim {
                 view.flags = view.flags.with(view::UnitFlags::SELECTABLE, false);
             }
             view.flags = view.flags.with(view::UnitFlags::BUILDING, self.production.is_welding(entity.id));
-            view.flags = view.flags.with(view::UnitFlags::DOCKED, docked.contains(&entity.id));
+            view.flags = view.flags.with(view::UnitFlags::DOCKED, docked.contains(&entity.id) || repair_docks.binary_search(&entity.id).is_ok());
             if self.specials.shields_held(entity.id, self.tick) {
                 for pool in &mut view.shields { pool[0] = Fixed::ZERO; }
             }
@@ -852,7 +869,7 @@ impl Sim {
             sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.tick)
                 .map(|range| (u.id, range))
         }).collect();
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) }
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content
@@ -918,6 +935,8 @@ impl Sim {
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
         }
+        self.hash_attack_modes(&mut h);
+        self.ferengi.hash_into(&mut h);
         if !self.perception.is_empty() {
             h.str("perceived-team-v1");
             h.u64(self.perception.len() as u64);

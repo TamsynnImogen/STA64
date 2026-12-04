@@ -209,10 +209,8 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     let s = spawn(&mut sim, "st_seer", 1, v(0, 0));
     sim.step(&[warp_move(s)]);
     let bytes = sim.snapshot();
-    // The option's byte comes before the empty flights and groups records, the weapon-research
-    // cutoff, the alert fire targets, the wormhole links, the idle seats and the region state.
-    let tail = |b: &[u8]| 12 + crate::snapshot::idle_seats_tail(b);
-    assert_eq!(bytes[bytes.len() - tail(&bytes)], 0, "the option's byte: off");
+    use crate::snapshot::chain;
+    assert_eq!(chain::split(&bytes)[chain::WARP_ALLOWED], [0]);
     let mut back = Sim::from_snapshot(&bytes, Some(Arc::clone(&db))).unwrap();
     assert!(back.match_warp_off());
     assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes.clone()));
@@ -221,25 +219,21 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     // the format before the option is the same bytes without it: warp is allowed there
     let on = game(&db, true);
     let current = on.snapshot();
-    assert_eq!(current[current.len() - tail(&current)], 1);
-    let mut old = current[..current.len() - tail(&current)].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
+    assert_eq!(chain::split(&current)[chain::WARP_ALLOWED], [1]);
+    let old = chain::legacy(&current, chain::WARP_ALLOWED, PRE_WARP_OPTION_FORMAT);
     let mut loaded = Sim::from_snapshot(&old, Some(Arc::clone(&db))).expect("the previous format loads");
-    // That format has no idle seats either.
     loaded.idle_seats.clone_from(&on.idle_seats);
     assert!(!loaded.match_warp_off());
     assert_eq!((loaded.digest(), loaded.snapshot()), (on.digest(), current.clone()), "and is written back in the current format");
 
     // the byte is mandatory in its format, the reserved number between the two is no format,
     // and the option cannot be off for content it does not count for
-    assert!(Sim::from_snapshot(&current[..current.len() - tail(&current)], Some(Arc::clone(&db))).is_err());
+    assert!(Sim::from_snapshot(&chain::before(&current, chain::WARP_ALLOWED), Some(Arc::clone(&db))).is_err());
     let mut reserved = current.clone();
     reserved[4..6].copy_from_slice(&57u16.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&reserved, Some(Arc::clone(&db))).err(), Some(SnapshotError::FormatVersion { found: 57 }));
     let other = self::db(Profile::Fo4, true);
-    let mut forged = game(&other, true).snapshot();
-    let at = forged.len() - tail(&forged);
-    forged[at] = 0;
+    let forged = chain::with(&game(&other, true).snapshot(), chain::WARP_ALLOWED, vec![0]);
     match Sim::from_snapshot(&forged, Some(other)) {
         Err(SnapshotError::Corrupt(why)) => assert!(why.contains("warp option"), "{why}"),
         other => panic!("{:?}", other.map(|_| "loaded")),

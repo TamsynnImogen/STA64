@@ -119,6 +119,11 @@ pub(super) fn rate(
 }
 
 impl Economy {
+    /// Only a freighter's assigned facility is passable during docking.
+    pub(crate) fn collision_dock_of(&self, id: EntityId) -> Option<EntityId> {
+        self.docks.get(id).map(|ticket| ticket.station).or_else(|| self.trade_dock_of(id))
+    }
+
     pub(super) fn destination(
         &mut self,
         db: &ContentDb,

@@ -305,6 +305,7 @@ fn profile_name(p: Profile) -> &'static str {
     match p {
         Profile::Native => "native",
         Profile::Fo4 => "fo4",
+        Profile::FleetOps4 => "fleetops4",
         Profile::Fo3 => "fo3",
         Profile::Sta2Classic => "sta2classic",
         Profile::Sta1Classic => "sta1classic",

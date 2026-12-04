@@ -17,11 +17,9 @@
 //!   system, or at least 0.1 crew missing that the team pool can give.
 //! - *Roots* (Fo4 profile): both reaches are [`ROOTS_EXTRA_REACH`] larger (changelog, not
 //!   measured).
-//! - *Queue (S, ours).* First come, first served per yard. The head of the
-//!   queue flies to the yard and is serviced once its surface distance is at
-//!   most [`DOCK_REACH`] (ours; the original's dock point and entry distance
-//!   are geometry we do not read, `super::a2_dock_offset` is not wired). Ships
-//!   behind it fly to the yard and hold [`WAIT_REACH`] off its surface (ours).
+//! - *Queue (S, ours).* Armada II-family ships approach the yard's repair
+//!   hardpoint in queue order and receive service once aligned. The legacy
+//!   proximity path remains for other profiles or yards without geometry.
 //! - *Service per second (S).* Crew: `BASE_CREW_PER_SEC` (`yard_crew_per_sec`)
 //!   from the team pool, up to the missing crew. Shields: 50 x the unit's
 //!   `shieldRate`. Each damaged system: 100 / its modified repair time
@@ -31,12 +29,11 @@
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
 //! - *A system with no `<system>RepairTime`* (ours): restored at once, since
 //!   the engine takes the value from a class template we do not read.
-//! - *End.* When nothing needs repair the ship leaves the queue and stays
-//!   where it is. Any other order, Stop, the yard's loss or a change of owner
-//!   of either ends it; nothing is refunded (there is no cost).
+//! - *End.* A docked ship clears the yard before taking its rally order.
+//!   Any other order, Stop, the yard's loss or a change of owner of either
+//!   ends it; nothing is refunded (there is no cost).
 //!
-//! Not done: the dock point on the yard model (`repairHardpoint`,
-//! `repairSide`), AI use. Roots refills the special energy of a ship whose
+//! Roots refills the special energy of a ship whose
 //! repair ends at the head of a queue, and a second repair order to a queued
 //! ship keeps its place (priority repair; changelog, not measured).
 
@@ -45,6 +42,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate, a2_modified_system_time, select_a2_yard};
+use super::dock::{DockFrame, DockMotion};
 use crate::Sim;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -73,7 +71,12 @@ const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 pub struct Repairs {
     queues: Vec<(EntityId, Vec<EntityId>)>,
     pub(super) beams: Vec<(EntityId, EntityId, bool)>,
+    motions: Vec<(EntityId, EntityId, DockMotion)>,
+    priority: Vec<EntityId>,
 }
+
+/// Snapshot rows for guided approaches, service and departures, sorted by ship.
+pub(crate) type DockMotionsRec = Vec<(EntityId, EntityId, DockMotion)>;
 
 /// The snapshot form of [`Repairs`] (format 37; version 2 adds the beams).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,7 +88,7 @@ pub struct RepairsRec {
 
 impl Repairs {
     pub fn is_empty(&self) -> bool {
-        self.queues.is_empty() && self.beams.is_empty()
+        self.queues.is_empty() && self.beams.is_empty() && self.motions.is_empty()
     }
 
     /// The ship repair ship `ship` is repairing (SIM-41).
@@ -115,6 +118,77 @@ impl Repairs {
         self.queue(yard).len() as u32
     }
 
+    fn motion(&self, ship: EntityId) -> Option<DockMotion> {
+        self.motions.binary_search_by_key(&ship, |row| row.0).ok().map(|i| self.motions[i].2)
+    }
+
+    fn set_motion(&mut self, ship: EntityId, yard: EntityId, motion: DockMotion) {
+        let row = (ship, yard, motion);
+        match self.motions.binary_search_by_key(&ship, |row| row.0) {
+            Ok(i) => self.motions[i] = row,
+            Err(i) => self.motions.insert(i, row),
+        }
+    }
+
+    pub(crate) fn guided(&self, ship: EntityId) -> bool {
+        self.motion(ship).is_some()
+    }
+
+    pub(crate) fn docked_yards(&self) -> Vec<EntityId> {
+        let mut yards: Vec<_> = self.motions.iter()
+            .filter_map(|&(_, yard, motion)| (motion == DockMotion::Docked).then_some(yard)).collect();
+        yards.sort_unstable();
+        yards
+    }
+
+    pub(crate) fn dock_motions(&self) -> &DockMotionsRec { &self.motions }
+
+    pub(crate) fn restore_dock_motions(&mut self, rows: DockMotionsRec, units: &crate::world::Entities) -> bool {
+        if !rows.windows(2).all(|w| w[0].0 < w[1].0) || rows.iter().any(|&(ship, yard, motion)| {
+            ship == yard || units.get(ship).is_none_or(|u| u.kind != EntityKind::Craft)
+                || units.get(yard).is_none_or(|u| u.kind != EntityKind::Station)
+                || self.beam_of(ship).is_some()
+                || match motion {
+                    DockMotion::Leaving => self.yard_of(ship).is_some(),
+                    DockMotion::Docked => self.queue(yard).first() != Some(&ship),
+                    DockMotion::Aligning { t, .. } => self.queue(yard).first() != Some(&ship)
+                        || t < Fixed::ZERO || t >= Fixed::ONE,
+                }
+        }) {
+            return false;
+        }
+        self.motions = rows;
+        true
+    }
+
+    pub(crate) fn has_priority(&self) -> bool {
+        !self.priority.is_empty()
+    }
+
+    pub(crate) fn is_priority(&self, ship: EntityId) -> bool {
+        self.priority.binary_search(&ship).is_ok()
+    }
+
+    fn prioritize(&mut self, ship: EntityId) {
+        if let Err(at) = self.priority.binary_search(&ship) {
+            self.priority.insert(at, ship);
+        }
+    }
+
+    pub(crate) fn priority_rows(&self) -> &[EntityId] {
+        &self.priority
+    }
+
+    pub(crate) fn restore_priority(&mut self, rows: Vec<EntityId>) -> bool {
+        if !rows.windows(2).all(|w| w[0] < w[1])
+            || rows.iter().any(|&id| self.yard_of(id).is_none())
+        {
+            return false;
+        }
+        self.priority = rows;
+        true
+    }
+
     /// Take `ship` out of any queue.
     pub(crate) fn end(&mut self, ship: EntityId) {
         for (_, q) in &mut self.queues {
@@ -122,11 +196,19 @@ impl Repairs {
         }
         self.queues.retain(|(_, q)| !q.is_empty());
         self.beams.retain(|(s, _, _)| *s != ship);
+        self.motions.retain(|(s, _, _)| *s != ship);
+        if let Ok(at) = self.priority.binary_search(&ship) {
+            self.priority.remove(at);
+        }
     }
 
     /// An entity left the world: as a ship or as a yard.
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
+        if let Some((_, queue)) = self.queues.iter().find(|(y, _)| *y == id) {
+            self.priority.retain(|ship| !queue.contains(ship));
+        }
         self.queues.retain(|(y, _)| *y != id);
+        self.motions.retain(|(_, y, _)| *y != id);
         self.end(id);
     }
 
@@ -140,6 +222,13 @@ impl Repairs {
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("repairs-v1");
+        if self.has_priority() {
+            h.str("priority-repair");
+            h.u64(self.priority.len() as u64);
+            for ship in &self.priority {
+                h.u64(u64::from(ship.0));
+            }
+        }
         h.u64(self.queues.len() as u64);
         for (y, q) in &self.queues {
             h.u64(u64::from(y.0));
@@ -156,6 +245,22 @@ impl Repairs {
                 h.u64(u64::from(s.0));
                 h.u64(u64::from(t.0));
                 h.u64(u64::from(*hold));
+            }
+        }
+        if !self.motions.is_empty() {
+            h.str("repair-dock-motions-v1");
+            h.u64(self.motions.len() as u64);
+            for &(ship, yard, motion) in &self.motions {
+                h.u64(u64::from(ship.0));
+                h.u64(u64::from(yard.0));
+                match motion {
+                    DockMotion::Aligning { start, heading, t } => {
+                        h.u64(0);
+                        for value in [start.x, start.y, start.z, heading.0, heading.1, t] { h.fixed(value); }
+                    }
+                    DockMotion::Docked => h.u64(1),
+                    DockMotion::Leaving => h.u64(2),
+                }
             }
         }
     }
@@ -183,7 +288,7 @@ impl Repairs {
         let n = seen.len();
         seen.sort();
         seen.dedup();
-        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams })
+        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new() })
     }
 }
 
@@ -223,11 +328,16 @@ impl Sim {
     /// A yard `ship` (owned by `owner`) may repair at.
     pub(super) fn repair_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
+            let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
+                crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner)
+            } else {
+                self.repair_team(y.owner, owner)
+            };
             y.kind == EntityKind::Station
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
-                && self.repair_team(y.owner, owner)
-                && db.unit(y.def).is_some_and(|d| d.repair.repair_facility == Some(true))
+                && friendly
+                && db.unit(y.def).is_some_and(|d| d.is_repair_facility(db.profile()))
         })
     }
 
@@ -254,13 +364,13 @@ impl Sim {
 
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
     /// best one. False when no ship was queued.
-    pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>) -> bool {
+    pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>, priority: bool) -> bool {
         let Some(db) = self.content.clone() else { return false };
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
         // SIM-41: a repair ship told to repair a ship that is not a yard for it beams it.
-        let beamed = yard.map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
+        let beamed = yard.filter(|_| !priority).map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
         ids.retain(|id| !beamed.contains(id));
         if ids.is_empty() && !beamed.is_empty() {
             return true;
@@ -282,7 +392,8 @@ impl Sim {
             }
             // Roots' priority repair: a second order to a ship already queued (at the named yard,
             // or at any when none is named) keeps its yard and its place (changelog, not measured).
-            if roots && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+            if (roots || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+                if priority { self.repairs.prioritize(id); }
                 kept = true;
                 continue;
             }
@@ -302,11 +413,16 @@ impl Sim {
                             queued: self.repairs.len_at(y.id),
                         })
                         .collect();
-                    select_a2_yard(&candidates, speed)
+                    if db.profile() == sta_content::Profile::Sta1Classic {
+                        candidates.into_iter().min_by_key(|candidate| (candidate.surface_distance, candidate.id)).map(|candidate| candidate.id)
+                    } else {
+                        select_a2_yard(&candidates, speed)
+                    }
                 }
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
+            if priority { self.repairs.prioritize(id); }
             taken.push(id);
         }
         if taken.is_empty() {
@@ -333,7 +449,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
-            Order::Repair { .. } => return,
+            Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
@@ -367,14 +483,17 @@ impl Sim {
         let (dock_reach, wait_reach) = reaches(&db);
         self.step_beams(&db);
         let queues = self.repairs.queues.clone();
+        self.step_repair_departures(&db);
         for (yard, ships) in queues {
             // Drop what is no longer valid: a dead yard, a ship gone, moved to another owner,
             // or (after its own repair) no longer in need.
-            let mut head = true;
+            let mut head = !self.repairs.motions.iter().any(|&(_, dock, motion)| dock == yard && motion == DockMotion::Leaving);
+            let mut waiting = if head { Fixed::ZERO } else { Fixed::from_int(50) };
             for ship in ships {
                 let owner = self.units.get(ship).map(|u| u.owner);
                 let valid = owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
                     && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
+                let motion = self.repairs.motion(ship);
                 if !valid || !self.needs_repair(&db, ship) {
                     // Roots: the yard refills the special energy of the ship it just finished
                     // (the docked head of its queue; changelog, not measured).
@@ -382,12 +501,28 @@ impl Sim {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
                     }
                     self.repairs.end(ship);
-                    if valid {
-                        self.set_target(ship, None);
+                    self.set_target(ship, None);
+                    if valid && motion == Some(DockMotion::Docked) {
+                        self.repairs.set_motion(ship, yard, DockMotion::Leaving);
+                        head = false;
+                        waiting = Fixed::from_int(50);
                     }
                     continue;
                 }
                 let (Some(u), Some(y)) = (self.units.get(ship), self.units.get(yard)) else { continue };
+                if db.profile().is_armada2()
+                    && let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
+                    && let Some(frame) = DockFrame::new(y, bay, craft, waiting)
+                {
+                    waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
+                    if head {
+                        self.step_repair_approach(&db, ship, yard, frame, motion);
+                        head = false;
+                    } else {
+                        self.set_target(ship, Some(self.repair_entry(frame.entry)));
+                    }
+                    continue;
+                }
                 let (ur, yr) = (db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius));
                 let gap = surface(u, ur, y, yr);
                 let ypos = y.pos;
@@ -405,6 +540,67 @@ impl Sim {
                     self.set_target(ship, Some(ypos));
                 }
             }
+        }
+    }
+
+    fn repair_entry(&self, mut point: crate::Vec3) -> crate::Vec3 {
+        if let Some((low, high)) = self.bounds {
+            point.x = point.x.clamp(low.x, high.x);
+            point.z = point.z.clamp(low.z, high.z);
+        }
+        point
+    }
+
+    fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+        let entry = self.repair_entry(frame.entry);
+        let u = self.units.get_mut(ship).expect("valid repair ship");
+        match motion {
+            Some(DockMotion::Docked) => {
+                u.pos = frame.point;
+                u.heading = frame.heading;
+                self.service(db, ship);
+            }
+            Some(DockMotion::Aligning { start, heading, t }) => {
+                let t = frame.approach(u, start, heading, t);
+                let next = if t >= Fixed::ONE {
+                    u.speed = Fixed::ZERO;
+                    u.omega = Fixed::ZERO;
+                    u.pos = frame.point;
+                    u.heading = frame.heading;
+                    DockMotion::Docked
+                } else {
+                    DockMotion::Aligning { start, heading, t }
+                };
+                self.repairs.set_motion(ship, yard, next);
+            }
+            _ => {
+                let reach = crate::kinematics::arrive_distance().max(u.stats.too_close_to_turn) + Fixed::from_int(5);
+                if crate::group::dist_sq_xz(u.pos, entry) <= u128::from(reach.to_bits().unsigned_abs()).pow(2) {
+                    u.target = None;
+                    self.repairs.set_motion(ship, yard, DockMotion::Aligning { start: u.pos, heading: u.heading, t: Fixed::ZERO });
+                } else {
+                    u.target = Some(entry);
+                }
+            }
+        }
+    }
+
+    fn step_repair_departures(&mut self, db: &ContentDb) {
+        let leaving: Vec<_> = self.repairs.motions.iter().filter_map(|&(ship, yard, motion)| {
+            (motion == DockMotion::Leaving).then_some((ship, yard))
+        }).collect();
+        for (ship, yard) in leaving {
+            let frame = self.units.get(ship).zip(self.units.get(yard)).and_then(|(u, y)| {
+                if !alive(u) || !self.repair_yard_ok(db, yard, u.owner) { return None; }
+                DockFrame::new(y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
+            });
+            if let Some(frame) = &frame {
+                let u = self.units.get_mut(ship).expect("valid repair ship");
+                if !frame.depart(u) { continue; }
+            }
+            self.repairs.end(ship);
+            let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
+            self.set_target(ship, rally);
         }
     }
 

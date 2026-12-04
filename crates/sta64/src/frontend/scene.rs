@@ -252,6 +252,39 @@ impl MenuMap {
         MenuMap::parse(BUILTIN_MAP)
     }
 
+    /// The deployment camera comes from a dedicated SOL. The shipped scene has
+    /// camera markers only, and a mod can supply its own SOL and camera sidecar.
+    pub(crate) fn deployment(vfs: Option<&sta_vfs::Vfs>, content: &ContentDb) -> Self {
+        const PATH: &str = "menu/deployment.sol";
+        let fallback = || {
+            let empty = sta_vfs::Vfs::default();
+            sol::load(&empty, 0, "menu/deployment.lua", include_bytes!("../../assets/deployment.sol"), content)
+                .expect("the built-in deployment SOL parses")
+        };
+        let Some((vfs, layer, source)) = vfs.and_then(|v| v.resolve(PATH).map(|(l, s)| (v, l, s))) else {
+            return fallback();
+        };
+        let mut scene = match vfs.read_from(layer, source).map_err(|e| e.to_string())
+            .and_then(|bytes| sol::load(vfs, layer, "menu/deployment.lua", &bytes, content))
+        {
+            Ok(scene) => scene,
+            Err(error) => {
+                warn!("{PATH}: {error}");
+                return fallback();
+            }
+        };
+        scene.ships.clear();
+        scene
+    }
+
+    pub(crate) fn deployment_ship(&mut self, odf: String, at: Vec3, warp: bool) {
+        let nth = self.ships.len();
+        self.ships.push(ShipDef {
+            name: format!("starting ship {nth}"), odf, group: 0, nth, at, yaw: 0.0, bob: 0.8,
+            phase: nth as f32 * 1.7, warp, locked_at: None, locked_yaw: None, path: None,
+        });
+    }
+
     /// Prefer the highest mount layer, with SOL before INI within that layer.
     pub fn from_vfs(vfs: &sta_vfs::Vfs, content: &ContentDb) -> MenuMap {
         let paths = [
@@ -1176,7 +1209,7 @@ impl Lcg {
 }
 
 /// `n` small quads on a sphere of `radius`, each turned to face the centre, as one mesh.
-fn star_mesh(n: u32, size: f32, seed: u32, radius: f32) -> Mesh {
+pub(super) fn star_mesh(n: u32, size: f32, seed: u32, radius: f32) -> Mesh {
     let mut rng = Lcg(u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let (mut pos, mut idx) = (Vec::new(), Vec::new());
     let half = size * radius * 0.5;

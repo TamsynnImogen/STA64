@@ -99,7 +99,13 @@ root, its camera and visibility, current selection and armed commands.
 
 Command ODFs are loaded through the existing layered ODF resolver. Their button,
 menu, tooltip and colour fields decorate only actions the shared capability model
-already supports. The static A2 bar compacts commands by command-type priority;
+already supports. The palette matches `source` and `sourceNot` against the resolved
+unit flags. `sourceTypeOr` accepts any listed source instead of requiring all of
+them. The same source check filters recipients when the player issues the command.
+Armada II's producer classes default `alert` on when omitted, so construction rigs,
+evolvers, shipyards and other producers can open the AI menu. Explicit `alert = 0`
+and the individual movement and special-weapon autonomy flags still apply.
+The static A2 bar compacts commands by command-type priority;
 `preferredPosition` is a secondary ordering hint for ties. The original's sort does not
 specify the order of equal priorities, so that tie policy is an explicit STA64 adaptation.
 Visible rows extend upward from `popupPaletteYA`. Long lists use previous/next

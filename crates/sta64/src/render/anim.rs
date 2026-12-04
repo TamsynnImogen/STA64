@@ -38,8 +38,7 @@
 //! by `ConstructionBays` (open from the start of the build until every worker is
 //! home). A freighter docking at a transfer station sets 1 on the station (loop) and
 //! its leaving disables the station's animation (rest). A craft docking at a shipyard
-//! sets 2 and its leaving 4 when the ODF's `repairAnimation` is not 0; the sim has no
-//! repair dock yet, so that one has no signal. A weapon with `animateOwner = 1` sets 2
+//! sets 2 and its leaving 4 when the ODF's `repairAnimation` is not 0. A weapon with `animateOwner = 1` sets 2
 //! on its owner at every shot (what [`Trigger::Fire`] approximates by "armed", since
 //! the weapon key is not in the content database yet). **Deploy** has no trigger of its
 //! own in the engine: a unit that deploys either builds (the rig above) or is armed
@@ -224,6 +223,7 @@ pub struct EventAnim {
     assigned: bool,
     /// Wall-clock time an idle track may play again.
     idle_from: f64,
+    repair: Option<RepairPlayback>,
 }
 
 impl EventAnim {
@@ -237,6 +237,7 @@ impl EventAnim {
             trigger: Trigger::Build,
             assigned: false,
             idle_from: 0.0,
+            repair: None,
         }
     }
 }
@@ -314,7 +315,10 @@ pub fn assign_triggers(
             (Some(id), Some(c)) => {
                 let def = link.curr().unit(id).and_then(|u| c.0.unit(u.def));
                 match def {
-                    Some(d) => Some(Caps::of(d, &c.0)),
+                    Some(d) => {
+                        a.repair = d.animates_repair(c.0.profile()).then(RepairPlayback::default);
+                        Some(Caps::of(d, &c.0))
+                    }
                     None => continue,
                 }
             }
@@ -419,6 +423,39 @@ pub enum AmbientGate {
     Docked(Option<f64>),
     /// Plays forward once from the moment the unit is complete, then holds the last key.
     Once(Option<f64>),
+    /// Shipyard repair flags apply to the whole authored animation.
+    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64> },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RepairPlayback {
+    from: f32,
+    since: Option<f64>,
+    open: bool,
+}
+
+impl RepairPlayback {
+    fn pose(&mut self, track: &NodeAnim, now: f64, docked: bool) -> Option<Transform> {
+        let mut fraction = self.since.map_or(0.0, |since| {
+            let step = (now - since).max(0.0) as f32 / track.period;
+            (self.from + if self.open { step } else { -step }).clamp(0.0, 1.0)
+        });
+        if docked != self.open {
+            self.open = docked;
+            self.from = fraction;
+            self.since = Some(now);
+        }
+        self.since?;
+        if !docked && fraction <= 0.0 {
+            self.since = None;
+            fraction = 0.0;
+        }
+        Some(track.pose_at(fraction))
+    }
+}
+
+fn unit_docked(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
+    link.curr().unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED))
 }
 
 /// Marks an ambient track as looked at, so it is gated once.
@@ -460,7 +497,9 @@ pub fn assign_gates(
         let caps = Caps::of(def, &c.0);
         let mut ec = commands.entity(e);
         ec.insert(GateChecked);
-        if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
+        if def.animates_repair(c.0.profile()) {
+            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
             ec.insert(g);
         }
     }
@@ -489,6 +528,17 @@ pub fn play_gated(
             AmbientGate::Once(start) => {
                 let start = start.or_else(|| complete(&link, id).then_some(now));
                 (AmbientGate::Once(start), once_pose(track, start.map(|s| (now - s) as f32)))
+            }
+            AmbientGate::Repair { mut playback, mode, started } => {
+                let started = started.or_else(|| (mode == AnimMode::Once && complete(&link, id)).then_some(now));
+                let pose = playback.pose(track, now, unit_docked(&link, id)).unwrap_or_else(|| {
+                    if mode == AnimMode::Once {
+                        once_pose(track, started.map(|s| (now - s) as f32))
+                    } else {
+                        track.loop_at(now as f32)
+                    }
+                });
+                (AmbientGate::Repair { playback, mode, started }, pose)
             }
         };
         if *gate != next {
@@ -551,12 +601,21 @@ pub fn show_docked_nodes(
 
 /// Poses event tracks: at rest on the first key, or mid-play.
 pub fn play_events(clock: Res<AnimClock>,
+    link: Option<Res<crate::sim_link::SimLink>>,
     bays: Option<Res<crate::render::fx::specials::ConstructionBays>>,
     roots: Query<&crate::sim_link::SimEntity>,
     mut q: Query<(&mut EventAnim, &mut Transform)>,
 ) {
     let now = clock.now();
     for (mut a, mut tf) in &mut q {
+        let owner = roots.get(a.root).ok().map(|id| id.0);
+        let EventAnim { repair, track, .. } = &mut *a;
+        if let Some(repair) = repair
+            && let Some(pose) = repair.pose(track, now, owner.is_some_and(|id| link.as_deref().is_some_and(|l| unit_docked(l, id))))
+        {
+            if *tf != pose { *tf = pose; }
+            continue;
+        }
         if matches!(a.trigger, Trigger::Dock | Trigger::Loop | Trigger::Once) {
             let elapsed = a.started.map(|s| (now - s) as f32);
             let p = match a.trigger {
@@ -569,10 +628,7 @@ pub fn play_events(clock: Res<AnimClock>,
             }
             continue;
         }
-        let held = roots
-            .get(a.root)
-            .ok()
-            .is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id.0)));
+        let held = owner.is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id)));
         let at = if a.trigger == Trigger::Idle { clock.wall() } else { now };
         let (p, going) = construction_pose(&mut a, at, held);
         if !going && a.started.is_some() {
@@ -681,6 +737,21 @@ mod tests {
                     .collect(),
             ),
         }
+    }
+
+    #[test]
+    fn shipyard_repair_opens_once_holds_and_closes() {
+        let door = door();
+        let mut repair = RepairPlayback::default();
+        let mut position = |second, docked| repair.pose(&door, second, docked).map(|tf| tf.translation.x);
+        assert_eq!(position(0.0, false), None);
+        assert_eq!(position(1.0, true), Some(0.0));
+        assert_eq!(position(3.0, true), Some(19.0));
+        assert_eq!(position(10.0, true), Some(19.0));
+        assert_eq!(position(11.0, false), Some(19.0));
+        assert!((8.0..=11.0).contains(&position(12.0, false).unwrap()));
+        assert_eq!(position(13.0, false), Some(0.0));
+        assert_eq!(position(14.0, false), None);
     }
 
     #[test]

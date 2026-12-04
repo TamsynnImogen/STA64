@@ -81,6 +81,12 @@ pub struct AttrsView {
     /// ascending (#1445, `GetLatinumTraded`); rows above zero only.
     #[serde(default)]
     pub latinum_traded: Vec<(PlayerId, PlayerId, Fixed)>,
+    /// Explicit combat patterns, sorted by unit ID.
+    #[serde(default)]
+    pub attack_modes: Vec<(EntityId, crate::command::AttackMode)>,
+    /// Units committed to finish a priority repair, sorted by unit ID.
+    #[serde(default)]
+    pub priority_repairs: Vec<EntityId>,
 }
 
 /// One seat's derived team numbers.
@@ -155,6 +161,8 @@ impl Attrs {
             move_modes: Vec::new(),
             group_targets: Vec::new(),
             latinum_traded: Vec::new(),
+            attack_modes: Vec::new(),
+            priority_repairs: Vec::new(),
         }
     }
 

@@ -173,8 +173,11 @@ pub fn point_defence_slot(db: &ContentDb, u: &UnitDef) -> Option<u8> {
 /// Whether the pool holds enough energy to switch on a toggleable PD weapon.
 /// Switching off does not require energy.
 pub fn point_defence_has_energy(db: &ContentDb, weapon: &WeaponDef, energy: Option<Fixed>) -> bool {
+    let a1 = weapon.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
     match energy {
-        Some(energy) if db.weapon_features(weapon).pd_debt_timer => energy >= weapon.energy_cost,
+        Some(energy) if db.weapon_features(weapon).pd_debt_timer || (db.profile().is_armada2() && !a1) => {
+            energy >= weapon.energy_cost
+        }
         Some(energy) => energy > Fixed::ZERO || weapon.energy_cost == Fixed::ZERO,
         None => weapon.energy_cost == Fixed::ZERO,
     }

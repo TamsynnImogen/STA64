@@ -46,10 +46,54 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
+use crate::command::AttackMode;
 use crate::kinematics::Plan;
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
+
+/// Aim along a pass, an orbit or a succession of lobes. This uses the normal
+/// fixed-point movement controller and keeps its waypoints outside the hulls.
+fn pattern_aim(
+    mode: AttackMode,
+    ship: &Entity,
+    target: &Entity,
+    radial: (Fixed, Fixed),
+    distance: Fixed,
+    range: Fixed,
+    clearance: Fixed,
+) -> Vec3 {
+    let (x, z) = if distance > Fixed::ZERO {
+        (radial.0 / distance, radial.1 / distance)
+    } else {
+        (-ship.heading.0, -ship.heading.1)
+    };
+    let near = clearance + Fixed::from_int(20);
+    let orbit = (range * Fixed::from_f64(0.65)).max(near);
+    let lead = (orbit / Fixed::from_int(2)).max(Fixed::from_int(40));
+    let (radius, tangent) = match mode {
+        AttackMode::FlyBy => {
+            let along = ship.heading.0 * x + ship.heading.1 * z;
+            if along > Fixed::ZERO && distance < orbit {
+                (orbit, lead)
+            } else {
+                (near, lead)
+            }
+        }
+        AttackMode::Circle => (orbit, lead),
+        AttackMode::Cloverleaf => {
+            // A lobe curves out on one side of the current quadrant and back
+            // in on the other. Each crossing advances through the next lobe.
+            let lobe = (x * x - z * z).abs();
+            (near + (orbit - near) * lobe, lead)
+        }
+    };
+    Vec3 {
+        x: target.pos.x + x * radius - z * tangent,
+        z: target.pos.z + z * radius + x * tangent,
+        y: target.pos.y,
+    }
+}
 
 /// Phase of a craft in [`Warp`].
 pub(crate) const IN_WARP: u8 = 1;
@@ -398,6 +442,11 @@ pub(crate) fn warp_leg(unit: &Entity, goal: Vec3) -> (Fixed, bool) {
     (distance, aligned)
 }
 
+/// Whether an armed craft's definition offers Armada II combat patterns.
+pub fn can_set_attack_mode(db: &ContentDb, def: &UnitDef) -> bool {
+    !def.attack_modes_off && attack_range(db, def).is_some()
+}
+
 impl Sim {
     /// The gates a craft's own state puts on warp this tick, for entering and for staying
     /// (#1102): its engines system is on and has its share of hit points
@@ -466,6 +515,38 @@ impl Sim {
     /// Set the course of every craft with an attack target and say how it
     /// steps this tick (ascending id). Runs before the movement step.
     /// `caps`: the nebula speed caps of this tick (ascending id).
+    pub(crate) fn hash_attack_modes(&self, h: &mut Fnv) {
+        if !self.attack_modes.is_empty() {
+            h.str("attack-modes");
+            h.u64(self.attack_modes.len() as u64);
+            for (id, mode) in self.attack_modes.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(*mode as u64);
+            }
+        }
+    }
+
+    pub fn attack_mode(&self, id: EntityId) -> Option<AttackMode> {
+        self.attack_modes.get(id).copied()
+    }
+
+    pub(crate) fn order_attack_mode(&mut self, player: sta_core::PlayerId, ids: &[EntityId], mode: AttackMode) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        let mut accepted = false;
+        for &id in ids {
+            if self.units.get(id).is_some_and(|unit| {
+                unit.kind == EntityKind::Craft && unit.mobile() && unit.hull[0] > Fixed::ZERO
+                    && unit.progress.is_none_or(|progress| progress >= Fixed::ONE)
+                    && (!player.is_player() || unit.owner == player)
+                    && db.unit(unit.def).is_some_and(|def| can_set_attack_mode(db, def))
+            }) {
+                self.attack_modes.insert(id, mode);
+                accepted = true;
+            }
+        }
+        accepted
+    }
+
     pub(crate) fn steer_attackers(&mut self, gravity: &GravityWells, caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, Plan)> {
         let Some(db) = self.content.clone() else { return Vec::new() };
         let f = db.features();
@@ -575,6 +656,15 @@ impl Sim {
             } else {
                 self.approach_warp.remove(id);
             }
+            let goal = if !closer && phase.is_none() && combat > Fixed::ZERO {
+                self.attack_mode(id).map_or(goal, |mode| {
+                    plan.face = None;
+                    plan.cap = Some(combat);
+                    Some(pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t))
+                })
+            } else {
+                goal
+            };
             if let Some(u) = self.units.get_mut(id) {
                 u.target = goal;
             }

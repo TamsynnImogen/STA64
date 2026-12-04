@@ -280,17 +280,9 @@ fn a_beam_in_flight_is_in_the_digest_and_an_empty_list_is_not() {
     g.run(LIFE);
     assert_eq!(g.beams(), 0);
     let bytes = g.sim.snapshot();
-    // The beams record, the dying record after it (#1100) and the warp ramp record after that
-    // (#1102): version 1, no rows, each; then the warp option's byte (on), the empty flights
-    // record, the empty groups record (version 2, no groups; SIM-77), the weapon-research
-    // cutoff (no projectile launched before the format; #1471), the empty alert fire
-    // target record (#1473) and the empty wormhole links record (version 1, no gates, none
-    // waiting, no travel switch; #1480), then the idle seats (#1483) and the records after them.
-    let idle = crate::snapshot::idle_seats_tail(&bytes);
-    let end = bytes.len() - idle;
-    assert_eq!(&bytes[end - 18..end], [1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0], "the records: version 1, no rows; the option");
-    let mut old = bytes[..end - 18].to_vec();
-    old[4..6].copy_from_slice(&crate::snapshot::PRE_BEAMS_FORMAT.to_le_bytes());
+    use crate::snapshot::{PRE_BEAMS_FORMAT, chain};
+    assert_eq!(chain::split(&bytes)[chain::BEAMS], [1, 0], "version 1, no beam rows");
+    let old = chain::legacy(&bytes, chain::BEAMS, PRE_BEAMS_FORMAT);
     let mut previous = Sim::from_snapshot(&old, Some(g.db.clone())).unwrap();
     previous.idle_seats.clone_from(&g.sim.idle_seats);
     assert_eq!(previous.digest(), g.sim.digest());
@@ -396,22 +388,11 @@ fn a_beam_row_with_an_unknown_weapon_is_corrupt_and_one_with_a_removed_unit_is_n
     let mut weapons = Weapons::default();
     assert!(weapons.set_beams(Some(&g.db), vec![row(g.db.key("fx_beam").unwrap())]));
     assert!(!weapons.set_beams(Some(&g.db), vec![row(sta_core::ContentKey(60_000))]), "a weapon the content does not have");
-    // Through a snapshot: the last record, forged with that key, is refused.
+    use crate::snapshot::chain;
     let good = g.sim.snapshot();
-    // The beams record, then the empty dying record (#1100), empty warp ramp record (#1102),
-    // the warp option's byte, empty flights record, empty groups record (SIM-76), the
-    // weapon-research cutoff (#1471), the alert fire targets (#1473), the wormhole links (#1480)
-    // and the idle seats (#1483) and the records after them close the file.
-    let record = postcard::to_allocvec(&(1u8, g.sim.weapons.beams_rec())).unwrap();
-    let idle = crate::snapshot::idle_seats_tail(&good);
-    let tail = record.len() + 16 + idle;
-    assert_eq!(&good[good.len() - tail..good.len() - 16 - idle], &record[..], "the beams record is the last but nine");
     let mut forged_rows = g.sim.weapons.beams_rec();
     forged_rows[0].weapon = sta_core::ContentKey(60_000);
-    let mut forged = good[..good.len() - tail].to_vec();
-    forged.extend(postcard::to_allocvec(&(1u8, forged_rows)).unwrap());
-    forged.extend_from_slice(&[1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0]);
-    forged.extend_from_slice(&good[good.len() - idle..]);
+    let forged = chain::with(&good, chain::BEAMS, postcard::to_allocvec(&(1u8, forged_rows)).unwrap());
     assert!(matches!(Sim::from_snapshot(&forged, Some(g.db.clone())), Err(crate::snapshot::SnapshotError::Corrupt(_))));
 }
 

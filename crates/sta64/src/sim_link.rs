@@ -605,7 +605,7 @@ impl Plugin for SimLinkPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
             .add_systems(Update, drop_dying_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
-            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(crate::editor::play_mode));
+            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(not(resource_exists::<crate::frontend::deployment::Deployment>)).run_if(crate::editor::play_mode));
     }
 }
 

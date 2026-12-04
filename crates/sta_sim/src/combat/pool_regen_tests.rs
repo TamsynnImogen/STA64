@@ -176,4 +176,4 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
 
 /// Pinned with the authored content above; moved by #1483 (the idle seats are hashed under
 /// Armada I).
-const PINNED: u64 = 0x51b0_3075_1dca_7a92;
+const PINNED: u64 = 0x8738_3bb7_7393_b612;

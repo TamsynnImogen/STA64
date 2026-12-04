@@ -31,7 +31,7 @@ pub const STOCK_A2_WARP_EXIT: &str = "warp_speed_out.wav";
 
 /// Whether the content's profile plays the sounds: stock Armada II, and the mod family by the stock reading (INTERIM).
 pub fn profile_plays(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::Fo4)
+    profile.is_armada2()
 }
 
 /// The last phase seen of every craft in view: a craft in the map was seen before.

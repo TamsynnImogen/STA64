@@ -418,6 +418,7 @@ mod tests {
                     ],
                     light_colour: light,
                     a1_state: None,
+                    a2_references: None,
                 }
             };
         let objects = vec![
