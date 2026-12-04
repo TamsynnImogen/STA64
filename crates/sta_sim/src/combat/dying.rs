@@ -308,7 +308,7 @@ impl Sim {
         let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
-            let dock = self.economy.trade_dock_of(id);
+            let dock = self.economy.collision_dock_of(id);
             let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft || u.mobile_station) else { continue };
             let previous = u.pos;
             u.omega = Fixed::ZERO;

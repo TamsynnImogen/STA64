@@ -6,8 +6,8 @@
 //!
 //! - **Solids** are [`avoid`](crate::avoid)'s (SIM-21): planets, stations,
 //!   `avoidMe` props and asteroid fields, which include Fleet Operations'
-//!   hidden `trigger_blocking` map barriers. A player's own stations are not
-//!   solid to its craft. A cell is blocked when its centre is closer than the
+//!   hidden `trigger_blocking` map barriers. Station ownership does not affect
+//!   routing. A freighter can route into its assigned berth. A cell is blocked when its centre is closer than the
 //!   solid's radius plus the craft's body radius, SIM-21's own contact
 //!   distance (the body rounded up to whole units, so craft of one size share
 //!   a grid).
@@ -425,10 +425,10 @@ impl Sim {
     ) -> Option<(Spec, Vec3)> {
         let p = u.pos;
         let db = self.content.as_deref();
-        let dock = self.economy.trade_dock_of(u.id);
+        let dock = self.economy.collision_dock_of(u.id);
         let solids: Vec<Solid> = obstacles
             .iter()
-            .filter(|o| o.blocks(u.owner, dock))
+            .filter(|o| o.blocks(u.id, dock))
             .map(|o| o.solid)
             .collect();
         let mut goal = t;

@@ -580,7 +580,8 @@ impl Sim {
         self.apply_formation_solo_targets();
         let routed = self.route_orders(&gravity_wells, &plans);
         self.update_and_steer_formation_followers();
-        let held = self.steer_around();
+        let obstacles = self.obstacles();
+        let held = self.steer_around(&obstacles);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.
@@ -589,7 +590,7 @@ impl Sim {
             plans.extend(warps);
             plans.sort_by_key(|p| p.0);
         }
-        self.step_kinematics(&plans, &speed_caps);
+        self.step_kinematics(&plans, &speed_caps, &obstacles);
         self.drift_dying();
         self.restore_targets(held);
         self.restore_targets(routed);

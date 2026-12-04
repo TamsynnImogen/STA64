@@ -493,13 +493,12 @@ impl Sim {
     /// with an approach plan (ascending id) step under it.
     /// `caps`: SIM-75 nebula speed caps, `(craft, (impulse, warp))` ascending,
     /// in force for this step only.
-    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))]) {
+    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], obstacles: &[crate::avoid::Obstacle]) {
         let model = match self.content.as_deref() {
             Some(db) => Model::for_content(db),
             None => Model::of(Profile::default()),
         };
         let flows = model.flows_through_waypoints();
-        let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
         let pace_caps = self.group_pace_caps(caps);
         self.step_drifting_spin();
         let db = self.content.as_deref();
@@ -522,10 +521,7 @@ impl Sim {
                 coast(u);
                 u.pos.x = u.pos.x + u.heading.0 * shift;
                 u.pos.z = u.pos.z + u.heading.1 * shift;
-                if self.confinement.is_active() && u.pos != previous {
-                    let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
-                    crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.trade_dock_of(u.id));
-                }
+                crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy);
                 continue;
             }
             if self.specials.engines_held(u.id, self.tick) {
@@ -538,6 +534,7 @@ impl Sim {
                 _ => &[],
             };
             let previous = u.pos;
+            let target = u.target;
             let plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
             let dogfight = plan.is_some_and(|p| p.dogfight.is_some());
             let a1 = db.and_then(|db| {
@@ -603,9 +600,9 @@ impl Sim {
                 (None, None) => step(model, u, Leg { queued, a1: None }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega) = own;
-            if self.confinement.is_active() && u.pos != previous {
-                let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
-                crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.trade_dock_of(u.id));
+            if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
+                // A clipped step cannot have arrived at its original destination.
+                u.target = u.target.or(target);
             }
         }
         if self.confinement.is_active() {
@@ -613,7 +610,7 @@ impl Sim {
                 if !self.repairs.guided(u.id) && self.confinement.ticks(u) {
                     let previous = u.pos;
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
-                    crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.trade_dock_of(u.id));
+                    crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, obstacles, self.economy.collision_dock_of(u.id));
                 }
             }
         }
