@@ -578,7 +578,8 @@ fn a_win_with_no_cinematic_and_a_win_called_once_leave_the_match_too() {
 #[test]
 fn a_held_back_loss_warns_the_player_once_per_run_and_the_mission_goes_on() {
     // A world-effect gap makes every later read a tainted one; the loss is called again at every tick.
-    let script = "local gap = false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap and A2.CountUnits(-1, 0) >= 0 then A2.FailMission(0, 0) end\nend)\n";
+    // The unreachable win call is there for the book: a script with no win call cannot be started.
+    let script = "local gap = false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap and A2.CountUnits(-1, 0) >= 0 then A2.FailMission(0, 0) end\n if t > 1e9 then A2.SucceedMission(0, 0) end\nend)\n";
     let mut app = app(with_tutorial_script(script));
     app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
     let held = |app: &App| app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
@@ -611,7 +612,8 @@ fn a_held_back_win_ends_the_mission_as_won_and_advances_the_campaign() {
     settle(&mut app, 4);
     let d = campaigns(&app).debrief.as_ref().unwrap();
     assert_eq!((d.result, d.blocked.as_deref()), (RunResult::Won, None));
-    assert_eq!(campaigns(&app).progress.state("tutorials").reached, 1);
+    // The synthetic tutorial campaign has one mission: winning it completes the campaign.
+    assert!(campaigns(&app).progress.state("tutorials").complete);
 }
 
 #[test]
