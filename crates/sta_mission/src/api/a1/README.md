@@ -90,6 +90,9 @@ executables), and the delay of `FailMission` /
 
 ## Held calls, gone objects and order state (LUA-17)
 
+- `BuildObject` with team 0 takes any unit class, craft and stations included (read from data:
+  stock victory cutscenes build story objects that way). `Entity.add` and `A2.BuildObject` keep
+  their rule that the neutral owner holds only resources and props.
 - A void order, setter or camera call given a `BuildObject` handle that is still pending is
   held and replayed after the spawn receipt, as on `A2` (`hold.rs`).
 - `AI_Attack(unit, target | point)` / `AI_Attack(unit)` is A2's order of the same name: the

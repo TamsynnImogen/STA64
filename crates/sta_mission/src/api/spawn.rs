@@ -171,23 +171,31 @@ pub(super) fn default_mine_node(c: &Ctx, actor: &EntityRef) -> Option<EntityRef>
     current.chain(pending).min_by_key(|(key, _)| *key).map(|(_, node)| node)
 }
 
+/// [`queue_spawn_any_class`] with the rule of `Entity.add` on what the neutral owner may hold.
 pub(super) fn queue_spawn(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3) -> Result<EntityRef, &'static str> {
+    // Neutral is the owner of what no team plays: resources and the map's
+    // fixtures (props: gates, wormholes, background objects), as the core
+    // classifies them (explicit resource metadata counts as a resource). Craft
+    // and stations need a player: a neutral one would have no one to order it.
+    if owner == NEUTRAL
+        && c.content.as_ref().and_then(|content| content.unit(odf)).is_some_and(|def| {
+            matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station | EntityKind::Projectile)
+                && def.resource.is_none()
+        })
+    {
+        return Err("Entity.add neutral ownership requires a resource or a prop definition");
+    }
+    queue_spawn_any_class(c, odf, owner, pos)
+}
+
+/// Queue a spawn for a player or the neutral owner, whatever the definition's class. Armada I's
+/// `BuildObject` puts story craft and stations on team 0 (read from data).
+pub(super) fn queue_spawn_any_class(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3) -> Result<EntityRef, &'static str> {
     if !owner.is_player() && owner != NEUTRAL {
         return Err("Entity.add requires a player slot 0..7 or the neutral owner");
     }
     let content = c.content.as_ref().ok_or("Entity.add requires content")?;
     let def = content.unit(odf).ok_or("Entity.add requires a unit definition")?;
-    // Neutral is the owner of what no team plays: resources and the map's
-    // fixtures (props: gates, wormholes, background objects), as the core
-    // classifies them (explicit resource metadata counts as a resource). Craft
-    // and stations need a player: a neutral one would have no one to order it.
-    // (Armada I missions build team-0 gates, LUA-17; read from data.)
-    if owner == NEUTRAL
-        && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station | EntityKind::Projectile)
-        && def.resource.is_none()
-    {
-        return Err("Entity.add neutral ownership requires a resource or a prop definition");
-    }
     let heading = (Fixed::ZERO, Fixed::ONE);
     // This is request data for getters, not a unit inserted in the world.
     // Its NONE id must never be emitted in a command or exposed as a real ID.
