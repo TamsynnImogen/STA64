@@ -15,6 +15,12 @@
 //!   not taken (assist is part of the idle state). Each leg is a new move
 //!   target, so the stuck-order watch (`watchdog`) restarts its row per leg; a
 //!   leg the watch ends ends the patrol (STA64's own safety net).
+//!   The player's PATROL command is this order, one per craft, looping between
+//!   where the craft was ordered and the point picked. On Armada I that is the
+//!   whole rule (#1474; measured on the original): no halt and no pursuit at any
+//!   alert level; at green no fire and no flight, at yellow fire at attackers
+//!   only, at red at any enemy in reach. The Armada II halt at red alert is not
+//!   modelled.
 //! - **Search and destroy.** Red alert; fight the best enemy (`targeting`) the
 //!   craft's sensors show within `max(scan range, weapon range)`, closing in
 //!   by the attack approach; with none, fly to a random point of the map, a new

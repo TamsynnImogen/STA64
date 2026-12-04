@@ -325,12 +325,16 @@ fn clicking_slots_issues_orders_through_the_shared_path_and_pages() {
 #[test]
 fn a_locked_slot_issues_nothing() {
     let mut app = app(4.0 / 3.0);
-    let orders = cell(&mut app, |a| *a == Act::OpenOrders);
-    press(&mut app, orders);
-    let patrol = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
-    press(&mut app, patrol);
+    // Repair, a top page button the HUD still locks.
+    let header = format!("{HEADER}int BUTTON_LOCATION_ORDER_REPAIR = 5;\n");
+    app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(&header).0);
+    app.world_mut().resource_mut::<HudFeed>().set_changed();
+    app.update();
+    app.update();
+    let repair = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
+    press(&mut app, repair);
     assert!(app.world().resource::<CommandQueue>().0.is_empty());
-    assert_eq!(app.world().resource::<HudState>().page, Page::Orders);
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
 }
 
 #[test]

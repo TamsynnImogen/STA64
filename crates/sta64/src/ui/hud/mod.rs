@@ -112,6 +112,8 @@ pub struct HudState {
     /// A build waiting for a site.
     pub placing: Option<Armed>,
     pub targeting: Option<TargetMode>,
+    /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
+    waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
     selected: Vec<EntityId>,
     drawn: Option<Models>,
@@ -595,6 +597,20 @@ fn issue_command(
     queue.0.push(kind);
 }
 
+/// Whether the armed pick takes patrol waypoints: Armada I's Patrol. While the waypoint key
+/// (Tab) is held the command button lays points; letting it go orders a loop through exactly
+/// those points, not the craft's position; a click of the other button is the ordinary pick
+/// (measured on the original). Not modelled: points laid before Patrol is armed.
+pub(crate) fn patrol_waypoints(feed: &HudFeed, mode: Option<TargetMode>) -> bool {
+    mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta1Classic)
+}
+
+/// The selected craft a Patrol pick orders.
+fn patrol_movers(feed: &HudFeed) -> Vec<EntityId> {
+    // The pick at an arbitrary point names them: the same filter as the click's.
+    target_order(feed, TargetMode::Patrol, None, Some(SimVec3::ZERO)).map_or_else(Vec::new, |(_, ids)| ids)
+}
+
 /// The click that places an armed build: the point on the ground under the
 /// pointer, at the builder's height.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -623,12 +639,16 @@ fn place_on_click(
     // when released, `armed_from_minimap`), not STA64's cancel of the main view. Only where the aiming applies
     // (`minimap_aims`): on other content the press cancels as before and the click gives the ordinary minimap move.
     let on_minimap = minimap_aims(&feed) && minimap.iter().any(|r| r.cursor_over);
+    if state.targeting != Some(TargetMode::Patrol) {
+        state.waypoints.clear();
+    }
+    let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| k.pressed(KeyCode::Tab));
     if keys
         .as_ref()
         .is_some_and(|k| k.just_pressed(KeyCode::Escape))
         || buttons
             .as_ref()
-            .is_some_and(|b| b.just_pressed(MouseButton::Right) && !on_minimap)
+            .is_some_and(|b| b.just_pressed(MouseButton::Right) && !on_minimap && !laying)
     {
         state.placing = None;
         state.targeting = None;
@@ -639,9 +659,24 @@ fn place_on_click(
             state.targeting = None;
             return;
         }
+        // The waypoint key let go: the patrol loops the points laid.
+        if !laying && !state.waypoints.is_empty() {
+            let ids = patrol_movers(&feed);
+            let points = std::mem::take(&mut state.waypoints);
+            let order = Order::Patrol { units: ids.clone(), points };
+            issue_armed(&mut state, &mut queue, &mut issued, &mut targets, vec![order], ids);
+            return;
+        }
         let Some(buttons) = buttons.as_ref() else {
             return;
         };
+        if laying && buttons.just_pressed(MouseButton::Right) && !pointer.0 {
+            let height = patrol_movers(&feed).first().and_then(|&id| feed.view.unit(id)).map(|u| u.pos.y.to_f32());
+            if let Some(at) = aim.0.zip(height).and_then(|(a, y)| ground_point(a.ray, y)) {
+                state.waypoints.push(at);
+            }
+            return;
+        }
         if !buttons.just_pressed(MouseButton::Left) || pointer.0 {
             return;
         }
@@ -1654,6 +1689,41 @@ mod target_tests {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
         app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(app.world().resource::<HudState>().targeting.is_none());
+    }
+
+    #[test]
+    fn armada_one_patrol_waypoints_are_laid_with_tab_held_and_looped_on_release() {
+        let aim = |app: &mut App, x: f32| app.world_mut().resource_mut::<Aim>().0.as_mut().unwrap().ray = Ray3d::new(Vec3::new(x, 100.0, 0.0), Dir3::NEG_Y);
+        let right = |app: &mut App| {
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        };
+        let armed = || HudState { targeting: Some(TargetMode::Patrol), ..Default::default() };
+        let mut app = click_app(a1_feed(&[1]), armed(), 300.0);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        right(&mut app);
+        aim(&mut app, 500.0);
+        right(&mut app);
+        assert!(app.world().resource::<CommandQueue>().0.is_empty(), "nothing is ordered while the key is held");
+        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Patrol));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        let laid = [SimVec3::from_f32([300.0, 0.0, 0.0]), SimVec3::from_f32([500.0, 0.0, 0.0])];
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
+            [CommandKind::Order(Order::Patrol { units, points })] if units == &[EntityId(1)] && points[..] == laid),
+            "{:?}", app.world().resource::<CommandQueue>().0);
+        assert!(app.world().resource::<HudState>().targeting.is_none());
+
+        // Without the key, and on other content with it, the command button cancels as before.
+        for (feed, tab) in [(a1_feed(&[1]), false), (feed(&[1]), true)] {
+            let mut app = click_app(feed, armed(), 300.0);
+            if tab {
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+            }
+            right(&mut app);
+            assert!(app.world().resource::<HudState>().targeting.is_none() && app.world().resource::<CommandQueue>().0.is_empty());
+        }
     }
 
     /// The rally point is set only through the armed Rally command: the rally cursor shows, one left

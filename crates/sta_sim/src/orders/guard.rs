@@ -34,8 +34,7 @@
 //! ward took an enemy hit within the last second, the guard fires at the ward's attacker if
 //! it is within its weapon reach, at any alert level (a guard at green fired at it), without
 //! moving; otherwise it fires as its alert level lets any craft fire. The order ends when the
-//! ward is gone. Not modelled: following the ward through a wormhole (read from the
-//! executable, static; not measured).
+//! ward is gone.
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};

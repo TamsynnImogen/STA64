@@ -13,8 +13,8 @@
 //! button and page too, an unarmed one without the levels (measured on the original).
 //!
 //! The commands the sim cannot take are drawn locked (disabled) on mobile craft, so the grid keeps
-//! the stock slot positions: Repair, Stand Down, Patrol and Guard (their sim orders or the HUD's
-//! target pick are later work). A station shows none of those. Self-Destruct is shown when a selected
+//! the stock slot positions: Repair and Stand Down (later work). A station shows neither, nor
+//! Patrol and Guard, which arm a pick on craft. Self-Destruct is shown when a selected
 //! craft or station mounts a self-destruct special, each unit toggling its own (measured on the
 //! original; no button when none mounts one).
 //! Not drawn: Transport Special, Upgrade and
