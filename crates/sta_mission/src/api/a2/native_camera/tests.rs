@@ -288,6 +288,8 @@ fn a_shot_of_an_object_that_is_gone_is_skipped_without_an_error() {
         "A2.CineractiveShot(0, false)".to_owned(),
         "A2.CineractiveShot('p',0,999999)".to_owned(),
         "A2.CineractiveShot(999999,'p',0)".to_owned(),
+        "A2.CineractiveShot(nil, nil)".to_owned(),
+        "A2.CineractiveShot('p',0,nil)".to_owned(),
     ] {
         rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
         let commands = rt.take_commands();

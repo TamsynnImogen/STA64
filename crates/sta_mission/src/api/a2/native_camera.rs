@@ -28,9 +28,14 @@ pub(super) fn entity(ctx: &Shared, name: &str, value: &Value) -> mlua::Result<Ar
 
 /// A `CineractiveShot` handle. The shot takes any object that resolves, a dying one included
 /// (the camera may frame an exploding ship); for a handle that no longer resolves it does nothing,
-/// silently (read from the executable, static). `None` is that case. A `BuildObject` token that
-/// never reached an entity id still raises, as in `Ctx::dead_handle`.
+/// silently (read from the executable, static). `None` is that case. The nil of an array slot the
+/// script never set is the null handle, which resolves to nothing (read from the executable,
+/// static). A `BuildObject` token that never reached an entity id still raises, as in
+/// `Ctx::dead_handle`.
 fn shot_entity(ctx: &Shared, value: &Value) -> mlua::Result<Option<Arg>> {
+    if matches!(value, Value::Nil) {
+        return Ok(None);
+    }
     let id = EntityId(integer("CineractiveShot", value)?);
     if id.0 >= PENDING_TOKEN_BASE {
         return Err(mlua::Error::runtime(format!("A2.CineractiveShot: object {} is not alive", id.0)));
