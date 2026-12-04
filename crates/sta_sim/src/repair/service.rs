@@ -32,6 +32,7 @@
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).
+//!
 //! Roots refills the special energy of a ship whose
 //! repair ends at the head of a queue, and a second repair order to a queued
 //! ship keeps its place (priority repair; changelog, not measured).
