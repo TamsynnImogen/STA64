@@ -12,7 +12,9 @@
 //!   (capacity shrank) is left as it is, never clamped down.
 //! - Fractions use the same exact scheme as [`super::passive`]: no state.
 //! - Station `maxCrewGain` is read non-negative (`Reader::fixed`) and floored to whole
-//!   crew. Capacity as the larger of the two terms (not their sum) fits the one
+//!   crew. Armada I instead has a per-team maximum, `cfgMaxCrew` unless the
+//!   map's team table gives one, and cuts a stock above it down while a starbase
+//!   adds crew (measured). Capacity as the larger of the two terms (not their sum) fits the one
 //!   measurement taken (cap below 3005 with a 3000 starbase and 250 base capacity);
 //!   the exact cap is not measured.
 //! - Not implemented, with the reason: planets' own `crewAccumulationRate` (Classic
@@ -56,7 +58,7 @@ impl Economy {
             let (mut rate, gain_cap) = team_numbers(units, db, attrs, rules, player);
             rate += colony_income.iter().filter(|(p, _)| *p == player).map(|(_, r)| i128::from(r.to_bits())).sum::<i128>();
             let cap = capacity_of(rules, gain_cap, self.crew_capacity_adjust(player));
-            if rate <= 0 || crew >= cap {
+            if rate <= 0 || (crew >= cap && !(rules.clamps_stock && crew > cap)) {
                 continue;
             }
             let add = Fixed::from_bits(tick_gain(rate, tick).min(i128::from(i64::MAX)) as i64);
@@ -138,7 +140,7 @@ mod tests {
         base.race = "fx".into();
         base.hull = Fixed::from_int(500);
         base.crew_gain = Fixed::from_f64(gain.split('=').nth(1).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0));
-        let rules = Rules::default().with_crew(CrewRules { starting_capacity: starting, max_crew: None, races: vec![("fx".into(), Fixed::from_f64(rate))] });
+        let rules = Rules::default().with_crew(CrewRules { starting_capacity: starting, max_crew: None, clamps_stock: false, races: vec![("fx".into(), Fixed::from_f64(rate))] });
         Arc::new(b.unit(base).build().unwrap().with_rules(rules))
     }
 
@@ -200,6 +202,25 @@ mod tests {
         spawn(&mut sim, "fx_starbase", 0);
         run(&mut sim, 30 * 5);
         assert_eq!(crew(&sim, 0), Fixed::from_int(5000));
+    }
+
+    #[test]
+    fn an_armada_i_header_fills_an_empty_stock_to_its_maximum_and_cuts_a_larger_one() {
+        let base = db(4.0, Some(50), "");
+        let mut rules = Rules::from_header("int cfgMaxCrew = 100;\n").0.crew().unwrap().clone();
+        rules.races = base.rules().crew().unwrap().races.clone();
+        let a1 = Arc::new((*base).clone().with_rules(Rules::default().with_crew(rules)));
+        let mut sim = game(a1.clone(), 0);
+        spawn(&mut sim, "fx_starbase", 0);
+        run(&mut sim, 30 * 10);
+        close(crew(&sim, 0), Fixed::from_int(40));
+        run(&mut sim, 30 * 20);
+        assert_eq!(crew(&sim, 0), Fixed::from_int(100));
+        let mut sim = game(a1, 500);
+        run(&mut sim, 30);
+        assert_eq!(crew(&sim, 0), Fixed::from_int(500), "nothing is cut without a starbase");
+        spawn(&mut sim, "fx_starbase", 0);
+        assert_eq!(crew(&sim, 0), Fixed::from_int(100));
     }
 
     #[test]

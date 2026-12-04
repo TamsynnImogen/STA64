@@ -42,6 +42,8 @@ pub(in crate::ui::hud) enum StockBar {
     Group(EntityId, f32),
     /// A group tile's shield bar (`infoMultiShipShield_<n>`).
     GroupShield(EntityId, f32),
+    /// An Armada I group tile's energy bar (`infoMultiEnergyBarArea`).
+    GroupEnergy(EntityId, f32),
     /// UI-48: a resource node's amount left over what it started with.
     Node(f32),
 }
@@ -1086,6 +1088,10 @@ pub(in crate::ui::hud) fn update(
             (StockBar::Node(w), Info::Single(s)) => (node_fraction(status.as_deref(), s.id), *w),
             (StockBar::Group(id, w) | StockBar::GroupNativeHealth(id, w), Info::Group(tiles)) => (
                 tiles.iter().find(|tile| tile.id == *id).map_or(0.0, |tile| tile.hull),
+                *w,
+            ),
+            (StockBar::GroupEnergy(id, w), Info::Group(_)) => (
+                feed.view.unit(*id).and_then(|u| u.energy).filter(|e| e[1] > Fixed::ZERO).map_or(0.0, |e| (e[0].to_f32() / e[1].to_f32()).clamp(0.0, 1.0)),
                 *w,
             ),
             (StockBar::GroupShield(id, w), Info::Group(tiles)) => (

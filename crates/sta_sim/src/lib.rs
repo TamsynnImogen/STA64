@@ -59,6 +59,7 @@ pub mod production;
 mod avoid;
 mod nav;
 mod nebula;
+mod belts;
 mod regions;
 pub use regions::RegionState;
 mod watchdog;
@@ -170,7 +171,8 @@ pub struct Sim {
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
     /// The map's start positions and regions, kept for the systems that use
-    /// them. Fixed by the setup, so not in the digest.
+    /// them. Fixed by the setup, so not in the digest, except the centres of the
+    /// Armada I asteroid fields that move along a belt (`belts`, #1482).
     starts: Vec<StartPos>,
     regions: Vec<Region>,
     /// The map's playable volume, for build sites; fixed by the setup, so
@@ -255,6 +257,8 @@ pub struct Sim {
     region_states: regions::state::RegionStates,
     /// Armada I gate animations and craft going through gates (#1481).
     wormhole_transit: wormholes::transit::Transits,
+    /// Armada I asteroid fields that move along a belt path (#1482); saved, and in the digest once any is.
+    belts: belts::Belts,
 }
 
 impl Sim {
@@ -311,6 +315,7 @@ impl Sim {
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
+            belts: Default::default(),
         }
     }
 
@@ -598,8 +603,9 @@ impl Sim {
         self.follow_into_wormholes();
         let gate_goers = self.wormhole_goers();
         self.apply_formation_solo_targets();
-        let routed = self.route_orders(&gravity_wells, &plans);
-        self.update_and_steer_formation_followers();
+        let mut routed = self.route_orders(&gravity_wells, &plans);
+        let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
+        routed.extend(followers);
         let held = self.steer_around();
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
@@ -616,6 +622,8 @@ impl Sim {
         self.restore_targets(routed);
         self.step_wormholes(&gate_goers);
         self.separate_units();
+        // #1482: the moving asteroid fields take their places before they push units out.
+        self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
             production::orbit::step(&db, &mut self.units);
@@ -841,7 +849,7 @@ impl Sim {
             sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.tick)
                 .map(|range| (u.id, range))
         }).collect();
-        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), wormhole_gates, transit_rows }
+        WorldView { tick: self.tick, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.tick, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) }
     }
 
     /// FNV-1a over all simulation state, for desync detection. The content
@@ -969,6 +977,8 @@ impl Sim {
                 }
             }
         }
+        // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
+        self.belts.hash_into(&mut h, &self.regions);
         h.0
     }
 }

@@ -548,10 +548,18 @@ pub type MainCamera = (
 pub(crate) struct Sky;
 
 /// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
-/// map, drawn before the scene.
+/// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
-struct BackgroundObject;
+pub(crate) struct BackgroundObject;
+
+/// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
+/// shroud and the fog laid over them wherever those cover the ground behind (measured on the
+/// original). Drawn by the background camera, they get exactly that from the layers it draws after
+/// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
+pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
+    profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
+}
 
 /// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -671,6 +679,7 @@ impl Plugin for MapPlugin {
         } else {
             app.add_systems(Startup, setup);
         }
+        app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
         app.add_systems(
                 Update,
                 (
@@ -1351,7 +1360,7 @@ fn rebuild(
         }
         // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
         let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
-            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, &o.odf, o.transform[9], o.transform[11])
+            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::Nebula, &o.odf, o.transform[9], o.transform[11])
         } else {
             None
         };
@@ -1414,6 +1423,9 @@ fn rebuild(
             let orbit = odf.f32("orbitingSpeed").unwrap_or(0.0).to_radians();
             let tumble = odf.f32("rotationSpeed").unwrap_or(0.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
+            // An Armada I field bound to a belt moves with the sim (#1482).
+            let belt = crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::AsteroidField, &o.odf, o.transform[9], o.transform[11])
+                .filter(|r| map_def.belts.iter().any(|b| b.region == *r));
             let field = commands
                 .spawn((
                     to_bevy(&Matrix34 { m: o.transform }),
@@ -1423,6 +1435,9 @@ fn rebuild(
                     Spin { axis: Vec3::Y, speed: orbit },
                 ))
                 .id();
+            if let Some(region) = belt {
+                commands.entity(field).insert(crate::render::belts::BeltField(region));
+            }
             for _ in 0..count {
                 let name = ROCKS[(rng.next() * ROCKS.len() as f32) as usize % ROCKS.len()];
                 let Some((path, model)) = catalogue.model(&vfs.0, name) else { continue };
@@ -1530,7 +1545,7 @@ fn rebuild(
         };
         let entity = commands.spawn((tf, if has_gas && gas_volumes { Visibility::Hidden } else { Visibility::Inherited }, ChildOf(parent))).id();
         if has_gas { stock_nebulae.push(entity); }
-        if background_obj {
+        if background_obj || odf.class_label().is_some_and(|c| planet_under_the_layers(content.profile(), c)) {
             commands.entity(entity).insert(BackgroundObject);
         }
         // A stock nebula drawn as billboards: its puffs fade near and behind others.

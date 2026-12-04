@@ -256,6 +256,9 @@ pub struct WormholeTransitDef {
     /// the centre.
     pub scale_effect_range: Option<Fixed>,
     pub max_scale_factor: Option<Fixed>,
+    /// `moveBelowCombatArea`: whether the gate hangs below the combat area. The engine's gate
+    /// classes set it where the file has none (read from the executable, static).
+    pub move_below_combat_area: Option<bool>,
 }
 
 /// Where a finished unit leaves its builder (SIM-16), in the builder's own

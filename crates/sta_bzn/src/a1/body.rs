@@ -21,6 +21,9 @@ pub struct MapData {
     /// matching another object's `object_refs` token. Data, never an address. Empty when no object has
     /// one, and read as all `None`.
     pub payload_refs: Vec<Option<u32>>,
+    /// Per object, in the same order: the asteroid-belt binding its class payload opens with, when it has one
+    /// (#1482; [`BeltBinding`]). Empty when no object has one, and read as all `None`.
+    pub belt_bindings: Vec<Option<BeltBinding>>,
     /// Resized prefix positions used by the native factory before the final matrix.
     pub initial_positions: Vec<[f32; 3]>,
     /// The records of the team table other than the colours (`Map::team_colours`), per block in the same
@@ -223,6 +226,43 @@ fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
     c.iter().all(|v| v.is_finite()).then_some(c)
 }
 
+/// An Armada I asteroid field's binding to a belt path (#1482), as its class payload stores it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeltBinding {
+    /// The label of the path (`AiPath::label`) the field follows.
+    pub label: String,
+    /// `m_closest_offset`: the field's offset from the path, as stored (not resized).
+    pub offset: [f32; 3],
+    /// `m_closest_t_on_path` and `m_asteroid_belt_time`, as stored.
+    pub closest_t: f32,
+    pub time: f32,
+    /// `m_asteroid_belt_speed_coefficient`, as stored.
+    pub speed: f32,
+}
+
+/// The belt binding an asteroid field's class payload opens with: a `true` flag, the offset, three
+/// floats, the label's length and the label (read from the executable, static, and from data). A
+/// field with the flag `false`, and any other payload, has none.
+fn belt_binding(recs: &[Rec<'_>], from: usize) -> Option<BeltBinding> {
+    let p = recs.get(from..from + 6)?;
+    let shape = is(&p[0], 1, 1) && p[0].data[0] != 0 && is(&p[1], 9, 12) && is(&p[2], 5, 4) && is(&p[3], 5, 4) && is(&p[4], 5, 4) && is(&p[5], 4, 4);
+    if !shape {
+        return None;
+    }
+    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
+    let n = usize::try_from(i32::from_le_bytes(p[5].data.try_into().unwrap())).ok()?;
+    let label = match n {
+        0 => String::new(),
+        n => {
+            let r = recs.get(from + 6).filter(|r| is(r, 2, n))?;
+            text(r.data).ok()?
+        }
+    };
+    let offset = [0, 1, 2].map(|i| f32::from_le_bytes(p[1].data[4 * i..4 * i + 4].try_into().unwrap()));
+    let b = BeltBinding { label, offset, closest_t: f(&p[2]), time: f(&p[3]), speed: f(&p[4]) };
+    [b.offset[0], b.offset[1], b.offset[2], b.closest_t, b.time, b.speed].iter().all(|v| v.is_finite()).then_some(b)
+}
+
 /// The record types of one block of the team table.
 pub(super) const TEAM_SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
 
@@ -286,6 +326,8 @@ pub struct A1TeamStart {
     pub dilithium: f32,
     /// The team's crew stock.
     pub crew: f32,
+    /// The most crew the team's stock can hold.
+    pub max_crew: f32,
     /// The team's officer limit.
     pub officers: i32,
 }
@@ -295,10 +337,10 @@ pub struct A1TeamStart {
 /// block does not have the nine-block shape of [`team_block`].
 ///
 /// Per block the seven records are start dilithium (f32), maximum dilithium (f32, not read), officer limit
-/// (i32), start crew (f32), maximum crew (f32, not read), then the two colour entries. Evidence: read from
-/// data. The meaning of the three read records is inferred (not read from the executable), from agreement
-/// with the header keys `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers` on the maps read and
-/// from one player report. Interim for all three. For the officer limit the record's relation to the
+/// (i32), start crew (f32), maximum crew (f32), then the two colour entries. Evidence: read from
+/// data. Start crew and maximum crew: read from the executable, static, and measured. The meaning of the
+/// dilithium and officer records is inferred, from agreement with the header keys `cfgStartingDilithium`
+/// and `cfgMaxOfficers` on the maps read and from one player report. Interim for those two. For the officer limit the record's relation to the
 /// starting stations is not uniform on the maps read, and whether the original shows the record itself at
 /// the start is not measured.
 pub fn team_starts(data: &[u8]) -> Vec<A1TeamStart> {
@@ -337,7 +379,7 @@ fn start_block(recs: &[Rec<'_>], mission_at: usize) -> A1StartTable {
         return A1StartTable::Absent;
     }
     let Some(blocks) = team_block(recs, mission_at) else { return A1StartTable::Refused };
-    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart { dilithium: f32::from_bits(b[0]), officers: b[2] as i32, crew: f32::from_bits(b[3]) }).collect())
+    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart { dilithium: f32::from_bits(b[0]), officers: b[2] as i32, crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]) }).collect())
 }
 
 fn mission(recs: &[Rec<'_>]) -> bool {
@@ -411,6 +453,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     let mut objects = Vec::with_capacity(indices.len());
     let mut object_refs = Vec::with_capacity(indices.len());
     let mut payload_refs = Vec::with_capacity(indices.len());
+    let mut belt_bindings = Vec::with_capacity(indices.len());
     let mut initial_positions = Vec::with_capacity(indices.len());
     let ends: Vec<usize> = indices.iter().skip(1).copied().chain([mission_at]).collect();
     for (at, end) in indices.into_iter().zip(ends) {
@@ -432,6 +475,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
         let p = coords.point([transform[9], transform[10], transform[11]], matrix_at)?;
         transform[9..12].copy_from_slice(&p);
         payload_refs.push(recs.get(matrix_at + 1).filter(|r| is(r, 8, 4)).map(|r| u32::from_le_bytes(r.data.try_into().unwrap())));
+        belt_bindings.push(belt_binding(&recs, matrix_at + 1));
         objects.push(MapObject {
             odf,
             entity_id,
@@ -447,6 +491,9 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
 
     if payload_refs.iter().all(Option::is_none) {
         payload_refs.clear();
+    }
+    if belt_bindings.iter().all(Option::is_none) {
+        belt_bindings.clear();
     }
     r.at = mission_at;
     let mission_type = r.string(2, Some(40), "mission class text40")?;
@@ -553,6 +600,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             declared_object_count,
             object_refs,
             payload_refs,
+            belt_bindings,
             initial_positions,
             team_values,
             mission_title,
@@ -588,19 +636,19 @@ mod team_colour_tests {
     }
 
     #[test]
-    fn start_values_come_from_records_one_three_and_four_of_teams_one_to_eight() {
+    fn start_values_come_from_records_one_three_four_and_five_of_teams_one_to_eight() {
         // Own-authored numbers; block 0 (neutral) is skipped, so index n is team n + 1.
         let owned: Vec<(u32, Vec<u8>)> = (0..9u32)
             .flat_map(|n| {
                 let f = |v: f32| (5, v.to_le_bytes().to_vec());
-                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(5.0), rec(4, 0), rec(4, 0)]
+                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(n as f32 * 1000.0 + 5.0), rec(4, 0), rec(4, 0)]
             })
             .collect();
         let recs: Vec<Rec<'_>> = owned.iter().map(|(k, d)| Rec { kind: *k, data: d }).collect();
         let A1StartTable::Found(got) = start_block(&recs, recs.len()) else { panic!("a table") };
         assert_eq!(got.len(), 8);
-        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, officers: 107 });
-        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, officers: 807 });
+        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, max_crew: 1005.0, officers: 107 });
+        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, max_crew: 8005.0, officers: 807 });
         assert_eq!(start_block(&recs[..recs.len() - 1], recs.len() - 1), A1StartTable::Absent, "a short table");
         let mut skew = owned.clone();
         skew[2].0 = 5;

@@ -14,9 +14,13 @@
 //!   [`ENTRY_OUT`] from the centre towards the craft at plane height (so within
 //!   `tooCloseToTurn + ENTRY_OUT` of the centre). It then flies a cubic spline from where it is
 //!   to the gate centre: the start tangent is its own heading times [`ENTRY_START_TANGENT`] of
-//!   the distance, the end tangent straight down, [`ENTRY_END_TANGENT`] of the distance. The
-//!   gate centre lies the gate's `distanceBelowGrid` under the plane (INTERIM: read from data;
-//!   the depth measured on the original is larger).
+//!   the distance. Only its height has an end tangent, downwards, [`ENTRY_END_TANGENT`] of the
+//!   distance; across the plane the curve ends unbent (no second derivative), so the craft
+//!   arrives still moving forward, nose partly down.
+//! - **Depth.** A gate placed below the combat area (`moveBelowCombatArea`, set unless the
+//!   definition clears it) has its centre half the area's height (`SHIP_COMBAT_FLOOR` to
+//!   `SHIP_COMBAT_CEILING`) plus `distanceBelowGrid` under the craft plane; another gate has it
+//!   `distanceBelowGrid` under.
 //! - **Speed.** Along a spline the craft moves at its top speed times
 //!   `f(d) = Max + d² (1 - Max) / Range²` inside `SpeedEffectRange` of the centre (`Max` is
 //!   `MaxSpeedFactor`); 1 outside. The original also caps the step by a turn-rate term, not
@@ -26,11 +30,13 @@
 //!   the same on the way out. Nothing hides it: it stays selectable and targetable throughout.
 //! - **Transport.** At the end of the entry spline the craft is set at the partner's centre in
 //!   one tick (its own gate's when unpaired) and joins that gate's exit queue.
-//! - **Exit.** A spline from the partner centre to [`ENTRY_OUT`] ahead of it along the heading
-//!   the craft had when it entered (not the gate's facing), at plane height; start tangent
-//!   [`EXIT_TANGENT`] along that heading and as much upwards (INTERIM: the original mirrors the
-//!   craft's pitched front, whose pitch STA64 does not model), end tangent [`EXIT_TANGENT`]
-//!   along the heading.
+//! - **Nose.** Along a spline the craft's front is the spline's direction; a `borgPhysics` craft
+//!   turns in yaw only and stays level.
+//! - **Exit.** The craft keeps the front it arrived with, mirrored upwards (not the gate's
+//!   facing). The spline starts at the partner centre with [`EXIT_TANGENT`] of that mirrored
+//!   front and ends at plane height, [`ENTRY_OUT`] times the front's level part ahead of the
+//!   centre (so a nose that arrived dipped comes out a little short of [`ENTRY_OUT`]), with
+//!   [`EXIT_TANGENT`] of that level part.
 //! - **After.** The order the craft carried through (follow, attack, move: [`Post`]) resumes;
 //!   without one it stops. Any other order given meanwhile drops the carried one.
 
@@ -48,7 +54,7 @@ use crate::world::Fnv;
 pub(crate) const ENTRY_OUT: i32 = 100;
 /// The entry spline's start tangent, in tenths of the distance to the centre (static).
 const ENTRY_START_TANGENT: i32 = 3;
-/// The entry spline's end tangent (downwards), in hundredths of the distance (static).
+/// The entry spline's end tangent in height (downwards), in hundredths of the distance (static).
 const ENTRY_END_TANGENT: i32 = 42;
 /// The exit spline's tangents, in units (static).
 const EXIT_TANGENT: i32 = 45;
@@ -95,7 +101,8 @@ pub(crate) struct Transit {
     pub spline: Spline,
     /// The gate centre the speed and stretch are measured from.
     pub centre: Vec3,
-    /// The x/z heading the craft had when it joined; it comes out along it.
+    /// The x/z heading the craft has when it comes out: the one it joined with while entering,
+    /// the direction it arrived at the entry gate in while exiting.
     pub heading: (Fixed, Fixed),
     /// The craft's plane height.
     pub plane: Fixed,
@@ -113,7 +120,10 @@ pub(crate) struct GateParams {
     pub max_speed: Fixed,
     pub scale_range: Fixed,
     pub max_scale: Fixed,
+    /// `distanceBelowGrid`, and whether the gate hangs below the combat area (see the module's
+    /// depth rule).
     pub depth: Fixed,
+    pub below_area: bool,
 }
 
 impl GateParams {
@@ -130,6 +140,7 @@ impl GateParams {
             scale_range: or(w.scale_effect_range, 50.0),
             max_scale: or(w.max_scale_factor, 2.5),
             depth: def.and_then(|d| d.stats.distance_below_grid).unwrap_or(Fixed::ZERO),
+            below_area: w.move_below_combat_area.unwrap_or(true),
         }
     }
 
@@ -167,7 +178,7 @@ pub(crate) fn distance(a: Vec3, b: Vec3) -> Fixed {
 }
 
 impl Spline {
-    /// From `from` (heading `h`) down into `centre`.
+    /// From `from` (level, heading `h`) down into `centre`.
     pub(crate) fn entry(from: Vec3, h: (Fixed, Fixed), centre: Vec3) -> Spline {
         let d = distance(from, centre);
         let start = d * Fixed::from_int(ENTRY_START_TANGENT) / Fixed::from_int(10);
@@ -176,19 +187,35 @@ impl Spline {
             p0: from,
             m0: Vec3 { x: h.0 * start, y: Fixed::ZERO, z: h.1 * start },
             p1: centre,
-            m1: Vec3 { x: Fixed::ZERO, y: -end, z: Fixed::ZERO },
+            // Across the plane the end tangent is the one that leaves no second derivative there.
+            m1: Vec3 {
+                x: ((centre.x - from.x) * Fixed::from_int(3) - h.0 * start) / Fixed::from_int(2),
+                y: -end,
+                z: ((centre.z - from.z) * Fixed::from_int(3) - h.1 * start) / Fixed::from_int(2),
+            },
         }
     }
 
-    /// From `centre` up to the plane at `plane`, [`ENTRY_OUT`] ahead along `h`.
-    pub(crate) fn exit(centre: Vec3, h: (Fixed, Fixed), plane: Fixed) -> Spline {
+    /// The front a craft has at the end of this spline: its unit direction there, level for a
+    /// craft that turns in yaw only (`level`).
+    pub(crate) fn arrival_front(&self, level: bool) -> Vec3 {
+        let mut d = self.tangent(Fixed::ONE);
+        if level {
+            d.y = Fixed::ZERO;
+        }
+        let len = length(d);
+        if len == Fixed::ZERO { d } else { Vec3 { x: d.x / len, y: d.y / len, z: d.z / len } }
+    }
+
+    /// From `centre` up to the plane at `plane` for a craft that arrived with the unit `front`.
+    pub(crate) fn exit(centre: Vec3, front: Vec3, plane: Fixed) -> Spline {
         let k = Fixed::from_int(EXIT_TANGENT);
         let out = Fixed::from_int(ENTRY_OUT);
         Spline {
             p0: centre,
-            m0: Vec3 { x: h.0 * k, y: k, z: h.1 * k },
-            p1: Vec3 { x: centre.x + h.0 * out, y: plane, z: centre.z + h.1 * out },
-            m1: Vec3 { x: h.0 * k, y: Fixed::ZERO, z: h.1 * k },
+            m0: Vec3 { x: front.x * k, y: -front.y * k, z: front.z * k },
+            p1: Vec3 { x: centre.x + front.x * out, y: plane, z: centre.z + front.z * out },
+            m1: Vec3 { x: front.x * k, y: Fixed::ZERO, z: front.z * k },
         }
     }
 
@@ -357,23 +384,27 @@ mod tests {
 
     #[test]
     fn the_entry_spline_runs_from_the_craft_down_into_the_centre() {
-        let s = Spline::entry(v(-120, 0, 0), (Fixed::ONE, Fixed::ZERO), v(0, -40, 0));
+        let s = Spline::entry(v(-120, 0, 0), (Fixed::ONE, Fixed::ZERO), v(0, -50, 0));
         assert_eq!(s.at(Fixed::ZERO), v(-120, 0, 0));
-        assert_eq!(s.at(Fixed::ONE), v(0, -40, 0));
+        assert_eq!(s.at(Fixed::ONE), v(0, -50, 0));
+        // d = 130: start tangent 39, level end 1.5 * 120 - 39 / 2, down 0.42 * 130.
         let end = s.tangent(Fixed::ONE);
-        assert!(end.x == Fixed::ZERO && end.z == Fixed::ZERO && end.y < Fixed::ZERO, "arrives going straight down");
+        assert!((end.x.to_f32() - 160.5).abs() < 0.1 && end.z == Fixed::ZERO && (end.y.to_f32() + 54.6).abs() < 0.1, "still moving forward, nose partly down: {end:?}");
+        assert!(s.arrival_front(false).y < Fixed::ZERO && s.arrival_front(true).y == Fixed::ZERO, "a yaw-only craft arrives level");
     }
 
     #[test]
-    fn the_exit_spline_ends_ahead_along_the_entry_heading_at_plane_height() {
-        let s = Spline::exit(v(1000, -40, 0), (Fixed::ZERO, -Fixed::ONE), Fixed::ZERO);
-        assert_eq!(s.at(Fixed::ONE), v(1000, 0, -ENTRY_OUT));
-        assert!(s.tangent(Fixed::ZERO).y > Fixed::ZERO, "climbs out");
+    fn the_exit_spline_mirrors_the_arrival_front_and_ends_ahead_at_plane_height() {
+        let front = Vec3 { x: Fixed::ZERO, y: -Fixed::from_f64(0.5), z: -Fixed::from_f64(0.75) };
+        let s = Spline::exit(v(1000, -40, 0), front, Fixed::ZERO);
+        assert_eq!(s.at(Fixed::ONE), v(1000, 0, -75));
+        let up = s.tangent(Fixed::ZERO);
+        assert!((up.y.to_f32() - 22.5).abs() < 0.01 && (up.z.to_f32() + 33.75).abs() < 0.01, "the nose mirrored: {up:?}");
     }
 
     #[test]
     fn speed_and_stretch_fall_off_with_the_square_of_the_distance() {
-        let p = GateParams { animation_ticks: Fixed::ONE, closed: Fixed::ONE, open: Fixed::ONE, speed_range: Fixed::from_int(75), max_speed: Fixed::from_int(5), scale_range: Fixed::from_int(75), max_scale: Fixed::from_int(2), depth: Fixed::ZERO };
+        let p = GateParams { animation_ticks: Fixed::ONE, closed: Fixed::ONE, open: Fixed::ONE, speed_range: Fixed::from_int(75), max_speed: Fixed::from_int(5), scale_range: Fixed::from_int(75), max_scale: Fixed::from_int(2), depth: Fixed::ZERO, below_area: false };
         assert_eq!(p.stretch(Fixed::ZERO), Fixed::from_int(2));
         assert_eq!(p.stretch(Fixed::from_int(75)), Fixed::ONE);
         assert_eq!(p.speed_factor(Fixed::from_int(200)), Fixed::ONE);

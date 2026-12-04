@@ -58,7 +58,7 @@ pub(super) struct StockState {
     info: Option<Info>,
     /// Armada I: the `game_cfg.h` slot map and the extra info values drawn (UI-19).
     slots: Option<ButtonSlots>,
-    a1_shape: Option<a1::info::Shape>,
+    a1_shape: Vec<a1::info::Shape>,
     grid: Vec<Button>,
     page: Page,
     build_page: usize,
@@ -614,7 +614,7 @@ pub(super) fn refresh(
     }
     let now = model::info(&feed);
     let variant = layout.info_variant(&now);
-    let a1_shape = a1.then(|| a1::info::extra(&feed).map(|e| e.shape(&state.info_style))).flatten();
+    let a1_shape = if a1 { a1::info::shapes(&feed, &state.info_style) } else { Vec::new() };
     let structural = state
         .info
         .as_ref()

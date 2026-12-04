@@ -5,6 +5,7 @@ pub mod action_camera;
 pub mod anim;
 pub mod build_visuals;
 pub mod appearance;
+pub mod belts;
 pub mod decals;
 pub mod construction;
 pub mod cull;

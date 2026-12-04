@@ -70,6 +70,7 @@ fn selected_a1_companion_reaches_shared_skirmish_setup() {
             declared_object_count: 0,
             object_refs: Vec::new(),
             payload_refs: Vec::new(),
+            belt_bindings: Vec::new(),
             initial_positions: Vec::new(),
             team_values: Vec::new(),
             mission_title: [0; 64],
