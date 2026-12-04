@@ -74,6 +74,10 @@ pub struct WorldView {
     /// removed one is drawn nowhere, a moved one at `drawn`. Every other region is as the map placed it.
     #[serde(default)]
     pub region_rows: Vec<(u32, crate::regions::RegionState)>,
+    /// Every active transport as `(carrier, target)`, ascending carrier (#1551): the effect on
+    /// both and the carrier's lit button. Derived from the transporter state.
+    #[serde(default)]
+    pub transport_rows: Vec<(EntityId, EntityId)>,
     /// Armada I wormhole gates' opening state and model scale, ascending id (#1481).
     #[serde(default)]
     pub wormhole_gates: Vec<GateRow>,

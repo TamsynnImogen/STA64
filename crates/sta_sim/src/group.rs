@@ -1372,7 +1372,8 @@ impl Sim {
             | Order::Rally { .. }
             | Order::Recrew { .. }
             | Order::Alert { .. }
-            | Order::CancelBuild { .. } => return,
+            | Order::CancelBuild { .. }
+            | Order::StopTransport { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
             | Order::Attack { units, .. }
