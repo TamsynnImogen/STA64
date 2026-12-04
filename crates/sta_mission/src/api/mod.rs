@@ -267,6 +267,8 @@ pub(crate) struct Ctx {
     pub mission_end: Option<MissionEnd>,
     /// Latched once the end has happened.
     pub ended: Option<bool>,
+    /// Why the latched end is a held-back win ([`crate::runtime::MissionEndState::HeldWin`]).
+    pub held_win: Option<String>,
     /// Set only when the host accepts an explicit forced mission end.
     pub(crate) mission_end_forced: bool,
     /// Every object id the view has shown, so a handle that never existed can
@@ -377,6 +379,7 @@ impl Ctx {
             ai_requests: Vec::new(),
             mission_end: None,
             ended: None,
+            held_win: None,
             mission_end_forced: false,
             seen,
             fresh: BTreeSet::new(),

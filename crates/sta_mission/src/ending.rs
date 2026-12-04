@@ -690,7 +690,7 @@ fn sequence_trial(book: &CampaignBook, host: &dyn MissionHost, vfs: Option<&Arc<
         }
         let gaps = new_gaps(&before, &gaps_now(a.runtime()));
         let blocked = match a.runtime().mission_end(a.sim().tick) {
-            crate::runtime::MissionEndState::Blocked(why) => Some(why),
+            crate::runtime::MissionEndState::Blocked(why) | crate::runtime::MissionEndState::HeldWin(why) => Some(why),
             _ => None,
         };
         let stall = if outcome.is_none() && blocked.is_none() { stall_note(a, entry) } else { String::new() };
@@ -702,13 +702,15 @@ fn sequence_trial(book: &CampaignBook, host: &dyn MissionHost, vfs: Option<&Arc<
             let natural = out.is_some_and(|(w, k)| natural_end(baseline, w, k));
             t.result = out.map(|(w, _)| w);
             t.ticks = out.map_or(opts.cap, |(_, k)| k);
-            t.ok = out.is_some_and(|(w, _)| w == won) && gaps.is_empty() && !natural;
+            // A held-back win ends the mission for the player but is no clean end: not credited.
+            t.ok = out.is_some_and(|(w, _)| w == won) && gaps.is_empty() && !natural && blocked.is_none();
             t.note = match (out, blocked) {
                 (Some((w, _)), _) if w != won && baseline.is_some_and(|(bw, bk)| bw == w && bk <= out.map_or(0, |(_, k)| k)) => {
                     format!("preempted by the mission's own end at tick {} ({})", baseline.map_or(0, |(_, bk)| bk), if w { "won" } else { "lost" })
                 }
                 (Some((w, _)), _) if w != won => format!("ended {} instead", if w { "won" } else { "lost" }),
                 (Some(_), _) if natural => "the mission ends the same way by itself, as soon, without the entry (a natural end, not credited)".to_owned(),
+                (Some(_), Some(why)) => format!("won, but held back by a gap (the player sees a win): {why}"),
                 (None, Some(why)) => format!("end blocked by a gap: {why}"),
                 (None, None) => format!("did not end within {} ticks ({})", opts.cap, if stall.is_empty() { "no script queued" } else { &stall }),
                 _ => String::new(),
