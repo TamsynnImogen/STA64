@@ -650,6 +650,8 @@ impl Sim {
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
             self.weapons.set_hidden(hidden);
+            let guard_fire = self.guard_fire_targets();
+            self.weapons.set_guard_fire(guard_fire);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
             let variance_modifiers = self.weapons.step_with_perception(self.tick, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats));

@@ -338,6 +338,10 @@ pub struct Weapons {
     /// crew status, ascending id; absent means 1. Set by the sim before each step from
     /// the unit's race and crew; not state of its own.
     crew_delay: Vec<(EntityId, Fixed)>,
+    /// Armada I guards' fire targets this tick (`Sim::guard_fire_targets`): fired at whatever the
+    /// alert level and without an attack order, so without the approach. Ascending guard id. Set by
+    /// the sim before each step from the guard orders, alerts and hits; not state of its own.
+    guard_fire: Vec<(EntityId, EntityId)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -376,6 +380,7 @@ impl Weapons {
             hidden: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
+            guard_fire: Vec::new(),
         })
     }
 
@@ -499,6 +504,14 @@ impl Weapons {
     }
 
     /// The crafts that hold fire on the next step (ascending, deduplicated).
+    pub(crate) fn set_guard_fire(&mut self, rows: Vec<(EntityId, EntityId)>) {
+        self.guard_fire = rows;
+    }
+
+    fn guard_target(&self, id: EntityId) -> Option<EntityId> {
+        self.guard_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.guard_fire[i].1)
+    }
+
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
         ids.sort();
         ids.dedup();
@@ -843,6 +856,7 @@ impl Weapons {
                         && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
                         && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
                         && (self.attack.get(u.id) == Some(&t.id)
+                            || self.guard_target(u.id) == Some(t.id)
                             || opportunity == Opportunity::Any
                             || opportunity == Opportunity::Attackers && self.fires_at(db, t, u, alerts))
                 });
@@ -889,7 +903,7 @@ impl Weapons {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id) && flat(u.pos, target.pos).1 <= w.range
                             && in_arc(u.heading, arc, u.pos, target.pos))
-                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() {
+                } else if opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some() {
                     // Seatless legacy/bench sources are omniscient, as their views
                     // are. An unknown owner in a configured game sees nothing.
                     let seen = (!teams.players.is_empty()).then(|| {
@@ -907,7 +921,7 @@ impl Weapons {
                     continue;
                 };
                 // A second mount does not move it, except onto the ordered target.
-                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id)) {
+                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id)) {
                     alerts.set_aim(u.id, t.id);
                 }
                 if self.mounts.get(u.id).is_none() {
@@ -1193,6 +1207,9 @@ impl Weapons {
                 && flat(u.pos, t.pos).1 <= range
                 && in_arc(u.heading, arc, u.pos, t.pos)
         };
+        if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
+            return Some(t);
+        }
         if let Some(t) = self.attack.get(u.id).and_then(|&t| units.get(t)) {
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
