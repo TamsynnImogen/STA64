@@ -165,8 +165,9 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
     out
 };
 
-/// Team crew rules: `STARTING_CREW_CAPACITY` from `RTS_CFG.h` and each race's
-/// `crewAccumulationRate` (crew per second per starbase).
+/// Team crew rules: `STARTING_CREW_CAPACITY` (Armada I: `cfgMaxCrew`) from
+/// `RTS_CFG.h` and each race's `crewAccumulationRate` (crew per second per
+/// starbase).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CrewRules {
     /// What a team can hold with no starbase or planet (`STARTING_CREW_CAPACITY`).
@@ -174,6 +175,9 @@ pub struct CrewRules {
     /// `MAX_CREW`: the most a team's crew capacity can grow to, and what the
     /// A2 script call `GetMaxCrew` returns for any handle (SIM-54).
     pub max_crew: Option<i64>,
+    /// Armada I: a stock above the capacity is cut down to it while the team
+    /// gains crew (measured on the original). Armada II keeps it (measured).
+    pub clamps_stock: bool,
     /// Race key (lower case, sorted) and its accumulation rate per second.
     pub races: Vec<(String, Fixed)>,
 }
@@ -1056,7 +1060,11 @@ impl Rules {
         let starting = cfg.i64("STARTING_CREW_CAPACITY").filter(|c| *c >= 0).map(|c| c.min(1_000_000_000));
         let max_crew = cfg.i64("MAX_CREW").filter(|c| *c >= 0).map(|c| c.min(1_000_000_000));
         if starting.is_some() || max_crew.is_some() {
-            rules.crew = Some(CrewRules { starting_capacity: starting, max_crew, races: Vec::new() });
+            rules.crew = Some(CrewRules { starting_capacity: starting, max_crew, clamps_stock: false, races: Vec::new() });
+        } else if let Some(max) = cfg.i64("cfgMaxCrew").filter(|c| *c >= 0) {
+            // Armada I: a team's capacity is `cfgMaxCrew` whatever it owns, until a map's
+            // team table gives the team its own (read from the executable, static; measured).
+            rules.crew = Some(CrewRules { starting_capacity: Some(max.min(1_000_000_000)), max_crew: None, clamps_stock: true, races: Vec::new() });
         }
         rules.population = PopulationRules::from_cfg(&cfg, &mut warnings);
         rules.autonomy = AutonomyRules::from_cfg(&cfg, &mut warnings);
@@ -1493,6 +1501,9 @@ impl Rules {
         // New entries only when set, so content with neither key keeps its digest.
         if let Some(max) = crew.and_then(|c| c.max_crew) {
             out.push(DigestEntry::new("RTS_CFG.h:MAX_CREW", max.to_string()));
+        }
+        if crew.is_some_and(|c| c.clamps_stock) {
+            out.push(DigestEntry::new("crew:clamps-stock", "1"));
         }
         if !self.seat_races.is_empty() {
             let rows = self
@@ -2240,7 +2251,7 @@ mod crew_tests {
     #[test]
     fn race_accumulation_rates_are_digested() {
         let rates = |r: Vec<(String, Fixed)>| ContentDigest::from_entries(
-            Rules::default().with_crew(CrewRules { starting_capacity: None, max_crew: None, races: r }).digest_entries(),
+            Rules::default().with_crew(CrewRules { starting_capacity: None, max_crew: None, clamps_stock: false, races: r }).digest_entries(),
         );
         let a = rates(vec![("fed".into(), Fixed::from_int(2))]);
         let b = rates(vec![("fed".into(), Fixed::from_int(3))]);

@@ -57,7 +57,7 @@ fn content() -> Arc<ContentDb> {
             .with_rules(Rules::default().with_crew(CrewRules {
                 starting_capacity: Some(1000),
                 max_crew: None,
-                races: vec![("fx".into(), Fixed::ZERO)],
+                clamps_stock: false, races: vec![("fx".into(), Fixed::ZERO)],
             })),
     )
 }
@@ -486,7 +486,7 @@ fn station_recrew_clears_the_existing_derelict_latch_when_crew_reaches_one() {
             .with_rules(Rules::default().with_crew(CrewRules {
                 starting_capacity: Some(1000),
                 max_crew: None,
-                races: vec![("fx".into(), Fixed::ZERO)],
+                clamps_stock: false, races: vec![("fx".into(), Fixed::ZERO)],
             })),
     );
     let setup = GameSetup {

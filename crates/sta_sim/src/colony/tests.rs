@@ -66,7 +66,7 @@ fn content(with_rules: bool) -> Arc<ContentDb> {
     if with_rules {
         rules = rules
             .with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) })
-            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, races: vec![("fx".into(), n(4))] });
+            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, clamps_stock: false, races: vec![("fx".into(), n(4))] });
     }
     let db = b
         .weapon(pod)

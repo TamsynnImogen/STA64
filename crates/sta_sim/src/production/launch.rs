@@ -4,7 +4,7 @@
 //! ([`LaunchPoint`](sta_content::LaunchPoint), read by `sta_content::launch`);
 //! a builder without one keeps the old behaviour (centre, own heading).
 
-use sta_content::{Fixed, UnitDef, Vec3};
+use sta_content::{ContentDb, Fixed, Profile, UnitDef, Vec3};
 
 /// Margin past the clear circle, units.
 const MARGIN: i32 = 20;
@@ -60,10 +60,26 @@ pub(super) fn place(builder: &UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> La
     }
 }
 
+fn height(builder: &UnitDef) -> Fixed {
+    builder.launch.as_ref().map_or(Fixed::ZERO, |p| p.height)
+}
+
+/// Where `builder`'s product appears. Armada I puts it at the build node,
+/// height included, and it leaves towards a goal on the builder's own level
+/// (measured on the original). The other games are not measured and keep the
+/// builder's level.
+pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
+    let mut out = place(builder, pos, heading);
+    if db.profile() == Profile::Sta1Classic {
+        out.pos.y = out.pos.y + height(builder);
+    }
+    out
+}
+
 /// A portal occupies the full build hardpoint, including its height.
 pub(super) fn through_wormhole(builder: &UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
     let mut out = place(builder, pos, heading);
-    let height = builder.launch.as_ref().map_or(Fixed::ZERO, |p| p.height);
+    let height = height(builder);
     out.pos.y = out.pos.y + height;
     if let Some(exit) = &mut out.exit {
         exit.y = exit.y + height;
@@ -175,6 +191,20 @@ mod tests {
         let l = place(&d, at, (n(0), n(1)));
         assert!(is_clear(&d, at, l.exit.unwrap()));
         assert!(!is_clear(&d, at, l.pos));
+    }
+
+    #[test]
+    fn armada_i_starts_at_the_node_height_and_leaves_towards_the_builders_level() {
+        let mut d = yard();
+        d.launch.as_mut().unwrap().height = n(17);
+        let at = Vec3 { x: n(30), y: n(5), z: n(-40) };
+        let of = |profile| {
+            let db = ContentDb::builder().profile(profile).build().unwrap();
+            from_yard(&db, &d, at, (n(0), n(1)))
+        };
+        let a1 = of(Profile::Sta1Classic);
+        assert_eq!((a1.pos.y, a1.exit.unwrap().y), (n(22), n(5)));
+        assert_eq!(of(Profile::Sta2Classic).pos.y, n(5));
     }
 
     #[test]
