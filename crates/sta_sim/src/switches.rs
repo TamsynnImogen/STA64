@@ -32,6 +32,7 @@
 //! - **SetCanBeDecommissioned** (LUA-32): one more bit (`no_decommission`, hash bit 4), stored for a
 //!   live craft or station (the engine's stations are crafts and carry the same flag; #1445). The
 //!   decommission order refuses a unit that has it (`economy::recycle`); one already under way goes on.
+//!   The tech assimilation weapon does not attack such a unit either (`specials::a2`).
 //! - **SetName**: a display string (limited to [`MAX_NAME_BYTES`]).
 
 use serde::{Deserialize, Serialize};
