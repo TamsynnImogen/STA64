@@ -51,6 +51,39 @@ impl Default for A1DogfightRules {
     }
 }
 
+/// Armada I's combat area heights: craft fly midway between the two, and a wormhole gate hangs
+/// below the floor (read from the executable, static, and measured). A header without a key
+/// keeps the executable's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1CombatArea {
+    pub floor: Fixed,
+    pub ceiling: Fixed,
+}
+
+impl A1CombatArea {
+    const KEYS: [&'static str; 2] = ["SHIP_COMBAT_FLOOR", "SHIP_COMBAT_CEILING"];
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> A1CombatArea {
+        let mut area = A1CombatArea::default();
+        for (key, slot) in Self::KEYS.iter().zip([&mut area.floor, &mut area.ceiling]) {
+            if cfg.raw(key).is_none() {
+                continue;
+            }
+            match cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e6) {
+                Some(v) => *slot = Fixed::from_f64(f64::from(v)),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a numeric literal; using the executable default"))),
+            }
+        }
+        area
+    }
+}
+
+impl Default for A1CombatArea {
+    fn default() -> Self {
+        A1CombatArea { floor: Fixed::ZERO, ceiling: Fixed::from_int(80) }
+    }
+}
+
 /// The typed rules. Which `RTS_CFG.h` keys are typed is data-driven: the ones
 /// the sim reads and the ones the installed mods change (see [`CfgRules`]);
 /// [`TYPED_CFG_KEYS`] lists them for the coverage report.
@@ -100,11 +133,12 @@ pub struct Rules {
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
+    a1_combat_area: A1CombatArea,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
 }
 
-const TYPED_LEN: usize = 6 + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 6 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -160,6 +194,8 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 4] = A1CombatArea::KEYS[0];
+    out[TYPED_LEN - 3] = A1CombatArea::KEYS[1];
     out[TYPED_LEN - 2] = A1DogfightRules::KEYS[0];
     out[TYPED_LEN - 1] = A1DogfightRules::KEYS[1];
     out
@@ -1045,6 +1081,7 @@ impl Rules {
             }
         }
         rules.a1_dogfight = dogfight;
+        rules.a1_combat_area = A1CombatArea::from_cfg(&cfg, &mut warnings);
         rules.a1_max_officers = cfg.raw("cfgMaxOfficers")
             .and_then(|_| cfg.i64("cfgMaxOfficers"))
             .and_then(|n| i32::try_from(n).ok())
@@ -1394,8 +1431,15 @@ impl Rules {
         self.a1_dogfight
     }
 
-    pub(crate) fn without_a1_dogfight(mut self) -> Self {
+    /// Armada I's combat area heights, with executable defaults.
+    pub fn a1_combat_area(&self) -> A1CombatArea {
+        self.a1_combat_area
+    }
+
+    /// The rules only Armada I reads, back at their defaults.
+    pub(crate) fn without_a1_rules(mut self) -> Self {
         self.a1_dogfight = A1DogfightRules::default();
+        self.a1_combat_area = A1CombatArea::default();
         self
     }
 
@@ -1464,6 +1508,13 @@ impl Rules {
                 format!("RTS_CFG.h:{}", A1DogfightRules::KEYS[1]),
                 crate::digest::fixed_text(self.a1_dogfight.anchor_radius),
             ));
+        }
+        // The combat area (#1552), each height only when it differs from its default.
+        let area = A1CombatArea::default();
+        for (key, value, default) in [(A1CombatArea::KEYS[0], self.a1_combat_area.floor, area.floor), (A1CombatArea::KEYS[1], self.a1_combat_area.ceiling, area.ceiling)] {
+            if value != default {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
+            }
         }
         // The facing keys (SIM-39) and the recycle keys (SIM-45) only when set, so content
         // without them keeps its hash.
@@ -2129,6 +2180,7 @@ mod cfg_tests {
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
+        rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
         let d = ContentDigest::from_entries(rules.with_population(pop).digest_entries());
         // The dilithium maximum contributes through the effective starting amounts.

@@ -21,6 +21,13 @@ fn db_of(profile: sta_content::Profile, a1: bool) -> Arc<ContentDb> {
         b = b.weapon(w);
     }
     for u in fake.units().cloned() {
+        // A copy of the cruiser with `borgPhysics`.
+        if a1 && u.odf == "fx_cruiser" {
+            let mut cube = u.clone();
+            cube.odf = "fx_cube".into();
+            cube.a1_borg = Some(sta_content::A1Borg { max_rotation_speed: Fixed::ONE, rotation_acceleration: Fixed::ONE, rotation_stiffness: Fixed::ONE, too_slow_to_turn: Fixed::ONE });
+            b = b.unit(cube);
+        }
         b = b.unit(u);
     }
     // The Armada II family reads none of the transit keys; its scenes keep the bare gate.
@@ -40,6 +47,7 @@ fn gate_def() -> UnitDef {
         max_speed_factor: f(3.0),
         scale_effect_range: f(60.0),
         max_scale_factor: f(1.5),
+        move_below_combat_area: None,
     };
     gate.stats.distance_below_grid = Some(Fixed::from_int(30));
     gate
@@ -649,6 +657,7 @@ fn a_craft_flies_down_into_the_gate_stretched_and_still_there_to_be_shot() {
     sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
     let mut joined = None;
     let (mut deepest, mut most_stretch) = (Fixed::ZERO, Fixed::ONE);
+    let (mut steepest, mut climb) = (Fixed::ZERO, None);
     for tick in 0..30 * 30 {
         let out = sim.step(&[]);
         let Some(row) = out.view.transit(a).copied() else { continue };
@@ -663,10 +672,17 @@ fn a_craft_flies_down_into_the_gate_stretched_and_still_there_to_be_shot() {
         most_stretch = most_stretch.max(row.stretch);
         if row.phase == TransitPhase::Entering {
             assert!(row.pitch <= Fixed::ZERO, "nose down on the way in");
+            steepest = steepest.min(row.pitch);
+        } else if climb.is_none() {
+            climb = Some(row.pitch);
         }
     }
     assert!(joined.is_some(), "joined the entry queue");
-    assert_eq!(deepest, Fixed::from_int(-30), "down to the gate centre, its depth under the plane");
+    // Half the combat area's height (the executable's 0 to 80) and the gate's own 30.
+    assert_eq!(deepest, Fixed::from_int(-70), "down to the gate centre under the combat area");
+    let (steepest, climb) = (steepest.to_f32(), climb.expect("came out").to_f32());
+    assert!((-0.7..-0.2).contains(&steepest), "nose partly down, never straight down: {steepest}");
+    assert!((0.2..0.7).contains(&climb), "nose up on the way out, the arrival mirrored: {climb}");
     assert!(most_stretch > Fixed::from_int(14) / Fixed::from_int(10), "stretched near the centre: {}", most_stretch.to_f32());
 }
 
@@ -687,6 +703,24 @@ fn a_craft_comes_out_ahead_along_its_own_entry_heading_at_plane_height() {
     assert!((x - 5100.0).abs() < 15.0 && (z - 5000.0).abs() < 15.0, "at ({x}, {z})");
     assert_eq!(u.pos.y, Fixed::ZERO, "back on the plane");
     assert!(u.target.is_none() && u.speed == Fixed::ZERO && sim.view().transit(a).is_none(), "idle after the exit");
+}
+
+#[test]
+fn a_borg_physics_craft_stays_level_through_a_gate() {
+    let d = db(true);
+    let (mut sim, _, _, _) = duel_world(&d, (0, 600), 1, (0, 3000));
+    let cube = sim.spawn_def(d.key("fx_cube").unwrap(), PlayerId(1), v(0, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    sim.step(&[move_order(PlayerId(1), 1, vec![cube], v(1000, 0))]);
+    let (mut entering, mut exiting, mut deepest) = (false, false, Fixed::ZERO);
+    for _ in 0..30 * 30 {
+        let out = sim.step(&[]);
+        let Some(row) = out.view.transit(cube) else { continue };
+        assert_eq!(row.pitch, Fixed::ZERO, "yaw only");
+        entering |= row.phase == TransitPhase::Entering;
+        exiting |= row.phase == TransitPhase::Exiting;
+        deepest = deepest.min(sim.units.get(cube).unwrap().pos.y);
+    }
+    assert!(entering && exiting && deepest == Fixed::from_int(-70), "it still dives to the centre");
 }
 
 /// Seat 1's `a` goes into the first gate; seat 2's `b`, ordered to attack it, is to its south.

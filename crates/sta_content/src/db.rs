@@ -151,7 +151,7 @@ impl ContentDb {
     }
 
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
-        self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_dogfight() };
+        self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
         self.digest = digest_of(&self);
         self
     }
@@ -1006,6 +1006,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     }
     // #1481: absent keys keep the prior digest.
     let w = &u.wormhole_transit;
+    if let Some(below) = w.move_below_combat_area {
+        c.flag("wormhole_move_below_combat_area", below);
+    }
     for (name, v) in [
         ("wormhole_animation_time", w.animation_time),
         ("wormhole_closed_scale", w.closed_scale),

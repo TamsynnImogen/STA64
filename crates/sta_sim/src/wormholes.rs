@@ -231,10 +231,20 @@ impl Sim {
         GateParams::of(self.content.as_deref().and_then(|db| self.units.get(gate).and_then(|g| db.unit(g.def))))
     }
 
-    /// `gate`'s centre for a craft flying at `plane`: under the plane by the gate's depth.
+    /// `gate`'s centre for a craft flying at `plane`: under the plane by the gate's depth, and by
+    /// half the combat area's height for a gate that hangs below it (the craft plane is the
+    /// area's middle).
     fn gate_centre(&self, gate: EntityId, plane: Fixed) -> Option<Vec3> {
         let g = self.units.get(gate)?;
-        Some(Vec3 { x: g.pos.x, y: plane - self.gate_params(gate).depth, z: g.pos.z })
+        let params = self.gate_params(gate);
+        let area = self.content.as_deref().map(|db| db.rules().a1_combat_area()).unwrap_or_default();
+        let under = if params.below_area { (area.ceiling - area.floor) / Fixed::from_int(2) } else { Fixed::ZERO };
+        Some(Vec3 { x: g.pos.x, y: plane - under - params.depth, z: g.pos.z })
+    }
+
+    /// Whether `id` turns in yaw only along a wormhole spline (`borgPhysics`).
+    pub(super) fn stays_level(&self, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def)).is_some_and(|d| d.a1_borg.is_some())
     }
 
     /// Armada I: goers within their `tooCloseToTurn` of the entry point join the gate's entry
@@ -303,7 +313,9 @@ impl Sim {
                 let Some(centre) = self.gate_centre(partner, tr.plane) else { continue };
                 self.events.push(crate::SimEvent::WormholeTransported { craft: id, from: tr.gate, to: partner });
                 carried.push((id, tr.gate, partner));
-                tr = Transit { gate: partner, phase: Phase::Exiting, t: Fixed::ZERO, spline: Spline::exit(centre, tr.heading, tr.plane), centre, ..tr };
+                let front = tr.spline.arrival_front(self.stays_level(id));
+                let heading = if front.x == Fixed::ZERO && front.z == Fixed::ZERO { tr.heading } else { crate::world::unit_heading((front.x, front.z)) };
+                tr = Transit { gate: partner, phase: Phase::Exiting, t: Fixed::ZERO, spline: Spline::exit(centre, front, tr.plane), centre, heading, ..tr };
                 (centre, None)
             } else {
                 done = Some(tr.post);
@@ -521,7 +533,7 @@ impl Sim {
                 let u = self.units.get(id)?;
                 let tangent = t.spline.tangent(t.t.min(Fixed::ONE));
                 let len = transit::length(tangent);
-                let pitch = if len == Fixed::ZERO { Fixed::ZERO } else { tangent.y / len };
+                let pitch = if len == Fixed::ZERO || self.stays_level(id) { Fixed::ZERO } else { tangent.y / len };
                 let stretch = self.gate_params(t.gate).stretch(transit::distance(u.pos, t.centre));
                 Some(crate::view::TransitRow { id, gate: t.gate, phase: t.phase, stretch, pitch })
             })
