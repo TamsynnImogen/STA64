@@ -6,10 +6,10 @@
 //! as is keeping followers out of hazard nebulae (#1543): while the leader flies
 //! a planner's aim point (on its way round something), a slot point in the area
 //! planned round a hazard nebula that aim point is not in is the aim point
-//! instead; and a follower whose
-//! leg to its slot point passes a hazard nebula its slot is not in plans that
-//! leg. On the leader's last leg slots stay where they are: a destination slot
-//! in a nebula is flown into, as stock Armada I's group move does (measured).
+//! instead; and a follower whose leg to its slot point passes a hazard nebula
+//! its slot is not in plans that leg. On the leader's last leg slots stay where
+//! they are: a destination slot in a nebula is flown into, as stock Armada I's
+//! group move does (measured).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
