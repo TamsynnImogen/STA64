@@ -602,10 +602,14 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
             break;
         }
     }
-    if outcome.is_none()
-        && let crate::runtime::MissionEndState::Blocked(why) = a.runtime().mission_end(a.sim().tick)
-    {
-        ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("blocked: {why}") });
+    match a.runtime().mission_end(a.sim().tick) {
+        crate::runtime::MissionEndState::Blocked(why) if outcome.is_none() => {
+            ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("blocked: {why}") });
+        }
+        crate::runtime::MissionEndState::HeldWin(why) => {
+            ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("won, held back: {why}") });
+        }
+        _ => {}
     }
     Ok(Playthrough { events: ev, outcome, ticks: a.sim().tick })
 }

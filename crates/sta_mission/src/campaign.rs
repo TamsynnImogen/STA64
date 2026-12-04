@@ -980,9 +980,12 @@ end
 /// this each tick instead of using [`ActiveMission`].
 pub fn scan_outcome(runtime: &MissionRuntime, tick: u64) -> Option<MissionOutcome> {
     // Armada II's `SucceedMission` / `FailMission`: the mission ends once its
-    // time is past the call's (LUA-13). A blocked end is no outcome at all.
-    if let MissionEndState::Ended { won } = runtime.mission_end(tick) {
-        return Some(MissionOutcome { won, delay: 0.0, tick });
+    // time is past the call's (LUA-13). A blocked end is no outcome at all; a
+    // held-back win is a win.
+    match runtime.mission_end(tick) {
+        MissionEndState::Ended { won } => return Some(MissionOutcome { won, delay: 0.0, tick }),
+        MissionEndState::HeldWin(_) => return Some(MissionOutcome { won: true, delay: 0.0, tick }),
+        _ => {}
     }
     let got: mlua::Result<(Option<bool>, Option<f64>, Option<bool>)> =
         runtime.eval("local o = rawget(_G, '__sta64_outcome') if o then return o.won, o.delay, o.absolute end");

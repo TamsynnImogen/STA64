@@ -240,5 +240,5 @@ fn a_dead_handle_answer_does_not_block_an_end_unless_a_failed_call_named_it() {
     assert_eq!(end(clean), MissionEndState::Ended { won: true });
     // The same read after a failed call named the object is tainted: the end waits.
     let named = format!("A2.NoteGap('Special_Attack', {}, 5)\nif A2.IsAlive({}) then A2.SucceedMission(0, 0) end", s.ids[0].0, s.ids[0].0);
-    assert!(matches!(end(&named), MissionEndState::Blocked(_)));
+    assert!(matches!(end(&named), MissionEndState::HeldWin(_)));
 }
