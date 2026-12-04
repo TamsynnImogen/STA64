@@ -370,6 +370,26 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
     assert_eq!(crew_text(&mut app), ["89/100"], "the crew readout is patched in place");
 }
 
+/// #1501: the CREW label is centred both ways in its authored rectangle, not started at its left edge.
+#[test]
+fn the_crew_label_is_centred_in_its_cfg_rectangle() {
+    use crate::ui::sprite_font::SpriteTextStyle;
+    use crate::ui::stock_font::{HAlign, VAlign};
+    for aspect in [4.0 / 3.0, 16.0 / 9.0] {
+        let mut app = app(aspect);
+        Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[0].crew =
+            Some([Fixed::from_int(90), Fixed::from_int(100)]);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut texts = world.query::<(&crate::ui::sprite_font::SpriteText, &SpriteTextStyle)>();
+        let place = texts.iter(world).find(|(t, _)| t.text == "CREW").expect("the label").1.place.expect("placed");
+        assert_eq!((place.h, place.v), (HAlign::Centre, VAlign::Centre), "{aspect}");
+        // The rectangle is the sheet's own (30 x 11 units), at the HUD's one scale: not narrowed.
+        assert!((place.rect.x / place.rect.y - 30.0 / 11.0).abs() < 0.01, "{aspect}: {:?}", place.rect);
+    }
+}
+
 /// The authored crew label colour and the compatibility renderer's green amount.
 #[test]
 fn the_crew_label_uses_its_cfg_colour_and_the_amount_is_green() {
