@@ -598,8 +598,9 @@ impl Sim {
         self.follow_into_wormholes();
         let gate_goers = self.wormhole_goers();
         self.apply_formation_solo_targets();
-        let routed = self.route_orders(&gravity_wells, &plans);
-        self.update_and_steer_formation_followers();
+        let mut routed = self.route_orders(&gravity_wells, &plans);
+        let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
+        routed.extend(followers);
         let held = self.steer_around();
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including

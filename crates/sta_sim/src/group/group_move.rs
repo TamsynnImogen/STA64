@@ -3,9 +3,19 @@
 //! In `MoveMode::Group`, when the order is given the leader's route is captured
 //! as a list of points; each follower's route is those points shifted by its
 //! slot offset rotated into each leg's direction, stored in its waypoints so its
-//! own planning only connects consecutive points.
+//! own planning only connects consecutive points. A shifted point on the way
+//! (not the last) that lies in the area planned round a hazard nebula the
+//! leader's point is not in is left out (#1543): the follower's own planning
+//! (SIM-23) then takes it round that nebula, rather than aiming into, and flying
+//! through, a nebula the leader's route passes beside. The last point, the
+//! follower's slot at the destination, is left where it is, in a nebula or not.
 //!
-//! Evidence: read from the executable, static, not measured (TOOL-26).
+//! Evidence: read from the executable, static, not measured (TOOL-26). Measured
+//! on stock Armada I: an outer column passing beside a hazard nebula at most
+//! grazes its edge, no follower plans a way of its own, and a destination slot
+//! in a nebula is flown to and held. Leaving points on the way out is STA64's
+//! own; it keeps followers from crossing a nebula where the stock group only
+//! grazes it.
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -51,6 +61,7 @@ impl Sim {
             .find(|m| m.entity == leader)
             .map_or(Vec3::ZERO, |m| m.offset);
 
+        let keep_out = self.nebula_keep_out();
         let mut out = Vec::with_capacity(members.len());
         for m in members {
             if m.entity == leader {
@@ -68,7 +79,8 @@ impl Sim {
             };
             let mut follower_pts = Vec::with_capacity(leader_route.len());
             let mut prev = leader_start;
-            for &pt in &leader_route {
+            let last = leader_route.len().saturating_sub(1);
+            for (i, &pt) in leader_route.iter().enumerate() {
                 let leg_dir = if is_a1 {
                     (Fixed::ZERO, Fixed::ONE)
                 } else {
@@ -76,11 +88,14 @@ impl Sim {
                         .unwrap_or((Fixed::ZERO, Fixed::ONE))
                 };
                 let rot = rotate_offset(rel, leg_dir);
-                follower_pts.push(Vec3 {
+                let shifted = Vec3 {
                     x: pt.x + rot.x,
                     y: pt.y + rot.y,
                     z: pt.z + rot.z,
-                });
+                };
+                if i == last || !keep_out.as_ref().is_some_and(|k| k.keeps_out(shifted, pt)) {
+                    follower_pts.push(shifted);
+                }
                 prev = pt;
             }
             out.push((m.entity, follower_pts));

@@ -2,7 +2,14 @@
 //! Armada II family).
 //!
 //! Evidence: read from the executable, static, not measured (TOOL-26); the
-//! leader's grid-radius choice (largest body radius in the group) is STA64's.
+//! leader's grid-radius choice (largest body radius in the group) is STA64's,
+//! as is keeping followers out of hazard nebulae (#1543): while the leader flies
+//! a planner's aim point (on its way round something), a slot point in the area
+//! planned round a hazard nebula that aim point is not in is the aim point
+//! instead; and a follower whose leg to its slot point passes a hazard nebula
+//! its slot is not in plans that leg. On the leader's last leg slots stay where
+//! they are: a destination slot in a nebula is flown into, as stock Armada I's
+//! group move does (measured).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
@@ -96,10 +103,15 @@ impl Sim {
     /// (after `nav::route_orders` has set the leader's aim point, or using the
     /// leader's position when idle) and steer every `MoveMode::Formation`
     /// follower. Runs after `nav::route_orders` and before `avoid::steer_around`.
-    pub(crate) fn update_and_steer_formation_followers(&mut self) {
+    /// Returns the slot points the planner replaced with aim points this tick, to put back
+    /// after kinematics (`wells`: this tick's warp-suppression fields; `routed`: the real
+    /// targets `nav::route_orders` replaced this tick).
+    pub(crate) fn update_and_steer_formation_followers(&mut self, wells: &crate::movement::gravity::GravityWells, routed: &[(EntityId, Vec3)]) -> Vec<(EntityId, Vec3)> {
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
-            return;
+            return Vec::new();
         }
+        let keep_out = self.nebula_keep_out();
+        let mut steered = Vec::new();
         let rules = self.group_rules();
         let is_a1 = is_a1_profile(self.content.as_deref());
         let far_limit = rules.stuck_far_seconds.saturating_mul(TICK_HZ).max(1);
@@ -120,6 +132,7 @@ impl Sim {
                 leader.heading
             };
             let leader_offset = g.leader_member().offset;
+            let in_transit = keep_out.is_some() && routed.iter().any(|(id, _)| *id == g.leader);
 
             for m in &mut g.members {
                 if m.entity == g.leader {
@@ -138,6 +151,10 @@ impl Sim {
                     x: leader_anchor.x + rot.x,
                     y: leader_anchor.y + rot.y,
                     z: leader_anchor.z + rot.z,
+                };
+                let slot_point = match &keep_out {
+                    Some(k) if in_transit && k.keeps_out(slot_point, leader_anchor) => leader_anchor,
+                    _ => slot_point,
                 };
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
@@ -190,8 +207,14 @@ impl Sim {
                     && let Some(u) = self.units.get_mut(m.entity)
                 {
                     u.target = Some(slot_point);
+                    steered.push(m.entity);
                 }
             }
         }
+        if keep_out.is_none() {
+            return Vec::new();
+        }
+        steered.sort_unstable();
+        self.route_formation_followers(wells, &steered)
     }
 }
