@@ -19,8 +19,6 @@
 //!   times `radiusFactor` (read from the executable, static; measured: the ring starts at the hull's removal, grows
 //!   linearly, is added, fades out). Without a `selfDestruct` definition that resolves it is the `fireball` as above
 //!   (INTERIM: the original's default name is not applied). The fireball's sprites keep their fixed size (measured).
-//!   Its hull pieces fly [`SELF_DESTRUCT_CHUNK_SPEED`] times as fast (`stock_chunks.rs`; read from the executable,
-//!   static).
 //! - **Fireball.** The model `dbName` names is a cluster of sprite nodes at fixed offsets, each a camera-facing
 //!   additive sprite with its own flipbook, played once and then hidden (read from the executable, static;
 //!   measured: once, then hidden; the mechanism, a sprite animation played without looping, is INTERIM). Its
@@ -47,8 +45,8 @@
 //!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). The radius used is the unit's `SelectRadius` (INTERIM: the original's
 //!   radius is its bounding sphere, and the measurements differ from the model's own).
-//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces are
-//!   `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
+//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces of
+//!   an explosion the local player sees are `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
 //!   cinematic shot. A weapon impact's hull spark stays Refit's in both looks (INTERIM, `impacts.rs`): the
 //!   original's is a node particle whose sprite choice is left for a decision on naming it.
 
@@ -74,10 +72,6 @@ pub const SPIN_PER_FRAME: f32 = 0.01;
 pub const CROSSED_HEIGHT: f32 = 2.0;
 /// The gain on the ring's colour: measured above one, the factor not separated (INTERIM: one).
 pub const RING_GAIN: f32 = 1.0;
-
-/// How much faster a self-destructed unit's hull pieces fly (a fixed factor of the engine; read from the executable,
-/// static).
-pub const SELF_DESTRUCT_CHUNK_SPEED: f32 = 2.5;
 
 /// The radius of the self-destruct that removed unit `id` (of definition `def`) when the removal names `by` as its
 /// killer: the launcher's `radius`, when `by` is the unit itself and `view` (the one before the removal) has the unit's

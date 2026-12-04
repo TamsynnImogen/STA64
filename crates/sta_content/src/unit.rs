@@ -340,6 +340,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.sounds.ack_attack = r.text("eventAttack").into_iter().collect();
     d.sounds.ambient = r.text("ambientSound");
     d.fx.explosion = r.text("fireball");
+    d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);
 
     d.special_energy_max = r.fixed("maxSpecialEnergy");
     d.special_energy_rate = r.fixed("specialEnergyRate");

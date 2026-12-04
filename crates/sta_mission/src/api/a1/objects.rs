@@ -59,7 +59,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             e.ctx.borrow().dead_handle("A1", "RemoveObject", id)?;
             return Ok(Value::Nil);
         }
-        e.edit("RemoveObject", Edit::Kill(id))?;
+        e.edit("RemoveObject", Edit::Remove(id))?;
         crate::api::spawn::note_removed(&mut e.ctx.borrow_mut(), id);
         Ok(Value::Nil)
     })?)?;
@@ -241,7 +241,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             c.view.units.iter().filter(|u| c.alive(u.id).is_some()).map(|u| u.id).collect()
         };
         for id in ids {
-            e.edit("RemoveAllObjects", Edit::Kill(id))?;
+            e.edit("RemoveAllObjects", Edit::Remove(id))?;
         }
         Ok(Value::Nil)
     })?)?;
@@ -268,7 +268,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             }
         }
         for id in ids {
-            e.edit("RemoveAllCraft", Edit::Kill(id))?;
+            e.edit("RemoveAllCraft", Edit::Remove(id))?;
         }
         Ok(Value::Nil)
     })?)?;
