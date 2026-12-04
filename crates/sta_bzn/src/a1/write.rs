@@ -8,8 +8,8 @@
 //!   hash);
 //! - the native class payload between placements (CON-40) is not written, except
 //!   a light's colour record shape (CON-41), the reference a payload opens with (a
-//!   wormhole's partner, #1480) and a craft's crew and health
-//!   ([`super::A1CraftState`]) so they survive;
+//!   wormhole's partner, #1480), a craft's crew and health
+//!   ([`super::A1CraftState`]) and an asteroid field's belt binding (#1482) so they survive;
 //! - the header is the original's form: CRLF lines, the 128-byte description as
 //!   256 lower-case hex digits.
 //!
@@ -185,7 +185,11 @@ fn craft_state(o: &mut Out, s: super::A1CraftState, team: i32, pos: [f32; 3]) {
 
 pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError> {
     let n = map.objects.len();
-    if data.object_refs.len() != n || data.initial_positions.len() != n || (!data.payload_refs.is_empty() && data.payload_refs.len() != n) {
+    if data.object_refs.len() != n
+        || data.initial_positions.len() != n
+        || (!data.payload_refs.is_empty() && data.payload_refs.len() != n)
+        || (!data.belt_bindings.is_empty() && data.belt_bindings.len() != n)
+    {
         return Err(WriteError::A1NotExact);
     }
     let (src_min, src_max) = data.source_bounds;
@@ -249,6 +253,7 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
             obj,
             data.object_refs[i],
             data.payload_refs.get(i).copied().flatten(),
+            data.belt_bindings.get(i).and_then(Option::as_ref),
             data.initial_positions[i],
             &source_point,
         )?;
@@ -320,12 +325,14 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
     Ok(o.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_object(
     o: &mut Out,
     index: usize,
     obj: &MapObject,
     reference: u32,
     payload_ref: Option<u32>,
+    belt: Option<&crate::a1::BeltBinding>,
     initial: [f32; 3],
     source_point: &dyn Fn([f32; 3]) -> Result<[f32; 3], WriteError>,
 ) -> Result<(), WriteError> {
@@ -351,6 +358,19 @@ fn write_object(
     // like the light colour above: the rest of the payload is not written (CON-40).
     if let Some(r) = payload_ref {
         o.word(8, r);
+    }
+    // An asteroid field's belt binding (#1482) is written as it was read, alone, like the reference.
+    if let Some(b) = belt {
+        finite("belt binding", &[b.offset[0], b.offset[1], b.offset[2], b.closest_t, b.time, b.speed])?;
+        o.boolean(true);
+        o.vec3(b.offset);
+        o.float(b.closest_t);
+        o.float(b.time);
+        o.float(b.speed);
+        o.int(i32::try_from(b.label.len()).map_err(|_| WriteError::TooLong { field: "belt label", len: b.label.len(), max: i32::MAX as usize })?);
+        if !b.label.is_empty() {
+            o.rec(2, b.label.as_bytes());
+        }
     }
     if let Some(colour) = obj.light_colour {
         finite("light colour", &colour)?;
@@ -459,6 +479,12 @@ mod tests {
                 object_refs: vec![0x1111, 0x2222, 0x3333],
                 // The third object's payload opens with a reference to the first (a partner).
                 payload_refs: vec![None, None, Some(0x1111)],
+                // The first object is bound to a belt path (an asteroid field's payload, #1482).
+                belt_bindings: vec![
+                    Some(crate::a1::BeltBinding { label: "belt".into(), offset: [-12.5, 0.0, 3.25], closest_t: 1.5, time: 1.5, speed: 0.08 }),
+                    None,
+                    None,
+                ],
                 initial_positions: vec![
                     [1000.0, 10.0, 2000.5],
                     [1500.0, 38.5, 1500.0],

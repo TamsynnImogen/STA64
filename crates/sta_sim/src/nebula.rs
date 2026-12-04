@@ -173,6 +173,7 @@ pub(crate) struct FieldMemo {
     /// Held so that its address, which identifies it, cannot be reused by other content.
     content: Arc<ContentDb>,
     bounds: Option<(Vec3, Vec3)>,
+    /// The nebula regions it was built from.
     regions: Vec<Region>,
     states: RegionStates,
     index: FieldIndex,
@@ -181,12 +182,18 @@ pub(crate) struct FieldMemo {
 impl FieldMemo {
     fn new(db: Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region], states: &RegionStates) -> FieldMemo {
         let fields = region_fields(&db, regions, states).collect();
-        FieldMemo { index: FieldIndex::new(fields), content: db, bounds, regions: regions.to_vec(), states: states.clone() }
+        FieldMemo { index: FieldIndex::new(fields), content: db, bounds, regions: nebulae(regions).cloned().collect(), states: states.clone() }
     }
 
+    /// Only the nebulae count: an asteroid field moving along a belt (#1482) changes the regions every tick.
     fn holds(&self, db: &Arc<ContentDb>, bounds: Option<(Vec3, Vec3)>, regions: &[Region], states: &RegionStates) -> bool {
-        Arc::ptr_eq(&self.content, db) && self.bounds == bounds && self.regions == regions && self.states == *states
+        Arc::ptr_eq(&self.content, db) && self.bounds == bounds && nebulae(regions).eq(self.regions.iter()) && self.states == *states
     }
+}
+
+/// The nebula regions of `regions`, in map order.
+fn nebulae(regions: &[Region]) -> impl Iterator<Item = &Region> {
+    regions.iter().filter(|r| r.kind == sta_content::RegionKind::Nebula)
 }
 
 /// The nebulae with effects, bucketed in squares (XZ) by the square each one's bounds

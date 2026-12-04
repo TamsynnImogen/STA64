@@ -7,7 +7,7 @@
 //! | section | state |
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, perceived owners, eliminations, pending start-effect rows |
-//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed |
+//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _,
+        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
 
@@ -190,6 +190,8 @@ impl Sim {
         self.region_states.hash_into(&mut h);
         // #1481: Armada I gate animations and craft going through gates.
         self.wormhole_transit.hash_into(&mut h);
+        // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
+        self.belts.hash_into(&mut h, &self.regions);
         h.0
     }
 
@@ -387,6 +389,9 @@ impl Sim {
                 }
                 if !self.region_states.is_empty() {
                     row(None, "region state", format!("{:?}", self.region_states.to_rec().rows));
+                }
+                if !self.belts.is_empty() {
+                    row(None, "asteroid belts (hash)", block("asteroid belts", &|h| self.belts.hash_into(h, &self.regions)));
                 }
                 if !self.wormhole_transit.is_empty() {
                     row(None, "wormhole transit (hash)", block("wormhole transit", &|h| self.wormhole_transit.hash_into(h)));

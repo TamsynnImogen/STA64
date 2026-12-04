@@ -818,8 +818,8 @@ fn an_older_snapshot_loads_with_every_gate_closed_and_nobody_in_a_queue() {
     let (mut sim, _, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
     sim.step(&[]);
     let mut parts = crate::snapshot::chain_parts(&sim.snapshot());
-    // Drop the transit record and the latinum tally after it.
-    parts.truncate(parts.len() - 2);
+    // Drop the transit record, the latinum tally and the asteroid belts after it.
+    parts.truncate(parts.len() - 3);
     let mut bytes = parts.concat();
     bytes[4..6].copy_from_slice(&crate::snapshot::PRE_WORMHOLE_TRANSIT_FORMAT.to_le_bytes());
     let mut old = Sim::from_snapshot(&bytes, Some(Arc::clone(&d))).unwrap();

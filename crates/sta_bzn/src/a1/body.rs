@@ -21,6 +21,9 @@ pub struct MapData {
     /// matching another object's `object_refs` token. Data, never an address. Empty when no object has
     /// one, and read as all `None`.
     pub payload_refs: Vec<Option<u32>>,
+    /// Per object, in the same order: the asteroid-belt binding its class payload opens with, when it has one
+    /// (#1482; [`BeltBinding`]). Empty when no object has one, and read as all `None`.
+    pub belt_bindings: Vec<Option<BeltBinding>>,
     /// Resized prefix positions used by the native factory before the final matrix.
     pub initial_positions: Vec<[f32; 3]>,
     /// The records of the team table other than the colours (`Map::team_colours`), per block in the same
@@ -223,6 +226,43 @@ fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
     c.iter().all(|v| v.is_finite()).then_some(c)
 }
 
+/// An Armada I asteroid field's binding to a belt path (#1482), as its class payload stores it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeltBinding {
+    /// The label of the path (`AiPath::label`) the field follows.
+    pub label: String,
+    /// `m_closest_offset`: the field's offset from the path, as stored (not resized).
+    pub offset: [f32; 3],
+    /// `m_closest_t_on_path` and `m_asteroid_belt_time`, as stored.
+    pub closest_t: f32,
+    pub time: f32,
+    /// `m_asteroid_belt_speed_coefficient`, as stored.
+    pub speed: f32,
+}
+
+/// The belt binding an asteroid field's class payload opens with: a `true` flag, the offset, three
+/// floats, the label's length and the label (read from the executable, static, and from data). A
+/// field with the flag `false`, and any other payload, has none.
+fn belt_binding(recs: &[Rec<'_>], from: usize) -> Option<BeltBinding> {
+    let p = recs.get(from..from + 6)?;
+    let shape = is(&p[0], 1, 1) && p[0].data[0] != 0 && is(&p[1], 9, 12) && is(&p[2], 5, 4) && is(&p[3], 5, 4) && is(&p[4], 5, 4) && is(&p[5], 4, 4);
+    if !shape {
+        return None;
+    }
+    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
+    let n = usize::try_from(i32::from_le_bytes(p[5].data.try_into().unwrap())).ok()?;
+    let label = match n {
+        0 => String::new(),
+        n => {
+            let r = recs.get(from + 6).filter(|r| is(r, 2, n))?;
+            text(r.data).ok()?
+        }
+    };
+    let offset = [0, 1, 2].map(|i| f32::from_le_bytes(p[1].data[4 * i..4 * i + 4].try_into().unwrap()));
+    let b = BeltBinding { label, offset, closest_t: f(&p[2]), time: f(&p[3]), speed: f(&p[4]) };
+    [b.offset[0], b.offset[1], b.offset[2], b.closest_t, b.time, b.speed].iter().all(|v| v.is_finite()).then_some(b)
+}
+
 /// The record types of one block of the team table.
 pub(super) const TEAM_SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
 
@@ -411,6 +451,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     let mut objects = Vec::with_capacity(indices.len());
     let mut object_refs = Vec::with_capacity(indices.len());
     let mut payload_refs = Vec::with_capacity(indices.len());
+    let mut belt_bindings = Vec::with_capacity(indices.len());
     let mut initial_positions = Vec::with_capacity(indices.len());
     let ends: Vec<usize> = indices.iter().skip(1).copied().chain([mission_at]).collect();
     for (at, end) in indices.into_iter().zip(ends) {
@@ -432,6 +473,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
         let p = coords.point([transform[9], transform[10], transform[11]], matrix_at)?;
         transform[9..12].copy_from_slice(&p);
         payload_refs.push(recs.get(matrix_at + 1).filter(|r| is(r, 8, 4)).map(|r| u32::from_le_bytes(r.data.try_into().unwrap())));
+        belt_bindings.push(belt_binding(&recs, matrix_at + 1));
         objects.push(MapObject {
             odf,
             entity_id,
@@ -447,6 +489,9 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
 
     if payload_refs.iter().all(Option::is_none) {
         payload_refs.clear();
+    }
+    if belt_bindings.iter().all(Option::is_none) {
+        belt_bindings.clear();
     }
     r.at = mission_at;
     let mission_type = r.string(2, Some(40), "mission class text40")?;
@@ -553,6 +598,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             declared_object_count,
             object_refs,
             payload_refs,
+            belt_bindings,
             initial_positions,
             team_values,
             mission_title,
