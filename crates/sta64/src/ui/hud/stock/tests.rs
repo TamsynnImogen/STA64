@@ -1322,6 +1322,7 @@ fn metadata_groups_only_available_actions() {
                 pressed: None,
                 disabled: None,
                 active: None,
+                ..Default::default()
             },
         );
     }
@@ -1356,6 +1357,7 @@ fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() 
         odf: "transport.odf".into(), command: "TRANSPORT".into(), button: "b_transport".into(), preferred, menu: None,
         source: Vec::new(), param: None,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+        ..Default::default()
     };
     let mut native = NativeCommands::default();
     native.commands.insert("transport".into(), record(None));
@@ -1389,6 +1391,7 @@ fn native_formation_choices_keep_odf_identity_and_cannot_queue_orders() {
             pressed: None,
             disabled: Some(Color::srgb(0.2, 0.3, 0.4)),
             active: None,
+            ..Default::default()
         });
     }
     let shown = buttons(&feed, Page::Formations, &native);
@@ -1435,6 +1438,7 @@ fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
             pressed: None,
             disabled: None,
             active: None,
+            ..Default::default()
         });
     }
     let shown = buttons(&f, Page::Formations, &native);
@@ -1923,6 +1927,16 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
             scout.key = sta_content::DefRef::new("scout_only").key;
             scout.raw = raw("combat = 1\ncan_sandd = 0\ncan_explore = 1\n");
             builder = builder.unit(scout);
+            let mut rig = def.clone();
+            rig.odf = "rig".into();
+            rig.key = DefRef::new("rig").key;
+            rig.class = sta_content::ClassLabel("constructionrig".into());
+            rig.raw = raw("ship = 1\nshow_movement_autonomy = 1\ncan_guard = 0\n");
+            let mut silent = rig.clone();
+            silent.odf = "silent_rig".into();
+            silent.key = DefRef::new("silent_rig").key;
+            silent.raw = raw("ship = 1\nalert = 0\nshow_movement_autonomy = 1\n");
+            builder = builder.unit(rig).unit(silent);
         }
         builder = builder.unit(def);
     }
@@ -1932,16 +1946,19 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
         "{ units: [
           { id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
           { id: 2, def: 'scout_only', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
-          { id: 3, def: 'fx_cruiser', owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }
+          { id: 3, def: 'fx_cruiser', owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+          { id: 4, def: 'rig', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+          { id: 5, def: 'silent_rig', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }
         ] }",
         &db,
     ).unwrap();
     let mut view = (*source.step(&[]).view).clone();
     view.units[0].autonomy = Some([1, 0]);
+    view.units[3].autonomy = Some([1, 0]);
     {
         let mut feed = app.world_mut().resource_mut::<HudFeed>();
         feed.view = Arc::new(view);
-        feed.selected = vec![EntityId(1), EntityId(2), EntityId(3)];
+        feed.selected = (1..=5).map(EntityId).collect();
     }
     {
         let mut state = app.world_mut().resource_mut::<StockState>();
@@ -1949,6 +1966,7 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
         for (odf, command, menu, requirements) in [
             ("scout", "SCOUT", "orders", "ship can_explore"),
             ("sandd", "SEARCH_AND_DESTROY", "orders", "ship combat can_sandd"),
+            ("mod_guard", "GUARD", "orders", "ship can_guard"),
             ("green", "GREEN_ALERT", "ai", "alert"),
             ("red", "RED_ALERT", "ai", "alert"),
             ("movemed", "MOVE_MED", "ai", "alert show_movement_autonomy"),
@@ -1975,6 +1993,17 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
     let tooltip = app.world().get::<Tooltip>(search).unwrap();
     assert_eq!(tooltip.short, "TIP_sandd");
     assert_eq!(tooltip.verbose.as_deref(), Some("VERBOSE_sandd"));
+    let guard = Act::Target(TargetMode::Guard);
+    let _ = cell(&mut app, guard.clone());
+    let state = app.world().resource::<StockState>();
+    let feed = app.world().resource::<HudFeed>();
+    assert_eq!(action_feed(Some(state), feed, &guard).own_selection(), [EntityId(1), EntityId(2), EntityId(5)]);
+    let either = NativeCommand {
+        source: vec!["alert".into(), "can_sandd".into()], source_any: true,
+        source_not: vec!["combat".into()], ..default()
+    };
+    assert_eq!(feed.selected_units().into_iter().filter(|u| orders::source_allowed(feed, &either, u))
+        .map(|u| u.id).collect::<Vec<_>>(), [EntityId(4)]);
     click(app.world_mut(), search);
     app.update();
     let scout = cell(&mut app, Act::NativeOrder("scout".into()));
@@ -2002,9 +2031,84 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
     assert_eq!(app.world().resource::<CommandQueue>().0, [
         CommandKind::Order(Order::SearchAndDestroy { units: vec![EntityId(1)] }),
         CommandKind::Order(Order::Scout { units: vec![EntityId(1), EntityId(2)] }),
-        CommandKind::Order(Order::Alert { units: vec![EntityId(1)], level: AlertState::Green }),
-        CommandKind::Order(Order::Autonomy { units: vec![EntityId(1)], kind: AutonomyKind::Movement, level: AutonomyLevel::Medium }),
+        CommandKind::Order(Order::Alert { units: vec![EntityId(1), EntityId(4)], level: AlertState::Green }),
+        CommandKind::Order(Order::Autonomy { units: vec![EntityId(1), EntityId(4)], kind: AutonomyKind::Movement, level: AutonomyLevel::Medium }),
     ]);
+}
+
+#[test]
+fn installed_a2_command_options_follow_producer_defaults_and_unit_roles() {
+    use TargetMode as Target;
+    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+        .and_then(|install| install.mount()) else { return };
+    check_installed_command_options(&vfs, &[
+        ("fconst", true, Act::OpenBuild),
+        ("kconst", true, Act::OpenBuild),
+        ("fyard", true, Act::Target(Target::Rally)),
+        ("fmining", false, Act::Recrew),
+        ("ffreight", true, Act::Target(Target::Mine)),
+        ("fcolony", true, Act::Target(Target::Colonize)),
+        ("fsrepair", true, Act::Target(Target::RepairOther)),
+    ]);
+}
+
+#[test]
+fn installed_fo4_builders_keep_their_authored_command_options() {
+    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+        .filter(|install| install.mod_string() == "Fleet Ops 4.0")
+        .and_then(|install| install.mount()) else { return };
+    check_installed_command_options(&vfs, &[
+        ("bor_assemblery", true, Act::OpenBuild),
+        ("fed_outposty", true, Act::Target(TargetMode::Rally)),
+    ]);
+}
+
+fn check_installed_command_options(vfs: &sta_vfs::Vfs, cases: &[(&str, bool, Act)]) {
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, Vec3};
+
+    let (index, _) = sta_content::OdfIndex::build(vfs);
+    let (db, _) = ContentDb::load(vfs, &index).unwrap();
+    let db = Arc::new(db);
+    let native = NativeCommands::load(vfs);
+    let ai = native.menu_id("ai").expect("stock AI menu");
+    let orders = native.menu_id("orders").expect("stock orders menu");
+    let player = PlayerId(1);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db.clone(),
+        players: vec![PlayerSetup { id: player, team: TeamId(1), race: "fed".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    for &(odf, has_ai, ref role_action) in cases {
+        let def = db.key(odf).expect("installed ODF");
+        let id = sim.spawn_def(def, player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let feed = HudFeed { view: sim.view(), player, selected: vec![id], content: Some(db.clone()), ..default() };
+        let root = buttons(&feed, Page::Top, &native);
+        assert_eq!(root.iter().any(|b| b.act == Act::OpenNativeMenu(ai)), has_ai, "{odf}");
+        assert!(root.iter().any(|b| &b.act == role_action), "{odf}: missing {role_action:?}");
+        if odf == "fconst" {
+            assert!(db.unit(def).unwrap().raw.bool("alert").is_none());
+            let ai_buttons = buttons(&feed, Page::Native(ai), &native);
+            for name in ["galert", "movelow", "swnone"] {
+                assert!(ai_buttons.iter().any(|b| b.act == Act::NativeOrder(name.into())), "{odf}: {name}");
+            }
+            let ordinary = buttons(&feed, Page::Native(orders), &native);
+            assert!(ordinary.iter().any(|b| b.act == Act::Target(TargetMode::Guard)));
+            assert!(ordinary.iter().any(|b| b.act == Act::Target(TargetMode::Patrol)));
+            assert!(ordinary.iter().any(|b| b.act == Act::NativeOrder("repair".into())));
+            assert!(!ordinary.iter().any(|b| b.act == Act::Target(TargetMode::Attack)));
+            let record = native.get("repair").unwrap();
+            assert_eq!(super::orders::Kind::read(record).unwrap().command(&feed, record),
+                Some((CommandKind::Order(Order::Repair { units: vec![id], yard: None }), vec![id])));
+        } else if odf == "fyard" {
+            let record = native.get("decom").unwrap();
+            assert!(record.source_any);
+            assert_eq!(super::orders::Kind::read(record).unwrap().command(&feed, record),
+                Some((CommandKind::Order(Order::Decommission { units: vec![id], yard: None }), vec![id])));
+        }
+    }
 }
 
 // ---- the Armada II cinematic window (#1073): authored layout data only, no install numbers

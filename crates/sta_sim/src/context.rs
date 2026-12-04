@@ -125,7 +125,7 @@ fn needs_visible_repairs(view: &WorldView, id: EntityId) -> bool {
 }
 
 /// The clicking player or a confirmed ally of theirs (a stated Ally relation, else the same team).
-fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me {
         return true;
     }
