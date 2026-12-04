@@ -777,24 +777,61 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
 }
 
 /// Place each unit between its last two ticks.
-pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut q: Query<(&SimEntity, &mut Transform)>) {
+pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut scaled: Local<HashSet<Entity>>, mut q: Query<(Entity, &SimEntity, &mut Transform)>) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
     let pod_axes: std::collections::BTreeMap<_, _> = link.production().iter()
         .filter_map(|row| row.research.as_ref())
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (u, mut tf) in &mut q {
+    for (e, u, mut tf) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
         tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
             .map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
+        let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
+        let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
-            || Transform::IDENTITY.looking_to(Vec3::new(h[0], 0.0, -h[1]), Vec3::Y).rotation,
+            || {
+                let level = (1.0 - pitch * pitch).max(0.0).sqrt();
+                Transform::IDENTITY.looking_to(Vec3::new(h[0] * level, pitch, -h[1] * level), Vec3::Y).rotation
+            },
             research_rotation,
         );
+        // Only units with a wormhole row are scaled here, and set back once the row is gone
+        // (several ticks may pass between two frames, so the last view cannot say which those were).
+        let scale = match pose {
+            Some((_, scale)) => {
+                scaled.insert(e);
+                Some(scale)
+            }
+            None => scaled.remove(&e).then_some(Vec3::ONE),
+        };
+        if let Some(scale) = scale
+            && tf.scale != scale
+        {
+            tf.scale = scale;
+        }
     }
+}
+
+/// The pitch (sine above the plane) and scale of `id` from the Armada I wormhole rows of the two
+/// views around the frame (#1481): a gate takes its opening scale, uniformly; a craft in a gate's
+/// queue is drawn nose along its spline, `stretch` times longer along its forward axis and
+/// `1 / stretch` across it (read from the executable, static, and measured). `None` for anything
+/// else. A craft that changed gates since the last view is not blended across the two.
+fn wormhole_pose(prev: &WorldView, curr: &WorldView, id: EntityId, alpha: f32) -> Option<(f32, Vec3)> {
+    let lerp = |a: sta_sim::Fixed, b: sta_sim::Fixed| a.to_f32() + (b.to_f32() - a.to_f32()) * alpha;
+    if let Some(gate) = curr.wormhole_gate(id) {
+        let from = prev.wormhole_gate(id).unwrap_or(gate);
+        return Some((0.0, Vec3::splat(lerp(from.scale, gate.scale).max(0.0))));
+    }
+    let row = curr.transit(id)?;
+    let from = prev.transit(id).filter(|p| p.gate == row.gate).unwrap_or(row);
+    let s = lerp(from.stretch, row.stretch).max(f32::EPSILON);
+    // Short of straight up or down, where the look-at has no sideways axis.
+    Some((lerp(from.pitch, row.pitch).clamp(-0.999, 0.999), Vec3::new(1.0 / s, 1.0 / s, s)))
 }
 
 #[cfg(test)]
@@ -1106,6 +1143,62 @@ mod view_tests {
 
     fn view(tick: u64, units: Vec<UnitView>, visibility: Vec<(PlayerId, Vec<EntityId>)>) -> WorldView {
         WorldView { tick, units, visibility, ..WorldView::default() }
+    }
+
+    /// #1552: an idle Armada I gate is drawn at its closed scale and grows with its row; a craft
+    /// in a gate's queue dives and stretches, is not drawn between the two gates on the tick it
+    /// is transported, climbs out, and is level and unscaled afterwards.
+    #[test]
+    fn wormhole_rows_scale_the_gate_and_pitch_and_stretch_the_craft() {
+        use sta_sim::view::{GateRow, GateState, TransitPhase, TransitRow};
+        let (gate, craft) = (EntityId(1), EntityId(2));
+        let q = |n: i32| Fixed::from_int(n) / Fixed::from_int(4);
+        // (gate scale, craft x, transit row: gate, phase, stretch, pitch), in quarters.
+        let step = |tick: u64, scale: i32, x: i32, row: Option<(u32, TransitPhase, i32, i32)>| {
+            let mut v = view(tick, vec![unit(1, 0, 100, UnitFlags::default()), unit(2, 1, 100, UnitFlags::default())], Vec::new());
+            v.units[1].pos.x = Fixed::from_int(x);
+            v.wormhole_gates = vec![GateRow { id: gate, state: GateState::Opening, scale: q(scale) }];
+            v.transit_rows = row.into_iter().map(|(g, phase, stretch, pitch)| TransitRow { id: craft, gate: EntityId(g), phase, stretch: q(stretch), pitch: q(pitch) }).collect();
+            v
+        };
+        let views = vec![
+            step(0, 2, 0, None),
+            step(1, 10, 10, Some((1, TransitPhase::Entering, 8, -2))),
+            step(2, 10, 5000, Some((3, TransitPhase::Exiting, 8, 2))),
+            step(3, 2, 5010, None),
+        ];
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Views(views.clone(), 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .add_systems(Update, place);
+        let g = app.world_mut().spawn((SimEntity(gate), Transform::IDENTITY)).id();
+        let c = app.world_mut().spawn((SimEntity(craft), Transform::IDENTITY)).id();
+        let tf = |app: &App, e| *app.world().get::<Transform>(e).unwrap();
+        // Frames at the end of a tick (alpha one), so each frame shows its view as it is.
+        let frame = |app: &mut App, i: usize, alpha: f64| {
+            let mut clock = AnimClock::new(crate::clock::ClockMode::Bench { step: alpha / 30.0 }, 0);
+            clock.begin_frame(0.0);
+            clock.end_frame();
+            app.insert_resource(clock);
+            app.world_mut().resource_mut::<SimLink>().feed(Arc::new(views[i].clone()));
+            app.update();
+        };
+        let show = |app: &mut App, i: usize| frame(app, i, 1.0);
+        show(&mut app, 0);
+        assert_eq!(tf(&app, g).scale, Vec3::splat(0.5), "closed");
+        assert_eq!(tf(&app, c).scale, Vec3::ONE);
+        show(&mut app, 1);
+        assert_eq!(tf(&app, g).scale, Vec3::splat(2.5), "open");
+        assert_eq!(tf(&app, c).scale, Vec3::new(0.5, 0.5, 2.0), "longer along the forward axis, thinner across it");
+        assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y + 0.5).abs() < 1e-3, "nose down on the way in");
+        // Mid-frame after the transport: at the far gate, not half way there.
+        frame(&mut app, 2, 0.5);
+        assert_eq!(tf(&app, c).translation.x, 5000.0);
+        assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y - 0.5).abs() < 1e-3, "nose up on the way out");
+        show(&mut app, 3);
+        assert_eq!(tf(&app, c).scale, Vec3::ONE, "set back");
+        assert!((tf(&app, c).rotation * Vec3::NEG_Z).y.abs() < 1e-3, "level");
+        assert_eq!(tf(&app, g).scale, Vec3::splat(0.5), "closed again");
     }
 
     /// One view of unit 1 at `hull` of 100, with system `off` (view order) offline, if any.
