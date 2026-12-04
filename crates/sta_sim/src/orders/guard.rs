@@ -72,7 +72,8 @@ impl Sim {
 
         // The ward's attacker: the nearest enemy craft within the leash that
         // has the ward as its attack target (nobody is picked by a seatless unit).
-        let ok = |t: &Entity| targeting::candidate(db, &u, t, dip, &self.perception, seen, None);
+        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let ok = |t: &Entity| targeting::candidate(db, &u, t, dip, &self.perception, seen, None, derelicts);
         let attacker = if dip.is_seat(u.owner) {
             self.units
                 .iter()

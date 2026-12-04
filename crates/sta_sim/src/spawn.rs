@@ -126,6 +126,7 @@ impl Sim {
         }
         if latched {
             crate::combat::casualty::a1_empty_health(u);
+            self.a1_drop_attacks_on(id);
         } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
             crate::combat::casualty::clear_derelict(u, def, &mut ctx);
             return true;
