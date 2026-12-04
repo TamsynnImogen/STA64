@@ -1,6 +1,6 @@
 //! Immediate orders from the stock command palette.
 
-use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel, CommandKind, Order, TradeAction, TradeResource};
+use sta_sim::command::{AlertState, AttackMode, AutonomyKind, AutonomyLevel, CommandKind, Order, TradeAction, TradeResource};
 use sta_sim::world::EntityKind;
 use sta_sim::{EntityId, Fixed, UnitView, view::UnitFlags};
 
@@ -36,6 +36,7 @@ pub(super) fn source_allowed(feed: &HudFeed, record: &NativeCommand, unit: &Unit
             "colony_ship" => def.class.0 == "colony",
             "cargo_ship" => feed.cargo_ship(unit),
             "trade_station" => def.trade_station.is_some(),
+            "recycler" => def.repair.recycle_exchange_rate.is_some(),
             "has_crew" => def.has_crew.unwrap_or_else(|| unit.crew.is_some_and(|crew| crew[1] > Fixed::ZERO)),
             "transporter" => unit.crew.is_some_and(|crew| crew[1] > Fixed::ZERO),
             "planet" => def.planet_role.is_some() || matches!(def.class.0.as_str(), "planet" | "planet_obj"),
@@ -51,6 +52,9 @@ pub(super) enum Kind {
     Scout,
     SearchAndDestroy,
     Repair,
+    PriorityRepair,
+    AttackMode(AttackMode),
+    Recycle(TradeResource),
     Decommission,
     Alert(AlertState),
     Autonomy(AutonomyKind, AutonomyLevel),
@@ -66,6 +70,10 @@ impl Kind {
             "SCOUT" => Self::Scout,
             "SEARCH_AND_DESTROY" => Self::SearchAndDestroy,
             "GET_REPAIR" if !record.needs_target => Self::Repair,
+            "GET_SUPER_REPAIR" if !record.needs_target => Self::PriorityRepair,
+            "SET_ATTACK_MODE" => Self::AttackMode(AttackMode::from_native(record.param?)?),
+            "RECYCLE_METAL" => Self::Recycle(TradeResource::Metal),
+            "RECYCLE_DILITHIUM" => Self::Recycle(TradeResource::Dilithium),
             "DECOMMISSION" if !record.needs_target => Self::Decommission,
             "GREEN_ALERT" => Self::Alert(A::Green),
             "YELLOW_ALERT" => Self::Alert(A::Yellow),
@@ -91,7 +99,10 @@ impl Kind {
         let kind = EntityKind::of_def(def);
         let can_order = match self {
             Self::Scout | Self::SearchAndDestroy => can_move(def, u),
-            Self::Repair => kind == EntityKind::Craft && can_move(def, u) && def.repair.can_shipyard_repair != Some(false),
+            Self::Repair | Self::PriorityRepair => kind == EntityKind::Craft && can_move(def, u) && def.repair.can_shipyard_repair != Some(false),
+            Self::AttackMode(_) => kind == EntityKind::Craft && can_move(def, u)
+                && feed.content.as_deref().is_some_and(|db| sta_sim::movement::approach::can_set_attack_mode(db, def)),
+            Self::Recycle(_) => kind == EntityKind::Station && def.repair.recycle_exchange_rate.is_some(),
             Self::Decommission => matches!(kind, EntityKind::Craft | EntityKind::Station)
                 && !u.flags.contains(UnitFlags::BUILDING),
             Self::Alert(_) | Self::Autonomy(..) => matches!(kind, EntityKind::Craft | EntityKind::Station),
@@ -114,6 +125,9 @@ impl Kind {
             Self::Scout => Order::Scout { units: ids },
             Self::SearchAndDestroy => Order::SearchAndDestroy { units: ids },
             Self::Repair => Order::Repair { units: ids, yard: None },
+            Self::PriorityRepair => Order::PriorityRepair { units: ids, yard: None },
+            Self::AttackMode(mode) => Order::AttackMode { units: ids, mode },
+            Self::Recycle(from) => Order::RecycleResources { units: ids, from },
             Self::Decommission => Order::Decommission { units: ids, yard: None },
             Self::Alert(level) => Order::Alert { units: ids, level },
             Self::Autonomy(kind, level) => Order::Autonomy { units: ids, kind, level },
@@ -132,7 +146,10 @@ impl Kind {
                 let slot = usize::from(kind == AutonomyKind::SpecialWeapon);
                 u.autonomy.is_some_and(|levels| levels[slot] == level as u8)
             }
-            Self::Scout | Self::SearchAndDestroy | Self::Repair | Self::Decommission | Self::Load(_) | Self::Buy(_) | Self::Sell(_) => false,
+            Self::AttackMode(mode) => feed.view.attrs.attack_modes.binary_search_by_key(&u.id, |row| row.0)
+                .is_ok_and(|index| feed.view.attrs.attack_modes[index].1 == mode),
+            Self::PriorityRepair => feed.view.attrs.priority_repairs.binary_search(&u.id).is_ok(),
+            Self::Scout | Self::SearchAndDestroy | Self::Repair | Self::Recycle(_) | Self::Decommission | Self::Load(_) | Self::Buy(_) | Self::Sell(_) => false,
         })
     }
 }

@@ -585,7 +585,7 @@ impl ContentDb {
     pub fn matches_pre_directors_cut_hash(&self, hash: u64) -> bool {
         self.profile == Profile::Sta1Classic
             && ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
-                !entry.key.starts_with("a1-dogfight:")
+                !entry.key.starts_with("a1-dogfight:") && !command_policy_entry(&entry.key)
                     && !matches!(entry.key.as_str(), "RTS_CFG.h:ANCHOR_RADIUS" | "RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE")
             }).cloned().collect()).hash64() == hash
     }
@@ -593,13 +593,19 @@ impl ContentDb {
     /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
     pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
         self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:")).cloned().collect()).hash64() == hash
+            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
     }
 
     /// Earlier yard queues did not use ship bounds or the station's default repair node.
     pub fn matches_pre_repair_dock_hash(&self, hash: u64) -> bool {
         self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| !entry.key.starts_with("repair-dock:")).cloned().collect()).hash64() == hash
+            .filter(|entry| !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+    }
+
+    /// Older snapshots did not include the command policy content entries.
+    pub fn matches_pre_command_policy_hash(&self, hash: u64) -> bool {
+        ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
     }
 
     /// The keyed digest of every resolved sim-visible rule (D10): what
@@ -847,7 +853,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
         key: _, odf: _, class: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
-        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _,
+        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
@@ -1613,6 +1619,16 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
                     ));
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
+                if let Some(role) = u.ferengi_role {
+                    let value = match role {
+                        crate::def::FerengiRole::Trader => "trader",
+                        crate::def::FerengiRole::Scavenger => "scavenger",
+                    };
+                    out.push(DigestEntry::new(digest::key("ferengi-role:", name), value));
+                }
+                if let Some(rate) = u.repair.recycle_exchange_rate {
+                    out.push(DigestEntry::new(digest::key("resource-recycler:", name), fixed_text(rate)));
+                }
                 let implicit = u.repair.repair_hardpoint.is_none();
                 let mut dock = Canon::new();
                 if let Some(attachment) = u.repair_attachment {
@@ -1650,6 +1666,11 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
         }
     }
     out
+}
+
+fn command_policy_entry(key: &str) -> bool {
+    key.starts_with("resource-recycler:") || key.starts_with("ferengi-role:")
+        || key == "RTS_CFG.h:cfgTSTATION_TIME_BETWEEN_FERENGI"
 }
 
 fn digest_of(db: &ContentDb) -> ContentDigest {

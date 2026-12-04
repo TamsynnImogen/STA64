@@ -73,6 +73,10 @@ impl Sim {
         let unit = self.units.get_mut(id).expect("validated live unit");
         unit.target = None;
         unit.owner = to;
+        self.ferengi.remove(id);
+        if let Some(db) = self.content.as_deref() {
+            self.ferengi.register(db, unit);
+        }
         self.economy.remove_docks(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.transfer_research_pods(&mut self.units, id, to);

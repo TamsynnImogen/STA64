@@ -134,6 +134,30 @@ pub enum Order {
     /// Cancel the job currently at this zero-based queue slot, including the head.
     /// The job identity must still match when applied. Appended Order tag 24.
     CancelBuild { builder: EntityId, slot: u32, job: BuildQueueId },
+    /// Enter a yard repair queue and defer further orders until service ends.
+    PriorityRepair { units: Vec<EntityId>, yard: Option<EntityId> },
+    AttackMode { units: Vec<EntityId>, mode: AttackMode },
+    /// Exchange a batch of metal for dilithium, or vice versa, at a recycler.
+    RecycleResources { units: Vec<EntityId>, from: TradeResource },
+}
+
+/// A manually selected Armada II combat flight pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackMode {
+    FlyBy,
+    Circle,
+    Cloverleaf,
+}
+
+impl AttackMode {
+    pub fn from_native(param: i32) -> Option<Self> {
+        match param {
+            1 => Some(Self::FlyBy),
+            10 => Some(Self::Circle),
+            11 => Some(Self::Cloverleaf),
+            _ => None,
+        }
+    }
 }
 
 impl Order {
@@ -794,6 +818,20 @@ mod tests {
             let bytes = postcard::to_allocvec(&o).unwrap();
             assert_eq!(bytes[0], tag, "{o:?}");
             assert_eq!(postcard::from_bytes::<Order>(&bytes).unwrap(), o);
+        }
+    }
+
+    #[test]
+    fn command_parity_orders_append_tags_25_through_27() {
+        let units = vec![EntityId(7)];
+        for (tag, order) in [
+            (25, Order::PriorityRepair { units: units.clone(), yard: None }),
+            (26, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
+            (27, Order::RecycleResources { units, from: TradeResource::Metal }),
+        ] {
+            let bytes = postcard::to_allocvec(&order).unwrap();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(postcard::from_bytes::<Order>(&bytes).unwrap(), order);
         }
     }
 

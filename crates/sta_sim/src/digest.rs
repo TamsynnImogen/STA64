@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
+        production: _, victory: _, specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
     } = s;
 }
 
@@ -220,6 +220,7 @@ impl Sim {
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
         }
+        self.hash_attack_modes(&mut h);
         // LUA-32: alert levels gate fire and assists (nothing is hashed at the default).
         self.alerts.hash_into(&mut h);
         if !self.subsystems.is_empty() {
@@ -261,6 +262,7 @@ impl Sim {
 
     fn economy_digest(&self) -> u64 {
         let mut h = start("economy");
+        self.ferengi.hash_into(&mut h);
         for e in self.units.iter() {
             match e.progress {
                 Some(p) => {

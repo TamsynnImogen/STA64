@@ -217,6 +217,14 @@ pub struct RepairDef {
     pub recycle_amounts: Option<[Fixed; 4]>,
     /// SIM-45 (FO/Roots): `recycleTime`, seconds.
     pub recycle_time: Option<Fixed>,
+    /// A station with the `recycler` command flag and a positive `recycleExchangeRate`.
+    pub recycle_exchange_rate: Option<Fixed>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FerengiRole {
+    Trader,
+    Scavenger,
 }
 
 /// Where a hardpoint can aim, relative to the unit's heading, without
@@ -456,6 +464,8 @@ pub struct UnitDef {
     pub trade_station: Option<TradeStationDef>,
     /// Cargo capacity for `cargo_ship` class units.
     pub trade_cargo_capacity: Option<Fixed>,
+    /// The stock Armada II neutral trader or scavenger process, from its ODF.
+    pub ferengi_role: Option<FerengiRole>,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -794,6 +804,7 @@ impl UnitDef {
             station_mining: None,
             trade_station: None,
             trade_cargo_capacity: None,
+            ferengi_role: None,
             node_income: None,
             race: String::new(),
             model: String::new(),

@@ -131,6 +131,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             goods,
         });
     }
+    if let Some(process) = r.text("aiName") {
+        d.ferengi_role = match d.class.0.as_str() {
+            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
+            _ => None,
+        };
+    }
     if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
@@ -250,6 +257,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             }
         }
         d.repair.recycle_amounts = Some(a);
+    }
+    if r.flag("recycler") == Some(true) {
+        let rate = r.fixed("recycleExchangeRate");
+        d.repair.recycle_exchange_rate = (rate > Fixed::ZERO).then_some(rate);
     }
     d.repair.recycle_time = odf.raw("recycleTime").map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");

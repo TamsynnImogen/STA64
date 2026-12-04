@@ -254,3 +254,28 @@ fn roots_keeps_a_queued_ships_place_on_a_second_repair_order() {
         assert_eq!(place(&w), Some(if kept { 0 } else { 1 }), "{profile:?}");
     }
 }
+
+#[test]
+fn priority_repair_preserves_queue_position_and_ignores_orders_until_done() {
+    let mut w = world(db(|_| {}), 20);
+    let ship = w.ship;
+    let yard = w.yard;
+    w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let command = |order| Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(order) };
+    let priority = command(Order::PriorityRepair { units: vec![ship], yard: None });
+    assert!(!rejected(&w.sim.step(&[priority]).events));
+    assert_eq!(w.sim.repairs().queue(yard), &[ship]);
+    assert!(w.sim.repairs().is_priority(ship));
+
+    let mut restored = Sim::from_snapshot(&w.sim.snapshot(), w.sim.content().cloned()).unwrap();
+    assert_eq!(restored.digest(), w.sim.digest());
+    let stop = command(Order::Stop { units: vec![ship] });
+    assert!(rejected(&restored.step(&[stop.clone()]).events));
+    assert!(rejected(&w.sim.step(&[stop.clone()]).events));
+    assert_eq!(restored.digest(), w.sim.digest());
+
+    w.run(3);
+    assert!(!w.sim.repairs().is_priority(ship));
+    assert!(!rejected(&w.sim.step(&[stop]).events));
+}

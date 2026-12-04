@@ -1367,6 +1367,8 @@ impl Sim {
             | Order::Rally { .. }
             | Order::Recrew { .. }
             | Order::Alert { .. }
+            | Order::AttackMode { .. }
+            | Order::RecycleResources { .. }
             | Order::CancelBuild { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
@@ -1381,6 +1383,7 @@ impl Sim {
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
             | Order::Repair { units, .. }
+            | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
             Order::Build { builder, .. } => std::slice::from_ref(builder),

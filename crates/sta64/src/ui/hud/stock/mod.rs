@@ -125,6 +125,7 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
         Act::Target(TargetMode::TradeSource) => ("strade", "START_TRADE"),
         Act::Target(TargetMode::TradeDestination) => ("etrade", "END_TRADE"),
         Act::Order(model::UnitOrder::Repair) => ("repair", "GET_REPAIR"),
+        Act::Order(model::UnitOrder::PriorityRepair) => ("superrepair", "GET_SUPER_REPAIR"),
         Act::Order(model::UnitOrder::Scout) => ("scout", "SCOUT"),
         Act::Order(model::UnitOrder::SearchAndDestroy) => ("sandd", "SEARCH_AND_DESTROY"),
         Act::Stop => ("stop", "STOP"),

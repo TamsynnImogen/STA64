@@ -71,6 +71,7 @@ pub struct Repairs {
     queues: Vec<(EntityId, Vec<EntityId>)>,
     pub(super) beams: Vec<(EntityId, EntityId, bool)>,
     motions: Vec<(EntityId, EntityId, DockMotion)>,
+    priority: Vec<EntityId>,
 }
 
 /// Snapshot rows for guided approaches, service and departures, sorted by ship.
@@ -159,6 +160,34 @@ impl Repairs {
         true
     }
 
+    pub(crate) fn has_priority(&self) -> bool {
+        !self.priority.is_empty()
+    }
+
+    pub(crate) fn is_priority(&self, ship: EntityId) -> bool {
+        self.priority.binary_search(&ship).is_ok()
+    }
+
+    fn prioritize(&mut self, ship: EntityId) {
+        if let Err(at) = self.priority.binary_search(&ship) {
+            self.priority.insert(at, ship);
+        }
+    }
+
+    pub(crate) fn priority_rows(&self) -> &[EntityId] {
+        &self.priority
+    }
+
+    pub(crate) fn restore_priority(&mut self, rows: Vec<EntityId>) -> bool {
+        if !rows.windows(2).all(|w| w[0] < w[1])
+            || rows.iter().any(|&id| self.yard_of(id).is_none())
+        {
+            return false;
+        }
+        self.priority = rows;
+        true
+    }
+
     /// Take `ship` out of any queue.
     pub(crate) fn end(&mut self, ship: EntityId) {
         for (_, q) in &mut self.queues {
@@ -167,10 +196,16 @@ impl Repairs {
         self.queues.retain(|(_, q)| !q.is_empty());
         self.beams.retain(|(s, _, _)| *s != ship);
         self.motions.retain(|(s, _, _)| *s != ship);
+        if let Ok(at) = self.priority.binary_search(&ship) {
+            self.priority.remove(at);
+        }
     }
 
     /// An entity left the world: as a ship or as a yard.
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
+        if let Some((_, queue)) = self.queues.iter().find(|(y, _)| *y == id) {
+            self.priority.retain(|ship| !queue.contains(ship));
+        }
         self.queues.retain(|(y, _)| *y != id);
         self.motions.retain(|(_, y, _)| *y != id);
         self.end(id);
@@ -186,6 +221,13 @@ impl Repairs {
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("repairs-v1");
+        if self.has_priority() {
+            h.str("priority-repair");
+            h.u64(self.priority.len() as u64);
+            for ship in &self.priority {
+                h.u64(u64::from(ship.0));
+            }
+        }
         h.u64(self.queues.len() as u64);
         for (y, q) in &self.queues {
             h.u64(u64::from(y.0));
@@ -245,7 +287,7 @@ impl Repairs {
         let n = seen.len();
         seen.sort();
         seen.dedup();
-        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new() })
+        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new() })
     }
 }
 
@@ -321,13 +363,13 @@ impl Sim {
 
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
     /// best one. False when no ship was queued.
-    pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>) -> bool {
+    pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>, priority: bool) -> bool {
         let Some(db) = self.content.clone() else { return false };
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
         // SIM-41: a repair ship told to repair a ship that is not a yard for it beams it.
-        let beamed = yard.map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
+        let beamed = yard.filter(|_| !priority).map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
         ids.retain(|id| !beamed.contains(id));
         if ids.is_empty() && !beamed.is_empty() {
             return true;
@@ -349,7 +391,8 @@ impl Sim {
             }
             // Roots' priority repair: a second order to a ship already queued (at the named yard,
             // or at any when none is named) keeps its yard and its place (changelog, not measured).
-            if roots && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+            if (roots || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+                if priority { self.repairs.prioritize(id); }
                 kept = true;
                 continue;
             }
@@ -378,6 +421,7 @@ impl Sim {
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
+            if priority { self.repairs.prioritize(id); }
             taken.push(id);
         }
         if taken.is_empty() {
@@ -404,7 +448,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
-            Order::Repair { .. } => return,
+            Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
