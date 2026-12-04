@@ -59,9 +59,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// not migrated.
 /// Format 12 (#1485) carries the map's nebula labels (`MapDef::region_labels`, a new field of the
 /// embedded map): earlier formats are refused, not migrated.
-/// Format 13 (#1482) carries the map's Armada I asteroid belts (`MapDef::belt_paths` and `belts`, new
+/// Format 14 (#1433) may log `Edit::Remove` (an appended edit tag, which an older build cannot read):
+/// earlier formats are refused, not migrated. (13 is reserved for another change.)
+/// Format 15 (#1482) carries the map's Armada I asteroid belts (`MapDef::belt_paths` and `belts`, new
 /// fields of the embedded map): earlier formats are refused, not migrated.
-pub const FORMAT_VERSION: u16 = 13;
+pub const FORMAT_VERSION: u16 = 15;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 

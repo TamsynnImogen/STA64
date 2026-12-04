@@ -59,7 +59,7 @@ fn main() {
         for e in a.last_events() {
             match e {
                 SimEvent::Present(p) => println!("t={t} PRESENT {p:?}"),
-                SimEvent::Destroyed { id, by } => {
+                SimEvent::Destroyed { id, by, .. } => {
                     let of = |i: &sta_core::EntityId| owners.get(i).map_or("?".to_owned(), |(p, d)| format!("p{} {d}", p.0));
                     println!("t={t} DESTROYED {id:?} [{}] by {:?} [{}]", of(id), by, by.as_ref().map_or("-".into(), of));
                 }

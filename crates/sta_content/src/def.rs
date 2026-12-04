@@ -350,6 +350,10 @@ pub struct FxRefs {
     pub explosion: Option<String>,
     /// Damage effects, lightest first.
     pub damage: Vec<String>,
+    /// `explosionChunks = 0` (Fleet Operations 3.x and Roots, inherited from the parent ODF; absent:
+    /// on): no hull pieces when the unit explodes. Read from the hook DLL, static (#1433); the
+    /// client applies it under those profiles only.
+    pub no_explosion_chunks: bool,
 }
 
 /// A thing that can exist in the world: craft, station, yard, resource, moon.

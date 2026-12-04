@@ -122,7 +122,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("RemoveObject", &args, 1)?;
             live(&c, "RemoveObject", id)?;
-            c.borrow_mut().edit(Edit::Kill(id));
+            c.borrow_mut().edit(Edit::Remove(id));
             Ok(())
         })?,
     )?;

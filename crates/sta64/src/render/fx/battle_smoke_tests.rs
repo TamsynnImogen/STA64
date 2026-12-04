@@ -343,7 +343,7 @@ fn timeline(db: &ContentDb) -> String {
         format!("{{ at: {}, event: {{ ShieldsDown: {{ id: 2, facing: 0 }} }} }},", at::SHIELDS_DOWN),
         format!("{{ at: {}, event: {{ Dying: {{ id: 3, by: 1 }} }} }},", at::DYING),
         // The removal by weapons: the scripted source's own removal names no killer, this event does (the hull pieces).
-        format!("{{ at: {}, event: {{ Destroyed: {{ id: 3, by: 1 }} }} }},", at::DESTROYED),
+        format!("{{ at: {}, event: {{ Destroyed: {{ id: 3, by: 1, cause: \"Exploded\" }} }} }},", at::DESTROYED),
     ]
     .concat();
     format!(

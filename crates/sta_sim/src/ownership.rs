@@ -56,7 +56,7 @@ impl Sim {
         // refund contract, particularly for deferred active production.
         let children = self.production.finish_transfer(&mut self.economy, production);
         for child in children {
-            self.despawn(child, None);
+            self.despawn_removed(child);
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
         self.economy.cancel(&self.units, from, &[id]);

@@ -571,7 +571,7 @@ fn object_calls_reuse_the_a2_commands() {
     assert_eq!(
         kinds,
         vec![
-            CommandKind::Edit(Edit::Kill(b)),
+            CommandKind::Edit(Edit::Remove(b)),
             CommandKind::Edit(Edit::Immortal(a, true)),
             CommandKind::Edit(Edit::Engines(a, false)),
             CommandKind::Order(Order::Cloak { units: vec![a], on: true }),
@@ -972,7 +972,7 @@ fn remove_all_craft_filters_by_team() {
     let killed: BTreeSet<EntityId> = commands
         .iter()
         .map(|c| match &c.kind {
-            CommandKind::Edit(Edit::Kill(id)) => *id,
+            CommandKind::Edit(Edit::Remove(id)) => *id,
             other => panic!("{other:?}"),
         })
         .collect();
