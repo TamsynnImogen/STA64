@@ -992,13 +992,17 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Armada I officers readout "in use/capacity" is from a player's report, not measured against the original: measure and drop the interim mark (`ui/hud/model.rs` `officer_text`) (#1260, #1261).
 - [ ] Install-gated check that the first readout number equals the census of used officers in the first Armada I Federation mission (needs a started mission; not cheap with current scaffolding) (#1260, #1261).
 - [ ] Install-gated Armada I GPU capture test `installed_armada1_resource_readouts_render_on_gpu` fails in its officer text-colour pixel check (zero matching pixels) with and without #1261; investigate separately (`ui/hud/stock/gpu.rs`) (#1260).
-- [ ] Armada I team table: the meaning of the officer-limit and crew records is inferred (data agreement plus one player report), not read from the executable: confirm and drop the interim mark (`sta_bzn::a1::team_starts`) (#1259, #1262).
+- [ ] Armada I team table: the meaning of the officer-limit record is inferred (data agreement plus one player report), not read from the executable: confirm and drop the interim mark (`sta_bzn::a1::team_starts`) (#1259, #1262).
 - [ ] Armada I mission seat n = map team n + 1 is not measured; confirm for every mission (`start_stock::from_a1_table`) (#1259, #1262).
 - [ ] Whether the original adds a starbase's officer gain to the map's written officer limit at mission start: not measured (STA64 adds it, derived) (#1259, #1262).
 - [ ] Armada I mission officer limit: whether the map record already includes the starting starbases' gain is not established. STA64 keeps record = base with the gain on top, interim; a seat that starts with a finished starbase may show one gain too many. Measure the original (#1259, #1262).
-- [ ] The two maximum records of an Armada I team block (maximum dilithium, maximum crew) are not read; what they bound is not established (#1259, #1262).
+- [ ] The maximum dilithium record of an Armada I team block is not read (#1259, #1262).
 - [ ] Whether the original applies the map's start values before the mission script's first call: not measured (STA64 rule: map first) (#1259, #1262).
 - [ ] Armada I mission officer cap: the map record is taken as the cap shown at start (base = record minus the starting stations' gains, clamped at 0); not measured in the running original, a player's observation at start is the only run-time evidence. Measure and drop the interim mark (`start_stock::from_a1_table`) (#1259, #1265).
+- [?] Armada I crew (#1553): in the reported campaign mission, the crew strip shows a stock at the start; capture the starbase and it should climb steadily, and RECREW on the captured station should draw from it.
+- [ ] Armada I crew (#1553): `planetCrewAccumulationModifier` for a starbase near a planet is not applied (read from the executable, static; not measured).
+- [?] Armada I launch (#1547): build ships at each race's starbase; each appears in the hangar, not at the station centre, flies out and settles to the flight level.
+- [ ] Launch height (#1547): only Armada I places a new ship at the build node's height (measured). Armada II and Fleet Operations still use the builder's level; not measured.
 - [ ] Armada I mission officer cap: a seat whose starting stations' gains exceed the record gets cap = gains (base 0); what the original shows then is not measured (#1259, #1265).
 - [ ] Armada I mission officer cap: the subtraction of the starting stations' gains assumes a race officer multiplier of 1; content that sets another multiplier would start at a cap other than the record (`start_stock::starting_gains`) (#1259, #1265).
 - [ ] Armada I header-key fallback (a map without a team table) still writes the header value as the base with the starting stations' gains on top; decide whether it should follow the same rule (#1259, #1265).
