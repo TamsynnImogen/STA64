@@ -84,10 +84,12 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 46 uses snapshot format 71 for the latinum tally of cargo ships (#1445), which the digest
 /// covers. (44 and 45 are reserved for other changes.)
 /// 48 appends `Edit::Remove`, tag 51, a script's removal call, and puts the cause of a removal on
-/// `SimEvent::Destroyed` (#1433). (47 is reserved for another change.)
+/// `SimEvent::Destroyed` (#1433). (47 was set aside for another change.)
+/// 50 carries the map's Armada I asteroid belts in `MapDef` (`belt_paths`, `belts`) and uses snapshot
+/// format 72 for them (#1482).
 /// 51 marks the Armada I wormhole path rule changes (#1552: the dive keeps moving forward, a gate
-/// hangs below the combat area, the climb-out mirrors the nose the craft arrived with). (47, 49
-/// and 50 are reserved for other changes.)
+/// hangs below the combat area, the climb-out mirrors the nose the craft arrived with). (49 is another
+/// change's number.)
 pub const PROTOCOL_VERSION: u16 = 51;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;

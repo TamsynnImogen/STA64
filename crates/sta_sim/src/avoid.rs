@@ -121,7 +121,9 @@ impl Sim {
     }
 
     pub(crate) fn obstacles(&self) -> Vec<Obstacle> {
-        let mut out: Vec<Obstacle> = crate::regions::solids(&self.regions)
+        // A moving asteroid field (#1482) is no obstacle to steer or plan round: stock Armada I keeps it out
+        // of its planner's grid and has no look-ahead for it (`belts`); it still pushes units out.
+        let mut out: Vec<Obstacle> = crate::regions::solids_where(&self.regions, |i| !self.belts.moving(i))
             .into_iter()
             .map(|solid| Obstacle {
                 solid,
