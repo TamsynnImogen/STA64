@@ -352,7 +352,7 @@ fn spawn_travel(
     ));
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn pose(
     deployment: Option<Res<Deployment>>,
     time: Option<Res<Time<Real>>>,
