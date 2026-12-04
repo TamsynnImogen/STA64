@@ -486,6 +486,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             transform,
             light_colour: light_colour(&recs, matrix_at + 1),
             a1_state: craft_state(&recs, matrix_at + 1, end),
+            a2_references: None,
         });
     }
 

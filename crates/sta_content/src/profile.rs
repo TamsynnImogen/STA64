@@ -5,53 +5,38 @@
 //! # Detection ([`Profile::detect`], [`Profile::detect_with_source`])
 //!
 //! Layers are the mounted [`Vfs`] layers, top-most (child mod) first; the
-//! last one is normally `Data`. The first step that matches wins (the order
-//! amended by CON-43, `docs/FO_PROFILE_DETECTION.md`; D4):
+//! last one is normally `Data`. The first step that matches wins
+//! (`docs/FO_PROFILE_DETECTION.md`):
 //!
-//! 1. **Explicit** (D4: manifest, then `info.ini`, then the heuristics
-//!    below). First the `profile` key of any layer's `manifest.toml` (loose
-//!    or in a root `.sta`), then a `Profile = <name>` key in the `[Mod]`
-//!    section of any layer's `info.ini`; top-most layer first. Names: `native`/`sta64`,
-//!    `fo4`/`fo`, `fo3`/`fo327`/`fleetops3`, `sta2`/`sta2classic`, `sta1`/`sta1classic` (see
-//!    [`Profile::from_name`]).
+//! 1. **Layer declarations.** On each layer, check `manifest.toml` (loose or in a
+//!    root `.sta`) for `profile`, then `info.ini` for `[Mod] Profile`, then
+//!    `[Mod] AssetVersion` for a defined range (see [`Profile::from_asset_version`]).
+//!    A child can override the behaviour of a parent whose assets it uses.
 //! 2. **Armada I layout.** Any layer holds a `.zfs` archive. (An `addon/`
 //!    directory is not a signature: Armada II and FO ship one too, and a
-//!    real FO Roots install detected as Armada I on it.) This keeps its
-//!    place ahead of every step below it.
-//! 3. **`AssetVersion`.** The top-most layer whose own `info.ini` has a valid
-//!    `[mod] AssetVersion` decides: `>= 50000` is the Roots lineage (today's
-//!    [`Profile::Fo4`]); a lower value (3.2.5 is 30205) does not select it and
-//!    the steps below go on. A value that is not a whole number is ignored
-//!    with a warning. The field is data the mod ships; it is not read from
-//!    an executable.
-//! 4. **Host base `Data/info.ini`.** For a mod whose own `info.ini` has no
-//!    `AssetVersion` (a stated older value skips this step): the install's base `Data/info.ini` is read, for its
-//!    `[Mod] Name` only (the matcher of step 6), even when D6 does not mount
+//!    real FO Roots install detected as Armada I on it.)
+//! 3. **Host base `Data/info.ini`.** For a mount with no declared numeric
+//!    `AssetVersion`, the install's base `Data/info.ini` is read for its
+//!    `[Mod] Name` only, even when D6 does not mount
 //!    `Data` under a `standalone` mod. It is never mounted or merged.
-//! 5. **`Data/packages.ini`.** `[FleetOps] Version=` of the host `Data`
+//! 4. **`Data/packages.ini`.** `[FleetOps] Version=` of the host `Data`
 //!    is recorded in [`Detection::fleetops_version`]. A major number of 3
 //!    (3.2.7 on Fleet Operations 3.x and Dominion War, which have no
 //!    `info.ini`) selects [`Profile::Fo3`] (CON-44, D5); the Roots install's
 //!    own file says 4.0.0 and decides nothing (the steps above found it).
-//! 6. **Fleet Operations heuristics.** Any layer whose `info.ini` `Name`
+//! 5. **Fleet Operations heuristics.** Any layer whose `info.ini` `Name`
 //!    contains `fleet op`/`fleetop`/`fo4`/`fo 4`, including `Data`; a non-Data
 //!    layer's folder name with that signature; or the existing
 //!    `mmm_loader.dll` (FO's mission loader) hints at a mod layer or above
 //!    `Data`.
-//! 7. **Stock Armada II.** Any other install: a `Data` layer, or a plain game
+//! 6. **Stock Armada II.** Any other install: a `Data` layer, or a plain game
 //!    folder with an `odf/` directory, `ODF.fpq` or `Armada2.exe`, possibly
 //!    with mods that match nothing above.
-//! 8. **Native.** No `Data` layer and nothing matched (also the fallback for
+//! 7. **Native.** No `Data` layer and nothing matched (also the fallback for
 //!    unknown or custom content).
 //!
-//! (The amended contract counts the heuristics as one step, its step 5; they
-//! are numbered here in the order they run. `[modules]` lists are not read at
-//! all: STA64 builds those extensions in natively.)
-//!
-//! [`Detection`] reports which step and which file decided. When the detected
-//! profile is the Roots lineage and a layer's `AssetVersion` is lower than
-//! 50000, a [`Warning`](crate::Warning) says so; it is never a refusal
-//! (the original engine's incompatibility warning is skippable too).
+//! [`Detection`] reports which step and which file decided. Malformed versions
+//! and conflicting declarations in the deciding layer warn without stopping the load.
 //!
 //! The FO and A1 signatures are heuristics from the documented layouts.
 //! Content-selection checks, including the install-gated test, do not prove
@@ -78,11 +63,16 @@ use crate::Warning;
 use crate::features::{Features, Profile};
 
 /// Profile names as written in `info.ini` (`Profile=`) and `.sta` manifests.
-const PROFILE_NAMES: [(&str, Profile); 11] = [
+const PROFILE_NAMES: &[(&str, Profile)] = &[
     ("native", Profile::Native),
     ("sta64", Profile::Native),
     ("fo4", Profile::Fo4),
     ("fo", Profile::Fo4),
+    ("roots", Profile::Fo4),
+    ("janb", Profile::Fo4),
+    ("janbengineedits", Profile::Fo4),
+    ("fleetops4", Profile::FleetOps4),
+    ("fleetoperations4", Profile::FleetOps4),
     ("fo3", Profile::Fo3),
     ("fo327", Profile::Fo3),
     ("fleetops3", Profile::Fo3),
@@ -92,22 +82,54 @@ const PROFILE_NAMES: [(&str, Profile); 11] = [
     ("sta1classic", Profile::Sta1Classic),
 ];
 
+struct LayerInfo {
+    file: PathBuf,
+    ini: Ini,
+    asset_version: Option<u32>,
+}
+
 impl Profile {
     /// Every profile, for tables and tests.
-    pub const ALL: [Profile; 5] = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic];
+    pub const ALL: [Profile; 6] = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic];
 
     pub fn is_armada2(self) -> bool {
-        matches!(self, Self::Sta2Classic | Self::Fo3 | Self::Fo4)
+        matches!(self, Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4)
     }
 
-    /// Canonical lower-case name.
+    /// Stable lower-case key used in saves and content hashes.
     pub fn name(self) -> &'static str {
         match self {
             Profile::Native => "native",
             Profile::Fo4 => "fo4",
+            Profile::FleetOps4 => "fleetops4",
             Profile::Fo3 => "fo3",
             Profile::Sta2Classic => "sta2classic",
             Profile::Sta1Classic => "sta1classic",
+        }
+    }
+
+    /// The behaviour profile selected by `[Mod] AssetVersion` in `info.ini`.
+    pub fn from_asset_version(version: u32) -> Option<Self> {
+        match version / 10_000 {
+            0 => None,
+            1 => Some(Self::Sta1Classic),
+            2 => Some(Self::Sta2Classic),
+            3 => Some(Self::Fo3),
+            4 => Some(Self::FleetOps4),
+            5 => Some(Self::Fo4),
+            _ => Some(Self::Native),
+        }
+    }
+
+    /// Human-readable behaviour profile name.
+    pub fn behaviour_name(self) -> &'static str {
+        match self {
+            Self::Sta1Classic => "Star Trek Armada I",
+            Self::Sta2Classic => "Star Trek Armada II",
+            Self::Fo3 => "Fleet Operations 3",
+            Self::FleetOps4 => "Fleet Operations 4",
+            Self::Fo4 => "Jan_B Engine Edits",
+            Self::Native => "STA64",
         }
     }
 
@@ -132,7 +154,7 @@ impl Profile {
     pub fn build_queue_limit(self) -> u32 {
         match self {
             Profile::Native | Profile::Sta1Classic => 5,
-            Profile::Fo4 | Profile::Fo3 | Profile::Sta2Classic => 10,
+            Profile::Fo4 | Profile::FleetOps4 | Profile::Fo3 | Profile::Sta2Classic => 10,
         }
     }
 
@@ -170,33 +192,38 @@ impl Profile {
                 pay_on_queue: true,
                 ..off
             },
-            // FOH rows: damage controls, PD cycles, resources, officers, rigs.
-            Profile::Fo4 => Features {
-                warp_gates: true,
-                weapon_damage_controls: true,
-                point_defense_cycles: true,
-                turrets: true,
-                extra_resources: true,
-                officer_capacity: true,
-                multi_yard_builds: true,
-                construction_rigs: true,
-                weapon_shot_timing: true,
-                start_fire_hold: true,
-                // SIM-39: stock casualty code; the hook never replaces it
-                // (read from the executable, static). Roots data has no shield
-                // bleed-through, so the shield law never fires; the location
-                // roll, system hit points and damage variance now apply.
-                crew_loss_on_hit: true,
-                // SIM-36: the Roots engine (also running STA2 Classic, CON-43).
-                attack_buffer_roots: true,
-                attack_opportunity_fire: true,
-                target_score: true,
-                idle_assist: true,
-                assist_high_autonomy_only: true,
-                // SIM-46: Roots' transport attack (WORKPLAN row; not measured).
-                transport_attack_by_weld: true,
-                ..off
-            },
+            Profile::FleetOps4 | Profile::Fo4 => {
+                let roots = self == Profile::Fo4;
+                Features {
+                    warp_gates: true,
+                    weapon_damage_controls: true,
+                    point_defense_cycles: true,
+                    pd_energy: true,
+                    pd_debt_timer: roots,
+                    turrets: true,
+                    extra_resources: true,
+                    officer_capacity: true,
+                    multi_yard_builds: true,
+                    construction_rigs: true,
+                    weapon_shot_timing: true,
+                    start_fire_hold: true,
+                    // SIM-39: the hook retains the stock casualty code.
+                    crew_loss_on_hit: true,
+                    // Use the stock A2 fallback for these conflicts in the FO4
+                    // profile until independent FO4 measurements are available.
+                    attack_buffer_roots: roots,
+                    attack_opportunity_fire: roots,
+                    attack_combat_speed: !roots,
+                    builder_hold_fire: !roots,
+                    target_score: true,
+                    idle_assist: true,
+                    assist_high_autonomy_only: roots,
+                    assist_on_ally_fire: !roots,
+                    // SIM-46: Roots' transport attack (WORKPLAN row; not measured).
+                    transport_attack_by_weld: roots,
+                    ..off
+                }
+            }
             // FO 3.2.7 (CON-44, D5). Each bit from the 3.2.7 and Dominion War
             // installs, with its evidence grade:
             // - Engine rules measured on stock A2 (`turrets`, `weapon_shot_timing`,
@@ -236,10 +263,7 @@ impl Profile {
                 assist_on_ally_fire: true,
                 ..off
             },
-            // Stock A2: plain rules, turrets, point-defence cycles and the
-            // original shot timing. `pd_energy` stays off until a HUD button
-            // can toggle point defence (UI-31); then SIM-37's one-line flip:
-            // `Sta2Classic` `pd_energy`, `Fo4` `pd_energy` + `pd_debt_timer`.
+            // Stock A2: toggled point defence, turrets and original shot timing.
             Profile::Sta2Classic => Features {
                 shield_zero_hold: true,
                 beam_damage_at_end: true,
@@ -251,6 +275,7 @@ impl Profile {
                 warp_routing: true,
                 turrets: true,
                 point_defense_cycles: true,
+                pd_energy: true,
                 weapon_shot_timing: true,
                 start_fire_hold: true,
                 crew_loss_on_hit: true,
@@ -260,10 +285,14 @@ impl Profile {
                 target_score: true,
                 idle_assist: true,
                 assist_on_ally_fire: true,
+                weapon_hit_roll: true,
+                weapon_target_damage: true,
+                weapon_target_masks: true,
+                weapon_cloak_fire: true,
                 ..off
             },
             // A1: its own class labels and health model, officers.
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, ..off },
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, ..off },
         }
     }
 
@@ -278,27 +307,24 @@ impl Profile {
     /// `packages.ini` version and the warnings.
     pub fn detect_with_source(vfs: &Vfs) -> Detection {
         let layers = vfs.layers();
-        let infos: Vec<Option<Ini>> = layers.iter().map(|l| read_info(&l.root)).collect();
         let mut warnings = Vec::new();
 
-        // Each layer's own `AssetVersion`, read through sta_vfs's info.ini
-        // reader. A malformed value is dropped with a warning, whichever step
-        // ends up deciding.
-        let mut versions: Vec<Option<(u32, PathBuf)>> = Vec::new();
-        for l in layers {
-            let found = find_ci(&l.root, "info.ini").and_then(|p| {
-                let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&std::fs::read(&p).ok()?));
-                Some((ini.asset_version()?, p))
-            });
-            versions.push(match found {
-                Some((Ok(v), p)) => Some((v, p)),
-                Some((Err(raw), p)) => {
-                    warnings.push(Warning::new(p.display().to_string(), format!("AssetVersion {raw:?} is not a whole number; ignored")));
-                    None
-                }
-                None => None,
-            });
-        }
+        let infos: Vec<_> = layers
+            .iter()
+            .map(|layer| {
+                let (file, bytes) = read_layer_info(layer)?;
+                let text = String::from_utf8_lossy(&bytes);
+                let asset_version = match sta_vfs::mods::Ini::parse(&text).asset_version() {
+                    Some(Ok(version)) => Some(version),
+                    Some(Err(raw)) => {
+                        warnings.push(Warning::new(file.display().to_string(), format!("AssetVersion {raw:?} is not a whole number; ignored")));
+                        None
+                    }
+                    None => None,
+                };
+                Some(LayerInfo { file, ini: Ini::parse(&text), asset_version })
+            })
+            .collect();
 
         // The host install's base Data folder, mounted or not (D6 decides
         // what is mounted; this only reads two files from it).
@@ -314,39 +340,51 @@ impl Profile {
         });
         let fleetops_version = host_data.as_deref().and_then(read_fleetops_version);
 
-        let (profile, step, file, detail) = Profile::decide(layers, &infos, &versions, host_data.as_deref());
-
-        if profile == Profile::Fo4 {
-            for (v, p) in versions.iter().flatten().filter(|(v, _)| *v < ROOTS_ASSET_VERSION) {
-                warnings.push(Warning::new(
-                    p.display().to_string(),
-                    format!("AssetVersion {v} is older than the Roots lineage ({ROOTS_ASSET_VERSION}) this mod loads under; it may not work as designed"),
-                ));
-            }
-        }
+        let (profile, step, file, detail) = Profile::decide(layers, &infos, host_data.as_deref(), &mut warnings);
         Detection { profile, step, file, detail, fleetops_version, warnings }
     }
 
     fn decide(
         layers: &[sta_vfs::Layer],
-        infos: &[Option<Ini>],
-        versions: &[Option<(u32, PathBuf)>],
+        infos: &[Option<LayerInfo>],
         host_data: Option<&Path>,
+        warnings: &mut Vec<Warning>,
     ) -> (Profile, DetectStep, Option<PathBuf>, String) {
-        let info_path = |l: &sta_vfs::Layer| find_ci(&l.root, "info.ini");
+        // Layer priority comes first, then the declaration priority within a layer.
+        for (layer, info) in layers.iter().zip(infos) {
+            let info = info.as_ref();
+            let manifest_profile = sta_vfs::manifest::manifest_text(&layer.root)
+                .and_then(|text| sta_vfs::manifest::Manifest::parse(&text).ok())
+                .and_then(|manifest| manifest.profile.as_deref().and_then(Profile::from_name));
+            let explicit = manifest_profile
+                .map(|p| (p, find_ci(&layer.root, "manifest.toml"), "manifest profile"))
+                .or_else(|| {
+                    let info = info?;
+                    let p = info.ini.get("mod", "profile").and_then(Profile::from_name)?;
+                    Some((p, Some(info.file.clone()), "[mod] Profile"))
+                });
+            let asset = info.and_then(|info| Some((info.asset_version?, &info.file)));
 
-        // 1a. Explicit, manifest first (D4): `profile` of a `manifest.toml`.
-        for l in layers {
-            if let Some(Ok(m)) = sta_vfs::manifest::manifest_text(&l.root).map(|t| sta_vfs::manifest::Manifest::parse(&t))
-                && let Some(p) = m.profile.as_deref().and_then(Profile::from_name)
-            {
-                return (p, DetectStep::Explicit, find_ci(&l.root, "manifest.toml"), format!("manifest profile = {}", p.name()));
+            if let Some((profile, file, key)) = explicit {
+                if let Some((version, path)) = asset
+                    && let Some(declared) = Profile::from_asset_version(version)
+                    && declared != profile
+                {
+                    warnings.push(Warning::new(
+                        path.display().to_string(),
+                        format!(
+                            "AssetVersion {version} selects {}. The explicit profile selects {} and takes precedence",
+                            declared.behaviour_name(),
+                            profile.behaviour_name()
+                        ),
+                    ));
+                }
+                return (profile, DetectStep::Explicit, file, format!("{key} = {}", profile.name()));
             }
-        }
-        // 1b. Explicit, `info.ini`.
-        for (l, ini) in layers.iter().zip(infos) {
-            if let Some(p) = ini.as_ref().and_then(|i| i.get("mod", "profile")).and_then(Profile::from_name) {
-                return (p, DetectStep::Explicit, info_path(l), format!("[mod] Profile = {}", p.name()));
+            if let Some((version, path)) = asset
+                && let Some(profile) = Profile::from_asset_version(version)
+            {
+                return (profile, DetectStep::AssetVersion, Some(path.clone()), format!("AssetVersion = {version}"));
             }
         }
         // 2. Armada I layout.
@@ -355,16 +393,9 @@ impl Profile {
                 return (Profile::Sta1Classic, DetectStep::Zfs, Some(l.root.clone()), "a .zfs archive".into());
             }
         }
-        // 3. AssetVersion: the top-most layer that states one.
-        if let Some((v, p)) = versions.iter().flatten().next()
-            && *v >= ROOTS_ASSET_VERSION
-        {
-            return (Profile::Fo4, DetectStep::AssetVersion, Some(p.clone()), format!("AssetVersion = {v}"));
-        }
-        // 4. The host's base Data/info.ini, for its name only: a fallback for a
-        // mod that states no AssetVersion. A stated older value (a mod designed
-        // for FO 3.x) is not a Roots mod and skips this step.
-        if versions.iter().all(Option::is_none)
+        // The host's base Data/info.ini, for its name only: a fallback for a
+        // mod that states no AssetVersion.
+        if infos.iter().flatten().all(|info| info.asset_version.is_none())
             && let Some(data) = host_data
             && let Some(p) = find_ci(data, "info.ini")
             && let Some(ini) = read_info(data)
@@ -372,7 +403,7 @@ impl Profile {
         {
             return (Profile::Fo4, DetectStep::HostBaseInfo, Some(p), format!("host base [mod] Name = {name}"));
         }
-        // 5. `Data/packages.ini` `[FleetOps] Version=3.x`: the FO 3.x engine
+        // `Data/packages.ini` `[FleetOps] Version=3.x`: the FO 3.x engine
         // (CON-44). The Roots host says 4.x and decides nothing here.
         if let Some(data) = host_data
             && let Some(v) = read_fleetops_version(data).filter(|v| fleetops_major(v) == Some(3))
@@ -380,12 +411,13 @@ impl Profile {
         {
             return (Profile::Fo3, DetectStep::PackagesIni, Some(p), format!("[FleetOps] Version = {v}"));
         }
-        // 6. Fleet Operations heuristics, then 7. / 8.
+        // Fleet Operations heuristics, then stock Armada II or Native.
         let mut has_data = false;
-        for (l, ini) in layers.iter().zip(infos) {
-            let name = ini.as_ref().and_then(|i| i.get("mod", "name")).unwrap_or("");
-            if looks_like_fo(name) {
-                return (Profile::Fo4, DetectStep::Heuristic, info_path(l), format!("[mod] Name = {name}"));
+        for (l, info) in layers.iter().zip(infos) {
+            if let Some(info) = info
+                && let Some(name) = info.ini.get("mod", "name").filter(|name| looks_like_fo(name))
+            {
+                return (Profile::Fo4, DetectStep::Heuristic, Some(info.file.clone()), format!("[mod] Name = {name}"));
             }
             if l.name.eq_ignore_ascii_case("data") {
                 has_data = true;
@@ -412,22 +444,21 @@ impl Profile {
     }
 }
 
-/// `AssetVersion` from which a mod belongs to the Roots lineage: Fleet
-/// Operations 5.0 is 50000 (major x 10000 + minor x 100 + patch).
+/// First `AssetVersion` in the Jan_B Engine Edits range.
 pub const ROOTS_ASSET_VERSION: u32 = 50_000;
 
 /// Which detection step decided; see the module docs for the order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectStep {
-    /// A `Profile` in a `manifest.toml` or `info.ini` (step 1).
+    /// A `Profile` in a `manifest.toml` or `info.ini`.
     Explicit,
-    /// An Armada I `.zfs` archive (step 2).
+    /// An Armada I `.zfs` archive.
     Zfs,
-    /// A layer's own `AssetVersion` (step 3).
+    /// A layer's own `AssetVersion`.
     AssetVersion,
-    /// The host install's base `Data/info.ini` name, not mounted (step 4).
+    /// A fallback from the host install's base `Data/info.ini` name.
     HostBaseInfo,
-    /// `[FleetOps] Version=3.x` in the host `Data/packages.ini` (step 5).
+    /// `[FleetOps] Version=3.x` in the host `Data/packages.ini`.
     PackagesIni,
     /// The existing layout, name and folder heuristics, and the fallbacks.
     Heuristic,
@@ -445,13 +476,13 @@ pub struct Detection {
     /// `[FleetOps] Version=` of the host `Data/packages.ini` (3.2.7 on the
     /// FO 3.x and Dominion War installs); a 3.x value selects `Fo3`.
     pub fleetops_version: Option<String>,
-    /// Load warnings: malformed `AssetVersion`, older-than-lineage mods.
+    /// Load warnings for malformed versions or conflicting declarations.
     pub warnings: Vec<Warning>,
 }
 
 impl std::fmt::Display for Detection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({:?}: {}", self.profile.name(), self.step, self.detail)?;
+        write!(f, "{} ({:?}: {}", self.profile.behaviour_name(), self.step, self.detail)?;
         if let Some(p) = &self.file {
             write!(f, "; {}", p.display())?;
         }
@@ -476,6 +507,19 @@ fn fleetops_major(v: &str) -> Option<u32> {
 
 fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
+}
+
+/// Use the loose metadata first, then the first mounted root `.sta` with
+/// `info.ini`, following the mod chain's metadata lookup.
+fn read_layer_info(layer: &sta_vfs::Layer) -> Option<(PathBuf, Vec<u8>)> {
+    if let Some(file) = find_ci(&layer.root, "info.ini")
+        && let Ok(bytes) = std::fs::read(&file)
+    {
+        return Some((file, bytes));
+    }
+    let (file, archive, entry) = layer.sta.iter()
+        .find_map(|(file, archive)| archive.find("info.ini").map(|entry| (file, archive, entry)))?;
+    Some((file.clone(), archive.read(entry).ok()?))
 }
 
 fn looks_like_fo(s: &str) -> bool {
@@ -730,8 +774,8 @@ impl Overrides {
     pub fn from_vfs(vfs: &Vfs) -> Overrides {
         let mut out = Overrides::default();
         for l in vfs.layers().iter().rev() {
-            if let Some(ini) = read_info(&l.root) {
-                out.add_ini(&ini);
+            if let Some((_, bytes)) = read_layer_info(l) {
+                out.add_ini(&Ini::parse(&String::from_utf8_lossy(&bytes)));
             }
         }
         out
@@ -854,6 +898,8 @@ mod tests {
                 "officer_capacity",
                 "multi_yard_builds",
                 "construction_rigs",
+                "pd_energy",
+                "pd_debt_timer",
                 "weapon_shot_timing",
                 "start_fire_hold",
                 "crew_loss_on_hit",
@@ -867,6 +913,8 @@ mod tests {
             ]
         );
         assert!(!Profile::Fo4.features().pay_on_queue);
+        let clean = Profile::FleetOps4.features();
+        assert!(clean.pd_energy && !clean.pd_debt_timer);
     }
 
     #[test]
@@ -899,6 +947,7 @@ mod tests {
         assert_eq!(on(&Profile::Sta2Classic.features()), [
             "point_defense_cycles",
             "turrets",
+            "pd_energy",
             "weapon_shot_timing",
             "start_fire_hold",
             "crew_loss_on_hit",
@@ -907,6 +956,10 @@ mod tests {
             "target_score",
             "idle_assist",
             "assist_on_ally_fire",
+            "weapon_hit_roll",
+            "weapon_target_damage",
+            "weapon_target_masks",
+            "weapon_cloak_fire",
             "shield_zero_hold",
             "beam_damage_at_end",
             "warp_gates",
@@ -920,8 +973,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat"]);
-        assert!(!Profile::Sta1Classic.features().crew_loss_on_hit, "A1's executable was not analysed");
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit"]);
     }
 
     #[test]

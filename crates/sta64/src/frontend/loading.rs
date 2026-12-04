@@ -376,13 +376,13 @@ type ScreenParts = Or<(With<LoadingRoot>, With<LoadingCamera>, With<LoadingSky>)
 pub const LOADING_LAYER: usize = 29;
 
 #[derive(Component)]
-struct LoadingCamera;
+pub(crate) struct LoadingCamera;
 
 #[derive(Component)]
 struct LoadingRoot;
 
 #[derive(Component)]
-struct LoadingSky;
+pub(crate) struct LoadingSky;
 
 #[derive(Component)]
 struct StatusText;
@@ -663,10 +663,14 @@ fn show_screen(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<RenderDevice>>,
-    mut cache: Local<TextureCache>,
+    (cache, mut fallback_cache): (Option<ResMut<TextureCache>>, Local<TextureCache>),
     mut screen_sky: ResMut<ScreenSky>,
+    deployment: Option<Res<super::deployment::Deployment>>,
 ) {
-    if !progress.is_active() || !roots.is_empty() {
+    let briefing = deployment.as_ref().filter(|d| d.show_briefing());
+    if (deployment.is_some() && briefing.is_none())
+        || (briefing.is_none() && !progress.is_active()) || !roots.is_empty()
+    {
         return;
     }
     let t = &*theme;
@@ -686,12 +690,15 @@ fn show_screen(
     // The map's sky, six faces about the camera, when the install has them.
     let mut faces = 0;
     if let (Some(vfs), Some(mut meshes), Some(mut materials), Some(mut images)) = (vfs, meshes, materials, images) {
-        let prefix = info.background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
+        let background = briefing.and_then(|d| d.sky()).unwrap_or(&info.background);
+        let prefix = background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
         let has = |n: &str| sta_assets::find_texture(&vfs.0, n).is_some();
         if !prefix.is_empty() && (has(&format!("{prefix}0")) || has(&format!("{prefix}.1"))) {
             let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
             let sky = commands.spawn((LoadingSky, Transform::from_scale(Vec3::splat(5.0)), Visibility::default())).id();
-            let mut loader = Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats };
+            let mut cache = cache;
+            let cache = cache.as_deref_mut().unwrap_or(&mut fallback_cache);
+            let mut loader = Loader { vfs: &vfs.0, cache, images: &mut images, formats };
             faces = crate::render::space::sky_faces(&mut commands, &mut meshes, &mut materials, &mut loader, &prefix, sky);
             if faces == 0 {
                 commands.entity(sky).despawn();
@@ -701,11 +708,15 @@ fn show_screen(
     screen_sky.faces = faces;
 
     commands.spawn((LoadingRoot, fill_node(), UiTargetCamera(cam), GlobalZIndex(i32::MAX - 8), Pickable::IGNORE)).with_children(|p| {
-        if faces == 0 {
+        if faces == 0 && briefing.is_none() {
             spawn_backdrop(p, t);
         }
-        spawn_shades(p, t);
-        spawn_info(p, t, &info);
+        if let Some(deployment) = briefing {
+            super::deployment::spawn_briefing(p, t, deployment, &info);
+        } else {
+            spawn_shades(p, t);
+            spawn_info(p, t, &info);
+        }
         spawn_foot(p, t, &progress);
     });
 }
@@ -724,8 +735,13 @@ fn layer_sky(mut commands: Commands, sky: Query<&Children, With<LoadingSky>>, la
 }
 
 /// Rebuild presentation after words or theme change without resetting load progress.
-fn rebuild_on_info_or_theme_change(commands: Commands, info: Res<LoadInfo>, theme: Res<Theme>, parts: Query<Entity, ScreenParts>) {
-    if (info.is_changed() && !info.is_added()) || theme.is_changed() {
+fn rebuild_on_info_or_theme_change(
+    commands: Commands, info: Res<LoadInfo>, theme: Res<Theme>, parts: Query<Entity, ScreenParts>,
+    deployment: Option<Res<super::deployment::Deployment>>,
+) {
+    // A StartGame can show the legacy loading root in the frame before entering
+    // Loading. Replace that root when the interactive briefing becomes active.
+    if (info.is_changed() && !info.is_added()) || theme.is_changed() || deployment.is_some_and(|d| d.is_added()) {
         despawn_all(commands, &parts);
     }
 }
@@ -737,8 +753,11 @@ fn despawn_all(mut commands: Commands, parts: &Query<Entity, ScreenParts>) {
 }
 
 /// Take the screen down once the load is over.
-fn hide_screen(commands: Commands, progress: Res<LoadProgress>, parts: Query<Entity, ScreenParts>) {
-    if !progress.is_active() {
+fn hide_screen(
+    commands: Commands, progress: Res<LoadProgress>, parts: Query<Entity, ScreenParts>,
+    deployment: Option<Res<super::deployment::Deployment>>,
+) {
+    if deployment.as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
         despawn_all(commands, &parts);
     }
 }
@@ -764,8 +783,9 @@ fn update_screen(
     mut bar: Query<&mut ProgressBar, With<LoadingBar>>,
     mut dots: Query<(&RingDot, &mut BackgroundColor)>,
     mut logged: Local<String>,
+    deployment: Option<Res<super::deployment::Deployment>>,
 ) {
-    if !progress.is_active() {
+    if !progress.is_active() && !deployment.is_some_and(|d| d.show_briefing()) {
         return;
     }
     let words = progress.doing();
@@ -816,7 +836,13 @@ fn update_screen(
 }
 
 /// The sky turns slowly about the camera: a full turn in about three minutes.
-fn turn_sky(clock: Option<Res<AnimClock>>, time: Res<Time>, mut camera: Query<&mut Transform, With<LoadingCamera>>) {
+fn turn_sky(
+    clock: Option<Res<AnimClock>>, time: Res<Time>, mut camera: Query<&mut Transform, With<LoadingCamera>>,
+    deployment: Option<Res<super::deployment::Deployment>>,
+) {
+    if deployment.is_some_and(|d| d.show_scene()) {
+        return;
+    }
     let t = anim_time(clock.as_deref(), &time);
     for mut tr in &mut camera {
         tr.rotation = Quat::from_euler(EulerRot::YXZ, t * TAU / 180.0, 0.12, 0.0);

@@ -92,7 +92,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// change's number.)
 /// 52 appends `Order::StopTransport`, Order tag 25, and marks the Armada I transporter rule changes
 /// (#1551).
-pub const PROTOCOL_VERSION: u16 = 52;
+/// 53 uses snapshot format 73 and appends priority repair, attack patterns and resource exchange.
+pub const PROTOCOL_VERSION: u16 = 53;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2241,7 +2242,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 52);
+        assert_eq!(PROTOCOL_VERSION, 53);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2249,9 +2250,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 52 (#1551): the header carries the number,
+    /// Pinned with protocol 53: the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x4fbb_d2c7_992d_547c;
+    const GOLDEN: u64 = 0x526e_000c_fe44_922a;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

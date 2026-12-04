@@ -16,10 +16,9 @@
 //!   each pair moving half the overlap, once per tick after kinematics.
 //! - Solids are planets (resource-class defs that are not mining nodes),
 //!   stations, props flagged `avoidMe = 1`, and asteroid fields. Craft are
-//!   pushed out of them; stations and planets never move. A player's own
-//!   stations are not solid to that player's craft: freighters dock at a
-//!   station's centre ([`economy`](crate::economy)'s reach), rigs weld beside
-//!   their structure and yards launch onto their own footprint.
+//!   pushed out of them irrespective of ownership. A freighter can enter
+//!   its assigned berth, and repair-guided ships can enter their repair
+//!   facility. A welding rig is held in place.
 //! - Moons that are mining nodes are not solid: miners work from beside them.
 //!
 //! # Steering
@@ -38,7 +37,7 @@
 //!
 //! Boxes are steered round as their bounding circle.
 
-use sta_core::{EntityId, Fixed, PlayerId, Vec3};
+use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::kinematics::Model;
@@ -66,12 +65,12 @@ fn three_quarters(r: Fixed) -> Fixed {
     r * Fixed::from_int(3) / Fixed::from_int(4)
 }
 
-/// An obstacle: the solid, and the player whose craft may overlap it.
+/// An obstacle, with its source actor when it comes from a map object.
 pub(crate) struct Obstacle {
     pub(crate) solid: Solid,
-    pub(crate) friend: Option<PlayerId>,
     /// Static regions have no actor; a moving solid never blocks itself.
     pub(crate) source: Option<EntityId>,
+    station: bool,
 }
 
 impl Obstacle {
@@ -84,8 +83,8 @@ impl Obstacle {
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach
     }
 
-    pub(crate) fn blocks(&self, owner: PlayerId, dock: Option<EntityId>) -> bool {
-        self.friend != Some(owner) && dock.is_none_or(|dock| self.source != Some(dock))
+    pub(crate) fn blocks(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
+        self.source.is_none_or(|source| source != actor && Some(source) != dock)
     }
 
     /// Centre and radius of the circle steering goes round.
@@ -127,8 +126,8 @@ impl Sim {
             .into_iter()
             .map(|solid| Obstacle {
                 solid,
-                friend: None,
                 source: None,
+                station: false,
             })
             .collect();
         let Some(db) = self.content.as_ref() else {
@@ -147,14 +146,13 @@ impl Sim {
                 _ => false,
             };
             if solid {
-                let friend = (e.kind == EntityKind::Station).then_some(e.owner);
                 out.push(Obstacle {
                     solid: Solid::Sphere {
                         centre: e.pos,
                         radius,
                     },
-                    friend,
                     source: Some(e.id),
+                    station: e.kind == EntityKind::Station,
                 });
             }
         }
@@ -163,8 +161,7 @@ impl Sim {
 
     /// Move targets out of solids and aim craft whose way is blocked round
     /// the blocker. Returns the real targets to put back after kinematics.
-    pub(crate) fn steer_around(&mut self) -> Vec<(EntityId, Vec3)> {
-        let obstacles = self.obstacles();
+    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle]) -> Vec<(EntityId, Vec3)> {
         if obstacles.is_empty() {
             return Vec::new();
         }
@@ -184,9 +181,9 @@ impl Sim {
             } else {
                 Fixed::ZERO
             };
-            let owner = u.owner;
-            let dock = self.economy.trade_dock_of(u.id);
-            let mine = || obstacles.iter().filter(move |o| o.blocks(owner, dock));
+            let id = u.id;
+            let dock = self.economy.collision_dock_of(u.id);
+            let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
             let volume = self.confinement.active_volume(u);
             let solids: Vec<_> = if volume.is_some() { mine().map(|o| o.solid).collect() } else { Vec::new() };
             // A destination inside a solid ends at its edge: a margin beyond
@@ -369,7 +366,7 @@ impl Sim {
                 id: u.id,
                 pos: u.pos,
                 radius: self.body_radius(u.def),
-                movable: !self.production.is_welding(u.id),
+                movable: !self.production.is_welding(u.id) && !self.repairs.guided(u.id),
             })
             .filter(|b| b.radius > Fixed::ZERO)
             .collect();
@@ -386,14 +383,13 @@ impl Sim {
         };
         let obstacles = self.obstacles();
         for b in bodies.iter().filter(|body| body.movable) {
-            let Some(unit) = self.units.get(b.id) else { continue };
-            let dock = self.economy.trade_dock_of(b.id);
+            let dock = self.economy.collision_dock_of(b.id);
             let at = shifts.binary_search_by_key(&b.id, |x| x.0);
             let (mut sx, mut sz) = at.map_or((Fixed::ZERO, Fixed::ZERO), |i| shifts[i].1);
             let from = (sx, sz);
             for o in obstacles
                 .iter()
-                .filter(|o| o.blocks(unit.owner, dock))
+                .filter(|o| o.blocks(b.id, dock))
             {
                 let p = Vec3 {
                     x: b.pos.x + sx,
@@ -424,11 +420,41 @@ impl Sim {
                 }
                 if u.pos != previous {
                     let radius = bodies.binary_search_by_key(&id, |b| b.id).map_or(Fixed::ZERO, |i| bodies[i].radius);
-                    constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.trade_dock_of(id));
+                    constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.collision_dock_of(id));
                 }
             }
         }
     }
+}
+
+/// Check the whole motion against stations, including fast warp steps and
+/// coasting, before separation resolves stationary overlaps.
+pub(crate) fn finish_motion(
+    confinement: &mut crate::boundary::state::Confinement,
+    unit: &mut crate::Unit,
+    previous: Vec3,
+    content: Option<&sta_content::ContentDb>,
+    obstacles: &[Obstacle],
+    economy: &crate::economy::Economy,
+) -> bool {
+    if unit.pos == previous || (obstacles.is_empty() && !confinement.is_active()) {
+        return false;
+    }
+    let radius = content.and_then(|db| db.unit(unit.def)).map_or(Fixed::ZERO, |def| three_quarters(def.radius));
+    let dock = economy.collision_dock_of(unit.id);
+    let mut stopped = false;
+    if radius > Fixed::ZERO && (unit.pos.x, unit.pos.z) != (previous.x, previous.z) {
+        for obstacle in obstacles.iter().filter(|o| o.station && o.blocks(unit.id, dock)) {
+            if let Some(contact) = crate::boundary::contact::stop_at_solid(previous, unit.pos, &obstacle.solid, radius) {
+                unit.pos = contact;
+                stopped = true;
+            }
+        }
+    }
+    if confinement.is_active() {
+        constrain_position(confinement, unit, previous, radius, obstacles, dock);
+    }
+    stopped
 }
 
 /// `a`, or the point on the same bearing from `p` at `far` if it is nearer.
@@ -470,7 +496,7 @@ pub(crate) fn constrain_position(
 ) {
     let Some(volume) = confinement.position_updated(unit) else { return };
     use crate::boundary::contact::{contact, distance, legal_target};
-    let solids: Vec<_> = obstacles.iter().filter(|o| o.source != Some(unit.id) && o.blocks(unit.owner, dock)).map(|o| o.solid).collect();
+    let solids: Vec<_> = obstacles.iter().filter(|o| o.blocks(unit.id, dock)).map(|o| o.solid).collect();
     let desired = unit.pos;
     if legal_target(&volume, previous, desired, radius, &solids) { return; }
     let replacement = solids.iter().enumerate().filter_map(|(index, solid)| {

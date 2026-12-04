@@ -168,16 +168,9 @@ impl ContentDb {
         self
     }
 
-    /// The content lineage (the profile, D4) by name: `native`, `fo4`,
-    /// `sta2classic`, `sta1classic`.
+    /// The content lineage (the profile, D4) by its stable key.
     pub fn lineage(&self) -> &'static str {
-        match self.profile {
-            Profile::Native => "native",
-            Profile::Fo4 => "fo4",
-            Profile::Fo3 => "fo3",
-            Profile::Sta2Classic => "sta2classic",
-            Profile::Sta1Classic => "sta1classic",
-        }
+        self.profile.name()
     }
 
     /// Load every unit and weapon definition from the ODFs of a mounted
@@ -269,8 +262,8 @@ impl ContentDb {
             }
         }).collect();
         let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons);
-        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None })));
-        warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None })));
+        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile.is_armada2()));
+        warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         self.digest = digest_of(&self);
         (self, warnings)
     }
@@ -592,7 +585,7 @@ impl ContentDb {
     pub fn matches_pre_directors_cut_hash(&self, hash: u64) -> bool {
         self.profile == Profile::Sta1Classic
             && ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
-                !entry.key.starts_with("a1-dogfight:")
+                !entry.key.starts_with("a1-dogfight:") && !command_policy_entry(&entry.key)
                     && !matches!(entry.key.as_str(), "RTS_CFG.h:ANCHOR_RADIUS" | "RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE")
             }).cloned().collect()).hash64() == hash
     }
@@ -600,7 +593,19 @@ impl ContentDb {
     /// Saved games before format 62 did not include damaged sensor ranges in the content hash.
     pub fn matches_pre_damaged_scan_hash(&self, hash: u64) -> bool {
         self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
-            .filter(|entry| entry.key != "content:damaged-scan").cloned().collect()).hash64() == hash
+            .filter(|entry| entry.key != "content:damaged-scan" && !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+    }
+
+    /// Earlier yard queues did not use ship bounds or the station's default repair node.
+    pub fn matches_pre_repair_dock_hash(&self, hash: u64) -> bool {
+        self.profile.is_armada2() && ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !entry.key.starts_with("repair-dock:") && !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
+    }
+
+    /// Older snapshots did not include the command policy content entries.
+    pub fn matches_pre_command_policy_hash(&self, hash: u64) -> bool {
+        ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
     }
 
     /// The keyed digest of every resolved sim-visible rule (D10): what
@@ -848,14 +853,14 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
         key: _, odf: _, class: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
-        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _,
+        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
-        crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
+        crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
@@ -1055,6 +1060,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
                 .opt_fixed("speed_limit", n.speed_limit)
                 .opt_fixed("max_speed_fraction", n.max_speed_fraction),
         ));
+    }
+    if let Some(hole) = u.black_hole {
+        c.list("black_hole", [hole.radius, hole.event_radius, hole.force].map(fixed_text));
     }
     if u.system_hit_points.iter().any(|f| *f != Fixed::ZERO) {
         c.list("system_hit_points", u.system_hit_points.map(fixed_text));
@@ -1534,7 +1542,21 @@ fn condition_text(c: &crate::Condition) -> String {
     match c {
         C::Have { odf, must_not: false } => format!("have:{}", quoted(odf)),
         C::Have { odf, must_not: true } => format!("lack:{}", quoted(odf)),
-        C::Ally(r) => format!("ally:{}", quoted(r)),
+        C::OtherTeam(requirement) => {
+            let kind = if requirement.ally { "ally" } else { "enemy" };
+            if requirement.ally && requirement.objects.is_empty()
+                && let Some(race) = &requirement.race
+            {
+                return format!("ally:{}", quoted(race));
+            }
+            let race = requirement.race.as_deref().map_or_else(|| "-".into(), quoted);
+            let objects = requirement.objects.iter().map(|(odf, absent)| {
+                format!("{}:{}", if *absent { "lack" } else { "have" }, quoted(odf))
+            });
+            let mut fields = Canon::new();
+            fields.raw("race", &race).list("objects", objects);
+            format!("{kind}:{}", group(&mut fields))
+        }
         C::Race(r) => format!("race:{}", quoted(r)),
         // The tooltips are display text.
         C::Unique { max, .. } => format!("unique:{max}"),
@@ -1614,13 +1636,35 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
                         crate::a1_physics::dynamics_text(p),
                     ));
                 }
+                let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
+                if let Some(role) = u.ferengi_role {
+                    let value = match role {
+                        crate::def::FerengiRole::Trader => "trader",
+                        crate::def::FerengiRole::Scavenger => "scavenger",
+                    };
+                    out.push(DigestEntry::new(digest::key("ferengi-role:", name), value));
+                }
+                if let Some(rate) = u.repair.recycle_exchange_rate {
+                    out.push(DigestEntry::new(digest::key("resource-recycler:", name), fixed_text(rate)));
+                }
+                let implicit = u.repair.repair_hardpoint.is_none();
+                let mut dock = Canon::new();
                 if let Some(attachment) = u.repair_attachment {
-                    let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                     let value = Canon::new()
                         .raw("origin", &vector(attachment.origin))
                         .list("axes", attachment.axes.map(vector))
                         .finish();
-                    out.push(DigestEntry::new(digest::key("repair-geometry:", name), value));
+                    if implicit {
+                        dock.raw("attachment", &value);
+                    } else {
+                        out.push(DigestEntry::new(digest::key("repair-geometry:", name), value));
+                    }
+                }
+                if let Some(bounds) = u.repair_bounds {
+                    dock.raw("min", &vector(bounds.min)).raw("max", &vector(bounds.max));
+                }
+                if u.repair_bounds.is_some() || (implicit && u.repair_attachment.is_some()) {
+                    out.push(DigestEntry::new(digest::key("repair-dock:", name), dock.finish()));
                 }
             }
             Def::Weapon(w) => {
@@ -1640,6 +1684,11 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
         }
     }
     out
+}
+
+fn command_policy_entry(key: &str) -> bool {
+    key.starts_with("resource-recycler:") || key.starts_with("ferengi-role:")
+        || key == "RTS_CFG.h:cfgTSTATION_TIME_BETWEEN_FERENGI"
 }
 
 fn digest_of(db: &ContentDb) -> ContentDigest {

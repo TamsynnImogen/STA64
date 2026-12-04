@@ -244,9 +244,13 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         if !o.instance_name.is_empty() {
             r.buffer("instance name", &o.instance_name, 128)?;
         }
-        r.rec(8, &0u32.to_le_bytes());
+        let references = o.a2_references;
+        r.rec(8, &references.map_or(0, |refs| refs.object).to_le_bytes());
         let t: Vec<u8> = o.transform.iter().flat_map(|f| f.to_le_bytes()).collect();
         r.rec(11, &t);
+        if let Some(partner) = references.and_then(|refs| refs.payload) {
+            r.rec(8, &partner.to_le_bytes());
+        }
     }
     // The path list ends the file (see `crate::paths`); the pointer word is 0.
     r.i32(map.paths.len() as i32);
@@ -530,6 +534,7 @@ mod tests {
                     ],
                     light_colour: None,
                     a1_state: None,
+                    a2_references: None,
                 },
                 MapObject {
                     odf: "fcruiser".into(),
@@ -541,6 +546,7 @@ mod tests {
                     transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
                     light_colour: None,
                     a1_state: None,
+                    a2_references: None,
                 },
             ],
             paths: vec![
@@ -577,7 +583,9 @@ mod tests {
 
     #[test]
     fn binary_round_trip() {
-        let m = sample(true);
+        let mut m = sample(true);
+        m.objects[0].a2_references = Some(crate::A2ObjectReferences { object: 100, payload: Some(200) });
+        m.objects[1].a2_references = Some(crate::A2ObjectReferences { object: 200, payload: Some(0) });
         let bytes = write(&m).unwrap();
         assert_eq!(crate::parse(&bytes).unwrap(), m);
         // Writing is deterministic and a fixed point.

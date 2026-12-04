@@ -165,6 +165,39 @@ fn black_hole_field_suppresses_move_warp_and_allows_reentry_after_exit() {
 }
 
 #[test]
+fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius() {
+    use crate::view::UnitFlags;
+
+    let mut craft = UnitDef::new("craft", "craft");
+    craft.hull = n(100);
+    craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
+    let mut well = UnitDef::new("well", "blackhole_obj");
+    well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(50), event_radius: n(10), force: n(50) });
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).unit(well).build().unwrap());
+    let player = PlayerId(1);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: Arc::clone(&db),
+        players: vec![PlayerSetup { id: player, team: TeamId(1), race: "st".into(), control: Control::Idle }],
+        options: GameOptions::default(),
+    });
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let key = db.key("craft").unwrap();
+    let active = sim.spawn_def(key, player, at(30, 0, 0), heading).unwrap();
+    let disabled = sim.spawn_def(key, player, at(-30, 0, 0), heading).unwrap();
+    let captured = sim.spawn_def(key, player, at(0, 0, 5), heading).unwrap();
+    let flags = &mut sim.units.get_mut(disabled).unwrap().flags;
+    *flags = flags.with(UnitFlags::ENGINES_OFF, true);
+
+    assert_eq!(sim.step_black_holes(), vec![player]);
+    assert!(sim.units.get(captured).is_none());
+    assert_eq!(sim.units.get(active).unwrap().pos, at(30, 0, 0));
+    assert!(sim.units.get(disabled).unwrap().pos.x > n(-30));
+}
+
+#[test]
 fn warp_entry_checks_altitude_and_hull_overlap() {
     // (120, 288, 0) lies exactly 312 units from the well's centre.
     for (height, expected_phase) in [(287, None), (288, Some(ENTERING))] {

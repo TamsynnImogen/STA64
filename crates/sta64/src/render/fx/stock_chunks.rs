@@ -115,7 +115,7 @@ impl ChunkRules {
     pub fn of(profile: Profile) -> ChunkRules {
         match profile {
             Profile::Sta1Classic => ChunkRules::Armada1,
-            Profile::Fo3 | Profile::Fo4 => ChunkRules::Armada2 { fo_gate: true },
+            Profile::Fo3 | Profile::Fo4 | Profile::FleetOps4 => ChunkRules::Armada2 { fo_gate: true },
             Profile::Sta2Classic | Profile::Native => ChunkRules::Armada2 { fo_gate: false },
         }
     }

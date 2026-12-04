@@ -294,3 +294,33 @@ fn the_view_carries_warp_rows_for_an_attack_approach_sorted_by_id() {
     assert_eq!(back.view().warp_of(early), Some(&row));
     assert_eq!(back.digest(), sim.digest());
 }
+
+#[test]
+fn explicit_combat_patterns_steer_and_survive_reload() {
+    use crate::command::AttackMode;
+    let mut aims = Vec::new();
+    for mode in [AttackMode::FlyBy, AttackMode::Circle, AttackMode::Cloverleaf] {
+        let mut sim = sim(db(Profile::Sta2Classic, Some(1100)));
+        let db = sim.content.clone().unwrap();
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+        let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+        let units = vec![ship];
+        let step = sim.step(&[
+            cmd(1, Order::AttackMode { units: units.clone(), mode }),
+            cmd(2, Order::Attack { units, target }),
+        ]);
+        assert!(!step.events.iter().any(|event| matches!(event, crate::SimEvent::Rejected { .. })));
+        let aim = sim.units.get(ship).unwrap().target.expect("pattern waypoint");
+        assert!(!aims.contains(&aim), "{mode:?} takes a distinct path");
+        aims.push(aim);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.attack_mode(ship), Some(mode));
+        for _ in 0..120 {
+            sim.step(&[]);
+            restored.step(&[]);
+        }
+        assert_eq!(sim.digest(), restored.digest());
+        assert_ne!(sim.units.get(ship).unwrap().pos, Vec3::ZERO);
+    }
+}

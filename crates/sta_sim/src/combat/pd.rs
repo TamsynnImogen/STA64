@@ -31,10 +31,9 @@
 //!   by one per tick while the weapon is on, is never clamped at 0, is not
 //!   reset by toggling, and the weapon fires while it is <= 0; each shot adds
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
-//!   energy >= `specialEnergyCost` (read from the engine's code only). Stock
-//!   switch-on needs energy above 0 (not measured; a weapon that cannot pay a
-//!   tick would switch itself off at once).
-//! - FO class (`WeaponDef::ordnance_defence`, behind `pd_debt_timer`; read
+//!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
+//!   (read from the stock and Roots executables, static).
+//! - FO class (`WeaponDef::ordnance_defence`; read
 //!   from the engine's code only, NOT MEASURED): the timer is set to the raw
 //!   `shotDelay` after a shot, with no jitter and no debt. FO's list of
 //!   already-engaged ordnance has no effect here, since an intercept removes
@@ -44,9 +43,7 @@
 //!   measured; chosen so a mute is not an energy sink.
 //! - The toggle is `Order::Special` on the weapon's slot
 //!   ([`crate::specials::point_defence_slot`]); every change, including the
-//!   auto-off, raises `SimEvent::PointDefenceChanged`. `Fo4` and `Sta2Classic`
-//!   keep `pd_energy` off by default until a HUD button can toggle PD (UI-31;
-//!   SIM-37 then flips the profile defaults). The original's PD weapon is a
+//!   auto-off, raises `SimEvent::PointDefenceChanged`. The original's PD weapon is a
 //!   `toggle = 1` special (read from the data of Classic and FO 4.0), the
 //!   executable handles a toggle request by flipping the switch (read from the
 //!   executable, static), and PD stood off until switched on in the stock A2
@@ -241,7 +238,10 @@ impl Pd {
                     continue;
                 }
                 if feats.pd_energy || a1 {
-                    self.energy_cycle(tick, u.id, def, i, w, feats.pd_debt_timer || a1, u, units, teams, shots, specials, rng, events);
+                    self.energy_cycle(
+                        u.id, i, w, feats.pd_debt_timer || a1, db.profile().is_armada2(),
+                        u, units, teams, shots, specials, rng, events,
+                    );
                     continue;
                 }
                 if self.ready.get(u.id).is_some_and(|r| r[i].ready > tick) {
@@ -281,11 +281,11 @@ impl Pd {
         }
     }
 
-    /// The nearest eligible shot for hardpoint `w` of `u`, as in the legacy
-    /// path: homing on `u`, from a hostile team, inside range.
+    /// Nearest hostile shot in range. The A2-family energy model covers confirmed allies.
     fn nearest(
         u: &crate::world::Entity,
         w: &sta_content::WeaponDef,
+        covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
@@ -293,7 +293,9 @@ impl Pd {
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
-            if !a1 && s.target != u.id {
+            if !a1 && s.target != u.id && !(covers_allies
+                && units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner)))
+            {
                 continue;
             }
             let friendly = units
@@ -312,12 +314,11 @@ impl Pd {
     #[allow(clippy::too_many_arguments)]
     fn energy_cycle(
         &mut self,
-        _tick: u64,
         id: EntityId,
-        def: &sta_content::UnitDef,
         i: usize,
         w: &sta_content::WeaponDef,
         debt: bool,
+        covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
@@ -344,22 +345,22 @@ impl Pd {
             }
             None => empty = w.energy_cost > Fixed::ZERO,
         }
-        if debt {
+        if w.ordnance_defence {
+            m.timer = (m.timer - Fixed::ONE).max(Fixed::ZERO);
+        } else if debt {
             m.timer = m.timer - Fixed::ONE;
         }
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-        let fixed_reload = debt && (w.ordnance_defence || a1);
+        let fixed_reload = w.ordnance_defence || a1;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && (!debt || m.timer <= Fixed::ZERO) {
-            let Some(k) = Self::nearest(u, w, units, teams, shots) else { break };
+        while (!a1 || !empty) && (!(debt || fixed_reload) || m.timer <= Fixed::ZERO) {
+            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots) else { break };
             let s = shots.remove(k);
-            if debt {
-                m.timer = if fixed_reload {
-                    shot_delay
-                } else {
-                    // + 0 to 5 % jitter from the sim's RNG.
-                    m.timer + shot_delay * (Fixed::ONE + draw(rng) * Fixed::from_int(5) / Fixed::from_int(100))
-                };
+            if fixed_reload {
+                m.timer = shot_delay;
+            } else if debt {
+                // + 0 to 5 % jitter from the sim's RNG.
+                m.timer = m.timer + shot_delay * (Fixed::ONE + draw(rng) * Fixed::from_int(5) / Fixed::from_int(100));
             }
             events.push(SimEvent::Fired {
                 shooter: id,
@@ -372,7 +373,6 @@ impl Pd {
             m.on = false;
             events.push(SimEvent::PointDefenceChanged { id, on: false });
         }
-        let _ = def;
         if let Some(r) = self.ready.get_mut(id) {
             r[i] = m;
         }

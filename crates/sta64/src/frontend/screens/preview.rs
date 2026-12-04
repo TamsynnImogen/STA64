@@ -13,12 +13,18 @@ use crate::viewer::Mounted;
 #[derive(Component)]
 pub(super) struct AuthoredPreview;
 
-#[derive(Default)]
-pub(super) struct PreviewCache {
+#[derive(Default, Resource)]
+pub(crate) struct PreviewCache {
     map: Option<String>,
     image: Option<Handle<Image>>,
     preview: Option<Entity>,
     mounted: bool,
+}
+
+impl PreviewCache {
+    pub(crate) fn image(&self, name: &str) -> Option<Handle<Image>> {
+        self.image.as_ref().filter(|_| self.map.as_deref() == Some(name)).cloned()
+    }
 }
 
 /// Load only the selected map, once per map/mount change, and apply its image
@@ -30,7 +36,7 @@ pub(super) fn sync_preview(
     draft: Option<Res<SetupDraft>>,
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
-    mut cache: Local<PreviewCache>,
+    mut cache: ResMut<PreviewCache>,
     previews: Query<Entity, With<AuthoredPreview>>,
 ) {
     let mounted_changed = mounted.as_ref().is_some_and(|m| m.is_changed());
@@ -73,7 +79,7 @@ pub(super) fn sync_preview(
     }
 }
 
-fn load_image(vfs: &sta_vfs::Vfs, stem: &str) -> Option<Image> {
+pub(crate) fn load_image(vfs: &sta_vfs::Vfs, stem: &str) -> Option<Image> {
     // A corrupt PNG does not prevent a valid BMP of the same map from showing.
     for ext in ["png", "bmp"] {
         let path = format!("bzn/{stem}.{ext}");

@@ -134,7 +134,7 @@ impl UiProfile {
         match game {
             // FO 3.x detected as `Sta2Classic` before CON-44 and keeps its UI profile (its own look is not measured).
             GameProfile::Sta2Classic | GameProfile::Fo3 => Self::Armada2,
-            GameProfile::Fo4 => Self::FleetOps,
+            GameProfile::Fo4 | GameProfile::FleetOps4 => Self::FleetOps,
             GameProfile::Sta1Classic => Self::Armada1,
             GameProfile::Native => Self::Lcars,
         }

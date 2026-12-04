@@ -127,6 +127,7 @@ fn build(spec: &Spec) -> Result<Map, String> {
             transform: transform([o.heading[0], 0.0, o.heading[1]], o.pos),
             light_colour: None,
             a1_state: None,
+            a2_references: None,
         });
     }
     for (n, d) in spec.lights.iter().enumerate() {
@@ -140,6 +141,7 @@ fn build(spec: &Spec) -> Result<Map, String> {
             transform: transform(*d, centre),
             light_colour: None,
             a1_state: None,
+            a2_references: None,
         });
     }
     Ok(Map {

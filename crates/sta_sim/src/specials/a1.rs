@@ -224,7 +224,7 @@ pub(crate) fn researched_in_world(
     researched(
         db,
         w,
-        &crate::tech::Owned::new(db, units, dip.players, u.owner, race),
+        &crate::tech::Owned::with_diplomacy(db, units, dip, u.owner, race),
     )
 }
 
@@ -269,6 +269,10 @@ impl sta_content::TechState for ViewTech<'_> {
                     .unit(u.def)
                     .is_some_and(|d| d.race.eq_ignore_ascii_case(race))
         })
+    }
+
+    fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
+        crate::tech::other_team_in_view(self.db, self.view, self.player, requirement)
     }
 }
 

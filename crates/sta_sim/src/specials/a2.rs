@@ -201,7 +201,9 @@ fn target_ok(
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            valid_def(w, def) && allowed(w, rule, def, dip.view(caster.owner, target.owner))
+            valid_def(w, def) && (allowed(w, rule, def, dip.view(caster.owner, target.owner))
+                || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
+                    && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
         && a1::in_range(caster.pos, target.pos, w.range)
@@ -664,7 +666,7 @@ impl Sim {
         }
         if matches!(rule.effect, A2Effect::TractorBeam(_))
             && let Target::Entity(target) = target
-            && (!self.tractor_target_disabled(w, target)
+            && (!self.tractor_target_disabled(db, w, &caster, target)
                 || self.specials.a2.channels.iter().any(|c| c.target == target
                     && db.weapon(c.weapon).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect, A2Effect::TractorBeam(_)))))
         {
@@ -795,7 +797,22 @@ impl Sim {
         });
     }
 
-    fn tractor_target_disabled(&self, w: &WeaponDef, target: EntityId) -> bool {
+    pub(crate) fn scavenger_tractor(&self, db: &ContentDb, id: EntityId) -> Option<(u8, Fixed, Option<EntityId>)> {
+        let def = db.unit(self.units.get(id)?.def)?;
+        specials_indexed(db, def).enumerate().find_map(|(slot, (_, _, weapon))| {
+            let slot = u8::try_from(slot).ok()?;
+            if !matches!(weapon.a2_special?.effect, A2Effect::TractorBeam(_)) {
+                return None;
+            }
+            let target = self.specials.a2.channels.iter().find(|c| c.source == id && c.slot == slot).map(|c| c.target);
+            Some((slot, weapon.range, target))
+        })
+    }
+
+    fn tractor_target_disabled(&self, db: &ContentDb, w: &WeaponDef, caster: &Entity, target: EntityId) -> bool {
+        if crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger) {
+            return self.is_derelict(target) == Some(true);
+        }
         matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
     }

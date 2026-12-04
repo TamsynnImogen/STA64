@@ -54,6 +54,7 @@ impl Sim {
         sim.regions = s.map.regions.clone();
         sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);
         sim.bounds = Some(s.map.bounds);
+        sim.ferengi.enable_spawning(&s.content, s.map.mission.is_none() && !sim.players.is_empty());
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -169,6 +170,7 @@ impl Sim {
             heading,
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
+        self.ferengi.register(content, self.units.get(id).expect("spawned"));
         self.events.push(SimEvent::Spawned { id });
         self.wormhole_made(id);
         self.register_lifecycle(id);
@@ -233,6 +235,8 @@ impl Sim {
         self.confinement.remove(id);
         self.perception.remove(id);
         self.autonomy.remove(id);
+        self.attack_modes.remove(id);
+        self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);
         self.engagement.remove(id);
@@ -266,7 +270,8 @@ impl Sim {
         self.alerts.remove(id);
         self.dying.remove(id);
         self.leave_group(id);
-        self.wormhole_links.removed(id);
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
+        self.wormhole_links.removed(id, a1);
         self.wormhole_transit.removed(id);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });

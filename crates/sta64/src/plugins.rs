@@ -115,7 +115,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
             app.add_plugins(crate::frontend::scene::MenuScenePlugin);
             app.add_plugins(crate::frontend::screens::ScreensPlugin);
             app.world_mut().resource_mut::<crate::frontend::screens::Settings>().lcars_ui = cfg.lcars_ui;
-            app.add_plugins(crate::frontend::loading::LoadingPlugin);
+            app.add_plugins((crate::frontend::loading::LoadingPlugin, crate::frontend::deployment::DeploymentPlugin));
         }
         if cfg.skirmish || front_end || cfg.windowed_scene() {
             // INT-M3: the HUD (with the radar) for the local seat's race (`game::apply_race`

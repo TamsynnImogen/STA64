@@ -99,6 +99,27 @@ fn a_guard_stops_when_the_ward_dies() {
 }
 
 #[test]
+fn armada_one_uses_a_starbase_as_a_guard_ward_and_preserves_it_on_load() {
+    let source = approach_tests::db(Profile::Sta1Classic, None);
+    let mut station = sta_content::UnitDef::new("base", "starbase");
+    station.hull = n(1000);
+    let db = sta_content::ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(source.unit(source.key("st_target").unwrap()).unwrap().clone())
+        .unit(station).build().unwrap();
+    let guard_def = db.key("st_target").unwrap();
+    let ward_def = db.key("base").unwrap();
+    let mut sim = approach_tests::sim(db);
+    let guard = sim.spawn_def(guard_def, PlayerId(1), v(300, 0), AHEAD).unwrap();
+    let ward = sim.spawn_def(ward_def, PlayerId(1), v(0, 0), AHEAD).unwrap();
+    sim.edit_alert(guard, crate::command::AlertState::Green);
+    run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 1);
+    assert_eq!(sim.alert_of(guard), crate::command::AlertState::Red);
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: current }) if *current == ward));
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(sim.digest(), loaded.digest());
+}
+
+#[test]
 fn the_order_is_validated_and_replaced_like_the_other_orders() {
     let (mut sim, db, guard, ward) = pair();
     let foe = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(900, 900), AHEAD).unwrap();
@@ -175,7 +196,7 @@ fn a_whole_state_digest_with_a_guard_is_pinned() {
     assert_eq!(sim.digest(), PINNED_DIGEST);
 }
 
-const PINNED_DIGEST: u64 = 0x8ee4_06c5_bf95_1695;
+const PINNED_DIGEST: u64 = 0x1b2d_eb4b_4446_c6d8;
 
 // ---- Armada I (#1474): the rule measured on the original; the numbers are authored.
 

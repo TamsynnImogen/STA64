@@ -189,8 +189,8 @@ fn a_destination_inside_a_planet_ends_at_its_edge() {
 }
 
 #[test]
-fn own_stations_are_not_solid_but_enemy_ones_are() {
-    for (station_owner, solid) in [(1u8, false), (2u8, true)] {
+fn ships_route_around_stations_regardless_of_owner() {
+    for station_owner in [1, 2] {
         let mut sim = sim(Vec::new());
         let s = put(&mut sim, "fx_station", station_owner, v(0, 0));
         let ship = put(&mut sim, "fx_cruiser", 1, v(0, -1000));
@@ -201,8 +201,28 @@ fn own_stations_are_not_solid_but_enemy_ones_are() {
             closest = closest.min(gap(sim.unit(ship).unwrap().pos, v(0, 0)));
         }
         assert_eq!(sim.unit(s).unwrap().pos, v(0, 0), "stations never move");
-        assert_eq!(closest > 100.0, solid, "closest {closest}");
+        assert!(closest >= 225.0 - TOLERANCE, "closest {closest}");
+        assert!(gap(sim.unit(ship).unwrap().pos, v(0, 1000)) < 1.0);
     }
+}
+
+#[test]
+fn a_single_fast_movement_step_cannot_cross_a_station() {
+    let mut sim = sim(Vec::new());
+    put(&mut sim, "fx_station", 1, v(0, 0));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(0, -300));
+    let unit = sim.units.get_mut(ship).unwrap();
+    unit.stats.max_speed = Fixed::from_int(30_000);
+    unit.speed = unit.stats.max_speed;
+    unit.target = Some(v(0, 650));
+
+    // Exercise the actual motion even when a steering aim still points
+    // through a station, as can happen after overshooting or during warp.
+    let obstacles = sim.obstacles();
+    sim.step_kinematics(&[], &[], &obstacles);
+    let unit = sim.unit(ship).unwrap();
+    assert!((Fixed::from_f64(-225.01)..=Fixed::from_int(-225)).contains(&unit.pos.z), "stopped at z={:?}", unit.pos.z);
+    assert_eq!(unit.target, Some(v(0, 650)));
 }
 
 // A craft confined to the map (Fleet Operations' `forceOntoMap`) that rests

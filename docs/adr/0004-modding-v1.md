@@ -56,6 +56,12 @@ Version=3.2.7` in `Data/packages.ini`, `AssetVersion` scheme 30207, below the
 Roots threshold of 50000) and Dominion War, a mod built on it, is the test mod
 for that lineage and in scope with it.
 
+*2026-12-03 amendment. The [behaviour profile ranges](0006-fo-profile-detection-order.md#amendment-2026-12-03-behaviour-profile-ranges)
+give independently targeted Fleet Operations 4 content its own profile.
+The Fleet Ops 4.0 package targeting Roots still selects Jan_B Engine Edits
+through its declared `AssetVersion=50000`. Profile selection sets rule defaults
+and mods can opt into implemented features.*
+
 *Amended 2026-11-12: Armada I moved into v1 (Cedric; approved by
 Tammy). It read "stock Armada II and Roots only" and listed Armada I with
 FO 3.2.7 and Dominion War as not covered. Already on main for it: the

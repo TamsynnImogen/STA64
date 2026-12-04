@@ -424,8 +424,8 @@ impl Sim {
         }
     }
 
-    /// A unit a yard finished starts at its producer's alert level.
-    pub(crate) fn inherit_builder_alert(&mut self, from: usize) {
+    /// A completed unit takes the producer's alert and both autonomy settings.
+    pub(crate) fn inherit_builder_ai(&mut self, from: usize, free_units: Vec<(EntityId, EntityId)>) {
         let built: Vec<(EntityId, EntityId)> = self.events[from..]
             .iter()
             .filter_map(|e| match e {
@@ -433,9 +433,12 @@ impl Sim {
                 _ => None,
             })
             .collect();
-        for (builder, id) in built {
+        for (builder, id) in built.into_iter().chain(free_units) {
             if self.units.get(id).is_some() {
                 self.alerts.set(id, self.alerts.state(builder));
+                if self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) {
+                    self.autonomy.copy_to(builder, id);
+                }
             }
         }
     }

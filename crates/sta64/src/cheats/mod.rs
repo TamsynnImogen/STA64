@@ -44,7 +44,7 @@ fn code(profile: Profile, text: &str) -> Option<Code> {
         "kobayashimaru" => Some(Win),
         "kobayashimaru_lost" if profile != Profile::Sta1Classic => Some(Lose),
         "canofwhoopass" if profile == Profile::Sta1Classic => Some(TacticalAi),
-        _ if matches!(profile, Profile::Fo3 | Profile::Fo4 | Profile::Native) => match text {
+        _ if matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native) => match text {
             "expl" => Some(Explode),
             "elim" => Some(Eliminate),
             "m" => Some(Move),
