@@ -1267,12 +1267,6 @@ pub(crate) fn without_belts(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Test helper: `bytes` cut into its records.
-#[cfg(test)]
-pub(crate) fn chain_parts(bytes: &[u8]) -> Vec<Vec<u8>> {
-    chain::split(bytes)
-}
-
 /// Test helper: `bytes` with the colony record replaced.
 #[cfg(test)]
 pub(crate) fn chain_with_colonies(bytes: &[u8], rec: &crate::colony::ColoniesRec) -> Vec<u8> {

@@ -657,8 +657,10 @@ pub(crate) fn patrol_waypoints(feed: &HudFeed, mode: Option<TargetMode>) -> bool
 
 /// The selected craft a Patrol pick orders.
 fn patrol_movers(feed: &HudFeed) -> Vec<EntityId> {
-    // The pick at an arbitrary point names them: the same filter as the click's.
-    target_order(feed, TargetMode::Patrol, None, Some(SimVec3::ZERO)).map_or_else(Vec::new, |(_, ids)| ids)
+    feed.selected_units().into_iter()
+        .filter(|unit| target_user(feed, TargetMode::Patrol, unit))
+        .map(|unit| unit.id)
+        .collect()
 }
 
 /// The click that places an armed build: the point on the ground under the

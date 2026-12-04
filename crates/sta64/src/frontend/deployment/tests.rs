@@ -315,16 +315,15 @@ fn skip_does_not_skip_briefing_and_disabling_cinematics_preserves_the_seed() {
     run(&mut without, 24);
     assert!(with.world().resource::<Deployment>().skipped);
     assert_eq!(with.world().resource::<Deployment>().phase, Phase::Ready);
-    assert_eq!(view(&with).digest, view(&without).digest);
-    click(&mut with, Act::Enter);
-    click(&mut without, Act::Enter);
-    run(&mut with, 18);
-    run(&mut without, 18);
-    assert_eq!(
-        *with.world().resource::<State<AppState>>().get(),
-        AppState::InGame
-    );
+    assert_eq!(without.world().resource::<Deployment>().phase, Phase::Ready);
+    assert_eq!(view(&with).tick, 0);
     assert_eq!(view(&with), view(&without));
+    // After entry, the worker can advance different numbers of ticks between UI frames.
+    for app in [&mut with, &mut without] {
+        click(app, Act::Enter);
+        run(app, 18);
+        assert_eq!(*app.world().resource::<State<AppState>>().get(), AppState::InGame);
+    }
 }
 
 #[test]
