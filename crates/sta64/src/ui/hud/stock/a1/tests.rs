@@ -274,7 +274,7 @@ fn orders_page_has_its_slots_and_locks_what_the_sim_cannot_take() {
     let at = |slot: usize| b.iter().find(|b| b.cell == slot - 1).cloned();
     assert_eq!(at(2).unwrap().act, Act::Order(UnitOrder::Scout));
     assert_eq!(at(2).unwrap().look, Look::Ready);
-    assert_eq!(at(4).unwrap().look, Look::Locked, "patrol has no HUD pick yet");
+    assert_eq!((at(4).unwrap().act, at(4).unwrap().look), (Act::Target(TargetMode::Patrol), Look::Ready));
     assert_eq!((at(6).unwrap().act, at(6).unwrap().look), (Act::Alert(AlertState::Red), Look::Ready));
     assert_eq!(at(8).unwrap().act, Act::Back);
     assert_eq!(at(7), None, "cancel belongs to the build page");
@@ -325,12 +325,16 @@ fn clicking_slots_issues_orders_through_the_shared_path_and_pages() {
 #[test]
 fn a_locked_slot_issues_nothing() {
     let mut app = app(4.0 / 3.0);
-    let orders = cell(&mut app, |a| *a == Act::OpenOrders);
-    press(&mut app, orders);
-    let patrol = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
-    press(&mut app, patrol);
+    // Repair, a top page button the HUD still locks.
+    let header = format!("{HEADER}int BUTTON_LOCATION_ORDER_REPAIR = 5;\n");
+    app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(&header).0);
+    app.world_mut().resource_mut::<HudFeed>().set_changed();
+    app.update();
+    app.update();
+    let repair = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
+    press(&mut app, repair);
     assert!(app.world().resource::<CommandQueue>().0.is_empty());
-    assert_eq!(app.world().resource::<HudState>().page, Page::Orders);
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
 }
 
 #[test]

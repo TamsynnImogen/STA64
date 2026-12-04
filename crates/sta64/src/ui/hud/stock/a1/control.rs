@@ -13,8 +13,8 @@
 //! button and page too, an unarmed one without the levels (measured on the original).
 //!
 //! The commands the sim cannot take are drawn locked (disabled) on mobile craft, so the grid keeps
-//! the stock slot positions: Repair, Stand Down, Patrol and Guard (their sim orders or the HUD's
-//! target pick are later work). A station shows none of those. Self-Destruct is shown when a selected
+//! the stock slot positions: Repair and Stand Down (later work). A station shows neither, nor
+//! Patrol and Guard, which arm a pick on craft. Self-Destruct is shown when a selected
 //! craft or station mounts a self-destruct special, each unit toggling its own (measured on the
 //! original; no button when none mounts one).
 //! Not drawn: Transport Special, Upgrade and
@@ -90,8 +90,8 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
         SlotCommand::GreenAlert if alert() => ("Green alert", &["b_galert"], Act::Alert(AlertState::Green), ready),
         SlotCommand::YellowAlert if alert() => ("Yellow alert", &["b_yalert"], Act::Alert(AlertState::Yellow), ready),
         SlotCommand::RedAlert if alert() => ("Red alert", &["b_ralert"], Act::Alert(AlertState::Red), ready),
-        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Target(TargetMode::Patrol), ready),
+        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Target(TargetMode::Guard), ready),
         SlotCommand::Decommission if mobile => ("Decommission", &["b_decom"], Act::Target(TargetMode::Decommission), Look::Ready),
         // Shown when a selected unit, craft or station, mounts a self-destruct for this page;
         // pressed again during a countdown it cancels it (measured on the original).
