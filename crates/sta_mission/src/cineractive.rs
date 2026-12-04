@@ -29,6 +29,10 @@
 //! - MMM `lookFrom(Path, speed)` is `CineractiveShot(name, speed, true)` (eye path, no
 //!   target, offset reset); `lookFrom` / `lookAt` of an entity or a vector set one track
 //!   and nothing else; `setCameraOffset(v)` is the relative fixed offset.
+//! - A2 `CineractiveShot` naming an object that no longer resolves clears Done and then does
+//!   nothing (read from the executable, static). The binding sends it without arguments. The
+//!   camera keeps its tracks, and Done reads 1 from the next update: STA64's choice, so that a
+//!   script waiting on a shot that never plays cannot wait forever.
 //! - **Done**: every track has finished (a path at its end; points and objects at once;
 //!   a path of speed 0 never). It is written each sim tick while a cineractive runs, and
 //!   reads 0 on the tick of a shot (the shot call writes 0; the next update writes the
@@ -275,6 +279,8 @@ pub struct Cineractive {
     pub shot: Option<Shot>,
     /// The tick of the last `CineractiveShot` (Done reads 0 on it).
     pub shot_tick: u64,
+    /// The last `CineractiveShot` was skipped for want of its object.
+    pub skipped: bool,
     /// The player skipped this cineractive.
     pub cancel: bool,
     /// A skip the mission object has not answered yet (MMM's `cineractiveFinish(true)`).
@@ -434,11 +440,13 @@ impl Cineractive {
         });
         self.shot_placed = true;
         self.shot_tick = tick;
+        self.skipped = false;
     }
 
     fn shot_call(&mut self, args: &[Arg], tick: u64, paths: &[(String, Vec<[f32; 3]>)]) {
         // An invalid call still writes Done = 0 (static), and changes nothing else.
         self.shot_tick = tick;
+        self.skipped = args.is_empty();
         let Some((Side::Track(eye), used)) = shot_side(paths, args) else { return };
         let Some((target, rest)) = shot_side(paths, &args[used..]) else { return };
         if used + rest != args.len() {
@@ -478,6 +486,9 @@ impl Cineractive {
         let Some(s) = &self.shot else { return true };
         if tick <= self.shot_tick {
             return false;
+        }
+        if self.skipped {
+            return true;
         }
         let el = |since: u64| secs(tick.saturating_sub(since) as f64);
         let track = |t: &Timed<Track>, constant: bool| match &t.what {

@@ -47,7 +47,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 use sta_sim::command::{Edit, Subsystem};
 use sta_sim::view::UnitFlags;
 
-use super::objects::{handle, integer, live};
+use super::objects::{handle, integer, live, live_craft};
 use super::queries::craft_family;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
 use crate::api::search::{stem, unfinished_named};
@@ -672,7 +672,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set(
         "DestroyCritical",
         lua.create_function(move |_, args: MultiValue| {
-            let id = live_unit(&c, "DestroyCritical", &args)?;
+            let Some(id) = live_craft(&c, "DestroyCritical", handle("DestroyCritical", &args, 1)?)? else { return Ok(()) };
             edit_feedback::queue(&mut c.borrow_mut(), "A2.DestroyCritical", Edit::Damage(id, Fixed::from_f64(CRITICAL_DAMAGE)))
         })?,
     )?;
@@ -691,7 +691,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 
     // void SetCanBeDecommissioned(int, bool): exe: stores the bool on the
     // Craft. Queued as the typed `Decommissionable` edit; the sim stores it as a
-    // per-craft switch bit (LUA-32; nothing reads it until decommissioning exists).
+    // per-craft switch bit (LUA-32; read by decommissioning and tech assimilation).
     let c = ctx.clone();
     table.set(
         "SetCanBeDecommissioned",
@@ -700,7 +700,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             arity(name, &args, 2)?;
             let on = boolean(name, &args, 1)?;
             let id = EntityId(integer(name, &args[0])?);
-            live(&c, name, id)?;
+            let Some(id) = live_craft(&c, name, id)? else { return Ok(()) };
             edit_feedback::queue(&mut c.borrow_mut(), "A2.SetCanBeDecommissioned", Edit::Decommissionable(id, on))
         })?,
     )?;

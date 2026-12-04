@@ -137,7 +137,10 @@ entity. `Exists` reports whether a unit is present in the current world view;
 `DoesNotExist` is its complement. A represented dying or zero-hull unit still
 exists. `IsAlive` returns false for absent or dying units, while a represented
 zero-hull unit without the dying flag is alive under this bridge's policy.
-These three queries return booleans and emit no commands. The other calls
+These three queries return booleans and emit no commands. `CraftCannotDie`,
+`SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` do nothing,
+silently, on a handle that names no live craft or station (read from the
+executable, static). The other calls
 return Lua errors for absent or dying units. These are explicit bridge policies,
 not verified native error or sentinel conventions. `CraftCannotDie` requires
 a boolean, and a nil or 0 handle is a silent no-op (LUA-23; the engine's guard, read from the
@@ -196,8 +199,8 @@ paths, malformed files and allocation failures retain old state and error.
 This is the documented bridge parser/path policy, not native ABI or save parity.
 
 `A2.SetCurrentHealth(id, hull)` takes exactly one unsigned integral live ID
-and one finite Lua number; malformed arguments and missing/dying objects raise
-errors without commands. It queues the same absolute SCRIPT hull edit as
+and one finite Lua number; malformed arguments raise errors, and a missing or
+dying object is a silent no-op, both without commands. It queues the same absolute SCRIPT hull edit as
 `Entity.hull = value`. Each assignment applies in command order, without using
 a damage delta from a stale snapshot or restoring shields. The sim clamps the
 fixed-point value to zero through maximum hull, with an immortal floor of one

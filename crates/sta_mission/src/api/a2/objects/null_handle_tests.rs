@@ -44,7 +44,7 @@ fn a_live_handle_still_queues_the_flag() {
 }
 
 #[test]
-fn the_flag_and_other_handles_stay_strict() {
+fn argument_shapes_stay_strict_and_a_dead_handle_does_nothing() {
     // A unit that was in the world and is gone from the view.
     let mut sim = Sim::new(8);
     let stats = MoveStats::from_f32(20.0, 1.0, 1.0, 1.0, 0.2);
@@ -61,12 +61,16 @@ fn the_flag_and_other_handles_stay_strict() {
         "A2.CraftCannotDie(nil, nil)",
         "A2.CraftCannotDie('x', true)",
         "A2.CraftCannotDie(-1, true)",
-        "A2.CraftCannotDie(99999, true)",
-        "A2.CraftCannotDie(gone, true)",
         "A2.CraftCannotDie(nil)",
     ] {
         assert!(rt.eval::<()>(script).is_err(), "{script}");
         assert!(rt.take_commands().is_empty(), "{script}");
     }
     assert!(rt.eval::<()>(&format!("A2.CraftCannotDie({}, 1)", a.0)).is_err());
+    for script in ["A2.CraftCannotDie(99999, true)", "A2.CraftCannotDie(gone, true)"] {
+        rt.eval::<()>(script).unwrap_or_else(|e| panic!("{script}: {e}"));
+        assert!(rt.take_commands().is_empty() && rt.unsupported().is_empty(), "{script}");
+    }
+    // An unbuilt spawn's token is not a dead object.
+    assert!(rt.eval::<()>("A2.CraftCannotDie(0x40000000, true)").is_err());
 }
