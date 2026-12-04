@@ -708,7 +708,7 @@ impl Sim {
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
             format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
-                || format == PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
+                || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_repair_dock_hash(saved)
                 || format <= PRE_WORMHOLE_LINKS_FORMAT && db.matches_pre_damaged_scan_hash(saved)
         });

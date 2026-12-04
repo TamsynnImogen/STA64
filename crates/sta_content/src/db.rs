@@ -853,7 +853,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
         key: _, odf: _, class: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
-        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _,
+        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
@@ -1644,6 +1644,9 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
                     };
                     out.push(DigestEntry::new(digest::key("ferengi-role:", name), value));
                 }
+                if u.attack_modes_off {
+                    out.push(DigestEntry::new(digest::key("attack-modes-off:", name), "1"));
+                }
                 if let Some(rate) = u.repair.recycle_exchange_rate {
                     out.push(DigestEntry::new(digest::key("resource-recycler:", name), fixed_text(rate)));
                 }
@@ -1687,7 +1690,8 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
 }
 
 fn command_policy_entry(key: &str) -> bool {
-    key.starts_with("resource-recycler:") || key.starts_with("ferengi-role:")
+    key.starts_with("resource-recycler:") || key.starts_with("attack-modes-off:")
+        || key.starts_with("ferengi-role:")
         || key == "RTS_CFG.h:cfgTSTATION_TIME_BETWEEN_FERENGI"
 }
 
