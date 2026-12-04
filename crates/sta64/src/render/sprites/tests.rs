@@ -981,7 +981,9 @@ fn same_node(old: &App, eo: Entity, new: &App, en: Entity) -> Result<(), String>
     if (bits(so.colour), uv_bits(so.uv)) != (bits(sn.colour), uv_bits(sn.uv)) {
         return Err(format!("state {:?} {:?} against {:?} {:?}", so.colour, so.uv, sn.colour, sn.uv));
     }
-    if slot_of(old, eo) != slot_of(new, en) {
+    // A node no view sees has its slot written once one does (S5 as amended, #1457): seen nodes only.
+    let seen = wn.get::<ViewVisibility>(en).is_some_and(|v| v.get());
+    if seen && slot_of(old, eo) != slot_of(new, en) {
         return Err(format!("slot {:?} against {:?}", slot_of(old, eo), slot_of(new, en)));
     }
     match (wo.get::<MeshMaterial3d<StandardMaterial>>(eo), wn.get::<MeshMaterial3d<StandardMaterial>>(en)) {
@@ -1006,7 +1008,7 @@ fn same_node(old: &App, eo: Entity, new: &App, en: Entity) -> Result<(), String>
     // Parity marks are for nodes some view sees (S5, as amended): a node nothing sees is in no phase,
     // so whether it is re-queued is not compared. Seen nodes must match.
     let (ro, rn) = (wo.resource::<Requeued>().0.contains(&eo), wn.resource::<Requeued>().0.contains(&en));
-    if wn.get::<ViewVisibility>(en).is_some_and(|v| v.get()) && ro != rn {
+    if seen && ro != rn {
         return Err(format!("re-queued {ro} against {rn}"));
     }
     Ok(())
@@ -1034,8 +1036,10 @@ fn run_1236(frames: usize, mut meddle: impl FnMut(&mut App, &Scene1236, usize)) 
             same_node(&old, eo, &new, en).map_err(|e| format!("frame {n}, node {i}: {e}"))?;
             compared += 1;
         }
+        // The buffer's events are not compared one for one: a frame where only unseen nodes changed
+        // colour writes no slot (#1457); the slots of seen nodes are compared above.
         let (mo, mn) = (*old.world().resource::<Modified>(), *new.world().resource::<Modified>());
-        if (mo.standard, mo.sprite, mo.buffer) != (mn.standard, mn.sprite, mn.buffer) {
+        if (mo.standard, mo.sprite) != (mn.standard, mn.sprite) {
             return Err(format!("frame {n}: modified events {mo:?} against {mn:?}"));
         }
     }
@@ -1044,9 +1048,9 @@ fn run_1236(frames: usize, mut meddle: impl FnMut(&mut App, &Scene1236, usize)) 
 
 /// #1236 gate: today's `animate`, which passes over nodes whose inputs did not change and plays each
 /// animation and sprite once per frame, decides exactly what the `animate` before it decided, frame
-/// by frame, for every node, drawn or not: visibility, state, slot, the material it draws through
-/// (look, private copy or demoted) field by field, the re-queue set, and the modified events of
-/// every asset type. The scene has still, colour-cycling, blinking and flipbook nodes of every blend
+/// by frame, for every node, drawn or not: visibility, state, the material it draws through (look,
+/// private copy or demoted) field by field, and the modified events of the materials; for every node
+/// a view sees, its slot and whether it is re-queued. The scene has still, colour-cycling, blinking and flipbook nodes of every blend
 /// mode, a parent hidden and shown again mid-animation with nodes of every kind under it, nodes
 /// spawned after the animation (some under that parent), a cloaking unit, a ghost, fades that
 /// change, go and come back, a nimbus switched off and on, an outside write of a node's visibility,
@@ -1109,12 +1113,53 @@ fn a_node_is_marked_in_the_frame_a_view_sees_it_and_not_while_none_does() {
         let marked = app.world().resource::<Requeued>().0.contains(&node);
         assert_eq!(marked, changed && seen, "frame {n}: changed {changed}, seen {seen}");
         assert!(app.world().resource::<material::ParityMarks>().is_empty(), "frame {n}: marks left waiting");
-        assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+        if seen {
+            assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+        }
         (seen_changed, unseen_changed) = (seen_changed + usize::from(changed && seen), unseen_changed + usize::from(changed && !seen));
         entered += usize::from(seen && !was_seen && n > 0);
         was_seen = seen;
     }
     assert!(seen_changed > 15 && unseen_changed > 8 && entered == 1, "seen {seen_changed}, unseen {unseen_changed}, entered {entered}");
+}
+
+/// #1457: a node no view sees has its state written but not its slot, and no buffer change event is
+/// sent for it; in the frame a view sees it again its slot is written after visibility with the
+/// state's colour and a buffer change event is sent in that frame, so the write is extracted with it.
+#[test]
+fn an_unseen_nodes_slot_waits_for_the_frame_a_view_sees_it() {
+    let mut app = game_app(true);
+    app.init_resource::<Modified>().add_systems(Last, count_modified);
+    let parent = app.world_mut().spawn(Visibility::default()).id();
+    let node = spawn_node(&mut app, "blA", Some(parent));
+    let (mut unseen_changed, mut returned) = (0, 0);
+    let mut was_seen = false;
+    for n in 0..40 {
+        app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0);
+        *app.world_mut().get_mut::<Visibility>(parent).unwrap() = if (10..22).contains(&n) { Visibility::Hidden } else { Visibility::Inherited };
+        let before = bits(app.world().get::<SpriteState>(node).unwrap().colour);
+        app.update();
+        let st = app.world().get::<SpriteState>(node).unwrap();
+        let changed = bits(st.colour) != before;
+        let seen = app.world().get::<ViewVisibility>(node).unwrap().get();
+        let buffer = app.world().resource::<Modified>().buffer;
+        let stale = app.world().resource::<material::StaleSlots>().len();
+        if seen {
+            assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+            assert_eq!(stale, 0, "frame {n}: a seen node left stale");
+        }
+        if changed && !seen && !was_seen {
+            assert_eq!(buffer, 0, "frame {n}: a slot written for a node no view sees");
+            assert_eq!(stale, 1, "frame {n}: the node is listed");
+            unseen_changed += 1;
+        }
+        if seen && !was_seen && n > 0 {
+            assert!(buffer > 0, "frame {n}: the slot written on return sends its event in that frame");
+            returned += 1;
+        }
+        was_seen = seen;
+    }
+    assert!(unseen_changed > 8 && returned == 1, "unseen changes {unseen_changed}, returns {returned}");
 }
 
 /// #1146 with #1269: a sprite node under a fog gate that hides it (the object never seen) is not marked, whatever its

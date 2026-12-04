@@ -1,13 +1,14 @@
 # ADR 0009: Sprite colours in a storage buffer
 
 - **Status:** proposed
-- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26)
+- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26 and 2026-12-03)
 - **Deciders:** Tammy and Cedric (accepted when both approve the PR that
   merges this file; not binding before). Agents do not merge it. The
   amendment of S2 and S3 needs the same two approvals. The amendment of S5
   (2026-11-26) was decided by the project lead on that day because the step is
   revertible on its own, and is merged by the merge steward on his instruction;
-  the repo owner was informed, not asked.
+  the repo owner was informed, not asked. The second amendment of S5
+  (2026-12-03, issue #1457) was accepted by Cedric on 2026-12-03.
 - **Relates to:** [ADR 0004](0004-modding-v1.md) D12; [ADR 0003](0003-clean-room-content-policy.md);
   WORKPLAN RND-22; issue #1020; PR #1000 (open draft, the earlier
   shared-materials attempt, closed when this ADR is accepted; see "Alternatives
@@ -179,9 +180,11 @@ the node (a camera, or a light's shadow view). In Bevy 0.20.1
 re-extraction systems as `AssetChanged`, in the same frame. So in every view
 the nodes re-queued are main's: a node no view sees is in no view's phase, so
 marking it changes nothing any view draws, and a node that comes into a view is
-queued as newly visible, first and once, with or without the mark. The slot,
-the state and the look's uv are still written in `Update` for every node, as
-before. The mark stays in the frame the state changed (it is ordered before the
+queued as newly visible, first and once, with or without the mark. The state
+and the look's uv are still written in `Update` for every node, as before; the
+slot is written in `Update` for a node some view saw in the frame before, and for
+any other node after visibility, in the first frame a view sees it (second
+amendment, below). The mark stays in the frame the state changed (it is ordered before the
 system that turns a changed material into a changed mesh), so it is not a frame
 late. Parity mode keeps main's specialise, queue and mesh re-extraction cost
 for the nodes a view sees only, and removes the material prepare. Turning it
@@ -197,6 +200,26 @@ that compared the sorted transparent draw lists of this rule against marking
 every node, in several scenes (measured on STA64, one machine and adapter; the
 cut-out phase was not measured). The GPU byte-equality tests include a scene
 that fails without the mark, and a positive control that shows it.*
+
+*Amended 2026-12-03 (issue #1457), accepted by Cedric on 2026-12-03. The slot
+was written in `Update` for every node whose colour changed, seen or not. On a map
+with many faded puffs no view sees, most of those writes were for nodes drawn
+nowhere. Now `animate` writes the slot only for a node some view saw in the frame
+before (its `ViewVisibility` in `Update` is the last frame's); for any other node
+it writes the state and lists the node, and in `PostUpdate`, ordered with the
+parity mark after every writer of `ViewVisibility`, the slot of each listed node a
+view sees this frame is written from its state. That write is ordered after
+`PostUpdate`'s asset events (where a tracked write's event would wait a frame), so
+it is made without change tracking and its `Modified` event is sent directly: the render world extracts it in the same frame,
+as a write in `Update`. A listed node no view sees stays listed until one does. So
+in every frame a view sees a node, its slot holds its state's colour, as before; a
+node no view sees is in no phase, and what its slot holds meanwhile is drawn
+nowhere. The CPU gates compare the slots of seen nodes only, and the buffer's
+change events are no longer compared one for one (a frame where only unseen nodes
+changed has none). Grade: read from the Bevy 0.20.1 source (asset events are sent
+by `AssetEventSystems` in `PostUpdate`; extraction reads the frame's events); measured
+on STA64: headless frames of a nebula-heavy map (Stock look; a view over the map
+and one among the puffs, still and moving camera), byte-identical to the build before.*
 
 *Tie order. At exactly equal distance, draw order follows the order in which
 Bevy's set of changed entities is iterated: by entity index under the set's
