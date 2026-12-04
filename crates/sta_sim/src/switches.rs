@@ -30,7 +30,8 @@
 //!   mission bindings and the AI read. The mission bindings send `Edit::SpecialForces`
 //!   and gate script orders on it; the AI leaves flagged craft out of its plans.
 //! - **SetCanBeDecommissioned** (LUA-32): one more bit (`no_decommission`, hash bit 4), stored for a
-//!   live craft; nothing reads it yet (no decommissioning in STA64).
+//!   live craft or station (the engine's stations are crafts and carry the same flag; #1445). The
+//!   decommission order refuses a unit that has it (`economy::recycle`); one already under way goes on.
 //! - **SetName**: a display string (limited to [`MAX_NAME_BYTES`]).
 
 use serde::{Deserialize, Serialize};
@@ -56,8 +57,8 @@ pub struct Switches {
     pub hidden: bool,
     pub special_forces: bool,
     pub name: Option<String>,
-    /// `SetCanBeDecommissioned(false)` (LUA-32): stored and saved; STA64 has no
-    /// decommissioning to refuse yet. The default (the engine's, not established) reads as allowed.
+    /// `SetCanBeDecommissioned(false)` (LUA-32): the unit may not be decommissioned. The default
+    /// is allowed, as the engine's craft constructor sets it (read from the executable, static).
     pub no_decommission: bool,
 }
 
@@ -177,7 +178,18 @@ impl Sim {
                 true
             },
             Edit::SpecialForces(id, on) => self.craft_switch(*id, |s| s.special_forces = *on),
-            Edit::Decommissionable(id, on) => self.craft_switch(*id, |s| s.no_decommission = !on),
+            // The engine's stations are crafts and carry the same flag (read from the executable, static).
+            Edit::Decommissionable(id, on) => {
+                let ok = self.units.get(*id).is_some_and(|u| {
+                    matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
+                        && u.hull[0] > sta_core::Fixed::ZERO
+                        && !u.flags.contains(crate::view::UnitFlags::DYING)
+                });
+                if ok {
+                    self.switches.edit(*id, |s| s.no_decommission = !on);
+                }
+                ok
+            }
             Edit::Name(id, name) => {
                 if name.len() > MAX_NAME_BYTES || !self.units.get(*id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft) || !live(self, *id) {
                     return Some(false);
