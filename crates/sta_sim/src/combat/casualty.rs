@@ -238,8 +238,9 @@ pub(crate) fn a1_empty_health(t: &mut Entity) {
     }
 }
 
-/// One hit on an Armada I derelict (read from the executable, static; measured on the
-/// original). The health pool takes `SHIELD_DAMAGE_PROTECTION` of the hit while it holds
+/// One hit on an Armada I derelict (read from the executable, static; on the original only
+/// parts were measured: an empty pool alone does not destroy, and a hit can; the number of
+/// hits a unit takes was not). The health pool takes `SHIELD_DAMAGE_PROTECTION` of the hit while it holds
 /// anything, and never kills. The rest goes to one rolled location: a d100 against the
 /// systems' `*HitPercent` and `hullHitPercent`; what they leave of 100 is the critical
 /// location, which destroys the unit. A destroyed system's share is left to the critical
