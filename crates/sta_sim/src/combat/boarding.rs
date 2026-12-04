@@ -735,9 +735,12 @@ impl Sim {
         let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
         let Some(t) = self.units.get_mut(p.target) else { return };
         // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
-        if kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat {
+        let latched = kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat;
+        if latched {
             super::casualty::a1_empty_health(t);
+            self.a1_drop_attacks_on(p.target);
         }
+        let Some(t) = self.units.get_mut(p.target) else { return };
         let emptied = t.crew.is_some_and(|c| c[0] <= Fixed::ZERO);
         if takes && survivors > Fixed::ZERO && emptied && self.capture(p.target, &p) {
             if let Some(t) = self.units.get_mut(p.target) {
@@ -746,6 +749,15 @@ impl Sim {
         } else if emptied {
             // A tie (or a refused capture) leaves a derelict that keeps its owner; its order is Stop.
             self.stop_order(p.target);
+        }
+    }
+
+    /// Armada I: when a unit latches derelict, every attack on it ends, ordered or picked;
+    /// an attack order given afterwards holds (measured on the original, for a crew loss by
+    /// script and by weapon fire).
+    pub(crate) fn a1_drop_attacks_on(&mut self, target: EntityId) {
+        for id in self.weapons.attackers_of(target) {
+            self.stop_order(id);
         }
     }
 
