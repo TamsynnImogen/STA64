@@ -288,7 +288,9 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let active = u32::try_from(a[0].int()).is_ok_and(|id| e.st.borrow().sounds_active.contains(&id));
         Ok(Value::Boolean(!active))
     })?)?;
-    table.set("MinimapMessage", plain_call(lua, env, "MinimapMessage", &["iif", "sifi"])?)?;
+    // `(object, radius, step seconds)` or `(path, radius, step seconds, point)`. A dead or
+    // unbuilt object pings nothing (read from the executable, static).
+    table.set("MinimapMessage", plain_call(lua, env, "MinimapMessage", &["Hif", "sifi"])?)?;
     table.set("GridVisible", plain_call(lua, env, "GridVisible", &["b"])?)?;
     table.set("RemoveBillboardEffect", plain_call(lua, env, "RemoveBillboardEffect", &["i"])?)?;
     table.set("FadeRemove", plain_call(lua, env, "FadeRemove", &[""])?)?;

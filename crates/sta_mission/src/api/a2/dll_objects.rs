@@ -47,7 +47,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 use sta_sim::command::{Edit, Subsystem};
 use sta_sim::view::UnitFlags;
 
-use super::objects::{handle, integer, live};
+use super::objects::{handle, integer, live, live_craft};
 use super::queries::craft_family;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
 use crate::api::search::{stem, unfinished_named};
@@ -199,6 +199,20 @@ pub(super) fn token_problem(lua: &Lua, raw: u32) -> Option<&'static str> {
         Token::Failed => Some("handle names no object: spawn failed"),
         Token::Id(_) | Token::Unknown => None,
     }
+}
+
+/// The hull a `BuildObject` token's object is built with, while its spawn is still pending:
+/// `(current, max)` as the sim will spawn it (the definition's initial hull and maximum). The
+/// original's object exists from the call on (module docs, "Same-tick use"), so its health can be
+/// read at once (#1445). `None` for anything else.
+pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+    if raw < TOKEN_BASE {
+        return None;
+    }
+    let st = lua.app_data_ref::<St>()?;
+    let st = st.borrow();
+    let handle = st.pending.get(&raw)?;
+    matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)).then(|| (handle.hint.hull[0], handle.hint.hull[1]))
 }
 
 fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {
@@ -658,7 +672,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set(
         "DestroyCritical",
         lua.create_function(move |_, args: MultiValue| {
-            let id = live_unit(&c, "DestroyCritical", &args)?;
+            let Some(id) = live_craft(&c, "DestroyCritical", handle("DestroyCritical", &args, 1)?)? else { return Ok(()) };
             edit_feedback::queue(&mut c.borrow_mut(), "A2.DestroyCritical", Edit::Damage(id, Fixed::from_f64(CRITICAL_DAMAGE)))
         })?,
     )?;
@@ -677,7 +691,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 
     // void SetCanBeDecommissioned(int, bool): exe: stores the bool on the
     // Craft. Queued as the typed `Decommissionable` edit; the sim stores it as a
-    // per-craft switch bit (LUA-32; nothing reads it until decommissioning exists).
+    // per-craft switch bit (LUA-32; read by decommissioning and tech assimilation).
     let c = ctx.clone();
     table.set(
         "SetCanBeDecommissioned",
@@ -686,7 +700,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             arity(name, &args, 2)?;
             let on = boolean(name, &args, 1)?;
             let id = EntityId(integer(name, &args[0])?);
-            live(&c, name, id)?;
+            let Some(id) = live_craft(&c, name, id)? else { return Ok(()) };
             edit_feedback::queue(&mut c.borrow_mut(), "A2.SetCanBeDecommissioned", Edit::Decommissionable(id, on))
         })?,
     )?;

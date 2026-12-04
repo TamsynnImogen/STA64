@@ -55,9 +55,12 @@ fn a2_matches_the_label_exactly() {
 }
 
 #[test]
-fn a1_a_label_in_the_map_and_unresolved_is_a_handle_gap_and_matches_without_case() {
+fn a1_a_label_in_the_map_and_unresolved_is_a_handle_gap_matched_exactly() {
     let (rt, _) = scene(region_gaps());
-    assert!(rt.eval::<bool>("local h = A1.GetHandle('cloud1') return h == nil or h == 0").unwrap());
+    // The original compares case-sensitively (read from the Armada I executable, static).
+    assert_eq!(rt.eval::<i64>("return A1.GetHandle('cloud1')").unwrap(), 0);
+    assert!(listed(&rt).is_empty(), "'cloud1' names nothing in the map");
+    assert!(rt.eval::<bool>("local h = A1.GetHandle('Cloud1') return h == nil or h == 0").unwrap());
     let l = listed(&rt);
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].starts_with("A1.GetHandle: label 'Cloud1'"), "{l:?}");
@@ -122,7 +125,7 @@ fn a_gap_blocks_an_end_that_reads_the_missing_handle() {
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local h = A2.GetHandle('Cloud1') if not A2.IsAlive(h) then A2.SucceedMission(0, 0) end").unwrap();
     match rt.mission_end(5) {
-        MissionEndState::Blocked(why) => assert!(why.contains("IsAlive") && why.contains("GetHandle"), "{why}"),
+        MissionEndState::HeldWin(why) => assert!(why.contains("IsAlive") && why.contains("GetHandle"), "{why}"),
         other => panic!("{other:?}"),
     }
 }
@@ -141,11 +144,11 @@ fn a_gap_does_not_block_an_end_that_reads_only_live_objects() {
 fn pinned_over_block_a_gap_taints_a_later_read_of_a_sentinel_handle() {
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local _ = A2.GetHandle('Cloud1') local h = A2.GetHandle('Sentinel') if not A2.IsAlive(h) then A2.SucceedMission(0, 0) end").unwrap();
-    assert!(matches!(rt.mission_end(5), MissionEndState::Blocked(_)), "{:?}", rt.mission_end(5));
+    assert!(matches!(rt.mission_end(5), MissionEndState::HeldWin(_)), "{:?}", rt.mission_end(5));
     // The form is global, not by value: a nonzero handle that never existed is tainted as well.
     let (rt, _) = scene(region_gaps());
     rt.eval::<()>("local _ = A2.GetHandle('Cloud1') if not A2.IsAlive(424242) then A2.SucceedMission(0, 0) end").unwrap();
-    assert!(matches!(rt.mission_end(5), MissionEndState::Blocked(_)), "{:?}", rt.mission_end(5));
+    assert!(matches!(rt.mission_end(5), MissionEndState::HeldWin(_)), "{:?}", rt.mission_end(5));
 }
 
 #[test]
@@ -163,7 +166,7 @@ fn a1_a_shot_at_a_scenery_prop_looks_at_its_place() {
     use sta_sim::command::{CommandKind, Edit};
     use sta_sim::present::{Arg, Presentation};
     let (mut rt, _) = scene(vec![gap("Star", "fx_star", LabelKind::Prop)]);
-    rt.eval::<()>("A1.paths.eye = { {x=0,y=0,z=0} }; local h = A1.GetHandle('star'); assert(h ~= 0 and A1.IsValid(h)); A1.CineractiveShot('eye', 0, h)").unwrap();
+    rt.eval::<()>("A1.paths.eye = { {x=0,y=0,z=0} }; local h = A1.GetHandle('Star'); assert(h ~= 0 and A1.IsValid(h)); A1.CineractiveShot('eye', 0, h)").unwrap();
     assert!(listed(&rt).is_empty(), "{:?}", listed(&rt));
     let shot = rt.take_commands().into_iter().find_map(|c| match c.kind {
         CommandKind::Edit(Edit::Present(p @ Presentation::Call { .. })) => Some(p),

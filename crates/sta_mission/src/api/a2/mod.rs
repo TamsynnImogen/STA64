@@ -16,7 +16,7 @@ use super::Shared;
 
 mod autonomy_call;
 mod camera;
-mod conditions;
+pub(crate) mod conditions;
 mod dll_objects;
 mod controls;
 mod handles;
@@ -31,7 +31,7 @@ mod objectives;
 mod objects;
 mod fleets;
 mod orders;
-mod queries;
+pub(in crate::api) mod queries;
 mod random;
 mod resource_calls;
 mod shared_calls;

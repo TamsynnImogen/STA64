@@ -151,7 +151,7 @@ impl ContentDb {
     }
 
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
-        self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_dogfight() };
+        self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
         self.digest = digest_of(&self);
         self
     }
@@ -857,7 +857,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
-        free_unit: _, dock: _, transwarp_gate: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
+        free_unit: _, dock: _, transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
@@ -1008,6 +1008,24 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     }
     if u.class.0 == "wormhole_obj" && let Some(depth) = u.stats.distance_below_grid {
         c.fixed("transwarp_exit_depth", depth);
+    }
+    // #1481: absent keys keep the prior digest.
+    let w = &u.wormhole_transit;
+    if let Some(below) = w.move_below_combat_area {
+        c.flag("wormhole_move_below_combat_area", below);
+    }
+    for (name, v) in [
+        ("wormhole_animation_time", w.animation_time),
+        ("wormhole_closed_scale", w.closed_scale),
+        ("wormhole_open_scale", w.open_scale),
+        ("wormhole_speed_effect_range", w.speed_effect_range),
+        ("wormhole_max_speed_factor", w.max_speed_factor),
+        ("wormhole_scale_effect_range", w.scale_effect_range),
+        ("wormhole_max_scale_factor", w.max_scale_factor),
+    ] {
+        if let Some(v) = v {
+            c.fixed(name, v);
+        }
     }
     // SIM-70: absent authored flags keep the prior digest; explicit false is
     // distinct from absence because it excludes a station from recrewing.

@@ -21,10 +21,36 @@ fn db_of(profile: sta_content::Profile, a1: bool) -> Arc<ContentDb> {
         b = b.weapon(w);
     }
     for u in fake.units().cloned() {
+        // A copy of the cruiser with `borgPhysics`.
+        if a1 && u.odf == "fx_cruiser" {
+            let mut cube = u.clone();
+            cube.odf = "fx_cube".into();
+            cube.a1_borg = Some(sta_content::A1Borg { max_rotation_speed: Fixed::ONE, rotation_acceleration: Fixed::ONE, rotation_stiffness: Fixed::ONE, too_slow_to_turn: Fixed::ONE });
+            b = b.unit(cube);
+        }
         b = b.unit(u);
     }
-    b = b.unit(UnitDef::new("fx_gate", "wormhole_obj"));
+    // The Armada II family reads none of the transit keys; its scenes keep the bare gate.
+    b = b.unit(if a1 { gate_def() } else { UnitDef::new("fx_gate", "wormhole_obj") });
     Arc::new(b.build().unwrap())
+}
+
+/// A gate with transit keys of its own (authored values, not a stock file's).
+fn gate_def() -> UnitDef {
+    let mut gate = UnitDef::new("fx_gate", "wormhole_obj");
+    let f = |v: f64| Some(Fixed::from_f64(v));
+    gate.wormhole_transit = sta_content::WormholeTransitDef {
+        animation_time: f(1.0),
+        closed_scale: f(0.5),
+        open_scale: f(2.0),
+        speed_effect_range: f(60.0),
+        max_speed_factor: f(3.0),
+        scale_effect_range: f(60.0),
+        max_scale_factor: f(1.5),
+        move_below_combat_area: None,
+    };
+    gate.stats.distance_below_grid = Some(Fixed::from_int(30));
+    gate
 }
 
 fn v(x: i32, z: i32) -> Vec3 {
@@ -580,4 +606,286 @@ fn neither_the_owner_team_nor_the_travel_switch_stops_an_ordered_craft() {
     script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), false));
     let at = send_a_onto(&mut sim, a, 1000, 0);
     assert!(near(at, 5000, 5000), "through to the partner: {at:?}");
+}
+
+// #1481: Armada I transit (gates opening and closing, the splines, follow and chase through).
+
+use crate::event::SimEvent;
+use crate::view::{GateState, TransitPhase};
+
+fn move_order(player: PlayerId, seq: u32, units: Vec<EntityId>, to: Vec3) -> Command {
+    Command { player, seq, kind: CommandKind::Order(Order::Move { units, to, queue: false, mode: None }) }
+}
+
+/// Two seats at war (1 and 2), the `world` gates turned to face +z (so the exit heading tells the
+/// craft's own heading from the gate's facing), a cruiser of each seat; the cruisers' hulls are
+/// made too strong to die in the run.
+fn duel_world(d: &Arc<ContentDb>, a_at: (i32, i32), b_owner: u8, b_at: (i32, i32)) -> (Sim, Vec<EntityId>, EntityId, EntityId) {
+    let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(d), players: vec![seat(1), seat(2)], options: GameOptions::default() });
+    let gate = d.key("fx_gate").unwrap();
+    let cruiser = d.key("fx_cruiser").unwrap();
+    let north = (Fixed::ZERO, Fixed::ONE);
+    let g = [v(1000, 0), v(5000, 5000)].map(|p| sim.spawn_def(gate, PlayerId(255), p, north).unwrap()).to_vec();
+    let east = (Fixed::ONE, Fixed::ZERO);
+    let a = sim.spawn_def(cruiser, PlayerId(1), v(a_at.0, a_at.1), east).unwrap();
+    let b = sim.spawn_def(cruiser, PlayerId(b_owner), v(b_at.0, b_at.1), east).unwrap();
+    for id in [a, b] {
+        let u = sim.units.get_mut(id).unwrap();
+        u.hull = [Fixed::from_int(1_000_000); 2];
+    }
+    (sim, g, a, b)
+}
+
+#[test]
+fn a_gate_opens_over_its_animation_time_and_closes_that_long_after_the_last_exit() {
+    let d = db(true);
+    let (mut sim, g, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
+    let closed = |sim: &Sim, gate| sim.view().wormhole_gate(gate).copied();
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    let (mut opened, mut open, mut left, mut shut, mut closing_events) = (None, None, None, None, 0);
+    for tick in 0..30 * 40 {
+        let out = sim.step(&[]);
+        for e in &out.events {
+            match e {
+                SimEvent::WormholeOpening { gate } => {
+                    assert_eq!(*gate, g[0], "the entry gate sounds its opening");
+                    assert!(opened.is_none(), "opens once");
+                    opened = Some(tick);
+                }
+                SimEvent::WormholeClosing { .. } => closing_events += 1,
+                _ => {}
+            }
+        }
+        let row = closed(&sim, g[0]).unwrap();
+        let far = closed(&sim, g[1]).unwrap();
+        assert_eq!((row.state, row.scale), (far.state, far.scale), "both ends move together");
+        if open.is_none() && row.state == GateState::Open {
+            open = Some(tick);
+            assert_eq!(row.scale, Fixed::from_int(2));
+        }
+        if opened.is_some() && left.is_none() && out.view.transit(a).is_none() {
+            left = Some(tick);
+        }
+        if left.is_some() && shut.is_none() && row.state == GateState::Closed {
+            shut = Some(tick);
+            assert_eq!(row.scale, Fixed::from_int(1) / Fixed::from_int(2));
+        }
+    }
+    let (opened, open, left, shut) = (opened.unwrap(), open.unwrap(), left.unwrap(), shut.unwrap());
+    // The tick a change starts is its first step: 30 steps of a 30 Hz tick are one second.
+    assert_eq!(open - opened, 29, "AnimationTime (one second) from closed to open");
+    assert_eq!(shut - left, 29, "closing starts as the last craft leaves and takes AnimationTime");
+    assert_eq!(closing_events, 1);
+}
+
+#[test]
+fn a_craft_flies_down_into_the_gate_stretched_and_still_there_to_be_shot() {
+    let d = db(true);
+    let (mut sim, g, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    let mut joined = None;
+    let (mut deepest, mut most_stretch) = (Fixed::ZERO, Fixed::ONE);
+    let (mut steepest, mut climb) = (Fixed::ZERO, None);
+    for tick in 0..30 * 30 {
+        let out = sim.step(&[]);
+        let Some(row) = out.view.transit(a).copied() else { continue };
+        let u = out.view.units.iter().find(|u| u.id == a).expect("the craft stays in the view");
+        if joined.is_none() {
+            joined = Some(tick);
+            assert_eq!((row.gate, row.phase), (g[0], TransitPhase::Entering));
+            let (x, z) = (u.pos.x.to_f32(), u.pos.z.to_f32());
+            assert!(x < 1000.0 - 50.0 && z.abs() < 20.0, "mid-transit on the near side the tick after joining, not at the far gate: ({x}, {z})");
+        }
+        deepest = deepest.min(u.pos.y);
+        most_stretch = most_stretch.max(row.stretch);
+        if row.phase == TransitPhase::Entering {
+            assert!(row.pitch <= Fixed::ZERO, "nose down on the way in");
+            steepest = steepest.min(row.pitch);
+        } else if climb.is_none() {
+            climb = Some(row.pitch);
+        }
+    }
+    assert!(joined.is_some(), "joined the entry queue");
+    // Half the combat area's height (the executable's 0 to 80) and the gate's own 30.
+    assert_eq!(deepest, Fixed::from_int(-70), "down to the gate centre under the combat area");
+    let (steepest, climb) = (steepest.to_f32(), climb.expect("came out").to_f32());
+    assert!((-0.7..-0.2).contains(&steepest), "nose partly down, never straight down: {steepest}");
+    assert!((0.2..0.7).contains(&climb), "nose up on the way out, the arrival mirrored: {climb}");
+    assert!(most_stretch > Fixed::from_int(14) / Fixed::from_int(10), "stretched near the centre: {}", most_stretch.to_f32());
+}
+
+#[test]
+fn a_craft_comes_out_ahead_along_its_own_entry_heading_at_plane_height() {
+    let d = db(true);
+    let (mut sim, _, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    let mut transported = false;
+    for _ in 0..30 * 30 {
+        let out = sim.step(&[]);
+        transported |= out.events.iter().any(|e| matches!(e, SimEvent::WormholeTransported { craft, .. } if *craft == a));
+    }
+    assert!(transported);
+    let u = sim.units.get(a).unwrap();
+    let (x, z) = (u.pos.x.to_f32(), u.pos.z.to_f32());
+    // It flew east into the gate: it leaves east of the partner, though the gates face north.
+    assert!((x - 5100.0).abs() < 15.0 && (z - 5000.0).abs() < 15.0, "at ({x}, {z})");
+    assert_eq!(u.pos.y, Fixed::ZERO, "back on the plane");
+    assert!(u.target.is_none() && u.speed == Fixed::ZERO && sim.view().transit(a).is_none(), "idle after the exit");
+}
+
+#[test]
+fn a_borg_physics_craft_stays_level_through_a_gate() {
+    let d = db(true);
+    let (mut sim, _, _, _) = duel_world(&d, (0, 600), 1, (0, 3000));
+    let cube = sim.spawn_def(d.key("fx_cube").unwrap(), PlayerId(1), v(0, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    sim.step(&[move_order(PlayerId(1), 1, vec![cube], v(1000, 0))]);
+    let (mut entering, mut exiting, mut deepest) = (false, false, Fixed::ZERO);
+    for _ in 0..30 * 30 {
+        let out = sim.step(&[]);
+        let Some(row) = out.view.transit(cube) else { continue };
+        assert_eq!(row.pitch, Fixed::ZERO, "yaw only");
+        entering |= row.phase == TransitPhase::Entering;
+        exiting |= row.phase == TransitPhase::Exiting;
+        deepest = deepest.min(sim.units.get(cube).unwrap().pos.y);
+    }
+    assert!(entering && exiting && deepest == Fixed::from_int(-70), "it still dives to the centre");
+}
+
+/// Seat 1's `a` goes into the first gate; seat 2's `b`, ordered to attack it, is to its south.
+/// Whether `b` went through a gate and where it ends.
+fn chase(travel: bool) -> (bool, (f32, f32), Option<EntityId>, EntityId) {
+    let d = db(true);
+    let (mut sim, _, a, b) = duel_world(&d, (0, 0), 2, (0, -800));
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(2), travel));
+    let attack = Command { player: PlayerId(2), seq: 2, kind: CommandKind::Order(Order::Attack { units: vec![b], target: a }) };
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0)), attack]);
+    let mut through = false;
+    for _ in 0..30 * 60 {
+        let out = sim.step(&[]);
+        through |= out.view.transit(b).is_some();
+    }
+    (through, pos(&sim, b), sim.weapons.attack_of(b), a)
+}
+
+#[test]
+fn an_attacker_whose_team_may_travel_follows_its_target_through_and_attacks_again() {
+    let (through, at, attack, a) = chase(true);
+    assert!(through, "went through the gate");
+    assert!((at.0 - 5000.0).abs() < 1500.0 && (at.1 - 5000.0).abs() < 1500.0, "on the far side: {at:?}");
+    assert_eq!(attack, Some(a), "attacks again after the exit");
+}
+
+#[test]
+fn an_attacker_whose_team_may_not_travel_crosses_open_space_after_its_target() {
+    let (through, _, attack, a) = chase(false);
+    assert!(!through, "never in a gate");
+    assert_eq!(attack, Some(a), "still chasing");
+}
+
+#[test]
+fn a_follower_takes_its_leaders_gate_whatever_the_travel_switch_and_follows_again() {
+    let d = db(true);
+    let (mut sim, _, a, b) = duel_world(&d, (0, 0), 1, (-200, 0));
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), false));
+    let guard = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Guard { units: vec![b], ward: a }) };
+    sim.step(&[guard]);
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    let mut through = false;
+    for _ in 0..30 * 60 {
+        let out = sim.step(&[]);
+        through |= out.view.transit(b).is_some();
+    }
+    assert!(through, "the follower went through");
+    let at = pos(&sim, b);
+    assert!((at.0 - 5000.0).abs() < 500.0 && (at.1 - 5000.0).abs() < 500.0, "beside its leader on the far side: {at:?}");
+    assert!(matches!(sim.scripted.job(b), Some(crate::orders::Job::Guard { ward }) if *ward == a), "follows again");
+}
+
+/// Seat 1's `a` is ordered to a point beyond the second gate. Whether it went through a gate and
+/// where it ends.
+fn routed_move(travel: bool) -> (bool, (f32, f32)) {
+    let d = db(true);
+    let (mut sim, _, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
+    script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), travel));
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(5300, 5300))]);
+    let mut through = false;
+    for _ in 0..30 * 30 {
+        let out = sim.step(&[]);
+        through |= out.view.transit(a).is_some();
+    }
+    (through, pos(&sim, a))
+}
+
+#[test]
+fn a_move_of_a_team_that_may_travel_goes_through_the_shorter_way_and_ends_where_ordered() {
+    let (through, at) = routed_move(true);
+    assert!(through);
+    assert!((at.0 - 5300.0).abs() < 60.0 && (at.1 - 5300.0).abs() < 60.0, "finished the move on the far side: {at:?}");
+}
+
+#[test]
+fn a_move_of_a_team_that_may_not_travel_flies_straight() {
+    let (through, at) = routed_move(false);
+    assert!(!through);
+    assert!(at.0 < 5000.0 && at.0 > 1500.0, "still on its way across open space: {at:?}");
+}
+
+#[test]
+fn a_new_order_drops_what_a_craft_carried_through_the_gate() {
+    let d = db(true);
+    let (mut sim, _, a, b) = duel_world(&d, (0, 0), 1, (-200, 0));
+    let guard = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Guard { units: vec![b], ward: a }) };
+    sim.step(&[guard]);
+    sim.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    // Wait until the follower is in the queue, then stop it: it comes out idle.
+    for _ in 0..30 * 60 {
+        if sim.view().transit(b).is_some() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert!(sim.view().transit(b).is_some());
+    sim.step(&[Command { player: PlayerId(1), seq: 3, kind: CommandKind::Order(Order::Stop { units: vec![b] }) }]);
+    for _ in 0..30 * 30 {
+        sim.step(&[]);
+    }
+    assert!(sim.view().transit(b).is_none() && sim.scripted.job(b).is_none(), "no follow resumed");
+}
+
+#[test]
+fn a_craft_mid_transit_survives_a_snapshot_and_both_runs_stay_alike() {
+    let d = db(true);
+    let (mut sim, _, a, b) = duel_world(&d, (0, 0), 1, (-200, 0));
+    let guard = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Guard { units: vec![b], ward: a }) };
+    sim.step(&[guard, move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    while sim.view().transit(a).is_none() {
+        sim.step(&[]);
+    }
+    for _ in 0..10 {
+        sim.step(&[]);
+    }
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&d))).unwrap();
+    assert_eq!(restored.wormhole_transit, sim.wormhole_transit);
+    assert_eq!(restored.digest(), sim.digest());
+    for _ in 0..30 * 20 {
+        let (x, y) = (sim.step(&[]), restored.step(&[]));
+        assert_eq!(x.events, y.events);
+        assert_eq!(sim.digest(), restored.digest());
+    }
+}
+
+#[test]
+fn an_older_snapshot_loads_with_every_gate_closed_and_nobody_in_a_queue() {
+    let d = db(true);
+    let (mut sim, _, a, _) = duel_world(&d, (0, 0), 1, (0, 3000));
+    sim.step(&[]);
+    let bytes = crate::snapshot::without_wormhole_transit(&sim.snapshot());
+    let mut old = Sim::from_snapshot(&bytes, Some(Arc::clone(&d))).unwrap();
+    assert!(old.wormhole_transit.is_empty());
+    old.step(&[move_order(PlayerId(1), 1, vec![a], v(1000, 0))]);
+    for _ in 0..30 * 30 {
+        old.step(&[]);
+    }
+    assert!(near(pos(&old, a), 5100, 5000), "travels as a new game does");
 }

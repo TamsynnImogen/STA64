@@ -194,6 +194,23 @@ pub fn alert_units(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     }).collect()
 }
 
+/// Each own selected unit that mounts a self-destruct special for the Orders page, with the
+/// `Order::Special` slot it has it at on that unit. The slot is each unit's own: one press toggles
+/// the countdown of every unit that has one, wherever it sits (measured on the original, mixed
+/// slots in one selection). A self-destruct whose `buttonSlot` is 1 or more belongs to the speed
+/// rail instead, and a craft or a station may mount one (read from the executable, static).
+pub fn self_destruct_units(feed: &HudFeed) -> Vec<(EntityId, u8)> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    feed.selected_units().into_iter().filter(|u| u.owner == feed.player).filter_map(|u| {
+        let def = db.unit(u.def)?;
+        let slot = specials_in_view(db, def, &feed.view, u.id).position(|(_, weapon)| {
+            weapon.a2_special.is_some_and(|rule| matches!(rule.effect, sta_content::A2Effect::SelfDestruct(_)))
+                && weapon.raw.i64("buttonSlot").is_none_or(|n| n < 1)
+        })?;
+        Some((u.id, u8::try_from(slot).ok()?))
+    }).collect()
+}
+
 /// The alert level of a unit in the view (red has no row).
 pub fn alert_level(feed: &HudFeed, id: EntityId) -> AlertState {
     let rows = &feed.view.attrs.alerts;
@@ -235,6 +252,41 @@ pub fn repairers(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
 pub fn colony_ships(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).colonize)).collect()
+}
+
+/// How the Armada I transporter button stands for the own selection (all measured on the
+/// original). Other families' buttons are not measured: neither lit nor cancelling.
+#[derive(Debug, Default)]
+pub struct RailTransport {
+    /// Lit: every own selected unit is transporting.
+    pub lit: bool,
+    /// What a press stops instead of arming a pick: empty unless the selection's lead unit is
+    /// transporting, then every own selected unit that is. STA64's lead is the first own
+    /// selected unit.
+    pub stop: Vec<EntityId>,
+}
+
+pub fn rail_transport(feed: &HudFeed) -> RailTransport {
+    if feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic) {
+        return RailTransport::default();
+    }
+    let own = feed.own_selection();
+    let on = |id: &EntityId| feed.view.transport_rows.binary_search_by_key(id, |row| row.0).is_ok();
+    let stop = if own.first().is_some_and(on) { own.iter().copied().filter(on).collect() } else { Vec::new() };
+    RailTransport { lit: !own.is_empty() && own.iter().all(on), stop }
+}
+
+/// The carriers of `ids` close enough to `target` for the pick: Armada I refuses an
+/// out-of-range target at the pick (the invalid cursor, no order; measured), centre to centre.
+/// Other families leave range to the sim.
+pub fn in_transport_range(feed: &HudFeed, ids: Vec<EntityId>, target: EntityId) -> Vec<EntityId> {
+    let Some(db) = feed.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return ids };
+    let Some(to) = feed.view.unit(target).map(|u| u.pos.to_f32()) else { return Vec::new() };
+    let range = db.rules().transporter().range.to_f32();
+    ids.into_iter().filter(|id| feed.view.unit(*id).is_some_and(|u| {
+        let from = u.pos.to_f32();
+        (0..3).map(|a| (from[a] - to[a]).powi(2)).sum::<f32>() <= range * range
+    })).collect()
 }
 
 /// Ready carriers for the selected transport command, including the extra Roots attack gate.

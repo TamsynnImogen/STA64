@@ -495,3 +495,57 @@ mod defect {
         app.update();
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Self-destruct (#1476)
+// ---------------------------------------------------------------------------------------------
+
+/// A ship whose only special is a self-destruct of radius 60, with a `fireball` and a `selfDestruct` definition.
+fn destruct_content(self_destruct: Option<&str>) -> (sta_content::ContentDb, sta_content::UnitDef) {
+    let mut weapon = WeaponDef::new("t_destruct", "selfdestruct", WeaponKind::Projectile);
+    weapon.a2_special = Some(sta_content::A2SpecialDef {
+        target: sta_content::A2Target::Immediate,
+        effect: sta_content::A2Effect::SelfDestruct(fx(60.0)),
+        duration: 1,
+        flight: 0,
+        max_targets: 1,
+        hit_condition: 0,
+        projectile: false,
+    });
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.fx.explosion = Some("boom_ship".into());
+    ship.stats.self_destruct = self_destruct.map(Into::into);
+    ship.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("t_destruct"), node: String::new(), arc: None });
+    let table = ExplosionTable::from_parts([explosion("boom_ship", Some(1.0), Some("ring"), None, None), explosion("boom_self", Some(2.0), Some("ring"), None, None)], [wave("ring")], ChunkCfg::default());
+    let db = ContentBuilder::default().weapon(weapon).unit(ship).build().unwrap().with_explosions(table);
+    let def = db.unit(db.key("t_ship").unwrap()).unwrap().clone();
+    (db, def)
+}
+
+#[test]
+fn a_unit_that_removed_itself_while_counting_down_self_destructed_with_its_launchers_radius() {
+    let (db, def) = destruct_content(Some("boom_self"));
+    let me = EntityId(7);
+    let mut view = sta_sim::WorldView::default();
+    assert_eq!(self_destruct_radius(&db, &view, &def, me, Some(me)), None, "not counting down");
+    view.a1_specials.active.push((me, 0));
+    assert_eq!(self_destruct_radius(&db, &view, &def, me, Some(me)), Some(60.0));
+    assert_eq!(self_destruct_radius(&db, &view, &def, me, Some(EntityId(8))), None, "killed by another while counting down");
+    assert_eq!(self_destruct_radius(&db, &view, &def, me, None), None);
+}
+
+#[test]
+fn a_self_destruct_explodes_with_its_own_definition_and_radius_else_the_fireball() {
+    let (db, _) = destruct_content(Some("boom_self"));
+    let key = db.key("t_ship").unwrap();
+    let r = self_destruct_request(&db, key, EntityId(7), Vec3::ZERO, Vec3::Z, 60.0, 0.0).unwrap();
+    assert_eq!((r.explosion.name.as_str(), r.radius), ("boom_self", 60.0));
+    // Its ring ends at the self-destruct's radius times `radiusFactor` (4): the outer edge (2 x rate 10 x t) reaches 240 at 12 s.
+    let wave = r.wave.unwrap();
+    assert!(ring_state(&wave, r.radius, 11.9).is_some() && ring_state(&wave, r.radius, 12.1).is_none());
+    let ordinary = request(&db, key, EntityId(7), Vec3::ZERO, Vec3::Z, 20.0, 0.0).unwrap();
+    assert_eq!(ordinary.explosion.name, "boom_ship", "an ordinary death keeps the fireball");
+    let (bare, _) = destruct_content(None);
+    let r = self_destruct_request(&bare, bare.key("t_ship").unwrap(), EntityId(7), Vec3::ZERO, Vec3::Z, 60.0, 0.0).unwrap();
+    assert_eq!((r.explosion.name.as_str(), r.radius), ("boom_ship", 60.0), "no selfDestruct definition: the fireball");
+}

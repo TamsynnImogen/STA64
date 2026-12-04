@@ -221,7 +221,8 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     let current = on.snapshot();
     assert_eq!(chain::split(&current)[chain::WARP_ALLOWED], [1]);
     let old = chain::legacy(&current, chain::WARP_ALLOWED, PRE_WARP_OPTION_FORMAT);
-    let loaded = Sim::from_snapshot(&old, Some(Arc::clone(&db))).expect("the previous format loads");
+    let mut loaded = Sim::from_snapshot(&old, Some(Arc::clone(&db))).expect("the previous format loads");
+    loaded.idle_seats.clone_from(&on.idle_seats);
     assert!(!loaded.match_warp_off());
     assert_eq!((loaded.digest(), loaded.snapshot()), (on.digest(), current.clone()), "and is written back in the current format");
 

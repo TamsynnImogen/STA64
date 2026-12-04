@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, MapDef, MoveStats, Profile, Rules, UnitDef};
+use sta_content::{ContentDb, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, Rules, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, MoveMode, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -32,6 +32,11 @@ fn seat(id: u8) -> PlayerSetup {
 }
 
 fn a1_db(cfg_header: &str) -> Arc<ContentDb> {
+    a1_db_with(cfg_header, &[])
+}
+
+/// [`a1_db`] with further definitions.
+fn a1_db_with(cfg_header: &str, extra: &[UnitDef]) -> Arc<ContentDb> {
     let base = sta_content::fake::db();
     let mut b = ContentDb::builder()
         .profile(Profile::Sta1Classic)
@@ -55,7 +60,11 @@ fn a1_db(cfg_header: &str) -> Arc<ContentDb> {
     slow.hull = fx(600);
     slow.radius = fx(40);
 
-    let mut db = b.unit(fast).unit(slow).build().expect("builds");
+    let mut b = b.unit(fast).unit(slow);
+    for u in extra {
+        b = b.unit(u.clone());
+    }
+    let mut db = b.build().expect("builds");
     let (rules, warnings) = Rules::from_header(cfg_header);
     assert!(warnings.is_empty(), "{warnings:?}");
     db = db.with_rules(rules);
@@ -63,9 +72,15 @@ fn a1_db(cfg_header: &str) -> Arc<ContentDb> {
 }
 
 fn sim_with(db: Arc<ContentDb>) -> Sim {
+    sim_on(db, Vec::new())
+}
+
+fn sim_on(db: Arc<ContentDb>, regions: Vec<Region>) -> Sim {
+    let mut map = MapDef::empty();
+    map.regions = regions;
     Sim::from_setup(&GameSetup {
         seed: 31,
-        map: Arc::new(MapDef::empty()),
+        map: Arc::new(map),
         content: db,
         players: vec![seat(0), seat(1)],
         options: GameOptions::default(),
@@ -192,4 +207,69 @@ fn formations_relative_to_ship_one_warns_once_and_keeps_unrotated_behaviour() {
     let g = sim.group_of(a).unwrap();
     assert_eq!(g.member(a).unwrap().offset, v(-50, 50));
     assert_eq!(g.member(b).unwrap().offset, v(50, 50));
+}
+
+/// An authored hazard nebula definition (`nebula_obj`, `pathing_cost` 2000), as the content
+/// loader makes one.
+fn hazard_nebula() -> UnitDef {
+    let text = "classLabel = \"nebula_obj\"\nunitName = \"fx_hazard\"\neffectRadius = 200\npathing_cost = 2000\n".to_owned();
+    let stems = ["fx_hazard".to_owned()];
+    let (db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone())).unwrap();
+    db.units().next().expect("a nebula_obj definition").clone()
+}
+
+/// #1543: nine craft in Armada I's 3x3 grid (spacing 200, the slow leader in the middle) are
+/// ordered past a hazard nebula straight ahead. The leader's route goes round it; the outer
+/// column on that side would take its points, shifted by 200, into the nebula. In both move
+/// modes no member enters it.
+#[test]
+fn outer_members_of_a_group_keep_out_of_a_hazard_nebula_the_leader_passes() {
+    let db = a1_db_with("float FORMATION_SPACING = 200.0;\n", &[hazard_nebula()]);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let (centre, radius) = (v(0, 1500), 200);
+    let nebula = Region { kind: RegionKind::Nebula, odf: "fx_hazard".into(), shape: RegionShape::Sphere { centre, radius: fx(radius) } };
+    for mode in [MoveMode::Group, MoveMode::Formation] {
+        let mut sim = sim_on(Arc::clone(&db), vec![nebula.clone()]);
+        let mut ids = Vec::new();
+        for row in -1..=1 {
+            for col in -1..=1 {
+                let odf = if (row, col) == (0, 0) { "fx_a1_slow" } else { "fx_a1_fast" };
+                ids.push(spawn(&mut sim, odf, v(col * 200, row * 200), ahead));
+            }
+        }
+        sim.step(&[mv(0, &ids, v(0, 3200), Some(mode))]);
+        assert_eq!(sim.group_of(ids[4]).expect("group").leader, ids[4], "{mode:?}: the slow craft leads");
+        let mut closest = f32::MAX;
+        for _ in 0..3000 {
+            sim.step(&[]);
+            for &id in &ids {
+                closest = closest.min(dist_xz(sim.unit(id).unwrap().pos, centre));
+            }
+        }
+        assert!(closest > radius as f32, "{mode:?}: a member entered the nebula ({closest} from its centre)");
+        for &id in &ids {
+            let p = sim.unit(id).unwrap().pos;
+            assert!(p.z > fx(2700), "{mode:?}: {id:?} did not arrive, at {:?}", p.to_f32());
+        }
+    }
+}
+
+/// #1543: a destination slot in a hazard nebula is flown into and held, as stock Armada I's
+/// group move does (measured); only the points on the way are kept out.
+#[test]
+fn a_destination_slot_in_a_hazard_nebula_is_flown_into() {
+    let db = a1_db_with("float FORMATION_SPACING = 200.0;\n", &[hazard_nebula()]);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let (centre, radius) = (v(500, 2000), 200);
+    let nebula = Region { kind: RegionKind::Nebula, odf: "fx_hazard".into(), shape: RegionShape::Sphere { centre, radius: fx(radius) } };
+    let mut sim = sim_on(db, vec![nebula]);
+    let slow = spawn(&mut sim, "fx_a1_slow", v(0, 0), ahead);
+    let fast = spawn(&mut sim, "fx_a1_fast", v(200, 0), ahead);
+    sim.step(&[mv(0, &[slow, fast], v(250, 2000), Some(MoveMode::Group))]);
+    for _ in 0..2400 {
+        sim.step(&[]);
+    }
+    assert!(dist_xz(sim.unit(slow).unwrap().pos, centre) > radius as f32, "the leader's slot is outside");
+    let end = sim.unit(fast).unwrap().pos;
+    assert!(dist_xz(end, centre) < radius as f32, "the follower's slot is inside; it ended at {:?}", end.to_f32());
 }

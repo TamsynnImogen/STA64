@@ -1355,7 +1355,7 @@ fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() 
     assert!(transport(&NativeCommands::default()).is_none());
     let record = |preferred| NativeCommand {
         odf: "transport.odf".into(), command: "TRANSPORT".into(), button: "b_transport".into(), preferred, menu: None,
-        source: Vec::new(), param: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), needs_target: true, param: None,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
         ..Default::default()
     };
@@ -1365,6 +1365,24 @@ fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() 
     native.commands.insert("transport".into(), record(Some([2, 1])));
     let b = transport(&native).expect("placed by the data");
     assert_eq!(b.sprite_names.first().map(String::as_str), Some("b_transport"));
+}
+
+#[test]
+fn patrol_and_guard_show_where_the_command_data_places_them_and_arm_their_picks() {
+    let db = content();
+    let feed = feed(&db);
+    let record = |odf: &str, command: &str| NativeCommand {
+        odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some([3, 1]), menu: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), needs_target: true, param: None,
+        tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+    };
+    let acts = |native: &NativeCommands| buttons(&feed, Page::Top, native).into_iter().map(|b| b.act).collect::<Vec<_>>();
+    assert!(!acts(&NativeCommands::default()).contains(&Act::Target(TargetMode::Patrol)), "no command data: no button");
+    let mut native = NativeCommands::default();
+    native.commands.insert("patrol".into(), record("patrol", "PATROL"));
+    native.commands.insert("guard".into(), record("guard", "GUARD"));
+    let shown = acts(&native);
+    assert!(shown.contains(&Act::Target(TargetMode::Patrol)) && shown.contains(&Act::Target(TargetMode::Guard)), "{shown:?}");
 }
 
 #[test]

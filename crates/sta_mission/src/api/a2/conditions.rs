@@ -21,9 +21,9 @@ use sta_core::{EntityId, PlayerId, TICK_HZ};
 use sta_sim::world::EntityKind;
 use sta_sim::view::UnitFlags;
 
-mod derelict;
+pub(crate) mod derelict;
 
-use crate::api::search::{Query, near};
+use crate::api::search::{Query, Seen, near};
 use crate::api::{ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
 
 /// Resource ids in the world view: 0 dilithium, 1 latinum, 2 metal.
@@ -199,7 +199,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             owner,
             odf: odf.as_deref(),
             exclude: EntityId::NONE,
-            seen_by: Some(observer),
+            seen_by: Some(Seen::OwnScan(observer)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)
@@ -216,7 +216,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             owner: team_filter(c, name, int(name, a, 2)?)?,
             odf: odf.as_deref(),
             exclude: centre.id,
-            seen_by: Some(centre.owner),
+            seen_by: Some(Seen::OwnScan(centre.owner)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)
@@ -351,7 +351,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set("GetDilithium", resource(lua, ctx, "GetDilithium", DILITHIUM)?)?;
     table.set("GetLatinum", resource(lua, ctx, "GetLatinum", LATINUM)?)?;
     table.set("GetMetal", resource(lua, ctx, "GetMetal", METAL)?)?;
-    table.set("GetLatinumTraded", no_data_fn(lua, ctx, "GetLatinumTraded", "the world view carries no trade totals")?)?;
+    // `GetLatinumTraded(team, other)`: the latinum `team`'s cargo ships unloaded at `other`'s
+    // stations (#1445; read from the executable, static: the team record's per-team trade tally,
+    // which the unloading adds to). 0 for a number no seat has (no range check in the engine).
+    table.set("GetLatinumTraded", query(lua, ctx, "GetLatinumTraded", 2, |c, a| {
+        let (team, other) = (int("GetLatinumTraded", a, 0)?, int("GetLatinumTraded", a, 1)?);
+        Ok(crate::api::alert::latinum_traded(c, team, other))
+    })?)?;
 
     // Mission time.
     table.set("GetTime", query(lua, ctx, "GetTime", 0, |c, _| Ok(time(c)))?)?;

@@ -64,8 +64,9 @@
 //! Nothing is stored. Each tick, before SIM-21's steering, every moving craft
 //! whose straight leg to its goal passes a solid within its contact distance
 //! (other than one the target lies inside, whose edge SIM-21 flies to), or
-//! touches a nebula itself dearer than open space and than the nebula the
-//! goal lies in, is given an aim point: the farthest
+//! touches a nebula dearer than open space that the goal does not lie in
+//! (whatever the goal's own nebula costs: a goal in one nebula does not open
+//! the others, #1502), is given an aim point: the farthest
 //! cell along its path it can fly to in a straight line costing no more
 //! than the path to it. The leg test is exact geometry, so a craft whose way
 //! is clear never builds a grid. The path is the descent of a cost-to-go
@@ -342,6 +343,21 @@ pub(crate) fn warp_routing(db: Option<&sta_content::ContentDb>, u: &crate::world
     db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).warp_routing)
 }
 
+/// The map's hazard nebulae as [`Sim::nebula_keep_out`] gives them.
+pub(crate) struct KeepOut {
+    plan: Arc<nebulae::NebulaPlan>,
+    floor: u32,
+}
+
+impl KeepOut {
+    /// ADR 0011 G5 (#1543): whether a group member's point on the way `p` (a shifted route
+    /// point, a slot point) lies in the area planned round a hazard nebula (its extent times
+    /// the safety coefficient) that the leader's matching point `anchor` is not in.
+    pub(crate) fn keeps_out(&self, p: Vec3, anchor: Vec3) -> bool {
+        self.plan.keeps_out(p, anchor, self.floor)
+    }
+}
+
 /// A nebula: as planned round, and its own extent (where "inside" begins).
 struct Nebula {
     hazard: Hazard,
@@ -442,7 +458,6 @@ impl Sim {
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
-        let into = nebulae.cost_at(goal, default_cost);
         let field_cost = cell_cost(routing.cost, rules);
         let use_warp_layer = wants_warp
             && !wells.planet_fields().is_empty()
@@ -466,7 +481,7 @@ impl Sim {
             let (c, r) = circle(s);
             let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
             !own && segment_near(p, goal, c, r + body)
-        }) || nebulae.blocks(p, goal, body, into) || fields.iter().any(|f| {
+        }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             segment_near(p, goal, c, r)
         });
@@ -559,6 +574,33 @@ impl Sim {
     /// `wells`: this tick's warp-suppression fields; `plans`: the attack approaches of this
     /// tick (ascending id), which say whose approach asks for warp.
     pub(crate) fn route_orders(&mut self, wells: &GravityWells, plans: &[(EntityId, crate::kinematics::Plan)]) -> Vec<(EntityId, Vec3)> {
+        self.route(wells, plans, None)
+    }
+
+    /// ADR 0011 G5: of the formation-move followers steering at their slot points this tick
+    /// (`followers`), those whose leg to it passes a hazard nebula plan that leg as any craft
+    /// does (#1543); the others are left to SIM-21, as before. Returns the slot points to put
+    /// back after kinematics.
+    pub(crate) fn route_formation_followers(&mut self, wells: &GravityWells, followers: &[EntityId]) -> Vec<(EntityId, Vec3)> {
+        if followers.is_empty() {
+            return Vec::new();
+        }
+        self.route(wells, &[], Some(followers))
+    }
+
+    /// The planner's nebulae, to keep group members' points out of them, or `None` while path
+    /// planning is off.
+    pub(crate) fn nebula_keep_out(&mut self) -> Option<KeepOut> {
+        let rules = self.pathing_rules();
+        if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+            return None;
+        }
+        let plan = self.nebula_plan(&rules);
+        (!plan.nebulae.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1) })
+    }
+
+    /// [`Sim::route_orders`] (`followers`: `None`), or [`Sim::route_formation_followers`].
+    fn route(&mut self, wells: &GravityWells, plans: &[(EntityId, crate::kinematics::Plan)], followers: Option<&[EntityId]>) -> Vec<(EntityId, Vec3)> {
         let rules = self.pathing_rules();
         // LUA-41: `PathPlanning(b)` overrides the cfg key `USE_PATH_PLANNING`.
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
@@ -581,21 +623,24 @@ impl Sim {
         let off_map = cell_cost(rules.off_map_cost, &rules);
         let resolution = ceil_units(rules.resolution).max(1);
         let flows = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content).flows_through_waypoints();
-        let movers: Vec<EntityId> = self
-            .units
-            .iter()
-            .filter(|u| (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.target.is_some())
-            .map(|u| u.id)
-            .collect();
+        let movers: Vec<EntityId> = match followers {
+            Some(ids) => ids.to_vec(),
+            None => self
+                .units
+                .iter()
+                .filter(|u| (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.target.is_some())
+                .map(|u| u.id)
+                .collect(),
+        };
         let mut held = Vec::new();
         for id in movers {
             // ADR 0011 G5: in a formation move only the leader plans (unless a
             // follower is in G6 solo-plan mode), on the grid of the largest
             // body radius in the group.
-            if self.is_formation_follower_following(id) {
+            if followers.is_none() && self.is_formation_follower_following(id) {
                 continue;
             }
-            let Some(u) = self.units.get(id) else {
+            let Some(u) = self.units.get(id).filter(|u| u.mobile()) else {
                 continue;
             };
             let Some(t) = u.target else { continue };
@@ -604,6 +649,9 @@ impl Sim {
                 self.group_max_body_radius(id)
                     .unwrap_or_else(|| self.body_radius(u.def)),
             );
+            if followers.is_some() && !nebulae.blocks(p, t, body, default_cost) {
+                continue;
+            }
             let wants_warp = self.scripted.is_warp(id)
                 || self.approach_warp.contains(id)
                 || plans.binary_search_by_key(&id, |p| p.0).is_ok_and(|i| plans[i].1.wants_warp);

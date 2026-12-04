@@ -249,7 +249,7 @@ fn pending_destroyed_monitors_keep_handle_identity_across_receipts() {
     assert_eq!(unrelated_death.len(), 1);
     assert_eq!(
         unrelated_death[0].kind,
-        CommandKind::Edit(Edit::Kill(unrelated))
+        CommandKind::Edit(Edit::Remove(unrelated))
     );
     first.append(&mut unrelated_death);
 
@@ -723,7 +723,7 @@ fn pending_edits_use_allocated_ids_and_keep_no_actions_after_their_first_dispatc
             output.view.unit(survivor).unwrap().hull[1] / sta_core::Fixed::from_int(2),
         )),
     );
-    assert_eq!(edits[2].kind, CommandKind::Edit(Edit::Kill(removed)));
+    assert_eq!(edits[2].kind, CommandKind::Edit(Edit::Remove(removed)));
     let output = sim.step(&edits);
     let unit = output.view.unit(survivor).unwrap();
     assert!(unit.flags.contains(sta_sim::view::UnitFlags::IMMORTAL));

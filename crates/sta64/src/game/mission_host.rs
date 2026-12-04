@@ -470,28 +470,24 @@ fn run_mission(
     log: Option<Res<MissionMovieLog>>,
     mut leave: MessageWriter<LeaveMatch>,
     mut notices: MessageWriter<Notice>,
-    mut told_blocked: Local<[bool; 2]>,
+    mut told_blocked: Local<bool>,
 ) {
     let tick = link.curr().tick;
     // A new run (its handle was just inserted) tells again.
     if handle.is_added() {
-        *told_blocked = [false; 2];
+        *told_blocked = false;
     }
-    // An end the script asked for that STA64 holds back (it rests on a gap, `sta_mission::api::taint`) is
-    // neither a win nor a loss: the mission goes on. Never silent (#1435): the log has it, the player a notice,
-    // once per run and per kind of end (a script that alternates win and loss calls is not told at every switch).
-    // This is the taint-held end, which never becomes an outcome: it is not the "ended in a loss after unsupported
-    // calls" case below, a decided loss, which gets its own notice when the mission is left; the two cannot both
-    // happen for one end.
+    // A loss the script asked for that STA64 holds back (it rests on a gap, `sta_mission::api::taint`) is
+    // not taken: the mission goes on. Never silent (#1435): the log has it, the player a notice, once per run.
+    // This is the taint-held loss, which never becomes an outcome: it is not the "ended in a loss after
+    // unsupported calls" case below, a decided loss, which gets its own notice when the mission is left.
     if run.outcome.is_none()
+        && !*told_blocked
         && let sta_mission::runtime::MissionEndState::Blocked(why) = handle.with(|rt| rt.mission_end(tick))
     {
-        let kind = usize::from(why.starts_with("FailMission"));
-        if !told_blocked[kind] {
-            warn!("mission: {}: the script's end is held back, the mission goes on ({why})", run.campaign);
-            notices.write(Notice::new(Severity::Warn, "The mission's end was held back because it rests on something STA64 does not do yet; the mission goes on. See the log."));
-            told_blocked[kind] = true;
-        }
+        warn!("mission: {}: the script's loss is held back, the mission goes on ({why})", run.campaign);
+        notices.write(Notice::new(Severity::Warn, "The mission's end was held back because it rests on something STA64 does not do yet; the mission goes on. See the log."));
+        *told_blocked = true;
     }
     // A script that faults may have lost the callback that ends its cineractive: give the player
     // the camera back (the camera, the presentation state and the script hear the same reply).
@@ -527,6 +523,10 @@ fn run_mission(
             let why = sta_mission::blocked::summary(&gaps);
             warn!("mission: {} ended in a loss after unsupported calls ({why}): blocked, not counted", run.campaign);
             run.blocked = Some(why);
+        }
+        // A held-back win counts as a win (the player's progress advances); the log keeps why.
+        if let sta_mission::runtime::MissionEndState::HeldWin(why) = handle.with(|rt| rt.mission_end(tick)) {
+            warn!("mission: {}: won on an end that rests on a gap, counted as a win ({why})", run.campaign);
         }
         // The mission is over: nothing it holds outlives it.
         replies.p1().write(ScriptReply::CineractiveReleased);

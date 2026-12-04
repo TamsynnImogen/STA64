@@ -38,7 +38,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 .map_or(0, |(id, _)| i64::from(id.0));
             if id == 0 {
                 // LUA-25: a label the map has and the load did not create is a handle gap.
-                c.note_unresolved_label("A2", &label, false);
+                c.note_unresolved_label("A2", &label);
             }
             Ok(id)
         })?,

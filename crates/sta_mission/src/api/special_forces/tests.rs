@@ -395,7 +395,7 @@ mod colonize {
         ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_pod"), node: "hp01".into(), arc: None }];
         let rules = Rules::default()
             .with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) })
-            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, races: vec![("fx".into(), n(4))] });
+            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, clamps_stock: false, races: vec![("fx".into(), n(4))] });
         Arc::new(b.weapon(pod).unit(planet).unit(ship).build().unwrap().with_rules(rules))
     }
 

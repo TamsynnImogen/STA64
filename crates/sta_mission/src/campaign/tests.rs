@@ -525,3 +525,16 @@ mod header_start {
         }
     }
 }
+
+#[test]
+fn a_held_back_win_ends_the_mission_as_won_at_its_time_and_stays_told_apart() {
+    // A world-effect gap, then a win decided on a read after it: won for the player, `HeldWin` for checks.
+    let s = "A2.NoteGap('CommandAllShips', 2)\nlocal done\nMMM.register(function(t) if t >= 1 and not done and A2.CountUnits(-1, 0) >= 0 then done = true; A2.SucceedMission(2.0, 0) end end)\n";
+    let (o, state) = run_end(s, 45);
+    assert!(o.is_none() && state == MissionEndState::Pending, "not before its time: {state:?}");
+    let (o, state) = run_end(s, 300);
+    let o = o.expect("ends");
+    assert!(o.won);
+    assert_eq!(o.tick, 61);
+    assert!(matches!(&state, MissionEndState::HeldWin(why) if why.contains("CountUnits")), "{state:?}");
+}

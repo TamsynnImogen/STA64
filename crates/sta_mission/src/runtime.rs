@@ -141,9 +141,13 @@ pub enum MissionEndState {
     Pending,
     /// The mission has ended by its own rules.
     Ended { won: bool },
-    /// Asked for, but on the strength of a query about an object that never
-    /// existed: neither a win nor a loss. The reason names what is missing.
+    /// A loss asked for after a tainted read ([`crate::api`], `taint.rs`): it is
+    /// not taken, and the mission goes on. The reason names what is missing.
     Blocked(String),
+    /// The mission has ended as won, by a win call made after a tainted read:
+    /// a win for the player and the campaign; the reason is kept so logs and
+    /// checks can tell it from a clean end.
+    HeldWin(String),
 }
 
 /// A mission script running as a [`Controller`].
@@ -593,26 +597,36 @@ impl MissionRuntime {
     pub fn mission_end(&self, tick: u64) -> MissionEndState {
         let mut c = self.inner.ctx.borrow_mut();
         // Once ended, the mission stays ended with the same outcome.
+        if let Some(why) = &c.held_win {
+            return MissionEndState::HeldWin(why.clone());
+        }
         if let Some(won) = c.ended {
             return MissionEndState::Ended { won };
         }
         let state = match &c.mission_end {
             None => MissionEndState::None,
-            Some(e) if e.blocked.is_some() => MissionEndState::Blocked(e.blocked.clone().unwrap_or_default()),
+            Some(e) if e.failed && e.blocked.is_some() => MissionEndState::Blocked(e.blocked.clone().unwrap_or_default()),
             // Due once mission time is past the end that stood when this tick began (`MissionEnd::at`): a
             // rule that fires every tick re-calls with the time of that tick and must not push it out for good.
             Some(e) => {
                 let due = e.at(tick);
-                // The record that decides is the one that stood when the tick began: if it was held back, so is the end
-                // (today a tainted read never clears, so it equals the newest record's flag; kept for when that changes).
-                if let Some(why) = &due.blocked {
-                    return MissionEndState::Blocked(why.clone());
+                // The record that decides is the one that stood when the tick began: a held-back loss is not taken even
+                // when a later call replaced it, a held-back win ends the mission like any win.
+                match &due.blocked {
+                    Some(why) if due.failed => MissionEndState::Blocked(why.clone()),
+                    _ if tick as f64 / sta_core::TICK_HZ as f64 <= due.time => MissionEndState::Pending,
+                    Some(why) => MissionEndState::HeldWin(why.clone()),
+                    None => MissionEndState::Ended { won: !due.failed },
                 }
-                if tick as f64 / sta_core::TICK_HZ as f64 > due.time { MissionEndState::Ended { won: !due.failed } } else { MissionEndState::Pending }
             }
         };
-        if let MissionEndState::Ended { won } = state {
-            c.ended = Some(won);
+        match &state {
+            MissionEndState::Ended { won } => c.ended = Some(*won),
+            MissionEndState::HeldWin(why) => {
+                c.ended = Some(true);
+                c.held_win = Some(why.clone());
+            }
+            _ => {}
         }
         state
     }
@@ -631,7 +645,7 @@ impl MissionRuntime {
         if self.inner.ctx.borrow().ended.is_some() || self.finished() {
             return false;
         }
-        if matches!(self.mission_end(tick), MissionEndState::Ended { .. }) {
+        if matches!(self.mission_end(tick), MissionEndState::Ended { .. } | MissionEndState::HeldWin(_)) {
             return false;
         }
         if self.eval::<bool>("return rawget(_G, '__sta64_outcome') ~= nil").unwrap_or(false) {

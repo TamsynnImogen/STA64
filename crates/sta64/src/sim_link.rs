@@ -351,7 +351,9 @@ impl SimLink {
     /// position and XZ heading, as floats for rendering. `None` once gone.
     pub fn interpolate(&self, id: EntityId, alpha: f32) -> Option<([f32; 3], [f32; 2])> {
         let now = self.curr.unit(id)?;
-        let then = self.prev.unit(id).unwrap_or(now);
+        // A craft transported between wormhole gates is not drawn on its way between them.
+        let moved_gate = self.curr.transit(id).is_some_and(|c| self.prev.transit(id).is_some_and(|p| p.gate != c.gate));
+        let then = self.prev.unit(id).filter(|_| !moved_gate).unwrap_or(now);
         let pos = Vec3::from(then.pos.to_f32()).lerp(Vec3::from(now.pos.to_f32()), alpha);
         let h = |u: &sta_sim::UnitView| Vec2::new(u.heading.0.to_f32(), u.heading.1.to_f32());
         let heading = h(then).lerp(h(now), alpha).normalize_or(h(now));
@@ -506,7 +508,9 @@ impl OrderKind {
         Some(match order {
             Order::Move { .. } => OrderKind::Move,
             Order::Stop { .. } => OrderKind::Stop,
-            Order::Attack { .. } => OrderKind::Attack,
+            // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
+            // read from the executable, static).
+            Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
             Order::Build { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
             Order::Special { .. } => OrderKind::Special,

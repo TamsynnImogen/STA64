@@ -83,7 +83,7 @@ fn existence_queries_keep_the_old_view_until_think_receives_removal() {
         .unwrap();
     let commands = rt.take_commands();
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Kill(id)));
+    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Remove(id)));
     let out = sim.step(&commands);
     assert!(out.view.unit(id).is_none());
 
@@ -168,7 +168,7 @@ fn object_calls_queue_commands_and_read_the_latest_snapshot() {
     );
     assert_eq!(
         (commands[3].player, &commands[3].kind),
-        (PlayerId::SCRIPT, &CommandKind::Edit(Edit::Kill(b)))
+        (PlayerId::SCRIPT, &CommandKind::Edit(Edit::Remove(b)))
     );
 
     let output = sim.step(&commands);
@@ -211,7 +211,6 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
         "A2.GetLocation(1, 2)",
         "A2.GetRealTeam(99999)",
         "A2.CraftCannotDie(1, 1)",
-        "A2.CraftCannotDie(99999, true)",
         "A2.RemoveObject(99999)",
         "A2.Cloak(99999)",
         "A2.Decloak(99999)",
@@ -238,6 +237,25 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
     );
     assert!(rt.eval::<()>(&format!("A2.RemoveObject({})", a.0)).is_err());
     assert!(rt.take_commands().is_empty());
+}
+
+#[test]
+fn health_and_immortality_on_a_dead_handle_do_nothing() {
+    let (sim, live, dying) = scene();
+    let mut view = (*sim.view()).clone();
+    view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = UnitFlags::DYING;
+    let cfg = MissionConfig { view: Some(view), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("dead.lua", "", 7, cfg);
+    for id in [0, dying.0, 99999] {
+        for script in [format!("A2.SetCurrentHealth({id}, 5)"), format!("A2.CraftCannotDie({id}, true)")] {
+            rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
+            assert!(rt.take_commands().is_empty() && rt.unsupported().is_empty(), "{script}");
+        }
+    }
+    assert!(rt.eval::<()>("A2.SetCurrentHealth(99999)").is_err());
+    assert!(rt.eval::<()>("A2.SetCurrentHealth(99999, 'x')").is_err());
+    rt.eval::<()>(&format!("A2.SetCurrentHealth({}, 5)", live.0)).unwrap();
+    assert_eq!(rt.take_commands().len(), 1);
 }
 
 #[test]

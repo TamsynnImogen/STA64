@@ -180,6 +180,18 @@ Refit's names (`fire.end obj=shooter`, `cloak.done obj=warbird`).
   asked for), `--sim-only` (no renderer: `MinimalPlugins`), `--clock bench`,
   `--ticks N` (run N ticks and exit), `--control stdio|socket` (the command
   channel). A `bench` cargo feature gates the bench edits.
+- **`sta64 --scene <ini> --install-root <root>` without `--headless`**: a normal
+  windowed match with the player's HUD, not the headless bench: the scene's
+  `Map=` is the map view's own BZN conversion (one idle seat per `Team=` its
+  `[Object.*]` name, the lowest playing; its race comes from its own objects'
+  ODF), `MapObjects=` applied to it, then the scene's objects and `Attack=`
+  orders placed on top (`map::build_scene_sim`, `sta_bench::run::Bench::from_sim`,
+  the same object-placement code the headless path uses, so the two agree
+  digest for digest) and the match runs at the wall clock like any other.
+  `Map=` is required (there is no empty map to show a HUD over); `Camera=` is
+  not applied (the match's own start-camera opens over the local seat's units,
+  as a skirmish's does). No AI: a scene's own `Attack=` is the only order
+  queued.
 - **Command channel**: a Bevy resource holding a queue of `BenchCommand`s,
   filled by the scene file at load, by stdin or a local socket in a live
   session, and by the runner. Answers go back one line per command and into
@@ -894,6 +906,40 @@ systems; `--perf-systems` names them), the usual cost of many separately-materia
 Regression guards that do not depend on the machine's speed: `rock.rs`' "rocks of one mesh share a
 material" (an asteroid field is a few draws, not one per rock) and `shadows.rs`' "the shadow pass is
 skipped when nothing needs it".
+
+### In the real game: the frame log
+
+`sta-bench perf` measures offscreen, without the HUD and menus. To see where the time goes in a
+real windowed match (HUD, input, the player's camera), set `STA64_FRAMELOG=<out>` (off unless set;
+`crates/sta64/src/bench/perf.rs`, `framelog`) and play. Each time the file `<out>.go` appears
+(`touch <out>.go` from another shell), the game deletes it and records the next
+`STA64_FRAMELOG_SECS` seconds (default 10) to `<out>.<n>.json`:
+
+- fps, frame time and the main world's CPU time (mean, p50, p95, max);
+- the render thread's wall time per frame: `render_prepare_ms` (extract commands to the start of
+  the render graph: prepare, queue, sort), `render_submit_ms` (graph, submit and present) and their
+  sum `render_ms`;
+- GPU time per pass with `STA64_FRAMELOG_GPU=1` (Bevy's render diagnostics);
+- entities and visible meshes, the load average, and `views`: every active camera (order, target,
+  size, MSAA, depth prepass, render layers) and the lights the clusters see;
+- per-system CPU times in a `--features perf-trace` build (as `--perf-systems`: shares, not
+  absolutes).
+
+A window is on the player's own desktop: agents do not start one on someone's session
+(headless only); the frame log is for a person playing, or a session on a separate display.
+
+### Builds for measuring: `perf-thin`
+
+A release build of `sta64` takes long to link (`lto = "thin"`, one codegen unit). The
+`perf-thin` profile (thin LTO, 16 codegen units, incremental) gives frame times within about 10% of
+release and rebuilds after a one-file change in minutes. It needs the incremental opt-in, since the
+wrapper otherwise turns incremental compilation off:
+
+```sh
+tools/agent-cargo --heavy --incremental build --profile perf-thin -p sta64 --features perf-trace
+```
+
+Compare two builds of the same profile; quote release numbers where they matter.
 
 ### Sim ticks
 

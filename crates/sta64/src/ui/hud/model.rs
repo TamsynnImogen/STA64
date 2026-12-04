@@ -270,6 +270,9 @@ pub enum Act {
     Target(TargetMode),
     /// An immediate supported special slot (including untargeted replace weapons).
     Special(u8),
+    /// Armada I's Orders-page Self Destruct: toggles the countdown of every own selected unit
+    /// that mounts a self-destruct, each at its own slot ([`commands::self_destruct_units`]).
+    SelfDestruct,
     /// UI-02's stop on the own selection.
     Stop,
     /// Station crew recovery from the player's pool.
@@ -309,8 +312,6 @@ pub enum UnitOrder {
 pub enum TargetMode {
     Move,
     Attack,
-    Patrol,
-    Guard,
     Mine,
     Rally,
     /// The stock COLONIZE command: pick a planet for the colony ships.
@@ -331,6 +332,10 @@ pub enum TargetMode {
     TradeDestination,
     /// A replace weapon whose authored `needTarget` requires a map pick.
     Special(u8),
+    /// The PATROL command: pick a point; each craft loops between where it was and that point.
+    Patrol,
+    /// The GUARD command: pick the unit to guard.
+    Guard,
 }
 
 /// How a button looks.
@@ -690,8 +695,6 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::OpenFormations => (vec!["b_form".into()], false),
         Act::Target(TargetMode::Move) => (vec!["b_move".into()], false),
         Act::Target(TargetMode::Attack) => (vec!["b_attack".into()], false),
-        Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
-        Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
         Act::Target(TargetMode::Rally) => (vec!["b_rally".into()], false),
         Act::Stop => (vec!["b_stop".into()], false),
         Act::Recrew => (vec!["b_recrew".into()], false),
@@ -705,11 +708,13 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::TradeSource) => (vec!["b_strade".into()], false),
         Act::Target(TargetMode::TradeDestination) => (vec!["b_etrade".into()], false),
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
+        Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
+        Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
         Act::Target(TargetMode::Special(_)) => (Vec::new(), false),
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) => (Vec::new(), false),
+        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -961,7 +966,8 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     if caps.transport {
         let mut b = button(14, &tr("Transport"), Act::Target(TargetMode::Transport), &tooltip_key("Transport"));
         // Shown in its stock place but greyed when the sim would refuse (no transporter crew, Armada I).
-        if !caps.transport_ready { b.look = Look::Locked; }
+        // A running transport can always be stopped, also once the crew is at the floor.
+        if !caps.transport_ready && super::commands::rail_transport(feed).stop.is_empty() { b.look = Look::Locked; }
         out.push(b);
     }
     if caps.repair {
@@ -1192,6 +1198,24 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
         }
         _ => None,
     }
+}
+
+/// Every command a button's press puts in the queue: [`command`]'s one, or for
+/// [`Act::SelfDestruct`] one `Order::Special` per distinct slot among the own selected units
+/// that mount a self-destruct and may toggle it now (the sim toggles each unit on its own).
+pub fn press_commands(feed: &HudFeed, act: &Act) -> Vec<(CommandKind, Vec<EntityId>)> {
+    let Act::SelfDestruct = act else { return command(feed, act).into_iter().collect() };
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    let mut by_slot: std::collections::BTreeMap<u8, Vec<EntityId>> = std::collections::BTreeMap::new();
+    for (id, slot) in commands::self_destruct_units(feed) {
+        if sta_sim::specials::a2_special_ready(&feed.view, db, id, slot) {
+            by_slot.entry(slot).or_default().push(id);
+        }
+    }
+    by_slot.into_iter().map(|(slot, units)| (
+        CommandKind::Order(Order::Special { units: units.clone(), slot, target: sta_sim::command::Target::None }),
+        units,
+    )).collect()
 }
 
 // ---- the resources strip ----------------------------------------------------

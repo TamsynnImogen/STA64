@@ -58,7 +58,7 @@ pub(super) struct StockState {
     info: Option<Info>,
     /// Armada I: the `game_cfg.h` slot map and the extra info values drawn (UI-19).
     slots: Option<ButtonSlots>,
-    a1_shape: Option<a1::info::Shape>,
+    a1_shape: Vec<a1::info::Shape>,
     grid: Vec<Button>,
     page: Page,
     build_page: usize,
@@ -462,7 +462,8 @@ fn spawn_button(
         colors.disabled = meta.disabled.unwrap_or(colors.disabled);
         colors.active = meta.active.unwrap_or(colors.active);
     }
-    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode));
+    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode))
+        || b.act == Act::Target(TargetMode::Transport) && feed.is_some_and(|f| super::commands::rail_transport(f).lit);
     let mut tip = Tooltip::new(b.tip.clone());
     if let Some(v) = &b.verbose {
         tip = tip.verbose(v.clone());
@@ -642,7 +643,7 @@ pub(super) fn refresh(
     }
     let now = model::info(&feed);
     let variant = layout.info_variant(&now);
-    let a1_shape = a1.then(|| a1::info::extra(&feed).map(|e| e.shape(&state.info_style))).flatten();
+    let a1_shape = if a1 { a1::info::shapes(&feed, &state.info_style) } else { Vec::new() };
     let structural = state
         .info
         .as_ref()
@@ -796,11 +797,18 @@ pub(super) fn active(
             Act::NativeOrder(odf) => state.native.commands.get(odf)
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
+            Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
             Act::Target(mode) => hud.targeting == Some(*mode),
             // Lit when every selected unit that takes a level is at this one.
             Act::Alert(level) => {
                 let units = super::commands::alert_units(&feed, &feed.own_selection());
                 !units.is_empty() && units.into_iter().all(|id| super::commands::alert_level(&feed, id) == *level)
+            }
+            // Pressed while every selected unit that mounts one counts down (read from the
+            // executable, static).
+            Act::SelfDestruct => {
+                let units = super::commands::self_destruct_units(&feed);
+                !units.is_empty() && units.into_iter().all(|(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot))
             }
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)

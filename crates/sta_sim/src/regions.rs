@@ -22,15 +22,25 @@
 
 use sta_content::{Region, RegionKind, RegionShape};
 
+pub(crate) mod state;
+pub use state::RegionState;
+
 use crate::Sim;
 use crate::spatial::{Solid, push_from_solid};
 use sta_core::Fixed;
 
 /// The obstacles among `regions`, in map order.
 pub fn solids(regions: &[Region]) -> Vec<Solid> {
+    solids_where(regions, |_| true)
+}
+
+/// The obstacles among `regions` whose index passes `keep`, in map order.
+pub fn solids_where(regions: &[Region], keep: impl Fn(usize) -> bool) -> Vec<Solid> {
     regions
         .iter()
-        .filter(|r| r.kind == RegionKind::AsteroidField)
+        .enumerate()
+        .filter(|(i, r)| r.kind == RegionKind::AsteroidField && keep(*i))
+        .map(|(_, r)| r)
         .filter_map(|r| match r.shape {
             RegionShape::Sphere { centre, radius } => Some(Solid::Sphere { centre, radius }),
             RegionShape::Box { min, max } => Some(Solid::Box { min, max }),

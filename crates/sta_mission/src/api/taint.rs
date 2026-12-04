@@ -2,7 +2,8 @@
 //!
 //! STA64 can run a mission and still not do something the original does: an
 //! order with no seam, an edit the sim rejects, a spawn that fails. A mission
-//! end that follows from such a deviation is neither a win nor a loss. This
+//! loss that follows from such a deviation is not taken, and a win that does is
+//! marked as one ([`crate::api::a2`] `mission_end.rs`). This
 //! module follows the deviation, per object, instead of treating every
 //! unsupported call as poison.
 //!
@@ -20,6 +21,9 @@
 //!   what is already true, and an ownerless handle would taint every team-wide count (it blocked a
 //!   won mission's end). Every other call naming a gone object taints as before, by default. STA64's
 //!   own reasoning, INTERIM, not measured on the original.
+//!   A second closed list (#1445): a call that only changes what the player sees (the camera,
+//!   cineractive shots, titles, minimap messages; `PRESENTATION_ONLY`) taints nothing when it
+//!   fails, since no object, team or count can differ because of it. STA64's own reasoning, INTERIM.
 //! * A read (`Is...`, `Count...`, `Get...`, `Does...`) that is itself a gap call
 //!   gave no answer, so it is a tainted read.
 //! * A gap call that should have returned a handle (`BuildObject`,
@@ -30,10 +34,10 @@
 //!   a tainted handle, or a handle that never existed (0, never in a view)
 //!   while a handle-producing call has been a gap, or, for a team-wide count,
 //!   when a tainted handle belongs to a team the count covers.
-//! * `SucceedMission` / `FailMission` are blocked when a tainted read came
+//! * `SucceedMission` / `FailMission` are held back when a tainted read came
 //!   before the call. Reads are not tied to the rule that made the call, so
 //!   this over-blocks: a tainted read in an unrelated rule blocks a real end.
-//!   It never reports a win or a loss that rests on a tainted read it saw.
+//!   It never reports a loss, or a clean win, that rests on a tainted read it saw.
 //!
 //! * A gap call that changes the world with no object to name (`SetRelation`,
 //!   `SetPerceivedTeam`) taints every later read.
@@ -75,8 +79,9 @@ use super::{Ctx, Shared};
 
 #[derive(Default)]
 pub(crate) struct Taint {
-    /// Tainted handles and the owner each had when it was tainted.
-    handles: BTreeMap<EntityId, Option<PlayerId>>,
+    /// Tainted handles: the owner each had when it was tainted, and the call that tainted it
+    /// first (so a held-back end names the kind of call it rests on).
+    handles: BTreeMap<EntityId, (Option<PlayerId>, String)>,
     /// The first gap call that changes the world with no object to name.
     world_gap: Option<String>,
     /// The first gap call that should have produced a handle.
@@ -87,6 +92,26 @@ pub(crate) struct Taint {
 
 /// The calls whose failure on an object that is already gone taints nothing (closed list, see [`Ctx::gap`]).
 const GONE_OBJECT_OK: &[&str] = &["RemoveObject"];
+
+/// Calls that only change what the player sees or hears: the camera, the cineractive shots, titles,
+/// subtitles and minimap messages (#1445). None of them moves, orders, edits, spawns or removes an
+/// object, so when one fails no object, team or count can differ from the original's: it taints
+/// nothing (a failed one left a won mission held back by a team-wide count over the object its
+/// shot looked at). Closed list; a call not on it taints as before, by default. STA64's own
+/// reasoning, INTERIM (not measured on the original). Calls that hold a script step (fades,
+/// `CineractiveStart`, sounds, movies) are not here: their failure can change when later steps run.
+const PRESENTATION_ONLY: &[&str] = &[
+    "CenterCamera",
+    "SetCameraZoom",
+    "CineractiveShot",
+    "CineractiveCameraOffset",
+    "CineractiveConstantSpeed",
+    "ShowTitle",
+    "ShowSubtitle",
+    "RemoveTitle",
+    "RemoveSubtitle",
+    "MinimapMessage",
+];
 
 /// Calls whose result is an object handle.
 fn yields_handle(name: &str) -> bool {
@@ -137,6 +162,9 @@ impl Taint {
 impl Ctx {
     /// A call named `name` did not do what the original does; taint its handles.
     pub fn gap(&mut self, name: &str, args: &[Value]) {
+        if PRESENTATION_ONLY.contains(&name) {
+            return;
+        }
         for (i, v) in args.iter().enumerate() {
             let Value::Integer(n) = v else { continue };
             if *n <= 0 || ((i > 0 || team_first(name)) && *n <= 8) || (i == 0 && name == "CommandAllShips") || (i == 1 && resource_write(name)) {
@@ -161,7 +189,7 @@ impl Ctx {
                 continue;
             }
             let owner = self.unit(id).map(|u| u.owner);
-            self.taint.handles.entry(id).or_insert(owner);
+            self.taint.handles.entry(id).or_insert_with(|| (owner, name.to_owned()));
         }
         if world_effect(name) && self.taint.world_gap.is_none() {
             self.taint.world_gap = Some(name.to_owned());
@@ -190,8 +218,8 @@ impl Ctx {
     pub fn note_query(&self, id: EntityId, call: &'static str) {
         if let Some(gap) = &self.taint.world_gap {
             self.tainted_read(call, format!("on object {} after {gap} was a gap", id.0));
-        } else if self.taint.handles.contains_key(&id) {
-            self.tainted_read(call, format!("on object {} that a failed call named", id.0));
+        } else if let Some((_, by)) = self.taint.handles.get(&id) {
+            self.tainted_read(call, format!("on object {} that a failed call ({by}) named", id.0));
         } else if self.unit(id).is_none()
             && !self.seen.contains(&id)
             && let Some(gap) = &self.taint.handle_gap
@@ -206,12 +234,12 @@ impl Ctx {
             self.tainted_read(call, format!("after {gap} was a gap"));
             return;
         }
-        let hit = self.taint.handles.values().any(|o| match (owner, o) {
+        let hit = self.taint.handles.values().find(|(o, _)| match (owner, o) {
             (None, _) | (_, None) => true,
             (Some(a), Some(b)) => a == *b,
         });
-        if hit && !self.taint.handles.is_empty() {
-            self.tainted_read(call, "over a team that has an object a failed call named".to_owned());
+        if let Some((_, by)) = hit {
+            self.tainted_read(call, format!("over a team that has an object a failed call ({by}) named"));
         }
     }
 }

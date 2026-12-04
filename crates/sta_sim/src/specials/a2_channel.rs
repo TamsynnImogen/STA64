@@ -63,6 +63,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
             )
+            || self.assimilation_refused(rule, channel.target)
         {
             return false;
         }

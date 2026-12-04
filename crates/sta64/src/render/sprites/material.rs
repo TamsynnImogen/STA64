@@ -19,9 +19,12 @@
 //! Rules every writer of a slot keeps (each one guards against drawing a stale colour):
 //! - a slot is written in the same frame it is handed out: a reused slot still holds the colour of
 //!   the node released from it, a new one is zero, and `animate` writes only on change;
-//! - the slot always holds [`linear`] of the node's [`SpriteState::colour`]: `animate` writes both
-//!   together, also while the node is demoted, and a node coming back to its look has its slot
-//!   written again;
+//! - the slot holds [`linear`] of the node's [`SpriteState::colour`] in every frame a view sees the
+//!   node: `animate` writes both together, also while the node is demoted, and a node coming back to
+//!   its look has its slot written again. For a node no view saw in the frame before, `animate`
+//!   writes the state and leaves the slot to [`write_seen_slots`], which writes it after visibility
+//!   in the first frame a view sees the node, extracted in that frame (S5 as amended, #1457); a node
+//!   no view sees is in no phase, so what its slot holds meanwhile is drawn nowhere;
 //! - a cut-out look's slot holds alpha exactly 1: the prepass discards on the look's own alpha,
 //!   which knows nothing of the slot, so a cut-out node that fades (alpha below 1) is demoted to a
 //!   private material instead of fading through its slot. Sprite colours carry no alpha of their
@@ -202,6 +205,19 @@ impl SpriteSlots {
         }
     }
 
+    /// [`write`](Self::write) without the asset's change tracking, for a write after `PostUpdate`'s
+    /// asset events (`AssetEventSystems`): the caller sends the `Modified` event itself, so the write is
+    /// still extracted in this frame. Returns the buffer's id if anything was written.
+    pub fn write_untracked<'a>(&self, buffers: &mut Assets<ShaderBuffer>, writes: impl IntoIterator<Item = (&'a MeshTag, [f32; 4])>) -> Option<AssetId<ShaderBuffer>> {
+        let mut writes = writes.into_iter().peekable();
+        writes.peek()?;
+        let slots = buffers.get_mut_untracked(&self.buffer)?.cast_slice_mut::<[f32; 4]>()?;
+        for (tag, colour) in writes {
+            slots[tag.value as usize] = colour;
+        }
+        Some(self.buffer.id())
+    }
+
     /// The colour a slot holds.
     #[cfg(test)]
     pub fn read(&self, buffers: &Assets<ShaderBuffer>, tag: &MeshTag) -> Option<[f32; 4]> {
@@ -368,17 +384,73 @@ pub(crate) fn mark_seen_changes(
     }
 }
 
+/// Nodes whose slot is behind their [`SpriteState`] (S5 as amended, #1457): `animate` changed the
+/// state of a node no view saw in the frame before and left the slot; [`write_seen_slots`] writes it in
+/// the first frame a view sees the node. A node whose slot `animate` writes leaves the set.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct StaleSlots(bevy::ecs::entity::EntityHashSet);
+
+impl StaleSlots {
+    pub(crate) fn insert(&mut self, node: Entity) {
+        self.0.insert(node);
+    }
+
+    pub(crate) fn remove(&mut self, node: Entity) {
+        self.0.remove(&node);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// Writes the slot of each stale node ([`StaleSlots`]) that a view sees this frame, from its state, and
+/// drops nodes that are gone or no longer adopted. Ordered as [`mark_seen_changes`]: after every writer
+/// of [`ViewVisibility`], so the node's flag is final, and after this frame's asset events were sent
+/// (`AssetEventSystems`), where a tracked write's event would wait a frame: the buffer is written
+/// untracked and its `Modified` event sent here, so the render world's extraction reads it in this
+/// frame and re-uploads the buffer, as for a write in `Update`.
+pub(crate) fn write_seen_slots(
+    mut stale: ResMut<StaleSlots>,
+    nodes: Query<(&ViewVisibility, &SpriteState)>,
+    slots: Option<Res<SpriteSlots>>,
+    buffers: Option<ResMut<Assets<ShaderBuffer>>>,
+    // Optional with the buffers and the slots: tests without them add [`adoption`] alone.
+    events: Option<MessageWriter<AssetEvent<ShaderBuffer>>>,
+    mut writes: Local<Vec<(MeshTag, [f32; 4])>>,
+) {
+    if stale.0.is_empty() {
+        return;
+    }
+    writes.clear();
+    stale.0.retain(|&node| match nodes.get(node) {
+        Ok((seen, st)) if seen.get() => {
+            writes.push((st.tag.clone(), linear(st.colour)));
+            false
+        }
+        Ok(_) => true,
+        Err(_) => false,
+    });
+    if let (Some(slots), Some(mut buffers), Some(mut events)) = (slots, buffers, events)
+        && let Some(id) = slots.write_untracked(&mut buffers, writes.iter().map(|(tag, c)| (tag, *c)))
+    {
+        events.write(AssetEvent::Modified { id });
+    }
+}
+
 /// The adoption and release observers, the looks' table and the parity mark (in
 /// [`SpriteMaterialPlugin`]; tests without rendering add them on their own).
 pub(crate) fn adoption(app: &mut App) {
     use bevy::camera::visibility::VisibilitySystems;
     app.init_resource::<SpriteLooks>()
         .init_resource::<ParityMarks>()
+        .init_resource::<StaleSlots>()
         .add_observer(adopt)
         .add_observer(release)
         .add_systems(
             PostUpdate,
-            mark_seen_changes
+            (mark_seen_changes, write_seen_slots.after(bevy::asset::AssetEventSystems))
                 .after(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
                 .before(bevy::mesh::mark_3d_meshes_as_changed_if_their_assets_changed),
         );

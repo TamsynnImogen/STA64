@@ -1,0 +1,121 @@
+//! #1485: nebulae a mission moved or removed (`regions::state`), on authored data only.
+
+use std::sync::Arc;
+
+use sta_content::{MapDef, RegionKind, RegionShape};
+use sta_core::{Fixed, PlayerId, TeamId};
+
+use super::tests::{content, neb, put, run, sim_with, v};
+use crate::{Sim, WorldSource};
+use crate::command::{Command, CommandKind, Edit, RegionEdit};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+
+fn edit(sim: &mut Sim, e: RegionEdit) -> bool {
+    let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Region(e)) }]);
+    !out.events.iter().any(|ev| matches!(ev, crate::event::SimEvent::Rejected { .. }))
+}
+
+/// The hull a unit loses over a second from now.
+fn loss(sim: &mut Sim, id: sta_core::EntityId) -> Fixed {
+    let before = sim.unit(id).unwrap().hull[0];
+    run(sim, 30);
+    before - sim.unit(id).unwrap().hull[0]
+}
+
+/// A damaging nebula at (1000, 1000), radius 200, then an asteroid field.
+fn world() -> Sim {
+    let field = sta_content::Region { kind: RegionKind::AsteroidField, odf: "fx_moon".into(), shape: RegionShape::Sphere { centre: v(6000, 6000), radius: Fixed::from_int(100) } };
+    sim_with(vec![neb("fx_burn", v(1000, 1000), 200), field], content(false))
+}
+
+#[test]
+fn removing_a_nebula_never_moved_ends_its_effect() {
+    let mut sim = world();
+    let craft = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    assert!(loss(&mut sim, craft) > Fixed::ZERO, "the nebula burns");
+    assert!(edit(&mut sim, RegionEdit::Remove(0)));
+    run(&mut sim, 1);
+    assert_eq!(loss(&mut sim, craft), Fixed::ZERO, "removed: no effect left");
+    assert!(sim.view().region_rows.iter().any(|(i, r)| *i == 0 && r.removed));
+}
+
+#[test]
+fn a_moved_nebula_acts_where_the_map_placed_it() {
+    let mut sim = world();
+    let home = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    let away = put(&mut sim, "fx_cruiser", 1, v(3000, 3000));
+    assert!(edit(&mut sim, RegionEdit::Move(0, v(3000, 3000))));
+    assert!(loss(&mut sim, home) > Fixed::ZERO, "the effect stays at the map position");
+    assert_eq!(loss(&mut sim, away), Fixed::ZERO, "only the drawing moved");
+    assert_eq!(sim.view().region_rows, [(0, crate::RegionState { removed: false, drawn: v(3000, 3000) })]);
+}
+
+#[test]
+fn removing_a_moved_nebula_leaves_its_effect_at_both_places() {
+    let mut sim = world();
+    let home = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    let away = put(&mut sim, "fx_cruiser", 1, v(3000, 3000));
+    let clear = put(&mut sim, "fx_cruiser", 1, v(5000, 1000));
+    assert!(edit(&mut sim, RegionEdit::Move(0, v(3000, 3000))));
+    assert!(edit(&mut sim, RegionEdit::Remove(0)));
+    let (h, a, c) = (loss(&mut sim, home), loss(&mut sim, away), loss(&mut sim, clear));
+    assert!(h > Fixed::ZERO, "the map position still burns");
+    assert!(a > Fixed::ZERO, "the last drawn position burns too");
+    assert_eq!(c, Fixed::ZERO);
+    assert_eq!(sim.view().region_rows, [(0, crate::RegionState { removed: true, drawn: v(3000, 3000) })]);
+}
+
+#[test]
+fn a_region_edit_needs_a_nebula_still_there() {
+    let mut sim = world();
+    assert!(!edit(&mut sim, RegionEdit::Remove(1)), "an asteroid field");
+    assert!(!edit(&mut sim, RegionEdit::Move(1, v(0, 0))), "an asteroid field");
+    assert!(!edit(&mut sim, RegionEdit::Remove(2)), "no such region");
+    assert!(edit(&mut sim, RegionEdit::Remove(0)));
+    assert!(!edit(&mut sim, RegionEdit::Remove(0)), "already removed");
+    assert!(!edit(&mut sim, RegionEdit::Move(0, v(0, 0))), "removed");
+}
+
+#[test]
+fn region_state_is_saved_hashed_and_replayed() {
+    let mut sim = world();
+    let before = sim.digest();
+    let untouched = Sim::from_snapshot(&sim.snapshot(), Some(content(false))).unwrap();
+    assert_eq!(untouched.digest(), before, "no rows: the digest is as before");
+    assert!(edit(&mut sim, RegionEdit::Move(0, v(3000, 3000))));
+    let moved = sim.digest();
+    assert_ne!(moved, before);
+    assert!(edit(&mut sim, RegionEdit::Remove(0)));
+    assert_ne!(sim.digest(), moved);
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(content(false))).unwrap();
+    assert_eq!(restored.region_states, sim.region_states);
+    assert_eq!(restored.digest(), sim.digest());
+    // Format 65 has no record: it loads with no rows.
+    let old = Sim::from_snapshot(&crate::snapshot::without_region_states(&sim.snapshot()), Some(content(false))).unwrap();
+    assert!(old.region_states.is_empty());
+
+    // A replay carries the edits and the map's nebula labels.
+    let mut map = MapDef::empty();
+    map.regions = vec![neb("fx_burn", v(1000, 1000), 200)];
+    map.region_labels = vec![sta_content::RegionLabel { region: 0, label: "Cloud".into() }];
+    let setup = GameSetup {
+        seed: 3,
+        map: Arc::new(map),
+        content: content(false),
+        players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle }],
+        options: GameOptions::default(),
+    };
+    let mut rec = crate::replay::Recorder::new(&setup);
+    let cmd = |e| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Region(e)) };
+    rec.step(&[cmd(RegionEdit::Move(0, v(2000, 2000)))]);
+    rec.step(&[cmd(RegionEdit::Remove(0))]);
+    for _ in 0..30 {
+        rec.step(&[]);
+    }
+    let digest = rec.sim().digest();
+    let replay = crate::replay::Replay::decode(&rec.finish().encode()).unwrap();
+    assert_eq!(replay.map.region_labels, [sta_content::RegionLabel { region: 0, label: "Cloud".into() }]);
+    let played = replay.play(content(false)).unwrap();
+    assert_eq!(played.digest(), digest);
+    assert!(played.region_states.is_removed(0));
+}

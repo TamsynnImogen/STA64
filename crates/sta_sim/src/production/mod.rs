@@ -724,7 +724,7 @@ impl Production {
                                 launch::Launch { pos, heading, exit: None }
                             }
                             Some(b) if portal.is_some() => launch::through_wormhole(b, pos, heading),
-                            Some(b) if !evolves => launch::place(b, pos, heading),
+                            Some(b) if !evolves => launch::from_yard(db, b, pos, heading),
                             _ => launch::Launch { pos, heading, exit: None },
                         };
                         let mut unit = Entity::from_def(d, db.features(), owner, out.pos, out.heading);
