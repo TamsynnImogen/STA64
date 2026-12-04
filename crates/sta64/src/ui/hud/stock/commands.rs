@@ -23,6 +23,9 @@ pub struct NativeCommand {
     pub preferred: Option<[usize; 2]>,
     pub menu: Option<String>,
     pub source: Vec<String>,
+    pub source_not: Vec<String>,
+    pub source_any: bool,
+    pub needs_target: bool,
     /// Native integer argument used by resource trade commands.
     pub param: Option<i32>,
     pub tooltip: Option<String>,
@@ -156,6 +159,9 @@ impl NativeCommands {
                     preferred: preferred(&odf),
                     menu,
                     source: odf.get_strs("source").into_iter().map(str::to_ascii_lowercase).collect(),
+                    source_not: odf.get_strs("sourceNot").into_iter().map(str::to_ascii_lowercase).collect(),
+                    source_any: odf.get_bool("sourceTypeOr").unwrap_or(false),
+                    needs_target: odf.get_bool("needsTarget").unwrap_or(false),
                     param: odf.get("param").and_then(|value| value.trim().parse().ok()),
                     tooltip: odf.get_str("tooltip").map(str::to_owned),
                     verbose: odf.get_str("verbose").or_else(|| odf.get_str("verboseTooltip")).map(str::to_owned),
@@ -230,7 +236,7 @@ mod tests {
         let install = Install::new("layered");
         install.file("Data/odf/commands/allcommands.odf", "commandNames =\n \"attack.odf\" \"move\" \"buydil\"\n \"missing\"\n")
             .file("Data/odf/commands/attack.odf", "#include \"basebutton.odf\"\ncommandName = \"ATTACK\"\nbuttonName = \"attack_old\"\npreferredPosition = 1 2 0 0\n")
-            .file("Data/odf/other/basebutton.odf", "tooltip = \"Base tooltip\"\ncolorNormal = 0.1 0.2 0.3\n")
+            .file("Data/odf/other/basebutton.odf", "tooltip = \"Base tooltip\"\ncolorNormal = 0.1 0.2 0.3\nsource = \"SHIP\" \"FACILITY\"\nsourceNot = \"PLANET\"\nsourceTypeOr = 1\n")
             .file("Data/odf/commands/move.odf", "commandName = \"MOVE\"\nbuttonName = \"b_move\"\nmenu = \"Orders\"\n")
             .file("Data/odf/commands/buydil.odf", "commandName = \"BUY_RESOURCE\"\nparam = 2\n")
             .file("Data/Mods/Child/info.ini", "[Mod]\nName=Child\n")
@@ -242,6 +248,9 @@ mod tests {
         assert_eq!(attack.tooltip.as_deref(), Some("Base tooltip"));
         assert_eq!(attack.button, "attack_new");
         assert_eq!(attack.preferred, Some([1, 2]));
+        assert_eq!(attack.source, ["ship", "facility"]);
+        assert_eq!(attack.source_not, ["planet"]);
+        assert!(attack.source_any);
         assert_eq!(attack.normal, Some(Color::srgba(0.1, 0.2, 0.3, 1.0)));
         assert_eq!(attack.hovered, Some(Color::srgba(0.2, 0.4, 0.6, 0.8)));
         assert_eq!(attack.sprite_names(), ["b_attack_new", "attack_new"]);

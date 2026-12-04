@@ -486,7 +486,7 @@ fn press(
         let Ok(GridCell(act)) = cells.get(*e) else {
             continue;
         };
-        clicked_order |= matches!(act, Act::Order(_) | Act::Target(_));
+        clicked_order |= matches!(act, Act::Order(_) | Act::Target(_) | Act::NativeOrder(_));
         if let Act::Special(slot) | Act::Target(TargetMode::Special(slot)) = act {
             clicked_special_slot = Some(*slot);
         }
@@ -500,7 +500,7 @@ fn press(
                 state.placing = None;
                 state.targeting = None;
             }
-            Act::Target(mode) if target_mode_available(&feed, *mode) => {
+            Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, act), *mode) => {
                 arm_order(&mut state, &mut notices, *mode);
             }
             Act::Target(TargetMode::Transport) => {
@@ -540,7 +540,7 @@ fn press(
                 {
                     clicked_pd_slot = Some(*slot);
                 }
-                if let Some(order) = command(&feed, other) {
+                if let Some(order) = command(&stock::action_feed(stock.as_deref(), &feed, other), other) {
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
@@ -565,9 +565,11 @@ fn press(
         if let Some((action, act)) = actions.into_iter().find(|(action, _)| bindings.game_just_pressed(*action, command_profile, keys)) {
             match act {
                 Act::OpenOrders => state.page = Page::Orders,
-                Act::Target(mode) if target_mode_available(&feed, mode) => arm_order(&mut state, &mut notices, mode),
+                Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode)), mode) => {
+                    arm_order(&mut state, &mut notices, mode);
+                }
                 other => {
-                    if let Some(order) = command(&feed, &other) {
+                    if let Some(order) = command(&stock::action_feed(stock.as_deref(), &feed, &other), &other) {
                         state.placing = None;
                         state.targeting = None;
                         issue_command(order, &mut queue, &mut issued, &mut targets);
@@ -655,10 +657,11 @@ fn place_on_click(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    (profile, strings, minimap): (
+    (profile, strings, minimap, stock): (
         Option<Res<crate::ui::profile::UiProfile>>,
         Option<Res<crate::ui::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
+        Option<Res<stock::StockState>>,
     ),
 ) {
     // A right press on the minimap's square is the command button there (it aims the armed command
@@ -677,6 +680,7 @@ fn place_on_click(
         return;
     }
     if let Some(mode) = state.targeting {
+        let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
         if !target_mode_available(&feed, mode) {
             state.targeting = None;
             return;
@@ -822,6 +826,7 @@ fn armed_from_minimap(
     mut notices: MessageWriter<Notice>,
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     strings: Option<Res<crate::ui::i18n::Strings>>,
+    stock: Option<Res<stock::StockState>>,
 ) {
     let points: Vec<Vec2> = clicks
         .read()
@@ -835,6 +840,7 @@ fn armed_from_minimap(
     let plain = keys.as_deref().is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db);
     for at in points {
         if let Some(mode) = state.targeting {
+            let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
             if !target_mode_available(&feed, mode) {
                 state.targeting = None;
                 return;
@@ -885,7 +891,7 @@ pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
         TargetMode::Colonize => Some(A::Colonize),
         TargetMode::Transport => Some(A::Transport),
         TargetMode::TransportAttack => Some(A::TransportAttack),
-        TargetMode::Repair => Some(A::RepairOther),
+        TargetMode::Repair | TargetMode::RepairOther => Some(A::RepairOther),
         TargetMode::TradeSource => Some(A::StartTrade),
         TargetMode::TradeDestination => Some(A::EndTrade),
         TargetMode::Rally => Some(A::SetRallyPoint),
@@ -917,11 +923,13 @@ fn armed_cursor(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
+    stock: Option<Res<stock::StockState>>,
 ) {
     if state.targeting.is_none() && state.placing.is_none() { return; }
     if pointer.0 { wanted.0 = crate::ui::cursor::DEFAULT; return; }
     let Some(a) = aim.0 else { wanted.0 = crate::ui::cursor::DEFAULT; return };
     if let Some(mode) = state.targeting {
+        let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
         wanted.0 = armed_cursor_name(mode, order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)).is_some());
     } else if let Some(armed) = state.placing.as_ref() {
         let valid = feed.view.unit(armed.builder)
@@ -932,10 +940,23 @@ fn armed_cursor(
     }
 }
 
+fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::UnitView) -> bool {
+    unit.owner == feed.player && model::finished(unit) && unit.hull[0] > sta_sim::Fixed::ZERO
+        && !unit.flags.contains(UnitFlags::DYING) && feed.def(unit).is_some_and(|def| match mode {
+            TargetMode::Guard | TargetMode::Patrol => commands::can_move(def, unit),
+            TargetMode::RepairOther => def.class.0 == "repairship",
+            _ => false,
+        })
+}
+
 fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
+    if matches!(mode, TargetMode::Guard | TargetMode::Patrol | TargetMode::RepairOther) {
+        return feed.selected_units().into_iter().any(|unit| target_user(feed, mode, unit));
+    }
     let c = commands::shared(feed);
     match mode {
-        TargetMode::Move | TargetMode::Patrol | TargetMode::Guard => c.move_order,
+        TargetMode::Move => c.move_order,
+        TargetMode::Guard | TargetMode::Patrol | TargetMode::RepairOther => unreachable!("handled above"),
         TargetMode::Attack => c.attack,
         TargetMode::Mine => c.mine,
         TargetMode::Rally => c.rally,
@@ -975,6 +996,9 @@ fn target_order(
 ) -> Option<(Vec<Order>, Vec<EntityId>)> {
     if !target_mode_available(feed, mode) { return None; }
     let mut ids = feed.own_selection();
+    if matches!(mode, TargetMode::Guard | TargetMode::Patrol | TargetMode::RepairOther) {
+        ids.retain(|&id| feed.view.unit(id).is_some_and(|u| target_user(feed, mode, u)));
+    }
     let orders = match mode {
         TargetMode::Move => {
             // One order for the whole selection: the sim's group record places the craft (the client sends no offsets).
@@ -1085,6 +1109,19 @@ fn target_order(
             if target.is_some() && yard.is_none() && point.is_none() { return None; }
             ids = ships.clone();
             vec![Order::Repair { units: ships, yard }]
+        }
+        TargetMode::RepairOther => {
+            let target = target?;
+            let unit = feed.view.unit(target)?;
+            if !sta_sim::context::is_friend(&feed.view, feed.player, unit.owner)
+                || unit.hull[0] <= sta_sim::Fixed::ZERO || unit.flags.contains(UnitFlags::DYING)
+                || !feed.def(unit).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft)
+            {
+                return None;
+            }
+            ids.retain(|&id| id != target);
+            if ids.is_empty() { return None; }
+            vec![Order::Repair { units: ids.clone(), yard: Some(target) }]
         }
         TargetMode::Decommission => {
             // A yard under the cursor is the one asked for; anywhere else the sim picks, or recycles in place.

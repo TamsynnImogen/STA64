@@ -320,6 +320,8 @@ pub enum TargetMode {
     TransportAttack,
     /// The stock REPAIR command: pick a repair yard, or anywhere for the best one (SIM-40).
     Repair,
+    /// A repair ship's beam, aimed at a friendly ship.
+    RepairOther,
     /// The stock DECOMMISSION command: pick a yard, or anywhere for the best one or in place (SIM-45).
     Decommission,
     /// Select a trading station as a cargo ship's trade source.
@@ -698,6 +700,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Transport) => (vec!["b_transport".into()], false),
         Act::Target(TargetMode::TransportAttack) => (vec!["b_capture".into()], false),
         Act::Target(TargetMode::Repair) | Act::Order(UnitOrder::Repair) => (vec!["b_repair".into()], false),
+        Act::Target(TargetMode::RepairOther) => (vec!["b_repOther".into()], false),
         Act::Target(TargetMode::TradeSource) => (vec!["b_strade".into()], false),
         Act::Target(TargetMode::TradeDestination) => (vec!["b_etrade".into()], false),
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
@@ -2219,6 +2222,7 @@ mod tests {
             odf: "cancelbuild.odf".into(), command: "NONE".into(), button: "b_cancel".into(),
             preferred: Some([0, 3]), menu: None, source: Vec::new(), param: None, tooltip: None, verbose: None,
             normal: None, hovered: None, pressed: None, disabled: None, active: None,
+            ..Default::default()
         });
         native
     }
