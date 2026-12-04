@@ -1050,7 +1050,7 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    for call in ["pcall(A2.SetCurrentHealth, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
+    for call in ["pcall(A2.Cloak, 4)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::HeldWin(_)), "{call}");
     }
