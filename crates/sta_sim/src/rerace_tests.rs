@@ -46,7 +46,7 @@ fn content(max_crew: Option<i64>) -> Arc<ContentDb> {
     base.crew_gain = n(3000);
     b = b.unit(base);
     let rules = Rules::default()
-        .with_crew(CrewRules { starting_capacity: Some(250), max_crew, races: vec![("fx".into(), n(4))] })
+        .with_crew(CrewRules { starting_capacity: Some(250), max_crew, clamps_stock: false, races: vec![("fx".into(), n(4))] })
         .with_seat_races(vec![
             // As the race ODF's float: `0.24f` is a hair under 0.24.
             ("alt".into(), SeatRaceRule { officer_multiplier: f(0.24f32 as f64), latinum_scale: Fixed::ONE }),

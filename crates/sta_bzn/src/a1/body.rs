@@ -286,6 +286,8 @@ pub struct A1TeamStart {
     pub dilithium: f32,
     /// The team's crew stock.
     pub crew: f32,
+    /// The most crew the team's stock can hold.
+    pub max_crew: f32,
     /// The team's officer limit.
     pub officers: i32,
 }
@@ -295,10 +297,10 @@ pub struct A1TeamStart {
 /// block does not have the nine-block shape of [`team_block`].
 ///
 /// Per block the seven records are start dilithium (f32), maximum dilithium (f32, not read), officer limit
-/// (i32), start crew (f32), maximum crew (f32, not read), then the two colour entries. Evidence: read from
-/// data. The meaning of the three read records is inferred (not read from the executable), from agreement
-/// with the header keys `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers` on the maps read and
-/// from one player report. Interim for all three. For the officer limit the record's relation to the
+/// (i32), start crew (f32), maximum crew (f32), then the two colour entries. Evidence: read from
+/// data. Start crew and maximum crew: read from the executable, static, and measured. The meaning of the
+/// dilithium and officer records is inferred, from agreement with the header keys `cfgStartingDilithium`
+/// and `cfgMaxOfficers` on the maps read and from one player report. Interim for those two. For the officer limit the record's relation to the
 /// starting stations is not uniform on the maps read, and whether the original shows the record itself at
 /// the start is not measured.
 pub fn team_starts(data: &[u8]) -> Vec<A1TeamStart> {
@@ -337,7 +339,7 @@ fn start_block(recs: &[Rec<'_>], mission_at: usize) -> A1StartTable {
         return A1StartTable::Absent;
     }
     let Some(blocks) = team_block(recs, mission_at) else { return A1StartTable::Refused };
-    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart { dilithium: f32::from_bits(b[0]), officers: b[2] as i32, crew: f32::from_bits(b[3]) }).collect())
+    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart { dilithium: f32::from_bits(b[0]), officers: b[2] as i32, crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]) }).collect())
 }
 
 fn mission(recs: &[Rec<'_>]) -> bool {
@@ -588,19 +590,19 @@ mod team_colour_tests {
     }
 
     #[test]
-    fn start_values_come_from_records_one_three_and_four_of_teams_one_to_eight() {
+    fn start_values_come_from_records_one_three_four_and_five_of_teams_one_to_eight() {
         // Own-authored numbers; block 0 (neutral) is skipped, so index n is team n + 1.
         let owned: Vec<(u32, Vec<u8>)> = (0..9u32)
             .flat_map(|n| {
                 let f = |v: f32| (5, v.to_le_bytes().to_vec());
-                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(5.0), rec(4, 0), rec(4, 0)]
+                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(n as f32 * 1000.0 + 5.0), rec(4, 0), rec(4, 0)]
             })
             .collect();
         let recs: Vec<Rec<'_>> = owned.iter().map(|(k, d)| Rec { kind: *k, data: d }).collect();
         let A1StartTable::Found(got) = start_block(&recs, recs.len()) else { panic!("a table") };
         assert_eq!(got.len(), 8);
-        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, officers: 107 });
-        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, officers: 807 });
+        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, max_crew: 1005.0, officers: 107 });
+        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, max_crew: 8005.0, officers: 807 });
         assert_eq!(start_block(&recs[..recs.len() - 1], recs.len() - 1), A1StartTable::Absent, "a short table");
         let mut skew = owned.clone();
         skew[2].0 = 5;
