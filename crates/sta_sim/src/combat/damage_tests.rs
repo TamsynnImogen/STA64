@@ -107,7 +107,7 @@ fn shield_and_hull_curves_match_hand_values() {
                     ..
                 } if *target == t && *by == s => hits.push((tick, q(*shield), q(*hull))),
                 SimEvent::ShieldsDown { id, facing } if *id == t => downs.push((tick, *facing)),
-                SimEvent::Destroyed { id, by } if *id == t => destroyed = Some((tick, *by)),
+                SimEvent::Destroyed { id, by, .. } if *id == t => destroyed = Some((tick, *by)),
                 _ => {}
             }
         }

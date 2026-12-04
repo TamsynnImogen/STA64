@@ -107,7 +107,7 @@ pub use sta_core::{ContentKey, EntityId, Fixed, PlayerId, SEAM_REV, TICK_HZ, Tea
 /// Movement limits now live with the rest of a unit's definition.
 pub use sta_content::MoveStats;
 
-pub use event::{MinerPhase, SimEvent};
+pub use event::{MinerPhase, Removal, SimEvent};
 pub use source::WorldSource;
 pub use view::{TickOutput, UnitView, WorldView};
 
@@ -462,7 +462,7 @@ impl Sim {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                 }
                 for site in self.production.cancel_welds(&eligible) {
-                    self.despawn(site, None);
+                    self.despawn_removed(site);
                 }
                 // Immobile actors have no course to stop; their accepted
                 // cleanup must not be reported as a rejected movement order.

@@ -396,7 +396,7 @@ pub(super) fn spawn_impacts(
                     Transform::from_translation(s.pos),
                 ));
             }
-            SimEvent::Destroyed { id, by } => {
+            SimEvent::Destroyed { id, by, .. } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
                 let p = s.pos;

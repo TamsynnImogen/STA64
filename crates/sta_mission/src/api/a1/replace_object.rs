@@ -4,12 +4,12 @@
 //! object that is present and not dying, the call copies its placement and owner,
 //! removes it, builds `odf` for that owner at that place and returns the new
 //! object's handle. A handle that names nothing live returns 0 and does nothing.
-//! Here the removal is `Edit::Kill` (the sim's one destroy edit, as for
-//! `RemoveObject`; the original removes silently, this one emits the Destroyed
-//! event) and the build is a queued spawn, so the result is a pending handle exactly
+//! Here the removal is `Edit::Remove` (as for `RemoveObject`; the original
+//! removes silently, this one emits the Destroyed event, with the cause
+//! "removed") and the build is a queued spawn, so the result is a pending handle exactly
 //! as `BuildObject` returns (usable once the receipt is in). The spawn is queued
 //! first: when it cannot be (unknown ODF, an owner that cannot hold the new
-//! kind) the call raises and the old object stays. If the Kill then cannot be queued
+//! kind) the call raises and the old object stays. If the removal then cannot be queued
 //! (sequence exhausted) the call raises with the new object queued and the old alive. The old heading and the old
 //! map label are not carried over (not read).
 
@@ -40,9 +40,9 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                     .and_then(|db| db.key(super::objects::stem(odf)))
                     .ok_or_else(|| mlua::Error::runtime(format!("A1.ReplaceObject: unknown ODF '{odf}'")))?;
                 let handle = crate::api::spawn::queue_spawn(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?;
-                c.try_push(sta_core::PlayerId::SCRIPT, sta_sim::command::CommandKind::Edit(Edit::Kill(id)))
+                c.try_push(sta_core::PlayerId::SCRIPT, sta_sim::command::CommandKind::Edit(Edit::Remove(id)))
                     .map_err(|reason| mlua::Error::runtime(format!("A1.ReplaceObject: {reason}")))?;
-                // The original removes silently: the client shows no death effect for this Kill.
+                // The original removes silently: the client shows no death effect for this removal.
                 crate::api::spawn::note_removed(&mut c, id);
                 handle
             };

@@ -74,11 +74,11 @@ pub(crate) fn flagged(c: &Ctx, id: EntityId) -> bool {
         .unwrap_or_else(|| c.view.is_special_forces(id))
 }
 
-/// Whether the script already removed `id` this tick (`RemoveObject` queues `Edit::Kill`, the
-/// view still shows the unit): the sim rejects a flag edit on a unit that is gone by then, so the
+/// Whether the script already removed `id` this tick (`RemoveObject` queues `Edit::Remove`,
+/// `ExplodeNow` `Edit::Kill`; the view still shows the unit): the sim rejects a flag edit on a unit that is gone by then, so the
 /// bindings treat it as no object, as for a dying craft.
 pub(crate) fn removed_this_tick(c: &Ctx, id: EntityId) -> bool {
-    c.commands.iter().any(|cmd| matches!(&cmd.kind, CommandKind::Edit(Edit::Kill(who)) if *who == id))
+    c.commands.iter().any(|cmd| matches!(&cmd.kind, CommandKind::Edit(Edit::Kill(who) | Edit::Remove(who)) if *who == id))
 }
 
 /// A unit with a content definition of the craft kind.
