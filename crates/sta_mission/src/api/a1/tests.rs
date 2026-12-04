@@ -602,6 +602,17 @@ fn switches_alerts_speed_and_resources_become_edits() {
     );
 }
 
+/// A craft under way is in no queue; one flying a wormhole spline is, at any speed (#1548).
+#[test]
+fn in_queue_means_in_a_wormhole_queue_not_under_way() {
+    use sta_sim::view::{TransitPhase, TransitRow};
+    let mut s = scene();
+    let [a, b, ..] = s.ids;
+    s.view.units.iter_mut().find(|u| u.id == a).unwrap().speed = Fixed::from_int(20);
+    s.view.transit_rows = vec![TransitRow { id: b, gate: b, phase: TransitPhase::Exiting, stretch: Fixed::ONE, pitch: Fixed::ZERO }];
+    run(&s, "assert(A1.InQueue(a) == false, 'under way'); assert(A1.InQueue(b) == true, 'leaving a gate')");
+}
+
 #[test]
 fn a1_impulse_speed_on_an_absent_handle_does_nothing() {
     let s = scene();
@@ -1240,4 +1251,19 @@ fn proximity_searches_follow_the_executable() {
     let rt = runtime(&d);
     assert_eq!(rt.eval::<i64>("return A1.CountUnitsNearObject(a, 150, -1, nil)").unwrap(), 1, "only a");
     assert_eq!(rt.eval::<i64>("return A1.GetNearestObjectNearMe(a, 150, -1, nil, -1, false)").unwrap(), 0);
+}
+
+#[test]
+fn a_minimap_message_names_the_object_or_the_path_point_it_pings() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.MinimapMessage(b, 6, 0.5); A1.MinimapMessage('P', 7, 0.25, 2)");
+    let half = Fixed::from_f64(0.5);
+    let quarter = Fixed::from_f64(0.25);
+    assert_eq!(
+        presented(&commands),
+        [
+            call("MinimapMessage", vec![Arg::Entity(s.ids[1]), Arg::Int(6), Arg::Num(half)]),
+            call("MinimapMessage", vec![Arg::Text("P".into()), Arg::Int(7), Arg::Num(quarter), Arg::Int(2)]),
+        ]
+    );
 }

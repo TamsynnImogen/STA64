@@ -122,7 +122,8 @@ pub enum Effect {
     HullPieces,
     /// The Armada I special weapons' ordnance, fields and statuses (#1476, `fx/a1.rs`). Finer than
     /// [`Effect::Weapons`], which is never registered as stock: the drawing code chooses per kind, and a kind
-    /// without a stock version keeps its Refit-derived drawing in both looks.
+    /// without a stock version keeps its Refit-derived drawing in both looks. Also the Armada I transporter
+    /// effect (#1551, `fx/stock_transport.rs`), which the Refit look does not draw.
     SpecialWeapons,
 }
 

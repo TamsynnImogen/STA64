@@ -956,7 +956,8 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     if caps.transport {
         let mut b = button(14, &tr("Transport"), Act::Target(TargetMode::Transport), &tooltip_key("Transport"));
         // Shown in its stock place but greyed when the sim would refuse (no transporter crew, Armada I).
-        if !caps.transport_ready { b.look = Look::Locked; }
+        // A running transport can always be stopped, also once the crew is at the floor.
+        if !caps.transport_ready && super::commands::rail_transport(feed).stop.is_empty() { b.look = Look::Locked; }
         out.push(b);
     }
     if caps.repair {

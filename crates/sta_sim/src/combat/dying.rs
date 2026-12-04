@@ -176,6 +176,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Guard { units, .. }
         | Decommission { units, .. }
         | Alert { units, .. }
+        | StopTransport { units }
         | Trade { units, .. } => Actors::List(units),
         Rally { builders, .. } => Actors::List(builders),
         Build { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),

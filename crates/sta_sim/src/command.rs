@@ -134,6 +134,9 @@ pub enum Order {
     /// Cancel the job currently at this zero-based queue slot, including the head.
     /// The job identity must still match when applied. Appended Order tag 24.
     CancelBuild { builder: EntityId, slot: u32, job: BuildQueueId },
+    /// The transporter button pressed while transporting (#1551): the carriers' transport
+    /// ends and nothing else about them changes (Armada I: measured). Appended last.
+    StopTransport { units: Vec<EntityId> },
 }
 
 impl Order {
@@ -828,6 +831,7 @@ mod tests {
             (22, Order::Alert { units: u.clone(), level: AlertState::Green }),
             (23, Order::Trade { units: u, action: TradeAction::Source(id) }),
             (24, Order::CancelBuild { builder: id, slot: 1, job: BuildQueueId(9) }),
+            (25, Order::StopTransport { units: vec![id] }),
         ];
         for (tag, o) in orders {
             let bytes = postcard::to_allocvec(&o).unwrap();
