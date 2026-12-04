@@ -305,7 +305,9 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
 
     // `BuildObject(odf, team, path, int)` and `BuildObject(odf, team, int, x, y, z)`:
     // queue a spawn and return a pending handle (see the module docs). The
-    // first point of the path is the position; the int is not measured.
+    // first point of the path is the position; the int is not measured. Any
+    // definition is built for any team, the neutral one included: the original
+    // checks neither class nor team (read from the executable, static).
     table.set("BuildObject", def(lua, env, "BuildObject", &["sisi", "siifff"], |lua, e, ov, a| {
         let (odf, team) = (a[0].text(), a[1].int());
         let owner = e.team("BuildObject", team)?;
@@ -321,7 +323,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                 .as_ref()
                 .and_then(|db| db.key(stem(odf)))
                 .ok_or_else(|| mlua::Error::runtime(format!("A1.BuildObject: unknown ODF '{odf}'")))?;
-            crate::api::spawn::queue_spawn(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
+            crate::api::spawn::queue_object(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
         };
         let crate::api::entity_ref::EntityRef::Spawn(spawn) = handle else {
             return Err(mlua::Error::runtime("A1.BuildObject: spawn was not queued"));

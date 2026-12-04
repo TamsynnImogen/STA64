@@ -850,6 +850,27 @@ fn special_flags_follow_their_unit() {
     assert!(rt.eval::<()>("A1.ClearRestrictions(99)").is_err());
 }
 
+/// Armada I builds what the script names for the neutral team too, whatever
+/// its class (a mission's station-class stage prop).
+#[test]
+fn build_object_builds_a_station_for_the_neutral_team() {
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), player_numbering: crate::api::PlayerNumbering::ArmadaTeams, ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("prop.lua", "A1.paths.Q = { {x=40,y=0,z=0} }; h = A1.BuildObject('fx_station', 0, 'Q', 0)", 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let id = out
+        .events
+        .iter()
+        .find_map(|e| match e {
+            SimEvent::ScriptSpawned { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("receipt");
+    assert_eq!(out.view.unit(id).expect("built").owner, sta_sim::world::NEUTRAL);
+}
+
 /// BuildObject returns a pending handle that every A1 call resolves once the
 /// host has delivered the spawn receipt.
 #[test]

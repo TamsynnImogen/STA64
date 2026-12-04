@@ -447,7 +447,6 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] A host binds `A2.EngineVariable(name)` for team strength / moons / warp tries. (#586)
 - [ ] SIM seam: synchronous spawn so queries (GetMaxHealth) work on a BuildObject handle in the same tick (tutorial4). (#586)
 - [x] LUA-14 follow-up: model `isCineractiveDone` (camera-shot completion) so A1 openings end (fed1, fed2, finale5) (#591) (done: the runtime writes `isCineractiveDone` / `isCineractiveCancel` while a cineractive runs, `sta_mission/src/cineractive.rs`)
-- [ ] LUA-14 follow-up: A1 `BuildObject` "neutral ownership requires a resource definition" (team mapping) (#591)
 - [ ] LUA-14 follow-up: engine behaviour of A1 calls on an invalid or dead handle (read from Armada.exe), as A2's object guard (#591)
 - [x] SIM-36 follow-up: join SIM-58's per-team targetable mask into `combat::targeting::candidate`. (done: `candidate` takes the switch table and skips `blocked_for` targets)
 - [ ] SIM-36 follow-up: run `sta-bench pair attack-approach` both sides (STA64 side on install content) and set its tolerances from the report.
@@ -616,7 +615,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] `[A1]` `ASTEROID_BELT_PATHING_COST` / `ASTEROID_BELT_PATHING_DISTANCE`: read by the cfg loader, consumer not traced (#1482).
 - [ ] `[A1]` a moving asteroid belt over a build site: the original's behaviour is not measured; STA64's site checks read the live regions (#1482).
 - [ ] #1485: Armada I `PauseSimulation`/`UnpauseSimulation` have no sim seam (unsupported in the reported mission).
-- [ ] #1485: re-run the reported Armada I mission headless on main after #1484 with `mission_playthrough --plan` (measured on STA64).
+- [ ] #1485: in the same mission, play the closing cinematic: the neutral prop the script builds there appears, gets the transporter effect and goes (Armada I `BuildObject` builds any class for the neutral team; `ReplaceObject` and Armada II still refuse a neutral craft or station, their originals not read).
 - [ ] LUA-25 (#737): do NOT wire `map_label_gaps` into the client host while `handle_gap` is global; first narrow the taint to the gapped label's own handle uses.
 - [ ] LUA-25 (#737): add the no-gap control to the label-gap test for the never-existing handle read, and rename the scenery-light test and its assertion message to "light-named prop".
 - [ ] LUA-30 (#740): the A2 `DestroyCritical` has no kind gate (it kills a prop or resource with hull, the A1 one skips those): check it against the stock A2 scripts.
