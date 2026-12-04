@@ -913,3 +913,53 @@ fn a_captured_yard_loses_its_queue_and_no_one_is_refunded() {
     assert_eq!(sim.economy.stock_of(PlayerId(1)), paid1, "the old owner gets nothing back");
     assert_eq!(sim.economy.stock_of(PlayerId(0)), paid0, "the captor gets nothing either");
 }
+
+#[test]
+fn armada_one_transports_run_beside_other_orders_and_only_the_stop_transport_order_ends_one() {
+    let drive = |k: &str, u: &mut UnitDef| {
+        if k == "alpha" {
+            u.movement.max_speed = fx(20.0);
+            u.movement.forward_accel = fx(2.0);
+            u.movement.turn_omega = fx(3.0);
+            u.movement.turn_alpha = fx(3.0);
+            u.movement.combat_speed = fx(20.0);
+            u.movement.turn_at_rest = fx(1.0);
+        }
+    };
+    let mut w = world_with(a1_db(&[], 400.0, &drive), PlayerId(2), "beta", 100);
+    w.set_crew(w.target, 20.0, CREW);
+    assert!(w.order());
+    let units = vec![w.carrier];
+    let send = |w: &mut World, o: Order| {
+        w.sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(o) }]);
+    };
+    for o in [Order::move_to(units.clone(), at(50), false), Order::Stop { units: units.clone() }, Order::Attack { units: units.clone(), target: w.target }] {
+        send(&mut w, o.clone());
+        assert_eq!(w.sim.transports().target_of(w.carrier), Some(w.target), "{o:?}");
+        assert_eq!(w.sim.view().transport_rows, [(w.carrier, w.target)]);
+    }
+    // Starting a transport leaves a move under way.
+    send(&mut w, Order::StopTransport { units: units.clone() });
+    send(&mut w, Order::move_to(units.clone(), at(-100), false));
+    w.run(5);
+    assert!(w.order());
+    let before = w.sim.units.get(w.carrier).unwrap().pos;
+    w.run(30);
+    assert_ne!(w.sim.units.get(w.carrier).unwrap().pos, before, "still on its way");
+    // The cancel ends the transport and nothing else.
+    send(&mut w, Order::StopTransport { units: units.clone() });
+    assert_eq!(w.sim.transports().target_of(w.carrier), None);
+    assert!(w.sim.view().transport_rows.is_empty());
+}
+
+#[test]
+fn stop_transport_ends_only_the_senders_carriers_and_other_families_still_end_on_stop() {
+    let mut w = world(2, 100);
+    w.set_crew(w.target, 20.0, CREW);
+    assert!(w.order());
+    let units = vec![w.carrier];
+    w.sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::StopTransport { units: units.clone() }) }]);
+    assert_eq!(w.sim.transports().target_of(w.carrier), Some(w.target), "not the other seat's to stop");
+    w.sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Stop { units }) }]);
+    assert_eq!(w.sim.transports().target_of(w.carrier), None, "Armada II family: an order replaces the transport");
+}

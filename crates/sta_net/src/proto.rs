@@ -90,7 +90,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 51 marks the Armada I wormhole path rule changes (#1552: the dive keeps moving forward, a gate
 /// hangs below the combat area, the climb-out mirrors the nose the craft arrived with). (49 is another
 /// change's number.)
-pub const PROTOCOL_VERSION: u16 = 51;
+/// 52 appends `Order::StopTransport`, Order tag 25, and marks the Armada I transporter rule changes
+/// (#1551).
+pub const PROTOCOL_VERSION: u16 = 52;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1824,6 +1826,11 @@ mod tests {
         }
     }
 
+    /// `Order::StopTransport`, Order tag 25 (protocol 52): the golden covers it.
+    fn stop_transport_sample(player: u8, seq: u32) -> Command {
+        Command { player: PlayerId(player), seq, kind: CommandKind::Order(Order::StopTransport { units: vec![EntityId(4)] }) }
+    }
+
     /// `Order::Recrew`, Order tag 19 (protocol 12): the golden covers it.
     fn recrew_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1914,6 +1921,7 @@ mod tests {
                 transport_sample(2, 2),
                 recrew_sample(2, 3),
                 guard_sample(2, 4),
+                stop_transport_sample(2, 5),
                 edit(0),
                 text(PlayerId::SCRIPT.0, 1, ""),
                 team_pool_edit(2),
@@ -2233,7 +2241,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 51);
+        assert_eq!(PROTOCOL_VERSION, 52);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2241,9 +2249,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 51 (#1552): the header carries the number,
+    /// Pinned with protocol 52 (#1551): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xca81_d49d_048d_36a2;
+    const GOLDEN: u64 = 0x4fbb_d2c7_992d_547c;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2273,6 +2281,7 @@ mod tests {
             (22, Order::Alert { units: vec![EntityId(4)], level: sta_sim::command::AlertState::Green }),
             (23, Order::Trade { units: vec![EntityId(4)], action: sta_sim::command::TradeAction::Destination(EntityId(9)) }),
             (24, Order::CancelBuild { builder: EntityId(5), slot: 1, job: sta_sim::command::BuildQueueId(11) }),
+            (25, Order::StopTransport { units: vec![EntityId(4)] }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

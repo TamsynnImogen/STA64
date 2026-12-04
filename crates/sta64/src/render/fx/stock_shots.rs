@@ -239,13 +239,14 @@ pub struct ShotSprites {
 impl ShotSprites {
     pub fn build(table: &SpriteTable, db: &sta_content::ContentDb) -> ShotSprites {
         let mut map = BTreeMap::new();
-        // The shots' sprites, their muzzle flares' and the impact flare's.
+        // The shots' sprites, their muzzle flares', the impact flare's, the sparks' and the transporter's.
         let names = db
             .weapons()
             .flat_map(|w| [w.look.sprite.as_deref(), w.look.flare.as_ref().map(|f| f.sprite.as_str())])
             .flatten()
             .chain(std::iter::once(stock_flares::IMPACT_SPRITE))
-            .chain(stock_flares::SPARK_FAMILY);
+            .chain(stock_flares::SPARK_FAMILY)
+            .chain(std::iter::once(super::stock_transport::SPRITE));
         for name in names {
             let key = name.to_ascii_lowercase();
             if map.contains_key(&key) {
@@ -1296,6 +1297,16 @@ impl Plugin for StockShotsPlugin {
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
         app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
+        app.init_resource::<super::stock_transport::GlowRadii>();
+        app.add_systems(
+            Update,
+            super::stock_transport::update
+                .before(update_shots)
+                .after(super::weapons::update_fx)
+                .in_set(GameSet::Interpolate)
+                .distributive_run_if(resource_exists::<SimLink>)
+                .distributive_run_if(resource_exists::<ContentRes>),
+        );
         app.add_systems(
             Update,
             stock_flares::update_flares
