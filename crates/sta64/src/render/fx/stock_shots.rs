@@ -898,7 +898,8 @@ pub(super) fn update_shots(
                     // damage lands at the end of its life and the shield is still up: an absorbed beam makes a cap, not the
                     // impact flare. No record (no `Hit` delivered): the view decides, as before.
                     let absorbed = at_end_life.is_none() && !body.planet && !s.ignore_shield && ctx.shield_hits_stock() && fractions.before(s.shooter, s.weapon, id, s.fired).is_some();
-                    if !absorbed && stock_flares::hull_hit(body, s.ignore_shield) {
+                    let flash = ctx.shield_hits_stock() && ctx.content.as_ref().zip(link.curr().unit(id)).is_some_and(|(c, u)| stock_shield_hits::a1_special_flash(&c.0, u.def, s.weapon));
+                    if !absorbed && !flash && stock_flares::hull_hit(body, s.ignore_shield) {
                         if let Some(spec) = spec {
                             let flare = Flare {
                                 kind: FlareKind::Impact,

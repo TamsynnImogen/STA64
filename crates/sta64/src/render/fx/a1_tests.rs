@@ -71,6 +71,7 @@ fn content() -> ContentDb {
             w.look.geometry = Some("WMine.sod".into());
             w
         })
+        .weapon(special("w_refl", "reflectweapon", A1SpecialKind::Reflector, None, None))
         .unit(UnitDef::new("t_ship", "cruiser"))
         .build()
         .unwrap()
@@ -169,6 +170,19 @@ fn under_stock_a_chain_pulsar_is_its_sprite_following_the_flight_and_jumping_at_
     }
     assert!(seen >= 10, "the flight was drawn ({seen} frames)");
     assert!(poses(&mut app).is_empty(), "removed with the flight");
+}
+
+#[test]
+fn under_stock_the_reflectors_row_draws_nothing_beside_its_bubble_and_under_refit_the_quad() {
+    let most = |profile| {
+        let mut app = app(profile, "w_refl");
+        (0..12).map(|_| {
+            app.update();
+            quads(&mut app)
+        }).max().unwrap_or(0)
+    };
+    assert_eq!(most(RenderProfile::Stock), 0);
+    assert_eq!(most(RenderProfile::Refit), 1);
 }
 
 #[test]

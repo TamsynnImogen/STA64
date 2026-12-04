@@ -164,6 +164,12 @@ impl StockLook<'_> {
         matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::SpecialWeapons) == RenderProfile::Stock)
     }
 
+    /// Whether the Stock drawing of `kind` is a bubble on its unit (`stock_bubbles.rs`, from the unit's status
+    /// row): the flight row then draws nothing here.
+    fn bubble(&self, kind: A1SpecialKind) -> bool {
+        self.stock() && kind == A1SpecialKind::Reflector
+    }
+
     /// The model of `weapon` when the Stock look draws `kind` as one (see [`stock_model`]).
     fn model(&self, weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Option<String> {
         self.stock().then(|| stock_model(weapon, kind)).flatten()
@@ -305,7 +311,7 @@ fn sync(
             commands.entity(entity).try_despawn();
             continue;
         };
-        if fx.weapon != effect.weapon || weapon.a1_special.map(|s| s.kind) != Some(fx.kind) {
+        if fx.weapon != effect.weapon || weapon.a1_special.map(|s| s.kind) != Some(fx.kind) || stock.bubble(fx.kind) {
             commands.entity(entity).try_despawn();
             continue;
         }
@@ -356,7 +362,7 @@ fn sync(
         let Some(weapon) = content.0.weapon(effect.weapon) else {
             continue;
         };
-        let Some(kind) = weapon.a1_special.map(|s| s.kind).filter(|k| tracked(*k)) else {
+        let Some(kind) = weapon.a1_special.map(|s| s.kind).filter(|k| tracked(*k) && !stock.bubble(*k)) else {
             continue;
         };
         let fx = |stock| A1Fx { id: effect.id, weapon: effect.weapon, kind, stock };
