@@ -576,27 +576,10 @@ fn a_win_with_no_cinematic_and_a_win_called_once_leave_the_match_too() {
 }
 
 #[test]
-fn a_blocked_end_warns_in_the_log_and_the_player_and_the_mission_goes_on() {
-    // A world-effect gap makes every later read a tainted one: the end is held back, never decided.
-    let script = "local done = false\nMMM.register(function(t)\n if t >= 0.3 and not done then done = true A2.NoteGap('CommandAllShips', 2) end\n if done and A2.CountUnits(-1, 0) > 0 then A2.SucceedMission(A2.GetTime(), 0) end\nend)\n";
-    let mut app = app(with_tutorial_script(script));
-    app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
-    start_direct(&mut app);
-    for _ in 0..400 {
-        app.update();
-    }
-    assert_eq!(state(&app), AppState::InGame, "a held-back end does not leave the match");
-    let told = app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
-    assert_eq!(told, 1, "one notice, not one per frame: {:?}", app.world().resource::<Told>().0);
-}
-
-#[derive(Resource, Default)]
-struct Told(Vec<String>);
-
-#[test]
-fn a_held_back_end_is_told_once_per_kind_in_a_run_and_again_in_the_next_run() {
-    // A script that alternates win and loss calls over a tainted read: one notice for each kind, not one per switch.
-    let script = "local n, gap = 0, false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap then n = n + 1\n  if A2.CountUnits(-1, 0) >= 0 then if n % 2 == 0 then A2.SucceedMission(0, 0) else A2.FailMission(0, 0) end end end\nend)\n";
+fn a_held_back_loss_warns_the_player_once_per_run_and_the_mission_goes_on() {
+    // A world-effect gap makes every later read a tainted one; the loss is called again at every tick.
+    // The unreachable win call is there for the book: a script with no win call cannot be started.
+    let script = "local gap = false\nMMM.register(function(t)\n if t >= 0.3 and not gap then gap = true A2.NoteGap('CommandAllShips', 2) end\n if gap and A2.CountUnits(-1, 0) >= 0 then A2.FailMission(0, 0) end\n if t > 1e9 then A2.SucceedMission(0, 0) end\nend)\n";
     let mut app = app(with_tutorial_script(script));
     app.init_resource::<Told>().add_systems(Update, |mut n: MessageReader<crate::ui::notices::Notice>, mut told: ResMut<Told>| told.0.extend(n.read().map(|n| n.text.clone())));
     let held = |app: &App| app.world().resource::<Told>().0.iter().filter(|t| t.contains("held back")).count();
@@ -604,8 +587,8 @@ fn a_held_back_end_is_told_once_per_kind_in_a_run_and_again_in_the_next_run() {
     for _ in 0..300 {
         app.update();
     }
-    assert_eq!(state(&app), AppState::InGame);
-    assert_eq!(held(&app), 2, "one for the win calls and one for the loss calls");
+    assert_eq!(state(&app), AppState::InGame, "a held-back loss does not leave the match");
+    assert_eq!(held(&app), 1, "one notice, not one per frame: {:?}", app.world().resource::<Told>().0);
     // Leave and play the mission again: the new run is told as well.
     app.world_mut().write_message(LeaveMatch);
     until(&mut app, 300, |a| state(a) == AppState::FrontEnd);
@@ -614,7 +597,23 @@ fn a_held_back_end_is_told_once_per_kind_in_a_run_and_again_in_the_next_run() {
     for _ in 0..300 {
         app.update();
     }
-    assert_eq!(held(&app), 4, "a retry is told again");
+    assert_eq!(held(&app), 2, "a retry is told again");
+}
+
+#[derive(Resource, Default)]
+struct Told(Vec<String>);
+
+#[test]
+fn a_held_back_win_ends_the_mission_as_won_and_advances_the_campaign() {
+    let script = "local done = false\nMMM.register(function(t)\n if t >= 0.3 and not done then done = true A2.NoteGap('CommandAllShips', 2)\n  if A2.CountUnits(-1, 0) >= 0 then A2.SucceedMission(A2.GetTime(), 0) end end\nend)\n";
+    let mut app = app(with_tutorial_script(script));
+    start_direct(&mut app);
+    until(&mut app, 400, |a| state(a) == AppState::FrontEnd);
+    settle(&mut app, 4);
+    let d = campaigns(&app).debrief.as_ref().unwrap();
+    assert_eq!((d.result, d.blocked.as_deref()), (RunResult::Won, None));
+    // The synthetic tutorial campaign has one mission: winning it completes the campaign.
+    assert!(campaigns(&app).progress.state("tutorials").complete);
 }
 
 #[test]
