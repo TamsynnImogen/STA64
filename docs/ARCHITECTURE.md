@@ -71,6 +71,21 @@ depends on `sta_ai`, `sta_mission` or `sta_net`, which plug in through its
 traits. The seams between these crates are specified in
 [WORKPLAN.md](WORKPLAN.md), "Seams".
 
+## Frontend menus
+
+The stock frontend uses the Fleet Ops main form's navigation column and
+Armada II shell regions for the following screens. STA64's interface keeps
+its own title, match setup and relay controls. Shell artwork is resolved
+from the active install or mod. These references come from static inspection
+of the original executables.
+
+The SOL scene supplies the 3D background. Shell pictures draw between the
+scene and the interactive widgets, with authored alpha where available.
+Opaque legacy pictures are translucent. Buttons use the installed shell
+images for their interaction states and keep the widget kit's labels and
+input. Missing pictures or button images fall back to the scene and
+widget kit.
+
 ## Pre-match deployment
 
 Windowed offline launches use the existing `Loading` state and `SimLink`.

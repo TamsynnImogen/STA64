@@ -7,10 +7,8 @@
 //! [`Grade::Arranged`], by evidence:
 //!
 //! - **Mission list.** The stock `do_missionSelect` is a dialog of one row per mission
-//!   with O.K. and Cancel at its foot (Refit `ui/MENUS.md`); it names no coordinates and
-//!   the install carries none, so the list's window is ours: a rows column on the left,
-//!   what the picked mission is on the right, the foot row at the stock bottom-row
-//!   height (y 560, the measured bound Game Setup uses).
+//!   with confirmation at the left and Cancel at the right (read from the executable).
+//!   STA64 adds the selected mission details and moves the controls to its full-screen footer.
 //! - **Briefing and debrief.** Armada II has none: a won mission shows no screen of its
 //!   own (`do_success_mission` only advances the counter; the Admiral's Log comes up after
 //!   a win and its Done returns to Single Player), measured by Refit's bench. Both screens
@@ -59,8 +57,8 @@ pub fn region(slot: CSlot) -> Region {
         CSlot::ListTitle | CSlot::BriefTitle | CSlot::DebTitle => a(0.0, 0.0, 800.0, 30.0),
         CSlot::ListRows => a(40.0, 50.0, 360.0, 440.0),
         CSlot::ListDetails => a(430.0, 50.0, 330.0, 440.0),
-        CSlot::ListBack | CSlot::BriefBack | CSlot::DebList => a(24.0, 560.0, 200.0, 34.0),
-        CSlot::ListPlay | CSlot::BriefStart | CSlot::DebNext => a(576.0, 560.0, 200.0, 34.0),
+        CSlot::ListPlay | CSlot::BriefBack | CSlot::DebList => a(24.0, 560.0, 200.0, 34.0),
+        CSlot::ListBack | CSlot::BriefStart | CSlot::DebNext => a(576.0, 560.0, 200.0, 34.0),
         CSlot::BriefText => a(40.0, 50.0, 720.0, 310.0),
         CSlot::BriefGoals => a(40.0, 370.0, 720.0, 170.0),
         CSlot::DebResult => a(40.0, 50.0, 720.0, 60.0),

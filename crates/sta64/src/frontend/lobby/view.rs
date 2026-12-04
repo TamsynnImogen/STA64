@@ -12,6 +12,7 @@ use super::layout::{self, MSlot, ROWS, region};
 use super::{Kind, LobbyView, MpFields, Multiplayer, Phase, SeatView, Session};
 use crate::app::AppState;
 use crate::frontend::screens::{Screen, ScreenData, ScreenRoot};
+use crate::frontend::shell_art::ShellButton;
 use crate::ui::i18n::{tr, trf};
 use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{TextFilter, Theme, disabled_button, dropdown, font_role, kit_button, kit_text, label, text_field};
@@ -143,10 +144,16 @@ fn line(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: MSlot, text: &str, act: MpAct, on: bool) {
     let r = region(slot).px(ctx.b);
+    let skin = match slot {
+        MSlot::Back | MSlot::Leave => ShellButton::Left,
+        MSlot::Launch => ShellButton::Right,
+        MSlot::HostBtn | MSlot::JoinBtn | MSlot::CreateBtn | MSlot::JoinNowBtn | MSlot::RejoinBtn => ShellButton::Wide,
+        _ => ShellButton::Center,
+    };
     if on {
-        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), act));
+        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), skin, act));
     } else {
-        put(p, slot, r, disabled_button(ctx.theme, text, r.width()));
+        put(p, slot, r, (disabled_button(ctx.theme, text, r.width()), skin));
     }
 }
 

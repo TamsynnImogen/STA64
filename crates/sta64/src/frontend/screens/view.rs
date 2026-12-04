@@ -13,6 +13,7 @@ use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, Setti
 use super::data::WindowSize;
 use super::{Col, ListScroll, Screen};
 use crate::app::AppState;
+use crate::frontend::shell_art::ShellButton;
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, UiButton, WidgetState, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
 
@@ -422,11 +423,11 @@ fn map_select(ctx: &Ctx) -> impl Bundle {
         p.spawn(scroll_list(&t, &rows, picked, scroll, MapList));
         p.spawn(row(t.gap)).with_children(|r| {
             if picked.is_some() {
-                r.spawn((button(&t, &tr("Select map"), 220.0), Act::TakeMap));
+                r.spawn((button(&t, &tr("Select map"), 220.0), ShellButton::SmallLeft, Act::TakeMap));
             } else {
-                r.spawn(disabled_button(&t, &tr("Select map"), 220.0));
+                r.spawn((disabled_button(&t, &tr("Select map"), 220.0), ShellButton::SmallLeft));
             }
-            r.spawn((button(&t, &tr("Cancel"), 220.0), Act::Goto(Screen::Setup)));
+            r.spawn((button(&t, &tr("Cancel"), 220.0), ShellButton::SmallRight, Act::Goto(Screen::Setup)));
         });
     })
 }

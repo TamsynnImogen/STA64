@@ -71,6 +71,11 @@ type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
 /// `content` in the rectangle `r` (logical px in the box), centred vertically in it.
 fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
+    // Some installed backdrops have a heading printed in their upper-left corner.
+    let justify_content = match slot {
+        Slot::SetupTitle | Slot::OptionsTitle => JustifyContent::Center,
+        _ => JustifyContent::default(),
+    };
     p.spawn((
         Placed(slot),
         Node {
@@ -80,6 +85,7 @@ fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
             width: Val::Px(r.width()),
             height: Val::Px(r.height()),
             align_items: AlignItems::Center,
+            justify_content,
             ..default()
         },
         children![content],

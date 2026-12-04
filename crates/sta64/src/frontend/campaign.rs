@@ -42,6 +42,7 @@ use sta_mission::campaign::{Blocked, Campaign, CampaignBook, CampaignMission, Ca
 use crate::app::AppState;
 use crate::frontend::screens::stock::{StockBox, StockBoxNode};
 use crate::frontend::screens::{Screen, ScreenRoot};
+use crate::frontend::shell_art::ShellButton;
 use crate::media::campaign::MissionMovieLog;
 use crate::platform;
 use crate::ui::i18n::{tr, trf};
@@ -49,7 +50,6 @@ use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, disabled_button, font_role, kit_button, kit_text, list};
 
 pub mod layout;
-pub mod shell_art;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -582,10 +582,17 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct, on: bool) {
     let r = region(slot).px(ctx.b);
+    let skin = match slot {
+        CSlot::ListPlay => ShellButton::SmallLeft,
+        CSlot::ListBack => ShellButton::SmallRight,
+        CSlot::BriefBack | CSlot::DebList => ShellButton::Left,
+        CSlot::BriefStart | CSlot::DebNext => ShellButton::Right,
+        _ => ShellButton::Center,
+    };
     if on {
-        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), act));
+        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), skin, act));
     } else {
-        put(p, slot, r, disabled_button(ctx.theme, text, r.width()));
+        put(p, slot, r, (disabled_button(ctx.theme, text, r.width()), skin));
     }
 }
 

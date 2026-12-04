@@ -8,3 +8,4 @@ pub mod loading;
 pub mod lobby;
 pub mod scene;
 pub mod screens;
+pub(crate) mod shell_art;
