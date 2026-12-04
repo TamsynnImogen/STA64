@@ -345,7 +345,9 @@ pub(super) fn spawn_impacts(
                     b.seed = Vec3::splat(rand(*target, tick, 0, 20));
                     cmds.spawn((b, a, t));
                 }
-                if hull.to_f32() > 0.0 && stock_hits {
+                // The hit that flashes the shield instead (`a1_special_flash`) leaves no spark.
+                let flashes = !ripple && content.as_ref().zip(s.def).is_some_and(|(c, def)| super::stock_shield_hits::a1_special_flash(&c.0, def, *weapon));
+                if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
                         && let (Some(store), Some(sprites)) = (store.as_mut(), sprites.as_ref())
@@ -356,7 +358,7 @@ pub(super) fn spawn_impacts(
                         let local = super::stock_flares::to_local(s.heading, spot - s.pos);
                         super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, s.radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);
                     }
-                } else if hull.to_f32() > 0.0 {
+                } else if hull.to_f32() > 0.0 && !stock_hits {
                     let size = (s.radius * 0.14).max(4.0);
                     for i in 0..HIT_SPARKS {
                         cmds.spawn(spark(*target, tick, i, at, dir, size, s));
@@ -609,6 +611,13 @@ impl ShieldHull {
         })
     }
 
+    /// The model-space ellipsoid at a unit's scale, with the game's padding: Armada II pads an
+    /// absent `shieldPad` by its default ([`Self::scaled`]); Armada I pads only what the key says
+    /// (the unpadded fit is within 2% of the one ship measured on the original; INTERIM).
+    pub(crate) fn placed(self, scale: f32, pad: Option<f32>, armada2: bool) -> Self {
+        self.scaled(scale, if armada2 { pad } else { pad.or(Some(0.0)) })
+    }
+
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
         let axes = self.axes * scale;
         let pad = pad.unwrap_or(0.5);
@@ -834,6 +843,16 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An absent `shieldPad` widens an Armada II ellipsoid by its default and an Armada I one not
+    /// at all; a given one counts in both.
+    #[test]
+    fn only_armada_two_pads_a_shield_without_the_key() {
+        let hull = ShieldHull { centre: Vec3::X, axes: Vec3::new(10.0, 5.0, 20.0) };
+        assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
+        assert!(hull.placed(2.0, None, true).axes.z > 40.0);
+        assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
+    }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};
     use bevy::time::TimeUpdateStrategy;

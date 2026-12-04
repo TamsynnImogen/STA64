@@ -602,8 +602,9 @@ pub(crate) fn attach_models(
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
         }
-        if content.0.profile().is_armada2() && override_model.is_none() && let Some(shield) = shield {
-            commands.entity(e).insert(shield.scaled(model_scale, def.stats.shield_pad.map(sta_sim::Fixed::to_f32)));
+        if override_model.is_none() && let Some(shield) = shield {
+            let pad = def.stats.shield_pad.map(sta_sim::Fixed::to_f32);
+            commands.entity(e).insert(shield.placed(model_scale, pad, content.0.profile().is_armada2()));
         }
         let radius = bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5).unwrap_or(if def.resource.is_some() { 0.0 } else { 20.0 }) * model_scale;
         let centre = bounds.map(|(lo, hi)| crate::render::strategic::centre_for_bounds(lo, hi, model_scale)).unwrap_or_default();
