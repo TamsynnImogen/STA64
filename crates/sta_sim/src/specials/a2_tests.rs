@@ -6,7 +6,7 @@ use sta_content::{
 };
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use crate::command::{Command, CommandKind, Order, Subsystem, Target};
+use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
 use crate::event::SimEvent;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
@@ -280,6 +280,40 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     let inside = sim.nebula_contents();
     assert!(inside.contains(caster) && inside.contains(near));
     assert!(!inside.contains(far));
+}
+
+#[test]
+fn tech_assimilation_refuses_a_target_that_may_not_be_decommissioned() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut sample = special("sample", A2Effect::Damage, A2Target::Entity, false);
+    sample.assimilatable = Some("sample_pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["sample"])).weapon(beam).weapon(sample)
+        .build().unwrap();
+    let switch = |target, allowed| Command {
+        player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Edit(Edit::Decommissionable(target, allowed)),
+    };
+    // Switched off before the cast: it does not fire. Switched off mid-beam: nothing is taken.
+    for mid_beam in [false, true] {
+        let mut sim = setup(db.clone());
+        let carrier = spawn(&mut sim, "carrier", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        if !mid_beam {
+            sim.step(&[switch(target, false)]);
+        }
+        let out = sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+        assert_eq!(out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), mid_beam);
+        if mid_beam {
+            sim.step(&[switch(target, false)]);
+        }
+        for _ in 0..4 { sim.step(&[]); }
+        assert!(sim.view().a1_specials.assimilated.is_empty(), "mid_beam {mid_beam}");
+    }
 }
 
 #[test]

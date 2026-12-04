@@ -612,7 +612,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -762,6 +762,13 @@ impl Sim {
             }
         }
         Some(true)
+    }
+
+    /// The tech assimilation weapon's `CanAttack` refuses a target that may not be
+    /// decommissioned (read from the executable, static).
+    pub(super) fn assimilation_refused(&self, rule: A2SpecialDef, target: EntityId) -> bool {
+        matches!(rule.effect, A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { .. }, .. }))
+            && self.switches.get(target).no_decommission
     }
 
     fn delay_plasma_mount(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, delay: Tick) {

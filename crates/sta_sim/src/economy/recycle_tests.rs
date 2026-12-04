@@ -129,6 +129,19 @@ fn without_a_yard_banned_or_not_ones_own_it_is_refused() {
     assert!(rejected(&w.order(vec![foe], None)), "not ours");
 }
 
+/// #1445: a script may forbid decommissioning a station as well as a ship (the engine's stations
+/// are crafts and carry the same flag); the edit is taken and the station's own order is refused.
+#[test]
+fn a_script_ban_on_a_station_is_taken_and_refuses_its_decommission() {
+    let mut w = world(db(|_| {}), 600);
+    let yard = w.yard;
+    assert!(w.sim.apply_edit(PlayerId::SCRIPT, &Edit::Decommissionable(yard, false)), "a station takes the switch");
+    assert!(w.sim.switches(yard).is_some_and(|s| s.no_decommission));
+    assert!(rejected(&w.order(vec![yard], None)), "a script forbade it");
+    assert!(w.sim.apply_edit(PlayerId::SCRIPT, &Edit::Decommissionable(yard, true)));
+    assert!(!rejected(&w.order(vec![yard], None)), "allowed again");
+}
+
 /// #1433: the end of a decommission is no death (no `Destroyed`); a unit destroyed while its order runs
 /// leaves `Decommissioned`, so the client throws no hull pieces; after the order is stopped it explodes.
 #[test]

@@ -351,11 +351,27 @@ fn destroy_critical_explode_and_switches_queue_typed_edits() {
         edit(Edit::Decommissionable(s.ids[2], false)),
         edit(Edit::Subsystem(s.ids[3], Subsystem::Shields, false)),
     ]);
-    // Absent objects and bad shapes raise without queuing.
-    for bad in ["A2.DestroyCritical(999999)", "A2.ExplodeNow()", "A2.SetCanBeDecommissioned(a, 0)", "A2.DisableShieldGenerator(a)", "A2.DestroyCritical(a, 1)"] {
+    // Bad shapes raise without queuing.
+    for bad in ["A2.ExplodeNow()", "A2.SetCanBeDecommissioned(a, 0)", "A2.DisableShieldGenerator(a)", "A2.DestroyCritical(a, 1)"] {
         assert!(rt.eval::<()>(bad).is_err(), "{bad}");
     }
     assert!(rt.take_commands().is_empty());
+}
+
+#[test]
+fn destroy_critical_and_the_decommission_switch_do_nothing_on_a_dead_handle() {
+    let mut s = scene();
+    let (dying, removed) = (s.ids[0], s.ids[1]);
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    s.view.units.retain(|u| u.id != removed);
+    let mut rt = runtime(&s);
+    for id in ["0", "a", "b", "999999"] {
+        for script in [format!("A2.DestroyCritical({id})"), format!("A2.SetCanBeDecommissioned({id}, false)")] {
+            rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
+        }
+    }
+    assert!(rt.take_commands().is_empty());
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]
