@@ -2239,7 +2239,7 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 48 (#1433's removal cause): the header carries the number,
+    /// Pinned with protocol 51 (#1552): the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
     const GOLDEN: u64 = 0xca81_d49d_048d_36a2;
 
