@@ -607,6 +607,8 @@ pub(crate) fn consume(
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
+            // Drawn by the minimap (`radar_ping`).
+            Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
             // (see [`crate::audio::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
@@ -1392,6 +1394,13 @@ mod tests {
 
     fn replies(app: &mut App) -> Vec<ScriptReply> {
         app.world_mut().resource_mut::<Messages<ScriptReply>>().drain().collect()
+    }
+
+    #[test]
+    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+        let mut app = app();
+        send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
     }
 
     #[test]
