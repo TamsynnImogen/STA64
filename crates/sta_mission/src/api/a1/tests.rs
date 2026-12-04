@@ -1241,3 +1241,18 @@ fn proximity_searches_follow_the_executable() {
     assert_eq!(rt.eval::<i64>("return A1.CountUnitsNearObject(a, 150, -1, nil)").unwrap(), 1, "only a");
     assert_eq!(rt.eval::<i64>("return A1.GetNearestObjectNearMe(a, 150, -1, nil, -1, false)").unwrap(), 0);
 }
+
+#[test]
+fn a_minimap_message_names_the_object_or_the_path_point_it_pings() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.MinimapMessage(b, 6, 0.5); A1.MinimapMessage('P', 7, 0.25, 2)");
+    let half = Fixed::from_f64(0.5);
+    let quarter = Fixed::from_f64(0.25);
+    assert_eq!(
+        presented(&commands),
+        [
+            call("MinimapMessage", vec![Arg::Entity(s.ids[1]), Arg::Int(6), Arg::Num(half)]),
+            call("MinimapMessage", vec![Arg::Text("P".into()), Arg::Int(7), Arg::Num(quarter), Arg::Int(2)]),
+        ]
+    );
+}

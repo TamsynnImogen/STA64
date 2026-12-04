@@ -434,7 +434,8 @@ fn spawn_button(
         colors.disabled = meta.disabled.unwrap_or(colors.disabled);
         colors.active = meta.active.unwrap_or(colors.active);
     }
-    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode));
+    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode))
+        || b.act == Act::Target(TargetMode::Transport) && feed.is_some_and(|f| super::commands::rail_transport(f).lit);
     let mut tip = Tooltip::new(b.tip.clone());
     if let Some(v) = &b.verbose {
         tip = tip.verbose(v.clone());
@@ -768,6 +769,7 @@ pub(super) fn active(
             Act::NativeOrder(odf) => state.native.commands.get(odf)
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
+            Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
             Act::Target(mode) => hud.targeting == Some(*mode),
             // Lit when every selected unit that takes a level is at this one.
             Act::Alert(level) => {

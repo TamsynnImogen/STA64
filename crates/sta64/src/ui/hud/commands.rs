@@ -250,6 +250,41 @@ pub fn colony_ships(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).colonize)).collect()
 }
 
+/// How the Armada I transporter button stands for the own selection (all measured on the
+/// original). Other families' buttons are not measured: neither lit nor cancelling.
+#[derive(Debug, Default)]
+pub struct RailTransport {
+    /// Lit: every own selected unit is transporting.
+    pub lit: bool,
+    /// What a press stops instead of arming a pick: empty unless the selection's lead unit is
+    /// transporting, then every own selected unit that is. STA64's lead is the first own
+    /// selected unit.
+    pub stop: Vec<EntityId>,
+}
+
+pub fn rail_transport(feed: &HudFeed) -> RailTransport {
+    if feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic) {
+        return RailTransport::default();
+    }
+    let own = feed.own_selection();
+    let on = |id: &EntityId| feed.view.transport_rows.binary_search_by_key(id, |row| row.0).is_ok();
+    let stop = if own.first().is_some_and(on) { own.iter().copied().filter(on).collect() } else { Vec::new() };
+    RailTransport { lit: !own.is_empty() && own.iter().all(on), stop }
+}
+
+/// The carriers of `ids` close enough to `target` for the pick: Armada I refuses an
+/// out-of-range target at the pick (the invalid cursor, no order; measured), centre to centre.
+/// Other families leave range to the sim.
+pub fn in_transport_range(feed: &HudFeed, ids: Vec<EntityId>, target: EntityId) -> Vec<EntityId> {
+    let Some(db) = feed.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return ids };
+    let Some(to) = feed.view.unit(target).map(|u| u.pos.to_f32()) else { return Vec::new() };
+    let range = db.rules().transporter().range.to_f32();
+    ids.into_iter().filter(|id| feed.view.unit(*id).is_some_and(|u| {
+        let from = u.pos.to_f32();
+        (0..3).map(|a| (from[a] - to[a]).powi(2)).sum::<f32>() <= range * range
+    })).collect()
+}
+
 /// Ready carriers for the selected transport command, including the extra Roots attack gate.
 pub fn transporters(feed: &HudFeed, ids: &[EntityId], attack: bool) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };

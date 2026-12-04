@@ -496,6 +496,12 @@ fn press(
                 state.placing = None;
                 state.targeting = None;
             }
+            // While transporting, the button stops instead of arming a new pick.
+            Act::Target(TargetMode::Transport) if !commands::rail_transport(&feed).stop.is_empty() => {
+                state.targeting = None;
+                let units = commands::rail_transport(&feed).stop;
+                issue_command((CommandKind::Order(Order::StopTransport { units: units.clone() }), units), &mut queue, &mut issued, &mut targets);
+            }
             Act::Target(mode) if target_mode_available(&feed, *mode) => {
                 state.placing = None;
                 state.targeting = Some(*mode);
@@ -648,6 +654,8 @@ fn place_on_click(
         let Some(a) = aim.0 else { return };
         if let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)) {
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
+        } else if drops_pick(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)) {
+            state.targeting = None;
         }
         return;
     }
@@ -810,6 +818,17 @@ fn armed_from_minimap(
             place_build(&mut state, &feed, &armed, ground, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
         }
     }
+}
+
+/// Whether a refused click at `aim` also drops the armed pick: an Armada I transport pick
+/// on a transport target that no carrier is in range of (measured on the original).
+fn drops_pick(feed: &HudFeed, mode: TargetMode, aim: crate::input::select::AimState, units: &Targetable, local: Option<sta_sim::PlayerId>) -> bool {
+    mode == TargetMode::Transport
+        && unit_under_where(aim.cursor, aim.ray, units, |t| pickable(&feed.view, local, t)).is_some_and(|target| {
+            let carriers = commands::transporters(feed, &feed.own_selection(), false);
+            transport_target(feed, target) && !carriers.is_empty() && !carriers.contains(&target)
+                && commands::in_transport_range(feed, carriers, target).is_empty()
+        })
 }
 
 /// The same picked unit, visibility gate and ground height used by a left click and its cursor.
@@ -981,6 +1000,7 @@ fn target_order(
             // The target is never its own carrier (the sim drops it too); nothing left, nothing to send.
             let carriers: Vec<EntityId> = commands::transporters(feed, &ids, attack)
                 .into_iter().filter(|c| *c != id).collect();
+            let carriers = commands::in_transport_range(feed, carriers, id);
             if carriers.is_empty() { return None; }
             // The sim checks range, shields and the target's side for both commands.
             ids = carriers.clone();
