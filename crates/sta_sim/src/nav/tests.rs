@@ -451,6 +451,46 @@ fn a_group_crossing_a_nebula_keeps_out_of_it() {
     assert!(closest > 800.0, "a ship entered the nebula: {closest}");
 }
 
+/// #1502: a goal in one hazard nebula does not open another of the same cost on the way. The
+/// craft goes round the near one and still flies into the one its goal lies in.
+#[test]
+fn a_goal_in_one_nebula_does_not_open_another_of_the_same_cost() {
+    let (near, far) = (v(0, 1500), v(0, 3000));
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400), sphere(RegionKind::Nebula, "fx_mutara", 0, 3000, 400)]);
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    go(&mut sim, ship, far);
+    let mut closest = f64::MAX;
+    for _ in 0..4000 {
+        sim.step(&[]);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, near));
+    }
+    assert!(closest > 400.0, "crossed the near nebula: {closest} from its centre");
+    let end = sim.unit(ship).unwrap().pos;
+    assert!(gap(end, far) < 1.0, "ended at {:?}", end.to_f32());
+}
+
+/// #1502: the attack approach (search and destroy closes in on the enemy it picks with it) to
+/// an enemy in a hazard nebula goes round another hazard nebula of the same cost on the way.
+#[test]
+fn an_attack_approach_goes_round_a_nebula_on_the_way_to_an_enemy_in_another() {
+    let near = v(900, 0);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 900, 0, 300), sphere(RegionKind::Nebula, "fx_mutara", 2300, 0, 600)]);
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    let key = sim.content().unwrap().key("fx_cruiser").unwrap();
+    let enemy = sim.spawn_def(key, PlayerId(2), v(2000, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+    let mut closest = f64::MAX;
+    let mut nearest_enemy = f64::MAX;
+    for _ in 0..2400 {
+        sim.step(&[]);
+        let Some(u) = sim.unit(ship) else { break };
+        closest = closest.min(gap(u.pos, near));
+        nearest_enemy = nearest_enemy.min(gap(u.pos, v(2000, 0)));
+    }
+    assert!(closest > 300.0, "crossed the near nebula: {closest} from its centre");
+    assert!(nearest_enemy < 900.0, "never closed in: {nearest_enemy}");
+}
+
 #[test]
 fn a_goal_in_a_nebulas_safety_halo_is_still_reached_round_it() {
     // (0, 2150) is 650 from the centre: outside the nebula (400), inside
