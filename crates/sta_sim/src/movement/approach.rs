@@ -444,7 +444,7 @@ pub(crate) fn warp_leg(unit: &Entity, goal: Vec3) -> (Fixed, bool) {
 
 /// Whether an armed craft's definition offers Armada II combat patterns.
 pub fn can_set_attack_mode(db: &ContentDb, def: &UnitDef) -> bool {
-    def.raw.bool("combat") != Some(false) && attack_range(db, def).is_some()
+    !def.attack_modes_off && attack_range(db, def).is_some()
 }
 
 impl Sim {

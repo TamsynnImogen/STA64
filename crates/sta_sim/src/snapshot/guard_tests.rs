@@ -174,3 +174,36 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
         loaded.step(&[]);
     }
 }
+
+#[test]
+fn saves_older_than_the_command_policy_entries_load_on_content_that_now_has_them() {
+    // Content built the same way, with or without a unit that opts out of the combat patterns.
+    let content = |attack_modes_off: bool| {
+        let base = sta_content::fake::db();
+        let mut builder = sta_content::ContentDb::builder();
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            unit.attack_modes_off = attack_modes_off && unit.odf == "fx_cruiser";
+            builder = builder.unit(unit);
+        }
+        std::sync::Arc::new(builder.build().unwrap())
+    };
+    let (before, after) = (content(false), content(true));
+    assert_ne!(before.hash(), after.hash(), "the opt-out is digested");
+    let sim = Sim::from_setup(&crate::setup::GameSetup {
+        seed: 3,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: before,
+        players: Vec::new(),
+        options: Default::default(),
+    });
+    let bytes = sim.snapshot();
+    for (record, format) in [(chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT), (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT)] {
+        let old = chain::legacy(&bytes, record, format);
+        Sim::from_snapshot(&old, Some(after.clone())).unwrap_or_else(|e| panic!("format {format}: {e:?}"));
+    }
+    assert!(matches!(Sim::from_snapshot(&bytes, Some(after)), Err(SnapshotError::ContentMismatch { .. })));
+}
