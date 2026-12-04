@@ -379,6 +379,19 @@ impl StockLayout {
         })
     }
 
+    /// A rectangle authored relative to the corner of the `cell` rectangle (an Armada I group
+    /// tile's parts), placed like [`Self::at`].
+    pub fn at_within(&self, origin: Vec2, cell: &str, key: &str) -> Option<R> {
+        let cell = self.raw_rect(cell)?;
+        let mut raw = self.raw_rect(key).filter(|r| r.w > 0 && r.h > 0)?;
+        raw.x = raw.x.saturating_add(cell.x);
+        raw.y = raw.y.saturating_add(cell.y);
+        let mut r = self.scaled(raw);
+        r.x += origin.x;
+        r.y += origin.y;
+        Some(r)
+    }
+
     /// A panel-relative rectangle moved right by `dx` canvas units before scaling (a position on a
     /// row of equal slots, such as the Armada I speed rail), then by `origin`.
     pub fn at_shifted(&self, origin: Vec2, key: &str, dx: i32) -> Option<R> {
