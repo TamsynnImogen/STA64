@@ -332,6 +332,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             max_speed_factor: key("MaxSpeedFactor"),
             scale_effect_range: key("ScaleEffectRange"),
             max_scale_factor: key("MaxScaleFactor"),
+            move_below_combat_area: r.num("moveBelowCombatArea").map(|v| v != 0.0),
         };
     }
 

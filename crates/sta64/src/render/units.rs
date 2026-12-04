@@ -785,11 +785,36 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
             .map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
+        let pose = wormhole_pose(link.curr(), u.0);
+        let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
-            || Transform::IDENTITY.looking_to(Vec3::new(h[0], 0.0, -h[1]), Vec3::Y).rotation,
+            || {
+                let level = (1.0 - pitch * pitch).max(0.0).sqrt();
+                Transform::IDENTITY.looking_to(Vec3::new(h[0] * level, pitch, -h[1] * level), Vec3::Y).rotation
+            },
             research_rotation,
         );
+        // Only the wormhole rows' units are scaled here; a craft just out of a gate is set back.
+        let scale = pose.map(|p| p.1).or_else(|| link.prev().transit(u.0).map(|_| Vec3::ONE));
+        if let Some(scale) = scale
+            && tf.scale != scale
+        {
+            tf.scale = scale;
+        }
     }
+}
+
+/// The pitch (sine above the plane) and scale of `id` from the view's Armada I wormhole rows
+/// (#1481): a gate takes its opening scale, uniformly; a craft in a gate's queue is drawn nose
+/// along its spline, `stretch` times longer along its forward axis and `1 / stretch` across it
+/// (read from the executable, static, and measured). `None` for anything else.
+fn wormhole_pose(view: &WorldView, id: EntityId) -> Option<(f32, Vec3)> {
+    if let Some(gate) = view.wormhole_gate(id) {
+        return Some((0.0, Vec3::splat(gate.scale.to_f32().max(0.0))));
+    }
+    let row = view.transit(id)?;
+    let s = row.stretch.to_f32().max(f32::EPSILON);
+    Some((row.pitch.to_f32().clamp(-0.999, 0.999), Vec3::new(1.0 / s, 1.0 / s, s)))
 }
 
 #[cfg(test)]

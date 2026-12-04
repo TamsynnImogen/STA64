@@ -222,6 +222,17 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
+            // #1481: an Armada I gate's own sound as it opens or closes, at the gate; none when its
+            // definition names none.
+            SimEvent::WormholeOpening { gate } | SimEvent::WormholeClosing { gate } => {
+                let Some(&(pos, def, owner)) = st.seen.get(gate) else { continue };
+                let key = if matches!(ev, SimEvent::WormholeOpening { .. }) { "openSound" } else { "closeSound" };
+                if let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty())
+                    && sees(*gate, owner)
+                {
+                    want.push((name.to_owned(), pos));
+                }
+            }
             SimEvent::Built { .. } if cutscene => {}
             SimEvent::Built { id, .. } => {
                 // The built object's own kind decides (never the builder's: a rig builds stations,
