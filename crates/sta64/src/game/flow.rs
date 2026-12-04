@@ -259,6 +259,7 @@ fn on_start(
 }
 
 /// Loading: the loading screen first, then the build, then in.
+#[allow(clippy::too_many_arguments)]
 fn drive_load(
     active: Option<ResMut<ActiveMatch>>,
     link: Option<Res<SimLink>>,

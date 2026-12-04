@@ -358,7 +358,7 @@ impl Plugin for DeploymentPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn start(
     mut commands: Commands,
     active: Option<Res<ActiveMatch>>,
