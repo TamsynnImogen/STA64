@@ -23,7 +23,10 @@
 //! is boardable when its single health pool is at or below 1 % (a latched derelict
 //! passes); the carrier keeps its shields; no `transporter`, `canCommandeer` or
 //! `canBeCommandeered` (every crewed craft can transport); no capture command; no
-//! planets. After an Armada I capture, what happens to production, officers and
+//! planets. A transport runs beside the carrier's orders: starting one interrupts nothing, no
+//! other order ends it, and only `StopTransport`, a new transport or a refused pulse does
+//! (measured; out of range and an enemy above 1 % are refused at once, without approach).
+//! After an Armada I capture, what happens to production, officers and
 //! the unit cap is not established. A boarding loss that empties the crew latches the
 //! target derelict, which empties its health pool (#1484; the latch measured on the
 //! original, as is the capture at health 0): a unit taken by a
@@ -291,6 +294,11 @@ impl Transports {
         self.rows.is_empty() && self.parties.is_empty() && self.holds.is_empty()
     }
 
+    /// Every active transport as `(carrier, target)`, ascending carrier.
+    pub fn pairs(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.rows.iter().map(|(&c, r)| (c, r.target))
+    }
+
     /// The target a carrier is transporting to.
     pub fn target_of(&self, carrier: EntityId) -> Option<EntityId> {
         self.rows.get(&carrier).map(|r| r.target)
@@ -519,25 +527,43 @@ impl Sim {
         if ids.is_empty() {
             return false;
         }
-        // Like every order that replaces what a unit is doing; it does not move.
-        self.weapons.stop_attack(&self.units, player, &ids);
-        self.economy.cancel(&self.units, player, &ids);
-        self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
-        self.clear_scripted(player, &ids);
+        // Armada I runs the transport beside whatever the carrier is doing (measured).
+        // Elsewhere it replaces that, like every such order; the carrier does not move.
+        if !armada1 {
+            self.weapons.stop_attack(&self.units, player, &ids);
+            self.economy.cancel(&self.units, player, &ids);
+            self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
+            self.clear_scripted(player, &ids);
+            for &id in &ids {
+                self.watchdog.remove(id);
+                self.movement.clear_waypoints(id);
+                self.set_target(id, None);
+                self.colonies.end_process(id, false);
+            }
+        }
         for &id in &ids {
-            self.watchdog.remove(id);
-            self.movement.clear_waypoints(id);
-            self.set_target(id, None);
-            self.colonies.end_process(id, false);
             self.transports.rows.insert(id, TransportRow { target, next_pulse: self.tick, attack });
         }
         true
     }
 
-    /// What other orders do to a transporting carrier: they end its transport.
+    /// `Order::StopTransport`: end the transport of each of the player's carriers that has
+    /// one. A party already in flight still arrives. False when none was transporting.
+    pub(crate) fn apply_stop_transport(&mut self, player: PlayerId, carriers: &[EntityId]) -> bool {
+        let mut ended = false;
+        for &id in carriers {
+            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                ended |= self.transports.rows.remove(&id).is_some();
+            }
+        }
+        ended
+    }
+
+    /// What other orders do to a transporting carrier: they end its transport. Not in Armada I
+    /// (move, stop and attack measured; the others read from the executable, static).
     pub(crate) fn transports_after_order(&mut self, player: PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
-        if self.transports.rows.is_empty() {
+        if self.transports.rows.is_empty() || self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
             return;
         }
         let units: &[EntityId] = match order {

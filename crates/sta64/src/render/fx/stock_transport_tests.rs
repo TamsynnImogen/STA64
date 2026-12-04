@@ -1,0 +1,111 @@
+//! The transporter effect with authored content: units, sheet and radii invented here (no install).
+use std::sync::Arc;
+use std::time::Duration;
+
+use bevy::time::TimeUpdateStrategy;
+use sta_assets::a2fmt::spr::SpriteTable;
+use sta_content::{ContentBuilder, ContentDb, UnitDef};
+use sta_sim::command::LocalRouter;
+use sta_sim::fake::ScriptedSource;
+use sta_sim::{PlayerId, TICK_HZ, TickOutput, WorldSource, WorldView};
+
+use super::*;
+use crate::app::configure_sets;
+use crate::render::fx::stock_shots::ShotSprites;
+use crate::render::profile::RenderProfile;
+use crate::sim_link::SimLinkPlugin;
+
+/// Units 1 and 2 transport from tick 5 to tick 20 (1 the carrier); unit 3 takes no part.
+struct Script(ScriptedSource);
+
+fn patch(view: Arc<WorldView>) -> Arc<WorldView> {
+    let mut v = (*view).clone();
+    if (5..20).contains(&v.tick) {
+        v.transport_rows = vec![(EntityId(1), EntityId(2))];
+    }
+    Arc::new(v)
+}
+
+impl WorldSource for Script {
+    fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
+        let mut o = self.0.step(c);
+        o.view = patch(o.view);
+        o
+    }
+    fn view(&self) -> Arc<WorldView> {
+        patch(self.0.view())
+    }
+}
+
+fn content(profile: Profile) -> ContentDb {
+    let mut b = ContentBuilder::default().profile(profile).features(profile.features());
+    b = b.unit(UnitDef::new("t_ship", "craft"));
+    b.build().unwrap()
+}
+
+fn app(profile: Profile, look: RenderProfile) -> App {
+    let db = content(profile);
+    let unit = |id: u32, x: i32| format!("{{ id: {id}, def: \"t_ship\", owner: 0, hull: 100, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: 0 }} }}] }},");
+    let text = format!("{{ units: [{}{}{}], events: [] }}", unit(1, 0), unit(2, 100), unit(3, 200));
+    let source = Script(ScriptedSource::from_json5(&text, &db).unwrap());
+    let radii = GlowRadii([(db.key("t_ship").unwrap(), Some(12.0))].into_iter().collect());
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+        .add_plugins(SimLinkPlugin)
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
+        .insert_resource(look)
+        .add_plugins(crate::render::fx::weapons::WeaponFxPlugin);
+    app.insert_resource(radii);
+    configure_sets(&mut app);
+    app
+}
+
+/// `(unit, half size, height above the unit)` of every glow, by unit.
+fn glows(app: &mut App) -> Vec<(u32, f32, f32)> {
+    let mut v: Vec<_> = app.world_mut().query::<(&TransportGlow, &PoseSprite)>().iter(app.world())
+        .map(|(g, p)| {
+            assert_eq!(p.sprite, SPRITE);
+            (g.unit.0, p.half, p.at.y)
+        })
+        .collect();
+    v.sort_by_key(|g| g.0);
+    v
+}
+
+#[test]
+fn both_ships_glow_for_as_long_as_the_transport_runs_and_no_longer() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    let mut on = 0;
+    for _ in 0..30 {
+        app.update();
+        let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+        if (5..20).contains(&tick) {
+            // The radius is the half size; with no camera it is moved that far up.
+            assert_eq!(glows(&mut app), [(1, 12.0, 12.0), (2, 12.0, 12.0)], "tick {tick}");
+            on += 1;
+        } else {
+            assert_eq!(glows(&mut app), [], "tick {tick}");
+        }
+    }
+    assert!(on >= 14);
+}
+
+#[test]
+fn the_remaster_look_and_other_game_families_draw_none() {
+    for (profile, look) in [(Profile::Sta1Classic, RenderProfile::Refit), (Profile::Sta2Classic, RenderProfile::Stock)] {
+        let mut app = app(profile, look);
+        for _ in 0..30 {
+            app.update();
+            assert_eq!(glows(&mut app), [], "{profile:?} {look:?}");
+        }
+    }
+}
+
+#[test]
+fn the_sprite_is_resolved_with_the_shot_sprites() {
+    let text = format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\n{SPRITE} authored 0 0 32 32\n");
+    let table = SpriteTable::parse(text.as_bytes());
+    assert!(ShotSprites::build(&table, &content(Profile::Sta1Classic)).get(SPRITE).is_some());
+}
