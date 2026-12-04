@@ -108,8 +108,11 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// are linked again in creation order (id order), as they were paired then.
 /// Format 65 appends guided repair approaches, active docks and departures.
 /// Older queues load and enter the new approach the next time they step.
-/// Earlier formats are refused.
-pub const FORMAT_VERSION: u16 = 65;
+/// Format 66 appends priority repair, combat patterns and Ferengi encounter state.
+/// Older snapshots load with these settings unset.
+pub const FORMAT_VERSION: u16 = 66;
+type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
+const PRE_COMMAND_POLICY_FORMAT: u16 = 65;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -197,7 +200,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_REPAIR_DOCK_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_REPAIR_DOCK_FORMAT | PRE_COMMAND_POLICY_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -660,6 +663,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&AlertAimRec { version: 1, rows: self.alerts.aim_rows() }).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_links.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.repairs.dock_motions()).expect("snapshot serialises"));
+        let attack_modes: Vec<_> = self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
+        out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
         out
     }
 
@@ -674,6 +679,7 @@ impl Sim {
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
             format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
+                || format == PRE_COMMAND_POLICY_FORMAT && db.matches_pre_command_policy_hash(saved)
                 || format <= PRE_REPAIR_DOCK_FORMAT && db.matches_pre_repair_dock_hash(saved)
                 || format < PRE_REPAIR_DOCK_FORMAT && db.matches_pre_damaged_scan_hash(saved)
         });
@@ -852,6 +858,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let ((priority_repair, attack_modes, ferengi), rest): (CommandPolicyRec, _) =
+            if format > PRE_COMMAND_POLICY_FORMAT {
+                postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+            } else {
+                (CommandPolicyRec::default(), rest)
+            };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -1062,6 +1074,7 @@ impl Sim {
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
+        let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), b.tick).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
         let mut sim = Sim {
             tick: b.tick,
             rng: Rng(b.rng),
@@ -1110,6 +1123,8 @@ impl Sim {
             mission_switches,
             groups,
             dying,
+            ferengi,
+            attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             wormhole_links: Default::default(),
         };
         match wormhole_links {
@@ -1126,6 +1141,11 @@ impl Sim {
         }
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
+        }
+        if !sim.repairs.restore_priority(priority_repair) || sim.attack_modes.iter().any(|(id, _)| {
+            sim.units.get(id).is_none_or(|u| u.kind != EntityKind::Craft)
+        }) {
+            return Err(corrupt("command policy"));
         }
         sim.refresh_seat_rules();
         // Format 62 stores the same fields, with Roots level-2 shield capacity applied.

@@ -40,12 +40,14 @@ enum Route {
     Goods,
     Loading(TradeResource),
     Shipping(TradeResource),
+    Visiting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
     Unload,
     Load,
+    Depart(Vec3),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,15 +68,24 @@ pub(crate) struct Merchant {
 
 pub(crate) type TradeRec = Vec<(EntityId, Merchant)>;
 
-fn eligible(unit: &Entity) -> bool {
-    unit.owner.is_player()
-        && unit.hull[0] > Fixed::ZERO
+fn operational(unit: &Entity) -> bool {
+    unit.hull[0] > Fixed::ZERO
         && !unit.flags.contains(UnitFlags::DYING)
         && unit.progress.is_none_or(|p| p >= Fixed::ONE)
 }
 
+fn eligible(unit: &Entity) -> bool {
+    unit.owner.is_player() && operational(unit)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct TradeRules<'a>(pub &'a ContentDb, pub &'a Attrs);
+
+pub(crate) struct TradeStep<'a> {
+    pub production: &'a crate::production::Production,
+    pub bounds: Option<(Vec3, Vec3)>,
+    pub tick: u64,
+}
 
 impl<'a> TradeRules<'a> {
     fn allows(self, unit: &Entity) -> bool {
@@ -85,7 +96,7 @@ impl<'a> TradeRules<'a> {
                 .is_some_and(|def| self.0.can_trade(self.1.race(unit.id).unwrap_or(&def.race)))
     }
 
-    fn station(self, unit: &Entity) -> Option<&'a TradeStationDef> {
+    pub(crate) fn station(self, unit: &Entity) -> Option<&'a TradeStationDef> {
         if !self.allows(unit) {
             return None;
         }
@@ -130,7 +141,7 @@ impl Merchant {
                 }
             }
             Route::Loading(_) => self.source,
-            Route::Shipping(_) => self.destination,
+            Route::Shipping(_) | Route::Visiting => self.destination,
         }
     }
 
@@ -167,6 +178,7 @@ impl Merchant {
         match (self.route, self.hold.map(|h| h.cargo)) {
             (None, _) | (Some(Route::Goods), None | Some(Cargo::Goods { .. })) => true,
             (Some(Route::Loading(_)), None) => true,
+            (Some(Route::Visiting), Some(Cargo::Goods { .. })) => true,
             (Some(Route::Loading(res) | Route::Shipping(res)), Some(Cargo::Resource(held))) => {
                 res == held
             }
@@ -181,6 +193,38 @@ impl Merchant {
 }
 
 impl Sim {
+    /// Armada II credits one lot and charges that lot divided by the yard's
+    /// authored exchange rate (read from the executable, static).
+    pub(crate) fn recycle_resources(&mut self, player: PlayerId, ids: &[EntityId], from: TradeResource) -> bool {
+        let (from, to) = match from {
+            TradeResource::Dilithium => (TradeResource::Dilithium, TradeResource::Metal),
+            TradeResource::Metal => (TradeResource::Metal, TradeResource::Dilithium),
+            _ => return false,
+        };
+        let Some(db) = self.content.as_deref() else { return false };
+        let mut accepted = false;
+        for id in ids.iter().copied().collect::<BTreeSet<_>>() {
+            let Some(unit) = self.units.get(id).filter(|u| {
+                eligible(u) && u.kind == crate::world::EntityKind::Station
+                    && (!player.is_player() || player == u.owner)
+            }) else { continue };
+            let Some(rate) = db.unit(unit.def).and_then(|def| def.repair.recycle_exchange_rate) else { continue };
+            if rate <= Fixed::ZERO { continue; }
+            let bits = (i128::from(LOT.to_bits()) << 32) / i128::from(rate.to_bits());
+            let Ok(bits) = i64::try_from(bits) else { continue };
+            let cost = Fixed::from_bits(bits);
+            let (from, to) = (from.stock_slot().expect("stock resource") as usize, to.stock_slot().expect("stock resource") as usize);
+            let Ok(at) = self.economy.stock.binary_search_by_key(&unit.owner, |row| row.0) else { continue };
+            let stock = &mut self.economy.stock[at].1;
+            if stock[from] >= cost {
+                stock[from] = stock[from] - cost;
+                stock[to] = sum(stock[to], LOT);
+                accepted = true;
+            }
+        }
+        accepted
+    }
+
     pub(crate) fn order_trade(
         &mut self,
         player: PlayerId,
@@ -404,7 +448,9 @@ impl Economy {
         }
         let profit = product(profit, value);
         let commission = product(profit, share).min(profit);
-        self.credit(ship.owner, LATINUM, profit - commission);
+        if ship.owner.is_player() {
+            self.credit(ship.owner, LATINUM, profit - commission);
+        }
         self.credit(station.owner, LATINUM, commission);
     }
 
@@ -432,6 +478,29 @@ impl Economy {
         })
     }
 
+    pub(crate) fn trading(&self, id: EntityId) -> bool {
+        self.traders.get(id).is_some_and(|trader| trader.route.is_some() || trader.dock.is_some())
+    }
+
+    pub(crate) fn ferengi_visiting(&self, station: EntityId) -> bool {
+        self.traders.iter().any(|(_, trader)| trader.route == Some(Route::Visiting) && trader.destination == Some(station))
+    }
+
+    pub(crate) fn dispatch_ferengi(&mut self, db: &ContentDb, units: &Entities, id: EntityId, station: EntityId) -> bool {
+        let Some(ship) = units.get(id) else { return false };
+        let Some(amount) = capacity(db, ship).filter(|&amount| amount > Fixed::ZERO) else { return false };
+        self.traders.insert(id, Merchant {
+            destination: Some(station),
+            route: Some(Route::Visiting),
+            hold: Some(Hold {
+                cargo: Cargo::Goods { station: id, origin: ship.pos, value: Fixed::ONE },
+                amount,
+            }),
+            ..Merchant::default()
+        });
+        true
+    }
+
     /// Only the ship's current dock stops being an obstacle while approaching.
     pub(crate) fn trade_dock_of(&self, id: EntityId) -> Option<EntityId> {
         self.traders.get(id)?.dock.map(|dock| dock.station)
@@ -448,7 +517,7 @@ impl Economy {
         &mut self,
         units: &mut Entities,
         rules: TradeRules<'_>,
-        tick: u64,
+        step: TradeStep<'_>,
         rng: &mut Rng,
     ) {
         if self.traders.is_empty() {
@@ -459,12 +528,12 @@ impl Economy {
         let ids: Vec<_> = self
             .traders
             .iter()
-            .filter(|(_, t)| t.route.is_some())
+            .filter(|(_, t)| t.route.is_some() || matches!(t.dock.and_then(|d| d.phase), Some(Phase::Depart(_))))
             .map(|(id, _)| id)
             .collect();
         for id in ids {
             let mut trader = *self.traders.get(id).expect("existing trade row");
-            self.step_merchant(units, rules, rng, (tick, id), &mut trader, &mut occupied);
+            self.step_merchant(units, rules, rng, (&step, id), &mut trader, &mut occupied);
             self.traders.insert(id, trader);
         }
     }
@@ -474,10 +543,11 @@ impl Economy {
         units: &mut Entities,
         rules: TradeRules<'_>,
         rng: &mut Rng,
-        (tick, id): (u64, EntityId),
+        (step, id): (&TradeStep<'_>, EntityId),
         trader: &mut Merchant,
         occupied: &mut BTreeSet<EntityId>,
     ) {
+        let tick = step.tick;
         let target = trader
             .dock
             .filter(|d| d.phase.is_some())
@@ -485,7 +555,8 @@ impl Economy {
             .or_else(|| trader.target());
         let db = rules.0;
         let Some(ship) = units.get(id) else { return };
-        let Some(max) = capacity(db, ship).filter(|&c| c > Fixed::ZERO && rules.allows(ship))
+        let Some(max) = capacity(db, ship).filter(|&c| c > Fixed::ZERO && (rules.allows(ship)
+            || (operational(ship) && crate::ferengi::has_role(db, ship, sta_content::def::FerengiRole::Trader))))
         else {
             trader.stop();
             set_target(units, id, None);
@@ -509,6 +580,15 @@ impl Economy {
                 joined: None,
                 phase: None,
             });
+        if let Some(Phase::Depart(goal)) = dock.phase {
+            if dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
+                set_target(units, id, Some(goal));
+                return;
+            }
+            trader.dock = None;
+            set_target(units, id, None);
+            return;
+        }
         if dock.phase.is_none() {
             let turn = super::dock::Ticket {
                 station: station.id,
@@ -544,7 +624,7 @@ impl Economy {
             occupied.insert(station.id);
             dock.joined.get_or_insert(tick);
             dock.phase = Some(match trader.route {
-                Some(Route::Shipping(_)) => Phase::Unload,
+                Some(Route::Shipping(_) | Route::Visiting) => Phase::Unload,
                 Some(Route::Goods) if trader.hold.is_some() => Phase::Unload,
                 _ => Phase::Load,
             });
@@ -557,6 +637,7 @@ impl Economy {
         let owner = station.owner;
         let ship_owner = ship.owner;
         match dock.phase.expect("docked merchant") {
+            Phase::Depart(_) => unreachable!("departure handled above"),
             Phase::Unload => {
                 if let Some(hold) = &mut trader.hold {
                     let amount = hold.amount.min(rate);
@@ -575,6 +656,7 @@ impl Economy {
                         dock.phase = Some(Phase::Load);
                     } else {
                         trader.stop();
+                        dock.phase = None;
                     }
                 }
             }
@@ -619,10 +701,23 @@ impl Economy {
                         dock.phase = None;
                     }
                 }
-                Route::Shipping(_) => trader.stop(),
+                Route::Shipping(_) | Route::Visiting => trader.stop(),
             },
         }
-        trader.dock = dock.phase.filter(|_| trader.route.is_some()).map(|_| dock);
+        // The original output queue sends resource cargo to the station's
+        // rally point and lets commercial traders proceed directly (static).
+        if dock.phase.is_none() {
+            let goal = match route {
+                Route::Loading(_) | Route::Shipping(_) => {
+                    step.production.trade_rally(db, units, station, berth.heading, step.bounds)
+                }
+                Route::Visiting => step.bounds.map(|bounds| crate::ferengi::exit_point(berth.pos, bounds)),
+                Route::Goods => None,
+            };
+            dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > dock::arrival(db, ship.def, berth.authored))
+                .map(Phase::Depart);
+        }
+        trader.dock = dock.phase.map(|_| dock);
         if let Some(ship) = units.get_mut(id) {
             ship.target = None;
             ship.speed = Fixed::ZERO;
@@ -655,7 +750,7 @@ impl Economy {
                 trader.destination = None;
                 changed = true;
             }
-            if changed && trader.route.is_some() {
+            if changed && (trader.route.is_some() || trader.dock.is_some()) {
                 trader.stop();
                 set_target(units, id, None);
             }
@@ -694,10 +789,12 @@ impl Economy {
                 || trader
                     .hold
                     .is_some_and(|h| h.amount <= Fixed::ZERO || h.amount > max)
+                || trader.route == Some(Route::Visiting)
+                    && units.get(id).is_none_or(|ship| !crate::ferengi::has_role(db, ship, sta_content::def::FerengiRole::Trader))
                 || !trader.cargo_matches_route()
                 || trader.route.is_some() && trader.target().is_none()
                 || trader.dock.is_some_and(|d| {
-                    trader.route.is_none()
+                    (trader.route.is_none() && !matches!(d.phase, Some(Phase::Depart(_))))
                         || !valid_station(d.station)
                         || (Some(d.station) != trader.source
                             && Some(d.station) != trader.destination)

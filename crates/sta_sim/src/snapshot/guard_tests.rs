@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 65);
+    assert_eq!(FORMAT_VERSION, 66);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -43,6 +43,7 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
     for (record, format) in [
+        (chain::COMMAND_POLICY, PRE_COMMAND_POLICY_FORMAT),
         (chain::REPAIR_MOTIONS, PRE_REPAIR_DOCK_FORMAT),
         (chain::WORMHOLE_LINKS, PRE_WORMHOLE_LINKS_FORMAT),
         (chain::ALERT_AIM, PRE_ALERT_AIM_FORMAT),

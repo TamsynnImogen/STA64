@@ -108,8 +108,8 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         move_order: mobile,
         attack,
         build: !def.build.list.is_empty() && !u.flags.contains(UnitFlags::BUILDING),
-        rally: EntityKind::producer_def(def)
-            && !def.build.list.is_empty() && !u.flags.contains(UnitFlags::BUILDING),
+        rally: ((EntityKind::producer_def(def) && !def.build.list.is_empty())
+            || def.trade_station.is_some()) && !u.flags.contains(UnitFlags::BUILDING),
         mine: mobile && def.mines(),
         colonize: mobile && def.raw.bool("colony_ship").unwrap_or(false) && sta_sim::colony::is_pod_ship(db, def),
         transport: t.shown,

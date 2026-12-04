@@ -170,6 +170,9 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | AttackPoint { units, .. }
         | MoveWarp { units, .. }
         | Repair { units, .. }
+        | PriorityRepair { units, .. }
+        | AttackMode { units, .. }
+        | RecycleResources { units, .. }
         | Colonize { units, .. }
         | Transport { units, .. }
         | Recrew { units, .. }
@@ -193,18 +196,22 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// A dying unit takes no orders: `order` without the dying units it names.
+    /// Dying units and ships awaiting priority repair take no new orders.
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() {
+        if self.dying.is_empty() && !self.repairs.has_priority() {
             return Living::All;
         }
+        // Roots lets Stop cancel a priority repair (engine changelog).
+        let cancel_repair = matches!(order, Order::Stop { .. })
+            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+        let busy = |id| self.dying.contains(id) || (!cancel_repair && self.repairs.is_priority(id));
         let mut order = order.clone();
         match actors(&mut order) {
-            Actors::One(id) if self.dying.contains(id) => Living::None,
+            Actors::One(id) if busy(id) => Living::None,
             Actors::One(_) => Living::All,
             Actors::List(units) => {
                 let before = units.len();
-                units.retain(|id| !self.dying.contains(*id));
+                units.retain(|id| !busy(*id));
                 if units.len() == before {
                     Living::All
                 } else if units.is_empty() {

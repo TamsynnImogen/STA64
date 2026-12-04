@@ -50,6 +50,7 @@ impl Sim {
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
         sim.bounds = Some(s.map.bounds);
+        sim.ferengi.enable_spawning(&s.content, s.map.mission.is_none() && !sim.players.is_empty());
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -164,6 +165,7 @@ impl Sim {
             heading,
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
+        self.ferengi.register(content, self.units.get(id).expect("spawned"));
         self.events.push(SimEvent::Spawned { id });
         self.wormhole_made(id);
         self.register_lifecycle(id);
@@ -209,6 +211,8 @@ impl Sim {
         self.confinement.remove(id);
         self.perception.remove(id);
         self.autonomy.remove(id);
+        self.attack_modes.remove(id);
+        self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);
         self.engagement.remove(id);

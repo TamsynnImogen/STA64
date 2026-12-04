@@ -157,6 +157,7 @@ pub struct Production {
 #[derive(Default)]
 pub(crate) struct Completions {
     pub evolved: Vec<(EntityId, EntityId)>,
+    pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
 }
@@ -336,6 +337,16 @@ impl Production {
             let def = db.unit(station.def)?;
             let out = launch::place(def, station.pos, station.heading);
             launch::default_rally(def, station.pos, out.heading, bounds)
+        })
+    }
+
+    pub(crate) fn trade_rally(
+        &self, db: &ContentDb, units: &Entities, station: &Entity,
+        berth_heading: (Fixed, Fixed), bounds: Option<(Vec3, Vec3)>,
+    ) -> Option<Vec3> {
+        self.rallies.destination(station.id, station.owner, units).or_else(|| {
+            let heading = db.profile().is_armada2().then_some(berth_heading)?;
+            launch::default_rally(db.unit(station.def)?, station.pos, heading, bounds)
         })
     }
 
@@ -659,7 +670,9 @@ impl Production {
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
-                free_unit::spawn(units, db, eco, id, confinement, events);
+                if let Some(free) = free_unit::spawn(units, db, eco, id, confinement, events) {
+                    completed.free_units.push((id, free));
+                }
                 newly_finished.push(id);
             } else {
                 s.progress = Some(Fixed::from_int(done as i32) / Fixed::from_int(ticks as i32));

@@ -552,7 +552,7 @@ fn press(
             (Action::Move, Act::Target(TargetMode::Move)),
             (Action::OrdersMenu, Act::OpenOrders),
             (Action::Repair, Act::Order(UnitOrder::Repair)),
-            (Action::PriorityRepair, Act::Order(UnitOrder::Repair)),
+            (Action::PriorityRepair, Act::Order(UnitOrder::PriorityRepair)),
             (Action::Attack, Act::Target(TargetMode::Attack)),
             (Action::Guard, Act::Target(TargetMode::Guard)),
             (Action::Patrol, Act::Target(patrol)),
@@ -1453,7 +1453,7 @@ mod target_tests {
         app.world_mut().run_system_once(press).unwrap();
         assert_eq!(app.world().resource::<HudState>().targeting, None);
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
-            [CommandKind::Order(Order::Repair { yard: None, .. })]));
+            [CommandKind::Order(Order::PriorityRepair { yard: None, .. })]));
     }
 
     /// SIM-45: DECOMMISSION names a decommission yard under the cursor, else lets the sim choose.

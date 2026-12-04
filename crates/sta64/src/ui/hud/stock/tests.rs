@@ -2111,6 +2111,56 @@ fn check_installed_command_options(vfs: &sta_vfs::Vfs, cases: &[(&str, bool, Act
     }
 }
 
+#[test]
+fn installed_a2_command_parity_roles_read_authored_odfs() {
+    use sta_content::def::FerengiRole;
+    use sta_sim::command::{AttackMode, TradeResource};
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, Vec3};
+
+    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+        .and_then(|install| install.mount()) else { return };
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
+    let native = NativeCommands::load(&vfs);
+    let player = PlayerId(1);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+        players: vec![PlayerSetup { id: player, team: TeamId(1), race: "fed".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let mut select = |name: &str| {
+        let key = db.key(name).unwrap();
+        let id = sim.spawn_def(key, player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let feed = HudFeed {
+            view: sim.view(), player, selected: vec![id], content: Some(db.clone()), ..default()
+        };
+        (id, feed)
+    };
+    let (id, feed) = select("zferscav");
+    let order = |feed: &HudFeed, name| {
+        let record = native.get(name).unwrap();
+        super::orders::Kind::read(record).unwrap().command(feed, record).map(|(cmd, _)| cmd)
+    };
+    assert_eq!(db.unit(db.key("zferscav").unwrap()).unwrap().ferengi_role, Some(FerengiRole::Scavenger));
+    for (name, mode) in [("farrow", AttackMode::FlyBy), ("fcircle", AttackMode::Circle), ("fclover", AttackMode::Cloverleaf)] {
+        assert_eq!(order(&feed, name), Some(CommandKind::Order(Order::AttackMode { units: vec![id], mode })));
+    }
+    assert_eq!(order(&feed, "superrepair"), Some(CommandKind::Order(Order::PriorityRepair { units: vec![id], yard: None })));
+
+    let (id, feed) = select("brecycle");
+    assert_eq!(order(&feed, "recyclemet"), Some(CommandKind::Order(Order::RecycleResources { units: vec![id], from: TradeResource::Metal })));
+    assert_eq!(order(&feed, "recycledil"), Some(CommandKind::Order(Order::RecycleResources { units: vec![id], from: TradeResource::Dilithium })));
+
+    let (_, feed) = select("ftrading");
+    assert!(buttons(&feed, Page::Top, &native).iter().any(|b| b.act == Act::Target(TargetMode::Rally)));
+    let (_, feed) = select("zfercarg");
+    assert_eq!(db.unit(db.key("zfercarg").unwrap()).unwrap().ferengi_role, Some(FerengiRole::Trader));
+    assert!(feed.selected_units().into_iter().all(|unit| feed.cargo_ship(unit)));
+    let source = native.get("strade").unwrap();
+    assert!(feed.selected_units().into_iter().all(|unit| super::orders::source_allowed(&feed, source, unit)));
+}
+
 // ---- the Armada II cinematic window (#1073): authored layout data only, no install numbers
 
 /// A sheet that declares the window: the panel, the display, three frame pieces and the still.

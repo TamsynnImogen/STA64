@@ -300,6 +300,7 @@ pub enum UnitOrder {
     SearchAndDestroy,
     Scout,
     Repair,
+    PriorityRepair,
     /// A slot the stock grid has and the sim cannot take an order for yet: drawn locked.
     Unavailable,
 }
@@ -1092,9 +1093,17 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
             Some((CommandKind::Order(Order::SearchAndDestroy { units: own.clone() }), own))
         }
         Act::Order(UnitOrder::Scout) if caps.move_order => Some((CommandKind::Order(Order::Scout { units: own.clone() }), own)),
-        Act::Order(UnitOrder::Repair) if caps.repair => {
+        Act::Order(kind @ (UnitOrder::Repair | UnitOrder::PriorityRepair)) if caps.repair => {
             let ships = commands::repairers(feed, &own);
-            (!ships.is_empty()).then(|| (CommandKind::Order(Order::Repair { units: ships.clone(), yard: None }), ships))
+            (!ships.is_empty()).then(|| {
+                let units = ships.clone();
+                let order = if *kind == UnitOrder::PriorityRepair {
+                    Order::PriorityRepair { units, yard: None }
+                } else {
+                    Order::Repair { units, yard: None }
+                };
+                (CommandKind::Order(order), ships)
+            })
         }
         Act::OpenBuild | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
