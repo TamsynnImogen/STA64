@@ -59,7 +59,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
 use sta_assets::spr_anim;
-use sta_content::WeaponDef;
+use sta_content::{A1SpecialKind, ContentDb, WeaponDef};
 use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
@@ -93,6 +93,26 @@ const FRACTION_SLACK: Tick = 2;
 /// The shield fraction f, 0 to 1, of a pool (`[now, max]` in the view).
 pub fn shield_fraction(now: f32, max: f32) -> f32 {
     if max > 0.0 { (now / max).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Whether a hit of `weapon` on a unit of `target`'s definition draws the shield cap although the view shows the unit
+/// no shields: Armada I's chain pulsar, mines and Engine Overload on a craft of the single pool (measured: each flashes
+/// the shield, coloured by the pool, and leaves no spark). INTERIM: the other Armada I weapons keep the bare-hull hit.
+pub fn a1_special_flash(db: &ContentDb, target: ContentKey, weapon: ContentKey) -> bool {
+    let special = db.weapon(weapon).and_then(|w| w.a1_special).is_some_and(|s| matches!(s.kind, A1SpecialKind::ChainPulsar | A1SpecialKind::Mines | A1SpecialKind::EngineOverload));
+    special && db.unit(target).is_some_and(|d| db.unit_features(d).a1_compat)
+}
+
+/// The fraction of a unit as the view shows it: all its shield facings together, or on Armada I's single pool
+/// (`a1_compat`, which the view holds in the hull and shows no shields for) the hull's (measured: green on a healthy
+/// ship, red on an empty pool).
+pub fn view_fraction(u: &sta_sim::UnitView, a1_compat: bool) -> f32 {
+    let (now, max) = if a1_compat {
+        (u.hull[0].to_f32(), u.hull[1].to_f32())
+    } else {
+        u.shields.iter().fold((0.0, 0.0), |a, s| (a.0 + s[0].to_f32(), a.1 + s[1].to_f32()))
+    };
+    shield_fraction(now, max)
 }
 
 /// A beam's fraction before its own damage: the pool the view shows after the tick plus what the beam's hit
@@ -407,9 +427,9 @@ pub(super) fn collect_hits(
         }
     }
     for ev in hits {
-        let SimEvent::Hit { target, by, weapon, facing, shield, .. } = ev else { continue };
+        let SimEvent::Hit { target, by, weapon, facing, shield, hull, .. } = ev else { continue };
         let absorbed = shield.to_f32();
-        if !ctx.shield_hits_stock() || absorbed <= 0.0 {
+        if !ctx.shield_hits_stock() {
             continue;
         }
         let Some(def) = content.0.weapon(*weapon) else { continue };
@@ -417,6 +437,10 @@ pub(super) fn collect_hits(
             continue;
         }
         let Some(unit) = link.curr().unit(*target) else { continue };
+        let flash = a1_special_flash(&content.0, unit.def, *weapon);
+        if absorbed <= 0.0 && !(flash && hull.to_f32() > 0.0) {
+            continue;
+        }
         let Some(body) = ctx.body(&link, *target, alpha, &offsets, None) else { continue };
         if body.planet {
             continue;
@@ -453,7 +477,7 @@ pub(super) fn collect_hits(
             dir: dir_toward(rot, axes, toward),
             born: clock.now() * TICK_HZ as f64,
             origin: CapOrigin::Event,
-            fraction: Some(shield_fraction(now, max)),
+            fraction: Some(if flash { view_fraction(unit, true) } else { shield_fraction(now, max) }),
         });
     }
 }
@@ -479,8 +503,8 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
             // No record of the beam's hit (it was not delivered): the pool as the view shows it.
             .unwrap_or_else(|| {
                 link.curr().unit(r.target).map_or(0.0, |u| {
-                    let (now, max) = u.shields.iter().fold((0.0, 0.0), |a, s| (a.0 + s[0].to_f32(), a.1 + s[1].to_f32()));
-                    shield_fraction(now, max)
+                    let a1 = content.0.unit(u.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
+                    view_fraction(u, a1)
                 })
             });
         cmds.spawn((

@@ -35,13 +35,15 @@ use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 use sta_bench::parse::{BenchCommand, SceneFile};
 use sta_bench::run::RunConfig;
+use sta_sim::EntityId;
+use sta_sim::view::WorldView;
 
 use super::frames::{Capture, View};
 use super::{BenchRes, bench_frame};
 use crate::app::{FrameCamera, GameSet, LaunchConfig};
 use crate::clock::AnimClock;
 use crate::map::MatchEntity;
-use crate::sim_link::{BenchDriven, SimLink};
+use crate::sim_link::{BenchDriven, SimEntities, SimLink};
 use crate::viewer::{Mounted, TeamColours};
 
 /// The bench's run config on the install `--install-root`/`--mod` name, with the
@@ -214,16 +216,38 @@ fn hide_text(mut commands: Commands, texts: Query<Entity, (With<MatchEntity>, Wi
 /// exists (and after every tick, `bench_frame` feeds it as well) it is given the
 /// bench's current view, so units, effects and the map's own objects (which the
 /// bench's sim also holds, `MapObjects=keep`) are drawn from the bench's world.
-fn adopt_views(bench: ResMut<BenchRes>, link: Option<ResMut<SimLink>>) {
+/// The two sims number their entities alike, so before the first view is adopted
+/// the map's drawings of ids the bench gives to something else are removed.
+fn adopt_views(
+    mut commands: Commands,
+    bench: ResMut<BenchRes>,
+    link: Option<ResMut<SimLink>>,
+    drawn: Option<ResMut<SimEntities>>,
+    mut adopted: Local<bool>,
+) {
     let Some(mut link) = link else { return };
     let mut bench = bench;
     let bench = bench.0.get();
     let view = bench.view();
+    if !*adopted {
+        let Some(mut drawn) = drawn else { return };
+        for id in replaced(link.real_curr(), view) {
+            if let Some(e) = drawn.0.remove(&id) {
+                commands.entity(e).try_despawn();
+            }
+        }
+        *adopted = true;
+    }
     let production = bench.sim.production_view();
     let cargo = bench.sim.cargo_view();
     if !Arc::ptr_eq(link.real_curr(), view) || link.production() != production || link.cargo() != cargo {
         link.feed_with_production_and_cargo(view.clone(), production, cargo);
     }
+}
+
+/// The ids of `map` that are not the same thing in `bench`: gone, or another definition.
+fn replaced(map: &WorldView, bench: &WorldView) -> Vec<EntityId> {
+    map.units.iter().filter(|u| bench.unit(u.id).is_none_or(|b| b.def != u.def)).map(|u| u.id).collect()
 }
 
 /// The scene's camera as the map view's own orbit (focus, yaw, pitch, distance in render
@@ -266,7 +290,35 @@ pub(super) fn place_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_core::{ContentKey, Fixed, PlayerId};
     use sta_sim::WorldSource;
+    use sta_sim::view::{UnitFlags, UnitView};
+
+    /// A scene that reuses a map object's id for another definition, or has no such id, retires
+    /// the map's drawing of it; the same object under the same id keeps it.
+    #[test]
+    fn map_drawings_of_ids_the_scene_gives_away_are_replaced() {
+        let zero = Fixed::from_int(0);
+        let unit = |id, def| UnitView {
+            id: EntityId(id),
+            def: ContentKey(def),
+            owner: PlayerId(1),
+            pos: sta_sim::Vec3 { x: zero, y: zero, z: zero },
+            heading: (zero, Fixed::from_int(1)),
+            speed: zero,
+            hull: [zero; 2],
+            shields: [[zero; 2]; 4],
+            crew: None,
+            energy: None,
+            autonomy: None,
+            flags: UnitFlags::SELECTABLE,
+            progress: None,
+        };
+        let world = |units: Vec<UnitView>| WorldView { units, ..WorldView::default() };
+        let map = world(vec![unit(1, 10), unit(2, 20), unit(3, 30)]);
+        let bench = world(vec![unit(1, 40), unit(2, 20)]);
+        assert_eq!(replaced(&map, &bench), [EntityId(1), EntityId(3)]);
+    }
 
     /// The fly path starts at the scene's pose, moves and turns on every bench frame step, keeps
     /// looking at the same point, comes within a tenth of the distance of it and never closer, and

@@ -20,6 +20,93 @@ use std::time::Duration;
 // Rules
 // ---------------------------------------------------------------------------------------------
 
+/// Armada I's one pool is in the view's hull and its shields are empty: the colour fraction comes from the hull
+/// there, and from the shields elsewhere.
+#[test]
+fn on_armada_ones_single_pool_the_fraction_is_the_hulls() {
+    let n = |v: i32| Fixed::from_int(v);
+    let u = sta_sim::UnitView {
+        id: sta_sim::EntityId(1),
+        def: sta_core::ContentKey::NONE,
+        owner: PlayerId(1),
+        pos: sta_sim::Vec3 { x: n(0), y: n(0), z: n(0) },
+        heading: (n(0), n(1)),
+        speed: n(0),
+        hull: [n(75), n(100)],
+        shields: [[n(0), n(0)]; 4],
+        crew: None,
+        energy: None,
+        autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE,
+        progress: None,
+    };
+    assert_eq!(view_fraction(&u, true), 0.75);
+    assert_eq!(view_fraction(&u, false), 0.0);
+    let shielded = sta_sim::UnitView { shields: [[n(1), n(4)]; 4], ..u };
+    assert_eq!(view_fraction(&shielded, false), 0.25);
+}
+
+/// An Armada I scene: the single pool (`a1_compat`, no shields in the view) with a chain pulsar, an Engine Overload
+/// and an ordinary torpedo.
+fn armada_one() -> Scene {
+    let special = |odf: &str, class: &str, kind: WeaponKind, sprite: &str, a1: sta_content::A1SpecialKind| {
+        let mut w = weapon(odf, class, kind, ShotLook { life_span: Some(1.0), ..look(sprite) });
+        w.a1_special = Some(sta_content::A1SpecialDef {
+            kind: a1,
+            duration_ticks: 30,
+            flight_ticks: 30,
+            radius: Fixed::from_int(300),
+            limit: 1,
+            bonus_damage: Fixed::from_int(0),
+            reflect_missile: false,
+            reflect_beam: false,
+            reflect_chance: None,
+            hit_condition: 0,
+            shields_returned: Fixed::from_int(0),
+            detect_class: 0,
+        });
+        w
+    };
+    let mut features = sta_content::Features::default();
+    features.a1_compat = true;
+    let db = ContentBuilder::default()
+        .features(features)
+        .weapon(special("w_chain", "chainpulsar", WeaponKind::Projectile, "torpspr", sta_content::A1SpecialKind::ChainPulsar))
+        .weapon(special("w_overload", "phaser", WeaponKind::Beam, "beamspr", sta_content::A1SpecialKind::EngineOverload))
+        .weapon(weapon("w_torp", "photontorpedo", WeaponKind::Projectile, look("torpspr")))
+        .unit(UnitDef::new("t_ship", "cruiser"))
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .build()
+        .unwrap();
+    Scene { db, pool: [0, 0], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None }
+}
+
+#[test]
+fn armada_ones_special_hits_flash_the_shield_in_the_pools_colour_and_leave_no_spark() {
+    let hit_sparks = |app: &mut App| app.world_mut().query::<&crate::render::fx::stock_flares::Flare>().iter(app.world()).filter(|f| f.kind == crate::render::fx::stock_flares::FlareKind::HullHit).count();
+    let most = |scene: Scene| {
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        let (mut fractions, mut flares, mut sparks) = (Vec::new(), 0, 0);
+        for _ in 0..60 {
+            app.update();
+            let now = caps(&mut app);
+            if now.len() > fractions.len() {
+                fractions = now.iter().map(|c| c.fraction).collect();
+            }
+            flares = flares.max(impact_flares(&mut app));
+            sparks = sparks.max(hit_sparks(&mut app));
+        }
+        (fractions, flares, sparks)
+    };
+    // The target shows 400 of 400 hull: green. A projectile that takes hull, and a beam that takes nothing.
+    assert_eq!(most(armada_one().hit(20, "w_chain", 0, 10)), (vec![1.0], 0, 0));
+    assert_eq!(most(armada_one().hit(4, "w_overload", 0, 0)), (vec![1.0], 0, 0));
+    // Any other weapon keeps the bare-hull hit.
+    let (fractions, _, sparks) = most(armada_one().hit(20, "w_torp", 0, 10));
+    assert_eq!(fractions, Vec::<f32>::new());
+    assert!(sparks <= 1);
+}
+
 #[test]
 fn the_colour_follows_the_shield_fraction_with_the_gain() {
     // Full shields are green, empty ones red, in between the two; the gain multiplies all of it.
