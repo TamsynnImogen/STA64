@@ -5,6 +5,8 @@
 //!   parity harness' reference with its objdump listings): every mission DLL of the install
 //!   converts to the file the Python tool wrote, but for the tool token of the first line.
 
+mod staleness;
+
 #[path = "parity/harness.rs"]
 mod harness;
 
@@ -385,11 +387,6 @@ fn split_cases(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// `major.minor` from the first line of an expected file (`# generated with CPython 3.14`).
-fn python_version_of(text: &str) -> Option<String> {
-    text.lines().next()?.strip_prefix("# generated with CPython ").map(str::to_owned)
-}
-
 #[test]
 fn every_case_equals_the_originals_output() {
     let cases = parse(&data(include_str!("dsl_cases/cases.txt")));
@@ -430,6 +427,9 @@ fn the_cases_reach_every_call_path() {
 #[test]
 fn expected_cases_are_current() {
     use std::process::Command;
+    if !staleness::pinned_python_available("expected_cases_are_current", "tests/dsl_cases/expected.txt", include_str!("dsl_cases/expected.txt")) {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("sta_dsl_cases_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -441,32 +441,12 @@ fn expected_cases_are_current() {
         .arg(here.join("tests/dsl_cases/cases.txt"))
         .arg(&out_path)
         .status();
-    let Ok(status) = status else {
-        eprintln!("python3 not found: skipped");
-        return;
-    };
+    let status = status.expect("run python3");
     assert!(status.success(), "the Python driver failed");
     let fresh = std::fs::read_to_string(&out_path).expect("driver output");
     let _ = std::fs::remove_dir_all(&dir);
     let (fresh, committed) = (data(&fresh), data(include_str!("dsl_cases/expected.txt")));
-    // The texts of raw Python exceptions differ between CPython versions, so the committed file
-    // (the reference, made with the version named in its first line) is compared only with the
-    // output of the same major.minor version.
-    let (have, want) = (python_version_of(&fresh), python_version_of(&committed));
-    if have != want {
-        eprintln!(
-            "SKIPPED: expected_cases_are_current: this Python is CPython {}, tests/dsl_cases/expected.txt was made with CPython {}; \
-             the Rust output is still compared with the committed file by every_case_equals_the_originals_output",
-            have.as_deref().unwrap_or("?"),
-            want.as_deref().unwrap_or("?")
-        );
-        return;
-    }
-    assert_eq!(
-        fresh, committed,
-        "tests/dsl_cases/expected.txt (reference: CPython {}) is stale: run gen_cases.py again with that version",
-        want.as_deref().unwrap_or("?")
-    );
+    assert_eq!(fresh, committed, "tests/dsl_cases/expected.txt is stale: run gen_cases.py again with CPython {}", staleness::PINNED);
 }
 
 #[test]

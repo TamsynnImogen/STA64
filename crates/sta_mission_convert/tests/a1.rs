@@ -9,6 +9,8 @@
 //! The install-gated comparison with the Python tool's output for the installed game is
 //! `tests/a1_parity.rs`.
 
+mod staleness;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -303,6 +305,9 @@ fn the_cases_reach_the_front_ends_paths() {
 #[test]
 fn expected_cases_are_current() {
     use std::process::Command;
+    if !staleness::pinned_python_available("expected_cases_are_current", "tests/a1_cases/expected.txt", include_str!("a1_cases/expected.txt")) {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("sta_a1_cases_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -314,33 +319,12 @@ fn expected_cases_are_current() {
         .arg(here.join("tests/a1_cases/cases.txt"))
         .arg(&out_path)
         .status();
-    let Ok(status) = status else {
-        eprintln!("python3 not found: skipped");
-        return;
-    };
+    let status = status.expect("run python3");
     assert!(status.success(), "the Python driver failed");
     let fresh = std::fs::read_to_string(&out_path).expect("driver output");
     let _ = std::fs::remove_dir_all(&dir);
     let (fresh, committed) = (data(&fresh), data(include_str!("a1_cases/expected.txt")));
-    // The texts of raw Python exceptions and the recursion depth differ between CPython versions,
-    // so the committed file (made with the version named in its first line) is compared only
-    // with the output of the same major.minor version.
-    let version = |t: &str| t.lines().next().and_then(|l| l.strip_prefix("# generated with CPython ")).map(str::to_owned);
-    let (have, want) = (version(&fresh), version(&committed));
-    if have != want {
-        eprintln!(
-            "SKIPPED: expected_cases_are_current: this Python is CPython {}, tests/a1_cases/expected.txt was made with CPython {}; \
-             the Rust output is still compared with the committed file by every_case_equals_the_originals_output",
-            have.as_deref().unwrap_or("?"),
-            want.as_deref().unwrap_or("?")
-        );
-        return;
-    }
-    assert_eq!(
-        fresh, committed,
-        "tests/a1_cases/expected.txt (reference: CPython {}) is stale: run gen_cases.py again with that version",
-        want.as_deref().unwrap_or("?")
-    );
+    assert_eq!(fresh, committed, "tests/a1_cases/expected.txt is stale: run gen_cases.py again with CPython {}", staleness::PINNED);
 }
 
 /// `Prelude.test_every_table_the_shared_engine_indexes_is_created` of `tools/test_a1_to_lua.py`:
