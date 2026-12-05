@@ -563,9 +563,10 @@ fn a_node_spawned_after_the_animation_draws_its_spawn_uv_then_joins_its_look() {
     assert_eq!(new.world().resource::<Assets<SpriteMaterial>>().len(), 2);
 }
 
-/// The sprite nodes whose material Bevy re-specialises and re-queues this frame: those whose material
-/// component changed, or whose material asset was modified (Bevy's `AssetChanged` on
-/// `MeshMaterial3d`).
+/// The sprite nodes re-queued this frame: those Bevy re-specialises and re-queues (their material
+/// component changed, or their material asset was modified: Bevy's `AssetChanged` on
+/// `MeshMaterial3d`), and those the parity mark re-queues in the render world's transparent phases
+/// ([`material::Resorts`]).
 #[derive(Resource, Default)]
 struct Requeued(std::collections::HashSet<Entity>);
 
@@ -575,14 +576,16 @@ fn collect_requeued(
     mut sprite: MessageReader<AssetEvent<SpriteMaterial>>,
     own: Query<(Entity, Ref<MeshMaterial3d<StandardMaterial>>), With<SpriteFx>>,
     looks: Query<(Entity, Ref<MeshMaterial3d<SpriteMaterial>>), With<SpriteFx>>,
+    resorts: Option<Res<material::Resorts>>,
 ) {
     let standard: std::collections::HashSet<_> = standard.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
     let sprite: std::collections::HashSet<_> = sprite.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
+    let resorted = |e: Entity| resorts.as_ref().is_some_and(|r| r.contains(e));
     out.0 = own
         .iter()
         .filter(|(_, m)| m.is_changed() || standard.contains(&m.0.id()))
         .map(|(e, _)| e)
-        .chain(looks.iter().filter(|(_, m)| m.is_changed() || sprite.contains(&m.0.id())).map(|(e, _)| e))
+        .chain(looks.iter().filter(|(e, m)| m.is_changed() || sprite.contains(&m.0.id()) || resorted(*e)).map(|(e, _)| e))
         .collect();
 }
 
@@ -1123,6 +1126,52 @@ fn a_node_is_marked_in_the_frame_a_view_sees_it_and_not_while_none_does() {
     assert!(seen_changed > 15 && unseen_changed > 8 && entered == 1, "seen {seen_changed}, unseen {unseen_changed}, entered {entered}");
 }
 
+/// #1141: the parity mark of a node of a sorted look (blended, additive) goes to the render world's
+/// re-queue ([`material::Resorts`]) and leaves its material and mesh components alone, so Bevy does not
+/// re-specialise it; a cut-out node's mark is still the change of its material component, which Bevy's
+/// binned phases re-queue from. Each is marked in exactly the frames its colour changed while seen.
+#[test]
+fn a_sorted_nodes_mark_is_a_resort_and_a_cut_out_nodes_mark_a_change() {
+    #[derive(Resource, Default)]
+    struct Changed(Vec<Entity>);
+    fn look(mut out: ResMut<Changed>, nodes: Query<(Entity, Ref<MeshMaterial3d<SpriteMaterial>>, Ref<Mesh3d>)>) {
+        out.0 = nodes.iter().filter(|(_, m, mesh)| m.is_changed() || mesh.is_changed()).map(|(e, ..)| e).collect();
+    }
+    let mut app = game_app(true);
+    app.init_resource::<Changed>().add_systems(Last, look);
+    let nodes: Vec<Entity> = ["blA", "adA", "cutB"]
+        .iter()
+        .map(|n| {
+            let e = spawn_node(&mut app, n, None);
+            app.world_mut().entity_mut(e).insert(Mesh3d(Handle::default()));
+            e
+        })
+        .collect();
+    let mut counts = [[0usize; 2]; 3];
+    for n in 0..30 {
+        app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0);
+        let before: Vec<_> = nodes.iter().map(|&e| bits(app.world().get::<SpriteState>(e).unwrap().colour)).collect();
+        app.update();
+        if n < 2 {
+            // Spawn and adoption settle (added components count as changed).
+            continue;
+        }
+        let changed = app.world().resource::<Changed>().0.clone();
+        let resorts = app.world().resource::<material::Resorts>();
+        for (i, &e) in nodes.iter().enumerate() {
+            let moved = bits(app.world().get::<SpriteState>(e).unwrap().colour) != before[i];
+            let (resorted, marked) = (resorts.contains(e), changed.contains(&e));
+            if i < 2 {
+                assert_eq!((resorted, marked), (moved, false), "frame {n}, node {i}: colour changed {moved}");
+            } else {
+                assert_eq!((resorted, marked), (false, moved), "frame {n}, cut-out node: colour changed {moved}");
+            }
+            counts[i][usize::from(moved)] += 1;
+        }
+    }
+    assert!(counts.iter().all(|c| c[1] > 10), "every node changed colour in some frames: {counts:?}");
+}
+
 /// #1457: a node no view sees has its state written but not its slot, and no buffer change event is
 /// sent for it; in the frame a view sees it again its slot is written after visibility with the
 /// state's colour and a buffer change event is sent in that frame, so the write is extracted with it.
@@ -1203,7 +1252,8 @@ fn a_node_under_a_fog_gate_is_marked_only_in_frames_a_view_sees_it() {
 }
 
 /// Runs the nodes listed in alternate frames only through Bevy's own visibility, mesh and material
-/// systems (no GPU). The mark must reach `EntitiesNeedingSpecialization` and `Mesh3d`'s change flag in
+/// systems (no GPU). The nodes have no sorted look, so their mark is the change of the material component
+/// (as for a cut-out node; a sorted node's mark is [`a_sorted_nodes_mark_is_a_resort_and_a_cut_out_nodes_mark_a_change`]). The mark must reach `EntitiesNeedingSpecialization` and `Mesh3d`'s change flag in
 /// exactly the frames the node was listed in, for a node a view sees, and never for one nothing sees. With
 /// `late`, the mark system is ordered after the specialisation check instead of before it, as a negative
 /// control: the mark then lands in the frame after the listing, and the check reports it.
@@ -1224,7 +1274,7 @@ fn the_mark_lands_in_the_listed_frame(late: bool) -> Result<(), String> {
         .init_asset::<bevy::shader::Shader>()
         .add_plugins(MaterialPlugin::<SpriteMaterial>::default());
     if late {
-        app.init_resource::<material::ParityMarks>().add_systems(
+        app.init_resource::<material::ParityMarks>().init_resource::<material::Resorts>().add_systems(
             PostUpdate,
             material::mark_seen_changes
                 .after(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
