@@ -365,7 +365,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             d.uni_ordnance = uni_ordnance(&mut o);
         }
         if profile == crate::Profile::FleetOps4 && class == "cloakdetector" {
-            d.fleet_cloak_reveal = o.ticks("lifeSpan").max(o.ticks("specialValue")).max(1);
+            d.fleet_cloak_reveal = o.ticks("specialValue");
         }
         d.damage = o.fixed("damageBase");
         ordnance_base(&mut o, &mut d.base);

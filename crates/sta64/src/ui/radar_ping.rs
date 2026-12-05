@@ -19,6 +19,7 @@ use super::radar_layers::GRID;
 use crate::app::AppState;
 use crate::clock::AnimClock;
 use crate::input::camera_cinematic::ScenePaths;
+use crate::input::select::CameraFocus;
 use crate::sim_link::{SimLink, SimMsg};
 
 /// The outline's sides.
@@ -92,10 +93,18 @@ fn update(
     paths: Option<Res<ScenePaths>>,
     clock: Option<Res<AnimClock>>,
     mut pings: ResMut<Pings>,
+    mut focus: MessageWriter<CameraFocus>,
 ) {
     pings.advance(clock.map_or(0.0, |c| c.now()));
     let none = ScenePaths::default();
     for SimMsg(e) in events.read() {
+        if let SimEvent::SpyPlanted { observer, at } = e {
+            if link.as_ref().is_some_and(|link| link.player() == *observer) {
+                let [x, y, z] = at.to_f32();
+                focus.write(CameraFocus(Vec3::new(x, y, -z)));
+            }
+            continue;
+        }
         if let SimEvent::CloakPing { owner, at, radius, shrink, color, ticks } = e {
             if link.as_ref().is_some_and(|link| link.player() == *owner) && *ticks > 0 && *radius > sta_core::Fixed::ZERO {
                 let radius = radius.to_f32().ceil().min(GRID as f32) as u32;
@@ -201,6 +210,7 @@ impl Plugin for RadarPingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Pings>()
             .add_message::<SimMsg>()
+            .add_message::<CameraFocus>()
             .add_systems(OnEnter(AppState::FrontEnd), reset)
             .add_systems(Update, (update, draw).chain().after(super::radar::refresh).in_set(crate::app::GameSet::Ui));
     }

@@ -113,6 +113,8 @@ pub enum SimEvent {
     RankPromoted { id: EntityId, owner: PlayerId },
     /// A Fleet Operations detector marks the position on its owner's minimap.
     CloakPing { owner: PlayerId, at: Vec3, radius: Fixed, shrink: Fixed, color: [Fixed; 3], ticks: Tick },
+    /// The observer's camera moves to the ship infiltrated by a sleeper agent.
+    SpyPlanted { observer: PlayerId, at: Vec3 },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

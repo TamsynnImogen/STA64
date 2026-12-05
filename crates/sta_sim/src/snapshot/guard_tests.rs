@@ -42,6 +42,9 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
+    let before_fleet_ops = chain::legacy(&bytes, chain::split(&bytes).len() - 1, PRE_FLEET_OPS_STATE_FORMAT);
+    let migrated = Sim::from_snapshot(&before_fleet_ops, sim.content.clone()).unwrap();
+    assert_eq!(migrated.snapshot(), bytes);
     for (record, format) in [
         (chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT),
         (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT),

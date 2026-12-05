@@ -19,7 +19,6 @@ use crate::event::SimEvent;
 /// The world after a tick.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct WorldView {
-    pub allied_repair_yards: Vec<EntityId>,
     /// Native presentation metadata, never a substitute for gameplay state.
     #[serde(default)]
     pub appearance: crate::appearance::AppearanceView,
@@ -93,6 +92,9 @@ pub struct WorldView {
     /// into `MapDef::regions`. Every other region stands where the map placed it.
     #[serde(default)]
     pub field_centres: Vec<(u32, Vec3)>,
+    /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
+    #[serde(default)]
+    pub allied_repair_yards: Vec<EntityId>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.

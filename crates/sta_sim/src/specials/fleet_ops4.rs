@@ -86,6 +86,10 @@ impl super::Specials {
     pub(crate) fn cancel_fleet_ram(&mut self, target: EntityId) {
         self.a2.effects.retain(|e| e.target != target || !matches!(e.status, A2Status::Fleet(Status::Ramming(_))));
     }
+
+    pub(crate) fn has_fleet_ram(&self) -> bool {
+        self.a2.effects.iter().any(|e| matches!(e.status, A2Status::Fleet(Status::Ramming(_))))
+    }
 }
 
 fn for_target(table: &Lookup, name: &str) -> Fixed {
@@ -153,6 +157,7 @@ impl Sim {
                 if let Some(target) = self.fleet_spy_target(db, caster, false) {
                     self.specials.a2.record_effect(Effect { target, source: caster.id, weapon: weapon.key,
                         status: A2Status::Fleet(Status::Spy(caster.owner)), until: self.clock.saturating_add(rule.duration.max(1)) });
+                    self.events.push(SimEvent::SpyPlanted { observer: caster.owner, at: self.units.get(target).expect("spy target").pos });
                     if award_xp { self.credit_rank_kill(target, caster.id); }
                 }
             }
