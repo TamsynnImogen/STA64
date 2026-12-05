@@ -193,9 +193,20 @@ struct Target(Handle<Image>);
 pub(super) struct Retargeted;
 
 #[allow(clippy::type_complexity)]
-/// The map view's window cameras draw into the frame's image, not a window.
-fn retarget(mut commands: Commands, target: Res<Target>, mut cameras: Query<(Entity, &mut RenderTarget), (With<Camera3d>, Without<Retargeted>)>) {
-    for (e, mut rt) in &mut cameras {
+/// The map view's window cameras draw into the frame's image, not a window. The map's scene cameras
+/// get it as their output: they reach it through the render scale's picture when that is below 1
+/// (`render::render_scale`).
+fn retarget(
+    mut commands: Commands,
+    target: Res<Target>,
+    mut cameras: Query<(Entity, &mut RenderTarget, Option<&mut crate::render::render_scale::SceneScaled>), (With<Camera3d>, Without<Retargeted>)>,
+) {
+    for (e, mut rt, scaled) in &mut cameras {
+        if let Some(mut scaled) = scaled {
+            scaled.output = RenderTarget::from(target.0.clone());
+            commands.entity(e).insert(Retargeted);
+            continue;
+        }
         // Only the cameras that draw to a window: the shadow pass has its own image target.
         if !matches!(*rt, RenderTarget::Window(_)) {
             continue;

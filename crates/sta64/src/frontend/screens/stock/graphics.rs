@@ -51,6 +51,7 @@ pub enum GraphicsPart {
     Resolution,
     AntiAliasing,
     HudLayout,
+    RenderScale,
     Renderer,
     Monitor,
     Toggles,
@@ -230,6 +231,19 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
             let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
             f.spawn((Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() }, children![(dropdown(t, &refs, picked, selector_w), view::HudFitSelect)]));
             f.spawn(caption(t, &tr("Stock HUD only")));
+        });
+        // The resolution of the 3D view (#1141), laid out as the HUD layout's row.
+        c.spawn((
+            GraphicsPart::RenderScale,
+            Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), align_items: AlignItems::Center, column_gap: Val::Px(t.gap), ..default() },
+        ))
+        .with_children(|f| {
+            use crate::render::render_scale::RenderScale;
+            let scales = RenderScale::ALL.map(|scale| trf("3D resolution: {0}", &[&tr(scale.label())]));
+            let refs: Vec<_> = scales.iter().map(String::as_str).collect();
+            let picked = RenderScale::ALL.iter().position(|&scale| scale == s.render_scale).unwrap_or(0);
+            f.spawn((Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() }, children![(dropdown(t, &refs, picked, selector_w), view::RenderScaleSelect)]));
+            f.spawn(caption(t, &tr("HUD and text stay sharp")));
         });
         info_row(c, t, GraphicsPart::Renderer, &tr("Renderer"), &info.renderer);
         info_row(c, t, GraphicsPart::Monitor, &tr("Game monitor"), &info.monitor);

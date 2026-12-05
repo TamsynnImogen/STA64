@@ -47,6 +47,8 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("std-hulls", "hulls in Bevy's PBR instead of the hull shader"),
     ("msaa-off", "no multisampling on the map's cameras"),
     ("msaa-2", "2x multisampling"),
+    ("scale-75", "the 3D view drawn at 75% of the frame's size per axis and scaled up (`render_scale.rs`)"),
+    ("scale-50", "the 3D view drawn at 50% per axis (a 2x high-density display's Automatic render scale)"),
     ("no-prepass", "the map camera's depth prepass off (the nebula march reads it)"),
     ("neb-steps8", "nebula march with 8 steps instead of the default"),
     ("neb-steps12", "nebula march with 12 steps instead of the default"),
@@ -366,6 +368,7 @@ fn apply_variant(
     hulls: Option<ResMut<crate::render::hulls::HullLighting>>,
     quality: Option<ResMut<crate::render::quality::RenderQuality>>,
     switches: Option<ResMut<crate::render::quality::PerfSwitches>>,
+    render_scale: Option<ResMut<crate::render::render_scale::RenderScale>>,
     mut commands: Commands,
     action: Option<Res<crate::render::action_camera::ActionBench>>,
     mut action_cams: Query<&mut Msaa, Or<(With<crate::render::action_camera::ActionCamera>, With<crate::render::action_camera::ActionSky>)>>,
@@ -415,6 +418,13 @@ fn apply_variant(
         };
         if *q != want {
             *q = want;
+        }
+    }
+    if let Some(mut s) = render_scale {
+        use crate::render::render_scale::RenderScale;
+        let want = if on("scale-50") { RenderScale::Percent(50) } else if on("scale-75") { RenderScale::Percent(75) } else { RenderScale::Automatic };
+        if *s != want {
+            *s = want;
         }
     }
     if let Some(mut w) = switches {

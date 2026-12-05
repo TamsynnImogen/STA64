@@ -497,9 +497,10 @@ fn update(
     switch: Res<SwitchParams>,
     mut stats: ResMut<CullStats>,
     menu: Option<Res<crate::frontend::scene::MenuScene>>,
-    (cine, tactical): (
+    (cine, tactical, composite): (
         Option<Res<crate::ui::presentation::CineractiveState>>,
         Option<Res<crate::input::camera_tactical::TacticalView>>,
+        Query<Entity, With<crate::render::render_scale::CompositeCamera>>,
     ),
 ) {
     *stats = CullStats::default();
@@ -581,9 +582,12 @@ fn update(
         sv.bars = list.iter().map(|&(unit, p)| HeightBar { unit, top: p, bottom: Vec3::new(p.x, 0.0, p.z) }).collect();
         sv.bars.sort_by_key(|b| b.unit);
     }
+    // The symbols are UI over the view: drawn by the camera that draws the HUD, at the window's resolution
+    // when the scene is drawn at a lower one (the positions are the scene camera's logical ones either way).
+    let ui_camera = crate::render::render_scale::ui_camera(&composite, camera_e);
     for (icon_e, icon, mut node, mut img, mut ui_tf, target_camera) in &mut icons {
-        if target_camera.is_none_or(|target| target.0 != camera_e) {
-            commands.entity(icon_e).insert(UiTargetCamera(camera_e));
+        if target_camera.is_none_or(|target| target.0 != ui_camera) {
+            commands.entity(icon_e).insert(UiTargetCamera(ui_camera));
         }
         let Ok((gt, mut s, _, sim)) = objects.get_mut(icon.target) else {
             commands.entity(icon_e).despawn();

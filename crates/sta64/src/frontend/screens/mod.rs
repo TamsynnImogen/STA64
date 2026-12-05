@@ -617,6 +617,7 @@ fn on_settings(
     window_size_fields: Query<(), With<view::WindowSizeSelect>>,
     msaa_fields: Query<(), With<view::MsaaSelect>>,
     hud_fit_fields: Query<(), With<view::HudFitSelect>>,
+    render_scale_fields: Query<(), With<view::RenderScaleSelect>>,
     windowed_fields: Query<(), With<view::WindowedMode>>,
     mut settings: ResMut<Settings>,
     mut ui_preference: ResMut<crate::ui::profile::UiPreference>,
@@ -652,6 +653,9 @@ fn on_settings(
         }
         if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
+        }
+        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
+            settings.render_scale = scale;
         }
         if window_size_fields.get(c.entity).is_ok()
             && let Some(&size) = WindowSize::ALL.get(c.index)
