@@ -434,8 +434,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] UI-11: decide kick policy (`Session::after_kick`) and AI seating (`place_computers_around_humans`). (#566)
 - [ ] UI-11: measure Armada I's and Fleet Operations' multiplayer Game Setup columns. (#566)
 - [ ] SIM-57: measure `SetPosition`/`PointAt` by path name on a bench set-up that loads the map's named paths (a2_borg01 `BORG_CRASH_PATH`), and the y clamp limits. (#570)
-- [ ] SIM-57: bench-check what a zero-length `PointAt` does on the original (borg01). (#570)
-- [ ] SIM-57: measure `PointAt` on Armada I and `SetAngularVelocity` on Roots. (#570)
+- [ ] SIM-57: measure `PointAt` on Armada I by path and at another object (at itself, measured: its position turns non-finite and the game hangs; STA64 counts the call) and `SetAngularVelocity` on Roots. (#570)
 - [ ] LUA-11: converter passes `Vector3 const&` slots as `Ref` tables (`SetAngularVelocity`); unresolved `G[0x...]` operands to `PointAt`. (#570)
 - [ ] Check `Start.map.digest` against each peer's `map_digest` at start (NET). (#569)
 - [x] sta64 networked start: `Control::RemoteAi` must stay an AI seat (flow.rs). (#569) (done: `game/flow.rs` treats `RemoteAi` as an AI seat; `net_match.rs` gives it no local controller)
@@ -1410,7 +1409,6 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Ferengi switches (#1445): `A2.FerengiCanTrade(true)` and `A2.FerengiCanSteal(true)` stay counted as unsupported, since the sim has no Ferengi traders or marauders; `false` is carried out.
 - [ ] Presentation-only calls taint nothing (#1445, `PRESENTATION_ONLY` in `api/taint.rs`) INTERIM: STA64's own reasoning (a camera shot or a title changes no object); not measured on the original.
 - [ ] Ending check limits (#1445): an entry sets one flag, so a terminal rule that needs several flags and a unit at a place (a returned ship) is not reached by any single entry; tutorial sequences wait on player actions the headless check does not make. Both are limits of the check, not mission defects.
-- [ ] Held-back end, zero-length `PointAt` (#1445): a unit pointed at the place it stands is counted unsupported (the original's facing there is not finite; not measured, see the SIM-57 bench-check), so a later team count holds the end back: a win still ends the mission, a loss is not taken.
 - [ ] `A2.RemoveAllObjects` (#1445) is unbound.
 - [ ] `A2.RemoveAllCraft` (#1445) is unbound; the original takes a team (-1: any) and a flag that decides whether craft of one class kind go too (read from the executable, static); which kind is not established. A win after it is held back.
 - [ ] `A2.DisableSave` / `A2.EnableSave` / `A2.CraftCanRepair` (#1445) are unsupported in tutorial sequences.
