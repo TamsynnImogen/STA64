@@ -60,6 +60,7 @@ pub struct ContentDb {
     a1_play: Option<crate::A1Dynamics>,
     a1_officer_policy: bool,
     xp_denied: Arc<[String]>,
+    gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
     explosions: Arc<crate::ExplosionTable>,
@@ -202,6 +203,7 @@ impl ContentDb {
         let (races, race_warnings) = crate::Races::load(vfs, index);
         if profile == Profile::FleetOps4 {
             db.xp_denied = Arc::from(races.xp_denied_races());
+            db.gift_denied = Arc::from(races.gift_denied());
         }
         // A bare content database has no race catalogue; keep its historical
         // quiet fallback while reporting malformed authored race metadata.
@@ -626,6 +628,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreRanks)).hash64() == hash
     }
 
+    /// Fleet Operations stock slots 0–3 and crew at slot 4.
+    pub fn allows_resource_gift(&self, race: &str, slot: u8) -> bool {
+        self.profile == Profile::FleetOps4 && slot <= 4
+            && !self.gift_denied.iter().any(|(key, mask)| key.eq_ignore_ascii_case(race) && mask & (1 << slot) != 0)
+    }
+
     /// The native race flag defaults to allowing experience.
     pub fn race_earns_xp(&self, race: &str) -> bool {
         self.profile == Profile::FleetOps4 && !self.xp_denied.iter().any(|name| name.eq_ignore_ascii_case(race))
@@ -850,6 +858,7 @@ impl ContentBuilder {
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
+            gift_denied: Arc::default(),
             digest: ContentDigest::default(),
         };
         db.digest = digest_of(&db);
@@ -889,7 +898,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
-        key: _, odf: _, class: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
+        key: _, odf: _, class: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
@@ -1312,6 +1321,21 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                 .list("carriers", fighter.carriers.iter().map(|(odf, weight)| format!("{}:{}", quoted(odf), fixed_text(weight))))));
         }
         if u.yard_research { c.flag("yard_research", true); }
+        if let Some(allowed) = u.fleet_policy.gift_allowed { c.flag("gift_allowed", allowed); }
+        let policy = u.fleet_policy;
+        for (key, enabled) in [
+            ("ignore_interface", policy.ignore_interface),
+            ("ignored_target", policy.ignored_target),
+            ("neutral_appearance", policy.neutral_appearance),
+            ("excluded_from_victory", policy.excluded_from_victory),
+            ("keep_research", policy.keep_research),
+            ("lock_queue", policy.lock_queue),
+            ("no_footprint", policy.no_footprint),
+            ("keep_footprint", policy.keep_footprint),
+
+        ] {
+            if enabled { c.flag(key, true); }
+        }
     }
     c.finish()
 }
@@ -1368,7 +1392,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _,
-        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -1526,6 +1550,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
                     Kind::Ram { probability } => { special.text("kind", "ram").fixed("chance", probability); }
                     Kind::Detector { radius, shrink, .. } => { special.text("kind", "detector").fixed("radius", radius).fixed("shrink", shrink); }
                     Kind::Repair => { special.text("kind", "repair"); }
+                    Kind::TerrainArtillery => { special.text("kind", "terrain_artillery"); }
                     Kind::CloakControl(cloak) => { special.text("kind", "cloak_control").raw("cloak", &fleet_cloak_text(cloak)); }
                 }
             }
@@ -1565,7 +1590,26 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
     let table = |l: &crate::Lookup| group(Canon::new().fixed("base", l.base).list("rows", l.iter().map(|(name, v)| format!("{}:{}", quoted(name), fixed_text(v)))));
     if let Some(cloak) = w.fleet_cloak { c.raw("fleet_cloak", &fleet_cloak_text(cloak)); }
     if w.fleet_cloak_reveal != 0 { c.int("fleet_cloak_reveal", w.fleet_cloak_reveal); }
+    let policy = w.fleet_policy;
+    for (key, enabled) in [
+        ("override_subsystem", policy.override_subsystem),
+        ("override_cease_fire", policy.override_cease_fire),
+        ("suppress_retaliation", policy.suppress_retaliation),
+        ("terrain_only", policy.terrain_only),
+    ] {
+        if enabled { c.flag(key, true); }
+    }
+    if let Some(ground) = &w.ground_ordnance {
+        let mut rule = Canon::new();
+        rule.text("explosion", &ground.explosion).fixed("radius", ground.radius);
+        if let Some(blast) = ground.blast {
+            rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
+        }
+        c.raw("ground_ordnance", &group(&mut rule));
+    }
     if w.preserve_status { c.flag("preserve_status", true); }
+    if w.replacement_keeps_log { c.flag("replacement_keeps_log", true); }
+    if w.replacement_log_creation != 0 { c.int("replacement_log_creation", w.replacement_log_creation); }
     if let Some(targets) = w.cannon_targets {
         c.raw("cannon_targets", &group(Canon::new().int("base", targets.base).int("extra", targets.extra)
             .flag("primary", targets.primary).flag("loop", targets.repeat_targets).flag("self", targets.self_target)
@@ -1697,7 +1741,7 @@ fn tech_text(e: &crate::TechEntry) -> String {
     let reqs = e.requirements.iter().map(|r| {
         group(
             Canon::new()
-                .raw("group", &r.group.map_or_else(|| "-".into(), |g| g.to_string()))
+                .raw("group", &if r.groups.is_empty() { "-".into() } else { r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(",") })
                 .flag("hide", r.hide_unavailable)
                 .list("when", r.conditions.iter().map(condition_text)),
         )
@@ -1722,6 +1766,11 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
     if era == ContentEra::PreAlpha {
         out.retain(|entry| entry.key != "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER");
+    }
+    if era == ContentEra::Current && !db.gift_denied.is_empty() {
+        let mut denied = Canon::new();
+        denied.list("races", db.gift_denied.iter().map(|(race, mask)| format!("{}:{mask}", quoted(race))));
+        out.push(DigestEntry::new("race:fleet-ops-gifts", denied.finish()));
     }
     if era == ContentEra::Current && !db.xp_denied.is_empty() {
         let mut denied = Canon::new();

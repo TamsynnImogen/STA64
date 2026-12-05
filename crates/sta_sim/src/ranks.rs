@@ -209,7 +209,7 @@ mod tests {
         assert_ne!(old_db.hash(), current_db.hash());
         let sim = game(old_db);
         let bytes = sim.snapshot();
-        let old = crate::snapshot::chain::legacy(&bytes, crate::snapshot::chain::split(&bytes).len() - 2, 75);
+        let old = crate::snapshot::chain::legacy(&bytes, crate::snapshot::chain::RANKS, 75);
         assert!(Sim::from_snapshot(&old, Some(current_db)).unwrap().ranks.0.is_empty());
         for profile in [Profile::Sta2Classic, Profile::Fo4] {
             let mut sim = game(content(profile, true));

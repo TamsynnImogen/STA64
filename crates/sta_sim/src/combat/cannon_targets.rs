@@ -13,7 +13,7 @@ impl Weapons {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, units: &'a Entities, owner: &'a Entity,
         weapon: &WeaponDef, mount: u8, arc: Option<sta_content::def::FireArc>, primary: Option<&'a Entity>,
-        diplomacy: Diplomacy<'_>, seen: Option<&[EntityId]>, range: Fixed, rng: &mut Rng) -> Vec<&'a Entity> {
+        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<sta_core::PlayerId>, seen: Option<&[EntityId]>, range: Fixed, rng: &mut Rng) -> Vec<&'a Entity> {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
         let primary = if rule.self_target { Some(owner) } else { primary };
         if rule.primary && primary.is_none() { return Vec::new(); }
@@ -35,8 +35,9 @@ impl Weapons {
                 || !in_arc(owner.heading, arc, owner.pos, candidate.pos)
             { return None; }
             let def = db.unit(candidate.def)?;
-            if def.hidden { return None; }
-            let relation = diplomacy.view(owner.owner, candidate.owner);
+            if def.hidden || def.fleet_policy.ignored_target { return None; }
+            let perceived = perception.get(candidate.id).copied().unwrap_or(candidate.owner);
+            let relation = diplomacy.view(owner.owner, perceived);
             let relation_ok = match rule.relation {
                 1 => true,
                 2 => relation != Relation::Ally,
@@ -127,7 +128,7 @@ mod tests {
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
         let mut fire = |tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
-            None, None, diplomacy, None, Fixed::from_int(30), &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+            None, None, diplomacy, &Default::default(), None, Fixed::from_int(30), &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(0), [near]);
         assert_eq!(fire(1), [distant]);
         assert_eq!(fire(2), [near]);

@@ -211,11 +211,22 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
-            SimEvent::Hit { target, shield, at, .. } => {
+            SimEvent::GroundImpact { weapon, at } => {
+                if let Some(sound) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
+                    .and_then(|ground| db.explosions().explosion(&ground.explosion))
+                    .and_then(|definition| definition.sound.clone())
+                {
+                    want.push((sound, *at));
+                }
+            }
+            SimEvent::Hit { target, weapon, shield, at, .. } => {
                 let names = &cfg.names;
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
-                    want.push((name.clone(), *at));
+                    let authored = db.weapon(*weapon).and_then(|w| {
+                        if *shield > Fixed::ZERO { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
+                    }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_ref());
+                    want.push((authored.unwrap_or(name).clone(), *at));
                 }
             }
             SimEvent::Destroyed { id, .. } => {

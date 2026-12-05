@@ -442,6 +442,8 @@ impl Sim {
             }
         };
         match order {
+            Order::GiftUnits { units, to } => self.gift_units(c.player, *to, units),
+            Order::GiftResource { to, slot, amount } => self.gift_resource(c.player, *to, *slot, *amount),
             Order::Move { units, to, queue, mode } => {
                 let unlocked: Vec<_> = units.iter().copied()
                     .filter(|id| !self.production.is_welding(*id)).collect();
@@ -473,6 +475,11 @@ impl Sim {
                 let Some(db) = self.content.clone() else { return false };
                 let unlocked: Vec<_> = units.iter().copied()
                     .filter(|id| !self.production.is_welding(*id)).collect();
+                if c.player.is_player() && self.unit(*node).and_then(|u| db.unit(u.def))
+                    .is_some_and(|def| def.fleet_policy.ignore_interface)
+                {
+                    return false;
+                }
                 let takers = self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node);
                 self.clear_scripted(c.player, &takers);
                 !takers.is_empty()
@@ -526,7 +533,7 @@ impl Sim {
                 }
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
-                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, *at, self.bounds.as_ref(), &regions);
+                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, *at, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints);
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
                 }
@@ -571,8 +578,15 @@ impl Sim {
                 let Some(db) = self.content.clone() else { return false };
                 let mut legacy = Vec::new();
                 let mut accepted = false;
+                let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
                 for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                    if cease_fire && !self.units.get(id).and_then(|unit| db.unit(unit.def))
+                        .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
+                        .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)
+                    {
+                        continue;
+                    }
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
@@ -715,7 +729,8 @@ impl Sim {
             self.weapons.set_guard_fire(guard_fire);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
-            let variance_modifiers = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats));
+            let cease_fire = self.fleet_cease_fire();
+            let variance_modifiers = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire);
             self.reflect_special_hits(&db, from);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -756,13 +771,17 @@ impl Sim {
             life_support_off.dedup();
             combat::casualty::nebula_life_support(&mut self.units, &db, &mut casualties, &life_support_off);
             for (id, by) in killed {
-                lost.extend(self.units.get(id).map(|u| u.owner));
-                lost.extend(self.units.get(id).and_then(|u| self.specials.temporarily_controlled_by(u, self.clock)));
+                if let Some(unit) = self.units.get(id).filter(|u| {
+                    db.profile() != sta_content::Profile::FleetOps4 || victory::Victory::counts_as_asset(Some(&db), u)
+                }) {
+                    lost.push(unit.owner);
+                    lost.extend(self.specials.temporarily_controlled_by(unit, self.clock));
+                }
                 self.despawn(id, by);
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from, &cloak_enhanced);
             self.step_rank_promotions(&db);
-            self.victory.step(&self.units, &mut lost, &mut self.events,
+            self.victory.step(&self.units, Some(&db), &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
         self.step_colonies();
@@ -789,6 +808,7 @@ impl Sim {
                 self.default_autonomy(id);
                 self.default_alert(id);
                 self.register_fleet_cloak(id);
+                self.register_fleet_perception(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);
@@ -930,7 +950,7 @@ impl Sim {
             sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.clock)
                 .map(|range| (u.id, range))
         }).collect();
-        let mut view = WorldView { allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
+        let mut view = WorldView { allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
         self.to_view_time(&mut view);
         view
     }
@@ -1149,15 +1169,25 @@ impl WorldSource for Sim {
                 continue;
             }
             let previous = match &c.kind {
+                command::CommandKind::Order(command::Order::GiftUnits { units, .. })
+                    if units.iter().any(|&id| self.units.get(id).is_some_and(|u| {
+                        u.owner == c.player && victory::Victory::counts_as_asset(self.content.as_deref(), u)
+                    })) => Some((c.player, None)),
                 command::CommandKind::Edit(command::Edit::Team(id, to)) => self.units.get(*id)
                     .filter(|u| u.owner != *to && self.players.iter().any(|(p, _)| *p == u.owner)
-                        && matches!(u.kind, world::EntityKind::Craft | world::EntityKind::Station))
-                    .map(|u| u.owner),
+                        && victory::Victory::counts_as_asset(self.content.as_deref(), u))
+                    .map(|u| (u.owner, None)),
+                command::CommandKind::Edit(command::Edit::Hull(id, hull))
+                    if *hull <= Fixed::ZERO && self.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) =>
+                    self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
+                        .map(|u| (u.owner, Some(*id))),
                 _ => None,
             };
             if !self.apply(c) {
                 self.events.push(SimEvent::Rejected { player: c.player, seq: c.seq });
-            } else if let Some(owner) = previous {
+            } else if let Some((owner, killed)) = previous
+                && killed.is_none_or(|id| !self.units.contains(id))
+            {
                 captured.push(owner);
             }
         }
@@ -1170,7 +1200,7 @@ impl WorldSource for Sim {
         }
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
-        self.victory.step(&self.units, &mut captured, &mut self.events,
+        self.victory.step(&self.units, self.content.as_deref(), &mut captured, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.clock));
         if self.script_paused {
             // Between ticks nothing is pending: the weapons pass that reads this list is not run, so

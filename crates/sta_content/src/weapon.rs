@@ -289,6 +289,22 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let own_duration = r.num("STA64_duration").filter(|s| *s >= 0.0).map(sta_core::seconds_to_ticks);
     d.disable_weapons = r.flag("disableWeapons").unwrap_or(true);
     d.preserve_status = profile == crate::Profile::FleetOps4 && r.flag("preserveStatus") == Some(true);
+    if profile == crate::Profile::FleetOps4 {
+        d.fleet_policy = crate::def::FleetWeaponPolicy {
+            override_subsystem: r.flag("overrideSubSystem") == Some(true),
+            override_cease_fire: r.flag("overrideCeaseFire") == Some(true),
+            terrain_only: own == "cannonimp" && r.flag("targetTerrainOnly") == Some(true),
+            shift_hardpoint: own == "cannonimp" && r.flag("HardpointShift") == Some(true),
+            single_selection: r.flag("showInMultiSelect") == Some(false),
+            display_range: r.flag("showRange") == Some(true),
+            visible_range: r.num("visibleRange").filter(|v| *v > 0.0).map(Fixed::from_f64),
+            ..Default::default()
+        };
+    }
+    if profile == crate::Profile::FleetOps4 && own == "replaceweapon" {
+        d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
+        d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
+    }
     if profile == crate::Profile::FleetOps4 && own == "cloakingdeviceimp" {
         d.fleet_cloak = Some(fleet_cloak(&mut r));
     }
@@ -361,6 +377,23 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
 
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file: &file, warnings };
+        if profile == crate::Profile::FleetOps4 {
+            d.fleet_policy.suppress_retaliation = o.flag("registerTargetHit") == Some(false);
+            let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
+                .filter(|name| !name.is_empty() && name != "null");
+            d.hull_impact = impact(&mut o, "explosionHit");
+            d.shield_impact = impact(&mut o, "explosionShieldHit");
+            if d.fleet_policy.terrain_only && class == "artillery" {
+                d.ground_ordnance = Some(crate::def::GroundOrdnance {
+                    explosion: impact(&mut o, "objectName").unwrap_or_else(|| "xartil".to_owned()),
+                    radius: o.num("blastRadius").map_or(Fixed::from_int(100), Fixed::from_f64).max(Fixed::ZERO),
+                    blast: None,
+                });
+                if odf.raw("specialEnergyCost").is_none() {
+                    d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
+                }
+            }
+        }
         if profile == crate::Profile::FleetOps4 && matches!(class.as_str(), "unitorpedo" | "unibeam") {
             d.uni_ordnance = uni_ordnance(&mut o);
         }
@@ -442,6 +475,18 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             if profile == crate::Profile::FleetOps4 && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
                 d.a2_special = fleet_special(&mut launch, &own).or(d.a2_special);
+                if d.ground_ordnance.is_some() && let Some(ord) = ordnance {
+                    d.a2_special = Some(A2SpecialDef {
+                        target: A2Target::Point,
+                        effect: A2Effect::FleetOps(crate::def::FleetSpecial {
+                            kind: crate::def::FleetSpecialKind::TerrainArtillery,
+                            cost: crate::resources::KEYS.map(|key| launch.fixed(&format!("{key}Cost"))),
+                            crew_cost: launch.fixed("crewCost"),
+                        }),
+                        duration: 0, flight: ord.f32("lifeSpan").map_or(0, |t| sta_core::seconds_to_ticks(f64::from(t))),
+                        max_targets: 1, hit_condition: 0, projectile: true,
+                    });
+                }
                 if let Some(rule) = d.a2_special.as_mut().filter(|rule| matches!(rule.effect,
                     A2Effect::FleetOps(crate::def::FleetSpecial { kind: crate::def::FleetSpecialKind::Sabotage { .. }, .. })))
                 {

@@ -218,6 +218,12 @@ impl Sim {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
             let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            if db.profile() == sta_content::Profile::FleetOps4 && !weapon.fleet_policy.override_subsystem
+                && (source.flags.contains(UnitFlags::WEAPONS_OFF)
+                    || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
+            {
+                continue;
+            }
             accepted |= self.execute_replacement(db, id, index, weapon, target, true);
         }
         accepted
@@ -397,6 +403,11 @@ impl Sim {
             spawned.push(new);
         }
         let Some(&last) = spawned.last() else { return false };
+        if db.profile() == sta_content::Profile::FleetOps4 {
+            for (i, &new) in spawned.iter().enumerate() {
+                self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+            }
+        }
         if manual {
             for (slot, cost) in costs.into_iter().enumerate() {
                 if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }

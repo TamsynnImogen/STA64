@@ -228,7 +228,9 @@ pub(crate) fn spawn_fx(
     content: Res<ContentRes>,
     live: Query<(Entity, &WeaponFx)>,
     stock: super::stock_shots::StockShots,
+    mut alternates: Local<std::collections::BTreeMap<(EntityId, ContentKey, u8), bool>>,
 ) {
+    alternates.retain(|(unit, _, _), _| link.curr().unit(*unit).is_some());
     let alpha = clock.alpha();
     // A freighter's mining beam is drawn as a shot but is not one for anyone else.
     let mined: Vec<SimEvent> = mining
@@ -248,7 +250,13 @@ pub(crate) fn spawn_fx(
                 let Some(from) = point(&link, *shooter, alpha).map(|p| p + shifted(&offsets, *shooter)) else { continue };
                 // The Stock look draws the classes it has a drawing for as the original does (`stock_shots`);
                 // the Remaster look, and every other class, take what follows.
-                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target) {
+                let second = (def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_))).then(|| {
+                    let next = alternates.entry((*shooter, *weapon, *hardpoint)).or_default();
+                    let second = *next;
+                    *next = !second;
+                    second
+                });
+                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, second) {
                     continue;
                 }
                 // A target the shot has just killed is gone from this tick's view: its last place
@@ -259,6 +267,11 @@ pub(crate) fn spawn_fx(
                         _ => None,
                     })
                     .unwrap_or(from);
+                let from = if second.is_some() {
+                    from + link.curr().unit(*shooter).and_then(|u| content.0.unit(u.def))
+                        .and_then(|unit| stock.muzzle_offset(*shooter, unit, *hardpoint, to - from, second))
+                        .map(|(_, offset)| offset).unwrap_or(Vec3::ZERO)
+                } else { from };
                 let recipe = recipe_for(def, &recipes);
                 let seed = shot_seed(*shooter, *weapon, clock.tick());
                 let sustained_slot = def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
@@ -322,7 +335,7 @@ pub(crate) fn spawn_fx(
                     && let Some(def) = content.0.weapon(*weapon).filter(|d| super::a1::beam_per_hit(d))
                 {
                     let hardpoint = stock.nearest_hardpoint(&link, *by, def, *target, alpha);
-                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target));
+                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None);
                 }
                 // The earliest matching shot in flight has arrived.
                 let hit = live

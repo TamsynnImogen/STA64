@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, Tick, TICK_HZ};
+use crate::production::site::Bounds;
 
 use crate::{Sim, SimEvent, command::AttackMode, view::UnitFlags, world::{Entities, EntityKind, Fnv}};
 
@@ -20,6 +21,7 @@ pub(crate) type Record = (Vec<(EntityId, FighterLink)>, Vec<EntityId>);
 pub(crate) struct State {
     fighters: BTreeMap<EntityId, FighterLink>,
     pub ally_yards: BTreeSet<EntityId>,
+    pub rules: MatchState,
 }
 
 impl State {
@@ -38,10 +40,11 @@ impl State {
         {
             return None;
         }
-        Some(Self { fighters: fighters.into_iter().collect(), ally_yards: yards.into_iter().collect() })
+        Some(Self { fighters: fighters.into_iter().collect(), ally_yards: yards.into_iter().collect(), rules: MatchState::default() })
     }
 
     pub(crate) fn hash_into(&self, hash: &mut Fnv) {
+        self.rules.hash_into(hash);
         if self.fighters.is_empty() && self.ally_yards.is_empty() { return; }
         hash.str("fleet-operations-4-state");
         hash.u64(self.fighters.len() as u64);
@@ -67,7 +70,56 @@ impl State {
     }
 }
 
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct MatchState {
+    pub cease_fire_until: Tick,
+    pub retained_footprints: Vec<Bounds>,
+    pub refit_log: BTreeMap<EntityId, crate::view::RefitRecord>,
+}
+
+impl MatchState {
+    pub(crate) fn valid(&self, db: Option<&ContentDb>) -> bool {
+        (self.cease_fire_until == 0 && self.retained_footprints.is_empty() && self.refit_log.is_empty()
+            || db.is_some_and(|db| db.profile() == Profile::FleetOps4))
+            && self.retained_footprints.iter().all(|r| r.min.0 < r.max.0 && r.min.1 < r.max.1)
+            && self.refit_log.iter().all(|(&id, row)| id == row.vessel && row.source < id
+                && row.log_id <= id && row.log_id != EntityId::NONE
+                && db.is_some_and(|db| db.unit(row.definition).is_some()))
+    }
+
+    fn hash_into(&self, hash: &mut Fnv) {
+        if self.cease_fire_until == 0 && self.retained_footprints.is_empty() && self.refit_log.is_empty() { return; }
+        hash.str("fleet-operations-4-match");
+        hash.u64(self.cease_fire_until);
+        hash.u64(self.retained_footprints.len() as u64);
+        for r in &self.retained_footprints {
+            for coord in [r.min.0, r.min.1, r.max.0, r.max.1] { hash.fixed(coord); }
+        }
+        hash.u64(self.refit_log.len() as u64);
+        for row in self.refit_log.values() {
+            for id in [row.source, row.vessel, row.log_id] { hash.u64(u64::from(id.0)); }
+            hash.u64(u64::from(row.owner.0));
+            hash.u64(u64::from(row.definition.0));
+            hash.u64(row.clock);
+            hash.u64(u64::from(row.evolved));
+        }
+    }
+}
+
 impl Sim {
+    pub(crate) fn log_fleet_replacement(&mut self, old: EntityId, new: EntityId, reuse: bool, evolved: bool) {
+        let Some(unit) = self.units.get(new) else { return };
+        let log = &mut self.fleet_ops4.rules.refit_log;
+        let log_id = if reuse { log.get(&old).map_or(old, |row| row.log_id) } else { new };
+        log.insert(new, crate::view::RefitRecord {
+            source: old, vessel: new, log_id, owner: unit.owner, definition: unit.def, clock: self.clock, evolved,
+        });
+    }
+
+    pub(crate) fn fleet_cease_fire(&self) -> bool {
+        self.clock < self.fleet_ops4.rules.cease_fire_until
+    }
+
     pub(crate) fn fleet_built(&mut self, db: &ContentDb, from: usize) {
         if db.profile() != Profile::FleetOps4 { return; }
         for event in &self.events[from..] {
@@ -130,6 +182,43 @@ mod tests {
     use sta_content::{Lookup, MapDef, UnitDef, def::FighterDef};
     use sta_core::{PlayerId, TeamId, Vec3};
     use std::sync::Arc;
+
+    #[test]
+    fn native_fighter_policies_end_the_match_and_persist_station_footprints() {
+        use crate::command::{Command, CommandKind, Edit};
+        let mut fighter = UnitDef::new("fixture_fighter", "fighter");
+        fighter.hull = Fixed::from_int(10);
+        fighter.fleet_policy.ignore_interface = true;
+        fighter.fleet_policy.excluded_from_victory = true;
+        fighter.fleet_policy.neutral_appearance = true;
+        let mut base = UnitDef::new("base", "shipyard");
+        base.hull = Fixed::from_int(100);
+        base.fleet_policy.keep_footprint = true;
+        let db = Arc::new(ContentDb::builder().profile(Profile::FleetOps4).features(Profile::FleetOps4.features())
+            .unit(fighter).unit(base).build().unwrap());
+        let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Human });
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: db.clone(), map: Arc::new(MapDef::empty()),
+            players: seats.to_vec(), options: GameOptions::default() });
+        let spawn = |sim: &mut Sim, name, x, owner| sim.spawn_def(db.key(name).unwrap(), owner,
+            Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let fighter = spawn(&mut sim, "fixture_fighter", 10, PlayerId(1));
+        let base = spawn(&mut sim, "base", 10, PlayerId(1));
+        spawn(&mut sim, "base", 300, PlayerId(0));
+        assert_eq!(sim.perceived_owner(fighter), Some(crate::world::NEUTRAL));
+        assert!(!sim.view().unit(fighter).unwrap().flags.contains(UnitFlags::SELECTABLE));
+        assert_eq!(sim.winners(), None);
+        sim.step(&[
+            Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Hull(base, Fixed::ZERO)) },
+            Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(Edit::FleetCeaseFire(100)) },
+        ]);
+        assert_eq!(sim.winners(), Some(vec![PlayerId(0)]));
+        assert!(sim.view().unit(fighter).is_some());
+        assert_eq!(sim.view().retained_footprints.len(), 1);
+        assert_eq!(sim.view().cease_fire_until, 100);
+        let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.digest(), sim.digest());
+        assert_eq!(restored.view().retained_footprints, sim.view().retained_footprints);
+    }
 
     #[test]
     fn fighters_keep_their_carrier_and_shipyard_upgrades_belong_to_one_yard() {

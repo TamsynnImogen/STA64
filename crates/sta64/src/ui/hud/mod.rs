@@ -184,6 +184,8 @@ impl Plugin for HudPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
             .add_systems(Update, pointer.before(GameSet::Input))
+            .add_systems(Update, hovered_weapon_range
+                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(
                 Update,
                 (
@@ -437,6 +439,28 @@ fn pointer(
     }
 }
 
+fn hovered_weapon_range(
+    feed: Res<HudFeed>,
+    buttons: Query<(&GridCell, &crate::ui::theme::WidgetState)>,
+    mut gizmos: Gizmos,
+) {
+    let Some(slot) = buttons.iter().find_map(|(cell, state)| {
+        if *state != crate::ui::theme::WidgetState::Hovered { return None; }
+        match cell.0 {
+            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => Some(slot),
+            _ => None,
+        }
+    }) else { return; };
+    let Some(weapon) = model::selected_special_weapon(&feed, slot).filter(|w| w.fleet_policy.display_range) else { return; };
+    let range = weapon.fleet_policy.visible_range.unwrap_or(weapon.range).to_f32();
+    if range <= 0.0 { return; }
+    for unit in feed.own_selection().into_iter().filter_map(|id| feed.view.unit(id)) {
+        let [x, y, z] = unit.pos.to_f32();
+        let ring = Isometry3d::new(Vec3::new(x, y + 1.0, -z), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        gizmos.circle(ring, range, Color::srgba(0.38, 0.78, 0.95, 0.62)).resolution(96);
+    }
+}
+
 /// Presses: grid cells and group tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)] // group related resources within Bevy's parameter limit
 fn press(
@@ -494,6 +518,14 @@ fn press(
         }
         match act {
             Act::OpenBuild => state.page = model::open_build_page(&feed),
+            Act::Communications(to) => state.page = Page::Communications(*to),
+            Act::VesselLog => state.page = Page::VesselLog,
+            Act::LogVessel(unit) => {
+                if feed.view.unit(*unit).is_some_and(|u| u.owner == feed.player && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)) {
+                    selection.0 = vec![*unit];
+                    changed.write(SelectionChanged);
+                }
+            }
             Act::ConfigureModules(page) if model::module_page_current(&feed, *page) => state.page = Page::Modules(*page),
             Act::OpenNativeMenu(id) => state.page = Page::Native(*id),
             Act::OpenOrders => state.page = Page::Orders,

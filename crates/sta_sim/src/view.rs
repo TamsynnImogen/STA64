@@ -49,6 +49,12 @@ pub struct WorldView {
     /// real owner; this never grants command authority or sensor sharing.
     #[serde(default)]
     pub perceived_owners: Vec<(EntityId, PlayerId)>,
+    #[serde(default)]
+    pub retained_footprints: Vec<crate::production::site::Bounds>,
+    #[serde(default)]
+    pub cease_fire_until: Tick,
+    #[serde(default)]
+    pub refit_log: Vec<RefitRecord>,
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
@@ -366,6 +372,18 @@ pub enum Relation {
     Ally,
     Neutral,
     Enemy,
+}
+
+/// A replacement as it appears in the Fleet Operations vessel log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefitRecord {
+    pub source: EntityId,
+    pub vessel: EntityId,
+    pub log_id: EntityId,
+    pub owner: PlayerId,
+    pub definition: ContentKey,
+    pub clock: Tick,
+    pub evolved: bool,
 }
 
 /// One player.

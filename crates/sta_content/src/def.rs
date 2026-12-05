@@ -431,8 +431,25 @@ pub struct SelfDestructBlast {
     pub rate: Fixed,
 }
 
+/// Fleet Operations class flags with stock behavior as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FleetUnitPolicy {
+    pub ignore_interface: bool,
+    pub ignored_target: bool,
+    pub neutral_appearance: bool,
+    pub excluded_from_victory: bool,
+    pub keep_research: bool,
+    pub lock_queue: bool,
+    pub no_footprint: bool,
+    pub keep_footprint: bool,
+    pub gift_allowed: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub fleet_policy: FleetUnitPolicy,
+    pub overlay_model: Option<String>,
+    pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
     pub yard_vanish: u8,
     pub yard_research: bool,
@@ -835,6 +852,9 @@ impl UnitDef {
             fighter: None,
             yard_vanish: 0,
             yard_research: false,
+            fleet_policy: FleetUnitPolicy::default(),
+            overlay_model: None,
+            mount_nodes: Vec::new(),
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
@@ -1023,6 +1043,7 @@ pub enum FleetSpecialKind {
     Detector { radius: Fixed, shrink: Fixed, color: [Fixed; 3] },
     Repair,
     CloakControl(FleetCloak),
+    TerrainArtillery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1075,9 +1096,35 @@ pub enum FederationWeaponDef {
     Integrate { combined: String, parts: [String; 2] },
 }
 
+/// Authored Fleet Operations overrides. Disabled flags preserve stock behavior.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FleetWeaponPolicy {
+    pub override_subsystem: bool,
+    pub override_cease_fire: bool,
+    pub suppress_retaliation: bool,
+    pub terrain_only: bool,
+    pub shift_hardpoint: bool,
+    pub single_selection: bool,
+    pub display_range: bool,
+    pub visible_range: Option<Fixed>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroundOrdnance {
+    pub explosion: String,
+    pub radius: Fixed,
+    pub blast: Option<SelfDestructBlast>,
+}
+
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
+    pub fleet_policy: FleetWeaponPolicy,
+    pub ground_ordnance: Option<GroundOrdnance>,
+    pub replacement_keeps_log: bool,
+    pub replacement_log_creation: u8,
+    pub hull_impact: Option<String>,
+    pub shield_impact: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     pub odf: String,
@@ -1596,6 +1643,12 @@ impl WeaponDef {
             uni_ordnance: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
+            fleet_policy: FleetWeaponPolicy::default(),
+            ground_ordnance: None,
+            replacement_keeps_log: false,
+            replacement_log_creation: 0,
+            hull_impact: None,
+            shield_impact: None,
             preserve_status: false,
             activate_on_team_change: false,
             crew_loss: None,

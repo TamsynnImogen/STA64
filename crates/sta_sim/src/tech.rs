@@ -154,6 +154,12 @@ pub fn other_team_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, re
     })
 }
 
+pub(crate) fn gift_allowed(db: &ContentDb, sim: &crate::Sim, to: PlayerId, def: &sta_content::UnitDef) -> bool {
+    use sta_content::techtree::Availability;
+    let state = Owned::in_sim(db, sim, to, sim.seat_race(to).unwrap_or(""));
+    db.tech_tree().is_none_or(|tree| matches!(tree.availability(&def.odf, &state), Availability::Available | Availability::NotListed))
+}
+
 /// Whether `builder`'s owner may build `what` now. False for an unknown
 /// builder (the order is refused anyway).
 pub(crate) fn build_allowed(

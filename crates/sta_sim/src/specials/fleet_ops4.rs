@@ -192,6 +192,20 @@ impl Sim {
                         status: A2Status::Fleet(Status::Repair), until: self.clock.saturating_add(rule.duration) });
                 }
             }
+            FleetSpecialKind::TerrainArtillery => {
+                if let Target::Point(point) = target {
+                    let distance = crate::combat::weapons::flat(caster.pos, point).1;
+                    let per_tick = weapon.shot_speed / Fixed::from_int(TICK_HZ as i32);
+                    let flight = if per_tick > Fixed::ZERO {
+                        let (d, step) = (distance.to_bits().max(0) as u64, per_tick.to_bits() as u64);
+                        d.div_ceil(step).max(1)
+                    } else { 1 };
+                    if rule.flight == 0 || flight <= rule.flight {
+                        self.specials.a2.shots.push(Shot { source: caster.id, owner: caster.owner,
+                            target: EntityId::NONE, weapon: weapon.key, at: point, expires: self.clock.saturating_add(flight) });
+                    }
+                }
+            }
             FleetSpecialKind::CloakControl(control) => {
                 let status = A2Status::Fleet(Status::CloakControl);
                 let had = self.specials.a2.effects.iter().any(|e| e.target == caster.id && e.status == status && e.weapon == weapon.key);

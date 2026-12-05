@@ -818,7 +818,7 @@ impl Weapons {
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]));
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]), false);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -838,6 +838,7 @@ impl Weapons {
         sight: &mut crate::sensors::Memo,
         // The AI and the idle seats: whose picks may be derelicts.
         (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
+        cease_fire: bool,
     ) -> Vec<(usize, Fixed)> {
         let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
@@ -1031,7 +1032,7 @@ impl Weapons {
                     continue;
                 };
                 // Tools and specials do not fire as regular weapons.
-                if !attacks_units(w) || w.resource.is_some() {
+                if !attacks_units(w) || w.resource.is_some() || cease_fire && !w.fleet_policy.override_cease_fire {
                     continue;
                 }
                 if tick < START_HOLD_TICKS && db.weapon_features(w).start_fire_hold {
@@ -1075,7 +1076,7 @@ impl Weapons {
                     None
                 };
                 let spread = if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, seen, w.range * range_factor, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, rng)
                 } else {
                     Vec::new()
                 };
@@ -1418,7 +1419,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

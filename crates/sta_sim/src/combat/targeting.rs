@@ -211,7 +211,7 @@ pub(crate) fn candidate(
         && dip.is_enemy(u.owner, perception.get(t.id).copied().unwrap_or(t.owner))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
-        && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
+        && !db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target)
         && !switches.is_some_and(|s| s.blocked_for(t.id, u.owner))
         && !derelicts.spares(u.owner, t.id)
 }

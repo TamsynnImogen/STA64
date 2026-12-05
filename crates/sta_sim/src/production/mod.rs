@@ -428,6 +428,7 @@ impl Production {
         at: Option<Vec3>,
         bounds: Option<&(Vec3, Vec3)>,
         regions: &[sta_content::Region],
+        retained: &[site::Bounds],
     ) -> bool {
         let Some(b) = units.get(builder) else {
             return false;
@@ -498,8 +499,7 @@ impl Production {
                             && Some(u.id) != parent_planet
                             && u.kind != EntityKind::Projectile
                     })
-                    .filter(|u| db.unit(u.def).is_some())
-                    .map(|u| site::unit_bounds(db, u.def, u.pos));
+                    .filter_map(|u| site::obstacle_bounds(db, u.def, u.pos));
                 let reserved = self
                     .deploys
                     .iter()
@@ -522,7 +522,8 @@ impl Production {
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)
-                        .chain(regions.iter().filter_map(site::region_bounds)),
+                        .chain(regions.iter().filter_map(site::region_bounds))
+                        .chain(retained.iter().copied()),
                 )
                 .is_err()
                 {
@@ -597,6 +598,9 @@ impl Production {
         slot: u32,
         job: BuildQueueId,
     ) -> bool {
+        if db.unit(builder.def).is_some_and(|def| def.fleet_policy.lock_queue) {
+            return false;
+        }
         let Some(queue) = self.queues.get_mut(builder.id) else { return false; };
         let slot = slot as usize;
         if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner) {
@@ -626,7 +630,8 @@ impl Production {
         for &id in ids {
             if units
                 .get(id)
-                .is_some_and(|u| !player.is_player() || u.owner == player)
+                .is_some_and(|u| !player.is_player() || (u.owner == player
+                    && !db.unit(u.def).is_some_and(|def| def.fleet_policy.lock_queue)))
             {
                 self.drop_queue(db, eco, id);
                 self.drop_deploy(db, eco, id);

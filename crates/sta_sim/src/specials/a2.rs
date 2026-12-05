@@ -232,9 +232,10 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         return false;
     };
     u.hull[0] > Fixed::ZERO
+        && (view.clock >= view.cease_fire_until || w.fleet_policy.override_cease_fire)
         && u.progress.is_none_or(|p| p >= Fixed::ONE)
         && (a1::a1_special_active(view, unit, slot)
-            || !u.flags.contains(UnitFlags::WEAPONS_OFF)
+            || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only)
                 && (!u.flags.contains(UnitFlags::CLOAKED) || w.base.cloak_enable == Some(true))
                 && view.a1_specials.stasis.binary_search(&unit).is_err()
                 && view.a1_specials.copies.binary_search(&unit).is_err()
@@ -344,6 +345,8 @@ impl State {
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
                             A2Effect::TranswarpDrive => s.source == s.target && units.contains(s.target),
+                            A2Effect::FleetOps(rule) if matches!(rule.kind, sta_content::def::FleetSpecialKind::TerrainArtillery) =>
+                                s.target == EntityId::NONE && db.and_then(|db| db.weapon(s.weapon)).is_some_and(|w| w.ground_ordnance.is_some()),
                             A2Effect::Stock(StockSpecial::GravityMine { .. } | StockSpecial::Field { .. }
                                 | StockSpecial::Singularity { .. } | StockSpecial::NebulaFlux { .. } | StockSpecial::FluxWave { .. })
                                 if s.target == EntityId(0) => true,
@@ -362,15 +365,17 @@ impl State {
             })
             && self.blasts.iter().all(|blast| {
                 blast.source != EntityId(0)
-                    && !units.contains(blast.source)
+                    && (blast.def == ContentKey::NONE || !units.contains(blast.source))
                     && blast.reached >= Fixed::ZERO
                     && blast.radius > blast.reached
-                    && db
-                        .and_then(|db| db.unit(blast.def))
-                        .and_then(|def| def.self_destruct_blast)
-                        .is_some()
-                    && by_key(blast.weapon)
-                        .is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_)))
+                    && db.is_some_and(|db| {
+                        if blast.def == ContentKey::NONE {
+                            db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast).is_some()
+                        } else {
+                            db.unit(blast.def).and_then(|def| def.self_destruct_blast).is_some()
+                                && by_key(blast.weapon).is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_)))
+                        }
+                    })
             })
             && self.effects.iter().all(|e| {
                 if let Status::Fleet(status) = e.status {
@@ -623,9 +628,10 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        if caster.flags.contains(UnitFlags::WEAPONS_OFF)
+        let bypass = w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only;
+        if !bypass && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
+                || self.specials.a2_held(id, Subsystem::Weapons, self.clock))
             || caster.flags.contains(UnitFlags::CLOAKED) && w.base.cloak_enable != Some(true)
-            || self.specials.a2_held(id, Subsystem::Weapons, self.clock)
             || self.specials.stasis(id, self.clock)
             || self.specials.is_gemini(id)
             || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
@@ -942,6 +948,23 @@ impl Sim {
             {
                 continue;
             }
+            if let Some(ground) = &w.ground_ordnance {
+                if self.clock < shot.expires {
+                    self.specials.a2.shots.push(shot);
+                } else {
+                    self.events.push(SimEvent::GroundImpact { weapon: w.key, at: shot.at });
+                    if let Some(blast) = ground.blast {
+                        let radius = ground.radius * blast.radius_factor;
+                        if radius > Fixed::ZERO {
+                            self.specials.a2.blasts.push(Blast {
+                                source: shot.source, def: ContentKey::NONE, weapon: w.key,
+                                at: shot.at, radius, reached: Fixed::ZERO,
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             if rule.effect == A2Effect::TranswarpDrive {
                 if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
@@ -1236,9 +1259,12 @@ impl Sim {
     fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ticks = Fixed::from_int(TICK_HZ as i32);
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
-            let Some(rule) = db.unit(blast.def).and_then(|d| d.self_destruct_blast) else {
-                continue;
+            let rule = if blast.def == ContentKey::NONE {
+                db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast)
+            } else {
+                db.unit(blast.def).and_then(|d| d.self_destruct_blast)
             };
+            let Some(rule) = rule else { continue; };
             let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
             // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,

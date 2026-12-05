@@ -114,7 +114,19 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
 
     d.race = r.text("race").unwrap_or_default();
     if profile == crate::Profile::FleetOps4 {
-        use crate::def::{PromotionDef, RankDef};
+        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        d.fleet_policy = FleetUnitPolicy {
+            ignore_interface: r.flag("ignoreInterface") == Some(true),
+            ignored_target: r.flag("ignoredAsTarget") == Some(true),
+            neutral_appearance: r.flag("perceivedNeutral") == Some(true),
+            excluded_from_victory: r.flag("IamGameToTheDeathCondition") == Some(false),
+            keep_research: r.flag("destroyMeWithResearchStation") == Some(false),
+            lock_queue: r.flag("allowBuildQueuePop") == Some(false),
+            no_footprint: r.flag("createFootprint") == Some(false),
+            keep_footprint: r.flag("destroyFootprint") == Some(false),
+            gift_allowed: r.flag("giveIsAllowed"),
+        };
+        d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
         let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
         let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
         let required_xp = r.fixed("nextRankXP");
@@ -312,10 +324,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         if weapon.is_empty() || weapon.eq_ignore_ascii_case("null") {
             continue;
         }
-        let node = odf
-            .raw(&format!("weaponHardPoints{n}"))
-            .and_then(|h| words(h).into_iter().next())
-            .unwrap_or_else(|| "root".to_owned());
+        let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
+        let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
+        if profile == crate::Profile::FleetOps4 && nodes.len() > 1 {
+            d.mount_nodes.push((n, nodes));
+        }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs
         // only limit a weapon wherever it is mounted (`restrictFireArc`, `fireArc`).
         let arc_key = format!("STA64_fireArc{n}");

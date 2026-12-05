@@ -156,6 +156,7 @@ pub(crate) enum Living {
 
 /// The units an order is given to.
 enum Actors<'a> {
+    None,
     List(&'a mut Vec<EntityId>),
     One(EntityId),
 }
@@ -189,7 +190,9 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Decommission { units, .. }
         | Alert { units, .. }
         | StopTransport { units }
+        | GiftUnits { units, .. }
         | Trade { units, .. } => Actors::List(units),
+        GiftResource { .. } => Actors::None,
         Rally { builders, .. } => Actors::List(builders),
         Build { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),
     }
@@ -217,6 +220,7 @@ impl Sim {
         let busy = |id| self.dying.contains(id) || (!cancel_repair && self.repairs.is_priority(id));
         let mut order = order.clone();
         match actors(&mut order) {
+            Actors::None => Living::All,
             Actors::One(id) if busy(id) => Living::None,
             Actors::One(_) => Living::All,
             Actors::List(units) => {

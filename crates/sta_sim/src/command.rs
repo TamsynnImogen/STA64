@@ -144,6 +144,10 @@ pub enum Order {
     RecycleResources { units: Vec<EntityId>, from: TradeResource },
     /// Armada I: stop current activity and hold fire until given another task. Appended tag 29.
     StandDown { units: Vec<EntityId> },
+    /// Fleet Operations communications. Each legal selected unit is transferred once.
+    GiftUnits { units: Vec<EntityId>, to: PlayerId },
+    /// Fleet Operations communications. Slots 0–3 are stock and 4 is crew.
+    GiftResource { to: PlayerId, slot: u8, amount: Fixed },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -500,6 +504,8 @@ pub enum Edit {
     /// the mission goes on (rules in `script_pause`). Always accepted. SCRIPT/BENCH only.
     /// Appended tag 52.
     ScriptPause(bool),
+    /// Set the Fleet Operations cease-fire end on the game clock. SCRIPT/BENCH only.
+    FleetCeaseFire(Tick),
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in

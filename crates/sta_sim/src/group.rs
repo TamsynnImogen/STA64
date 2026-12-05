@@ -1367,6 +1367,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
+            Order::GiftUnits { .. } | Order::GiftResource { .. } => return,
             // Handled by `plan_group_move` before targets are written.
             Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders

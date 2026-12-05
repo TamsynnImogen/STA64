@@ -18,6 +18,7 @@ pub struct ModuleSlot {
     pub requires: Option<String>,
     pub sprite: Option<String>,
     pub tooltip: Option<String>,
+    pub rect: Option<[i32; 4]>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +50,9 @@ impl BuildModules {
                 requires: text("RequiredTechnology").map(stem).filter(|name| name != "null"),
                 sprite: text("ButtonSprite").map(str::to_owned),
                 tooltip: text("ButtonTooltip").map(str::to_owned),
+                rect: config.list(&key("ButtonRect")).into_iter().map(str::parse::<i32>)
+                    .collect::<Result<Vec<_>, _>>().ok().and_then(|values| <[i32; 4]>::try_from(values).ok())
+                    .filter(|[_, _, w, h]| *w > 0 && *h > 0),
             });
             limits.entry(kind).or_insert_with(|| {
                 config.i64(&format!("{}typeallowed", char::from(kind))).unwrap_or(0).clamp(0, count) as usize

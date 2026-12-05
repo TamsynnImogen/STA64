@@ -692,6 +692,13 @@ pub(crate) fn attach_models(
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
         }
+        if !partial && let Some(overlay) = def.overlay_model.as_deref()
+            && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
+        {
+            ctx.model_key = path;
+            ctx.damaged = false;
+            model_scene::spawn_with_odf(&mut ctx, &model, e, &def.raw);
+        }
         if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::map::BackgroundObject);
         }

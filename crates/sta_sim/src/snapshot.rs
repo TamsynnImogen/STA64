@@ -124,8 +124,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 75 adds CannonImp mount progress, Fleet Ops defence misses, beam colony
 /// transfers and Stand Down.
 /// Format 76 appends Fleet Operations 4 experience.
-/// Format 77 adds carrier assignments and shipyard upgrade state.
-pub const FORMAT_VERSION: u16 = 77;
+/// Format 77 adds carrier assignments, shipyard upgrade state and cannon target history.
+/// Format 78 appends Fleet Operations cease-fire timing, retained footprints and refit log rows.
+pub const FORMAT_VERSION: u16 = 78;
+const PRE_FLEET_MATCH_FORMAT: u16 = 77;
 const PRE_FLEET_OPS_STATE_FORMAT: u16 = 76;
 const PRE_RANK_FORMAT: u16 = 75;
 const PRE_ALPHA_PARITY_FORMAT: u16 = 74;
@@ -236,7 +238,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -710,6 +712,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&(self.weapons.cannon_progress_rec(), self.colonies.beam_rec())).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.ranks.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&(self.fleet_ops4.record(), self.weapons.cannon_history_rec())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.fleet_ops4.rules).expect("snapshot serialises"));
         out
     }
 
@@ -965,6 +968,11 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        let (fleet_match, rest): (crate::fleet_ops4::MatchState, _) = if format > PRE_FLEET_MATCH_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         if !script_paused && !held_orders.is_empty() {
             return Err(SnapshotError::Corrupt("orders held without a pause".into()));
         }
@@ -1180,7 +1188,7 @@ impl Sim {
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
-        let fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
+        let mut fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
             .ok_or_else(|| corrupt("Fleet Operations fighters or shipyard upgrades"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
@@ -1188,6 +1196,10 @@ impl Sim {
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
         let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
+        if !fleet_match.valid(content.as_deref()) {
+            return Err(corrupt("invalid Fleet Operations match rules"));
+        }
+        fleet_ops4.rules = fleet_match;
         let mut sim = Sim {
             tick: b.tick,
             clock,

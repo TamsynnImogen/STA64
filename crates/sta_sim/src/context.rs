@@ -46,7 +46,7 @@ use crate::PlayerId;
 
 /// A resource node: a moon, asteroid or latinum field, by its definition.
 fn is_resource(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(EntityKind::mineable_def)
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
 }
 
 fn is_miner(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
@@ -205,7 +205,12 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let enemy = is_enemy(view, me, t.owner);
+    let target_owner = if db.is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) {
+        view.perceived_owner(target).unwrap_or(t.owner)
+    } else {
+        t.owner
+    };
+    let enemy = is_enemy(view, me, target_owner);
     let Some(db) = db else {
         // No content to vote with: an enemy is attacked, as before content.
         return enemy.then(|| Order::Attack { units: own.to_vec(), target });

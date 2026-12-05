@@ -21,7 +21,7 @@ use super::commands;
 #[path = "craft_names.rs"]
 pub(crate) mod craft_names;
 #[path = "module_yard.rs"]
-mod module_yard;
+pub(super) mod module_yard;
 pub use module_yard::ModulePage;
 pub(super) use module_yard::{module_page_current, open_build_page};
 
@@ -253,6 +253,8 @@ pub enum Page {
     Top,
     Build,
     Modules(ModulePage),
+    Communications(Option<PlayerId>),
+    VesselLog,
     Formations,
     /// Authored stock command menu; its stable ID comes from loaded ODF metadata.
     Native(u32),
@@ -265,6 +267,11 @@ pub enum Page {
 pub enum Act {
     OpenBuild,
     ConfigureModules(ModulePage),
+    Communications(Option<PlayerId>),
+    GiftUnits(PlayerId),
+    VesselLog,
+    LogVessel(EntityId),
+    GiftResource { to: PlayerId, slot: u8, amount: i32 },
     OpenFormations,
     OpenNativeMenu(u32),
     /// Armada I's Orders button: open the Orders page.
@@ -721,7 +728,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) => (Vec::new(), false),
+        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::GiftUnits(_) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -815,6 +822,12 @@ pub(super) fn stock_grid(feed: &HudFeed, page: Page) -> Vec<Button> {
 /// replaces was an unmeasured reading that the frames contradicted, and no reading exists for that family). Every other
 /// HUD keeps its own rules.
 fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Button> {
+    if page == Page::VesselLog {
+        return vessel_log_grid(feed, capacity);
+    }
+    if let Page::Communications(recipient) = page {
+        return communications(feed, recipient, capacity);
+    }
     let own = feed.own_selection();
     if own.is_empty() {
         return Vec::new();
@@ -1001,6 +1014,9 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             continue;
         };
         let weapon = selected_special_weapon(feed, *slot);
+        if own.len() > 1 && weapon.is_some_and(|weapon| weapon.fleet_policy.single_selection) {
+            continue;
+        }
         let channel_on = matches!(kind, sta_sim::specials::SpecialKind::A2(_))
             && own.iter().any(|&id| sta_sim::specials::a1_special_active(&feed.view, id, *slot));
         let targeted = (*kind == sta_sim::specials::SpecialKind::Replace
@@ -1071,7 +1087,7 @@ fn evolve_button(cell: usize) -> Button {
 }
 
 /// A shared tooltip describes the slot when all selected owners use the same weapon.
-fn selected_special_weapon(feed: &HudFeed, slot: u8) -> Option<&sta_content::WeaponDef> {
+pub(super) fn selected_special_weapon(feed: &HudFeed, slot: u8) -> Option<&sta_content::WeaponDef> {
     let db = feed.content.as_deref()?;
     let mut weapons = feed.selected_units().into_iter()
         .filter(|u| u.owner == feed.player)
@@ -1096,6 +1112,66 @@ pub(super) fn special_targeted(feed: &HudFeed, slot: u8) -> Option<bool> {
         .is_some_and(|(kind, weapon)| kind == sta_sim::specials::SpecialKind::Replace
             && (weapon.base.need_target == Some(true)) == targeted))
         .then_some(targeted)
+}
+
+fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new(); };
+    let mut entries = std::collections::BTreeMap::new();
+    for row in &feed.view.refit_log {
+        if row.owner != feed.player { continue; }
+        let Some(def) = db.unit(row.definition).filter(|def| !def.hidden && !def.fleet_policy.ignore_interface) else { continue; };
+        entries.insert(row.log_id, (row, def));
+    }
+    let cells = (0..capacity).filter(|&cell| cell != BACK_CELL);
+    let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
+        let status = if row.evolved { "Evolved" } else { "Replaced" };
+        let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
+            &format!("{status} vessel log entry {} at tick {}", row.log_id.0, row.clock));
+        if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }
+        item
+    }).collect();
+    buttons.push(button(BACK_CELL, "Back", Act::Communications(None), "Return to communications"));
+    buttons
+}
+
+fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) -> Vec<Button> {
+    let Some(db) = feed.content.as_deref().filter(|db| db.profile() == sta_content::Profile::FleetOps4) else {
+        return Vec::new();
+    };
+    let allies = feed.view.players.iter().filter(|peer| peer.id != feed.player && !peer.eliminated
+        && sta_sim::context::is_friend(&feed.view, feed.player, peer.id)
+        && sta_sim::context::is_friend(&feed.view, peer.id, feed.player));
+    let cells = (0..capacity).filter(|&cell| cell != BACK_CELL);
+    let mut out = Vec::new();
+    if let Some(to) = recipient.filter(|&to| allies.clone().any(|peer| peer.id == to)) {
+        let own = feed.own_selection();
+        if !own.is_empty() {
+            out.push(button(0, "Gift ships", Act::GiftUnits(to), &format!("Transfer eligible selected ships to Player {}", u16::from(to.0) + 1)));
+        }
+        if let Some(me) = feed.view.player(feed.player) {
+            let race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
+                .and_then(|seat| seat.race.as_deref()).unwrap_or_default();
+            let slots = (0..=4u8).filter(|&slot| db.allows_resource_gift(race, slot));
+            let stock = db.resources();
+            for (cell, (slot, amount)) in cells.filter(|&cell| cell != 0).zip(slots.flat_map(|slot| [(slot, 100), (slot, 500)])) {
+                let name = if slot == 4 { "Crew" } else { stock.name(usize::from(slot)) };
+                let balance = if slot == 4 { me.crew } else { me.resources.get(usize::from(slot)).copied() };
+                let mut item = button(cell, &format!("{amount} {name}"), Act::GiftResource { to, slot, amount },
+                    &format!("Give {amount} {name} to Player {}", u16::from(to.0) + 1));
+                item.look = if balance.is_some_and(|b| b >= Fixed::from_int(amount)) { Look::Ready } else { Look::Locked };
+                out.push(item);
+            }
+        }
+        out.push(button(BACK_CELL, "Back", Act::Communications(None), "Choose an ally"));
+    } else {
+        for (cell, peer) in cells.filter(|&cell| cell != 4).zip(allies) {
+            let label = format!("Player {}", u16::from(peer.id.0) + 1);
+            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &format!("Send gifts to {label}")));
+        }
+        out.push(button(4, "Vessel log", Act::VesselLog, "Open the Fleet Operations vessel log"));
+        out.push(button(BACK_CELL, "Back", Act::Back, "Close communications"));
+    }
+    out
 }
 
 /// The command a button's press puts in the queue, with the units it speaks
@@ -1124,7 +1200,11 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
                 (CommandKind::Order(order), ships)
             })
         }
-        Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
+        Act::GiftUnits(to) => (!own.is_empty()).then(|| (CommandKind::Order(Order::GiftUnits { units: own.clone(), to: *to }), own)),
+        Act::GiftResource { to, slot, amount } => Some((CommandKind::Order(Order::GiftResource {
+            to: *to, slot: *slot, amount: Fixed::from_int(*amount),
+        }), Vec::new())),
+        Act::VesselLog | Act::LogVessel(_) | Act::Communications(_) | Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
             (!units.is_empty()).then(|| (CommandKind::Order(Order::Alert { units: units.clone(), level: *level }), units))

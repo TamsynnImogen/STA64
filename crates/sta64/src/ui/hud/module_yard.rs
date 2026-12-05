@@ -45,16 +45,7 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
     let unlocked = |tech: &str| holdings.count(tech) > 0;
     let cells = (0..capacity).filter(|&cell| ![CANCEL_CELL, BACK_CELL, PREV, NEXT, BUILD].contains(&cell));
     for (cell, (index, slot)) in cells.zip(modules.slots().iter().enumerate().filter(|(_, slot)| slot.group == page.group)) {
-        let next = modules.select(page.selected, index, unlocked);
-        let selected = page.selected & (1 << index) != 0;
-        let kind = char::from(slot.kind.to_ascii_uppercase());
-        let label = if selected { format!("{kind} selected") } else { format!("Module {kind}") };
-        let mut item = button(cell, &label, Act::ConfigureModules(ModulePage { selected: next.unwrap_or(page.selected), ..page }),
-            slot.tooltip.as_deref().unwrap_or(&label));
-        item.look = if next.is_some() { Look::Ready } else { Look::Locked };
-        item.sprite_names = slot.sprite.iter().cloned().collect();
-        item.keep_label = selected;
-        out.push(item);
+        out.push(module_button(cell, page, modules, index, slot, unlocked));
     }
     for (cell, label, neighbor) in [(PREV, "Previous slot", pos.checked_sub(1)), (NEXT, "Next slot", (pos + 1 < groups.len()).then_some(pos + 1))] {
         if let Some(other) = neighbor {
@@ -71,6 +62,33 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
     out.push(button(CANCEL_CELL, "Cancel", Act::Cancel(yard.id), "Cancel construction"));
     out.sort_unstable_by_key(|button| button.cell);
     out
+}
+
+fn module_button(
+    cell: usize, page: ModulePage, modules: &BuildModules, index: usize,
+    slot: &sta_content::modules::ModuleSlot, unlocked: impl Fn(&str) -> bool,
+) -> Button {
+    let next = modules.select(page.selected, index, unlocked);
+    let selected = page.selected & (1 << index) != 0;
+    let kind = char::from(slot.kind.to_ascii_uppercase());
+    let label = if selected { format!("{kind} selected") } else { format!("Module {kind}") };
+    let mut item = button(cell, &label, Act::ConfigureModules(ModulePage {
+        group: slot.group, selected: next.unwrap_or(page.selected), ..page
+    }), slot.tooltip.as_deref().unwrap_or(&label));
+    item.look = if next.is_some() { Look::Ready } else { Look::Locked };
+    item.sprite_names = slot.sprite.iter().cloned().collect();
+    item.keep_label = selected;
+    item
+}
+
+/// When the module catalogue has rectangles, its rows are shown together at their authored coordinates.
+pub(in crate::ui::hud) fn authored_buttons(feed: &HudFeed, page: ModulePage) -> Option<Vec<([i32; 4], Button)>> {
+    let (db, _, definition, modules) = catalogue(feed).filter(|(_, yard, _, _)| yard.id == page.yard)?;
+    let holdings = tech_state(feed, db, &definition.race, feed.player);
+    let unlocked = |tech: &str| holdings.count(tech) > 0;
+    modules.slots().iter().enumerate().map(|(index, slot)| {
+        Some((slot.rect?, module_button(index, page, modules, index, slot, unlocked)))
+    }).collect()
 }
 
 #[cfg(test)]
