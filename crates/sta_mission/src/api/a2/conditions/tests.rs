@@ -97,11 +97,20 @@ fn counts_follow_team_odf_radius_and_visibility() {
         "A2.CountUnits(0.5, nil)",
         "A2.CountUnits(300, nil)",
         "A2.CountUnits(0, true)",
-        "A2.CountUnitsNearObject(999999, 10, 0, nil)",
         "A2.CountVisibleUnits(0, 1, 1, nil)",
     ] {
         assert!(rt.eval::<i64>(&format!("return {bad}")).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn counts_around_no_live_object_are_zero() {
+    let rt = runtime(&scene());
+    for dead in ["0", "999999"] {
+        assert_eq!(eval::<i64>(&rt, &format!("return A2.CountUnitsNearObject({dead}, 99999, -1, nil)")), 0);
+        assert_eq!(eval::<i64>(&rt, &format!("return A2.CountVisibleUnitsNearObject({dead}, 99999, -1, true, nil)")), 0);
+    }
+    assert!(rt.unsupported().is_empty());
 }
 
 #[test]
