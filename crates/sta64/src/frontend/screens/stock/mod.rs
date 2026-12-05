@@ -22,6 +22,7 @@ use bevy::window::PrimaryWindow;
 pub mod layout;
 mod main_menu;
 mod graphics;
+pub(super) mod a2_options;
 pub(crate) mod controls;
 pub use graphics::{GraphicsInfo, GraphicsPart};
 mod screens;
@@ -49,7 +50,7 @@ pub enum ScreenLayout {
 
 /// Whether the stock layout has this screen (the others keep UI-07's).
 pub fn covers(screen: Screen) -> bool {
-    matches!(screen, Screen::Main | Screen::SinglePlayer | Screen::Setup | Screen::Advanced | Screen::Settings)
+    matches!(screen, Screen::Main | Screen::SinglePlayer | Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_))
 }
 
 /// The size of the box the stock screens are laid out in, logical px: the window
@@ -63,7 +64,7 @@ impl Default for StockBox {
     }
 }
 
-/// The options screen's selected tab, kept across rebuilds.
+/// The in-game options panel's selected tab, kept across rebuilds.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct OptionsTab(pub usize);
 

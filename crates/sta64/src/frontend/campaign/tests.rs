@@ -954,9 +954,9 @@ fn shell_art_keeps_authored_alpha_and_uses_the_buttons_for_the_current_screen() 
 
 #[test]
 fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missing() {
-    use crate::frontend::screens::stock::{OptionsTab, Placed};
+    use crate::frontend::screens::{Act, OptionsPage, stock::Placed};
     use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
-    use crate::ui::theme::{Tab, kit_click};
+    use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
 
     let dir = authored_mount("setup-options-art", false);
     let put_bmp = |stem: &str, pixels| {
@@ -964,15 +964,24 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, pixels).unwrap();
     };
-    // One black pixel for the cutout, followed by a coloured panel pixel.
-    let mut setup = bmp_of(2, 1, [100, 80, 50]);
-    setup[54..57].fill(0);
+    // The magenta pixel is a cutout and the black panel pixel keeps its color.
+    let mut setup = bmp_of(3, 1, [100, 80, 50]);
+    setup[54..60].copy_from_slice(&[255, 0, 255, 0, 0, 0]);
     put_bmp(SETUP_PICTURE, setup);
     put_bmp(ADVANCED_PICTURE, bmp_of(2, 1, [55, 95, 150]));
     put_bmp(OPTIONS_PICTURE, bmp_of(2, 1, [70, 110, 90]));
     put_bmp("bitmaps/multisetup/buttons/footerbutts/launchnorm", bmp_of(2, 1, [120, 130, 140]));
     put_bmp("bitmaps/sharedbuttons/middlemedium", bmp_of(2, 1, [30, 40, 50]));
     put_bmp("bitmaps/sharedbuttons/middlemedium_high", bmp_of(2, 1, [70, 80, 90]));
+    let field_stem = |name| format!("bitmaps/multisetup/buttons/opponentbutts/{name}");
+    for (name, rgb) in [
+        ("racebuttnorm", [50, 60, 70]),
+        ("racebutthilit", [70, 80, 90]),
+        ("raceback", [105, 115, 125]),
+        ("raceglow", [150, 175, 200]),
+    ] {
+        put_bmp(&field_stem(name), bmp_of(2, 1, rgb));
+    }
 
     let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
     let pixels = |app: &App, e: Entity| {
@@ -991,11 +1000,23 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     };
     go(&mut app, Screen::Setup);
     let base = backdrop(&mut app);
-    assert_eq!(pixels(&app, base), [0, 0, 0, 0, 100, 80, 50, 255]);
-    assert!(app.world().get::<ImageNode>(base).unwrap().color.alpha() < 1.0);
+    assert_eq!(pixels(&app, base), [0, 0, 0, 0, 0, 0, 0, 255, 100, 80, 50, 255]);
+    assert!(app.world().get::<ImageNode>(base).unwrap().color.alpha() == 1.0);
     let launch = placed(&mut app, Slot::Launch);
     let button = app.world().get::<Children>(launch).unwrap()[0];
     assert_eq!(pixels(&app, button)[..3], [120, 130, 140]);
+    let side = placed(&mut app, Slot::SeatSide(0));
+    let field = app.world().get::<Children>(side).unwrap()[0];
+    assert_eq!(pixels(&app, field)[..3], [50, 60, 70]);
+    kit_click(app.world_mut(), field);
+    settle(&mut app);
+    assert_eq!(pixels(&app, field)[..3], [70, 80, 90]);
+    let popup = app.world_mut().query::<(Entity, &DropdownPopup)>().single(app.world()).unwrap().0;
+    for row in app.world().get::<Children>(popup).unwrap().iter() {
+        let index = app.world().get::<DropdownOption>(row).unwrap().0;
+        assert_eq!(pixels(&app, row)[..3], if index == 0 { [150, 175, 200] } else { [105, 115, 125] });
+    }
+
 
     go(&mut app, Screen::Advanced);
     let base = backdrop(&mut app);
@@ -1011,20 +1032,13 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
 
     go(&mut app, Screen::Settings);
     assert_eq!(backdrops(&mut app), vec![(Screen::Settings, [70, 110, 90])]);
-    let tab = |app: &mut App, index| {
-        app.world_mut().query::<(Entity, &Tab)>().iter(app.world())
-            .find(|(_, tab)| tab.0 == index).unwrap().0
-    };
-    let sound = tab(&mut app, 0);
-    let graphics = tab(&mut app, 2);
-    assert_eq!(pixels(&app, sound)[..3], [70, 80, 90]);
+    let route = Act::Goto(Screen::SettingsPage(OptionsPage::Graphics));
+    let graphics = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
+        .find_map(|(e, act)| (*act == route).then_some(e)).unwrap();
     assert_eq!(pixels(&app, graphics)[..3], [30, 40, 50]);
-    kit_click(app.world_mut(), graphics);
+    click(app.world_mut(), graphics);
     settle(&mut app);
-    assert_eq!(app.world().resource::<OptionsTab>().0, 2);
-    let graphics = tab(&mut app, 2);
-    assert_eq!(pixels(&app, graphics)[..3], [70, 80, 90]);
-    assert_eq!(backdrops(&mut app), vec![(Screen::Settings, [70, 110, 90])]);
+    assert_eq!(backdrops(&mut app), vec![(Screen::SettingsPage(OptionsPage::Graphics), [70, 110, 90])]);
 
     go(&mut app, Screen::Advanced);
     app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();

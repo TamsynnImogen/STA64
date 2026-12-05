@@ -74,13 +74,11 @@ struct Flow {
     /// `AudioOverlay`'s id counter: starts at 1, shared by voice and music.
     next_sound: u32,
     next_key: u32,
-    /// The last fade the script asked for was a fade out (so the screen is, or is going, black).
-    last_fade_out: bool,
 }
 
 fn flow<R>(lua: &Lua, f: impl FnOnce(&mut Flow) -> R) -> R {
     if lua.app_data_ref::<RefCell<Flow>>().is_none() {
-        lua.set_app_data(RefCell::new(Flow { waits: Vec::new(), started: Vec::new(), next_sound: 1, next_key: 1, last_fade_out: false }));
+        lua.set_app_data(RefCell::new(Flow { waits: Vec::new(), started: Vec::new(), next_sound: 1, next_key: 1 }));
     }
     let cell = lua.app_data_ref::<RefCell<Flow>>().expect("flow state");
     let mut state = cell.borrow_mut();
@@ -176,21 +174,19 @@ fn fade(lua: &Lua, ctx: &Shared, name: &'static str, out: bool) -> mlua::Result<
         let dont_wait = flag(name, &args[4])?;
         let rgb = if white { [255; 3] } else { [0; 3] };
         let fade = Presentation::Fade { out, seconds: Fixed::from_f64(duration), rgb };
-        let after_fade_out = flow(lua, |f| std::mem::replace(&mut f.last_fade_out, out));
+        cancel_pending_fade(&c);
+        // The original's single ScreenFade replaces the previous request. Its
+        // start level is black/white for FadeIn and clear for FadeOut, even
+        // during a delay and before the script enters cineractive mode
+        // (Armada2.exe ScreenFade constructors and draw/tick routines, static).
+        if duration > 0.0 || delay > 0.0 {
+            present(&c, name, Presentation::Fade { out: !out, seconds: Fixed::ZERO, rgb })?;
+        }
         if delay == 0.0 {
             present(&c, name, fade)?;
         } else {
-            // A delayed fade out after a fade out clears the screen until it starts (measured once,
-            // in one mission, on the original: a shot started after a fade out is visible during
-            // the delay). The same observation also fits "a new shot clears the held fade"; the
-            // executable's fade state was not read. A fade out still ramping is cut too (not
-            // measured); after a fade in, or with no fade before it, nothing is cleared. A
-            // delayed fade in keeps its earlier behaviour.
-            if out && after_fade_out {
-                present(&c, name, Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb })?;
-            }
-            // The typed fade has no start delay: the request is kept with every argument, and the
-            // fade is presented when it starts (LUA-17).
+            // The typed fade has no start delay. Keep the request and queue
+            // the ramp for the simulation tick at which it begins.
             let arguments = vec![
                 Arg::Num(Fixed::from_f64(duration)),
                 Arg::Num(Fixed::from_f64(delay)),
@@ -205,6 +201,10 @@ fn fade(lua: &Lua, ctx: &Shared, name: &'static str, out: bool) -> mlua::Result<
         }
         Ok(())
     })
+}
+
+fn cancel_pending_fade(ctx: &Shared) {
+    ctx.borrow_mut().delayed.retain(|(_, event)| !matches!(event, Presentation::Fade { .. }));
 }
 
 fn sound_call(
@@ -246,6 +246,15 @@ fn sound_call(
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     table.set("FadeIn", fade(lua, ctx, "FadeIn", false)?)?;
     table.set("FadeOut", fade(lua, ctx, "FadeOut", true)?)?;
+    let c = ctx.clone();
+    table.set(
+        "FadeRemove",
+        lua.create_function(move |_, args: MultiValue| {
+            arity("FadeRemove", &args, 0)?;
+            cancel_pending_fade(&c);
+            submit(&c, "FadeRemove", vec![])
+        })?,
+    )?;
     table.set("AudioMessage", sound_call(lua, ctx, "AudioMessage", false)?)?;
     table.set("PlayMusic", sound_call(lua, ctx, "PlayMusic", true)?)?;
 

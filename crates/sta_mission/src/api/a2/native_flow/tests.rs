@@ -2,8 +2,10 @@
 //! step waits. Fixtures are authored here; no game text.
 
 use sta_core::{Fixed, PlayerId};
-use sta_sim::command::{CommandKind, Edit};
+use sta_sim::command::{Command, CommandKind, Edit};
 use sta_sim::present::{Arg, Presentation};
+use sta_sim::setup::Controller;
+use sta_sim::view::WorldView;
 
 use crate::api::MissionConfig;
 use crate::runtime::MissionRuntime;
@@ -15,8 +17,11 @@ fn runtime() -> MissionRuntime {
 }
 
 fn events(rt: &mut MissionRuntime) -> Vec<Presentation> {
-    rt.take_commands()
-        .into_iter()
+    presented(rt.take_commands())
+}
+
+fn presented(commands: Vec<Command>) -> Vec<Presentation> {
+    commands.into_iter()
         .map(|c| {
             assert_eq!(c.player, PlayerId::SCRIPT);
             match c.kind {
@@ -25,6 +30,12 @@ fn events(rt: &mut MissionRuntime) -> Vec<Presentation> {
             }
         })
         .collect()
+}
+
+fn at(rt: &mut MissionRuntime, tick: u64) -> Vec<Presentation> {
+    let mut out = Vec::new();
+    rt.think(&WorldView { tick, ..Default::default() }, &[], &mut out);
+    presented(out)
 }
 
 fn waits(rt: &MissionRuntime) -> i64 {
@@ -41,7 +52,9 @@ fn fades_map_duration_colour_and_delay() {
     assert_eq!(
         events(&mut rt),
         vec![
+            Presentation::Fade { out: true, seconds: Fixed::ZERO, rgb: [0; 3] },
             Presentation::Fade { out: false, seconds: Fixed::from_f64(3.0), rgb: [0; 3] },
+            Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [255; 3] },
             Presentation::Fade { out: true, seconds: Fixed::from_f64(1.5), rgb: [255; 3] },
             // A delayed fade out first clears the held fade (instant fade in).
             Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [0; 3] },
@@ -59,26 +72,22 @@ fn fades_map_duration_colour_and_delay() {
 }
 
 #[test]
-fn a_delayed_fade_out_clears_only_after_a_fade_out() {
-    let clear = Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [0; 3] };
-    let delayed = |events: Vec<Presentation>| events.iter().filter(|p| matches!(p, Presentation::Call { name, .. } if name == "A2.FadeOut")).count();
-    // No fade before it, or a fade in before it: nothing is cleared.
-    for first in ["", "A2.FadeIn(script, 1.5, 0, 0, true);"] {
-        let mut rt = runtime();
-        rt.eval::<()>(&format!("{first} A2.FadeOut(script, 1.5, 3, 0, true)")).unwrap();
-        let got = events(&mut rt);
-        assert!(!got.contains(&clear), "{first:?}: {got:?}");
-        assert_eq!(delayed(got), 1);
-    }
-    // After a fade out the clear comes right before the delayed request; each delayed fade out after a fade out clears.
+fn each_delayed_fade_sets_its_start_colour_and_replaces_the_previous_ramp() {
     let mut rt = runtime();
-    rt.eval::<()>("A2.FadeOut(script, 1.5, 0, 0, true); A2.FadeOut(script, 1.5, 3, 0, true); A2.FadeOut(script, 1.5, 3, 0, true)").unwrap();
+    rt.eval::<()>("A2.FadeIn(script, 1, 4, 1, true); A2.FadeOut(script, 2, 6, 0, true)").unwrap();
     let got = events(&mut rt);
-    assert_eq!(got.iter().filter(|p| **p == clear).count(), 2, "{got:?}");
-    // A delayed fade in does not clear and leaves the next delayed fade out without one.
+    assert_eq!(got[0], Presentation::Fade { out: true, seconds: Fixed::ZERO, rgb: [255; 3] });
+    assert_eq!(got[2], Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [0; 3] });
+    assert!(at(&mut rt, 120).is_empty(), "the earlier fade was superseded");
+    assert_eq!(at(&mut rt, 180), [Presentation::Fade { out: true, seconds: Fixed::from_int(2), rgb: [0; 3] }]);
+}
+
+#[test]
+fn removing_a_fade_cancels_its_delayed_ramp() {
     let mut rt = runtime();
-    rt.eval::<()>("A2.FadeOut(script, 1.5, 0, 0, true); A2.FadeIn(script, 1.5, 2.5, 0, true); A2.FadeOut(script, 1.5, 3, 0, true)").unwrap();
-    assert!(!events(&mut rt).contains(&clear));
+    rt.eval::<()>("A2.FadeOut(script, 2, 3, 0, true); A2.FadeRemove()").unwrap();
+    assert!(matches!(events(&mut rt).last(), Some(Presentation::Call { name, .. }) if name == "A2.FadeRemove"));
+    assert!(at(&mut rt, 120).is_empty());
 }
 
 #[test]

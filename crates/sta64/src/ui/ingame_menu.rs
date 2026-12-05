@@ -601,7 +601,7 @@ fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::V
         return;
     }
     let level = |n: f32| (n / 100.0).clamp(0.0, 1.0);
-    let want = crate::audio::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ..*v };
+    let want = crate::audio::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ui: level(settings.button_volume) };
     if *v != want {
         *v = want;
     }

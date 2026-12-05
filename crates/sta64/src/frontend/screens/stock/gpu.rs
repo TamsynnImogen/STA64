@@ -10,7 +10,7 @@ use bevy::window::ExitCondition;
 
 use super::{OptionsTab, StockBox, layout};
 use crate::app::{AppState, configure_sets};
-use crate::frontend::screens::{ActiveMod, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
+use crate::frontend::screens::{ActiveMod, OptionsPage, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
 use crate::ui::profile::{UiProfile, UiProfilePlugin};
 
 fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen, shell_art: Option<sta_vfs::Vfs>) {
@@ -34,7 +34,7 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
         .insert_resource(StockBox(layout::fit_box(Vec2::new(size.x as f32, size.y as f32) / scale)))
         .insert_resource(data)
         .insert_resource(ActiveMod(mod_title.map(|_| "fx_balance".into())))
-        .insert_resource(OptionsTab(if screen == Screen::Settings { 2 } else { 0 }))
+        .insert_resource(OptionsTab(2))
         .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, start: screen, ..default() })
         .insert_state(if ingame { AppState::InGame } else { AppState::FrontEnd })
         .add_plugins(UiProfilePlugin);
@@ -116,7 +116,9 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
             assert!(first > 100, "{name}: missing ink in the first Fleet Ops button region ({first} pixels)");
         }
     } else {
-        assert_eq!(app.world().resource::<OptionsTab>().0, 2);
+        if ingame {
+            assert_eq!(app.world().resource::<OptionsTab>().0, 2);
+        }
         let controls = app.world_mut().query::<&crate::frontend::screens::view::SettingToggle>()
             .iter(app.world()).count();
         assert_eq!(controls, 6);
@@ -184,12 +186,12 @@ fn graphics_options_render_without_a_window() {
         (UVec2::new(1280, 960), "4x3"),
         (UVec2::new(3440, 1440), "ultrawide"),
     ] {
-        capture(size, name, None, None, Screen::Settings, None);
+        capture(size, name, None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
     }
     if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("graphics capture install mount");
-        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Settings, None);
+        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
     }
 }
 

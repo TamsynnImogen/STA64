@@ -61,7 +61,6 @@ fn removal_queues_once_and_ignores_ids_that_are_gone() {
     assert_eq!(
         events(&mut rt),
         vec![
-            Presentation::RemoveTitle { id: 0 },
             call("RemoveTitle", vec![Arg::Int(0), Arg::Bool(true)]),
             Presentation::RemoveTitle { id: 1 },
             call("RemoveSubtitle", vec![Arg::Int(1), Arg::Bool(false)]),
