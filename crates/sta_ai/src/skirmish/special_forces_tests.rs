@@ -105,6 +105,7 @@ fn builds(tree: Option<&str>, want: &str, count: i32, crafts: &[(&str, bool)]) -
         home: Vec3::ZERO,
         enemy_starts: Vec::new(),
         nodes: Vec::new(),
+        map: None,
         seed: 1,
         params: super::Params::default(),
     };

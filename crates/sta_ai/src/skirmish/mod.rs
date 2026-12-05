@@ -133,6 +133,8 @@ pub struct SkirmishConfig {
     pub enemy_starts: Vec<Vec3>,
     /// Where the map places resource objects.
     pub nodes: Vec<Vec3>,
+    /// Map geometry for construction-site selection in the stock profiles.
+    pub map: Option<Arc<sta_content::MapDef>>,
     pub seed: u64,
     pub params: Params,
 }
@@ -173,6 +175,7 @@ impl SkirmishConfig {
             home,
             enemy_starts,
             nodes,
+            map: Some(Arc::clone(&setup.map)),
             seed: setup.seed,
             params: Params::default(),
         })
@@ -364,7 +367,7 @@ pub struct SkirmishController {
     /// Build orders queued per yard, oldest first: `(seq, def)`.
     queued: BTreeMap<EntityId, Vec<(u32, ContentKey)>>,
     /// Rigs on their way to a site, with the def and when they were sent.
-    rig_jobs: BTreeMap<EntityId, (ContentKey, Tick)>,
+    rig_jobs: BTreeMap<EntityId, (ContentKey, Tick, Vec3)>,
     sites_used: usize,
     /// What each unit is doing, as far as this controller ordered it.
     orders: BTreeMap<EntityId, OrderKey>,
@@ -516,7 +519,7 @@ impl SkirmishController {
             }
         }
         self.sent.retain(|_, s| tick.saturating_sub(s.tick) < SENT_KEEP);
-        self.rig_jobs.retain(|_, (_, t)| tick.saturating_sub(*t) < RIG_TIMEOUT);
+        self.rig_jobs.retain(|_, (_, t, _)| tick.saturating_sub(*t) < RIG_TIMEOUT);
     }
 
     fn issue(&mut self, tick: Tick, out: &mut Vec<Command>, units: Vec<EntityId>, order: Order, key: Option<OrderKey>, builder: Option<EntityId>) -> u32 {
@@ -661,7 +664,7 @@ impl SkirmishController {
                 *total.entry(k).or_default() += 1;
             }
         }
-        for &(k, _) in self.rig_jobs.values() {
+        for &(k, _, _) in self.rig_jobs.values() {
             *total.entry(k).or_default() += 1;
         }
         let count_role = |total: &BTreeMap<ContentKey, usize>, role: Role| -> usize {
@@ -780,7 +783,7 @@ impl SkirmishController {
         // freeze normal yard production.
         let saving = count_role(&total, Role::Miner) < self.cfg.params.miners
             && (can_make_miners
-                || self.rig_jobs.values().any(|(k, _)| miner_prereqs.contains(k))
+                || self.rig_jobs.values().any(|(k, _, _)| miner_prereqs.contains(k))
                 || own.iter().any(|o| !o.finished && miner_prereqs.contains(&o.def))
                 || own.iter().any(|o| {
                     o.role == Role::Rig && o.finished && buildable(o.def).iter().any(|k| miner_prereqs.contains(k) && total.get(k).copied().unwrap_or(0) == 0)
@@ -880,7 +883,7 @@ impl SkirmishController {
                     // Include unfinished and in-flight producers as though complete,
                     // so another rig does not order the same missing step.
                     let existing = own.iter().filter(|o| is_station(&db, o.def)).map(|o| (o.def, o.finished))
-                        .chain(self.rig_jobs.values().map(|(key, _)| (*key, false)));
+                        .chain(self.rig_jobs.values().map(|(key, _, _)| (*key, false)));
                     if existing.into_iter().any(|(key, finished)| {
                         let future = if finished { state.clone() } else {
                             let Some(name) = db.name(key) else { return false };
@@ -898,20 +901,47 @@ impl SkirmishController {
                         .min_by_key(|&k| (cost_sum(&db, k), k))
                 });
             let Some(what) = want.filter(|&k| affordable(k, &reserve)) else { continue };
-            spend(what, &mut reserve);
-            *total.entry(what).or_default() += 1;
             let at = if db.unit(what).is_some_and(sta_sim::production::orbit::is_orbital) {
                 let at = orbit_site(&taken, r.pos).expect("checked above");
                 taken.push(at);
                 at
             } else {
-                let at = self.site(self.sites_used);
-                self.sites_used += 1;
+                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
+                self.sites_used = n + 1;
                 at
             };
+            spend(what, &mut reserve);
+            *total.entry(what).or_default() += 1;
             self.issue(tick, out, vec![r.id], Order::Build { builder: r.id, what, at: Some(at) }, None, Some(r.id));
-            self.rig_jobs.insert(r.id, (what, tick));
+            self.rig_jobs.insert(r.id, (what, tick, at));
         }
+    }
+
+    fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
+        use sta_sim::production::site;
+
+        let db = &self.cfg.content;
+        let Some(map) = self.cfg.map.as_ref().filter(|_| {
+            matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+        }) else {
+            return Some((self.sites_used, self.site(self.sites_used)));
+        };
+        let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
+        let obstacles: Vec<_> = view.units.iter()
+            .filter(|unit| unit.id != builder && db.unit(unit.def).is_some())
+            .filter(|unit| unit.owner == self.cfg.player || view.player(unit.owner).is_none()
+                || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()))
+            .map(|unit| site::unit_bounds(db, unit.def, unit.pos))
+            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::unit_bounds(db, def, at)))
+            .chain(map.regions.iter().filter_map(site::region_bounds))
+            .collect();
+        // Try the next rings in the same order as the planner's old candidates.
+        // Leave the cursor in place if everything is blocked so moving units can clear a site.
+        (self.sites_used..self.sites_used.saturating_add(60)).find_map(|n| {
+            let at = self.site(n);
+            site::check_bounds(Some(&map.bounds), site::unit_bounds(db, what, at), obstacles.iter().copied())
+                .is_ok().then_some((n, at))
+        })
     }
 
     /// The `n`th building site around the start: a hexagon, then wider rings.
