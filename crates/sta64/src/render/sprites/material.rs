@@ -42,6 +42,7 @@
 
 use super::SpriteFx;
 use bevy::asset::{embedded_asset, AssetPath, RenderAssetUsages};
+use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
 use bevy::mesh::MeshTag;
@@ -49,8 +50,12 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, BufferUsages};
 use bevy::render::storage::ShaderBuffer;
+use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
 use bevy::shader::ShaderRef;
 use std::collections::HashMap;
+
+/// A transparent phase item's key: render entity and main entity.
+type PhaseKey = (Entity, MainEntity);
 
 /// A look's shared material: per-look state in the base, the node's colour from its slot.
 pub type SpriteMaterial = ExtendedMaterial<StandardMaterial, SpriteTint>;
@@ -288,8 +293,17 @@ pub struct SpriteState {
     key: LookKey,
 }
 
-/// Parity mode (S5): when a node's state changes under `main`'s rule, its material component is
-/// marked changed, so the nodes re-queued are `main`'s. Always on in the game; tests can turn it off
+impl SpriteState {
+    /// Whether the node's look is drawn in Bevy's sorted transparent phase (blended, premultiplied,
+    /// additive or multiplied), where the parity mark re-queues it through [`Resorts`]; a cut-out look
+    /// is drawn in the binned alpha-mask phase and keeps Bevy's own re-queue (S5 as amended, #1141).
+    fn sorted(&self) -> bool {
+        [AlphaMode::Blend, AlphaMode::Premultiplied, AlphaMode::Add, AlphaMode::Multiply].iter().any(|m| std::mem::discriminant(m) == self.key.alpha.0)
+    }
+}
+
+/// Parity mode (S5): when a node's state changes under `main`'s rule, it is re-queued in every view
+/// that draws it, so the nodes re-queued are `main`'s. Always on in the game; tests can turn it off
 /// with `STA64_SPRITE_NO_PARITY=1` to see what dropping it would change (ADR 0009, open question 1).
 pub(crate) fn parity() -> bool {
     #[cfg(test)]
@@ -352,22 +366,45 @@ impl ParityMarks {
     }
 }
 
-/// Parity mode (S5, as amended: the mark is for nodes a view sees). Marks the material component of
-/// each listed node that is visible in at least one view this frame, as `main` marks every node whose
-/// state changed. A node that no view sees is in no phase, so whether it is marked changes no view's
-/// phase; a node that comes into view is queued as newly visible (Bevy's `iter_to_queue`, bevy_render
-/// 0.20.1 `camera.rs`), first and once, with or without the mark.
+/// The nodes of sorted looks whose parity mark lands this frame: [`mark_seen_changes`] fills it in
+/// `PostUpdate` and the render world re-queues them in its transparent phases ([`requeue_marked`]).
+#[derive(Resource, Default, Debug)]
+pub(crate) struct Resorts(Vec<Entity>);
+
+impl Resorts {
+    #[cfg(test)]
+    pub(crate) fn contains(&self, node: Entity) -> bool {
+        self.0.contains(&node)
+    }
+}
+
+/// Parity mode (S5, as amended: the mark is for nodes a view sees). Marks each listed node that is
+/// visible in at least one view this frame and drawn through a [`SpriteMaterial`], as `main` marks
+/// every node whose state changed. A node that no view sees is in no phase, so whether it is marked
+/// changes no view's phase; a node that comes into view is queued as newly visible (Bevy's
+/// `iter_to_queue`, bevy_render 0.20.1 `camera.rs`), first and once, with or without the mark.
+///
+/// How a node is marked depends on the phase its look is drawn in (S5 as amended, #1141):
+/// - a sorted look (blended, additive): the node goes into [`Resorts`], and [`dequeue_marked`] and
+///   [`requeue_marked`] do to each transparent phase what Bevy's dequeue and queue did with the node
+///   in its set of changed entities (the item taken out and appended again in that set's order, its
+///   sort centre taken from this frame's transform), without the re-specialisation, which for a node
+///   whose material and mesh did not change finds the same pipeline;
+/// - a cut-out look: its material component is marked changed, and Bevy re-specialises and re-queues
+///   it in the binned phases itself.
 ///
 /// Order (bevy_camera, bevy_light, bevy_mesh and bevy_pbr 0.20.1): after
 /// `MarkNewlyHiddenEntitiesInvisible`, which follows every writer of [`ViewVisibility`] (the cameras'
 /// `CheckVisibility` and the lights' shadow-view checks), so a node seen by any view has its final
 /// flag; and before `mark_3d_meshes_as_changed_if_their_assets_changed`, which both
 /// `check_entities_needing_specialization` and Bevy's private system that turns a changed material
-/// into a changed `Mesh3d` run after. The mark then reaches specialisation, queueing and mesh
-/// re-extraction in the frame `animate` wrote the state, as it does on `main`, not a frame later.
+/// into a changed `Mesh3d` run after. The change mark then reaches specialisation, queueing and mesh
+/// re-extraction in the frame `animate` wrote the state, as it does on `main`, not a frame later; the
+/// list is extracted in the same frame.
 pub(crate) fn mark_seen_changes(
     mut marks: ResMut<ParityMarks>,
-    seen: Query<&ViewVisibility>,
+    mut resorts: ResMut<Resorts>,
+    seen: Query<(&ViewVisibility, Option<&SpriteState>)>,
     mut looks: Query<&mut MeshMaterial3d<SpriteMaterial>>,
 ) {
     #[cfg(test)]
@@ -375,11 +412,171 @@ pub(crate) fn mark_seen_changes(
         let m = &mut *marks;
         std::mem::swap(&mut m.list, &mut m.held);
     }
+    resorts.0.clear();
     for node in marks.list.drain(..) {
-        if seen.get(node).is_ok_and(|v| v.get())
-            && let Ok(mut m) = looks.get_mut(node)
-        {
+        let Ok((view, state)) = seen.get(node) else { continue };
+        if !view.get() {
+            continue;
+        }
+        let Ok(mut m) = looks.get_mut(node) else { continue };
+        if state.is_some_and(SpriteState::sorted) {
+            resorts.0.push(node);
+        } else {
             m.set_changed();
+        }
+    }
+}
+
+/// The render world's side of the parity mark for sorted looks: the nodes [`mark_seen_changes`]
+/// listed (extracted every frame), and what [`dequeue_marked`] hands to [`requeue_marked`] in the same
+/// frame.
+#[derive(Resource, Default)]
+struct RenderResorts {
+    nodes: MainEntityHashSet,
+    /// Bevy's set of changed entities with the listed nodes added: the set `main`'s change mark made
+    /// Bevy iterate. Kept from frame to frame and refilled in every frame, as Bevy keeps and refills its
+    /// own, so its capacity and with it its iteration order follow the same history.
+    union: MainEntityHashSet,
+    /// Per view: the phase's length after the dequeue, and the listed nodes' items taken out, in the
+    /// order they were taken (the order of `union`).
+    taken: HashMap<bevy::render::view::RetainedViewEntity, (usize, Vec<Transparent3d>)>,
+}
+
+fn extract_resorts(mut out: ResMut<RenderResorts>, resorts: bevy::render::Extract<Option<Res<Resorts>>>) {
+    out.nodes.clear();
+    if let Some(r) = resorts.as_ref() {
+        out.nodes.extend(r.0.iter().map(|&e| MainEntity::from(e)));
+    }
+}
+
+/// Before Bevy's queue: Bevy's dequeue as `main`'s change mark made it, in each view's transparent
+/// phase. Bevy's `queue_material_meshes` (bevy_pbr 0.20.1) takes out (`swap_remove`) the view's newly
+/// hidden entities, then every entity of its set of changed entities, then the removed ones; here the
+/// set is `union`, Bevy's set with the listed nodes in it, so the phase is left as `main` left it after
+/// the dequeue. The listed nodes' items are kept for [`requeue_marked`]; the others Bevy queues anew,
+/// and its own dequeue then finds them gone already. A view whose specialisations are wiped is left to
+/// Bevy, which re-queues it whole.
+fn dequeue_marked(
+    mut resorts: ResMut<RenderResorts>,
+    dirty: Res<bevy::render::camera::DirtySpecializations>,
+    views: Query<(&bevy::render::view::ExtractedView, &bevy::render::view::RenderVisibleEntities)>,
+    mut phases: ResMut<bevy::render::render_phase::ViewSortedRenderPhases<Transparent3d>>,
+) {
+    let r = &mut *resorts;
+    // Filled in every frame, listed nodes or not, so its capacity grows exactly as Bevy's set grew
+    // when it held the marked nodes (in the frames sprite nodes spawn, among others).
+    r.union.clear();
+    r.union.extend(dirty.changed_renderables.iter().copied());
+    r.union.extend(r.nodes.iter().copied());
+    r.taken.clear();
+    if r.nodes.is_empty() {
+        return;
+    }
+    let key = |e: MainEntity| (Entity::PLACEHOLDER, e);
+    for (view, visible) in &views {
+        let id = view.retained_view_entity;
+        let (false, Some(phase), Some(visible)) = (dirty.must_wipe_specializations_for_view(id), phases.get_mut(&id), visible.get::<Mesh3d>()) else { continue };
+        for (_, e) in &visible.removed_entities {
+            phase.items.swap_remove(&key(*e));
+        }
+        let mut taken = Vec::new();
+        for &e in &r.union {
+            if let Some(item) = phase.items.swap_remove(&key(e))
+                && !dirty.changed_renderables.contains(&e)
+            {
+                taken.push(item);
+            }
+        }
+        for &e in &dirty.removed_renderables {
+            phase.items.swap_remove(&key(e));
+        }
+        r.taken.insert(id, (phase.items.len(), taken));
+    }
+}
+
+/// After Bevy's queue: Bevy's queue as `main`'s change mark made it, in each view's transparent phase.
+/// Bevy appends the newly visible entities, then the changed entities the view sees in its changed
+/// set's iteration order, each once, then the ones pending from the last frame; it appended them after
+/// the phase as [`dequeue_marked`] left it, with the listed nodes missing. Here the appended part is
+/// put in `main`'s order: the newly visible ones first, then the entities of `union` in its iteration
+/// order (Bevy's own items and the listed nodes' items), then the rest as Bevy appended it. A listed
+/// node's item is Bevy's new item for it: its sort centre taken from this frame's transform and the
+/// fields Bevy gives a new item; its pipeline, draw function and index flag are the ones its unchanged
+/// material and mesh would be specialised to again. Every listed node in the phase before the dequeue
+/// and not newly hidden is one the view sees, as Bevy asks of a changed entity it queues.
+///
+/// Why the order matters: Bevy keeps a transparent phase's items from frame to frame and sorts them
+/// stably by distance, so the phase's order decides the draw order of exactly equal sort keys, and
+/// an item's sort centre is taken only when it is queued.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn requeue_marked(
+    mut resorts: ResMut<RenderResorts>,
+    dirty: Res<bevy::render::camera::DirtySpecializations>,
+    views: Query<(&bevy::render::view::ExtractedView, &bevy::render::view::RenderVisibleEntities)>,
+    mut phases: ResMut<bevy::render::render_phase::ViewSortedRenderPhases<Transparent3d>>,
+    instances: Res<bevy::pbr::RenderMeshInstances>,
+    meshes: Res<bevy::render::render_asset::RenderAssets<bevy::render::mesh::RenderMesh>>,
+    batched: Option<Res<bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers<bevy::pbr::MeshUniform, bevy::pbr::MeshInputUniform>>>,
+    mut appended: Local<bevy::platform::collections::HashMap<PhaseKey, Transparent3d>>,
+    mut rest: Local<Vec<PhaseKey>>,
+) {
+    use bevy::core_pipeline::core_3d::TransparentSortingInfo3d;
+    use bevy::render::render_phase::PhaseItemExtraIndex;
+    let r = &mut *resorts;
+    let key = |e: MainEntity| (Entity::PLACEHOLDER, e);
+    for (view, visible) in &views {
+        let id = view.retained_view_entity;
+        let (Some((kept, taken)), Some(phase), Some(visible)) = (r.taken.remove(&id), phases.get_mut(&id), visible.get::<Mesh3d>()) else { continue };
+        if dirty.must_wipe_specializations_for_view(id) || kept > phase.items.len() {
+            continue;
+        }
+        appended.clear();
+        rest.clear();
+        for (k, item) in phase.items.drain(kept..) {
+            rest.push(k);
+            appended.insert(k, item);
+        }
+        for (_, e) in visible.added_entities() {
+            if let Some(item) = appended.remove(&key(*e)) {
+                phase.items.insert(key(*e), item);
+            }
+        }
+        let mut taken = taken.into_iter().peekable();
+        // The boards of a map share a few meshes: their centres are looked up once per run.
+        let mut last_mesh: Option<(AssetId<Mesh>, Vec3)> = None;
+        for &e in &r.union {
+            if let Some(item) = (!appended.is_empty()).then(|| appended.remove(&key(e))).flatten() {
+                phase.items.insert(key(e), item);
+            } else if taken.peek().is_some_and(|item| item.entity.1 == e) {
+                let mut item = taken.next().expect("peeked");
+                if phase.items.contains_key(&key(e)) {
+                    // Newly visible as well: Bevy queued it first, once.
+                    continue;
+                }
+                if let TransparentSortingInfo3d::Sorted { mesh_center, .. } = &mut item.sorting_info
+                    && let Some(instance) = instances.render_mesh_queue_data(e)
+                {
+                    let id = instance.mesh_asset_id();
+                    let centre = match last_mesh {
+                        Some((last, centre)) if last == id => Some(centre),
+                        _ => meshes.get(id).map(|m| m.aabb_center),
+                    };
+                    if let Some(centre) = centre {
+                        last_mesh = Some((id, centre));
+                        let world_from_local = bevy::pbr::get_mesh_instance_world_from_local(e, instance.current_uniform_index, &instances, batched.as_deref());
+                        *mesh_center = world_from_local.transform_point3(centre);
+                    }
+                }
+                item.batch_range = 0..1;
+                item.extra_index = PhaseItemExtraIndex::None;
+                item.distance = 0.0;
+                phase.items.insert(key(e), item);
+            }
+        }
+        for k in rest.iter() {
+            if let Some(item) = appended.remove(k) {
+                phase.items.insert(*k, item);
+            }
         }
     }
 }
@@ -445,6 +642,7 @@ pub(crate) fn adoption(app: &mut App) {
     use bevy::camera::visibility::VisibilitySystems;
     app.init_resource::<SpriteLooks>()
         .init_resource::<ParityMarks>()
+        .init_resource::<Resorts>()
         .init_resource::<StaleSlots>()
         .add_observer(adopt)
         .add_observer(release)
@@ -550,8 +748,8 @@ impl SpriteDemotion<'_, '_> {
     }
 }
 
-/// The shader, the material, the slots and adoption. Added by the map and viewer plugins (never in
-/// one app).
+/// The shader, the material, the slots, adoption and the render world's re-queue of marked nodes
+/// ([`requeue_marked`]). Added by the map and viewer plugins (never in one app).
 pub struct SpriteMaterialPlugin;
 
 impl Plugin for SpriteMaterialPlugin {
@@ -559,6 +757,16 @@ impl Plugin for SpriteMaterialPlugin {
         embedded_asset!(app, "sprite.wesl");
         app.add_plugins(MaterialPlugin::<SpriteMaterial>::default());
         adoption(app);
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            use bevy::render::{ExtractSchedule, Render, RenderSystems};
+            render.init_resource::<RenderResorts>().add_systems(ExtractSchedule, extract_resorts).add_systems(
+                Render,
+                (
+                    dequeue_marked.in_set(RenderSystems::Queue).before(RenderSystems::QueueMeshes),
+                    requeue_marked.in_set(RenderSystems::QueueMeshes).after(bevy::pbr::queue_material_meshes),
+                ),
+            );
+        }
     }
 
     fn finish(&self, app: &mut App) {
