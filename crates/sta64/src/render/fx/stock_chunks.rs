@@ -116,7 +116,9 @@ impl ChunkRules {
         match profile {
             Profile::Sta1Classic => ChunkRules::Armada1,
             Profile::Fo3 | Profile::Fo4 => ChunkRules::Armada2 { fo_gate: true },
-            Profile::Sta2Classic | Profile::Native => ChunkRules::Armada2 { fo_gate: false },
+            // The class key is verified for FO3 and Roots. Independent FO4 uses
+            // the Armada II fallback until its behaviour is measured.
+            Profile::Sta2Classic | Profile::FleetOps4 | Profile::Native => ChunkRules::Armada2 { fo_gate: false },
         }
     }
 }
