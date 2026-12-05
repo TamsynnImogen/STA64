@@ -112,7 +112,7 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
 /// They are inert; interactive children are placed separately above them.
-fn frame(p: &mut Box_, r: Rect, colour: Color, border: Color) {
+fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
     p.spawn((
         Pickable::IGNORE,
         Node {
@@ -123,7 +123,7 @@ fn frame(p: &mut Box_, r: Rect, colour: Color, border: Color) {
             ..default()
         },
         BackgroundColor(colour), BorderColor::all(border),
-    ));
+    ))
 }
 
 fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
@@ -337,9 +337,10 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
         static_label(p, scaled(483.0, 75.0, 280.0, 58.0), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
     }
-    frame(p, scaled(151.0, 101.0, 498.0, 394.0), t.panel, t.accent);
-    frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel, t.accent2);
-    frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel, t.accent2);
+    frame(p, layout::ADVANCED_PANEL.px(b), t.panel, t.accent)
+        .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
+    frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
+    frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
     static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
     static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
     let title = region(Slot::AdvancedTitle).px(b);
