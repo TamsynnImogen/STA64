@@ -359,6 +359,20 @@ fn destroy_critical_explode_and_switches_queue_typed_edits() {
 }
 
 #[test]
+fn explode_now_ends_a_dying_craft_and_does_nothing_on_a_gone_handle() {
+    // Measured on the original: a dying craft is gone within a frame; a removed handle does nothing.
+    let mut s = scene();
+    let (dying, removed) = (s.ids[0], s.ids[1]);
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    s.view.units.retain(|u| u.id != removed);
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.ExplodeNow(a); A2.ExplodeNow(b); A2.ExplodeNow(0); A2.ExplodeNow(999999)").unwrap();
+    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, vec![CommandKind::Edit(Edit::Kill(dying))]);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
 fn destroy_critical_and_the_decommission_switch_do_nothing_on_a_dead_handle() {
     let mut s = scene();
     let (dying, removed) = (s.ids[0], s.ids[1]);
