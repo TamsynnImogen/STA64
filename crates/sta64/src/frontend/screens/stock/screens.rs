@@ -193,6 +193,10 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             }
         }
     }
+    if ctx.admirals_log {
+        let log = region(Slot::SpLog).px(b);
+        put(p, Slot::SpLog, log, (kit_button(ctx.theme, &tr("Admiral’s Log"), log.width()), crate::ui::admirals_log::OpenLog::Last));
+    }
     let load = region(Slot::SpLoad).px(b);
     put(p, Slot::SpLoad, load, (kit_button(ctx.theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
     act_button(p, ctx, b, Slot::SpBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
