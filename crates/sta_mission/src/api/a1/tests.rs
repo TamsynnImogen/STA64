@@ -380,7 +380,6 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.RemoveObject(-1)",
         "A1.SetImpulseSpeed(a, 0/0)",
         "A1.SetImpulseSpeed(a, -1)",
-        "A1.Goto(a, 0, 1)",
         "A1.ShowTitle(0, 0, 200, 70, 'T')",
         "A1.RemoveTitle(9, true)",
         "A1.SetRelation(0, 1, 7)",
@@ -657,6 +656,52 @@ fn orders_are_sent_as_the_owner() {
 }
 
 #[test]
+fn pause_and_unpause_simulation_queue_the_sims_script_pause() {
+    use sta_sim::command::Edit;
+    let s = scene();
+    let (rt, commands) = run(&s, "A1.PauseSimulation(); A1.UnpauseSimulation()");
+    assert!(matches!(commands[0].kind, CommandKind::Edit(Edit::ScriptPause(true))), "{commands:?}");
+    assert!(matches!(commands[1].kind, CommandKind::Edit(Edit::ScriptPause(false))), "{commands:?}");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
+fn get_time_reads_the_game_clock_which_a_pause_holds() {
+    let mut s = scene();
+    s.view.tick = 3 * u64::from(sta_core::TICK_HZ);
+    s.view.clock = u64::from(sta_core::TICK_HZ);
+    let rt = runtime(&s);
+    assert_eq!(rt.eval::<f64>("return A1.GetTime()").unwrap(), 1.0);
+}
+
+#[test]
+fn goto_and_attack_on_a_destroyed_ship_follow_the_original() {
+    use sta_sim::command::Order;
+    let mut s = scene();
+    let dying = s.ids[1];
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    // Gone, never there, or dying as the ordered unit; gone as the target: nothing at all.
+    for dead in ["0", "99999", "b"] {
+        let script = format!(
+            "A1.Goto({dead}, 'P', 1); A1.Goto({dead}, a, 1); A1.Attack({dead}, a, 1); A1.Attack({dead}, A1.GetLocation(a))"
+        );
+        let (rt, commands) = run(&s, &script);
+        assert!(commands.is_empty(), "{dead}: {commands:?}");
+        assert!(rt.unsupported().is_empty(), "{dead}: {:?}", rt.unsupported());
+    }
+    for gone in ["0", "99999"] {
+        let (rt, commands) = run(&s, &format!("A1.Goto(a, {gone}, 1); A1.Attack(a, {gone}, 1)"));
+        assert!(commands.is_empty(), "{gone}: {commands:?}");
+        assert!(rt.unsupported().is_empty(), "{gone}: {:?}", rt.unsupported());
+    }
+    // A dying target: Attack does nothing, Goto ends the unit's order (it stops).
+    let (rt, commands) = run(&s, "A1.Attack(a, b, 1); A1.Goto(a, b, 1)");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert!(matches!(&commands[0].kind, CommandKind::Order(Order::Stop { units }) if units == &vec![s.ids[0]]), "{commands:?}");
+}
+
+#[test]
 fn stop_all_ships_stops_the_team_and_filters_by_odf() {
     let s = scene();
     let [a, _, st, _] = s.ids;
@@ -671,6 +716,10 @@ fn stop_all_ships_stops_the_team_and_filters_by_odf() {
     assert_eq!(stopped, BTreeSet::from([a, st]));
     let (_, commands) = run(&s, "A1.StopAllShips(0, 'fx_station.odf', false, true)");
     assert_eq!(commands.len(), 1);
+    // Team -1 is every team.
+    let (rt, commands) = run(&s, "A1.StopAllShips(-1, nil, true, true)");
+    assert_eq!(commands.len(), 4);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

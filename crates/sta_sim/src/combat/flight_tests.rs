@@ -336,15 +336,9 @@ fn a_snapshot_in_flight_loads_to_the_same_game() {
     }
 }
 
-/// The snapshot as the format before the flights record wrote it: the same bytes without it
-/// (and without the empty groups record appended in format 60 and the weapon-research cutoff
-/// appended in format 62, the alert fire targets of format 63, the wormhole links of format 64
-/// and the idle seats of format 65 with the records after them).
-fn as_previous_format(bytes: &[u8], rows: &[(u32, super::flight::Flight)]) -> Vec<u8> {
-    let record = postcard::to_allocvec(&(1u8, rows.to_vec())).unwrap();
-    let mut old = bytes[..bytes.len() - record.len() - 9 - crate::snapshot::idle_seats_tail(bytes)].to_vec();
-    old[4..6].copy_from_slice(&crate::snapshot::PRE_FLIGHT_FORMAT.to_le_bytes());
-    old
+fn as_previous_format(bytes: &[u8]) -> Vec<u8> {
+    use crate::snapshot::{PRE_FLIGHT_FORMAT, chain};
+    chain::legacy(bytes, chain::FLIGHTS, PRE_FLIGHT_FORMAT)
 }
 
 #[test]
@@ -355,7 +349,7 @@ fn a_snapshot_from_before_the_flights_gives_a_torpedo_in_flight_its_heading_at_t
     g.run(20);
     let rows = g.sim.weapons.flights_rec();
     assert_eq!(rows.len(), 1);
-    let old = as_previous_format(&g.sim.snapshot(), &rows);
+    let old = as_previous_format(&g.sim.snapshot());
     let mut back = Sim::from_snapshot(&old, g.sim.content.clone()).expect("the previous format loads");
     let loaded = back.weapons.flights_rec();
     assert_eq!(loaded.len(), 1, "the torpedo in flight has a flight");
@@ -378,7 +372,7 @@ fn a_snapshot_from_before_the_flights_gives_a_torpedo_in_flight_its_heading_at_t
     off.until_fired();
     off.run(5);
     assert_eq!(off.shots(), 1);
-    let old = as_previous_format(&off.sim.snapshot(), &[]);
+    let old = as_previous_format(&off.sim.snapshot());
     let back = Sim::from_snapshot(&old, off.sim.content.clone()).unwrap();
     assert!(back.weapons.flights_rec().is_empty());
     assert_eq!(back.digest(), off.sim.digest());
@@ -393,12 +387,8 @@ fn a_malformed_flights_record_is_refused() {
     let rows = g.sim.weapons.flights_rec();
     let good = rows[0];
     let with = |rows: Vec<(u32, super::flight::Flight)>| {
-        let record = postcard::to_allocvec(&(1u8, g.sim.weapons.flights_rec())).unwrap();
-        let idle = crate::snapshot::idle_seats_tail(&bytes);
-        let mut forged = bytes[..bytes.len() - record.len() - 9 - idle].to_vec();
-        forged.extend(postcard::to_allocvec(&(1u8, rows)).unwrap());
-        forged.extend_from_slice(&[2, 0, 0, 1, 0, 1, 0, 0, 0]);
-        forged.extend_from_slice(&bytes[bytes.len() - idle..]);
+        use crate::snapshot::chain;
+        let forged = chain::with(&bytes, chain::FLIGHTS, postcard::to_allocvec(&(1u8, rows)).unwrap());
         Sim::from_snapshot(&forged, g.sim.content.clone()).map(|_| ())
     };
     assert!(with(vec![good]).is_ok());

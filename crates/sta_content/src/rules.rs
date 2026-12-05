@@ -101,6 +101,7 @@ pub struct Rules {
     seat_races: Vec<(String, SeatRaceRule)>,
     /// Race keys that disable trading with `canTrade = 0`; all others default true.
     trade_denied: Vec<String>,
+    ferengi_visit_ticks: Option<sta_core::Tick>,
     /// Authored race repair metadata by ODF stem (SIM-40), absent when unset.
     race_repairs: Vec<(String, RaceRepair)>,
     /// `(race name, ODF stem)` for the rows above: a unit's race key is the name.
@@ -138,7 +139,10 @@ pub struct Rules {
     group: GroupCfg,
 }
 
-const TYPED_LEN: usize = 6 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
+const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
+
+const TYPED_LEN: usize = 7 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -194,6 +198,7 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 5] = FERENGI_VISIT_KEY;
     out[TYPED_LEN - 4] = A1CombatArea::KEYS[0];
     out[TYPED_LEN - 3] = A1CombatArea::KEYS[1];
     out[TYPED_LEN - 2] = A1DogfightRules::KEYS[0];
@@ -1026,6 +1031,11 @@ struct StartRule {
 }
 
 impl Rules {
+    /// Minimum interval between neutral trader dispatches to the same station.
+    pub fn ferengi_visit_ticks(&self) -> sta_core::Tick {
+        self.ferengi_visit_ticks.unwrap_or(DEFAULT_FERENGI_VISIT)
+    }
+
     /// Maximum effective ship-system pod tier (A2FO extension, default 6).
     pub fn upgrade_pod_maximum_tier(&self) -> u32 {
         self.upgrade_pod_maximum_tier.unwrap_or(6)
@@ -1109,6 +1119,8 @@ impl Rules {
         rules.warp_routing = WarpRoutingRules::from_cfg(&cfg, &mut warnings);
         rules.warp = warp_from_cfg(&cfg, &mut warnings);
         rules.cfg = CfgRules::from_cfg(&cfg, &mut warnings);
+        rules.ferengi_visit_ticks = cfg.f32(FERENGI_VISIT_KEY).filter(|v| v.is_finite() && *v >= 0.0)
+            .map(|seconds| (f64::from(seconds) * f64::from(sta_core::TICK_HZ)).ceil() as sta_core::Tick);
         rules.shots = ShotCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
@@ -1457,6 +1469,9 @@ impl Rules {
             "RTS_CFG.h:MP_OFFICER_LIMIT",
             format!("[{}]", self.officer_limits.iter().map(|l| l.value.to_string()).collect::<Vec<_>>().join(",")),
         )];
+        if self.ferengi_visit_ticks() != DEFAULT_FERENGI_VISIT {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{FERENGI_VISIT_KEY}"), self.ferengi_visit_ticks().to_string()));
+        }
         if self.upgrade_pod_maximum_tier() != 6 {
             out.push(DigestEntry::new("RTS_CFG.h:upgradePodMaximumTier", self.upgrade_pod_maximum_tier().to_string()));
         }
@@ -2171,6 +2186,9 @@ mod cfg_tests {
         let mut rules = Rules::default().with_approach(ApproachRules { min_move_warp_distance: Fixed::from_int(1100), too_close_to_warp: Fixed::from_int(900) }).with_warp(Some(false));
         // The two warp planner keys are digested only when they differ from STA64's defaults (#1148).
         rules = rules.with_warp_routing(WarpRoutingRules { buffer: WarpRoutingRules::DEFAULT_BUFFER + Fixed::ONE, cost: WarpRoutingRules::DEFAULT_COST + 1 });
+        let (ferengi, _) = Rules::from_header("float cfgTSTATION_TIME_BETWEEN_FERENGI = 90;");
+        rules.ferengi_visit_ticks = ferengi.ferengi_visit_ticks;
+        assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
         rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), officers: None };
         rules.cfg.facing_weight = Some(Fixed::ONE);

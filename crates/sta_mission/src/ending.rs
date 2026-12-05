@@ -2,7 +2,8 @@
 //! `tools/campaign_readiness.py --converted a1|a2 --ending` prints the table.
 //!
 //! Three checks per mission, each from a mid-mission state (the first player objective has been
-//! issued and at least [`EndingOptions::min_tick`] ticks have run), headless, with the stand-in
+//! issued and at least [`EndingOptions::min_tick`] ticks have run, and no cineractive is running:
+//! an opening still on would end under an injected sequence's own, which then waits forever), headless, with the stand-in
 //! host answering the client's completion reports:
 //!
 //! 1. **Forced result** ([`crate::cheat`]): force a win, then a loss, through the mission end
@@ -514,14 +515,18 @@ fn step(a: &mut ActiveMission, standin: &mut Option<StandInHost>) -> Option<Miss
     o
 }
 
+/// Whether the warm-up stops at `tick`: past the first objective and `min_tick`, or at `warm_max`
+/// without one, in both cases only once no cineractive runs; three times `warm_max` at the latest.
+fn at_point(tick: u64, objective: bool, cineractive: bool, opts: &EndingOptions) -> bool {
+    let ready = (objective && tick >= opts.min_tick) || tick >= opts.warm_max;
+    (ready && !cineractive) || tick >= opts.warm_max.saturating_mul(3)
+}
+
 fn warm_up(a: &mut ActiveMission, vfs: Option<&Arc<sta_vfs::Vfs>>, opts: &EndingOptions) -> Result<Mid, String> {
     let mut m = Mid { standin: vfs.map(|v| StandInHost::new(v.clone())), first_objective_tick: None };
     loop {
         let tick = a.sim().tick;
-        if m.first_objective_tick.is_some() && tick >= opts.min_tick {
-            return Ok(m);
-        }
-        if tick >= opts.warm_max {
+        if at_point(tick, m.first_objective_tick.is_some(), a.runtime().cineractive().active, opts) {
             return Ok(m);
         }
         if let Some(o) = step(a, &mut m.standin) {

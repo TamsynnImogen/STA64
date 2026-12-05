@@ -73,6 +73,10 @@ impl Sim {
         let unit = self.units.get_mut(id).expect("validated live unit");
         unit.target = None;
         unit.owner = to;
+        self.ferengi.remove(id);
+        if let Some(db) = self.content.as_deref() {
+            self.ferengi.register(db, unit);
+        }
         self.economy.remove_docks(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.transfer_research_pods(&mut self.units, id, to);
@@ -120,7 +124,7 @@ impl Sim {
                         self.specials.order_cloak(db, &self.units, owner, &[id], true);
                     }
                     crate::specials::SpecialKind::PointDefence if !self.weapons.pd_is_on(id, i) => {
-                        let (tick, units) = (self.tick, &self.units);
+                        let (tick, units) = (self.clock, &self.units);
                         self.weapons.order_special(tick, db, units, &mut self.specials, &mut self.rng, &mut self.events, owner, &[id], slot as u8);
                     }
                     _ => {}

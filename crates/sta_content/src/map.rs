@@ -644,12 +644,6 @@ impl MapDef {
     }
 }
 
-/// The partners an Armada I map file names for its placed wormholes (`gates`: the `map.objects` index of each
-/// BZN object placed as one). A wormhole's class payload opens with its partner reference (the only wormhole
-/// field a map save writes; read from the executable, static, and from data): a null
-/// reference is no partner, the reference of another placed wormhole is that one. One-way references are
-/// kept as they are. A reference to anything else is not carried (warned), so that wormhole keeps the
-/// profile's pairing. Empty for other games' maps.
 /// Armada I (#1482): the belt the asteroid field `index` of the map (at `pos`, to be region `region`)
 /// moves along. Its class payload binds it to the first path with that label (labels compared
 /// exactly); a path that is not of the asteroid-belt type, has a speed of 0 or fewer than two points
@@ -676,20 +670,31 @@ fn belt_of(m: &sta_bzn::Map, index: usize, pos: Vec3, paths: &mut Vec<(usize, Be
     Some(AsteroidBelt { region: u32::try_from(region).ok()?, path: u32::try_from(slot).ok()?, offset, t })
 }
 
+/// The partners a map file names for its placed wormholes (`gates`: the `map.objects` index of each
+/// BZN object placed as one). A wormhole's class payload opens with its partner reference (the only wormhole
+/// field a map save writes; read from the executable, static, and from data): a null
+/// reference is no partner, the reference of another placed wormhole is that one. One-way references are
+/// kept as they are. A reference to anything else is not carried (warned), so that wormhole keeps the
+/// profile's pairing. Armada II uses the kind-8 pointer after the transform.
 fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Warning>, name: &str) -> Vec<WormholeLink> {
-    let Some(a1) = m.a1.as_ref().filter(|a| a.payload_refs.len() == m.objects.len() && a.object_refs.len() == m.objects.len()) else {
-        return Vec::new();
-    };
+    let a1 = m.a1.as_ref().filter(|a| a.payload_refs.len() == m.objects.len() && a.object_refs.len() == m.objects.len());
+    let addresses: std::collections::BTreeMap<_, _> = gates.iter().enumerate().filter_map(|(i, gate)| {
+        let gate = (*gate)?;
+        let address = if let Some(a1) = a1 { a1.object_refs[i] } else { m.objects[i].a2_references?.object };
+        (address != 0).then_some((address, gate))
+    }).collect();
     let mut links = Vec::new();
     for (i, gate) in gates.iter().enumerate() {
-        let (Some(gate), Some(reference)) = (*gate, a1.payload_refs[i]) else { continue };
+        let payload = if let Some(a1) = a1 { a1.payload_refs[i] } else { m.objects[i].a2_references.and_then(|r| r.payload) };
+        let (Some(gate), Some(reference)) = (*gate, payload) else { continue };
         let partner = match reference {
             0 => None,
-            r => match a1.object_refs.iter().position(|&o| o == r).and_then(|j| gates[j]) {
-                Some(p) => Some(p),
+            r => match addresses.get(&r) {
+                Some(&p) => Some(p),
                 None => {
                     warnings.push(Warning::new(&m.objects[i].odf, format!("{name}: a wormhole's partner is not a placed wormhole; not linked")));
-                    continue;
+                    if a1.is_some() { continue; }
+                    None
                 }
             },
         };
@@ -970,6 +975,12 @@ mod tests {
         // A map without the Armada I body names no partners.
         m.a1 = None;
         assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links.is_empty());
+        for (i, object, payload) in [(0, 0x10, 0x40), (2, 0x30, 0), (3, 0x40, 0x10), (5, 0x60, 0x50)] {
+            m.objects[i].a2_references = Some(sta_bzn::A2ObjectReferences { object, payload: Some(payload) });
+        }
+        assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links,
+            [WormholeLink { gate: 0, partner: Some(3) }, WormholeLink { gate: 2, partner: None },
+                WormholeLink { gate: 3, partner: Some(0) }, WormholeLink { gate: 4, partner: None }]);
     }
 
     #[test]

@@ -92,7 +92,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// change's number.)
 /// 52 appends `Order::StopTransport`, Order tag 25, and marks the Armada I transporter rule changes
 /// (#1551).
-pub const PROTOCOL_VERSION: u16 = 52;
+/// 53 uses snapshot format 73 and appends priority repair, attack patterns and resource exchange.
+/// 54 appends `Edit::ScriptPause`, tag 52, and uses snapshot format 74 for the script pause (#1576).
+pub const PROTOCOL_VERSION: u16 = 54;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1817,6 +1819,11 @@ mod tests {
         }
     }
 
+    /// `Edit::ScriptPause`, Edit tag 52 (protocol 54): the golden covers it.
+    fn script_pause_sample(seq: u32) -> Command {
+        Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::ScriptPause(true)) }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1932,6 +1939,7 @@ mod tests {
                 resource_grant_sample(7),
                 wormhole_sample(8),
                 region_sample(9),
+                script_pause_sample(10),
             ],
             schedule: vec![
                 Scheduled {
@@ -2241,7 +2249,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 52);
+        assert_eq!(PROTOCOL_VERSION, 54);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2249,9 +2257,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 52 (#1551): the header carries the number,
+    /// Pinned with protocol 54: the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x4fbb_d2c7_992d_547c;
+    const GOLDEN: u64 = 0x8286_69e2_6c44_34a6;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

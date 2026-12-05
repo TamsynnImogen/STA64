@@ -249,4 +249,3 @@ fn armada_one_refuses_a_target_out_of_range_at_the_pick() {
     assert!(!at(Profile::Sta1Classic, range + 1));
     assert!(at(Profile::Sta2Classic, range + 1000), "left to the sim");
 }
-

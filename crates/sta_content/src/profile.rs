@@ -198,6 +198,8 @@ impl Profile {
                     warp_gates: true,
                     weapon_damage_controls: true,
                     point_defense_cycles: true,
+                    pd_energy: true,
+                    pd_debt_timer: roots,
                     turrets: true,
                     extra_resources: true,
                     officer_capacity: true,
@@ -261,10 +263,7 @@ impl Profile {
                 assist_on_ally_fire: true,
                 ..off
             },
-            // Stock A2: plain rules, turrets, point-defence cycles and the
-            // original shot timing. `pd_energy` stays off until a HUD button
-            // can toggle point defence (UI-31); then SIM-37's one-line flip:
-            // `Sta2Classic` `pd_energy`, `Fo4` `pd_energy` + `pd_debt_timer`.
+            // Stock A2: toggled point defence, turrets and original shot timing.
             Profile::Sta2Classic => Features {
                 shield_zero_hold: true,
                 beam_damage_at_end: true,
@@ -276,6 +275,7 @@ impl Profile {
                 warp_routing: true,
                 turrets: true,
                 point_defense_cycles: true,
+                pd_energy: true,
                 weapon_shot_timing: true,
                 start_fire_hold: true,
                 crew_loss_on_hit: true,
@@ -285,10 +285,14 @@ impl Profile {
                 target_score: true,
                 idle_assist: true,
                 assist_on_ally_fire: true,
+                weapon_hit_roll: true,
+                weapon_target_damage: true,
+                weapon_target_masks: true,
+                weapon_cloak_fire: true,
                 ..off
             },
             // A1: its own class labels and health model, officers.
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, ..off },
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, ..off },
         }
     }
 
@@ -894,6 +898,8 @@ mod tests {
                 "officer_capacity",
                 "multi_yard_builds",
                 "construction_rigs",
+                "pd_energy",
+                "pd_debt_timer",
                 "weapon_shot_timing",
                 "start_fire_hold",
                 "crew_loss_on_hit",
@@ -907,6 +913,8 @@ mod tests {
             ]
         );
         assert!(!Profile::Fo4.features().pay_on_queue);
+        let clean = Profile::FleetOps4.features();
+        assert!(clean.pd_energy && !clean.pd_debt_timer);
     }
 
     #[test]
@@ -939,6 +947,7 @@ mod tests {
         assert_eq!(on(&Profile::Sta2Classic.features()), [
             "point_defense_cycles",
             "turrets",
+            "pd_energy",
             "weapon_shot_timing",
             "start_fire_hold",
             "crew_loss_on_hit",
@@ -947,6 +956,10 @@ mod tests {
             "target_score",
             "idle_assist",
             "assist_on_ally_fire",
+            "weapon_hit_roll",
+            "weapon_target_damage",
+            "weapon_target_masks",
+            "weapon_cloak_fire",
             "shield_zero_hold",
             "beam_damage_at_end",
             "warp_gates",
@@ -960,8 +973,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat"]);
-        assert!(!Profile::Sta1Classic.features().crew_loss_on_hit, "A1's executable was not analysed");
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit"]);
     }
 
     #[test]

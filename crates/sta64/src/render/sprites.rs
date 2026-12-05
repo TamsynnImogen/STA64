@@ -222,9 +222,9 @@ fn settled(s: &material::SpriteState) -> bool {
 /// An adopted node (ADR 0009) keeps `main`'s rule, only while shown and only on change, with its
 /// colour going to its slot (for a node no view saw last frame, after visibility and once a view sees
 /// it: [`material::write_seen_slots`]) and its uv to its look's shared material (written at most once per look
-/// and frame, as every shown node of a look has the same uv); with parity mode (S5) its material
-/// component is marked changed whenever its own material would have been written on `main`, in
-/// `PostUpdate` after visibility and only if some view sees the node ([`material::mark_seen_changes`]).
+/// and frame, as every shown node of a look has the same uv); with parity mode (S5) it is re-queued
+/// whenever its own material would have been written on `main`, marked in `PostUpdate` after
+/// visibility and only if some view sees the node ([`material::mark_seen_changes`]).
 /// A node
 /// that is not adopted (an app without rendering) has its own material written, as on `main`.
 ///
@@ -241,9 +241,10 @@ fn settled(s: &material::SpriteState) -> bool {
 /// - An adopted node is passed over in a frame where none of its inputs changed since the last run:
 ///   its animation's value and its sprite's uv (by bits), its `SpriteFx`, `SpriteFade`, `MoonNimbus`,
 ///   `Visibility`, `SpriteState` and look component (by Bevy's change ticks, which a system does not
-///   see for its own writes: the look swap below; the parity mark is another system's write
-///   ([`material::mark_seen_changes`], `PostUpdate`), so the next frame's pass sees it as a change and a
-///   node marked in frame N takes one full pass in frame N+1, which writes nothing, see below), whether
+///   see for its own writes: the look swap below; the parity mark of a cut-out node is another
+///   system's write ([`material::mark_seen_changes`], `PostUpdate`), so the next frame's pass sees it
+///   as a change and a node marked in frame N takes one full pass in frame N+1, which writes nothing,
+///   see below; a sorted node's mark touches no component), whether
 ///   it has a fade and a nimbus, and the table. Its last pass ran on
 ///   these same inputs (each frame they changed it ran), and a pass leaves its outputs where a second
 ///   pass on the same inputs writes nothing: the visibility asked for, the state and slot at the

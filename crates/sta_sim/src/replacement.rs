@@ -148,7 +148,7 @@ impl Sim {
                 Some(lineage.and_then(|actor| actor.original).unwrap_or(source))
             };
             return key.filter(|&key| db.unit(key).is_some())
-                .filter(|&key| crate::tech::replacement_allowed(db, &self.units, &self.players, &self.ai_seats,
+                .filter(|&key| crate::tech::replacement_allowed(db, self,
                     id, key, true, options.ignore_fleet_cap, options.keep_owner, false).1)
                 .map(|key| (key, [Fixed::ZERO; 3])).into_iter().collect();
         }
@@ -170,7 +170,7 @@ impl Sim {
                 continue;
             }
             let (available, capacity) = crate::tech::replacement_allowed(
-                db, &self.units, &self.players, &self.ai_seats, id, key,
+                db, self, id, key,
                 options.ignore_tech_tree || options.warp_in, options.ignore_fleet_cap, options.keep_owner,
                 rule.mode == 1,
             );
@@ -212,7 +212,7 @@ impl Sim {
             Target::None => source.pos,
         };
         let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
-        if manual && self.tick < mount.ready {
+        if manual && self.clock < mount.ready {
             return false;
         }
         mount.children.retain(|&child| self.units.get(child).is_some_and(|u| u.owner == source.owner));
@@ -259,7 +259,7 @@ impl Sim {
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
             let (available, capacity) = crate::tech::replacement_allowed(
-                db, &self.units, &self.players, &self.ai_seats, id, key,
+                db, self, id, key,
                 matches!(rule.mode, 3 | 4) || options.ignore_tech_tree || options.warp_in,
                 options.ignore_fleet_cap, options.keep_owner, rule.mode == 1,
             );
@@ -339,7 +339,7 @@ impl Sim {
             self.specials.set_energy(&self.units, db, id, energy);
         }
         if options.keep_owner {
-            mount.ready = self.tick.saturating_add(weapon.refire);
+            mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
                 mount.children.extend(spawned.iter().copied());
             }

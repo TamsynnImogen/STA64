@@ -107,7 +107,7 @@ impl Watchdog {
 impl Sim {
     /// Start of every tick: update the rows and end the orders that timed out.
     pub(crate) fn watch_orders(&mut self) {
-        let tick = self.tick;
+        let tick = self.clock;
         let mut ended = Vec::new();
         let ids: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for id in ids {

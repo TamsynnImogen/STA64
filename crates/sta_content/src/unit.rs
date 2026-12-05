@@ -131,6 +131,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             goods,
         });
     }
+    if let Some(process) = r.text("aiName") {
+        d.ferengi_role = match d.class.0.as_str() {
+            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
+            _ => None,
+        };
+    }
     if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
@@ -239,6 +246,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
     d.repair.decommission_facility = r.flag("decommissionFacility");
     let fraction = |r: &mut Reader, key: &str| odf.raw(key).map(|_| r.fixed(key).max(Fixed::ZERO).min(Fixed::from_int(1_000)));
+    d.attack_modes_off = r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -250,6 +258,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             }
         }
         d.repair.recycle_amounts = Some(a);
+    }
+    if r.flag("recycler") == Some(true) {
+        let rate = r.fixed("recycleExchangeRate");
+        d.repair.recycle_exchange_rate = (rate > Fixed::ZERO).then_some(rate);
     }
     d.repair.recycle_time = odf.raw("recycleTime").map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");
@@ -369,6 +381,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             planned: r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
+    }
+    if profile == crate::Profile::Sta1Classic && d.class.0 == "blackhole_obj" {
+        d.black_hole = Some(crate::def::BlackHoleDef {
+            radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
+            event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
+            force: Fixed::from_f64(r.num("GravityForce").unwrap_or(50.0).clamp(0.0, 1_000_000.0)),
+        });
     }
 
     if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
@@ -493,6 +512,13 @@ mod tests {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);
         (d, w)
+    }
+
+    #[test]
+    fn only_a_zero_combat_key_turns_the_attack_modes_off() {
+        assert!(unit("classLabel = \"craft\"\ncombat = 0\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\ncombat = 1\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\n").0.attack_modes_off);
     }
 
     #[test]

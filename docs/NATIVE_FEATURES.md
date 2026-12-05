@@ -54,7 +54,7 @@ hard-coded.
 |---|---|---|---|
 | **Front end = Refit's 3D menu scene**: a live map behind every menu (main view, per-campaign views with camera blends, Klingon group decloaking on its view, warp departure into the loading screen) | Refit `render3d/src/menu`, `menus/map.ini`, `ui/src/menus` | Bevy menu scene + UI panels over it; scene recipe in data | todo |
 | Refit screen layouts (main, single player, campaign/mission select, game setup, lobby, settings, saves, admiral's log, tech tree) and LCARS glass panel style | Refit `ui/src/menus/screens`, `ui/STYLE.md` | Bevy UI, per-race themes | todo |
-| Loading screen: map's own skybox backdrop, briefing, objectives, players, progress | Refit `ui/LOADING.md` | loading state | todo |
+| Interactive pre-match deployment: rendered starting fleet, map preview, faction and settings, objectives and tips, progress, and manual entry at tick zero | STA64 | [Pre-match deployment](DEPLOYMENT.md) using the existing SOL director, loading state, and simulation gate | implemented for offline frontend launches |
 | cfg/spr-driven HUD, three info-panel heights | FO, Refit `ui` | data-driven UI | todo |
 | Build tooltips | A2X `build_tooltips` | UI | todo |
 | Command grid layout | Refit `grid` | UI | todo |

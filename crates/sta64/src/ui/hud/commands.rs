@@ -54,6 +54,12 @@ pub struct Capabilities {
     pub specials: Vec<(u8, SpecialKind)>,
 }
 
+pub(super) fn can_move(def: &sta_content::UnitDef, u: &UnitView) -> bool {
+    EntityKind::orderable_def(def)
+        && !u.flags.contains(UnitFlags::ENGINES_OFF)
+        && !u.flags.contains(UnitFlags::BUILDING)
+}
+
 fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities {
     let Some(def) = db.unit(u.def) else {
         return Capabilities::default();
@@ -66,9 +72,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
             ..Default::default()
         };
     }
-    let mobile = EntityKind::orderable_def(def)
-        && !u.flags.contains(UnitFlags::ENGINES_OFF)
-        && !u.flags.contains(UnitFlags::BUILDING);
+    let mobile = can_move(def, u);
     // This is the resolved ODF's command-panel flag, not a raw sim rule.
     let attack = def.raw.bool("canAttack").unwrap_or(true)
         && !u.flags.contains(UnitFlags::WEAPONS_OFF)
@@ -104,8 +108,8 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         move_order: mobile,
         attack,
         build: !def.build.list.is_empty() && !u.flags.contains(UnitFlags::BUILDING),
-        rally: EntityKind::producer_def(def)
-            && !def.build.list.is_empty() && !u.flags.contains(UnitFlags::BUILDING),
+        rally: ((EntityKind::producer_def(def) && !def.build.list.is_empty())
+            || def.trade_station.is_some()) && !u.flags.contains(UnitFlags::BUILDING),
         mine: mobile && def.mines(),
         colonize: mobile && def.raw.bool("colony_ship").unwrap_or(false) && sta_sim::colony::is_pod_ship(db, def),
         transport: t.shown,

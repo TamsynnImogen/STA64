@@ -23,6 +23,10 @@ pub struct WorldView {
     #[serde(default)]
     pub appearance: crate::appearance::AppearanceView,
     pub tick: Tick,
+    /// The game clock (`Sim::clock`): `tick` less the ticks a script had the world paused. The
+    /// view's own tick fields (end ticks, hit stamps, ramp starts) are on `tick`.
+    #[serde(default)]
+    pub clock: Tick,
     /// `Sim::digest` of the state this view shows.
     pub digest: u64,
     /// Ascending id.
@@ -324,10 +328,8 @@ impl UnitFlags {
     pub const CLOAKED: UnitFlags = UnitFlags(1);
     pub const DYING: UnitFlags = UnitFlags(1 << 1);
     pub const BUILDING: UnitFlags = UnitFlags(1 << 2);
-    /// A craft is docked at this unit right now (RND-21): a freighter unloading at
-    /// this station. Set on the facility, not on the craft; derived each tick like
-    /// [`UnitFlags::BUILDING`], so a client that joins or loads mid-dock sees it.
-    /// Repair docks at yards are not modelled yet and do not set it.
+    /// A craft is docked at this facility for transfer or repair (RND-21).
+    /// Derived each tick so a client that joins or loads mid-dock sees it.
     pub const DOCKED: UnitFlags = UnitFlags(1 << 3);
     pub const SELECTABLE: UnitFlags = UnitFlags(1 << 4);
     /// Hull never falls below one (bench `Immortal`).

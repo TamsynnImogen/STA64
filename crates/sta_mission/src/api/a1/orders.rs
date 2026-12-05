@@ -25,11 +25,14 @@ const ATTACK_MODE_SECONDS: u32 = 3;
 
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     // `Goto(unit, path, int)` moves along the path's points in order;
-    // `Goto(unit, target, int)` moves to the target's position.
+    // `Goto(unit, target, int)` moves to the target's position. Measured on the original: a unit
+    // that is gone or dying takes no order, nor does a unit sent to a target that is gone; sent to a
+    // target that is dying (still in the world) the unit's order ends at once and it stops.
     table.set("Goto", def(lua, env, "Goto", &["hsi", "hhi"], |lua, e, ov, a| {
         let id = a[0].id();
+        let Some(unit) = e.ordered("Goto", id)? else { return Ok(Value::Nil) };
         // Check everything before queueing the first leg, so a failure leaves nothing queued.
-        if !e.unit("Goto", id)?.owner.is_player() {
+        if !unit.owner.is_player() {
             return Err(mlua::Error::runtime("A1.Goto: object has no player owner"));
         }
         if ov == 0 {
@@ -42,8 +45,13 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 send(e, "Goto", id, |units| Order::Move { units, to, queue: n > 0, mode: None })?;
             }
         } else {
-            let to = e.unit("Goto", a[1].id())?.pos;
-            send(e, "Goto", id, |units| Order::Move { units, to, queue: false, mode: None })?;
+            let target = a[1].id();
+            let dying = e.ctx.borrow().unit(target).is_some_and(|t| t.flags.contains(sta_sim::view::UnitFlags::DYING));
+            if dying {
+                send(e, "Goto", id, |units| Order::Stop { units })?;
+            } else if let Some(target) = e.ordered("Goto", target)? {
+                send(e, "Goto", id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?;
+            }
         }
         Ok(Value::Nil)
     })?)?;
@@ -51,11 +59,16 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Stop", a[0].id(), |units| Order::Stop { units })?;
         Ok(Value::Nil)
     })?)?;
-    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30).
+    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A unit or a target
+    // that is gone or dying: the call does nothing (measured on the original).
     table.set("Attack", def(lua, env, "Attack", &["hhi", "hv"], |_, e, ov, a| {
+        let id = a[0].id();
+        if e.ordered("Attack", id)?.is_none() {
+            return Ok(Value::Nil);
+        }
         if ov == 0 {
-            let target = e.unit("Attack", a[1].id())?.id;
-            send(e, "Attack", a[0].id(), |units| Order::Attack { units, target })?;
+            let Some(target) = e.ordered("Attack", a[1].id())? else { return Ok(Value::Nil) };
+            send(e, "Attack", id, |units| Order::Attack { units, target: target.id })?;
         } else {
             // LUA-30: the same command with a point (read from the executable, static), bound to the Armada II
             // rule of `AI_Attack(point)`: `AttackPoint` flies to weapon range and fires at nothing on the way;
@@ -64,7 +77,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 A::Vec(v) => *v,
                 _ => unreachable!("overload 1 is a Vector"),
             };
-            send(e, "Attack", a[0].id(), |units| Order::AttackPoint { units, at: to })?;
+            send(e, "Attack", id, |units| Order::AttackPoint { units, at: to })?;
         }
         Ok(Value::Nil)
     })?)?;
@@ -86,15 +99,16 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Nil)
     })?)?;
     // `StopAllShips(team, odf-or-nil, bool, bool)`: stop every live unit of the
-    // team (matching the ODF when one is given). The two bools are not measured.
+    // team (matching the ODF when one is given); team -1 is every team (read from the executable,
+    // static; units no player owns take no orders here). The two bools are not measured.
     table.set("StopAllShips", def(lua, env, "StopAllShips", &["iSbb"], |_, e, _, a| {
-        let team = e.team("StopAllShips", a[0].int())?;
+        let team = e.team_filter("StopAllShips", a[0].int())?;
         let ids: Vec<EntityId> = {
             let c = e.ctx.borrow();
             c.view
                 .units
                 .iter()
-                .filter(|u| u.owner == team && c.alive(u.id).is_some())
+                .filter(|u| u.owner.is_player() && team.is_none_or(|t| u.owner == t) && c.alive(u.id).is_some())
                 .filter(|u| match &a[1] {
                     A::Str(s) if !s.is_empty() => {
                         c.odf_name(u).trim_end_matches(".odf").eq_ignore_ascii_case(s.trim_end_matches(".odf"))
@@ -122,12 +136,12 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Boolean(e.ctx.borrow().view.transit(id).is_some()))
     })?)?;
     // `InAttackMode(unit)`: the unit fired a weapon within the last
-    // `ATTACK_MODE_SECONDS` (stock missions ask it before ordering an idle patrol to engage).
+    // `ATTACK_MODE_SECONDS` of game clock (stock missions ask it before ordering an idle patrol to engage).
     table.set("InAttackMode", def(lua, env, "InAttackMode", &["h"], |_, e, _, a| {
         let id = e.unit("InAttackMode", a[0].id())?.id;
         let c = e.ctx.borrow();
         let within = u64::from(ATTACK_MODE_SECONDS * sta_core::TICK_HZ);
-        Ok(Value::Boolean(c.last_fired.get(&id).is_some_and(|t| c.view.tick.saturating_sub(*t) <= within)))
+        Ok(Value::Boolean(c.last_fired.get(&id).is_some_and(|t| c.view.clock.saturating_sub(*t) <= within)))
     })?)?;
     // Ally attack counters (LUA-32): the sim's `[team][byTeam]` order counts.
     table.set("GetAllyShipAttacks", def(lua, env, "GetAllyShipAttacks", &["ii"], |_, e, _, a| {

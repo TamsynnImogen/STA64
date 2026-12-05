@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 72);
+    assert_eq!(FORMAT_VERSION, 74);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,86 +42,33 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
-    // Format 71 is the same record chain before the asteroid belts (three bytes: version 1, no paths,
-    // no belts).
-    let old = without_belts(&bytes);
-    assert_eq!(old.len() + 3, bytes.len());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    // Format 69 is the same record chain before the latinum tally (two bytes: version 1, no rows).
-    let mut parts = chain_parts(&bytes);
-    parts.truncate(super::chain::LATINUM_TRADED);
-    let mut old = parts.concat();
-    old[4..6].copy_from_slice(&PRE_LATINUM_TRADED_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    // Format 66 also lacks the wormhole transit before that (four bytes: version 1, no gates,
-    // none sent, none in a queue).
-    let mut parts = chain_parts(&bytes);
-    parts.truncate(super::chain::WORMHOLE_TRANSIT);
-    old = parts.concat();
-    old[4..6].copy_from_slice(&PRE_WORMHOLE_TRANSIT_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    // Format 65 also lacks the region state before that (two bytes: version 1, no rows).
-    old = without_region_states(&bytes);
-    assert_eq!(old[4..6], PRE_REGION_STATE_FORMAT.to_le_bytes());
-    assert_eq!(Sim::from_snapshot(&old, sim.content.clone()).unwrap().snapshot(), bytes);
-    // Format 64 is the same record chain before the idle seats; the older formats below lack
-    // them too, so a load of one is given the seats back before it is written again.
-    let idle = idle_seats_tail(&bytes);
-    let base = &bytes[..bytes.len() - idle];
-    let reload = |old: &[u8]| {
-        let mut back = Sim::from_snapshot(old, sim.content.clone()).unwrap();
-        back.idle_seats.clone_from(&sim.idle_seats);
-        back
-    };
-    old = base.to_vec();
-    old[4..6].copy_from_slice(&PRE_IDLE_SEATS_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    // Format 63 is the same record chain before the wormhole links (four bytes: version 1, no
-    // gates, none waiting, no travel switch); format 62 also lacks the alert fire targets before
-    // that (two bytes: version 1, no rows); format 61 also lacks the weapon-research cutoff before that (one byte: no
-    // projectile launched before the format); format 59 also lacks the groups record before it
-    // (two bytes: version 1, no groups); format 58 also lacks the torpedo flights record before
-    // that (two bytes, no rows); format 56 also lacks the warp option before that (one byte);
-    // format 54 also lacks the warp ramp record before that (two bytes, no rows); format 53 also
-    // lacks the dying record before that (two bytes, no rows); format 52 also lacks the beams
-    // record before that (two bytes, no rows); format 51 also lacks the move-mode record before
-    // that (two bytes, no rows); format 50 also lacks the Director's Cut field before that (one
-    // byte).
-    let mut old = base[..base.len() - 4].to_vec();
-    old[4..6].copy_from_slice(&PRE_WORMHOLE_LINKS_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 6].to_vec();
-    old[4..6].copy_from_slice(&PRE_ALERT_AIM_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 7].to_vec();
-    old[4..6].copy_from_slice(&PRE_STOCK_SPECIALS_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 9].to_vec();
-    old[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 11].to_vec();
-    old[4..6].copy_from_slice(&PRE_FLIGHT_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 12].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 14].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_RAMP_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 16].to_vec();
-    old[4..6].copy_from_slice(&PRE_DYING_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 18].to_vec();
-    old[4..6].copy_from_slice(&PRE_BEAMS_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 20].to_vec();
-    old[4..6].copy_from_slice(&PRE_MOVE_MODE_FORMAT.to_le_bytes());
-    assert_eq!(reload(&old).snapshot(), bytes);
-    let mut old = base[..base.len() - 21].to_vec();
-    old[4..6].copy_from_slice(&PRE_DIRECTORS_CUT_FORMAT.to_le_bytes());
-    let previous = reload(&old);
-    assert!(!previous.directors_cut);
-    assert_eq!(previous.snapshot(), bytes);
+    for (record, format) in [
+        (chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT),
+        (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT),
+        (chain::LATINUM_TRADED, PRE_LATINUM_TRADED_FORMAT),
+        (chain::WORMHOLE_TRANSIT, PRE_WORMHOLE_TRANSIT_FORMAT),
+        (chain::REGION_STATES, PRE_REGION_STATE_FORMAT),
+        (chain::IDLE_SEATS, PRE_IDLE_SEATS_FORMAT),
+        (chain::WORMHOLE_LINKS, PRE_WORMHOLE_LINKS_FORMAT),
+        (chain::ALERT_AIM, PRE_ALERT_AIM_FORMAT),
+        (chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT),
+        (chain::GROUPS, PRE_GROUPS_FORMAT),
+        (chain::FLIGHTS, PRE_FLIGHT_FORMAT),
+        (chain::WARP_ALLOWED, PRE_WARP_OPTION_FORMAT),
+        (chain::WARP_RAMP, PRE_WARP_RAMP_FORMAT),
+        (chain::DYING, PRE_DYING_FORMAT),
+        (chain::BEAMS, PRE_BEAMS_FORMAT),
+        (chain::MOVE_MODE, PRE_MOVE_MODE_FORMAT),
+        (chain::DIRECTORS_CUT, PRE_DIRECTORS_CUT_FORMAT),
+    ] {
+        let old = chain::legacy(&bytes, record, format);
+        let mut loaded = Sim::from_snapshot(&old, sim.content.clone()).unwrap();
+        if format <= PRE_IDLE_SEATS_FORMAT {
+            assert!(loaded.idle_seats.is_empty());
+            loaded.idle_seats.clone_from(&sim.idle_seats);
+        }
+        assert_eq!(loaded.snapshot(), bytes, "snapshot format {format}");
+    }
     // The guard's job tag is the second byte from the end of the scripted record; an unknown tag
     // is what a build without guards would meet.
     let rows = sim.scripted.to_rows();
@@ -214,14 +161,7 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
             mode: Some(MoveMode::Formation),
         }),
     }]);
-    // Format 61 is the current chain before the weapon-research cutoff (one byte: no projectile),
-    // the alert fire targets (two bytes), the wormhole links (four bytes), the idle seats and the
-    // records after them.
-    let current = sim.snapshot();
-    let bytes61 = &current[..current.len() - 7 - idle_seats_tail(&current)];
-    let v2_len = sim.groups().to_v2_bytes_len();
-    let mut v60 = bytes61[..bytes61.len() - v2_len].to_vec();
-    v60[4..6].copy_from_slice(&crate::snapshot::PRE_FOLLOWER_STATE_FORMAT.to_le_bytes());
+    let mut v60 = chain::legacy(&sim.snapshot(), chain::GROUPS, PRE_FOLLOWER_STATE_FORMAT);
     v60.extend_from_slice(&sim.groups().to_v1_bytes());
 
     let mut loaded = Sim::from_snapshot(&v60, Some(content)).expect("format 60 loads");
@@ -233,4 +173,37 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
     for _ in 0..30 {
         loaded.step(&[]);
     }
+}
+
+#[test]
+fn saves_older_than_the_command_policy_entries_load_on_content_that_now_has_them() {
+    // Content built the same way, with or without a unit that opts out of the combat patterns.
+    let content = |attack_modes_off: bool| {
+        let base = sta_content::fake::db();
+        let mut builder = sta_content::ContentDb::builder();
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            unit.attack_modes_off = attack_modes_off && unit.odf == "fx_cruiser";
+            builder = builder.unit(unit);
+        }
+        std::sync::Arc::new(builder.build().unwrap())
+    };
+    let (before, after) = (content(false), content(true));
+    assert_ne!(before.hash(), after.hash(), "the opt-out is digested");
+    let sim = Sim::from_setup(&crate::setup::GameSetup {
+        seed: 3,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: before,
+        players: Vec::new(),
+        options: Default::default(),
+    });
+    let bytes = sim.snapshot();
+    for (record, format) in [(chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT), (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT)] {
+        let old = chain::legacy(&bytes, record, format);
+        Sim::from_snapshot(&old, Some(after.clone())).unwrap_or_else(|e| panic!("format {format}: {e:?}"));
+    }
+    assert!(matches!(Sim::from_snapshot(&bytes, Some(after)), Err(SnapshotError::ContentMismatch { .. })));
 }

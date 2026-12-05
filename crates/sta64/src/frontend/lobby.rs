@@ -135,7 +135,7 @@ impl SessionCfg {
             // The content's own lineage, which a snapshot's provenance is checked against (NET-04).
             lineage: data.content.lineage().to_owned(),
             races: data.races(),
-            maps: data.maps.iter().map(MapInfo::of).collect(),
+            maps: data.maps.iter().filter(|map| crate::game::random_map::seed(&map.def.name).is_none()).map(MapInfo::of).collect(),
             seed: None,
         }
     }
@@ -1722,6 +1722,7 @@ pub fn on_buttons(
                 if let Some(i) = mp.session.as_ref().and_then(|s| s.view().map_index) {
                     browse.map = i;
                 }
+                browse.lobby_maps = true;
                 ret.0 = Screen::Lobby;
                 next.set(Screen::MapSelect);
             }

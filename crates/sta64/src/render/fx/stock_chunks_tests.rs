@@ -49,7 +49,6 @@ const A2: ChunkRules = ChunkRules::Armada2 { fo_gate: false };
 #[test]
 fn the_rules_follow_the_profile() {
     assert_eq!(ChunkRules::of(Profile::Sta2Classic), A2);
-    assert_eq!(ChunkRules::of(Profile::FleetOps4), A2);
     assert_eq!(ChunkRules::of(Profile::Native), A2);
     assert_eq!(ChunkRules::of(Profile::Fo3), ChunkRules::Armada2 { fo_gate: true });
     assert_eq!(ChunkRules::of(Profile::Fo4), ChunkRules::Armada2 { fo_gate: true });

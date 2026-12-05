@@ -35,8 +35,9 @@
 //! it is within its weapon reach, at any alert level (a guard at green fired at it), without
 //! moving; otherwise it fires as its alert level lets any craft fire. The order ends when the
 //! ward is gone.
+//! The Armada I ward can also be an asteroid.
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, ContentKey, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::{Job, db_radius, flat};
@@ -55,10 +56,18 @@ pub const A1_SPACING: i32 = 100;
 /// its goal may lag the moving point before it is set again (STA64's own tolerance).
 const A1_SLACK: i32 = 2;
 
+/// Craft and stations are valid wards. Armada I also allows asteroids.
+pub fn can_guard(content: Option<&ContentDb>, kind: EntityKind, def: ContentKey) -> bool {
+    matches!(kind, EntityKind::Craft | EntityKind::Station)
+        || kind == EntityKind::Resource && content.is_some_and(|db| db.profile() == Profile::Sta1Classic
+            && db.unit(def).is_some_and(|def| def.class.0 == "asteroid"))
+}
+
 impl Sim {
-    /// The ward as a live craft or station (hull left).
+    /// The ward as a live object eligible for this profile.
     fn live_ward(&self, ward: EntityId) -> Option<&Entity> {
-        self.units.get(ward).filter(|w| matches!(w.kind, EntityKind::Craft | EntityKind::Station) && w.hull[0] > Fixed::ZERO)
+        self.units.get(ward).filter(|w| can_guard(self.content.as_deref(), w.kind, w.def) && w.hull[0] > Fixed::ZERO
+            && !w.flags.contains(UnitFlags::DYING) && !w.is_unfinished())
     }
 
     /// The crafts of `ids` (already the ones `player` may give a scripted order)
@@ -181,7 +190,7 @@ impl Sim {
             let Job::Guard { ward } = *job else { return None };
             let u = self.units.get(id)?;
             self.live_ward(ward)?;
-            if self.alerts.since_hit(ward, self.tick).is_none_or(|age| age >= u64::from(TICK_HZ)) {
+            if self.alerts.since_hit(ward, self.clock).is_none_or(|age| age >= u64::from(TICK_HZ)) {
                 return None;
             }
             let reach = approach::attack_range(db, db.unit(u.def)?)?;

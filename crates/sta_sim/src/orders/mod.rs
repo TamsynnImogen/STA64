@@ -63,6 +63,7 @@
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
 mod guard;
+pub use guard::can_guard;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -363,6 +364,9 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
+                if player.is_player() && self.armada1() {
+                    self.order_alert(player, &ids, crate::command::AlertState::Red);
+                }
                 for &id in &ids {
                     self.set_target(id, None);
                     self.scripted.rows.insert(id, Job::Guard { ward: *ward });
@@ -469,7 +473,7 @@ impl Sim {
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared } else { Vec::new() };
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
         let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else {

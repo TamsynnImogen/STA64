@@ -98,21 +98,21 @@ fn a_green_unit_does_not_fire_at_an_opportunity_even_with_an_order_on_something_
 #[test]
 fn yellow_fires_for_fifteen_seconds_after_an_enemy_hit_strictly() {
     let (mut sim, s, t) = duel();
-    sim.tick = 10_000;
+    (sim.tick, sim.clock) = (10_000, 10_000);
     assert!(script(&mut sim, Edit::Alert(s, AlertState::Yellow)));
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now - (15 * HZ - 1));
     assert!(sim.opportunity_fire_allowed(s), "14.97 s after the hit");
     sim.alerts.stamp(s, now - 15 * HZ);
     assert!(!sim.opportunity_fire_allowed(s), "exactly 15 s");
     // And through the weapons: a fresh hit lets it shoot, an old one does not.
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now);
     assert!(fired_by(&mut sim, s, 60, vec![]) > 0);
     let (mut sim, s, _) = duel();
-    sim.tick = 10_000;
+    (sim.tick, sim.clock) = (10_000, 10_000);
     assert!(script(&mut sim, Edit::Alert(s, AlertState::Yellow)));
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now - 20 * HZ);
     assert_eq!(fired_by(&mut sim, s, 60, vec![]), 0);
     let _ = t;
@@ -263,16 +263,20 @@ fn the_throttle_is_one_second_for_ships_and_a_twentieth_for_stations_from_one_sh
 }
 
 #[test]
-fn a_built_unit_copies_its_producers_alert() {
+fn a_built_unit_copies_its_producers_alert_and_both_autonomy_levels() {
     let mut sim = game(&[(1, 1), (2, 2)]);
     let yard = put(&mut sim, "st_seer", 1, v(0, 0));
     let child = put(&mut sim, "st_seer", 1, v(0, 50));
     let other = put(&mut sim, "st_seer", 1, v(0, 90));
     assert!(script(&mut sim, Edit::Alert(yard, AlertState::Green)));
+    sim.autonomy.set_for_test(yard, [0, 2]);
+    sim.autonomy.set_for_test(child, [2, 1]);
     let from = sim.events.len();
     sim.events.push(SimEvent::Built { builder: yard, id: child });
-    sim.inherit_builder_alert(from);
+    sim.inherit_builder_ai(from, Vec::new());
     assert_eq!(sim.alert_of(child), AlertState::Green);
+    assert_eq!(sim.autonomy.levels(child), [0, 2]);
+    assert_eq!(sim.autonomy.levels(other), crate::autonomy::ENGINE_DEFAULT);
     assert_eq!(sim.alert_of(other), AlertState::Red, "a script spawn starts at the default");
 }
 
@@ -336,7 +340,7 @@ fn a_whole_state_digest_with_non_default_alert_state_is_pinned() {
     assert_eq!(sim.digest(), PINNED, "{:#x}", sim.digest());
 }
 
-const PINNED: u64 = 0x62c8_9c40_006b_ad9f;
+const PINNED: u64 = 0xedca_6c4b_ed74_d605;
 
 fn fake_game() -> Sim {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };

@@ -4,12 +4,13 @@
 //! ([`platform::config_dir`]): `<config>/settings.cfg`. It holds
 //!
 //! - the key bindings, as `action = Key, Key` lines in [`KeyBindings::to_text`]'s own
-//!   format (`select_type = KeyT`);
+//!   format (`select_type = KeyY`);
 //! - `max_selection`, Refit's `MaxSelection` with its range ([`MaxSelection`], 17..=120);
 //! - `ui_profile = lcars | stock` ([`UiPreference`]);
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
+//! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
 //! - `hud_layout = centred | stretched`, how the stock-look HUD sits on a window that is not its sheet's aspect
 //!   (ADR 0008 H7; case-insensitive, `centered` accepted; unknown or missing: centred);
@@ -143,6 +144,9 @@ impl Stored {
                     }
                     _ => false,
                 },
+                "deployment_cinematics" => parse_bool(value).map(|b| s.settings.deployment.cinematics = b).is_some(),
+                "deployment_auto_entry" => parse_bool(value).map(|b| s.settings.deployment.auto_entry = b).is_some(),
+                "deployment_arrival" => parse_bool(value).map(|b| s.settings.deployment.arrival = b).is_some(),
                 "intro" => parse_bool(value).map(|b| s.intro = b).is_some(),
                 "player_name" => {
                     s.settings.player_name = value.chars().filter(|c| !c.is_control()).take(24).collect();
@@ -172,6 +176,7 @@ impl Stored {
                     "0" | "1" | "2" => { s.settings.graphics_detail = value.parse().ok(); true }
                     _ => false,
                 },
+                "render_scale" => crate::render::render_scale::RenderScale::from_key(value).map(|r| s.settings.render_scale = r).is_some(),
                 "shadows" | "bloom" => {
                     let parsed = if value == "auto" { Some(None) } else { parse_bool(value).map(Some) };
                     if let Some(choice) = parsed {
@@ -201,6 +206,7 @@ impl Stored {
             }
         }
         s.settings.lcars_ui = s.lcars;
+        warnings.extend(s.bindings.restore_conflicting_defaults());
         (s, warnings)
     }
 
@@ -218,10 +224,14 @@ impl Stored {
         for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window)] {
             let _ = writeln!(t, "{name} = {v}");
         }
+        let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
+        let _ = writeln!(t, "deployment_auto_entry = {}", st.deployment.auto_entry);
+        let _ = writeln!(t, "deployment_arrival = {}", st.deployment.arrival);
         let _ = writeln!(t, "msaa = {}", st.msaa.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "graphics_detail = {}", st.graphics_detail.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "shadows = {}", st.shadows.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "bloom = {}", st.bloom.map_or("auto".to_owned(), |v| v.to_string()));
+        let _ = writeln!(t, "render_scale = {}", st.render_scale.key());
         let _ = writeln!(t, "window_size = {}", st.window_size.key());
         let _ = writeln!(t, "hud_layout = {}", st.hud_fit.key());
         let _ = writeln!(t, "cursor_scale = {}", st.cursor_scale);
@@ -583,9 +593,9 @@ mod tests {
         let file = dir.join("config/settings.cfg");
         let mut a = app(&file, false, false);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::ControlRight);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyG);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyH);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyB);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(75);
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
         a.world_mut().resource_mut::<Settings>().set_number(SettingKey::MusicVolume, 33.0);
@@ -597,9 +607,9 @@ mod tests {
         let b = app(&file, false, false);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::ControlRight]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyG]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyH]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyB]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyI]);
         assert_eq!(b.world().resource::<MaxSelection>().get(), 75);
         assert!(b.world().resource::<UiPreference>().lcars);
         assert!(b.world().resource::<Settings>().lcars_ui);
@@ -628,9 +638,9 @@ mod tests {
         assert_eq!(a.world().resource::<MaxSelection>().get(), 40);
         drop(a);
         // Older: no version, one key; the rest default.
-        std::fs::write(&file, "select_type = KeyZ\n").unwrap();
+        std::fs::write(&file, "select_type = KeyQ\n").unwrap();
         let a = app(&file, false, false);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyZ]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltLeft, KeyCode::AltRight]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyF]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyV]);
@@ -762,7 +772,7 @@ mod tests {
     #[test]
     fn the_text_round_trips() {
         let mut s = Stored::default();
-        s.bindings.rebind(Action::Stop, KeyCode::KeyX);
+        s.bindings.rebind(Action::Stop, KeyCode::KeyB);
         s.max_selection = MaxSelection::new(120);
         s.lcars = true;
         s.settings.fullscreen = true;
@@ -808,6 +818,27 @@ mod tests {
         let (invalid, warnings) = Stored::parse("msaa = 8\ngraphics_detail = 3\nshadows = perhaps\nbloom = maybe\n");
         assert_eq!(warnings.len(), 4, "{warnings:?}");
         assert_eq!((invalid.settings.msaa, invalid.settings.graphics_detail, invalid.settings.shadows, invalid.settings.bloom), (None, None, None, None));
+    }
+
+    /// The 3D render scale (#1141): automatic until chosen, every offered choice survives the file, an unknown
+    /// percentage keeps automatic with a warning.
+    #[test]
+    fn render_scale_round_trips_and_unknown_values_keep_automatic() {
+        use crate::render::render_scale::RenderScale;
+        let (s, w) = Stored::parse("fullscreen = true\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(s.settings.render_scale, RenderScale::Automatic);
+        assert!(s.to_text().contains("render_scale = auto\n"));
+        for choice in RenderScale::ALL {
+            let mut s = Stored::default();
+            s.settings.render_scale = choice;
+            let (back, w) = Stored::parse(&s.to_text());
+            assert!(w.is_empty(), "{w:?}");
+            assert_eq!(back.settings.render_scale, choice);
+        }
+        let (bad, w) = Stored::parse("render_scale = 33\n");
+        assert_eq!(bad.settings.render_scale, RenderScale::Automatic);
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]

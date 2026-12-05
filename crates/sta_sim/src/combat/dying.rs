@@ -170,6 +170,9 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | AttackPoint { units, .. }
         | MoveWarp { units, .. }
         | Repair { units, .. }
+        | PriorityRepair { units, .. }
+        | AttackMode { units, .. }
+        | RecycleResources { units, .. }
         | Colonize { units, .. }
         | Transport { units, .. }
         | Recrew { units, .. }
@@ -189,23 +192,27 @@ impl Sim {
         self.dying.contains(id)
     }
 
-    /// The tick `id` is removed on, while it is dying.
+    /// The game-clock tick (`Sim::clock`, not the step count) `id` is removed on, while it is dying.
     pub fn dying_ends(&self, id: EntityId) -> Option<Tick> {
         self.dying.ends(id)
     }
 
-    /// A dying unit takes no orders: `order` without the dying units it names.
+    /// Dying units and ships awaiting priority repair take no new orders.
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() {
+        if self.dying.is_empty() && !self.repairs.has_priority() {
             return Living::All;
         }
+        // Roots lets Stop cancel a priority repair (engine changelog).
+        let cancel_repair = matches!(order, Order::Stop { .. })
+            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+        let busy = |id| self.dying.contains(id) || (!cancel_repair && self.repairs.is_priority(id));
         let mut order = order.clone();
         match actors(&mut order) {
-            Actors::One(id) if self.dying.contains(id) => Living::None,
+            Actors::One(id) if busy(id) => Living::None,
             Actors::One(_) => Living::All,
             Actors::List(units) => {
                 let before = units.len();
-                units.retain(|id| !self.dying.contains(*id));
+                units.retain(|id| !busy(*id));
                 if units.len() == before {
                     Living::All
                 } else if units.is_empty() {
@@ -235,7 +242,7 @@ impl Sim {
                 now.push((id, by));
                 continue;
             }
-            let ends = self.tick.saturating_add(phase_ticks(u.speed));
+            let ends = self.clock.saturating_add(phase_ticks(u.speed));
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);
@@ -274,7 +281,7 @@ impl Sim {
         if self.dying.is_empty() {
             return;
         }
-        let next = self.tick + 1;
+        let next = self.clock + 1;
         for e in &self.events[from..] {
             if let SimEvent::Hit { target, .. } = e
                 && let Some(r) = self.dying.rows.get_mut(*target)
@@ -291,7 +298,7 @@ impl Sim {
             return Vec::new();
         }
         let due: Vec<(EntityId, Option<EntityId>)> =
-            self.dying.rows.iter().filter(|(_, r)| r.ends <= self.tick).map(|(id, r)| (id, r.by)).collect();
+            self.dying.rows.iter().filter(|(_, r)| r.ends <= self.clock).map(|(id, r)| (id, r.by)).collect();
         let mut owners = Vec::new();
         for (id, by) in due {
             owners.extend(self.units.get(id).map(|u| u.owner));
@@ -309,7 +316,7 @@ impl Sim {
         let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
-            let dock = self.economy.trade_dock_of(id);
+            let dock = self.economy.collision_dock_of(id);
             let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft || u.mobile_station) else { continue };
             let previous = u.pos;
             u.omega = Fixed::ZERO;

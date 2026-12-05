@@ -224,7 +224,7 @@ pub(crate) fn researched_in_world(
     researched(
         db,
         w,
-        &crate::tech::Owned::new(db, units, dip.players, u.owner, race),
+        &crate::tech::Owned::with_diplomacy(db, units, dip, u.owner, race),
     )
 }
 
@@ -269,6 +269,10 @@ impl sta_content::TechState for ViewTech<'_> {
                     .unit(u.def)
                     .is_some_and(|d| d.race.eq_ignore_ascii_case(race))
         })
+    }
+
+    fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
+        crate::tech::other_team_in_view(self.db, self.view, self.player, requirement)
     }
 }
 
@@ -678,10 +682,10 @@ impl Sim {
         let pd_on = data.kind == Kind::PointDefense && self.weapons.pd_is_on(id, mount);
         if !pd_on
             && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                || self.specials.stasis(id, self.tick)
-                || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.tick)
+                || self.specials.stasis(id, self.clock)
+                || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
                 || self.specials.is_gemini(id)
-                || self.specials.a1.cooling(id, slot, self.tick)
+                || self.specials.a1.cooling(id, slot, self.clock)
                 || !self.specials.assimilated(id).any(|key| key == w.key) && !researched_in_world(
                     db,
                     &self.units,
@@ -703,7 +707,7 @@ impl Sim {
             return Some(
                 target == Target::None
                     && self.weapons.order_special(
-                        self.tick,
+                        self.clock,
                         db,
                         &self.units,
                         &mut self.specials,
@@ -727,7 +731,7 @@ impl Sim {
         if w.refire > 0 {
             self.specials
                 .a1
-                .cooldown(id, slot, self.tick.saturating_add(w.refire));
+                .cooldown(id, slot, self.clock.saturating_add(w.refire));
         }
         self.events.push(SimEvent::Fired {
             shooter: id,
@@ -748,10 +752,10 @@ impl Sim {
         target: Target,
     ) -> bool {
         let until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         let launch_until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.flight_ticks.max(1)));
         let new_flight = |target, until| Flight {
             id: 0,
@@ -878,7 +882,7 @@ impl Sim {
         if self.specials.a1.is_empty() {
             return;
         }
-        let tick = self.tick;
+        let tick = self.clock;
         self.specials
             .a1
             .ready
@@ -930,7 +934,7 @@ impl Sim {
             return;
         }
         for mut flight in std::mem::take(&mut self.specials.a1.ordnance) {
-            if flight.until <= self.tick {
+            if flight.until <= self.clock {
                 continue;
             }
             let Some(w) = db.weapon(flight.weapon) else {
@@ -981,7 +985,7 @@ impl Sim {
         }
         let at = target.pos;
         let until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         match data.kind {
             Kind::Mines | Kind::ChainPulsar => {
@@ -1072,7 +1076,7 @@ impl Sim {
             else {
                 continue;
             };
-            if *hull <= Fixed::ZERO || self.specials.stasis(*target, self.tick) {
+            if *hull <= Fixed::ZERO || self.specials.stasis(*target, self.clock) {
                 continue;
             }
             let Some(rule) = db.weapon(key).and_then(|w| w.a1_special) else {

@@ -302,6 +302,8 @@ pub enum Act {
 pub enum UnitOrder {
     SearchAndDestroy,
     Scout,
+    Repair,
+    PriorityRepair,
     /// A slot the stock grid has and the sim cannot take an order for yet: drawn locked.
     Unavailable,
 }
@@ -320,6 +322,8 @@ pub enum TargetMode {
     TransportAttack,
     /// The stock REPAIR command: pick a repair yard, or anywhere for the best one (SIM-40).
     Repair,
+    /// A repair ship's beam, aimed at a friendly ship.
+    RepairOther,
     /// The stock DECOMMISSION command: pick a yard, or anywhere for the best one or in place (SIM-45).
     Decommission,
     /// Select a trading station as a cargo ship's trade source.
@@ -416,6 +420,8 @@ pub fn resource_model(feed: &HudFeed) -> ResourceModel {
 /// prerequisites; capacity counts still use exact unit definitions.
 pub(super) struct HudTechState<'a> {
     db: &'a ContentDb,
+    view: &'a WorldView,
+    player: PlayerId,
     exact: Owned,
     completed: Vec<ContentKey>,
 }
@@ -429,9 +435,12 @@ impl TechState for HudTechState<'_> {
     fn capacity_count(&self, odf: &str) -> u32 { self.exact.count(odf) }
     fn race(&self) -> &str { self.exact.race() }
     fn has_ally(&self, race: &str) -> bool { self.exact.has_ally(race) }
+    fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
+        sta_sim::tech::other_team_in_view(self.db, self.view, self.player, requirement)
+    }
 }
 
-pub(super) fn tech_state<'a>(feed: &HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
+pub(super) fn tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
     let mut state = Owned::new(&race.to_ascii_lowercase());
     let mut completed = Vec::new();
     let me = feed.view.player(player);
@@ -444,7 +453,7 @@ pub(super) fn tech_state<'a>(feed: &HudFeed, db: &'a ContentDb, race: &str, play
             state = state.with_ally(&def.race.to_ascii_lowercase());
         }
     }
-    HudTechState { db, exact: state, completed }
+    HudTechState { db, view: &feed.view, player, exact: state, completed }
 }
 
 /// One slot of a builder's list.
@@ -694,7 +703,8 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Colonize) => (vec!["b_colonize".into()], false),
         Act::Target(TargetMode::Transport) => (vec!["b_transport".into()], false),
         Act::Target(TargetMode::TransportAttack) => (vec!["b_capture".into()], false),
-        Act::Target(TargetMode::Repair) => (vec!["b_repair".into()], false),
+        Act::Target(TargetMode::Repair) | Act::Order(UnitOrder::Repair) => (vec!["b_repair".into()], false),
+        Act::Target(TargetMode::RepairOther) => (vec!["b_repOther".into()], false),
         Act::Target(TargetMode::TradeSource) => (vec!["b_strade".into()], false),
         Act::Target(TargetMode::TradeDestination) => (vec!["b_etrade".into()], false),
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
@@ -1089,6 +1099,18 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
             Some((CommandKind::Order(Order::SearchAndDestroy { units: own.clone() }), own))
         }
         Act::Order(UnitOrder::Scout) if caps.move_order => Some((CommandKind::Order(Order::Scout { units: own.clone() }), own)),
+        Act::Order(kind @ (UnitOrder::Repair | UnitOrder::PriorityRepair)) if caps.repair => {
+            let ships = commands::repairers(feed, &own);
+            (!ships.is_empty()).then(|| {
+                let units = ships.clone();
+                let order = if *kind == UnitOrder::PriorityRepair {
+                    Order::PriorityRepair { units, yard: None }
+                } else {
+                    Order::Repair { units, yard: None }
+                };
+                (CommandKind::Order(order), ships)
+            })
+        }
         Act::OpenBuild | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
@@ -2233,6 +2255,7 @@ mod tests {
             odf: "cancelbuild.odf".into(), command: "NONE".into(), button: "b_cancel".into(),
             preferred: Some([0, 3]), menu: None, source: Vec::new(), param: None, tooltip: None, verbose: None,
             normal: None, hovered: None, pressed: None, disabled: None, active: None,
+            ..Default::default()
         });
         native
     }

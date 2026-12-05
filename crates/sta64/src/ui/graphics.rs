@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use crate::frontend::screens::{SettingKey, Settings};
 use crate::render::post::PostFx;
 use crate::render::quality::RenderQuality;
+use crate::render::render_scale::RenderScale;
 
 pub struct GraphicsPlugin;
 
@@ -25,11 +26,12 @@ struct Choices {
     detail: Option<u8>,
     shadows: Option<bool>,
     bloom: Option<bool>,
+    render_scale: RenderScale,
 }
 
 impl From<&Settings> for Choices {
     fn from(s: &Settings) -> Self {
-        Self { msaa: s.msaa, detail: s.graphics_detail, shadows: s.shadows, bloom: s.bloom }
+        Self { msaa: s.msaa, detail: s.graphics_detail, shadows: s.shadows, bloom: s.bloom, render_scale: s.render_scale }
     }
 }
 
@@ -38,6 +40,7 @@ struct Baseline {
     previous: Option<Choices>,
     quality: Option<RenderQuality>,
     bloom: Option<bool>,
+    render_scale: Option<RenderScale>,
 }
 
 fn apply(
@@ -45,6 +48,7 @@ fn apply(
     settings: Option<Res<Settings>>,
     mut quality: Option<ResMut<RenderQuality>>,
     mut post: Option<ResMut<PostFx>>,
+    mut render_scale: Option<ResMut<RenderScale>>,
     mut baseline: Local<Baseline>,
 ) {
     let mut force_shadows = false;
@@ -100,6 +104,18 @@ fn apply(
             && post.bloom != bloom
         {
             post.bloom = bloom;
+        }
+    }
+    // Automatic is the startup choice (automatic unless the environment says otherwise).
+    if let Some(scale) = render_scale.as_mut() {
+        let fresh = scale.is_added() || baseline.render_scale.is_none();
+        if fresh { baseline.render_scale = Some(**scale); }
+        if fresh || previous.map(|p| p.render_scale) != Some(choices.render_scale) {
+            let want = match choices.render_scale {
+                RenderScale::Automatic => baseline.render_scale.expect("render scale baseline captured"),
+                chosen => chosen,
+            };
+            if **scale != want { **scale = want; }
         }
     }
     baseline.previous = Some(choices);
@@ -191,6 +207,24 @@ mod tests {
         assert!(!fx.bloom);
         assert_eq!(fx.aa, Aa::Smaa);
         assert_eq!(fx.bloom_intensity, 0.37);
+    }
+
+    /// The options screen's render scale reaches the renderer; Automatic gives back the startup choice.
+    #[test]
+    fn the_render_scale_choice_applies_and_automatic_restores_the_startup_one() {
+        let mut app = app();
+        app.insert_resource(RenderScale::Percent(75));
+        app.update();
+        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(75), "untouched: the startup choice");
+        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Percent(50);
+        app.update();
+        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(50));
+        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Percent(100);
+        app.update();
+        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(100));
+        app.world_mut().resource_mut::<Settings>().render_scale = RenderScale::Automatic;
+        app.update();
+        assert_eq!(*app.world().resource::<RenderScale>(), RenderScale::Percent(75));
     }
 
     #[test]

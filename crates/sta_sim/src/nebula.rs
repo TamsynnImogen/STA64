@@ -337,7 +337,7 @@ impl Sim {
 
     /// The nebulae special weapons have raised this tick.
     fn generated_fields<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = Field> + 'a {
-        self.specials.generated_nebulae(db, &self.units, self.tick).filter_map(move |(key, centre, radius)| {
+        self.specials.generated_nebulae(db, &self.units, self.clock).filter_map(move |(key, centre, radius)| {
             effects(db, key)?;
             (radius > Fixed::ZERO).then_some(Field { key, centre, radius, sign: 1 })
         })
@@ -423,7 +423,7 @@ impl Sim {
                     let pools = if u.shields.directional { 4 } else { 1 };
                     for pool in 0..pools {
                         let now = &mut u.shields.now[pool];
-                        if *now < max && (self.zero_shield_holds.until(id, pool) <= self.tick || *now > Fixed::ZERO) {
+                        if *now < max && (self.zero_shield_holds.until(id, pool) <= self.clock || *now > Fixed::ZERO) {
                             *now = (*now + gain).min(max);
                         }
                     }

@@ -72,6 +72,9 @@ pub struct MapObject {
     /// Armada I binary maps: the crew and health a placed craft (ships and stations) starts
     /// with. `None` for every other object and format.
     pub a1_state: Option<a1::A1CraftState>,
+    /// Pointer records in an Armada II binary object. The first pointer
+    /// after the transform is class-specific.
+    pub a2_references: Option<A2ObjectReferences>,
 }
 
 /// A player start location (`SLPos`, `SLType`, `SLLkTeam`, `SLLkRace` in text
@@ -122,6 +125,12 @@ pub struct Map {
     pub a1: Option<a1::MapData>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A2ObjectReferences {
+    pub object: u32,
+    pub payload: Option<u32>,
+}
+
 pub fn parse(data: &[u8]) -> Result<Map, BznError> {
     if !data.starts_with(b"version") {
         return Err(BznError::NotBzn);
@@ -165,6 +174,10 @@ struct Rec<'a> {
 }
 
 impl Rec<'_> {
+    fn pointer(&self) -> Option<u32> {
+        (self.kind == 8 && self.data.len() == 4).then(|| u32::from_le_bytes(self.data.try_into().unwrap()))
+    }
+
     fn i32(&self) -> Option<i32> {
         (self.data.len() == 4).then(|| i32::from_le_bytes(self.data.try_into().unwrap()))
     }
@@ -302,9 +315,14 @@ fn parse_binary(recs: &[Rec]) -> Map {
             o.label = l.text();
         }
         o.instance_name = instance_name(recs, j + 1);
-        if let Some(t) = recs[j..(j + 6).min(recs.len())].iter().find(|r| r.kind == 11 && r.data.len() == 48) {
+        if let Some((offset, t)) = recs[j..(j + 6).min(recs.len())].iter().enumerate().find(|(_, r)| r.kind == 11 && r.data.len() == 48) {
             let f = t.floats();
             o.transform.copy_from_slice(&f[..12]);
+            let at = j + offset;
+            if let Some(object) = recs.get(at - 1).and_then(Rec::pointer).filter(|&reference| reference != 0) {
+                let payload = recs.get(at + 1).and_then(Rec::pointer);
+                o.a2_references = Some(A2ObjectReferences { object, payload });
+            }
         }
         m.objects.push(o);
         i += 4;
@@ -694,6 +712,7 @@ fn parse_text(text: &str) -> Map {
                 _ => None,
             },
             a1_state: None,
+            a2_references: None,
         });
     }
     m.paths = paths::from_fields(&fs);

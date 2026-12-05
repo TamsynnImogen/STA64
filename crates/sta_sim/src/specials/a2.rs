@@ -201,7 +201,9 @@ fn target_ok(
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            valid_def(w, def) && allowed(w, rule, def, dip.view(caster.owner, target.owner))
+            valid_def(w, def) && (allowed(w, rule, def, dip.view(caster.owner, target.owner))
+                || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
+                    && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
         && a1::in_range(caster.pos, target.pos, w.range)
@@ -592,10 +594,10 @@ impl Sim {
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
         if caster.flags.contains(UnitFlags::WEAPONS_OFF)
             || caster.flags.contains(UnitFlags::CLOAKED) && w.base.cloak_enable != Some(true)
-            || self.specials.a2_held(id, Subsystem::Weapons, self.tick)
-            || self.specials.stasis(id, self.tick)
+            || self.specials.a2_held(id, Subsystem::Weapons, self.clock)
+            || self.specials.stasis(id, self.clock)
             || self.specials.is_gemini(id)
-            || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.tick)
+            || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
             || !self.specials.assimilated(id).any(|key| key == w.key)
                 && !a1::researched_in_world(db, &self.units, dip, &caster, w)
             || self
@@ -643,7 +645,7 @@ impl Sim {
             self.stop_for_transwarp(caster.owner, id);
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,
-                expires: self.tick.saturating_add(rule.flight.max(1)),
+                expires: self.clock.saturating_add(rule.flight.max(1)),
             });
             self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             return Some(true);
@@ -664,7 +666,7 @@ impl Sim {
         }
         if matches!(rule.effect, A2Effect::TractorBeam(_))
             && let Target::Entity(target) = target
-            && (!self.tractor_target_disabled(w, target)
+            && (!self.tractor_target_disabled(db, w, &caster, target)
                 || self.specials.a2.channels.iter().any(|c| c.target == target
                     && db.weapon(c.weapon).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect, A2Effect::TractorBeam(_)))))
         {
@@ -715,7 +717,7 @@ impl Sim {
                 until: if matches!(status, Status::Regenerate(_)) {
                     Tick::MAX
                 } else {
-                    self.tick.saturating_add(rule.duration.max(1))
+                    self.clock.saturating_add(rule.duration.max(1))
                 },
             });
             self.events.push(SimEvent::Fired {
@@ -732,7 +734,7 @@ impl Sim {
                 hardpoint: mount as u8,
                 target: Target::Entity(target),
             });
-            let expires = self.tick.saturating_add(rule.flight.max(1));
+            let expires = self.clock.saturating_add(rule.flight.max(1));
             if rule.effect.sustained_beam() {
                 let delay = match rule.effect {
                     A2Effect::HoldingBeam { delay, .. } => delay,
@@ -748,7 +750,7 @@ impl Sim {
                     slot,
                     holding: matches!(rule.effect, A2Effect::HoldingBeam { .. }),
                     until: expires,
-                    next_pulse: self.tick.saturating_add(delay),
+                    next_pulse: self.clock.saturating_add(delay),
                 });
             } else {
                 self.specials.a2.shots.push(Shot {
@@ -778,12 +780,12 @@ impl Sim {
         if let Some(slot) = slot {
             let cooling = &mut self.specials.a2.cooling;
             match cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1)) {
-                Ok(index) => cooling[index].2 = cooling[index].2.max(self.tick).saturating_add(delay),
-                Err(index) => cooling.insert(index, (caster.id, slot, self.tick.saturating_add(delay))),
+                Ok(index) => cooling[index].2 = cooling[index].2.max(self.clock).saturating_add(delay),
+                Err(index) => cooling.insert(index, (caster.id, slot, self.clock.saturating_add(delay))),
             }
         } else {
-            self.weapons.init_mounts(self.tick, db, caster.id, def, &mut self.rng);
-            self.weapons.delay_mount(self.tick, caster.id, def.hardpoints.len(), mount, delay);
+            self.weapons.init_mounts(self.clock, db, caster.id, def, &mut self.rng);
+            self.weapons.delay_mount(self.clock, caster.id, def.hardpoints.len(), mount, delay);
         }
     }
 
@@ -795,7 +797,22 @@ impl Sim {
         });
     }
 
-    fn tractor_target_disabled(&self, w: &WeaponDef, target: EntityId) -> bool {
+    pub(crate) fn scavenger_tractor(&self, db: &ContentDb, id: EntityId) -> Option<(u8, Fixed, Option<EntityId>)> {
+        let def = db.unit(self.units.get(id)?.def)?;
+        specials_indexed(db, def).enumerate().find_map(|(slot, (_, _, weapon))| {
+            let slot = u8::try_from(slot).ok()?;
+            if !matches!(weapon.a2_special?.effect, A2Effect::TractorBeam(_)) {
+                return None;
+            }
+            let target = self.specials.a2.channels.iter().find(|c| c.source == id && c.slot == slot).map(|c| c.target);
+            Some((slot, weapon.range, target))
+        })
+    }
+
+    fn tractor_target_disabled(&self, db: &ContentDb, w: &WeaponDef, caster: &Entity, target: EntityId) -> bool {
+        if crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger) {
+            return self.is_derelict(target) == Some(true);
+        }
         matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
     }
@@ -819,7 +836,7 @@ impl Sim {
                 Fixed::ONE
             };
             let delay = if upgrade == Fixed::ONE { w.refire } else { shot_reload(true, w, upgrade, &mut self.rng) };
-            let row = (id, slot, self.tick.saturating_add(delay));
+            let row = (id, slot, self.clock.saturating_add(delay));
             match cooldown {
                 Ok(i) => self.specials.a2.cooling[i] = row,
                 Err(i) => self.specials.a2.cooling.insert(i, row),
@@ -832,12 +849,12 @@ impl Sim {
         if self.specials.a2.is_empty() {
             return lost;
         }
-        self.specials.a2.cooling.retain(|r| r.2 > self.tick);
+        self.specials.a2.cooling.retain(|r| r.2 > self.clock);
         self.step_federation(db);
         let effects = self.specials.a2.effects.clone();
-        self.specials.a2.effects.retain(|e| e.until > self.tick);
+        self.specials.a2.effects.retain(|e| e.until > self.clock);
         for effect in effects {
-            if effect.until <= self.tick {
+            if effect.until <= self.clock {
                 if matches!(effect.status, Status::Destruct(_)) {
                     lost.extend(self.a2_self_destruct(db, effect));
                 }
@@ -875,7 +892,7 @@ impl Sim {
                 continue;
             }
             if rule.effect == A2Effect::TranswarpDrive {
-                if self.tick < shot.expires {
+                if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
                 } else if self.units.get(shot.source)
                     .is_some_and(|u| u.owner == shot.owner && u.hull[0] > Fixed::ZERO)
@@ -887,7 +904,7 @@ impl Sim {
                 }
                 continue;
             }
-            if shot.expires <= self.tick {
+            if shot.expires <= self.clock {
                 continue;
             }
             if let A2Effect::Stock(StockSpecial::GravityMine { radius, .. }) = rule.effect
@@ -920,7 +937,7 @@ impl Sim {
             if db
                 .unit(t.def)
                 .is_some_and(|def| allowed(w, rule, def, relation))
-                && !self.specials.stasis(t.id, self.tick)
+                && !self.specials.stasis(t.id, self.clock)
             {
                 self.a2_impact(db, w, rule, shot);
             }
@@ -940,7 +957,7 @@ impl Sim {
             A2Effect::Stock(stock) => self.impact_stock(db, w, rule, shot, stock).map(Status::Stock),
             A2Effect::Commando(size) => {
                 let party = crate::combat::boarding::Party {
-                    arrive: self.tick,
+                    arrive: self.clock,
                     seq: 0,
                     target: id,
                     size,
@@ -1001,7 +1018,7 @@ impl Sim {
                 source: shot.source,
                 weapon: w.key,
                 status,
-                until: self.tick.saturating_add(rule.duration.max(1)),
+                until: self.clock.saturating_add(rule.duration.max(1)),
             });
         }
         if let Some(t) = self.units.get(id) {
@@ -1048,7 +1065,7 @@ impl Sim {
             return None;
         };
         let amount = per_second / Fixed::from_int(TICK_HZ as i32);
-        if self.specials.stasis(effect.target, self.tick) || amount <= Fixed::ZERO {
+        if self.specials.stasis(effect.target, self.clock) || amount <= Fixed::ZERO {
             return None;
         }
         let id = effect.target;
@@ -1067,7 +1084,7 @@ impl Sim {
                 }
             }
             // Type 10 takes the same hull-damage path as type 0 (read from the executable, static).
-            0 | 10 if !self.specials.a2_invulnerable(id, self.tick) => {
+            0 | 10 if !self.specials.a2_invulnerable(id, self.clock) => {
                 let u = self.units.get_mut(id)?;
                 let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
                     Fixed::ONE
@@ -1099,7 +1116,7 @@ impl Sim {
         if u.hull[0] <= Fixed::ZERO || u.flags.contains(UnitFlags::WEAPONS_OFF) {
             return false;
         }
-        if self.specials.stasis(id, self.tick) {
+        if self.specials.stasis(id, self.clock) {
             return true;
         }
         let ticks = Fixed::from_int(TICK_HZ as i32);

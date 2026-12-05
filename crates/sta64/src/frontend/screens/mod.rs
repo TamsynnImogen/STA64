@@ -26,7 +26,7 @@ mod data;
 mod mod_actions;
 mod mod_manager;
 pub mod frame;
-mod preview;
+pub(crate) mod preview;
 mod presets;
 pub mod stock;
 #[cfg(test)]
@@ -198,6 +198,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<ScreensConfig>()
             .init_resource::<Settings>()
             .init_resource::<crate::ui::profile::UiPreference>()
+            .init_resource::<preview::PreviewCache>()
             .init_resource::<SelectedMod>()
             .init_resource::<ActiveMod>()
             .init_resource::<Browse>()
@@ -237,12 +238,14 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::WidgetPaint)
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .init_resource::<crate::frontend::campaign::shell_art::ShellArt>()
-            .add_systems(Update, (crate::frontend::campaign::shell_art::load_art, crate::frontend::campaign::shell_art::sync_backdrop)
+            .init_resource::<crate::frontend::shell_art::ShellArt>()
+            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::paint_buttons)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .after(crate::frontend::campaign::rebuild)
+                .after(crate::frontend::lobby::rebuild)
+                .after(stock::paint_main_menu)
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, preview::sync_preview
                 .in_set(GameSet::Ui)
@@ -418,7 +421,7 @@ fn track_scroll(mut boxes: Query<(&ScrollBox, &ComputedNode, &mut ScrollPosition
     }
 }
 
-fn menu_random() -> u64 {
+pub(crate) fn menu_random() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
     crate::clock::splitmix64(now)
 }
@@ -428,7 +431,7 @@ pub(crate) fn on_buttons(
     mut clicks: MessageReader<ButtonClicked>,
     acts: Query<&Act>,
     mut next: ResMut<NextState<Screen>>,
-    data: Res<ScreenData>,
+    mut data: ResMut<ScreenData>,
     draft: Option<ResMut<SetupDraft>>,
     mut browse: ResMut<Browse>,
     mut selected: ResMut<SelectedMod>,
@@ -440,7 +443,7 @@ pub(crate) fn on_buttons(
     mut notices: Option<ResMut<Messages<crate::ui::notices::Notice>>>,
     launch_options: Res<ModLaunchOptions>,
     flow: Option<Res<crate::game::flow::FlowConfig>>,
-    (mut open_editor, picker): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>),
+    (mut open_editor, picker, mounted): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>, Option<Res<crate::viewer::Mounted>>),
 ) {
     use crate::ui::notices::{Notice, Severity};
     let Some(mut draft) = draft else { return };
@@ -460,7 +463,15 @@ pub(crate) fn on_buttons(
                 }
             }
             Act::PickMap => {
+                if let Some(mount) = &mounted
+                    && let Some(row) = data.maps.iter().position(|map| crate::game::random_map::seed(&map.def.name).is_some())
+                {
+                    let (index, _) = sta_content::OdfIndex::build(&mount.0);
+                    let map = crate::game::random_map::preview(&mount.0, &index, &data.content, menu_random() as u32);
+                    data.maps[row] = MapEntry::new(map);
+                }
                 browse.map = draft.map;
+                browse.lobby_maps = false;
                 *map_return = MapReturn::default();
                 next.set(Screen::MapSelect);
             }
@@ -606,6 +617,7 @@ fn on_settings(
     window_size_fields: Query<(), With<view::WindowSizeSelect>>,
     msaa_fields: Query<(), With<view::MsaaSelect>>,
     hud_fit_fields: Query<(), With<view::HudFitSelect>>,
+    render_scale_fields: Query<(), With<view::RenderScaleSelect>>,
     windowed_fields: Query<(), With<view::WindowedMode>>,
     mut settings: ResMut<Settings>,
     mut ui_preference: ResMut<crate::ui::profile::UiPreference>,
@@ -641,6 +653,9 @@ fn on_settings(
         }
         if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
+        }
+        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
+            settings.render_scale = scale;
         }
         if window_size_fields.get(c.entity).is_ok()
             && let Some(&size) = WindowSize::ALL.get(c.index)
