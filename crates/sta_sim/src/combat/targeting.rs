@@ -229,6 +229,7 @@ impl Sim {
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        let stock_gates = self.stock_a2_wormholes();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let Some(range) = crate::movement::approach::attack_range(&db, def) else { continue };
@@ -237,6 +238,7 @@ impl Sim {
             }
             let idle = u.kind == EntityKind::Craft
                 && self.scripted.job(u.id).is_none()
+                && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                 && u.target.is_none()
                 && self.weapons.attack_of(u.id).is_none()
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())

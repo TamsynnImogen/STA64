@@ -151,6 +151,7 @@ impl ContentDb {
     }
 
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
+        let rules = if self.profile == Profile::Sta2Classic { rules } else { rules.without_cloverleaf_rule() };
         self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
         self.digest = digest_of(&self);
         self

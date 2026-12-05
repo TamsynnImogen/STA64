@@ -272,7 +272,7 @@ impl Sim {
         self.leave_group(id);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         self.wormhole_links.removed(id, a1);
-        self.wormhole_transit.removed(id);
+        self.remove_wormhole_actor(id);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
         }

@@ -530,7 +530,7 @@ impl Sim {
             return;
         }
         let (units, cancel): (&[EntityId], bool) = match order {
-            Order::Stop { units } => (units, true),
+            Order::Stop { units } | Order::StandDown { units } => (units, true),
             Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }

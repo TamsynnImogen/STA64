@@ -451,6 +451,7 @@ impl Sim {
         let units: &[EntityId] = match order {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }

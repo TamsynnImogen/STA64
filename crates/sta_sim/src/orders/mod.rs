@@ -108,6 +108,8 @@ pub enum Job {
     Warp,
     /// Appended (LUA-39): see [`guard`](self::guard).
     Guard { ward: EntityId },
+    /// Armada I Stand Down, until another task replaces it.
+    StandDown,
 }
 
 /// Every craft's scripted order, ascending id.
@@ -129,10 +131,12 @@ impl Scripted {
     pub(crate) fn is_warp(&self, id: EntityId) -> bool {
         matches!(self.rows.get(id), Some(Job::Warp))
     }
-    /// The crafts that fire nothing this tick (scouts, a craft on its way to
-    /// an attack point).
+    pub(crate) fn stand_down(&mut self, id: EntityId) {
+        self.rows.insert(id, Job::StandDown);
+    }
+    /// Craft whose current task suppresses autonomous fire.
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
-        self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. })).map(|(id, _)| id).collect()
+        self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. } | Job::StandDown)).map(|(id, _)| id).collect()
     }
     /// Every guard with its ward, ascending guard id.
     pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
@@ -200,6 +204,7 @@ impl Scripted {
                     v3(h, at);
                 }
                 Job::Warp => h.u64(6),
+                Job::StandDown => h.u64(8),
                 Job::Guard { ward } => {
                     h.u64(7);
                     h.u64(ward.0 as u64);
@@ -377,23 +382,28 @@ impl Sim {
         true
     }
 
+    pub(crate) fn replace_job_for_queued_move(&mut self, player: PlayerId, ids: &[EntityId]) {
+        if self.scripted.is_empty() { return; }
+        let replaced: Vec<_> = ids.iter().copied()
+            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)))
+            .collect();
+        self.clear_scripted(player, &replaced);
+    }
+
     /// A queued warp move appends: STA64's own rule (#1173). In the original a new move
     /// order replaces the course for warp and plain moves alike (read from the executable,
     /// static; not measured; one profile only).
     ///
     /// It is appended as a queued plain move is (`move_group`): a craft that is flying or
     /// attacking keeps what it is doing and its earlier legs and gets `to` as its last leg;
-    /// an idle craft starts for `to` at once. Nothing is cancelled, but a patrol, which
-    /// never ends, is replaced, as a queued plain move does.
+    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down.
     ///
     /// Warp is a property of the craft's whole course ([`Job::Warp`] ends when no leg is
     /// left), not of one leg: from this order on the craft warps on every leg that is far
     /// and aligned enough, the ones queued before it included. A craft that has another
     /// scripted order keeps it and flies the appended leg as a plain one.
     fn append_warp_move(&mut self, player: PlayerId, ids: &[EntityId], to: Vec3) {
-        let patrols: Vec<EntityId> =
-            ids.iter().copied().filter(|id| matches!(self.scripted.job(*id), Some(Job::Patrol { .. }))).collect();
-        self.clear_scripted(player, &patrols);
+        self.replace_job_for_queued_move(player, ids);
         for &id in ids {
             // As every re-issued order: the stuck-order watch starts afresh, so what it
             // counted on the legs before cannot end the order and drop the new leg.
@@ -469,12 +479,13 @@ impl Sim {
         if self.scripted.is_empty() {
             return;
         }
+        let ids: Vec<EntityId> = self.scripted.rows.iter().filter_map(|(id, job)| (!matches!(job, Job::StandDown)).then_some(id)).collect();
+        if ids.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
         let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared } else { Vec::new() };
-        let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else {
                 self.scripted.remove(id);
@@ -484,6 +495,7 @@ impl Sim {
             let (pos, owner, has_target) = (u.pos, u.owner, u.target.is_some());
             let idle_course = self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
             match job {
+                Job::StandDown => {}
                 Job::Patrol { points, leg } => {
                     let n = points.len();
                     let attacking = self.weapons.attack_of(id).is_some();

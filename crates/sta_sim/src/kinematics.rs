@@ -499,13 +499,14 @@ impl Sim {
             None => Model::of(Profile::default()),
         };
         let flows = model.flows_through_waypoints();
+        let stock_gates = self.stock_a2_wormholes();
         let pace_caps = self.group_pace_caps(caps);
         self.step_drifting_spin();
         let db = self.content.as_deref();
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| (u.mobile() || drifts(db, u)) && !self.dying.contains(u.id)) {
-            if self.repairs.guided(u.id) { continue; }
+            if self.repairs.guided(u.id) || (stock_gates && self.wormhole_transit.in_transit(u.id)) { continue; }
             if !u.mobile() {
                 // Engines offline and still moving: it coasts, held by the same confinement
                 // as a craft under power.

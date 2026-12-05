@@ -669,3 +669,55 @@ fn a_queued_warp_move_restarts_the_stuck_order_watch() {
     sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: v(3000, 5000), queue: true })]);
     assert!(born(&sim).is_none_or(|b| b >= ordered_at), "the row of the leg before is gone: {:?}", born(&sim));
 }
+
+#[test]
+fn armada_one_stand_down_holds_a_red_alert_ship_until_a_new_order() {
+    use crate::command::AlertState;
+    use crate::orders::Job;
+
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, 200), AHEAD).unwrap();
+    let units = vec![ship];
+    let alert = order(1, 0, Order::Alert { units: units.clone(), level: AlertState::Red });
+    let attack = order(1, 1, Order::Attack { units: units.clone(), target: enemy });
+    let events = run(&mut sim, vec![alert, attack.clone()], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0);
+
+    let mut stopped = sim.clone();
+    let events = run(&mut stopped, vec![order(1, 2, Order::Stop { units: units.clone() })], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0, "red alert still fires after Stop");
+
+    let events = run(&mut sim, vec![order(1, 2, Order::StandDown { units: units.clone() })], 3 * HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    assert_eq!(sim.unit(ship).unwrap().target, None);
+    assert_eq!(sim.alerts.state(ship), AlertState::Red);
+    assert_eq!(sim.scripted.job(ship), Some(&Job::StandDown));
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.digest(), sim.digest());
+    let bad = order(1, 3, Order::Attack { units: units.clone(), target: EntityId(u32::MAX) });
+    let events = run(&mut restored, vec![bad], 3 * HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert_eq!(restored.scripted.job(ship), Some(&Job::StandDown));
+
+    let mut queued = restored.clone();
+    run(&mut queued, vec![order(1, 4, Order::MoveWarp { units, to: v(0, 1500), queue: true })], 1);
+    assert_eq!(queued.scripted.job(ship), Some(&Job::Warp));
+
+    let events = run(&mut restored, vec![attack], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0);
+    assert!(restored.scripted.job(ship).is_none());
+}
+
+#[test]
+fn stand_down_is_ignored_from_another_seat_or_in_armada_two() {
+    for (profile, player) in [(Profile::Sta1Classic, 2), (Profile::Sta2Classic, 1)] {
+        let (mut sim, db) = game(profile);
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let events = run(&mut sim, vec![order(player, 0, Order::StandDown { units: vec![ship] })], 1);
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+        assert!(sim.scripted.job(ship).is_none());
+    }
+}

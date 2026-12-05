@@ -568,6 +568,7 @@ impl Sim {
         }
         let units: &[EntityId] = match order {
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }

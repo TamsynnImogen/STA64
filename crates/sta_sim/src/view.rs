@@ -125,7 +125,7 @@ pub enum GateState {
     Closing,
 }
 
-/// Which spline a craft going through an Armada I wormhole is on (#1481).
+/// Which spline a craft going through a stock wormhole is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TransitPhase {
     /// From where it joined down into the gate.
@@ -134,7 +134,7 @@ pub enum TransitPhase {
     Exiting,
 }
 
-/// An Armada I wormhole gate for the renderer (#1481): the scale is the gate model's uniform scale.
+/// A stock wormhole gate for the renderer: the scale is the gate model's uniform scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateRow {
     pub id: EntityId,
