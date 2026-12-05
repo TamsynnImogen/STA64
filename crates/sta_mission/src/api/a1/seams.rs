@@ -168,8 +168,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.call("ObstacleAvoidence", args_of(a))?;
         Ok(Value::Nil)
     })?)?;
-    table.set("PauseSimulation", gap_write(lua, env, "PauseSimulation", &[""], "no pause request in the sim seam")?)?;
-    table.set("UnpauseSimulation", gap_write(lua, env, "UnpauseSimulation", &[""], "no pause request in the sim seam")?)?;
+    // `PauseSimulation` / `UnpauseSimulation`: the world and its game clock stand still while the
+    // mission goes on (`sta_sim` `script_pause`; measured on the original).
+    for (name, on) in [("PauseSimulation", true), ("UnpauseSimulation", false)] {
+        table.set(name, def(lua, env, name, &[""], move |_, e, _, _| {
+            e.edit(name, sta_sim::command::Edit::ScriptPause(on))?;
+            Ok(Value::Nil)
+        })?)?;
+    }
     table.set("EnableLight", gap_write(lua, env, "EnableLight", &["hb"], "no light switch in the sim seam")?)?;
 
     // `ReplaceObject(object, odf)` and `RecruitSpecialForces(name, team, out)`
@@ -249,8 +255,9 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.ctx.borrow_mut().finished = true;
         Ok(Value::Nil)
     })?)?;
+    // The game clock: it stands still while a script has the world paused (measured).
     table.set("GetTime", def(lua, env, "GetTime", &[""], |_, e, _, _| {
-        Ok(Value::Number(e.ctx.borrow().view.tick as f64 / TICK_HZ as f64))
+        Ok(Value::Number(e.ctx.borrow().view.clock as f64 / TICK_HZ as f64))
     })?)?;
     Ok(())
 }

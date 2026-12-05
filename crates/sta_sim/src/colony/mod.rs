@@ -620,7 +620,7 @@ impl Sim {
                     if let Some(p) = self.colonies.ships.get_mut(&id) {
                         p.made_row = made_row;
                         p.active = true;
-                        p.next_launch = self.tick;
+                        p.next_launch = self.clock;
                     }
                     self.movement.clear_waypoints(id);
                 }
@@ -629,7 +629,7 @@ impl Sim {
             // While it launches pods the ship circles the planet (read from the executable, static).
             let to = orbit_point(ppos, spos, pod.orbit_range + pr, turn);
             self.set_target(id, to);
-            if self.colonies.fire(id, self.tick, pod, rules.cap(level)) {
+            if self.colonies.fire(id, self.clock, pod, rules.cap(level)) {
                 self.finish_colonization(id, proc.planet, owner, powner);
             }
         }

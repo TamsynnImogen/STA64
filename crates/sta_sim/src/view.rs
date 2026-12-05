@@ -23,6 +23,10 @@ pub struct WorldView {
     #[serde(default)]
     pub appearance: crate::appearance::AppearanceView,
     pub tick: Tick,
+    /// The game clock (`Sim::clock`): `tick` less the ticks a script had the world paused. The
+    /// view's own tick fields (end ticks, hit stamps, ramp starts) are on `tick`.
+    #[serde(default)]
+    pub clock: Tick,
     /// `Sim::digest` of the state this view shows.
     pub digest: u64,
     /// Ascending id.

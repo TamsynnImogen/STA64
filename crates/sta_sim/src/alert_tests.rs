@@ -98,21 +98,21 @@ fn a_green_unit_does_not_fire_at_an_opportunity_even_with_an_order_on_something_
 #[test]
 fn yellow_fires_for_fifteen_seconds_after_an_enemy_hit_strictly() {
     let (mut sim, s, t) = duel();
-    sim.tick = 10_000;
+    (sim.tick, sim.clock) = (10_000, 10_000);
     assert!(script(&mut sim, Edit::Alert(s, AlertState::Yellow)));
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now - (15 * HZ - 1));
     assert!(sim.opportunity_fire_allowed(s), "14.97 s after the hit");
     sim.alerts.stamp(s, now - 15 * HZ);
     assert!(!sim.opportunity_fire_allowed(s), "exactly 15 s");
     // And through the weapons: a fresh hit lets it shoot, an old one does not.
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now);
     assert!(fired_by(&mut sim, s, 60, vec![]) > 0);
     let (mut sim, s, _) = duel();
-    sim.tick = 10_000;
+    (sim.tick, sim.clock) = (10_000, 10_000);
     assert!(script(&mut sim, Edit::Alert(s, AlertState::Yellow)));
-    let now = sim.tick;
+    let now = sim.clock;
     sim.alerts.stamp(s, now - 20 * HZ);
     assert_eq!(fired_by(&mut sim, s, 60, vec![]), 0);
     let _ = t;

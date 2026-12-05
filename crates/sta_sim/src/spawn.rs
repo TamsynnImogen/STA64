@@ -287,7 +287,7 @@ impl Sim {
         }
         if let Some(ok) = self.apply_switch_edit(e) {
             if ok && let Edit::CanRecrew(id, false) = e {
-                self.recrew.cancel(*id, self.tick);
+                self.recrew.cancel(*id, self.clock);
             }
             return ok;
         }
@@ -308,6 +308,10 @@ impl Sim {
             }
             Edit::Kill(id) => self.despawn(id, None),
             Edit::Remove(id) => self.despawn_removed(id),
+            Edit::ScriptPause(on) => {
+                self.script_paused = on;
+                true
+            }
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
             Edit::SetRelation { from, to, relation } => {
@@ -362,7 +366,7 @@ impl Sim {
                     return self.kill_by_damage(id);
                 }
                 if taken > Fixed::ZERO && let Some(db) = self.content.as_deref() {
-                    self.recrew.note_damage(&self.units, db, id, Fixed::ZERO, taken, self.tick);
+                    self.recrew.note_damage(&self.units, db, id, Fixed::ZERO, taken, self.clock);
                 }
                 true
             }
