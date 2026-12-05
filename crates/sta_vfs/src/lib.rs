@@ -26,6 +26,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub mod convert;
 pub mod manifest;
@@ -75,12 +76,13 @@ pub enum VfsError {
 }
 
 /// One mounted layer: a directory and the FPQ and ZFS archives at its root.
+#[derive(Clone)]
 pub struct Layer {
     pub name: String,
     pub root: PathBuf,
-    pub archives: Vec<(PathBuf, sta_fpq::Fpq)>,
-    pub zfs: Vec<(PathBuf, zfs::Zfs)>,
-    pub sta: Vec<(PathBuf, sta::StaArchive)>,
+    pub archives: Vec<(PathBuf, Arc<sta_fpq::Fpq>)>,
+    pub zfs: Vec<(PathBuf, Arc<zfs::Zfs>)>,
+    pub sta: Vec<(PathBuf, Arc<sta::StaArchive>)>,
 }
 
 impl Layer {
@@ -134,11 +136,12 @@ pub fn normalize(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-#[derive(Debug, Default)]
+/// Mounted lookup tables and archive handles are shareable with background readers.
+#[derive(Debug, Default, Clone)]
 pub struct Vfs {
-    layers: Vec<Layer>,
+    layers: Arc<Vec<Layer>>,
     /// Per layer: normalised virtual path -> source. Built at mount time.
-    index: Vec<HashMap<String, Source>>,
+    index: Arc<Vec<HashMap<String, Source>>>,
     flat_install: bool,
 }
 
@@ -217,7 +220,7 @@ impl Vfs {
 
     /// Drop every path under `prefix` from the layers below layer `above`.
     fn hide_below(&mut self, above: usize, prefix: &str) {
-        for m in self.index.iter_mut().skip(above + 1) {
+        for m in Arc::make_mut(&mut self.index).iter_mut().skip(above + 1) {
             m.retain(|k, _| !k.starts_with(prefix));
         }
     }
@@ -246,7 +249,7 @@ impl Vfs {
                 };
                 map.entry(e.key.clone()).or_insert(src);
             }
-            sta_archives.push((path, a));
+            sta_archives.push((path, Arc::new(a)));
         }
 
         let mut fpqs: Vec<PathBuf> = fs::read_dir(&root)
@@ -273,7 +276,7 @@ impl Vfs {
                 // Loose files were indexed first and keep priority.
                 map.entry(key).or_insert(Source::Packed { archive, entry });
             }
-            archives.push((path, fpq));
+            archives.push((path, Arc::new(fpq)));
         }
 
         let mut zfs_paths: Vec<PathBuf> = fs::read_dir(&root)
@@ -291,11 +294,11 @@ impl Vfs {
                 // Loose files and FPQ entries were indexed first and keep priority.
                 map.entry(zfs_mount_path(&z.entry(entry).name)).or_insert(Source::Zfs { archive, entry });
             }
-            zfs_archives.push((path, z));
+            zfs_archives.push((path, Arc::new(z)));
         }
 
-        self.layers.push(Layer { name, root, archives, zfs: zfs_archives, sta: sta_archives });
-        self.index.push(map);
+        Arc::make_mut(&mut self.layers).push(Layer { name, root, archives, zfs: zfs_archives, sta: sta_archives });
+        Arc::make_mut(&mut self.index).push(map);
         Ok(())
     }
 
@@ -323,7 +326,7 @@ impl Vfs {
         let key = normalize(path);
         self.layers
             .iter()
-            .zip(&self.index)
+            .zip(self.index.iter())
             .filter_map(|(l, m)| m.get(&key).map(|s| (l.name(), s)))
             .take_while(|(_, s)| **s != Source::Whiteout)
             .collect()
@@ -371,7 +374,7 @@ impl Vfs {
         // The top-most layer having a path decides; a whiteout there hides it.
         let mut decided: HashSet<&str> = HashSet::new();
         let mut seen: Vec<&str> = Vec::new();
-        for m in &self.index {
+        for m in self.index.iter() {
             for (k, s) in m {
                 if k.starts_with(&prefix) && decided.insert(k) && *s != Source::Whiteout {
                     seen.push(k);

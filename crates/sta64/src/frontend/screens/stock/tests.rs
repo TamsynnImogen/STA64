@@ -191,7 +191,7 @@ fn check_layout(screen: Screen, want: &[Slot]) {
 fn main_menu_layout_in_every_window_and_scale() {
     check_layout(
         Screen::Main,
-        &[Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit],
+        &[Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainCredits, Slot::MainExit],
     );
 }
 
@@ -466,7 +466,7 @@ fn the_stock_arrangement_holds_in_a_window() {
     // Same controls in the same places as the stock screen, in relative terms: the
     // table's columns left to right, the table left of the map column, the map
     // Preview right of the settings and the bottom row last. The main menu has
-    // a kicker, title and divider above one left-aligned navigation column.
+    // a title and divider above the Fleet Ops navigation column.
     let mut app = app_with(four_races(), Some((3440, 1440)), 1.333);
     go(&mut app, Screen::Setup);
     let at = |app: &App, slot: Slot| node_rect(app, placed_one(app, slot));
@@ -481,13 +481,13 @@ fn the_stock_arrangement_holds_in_a_window() {
     assert!(at(&app, Slot::Preview).max.y <= at(&app, Slot::Launch).min.y);
     let b_scale = app.world().resource::<StockBox>().0.y / 1080.0;
     go(&mut app, Screen::Main);
-    let order = [Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit];
+    let order = [Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainOptions, Slot::MainMapEditor, Slot::MainCredits, Slot::MainExit];
     for pair in order.windows(2) {
         assert!(at(&app, pair[0]).max.y <= at(&app, pair[1]).min.y, "{pair:?} overlaps vertically");
     }
     let rows = &order[2..];
     assert!(rows.iter().all(|slot| (at(&app, *slot).min.x - at(&app, rows[0]).min.x).abs() < 0.01));
-    assert!((at(&app, Slot::MainInstantAction).min.y - at(&app, Slot::MainSinglePlayer).min.y - 66.0 * b_scale).abs() < 0.1);
+    assert!((at(&app, Slot::MainInstantAction).min.y - at(&app, Slot::MainSinglePlayer).min.y - (41.0 * 1.2) * b_scale).abs() < 0.1);
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn the_preview_shows_the_start_positions_of_the_picked_map() {
     let scroll = *app.world().resource::<crate::frontend::screens::ListScroll>();
     let ctx = crate::frontend::screens::view::Ctx {
         theme: &theme, data: &data, strings: None, draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll,
-        layout: ScreenLayout::Stock, stock_box: Vec2::new(1440.0, 1080.0), graphics: None, campaigns: None, editor_maps: &[], editor_map_selected: 0,
+        layout: ScreenLayout::Stock, stock_box: Vec2::new(1440.0, 1080.0), graphics: None, campaigns: None, editor_maps: &[], editor_map_selected: 0, admirals_log: false,
     };
     let dots = preview_dots(&ctx);
     assert_eq!(dots.len(), data.maps[0].slots());
@@ -654,25 +654,24 @@ fn main_menu_buttons_go_where_they_say() {
 }
 
 #[test]
-fn main_menu_has_nine_art_buttons_with_labels_and_existing_routes() {
+fn main_menu_has_the_fleet_ops_column_and_mod_manager_route() {
     use crate::ui::sprite_font::SpriteText;
-    use crate::ui::gui_sprites::{GuiButton, GuiButtonLabel};
+    use crate::frontend::shell_art::ShellButton;
+    use super::main_menu::MainMenuLabel;
     use crate::ui::theme::UiButton;
 
     let mut app = app();
-    let order = [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit];
-    let labels = ["SINGLE PLAYER", "INSTANT ACTION", "MULTIPLAYER", "MAP EDITOR", "MOD MANAGER", "OPTIONS", "REPLAY INTRO", "CREDITS", "EXIT"];
+    let order = [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainCredits, Slot::MainExit];
+    let labels = ["SINGLE PLAYER", "INSTANT ACTION", "MULTIPLAYER", "MAP EDITOR", "MOD MANAGER", "OPTIONS", "CREDITS", "EXIT"];
     for (slot, want) in order.into_iter().zip(labels) {
         let entity = placed(&mut app).into_iter().find(|(s, _)| *s == slot).unwrap().1;
         assert!(app.world().get::<UiButton>(entity).is_some(), "{slot:?}");
         assert_eq!(app.world().get::<BackgroundColor>(entity).unwrap().0, super::main_menu::BUTTON_BACK);
-        let art = app.world().get::<GuiButton>(entity).unwrap();
-        assert_eq!(art.names.iter().map(String::as_str).collect::<Vec<_>>(), ["comm_generic_button"]);
-        assert!(art.keep_label);
-        let label = app.world().get::<Children>(entity).unwrap().iter().find(|e| app.world().get::<GuiButtonLabel>(*e).is_some()).unwrap();
+        assert_eq!(app.world().get::<ShellButton>(entity), Some(&ShellButton::Main));
+        let label = app.world().get::<Children>(entity).unwrap().iter().find(|e| app.world().get::<MainMenuLabel>(*e).is_some()).unwrap();
         let text = app.world().get::<SpriteText>(label).unwrap();
         assert_eq!(text.text, want, "{slot:?}");
-        let disabled = matches!(slot, Slot::MainReplayIntro | Slot::MainCredits);
+        let disabled = slot == Slot::MainCredits;
         assert_eq!(*app.world().get::<WidgetState>(entity).unwrap() == WidgetState::Disabled, disabled, "{slot:?}");
         assert_eq!(app.world().get::<Act>(entity).is_some(), !disabled, "{slot:?}");
     }
@@ -713,7 +712,7 @@ fn main_menu_uses_active_mod_display_name_and_wraps_long_names() {
     let style = app.world().get::<SpriteTextStyle>(text).unwrap();
     assert_eq!(style.wrap, Some(region(Slot::MainTitle).px(app.world().resource::<StockBox>().0).width()));
     assert!(app.world().get::<SpriteText>(text).unwrap().size < 68.0);
-    assert_eq!(region(Slot::MainSinglePlayer).rect().min.y, 199.0);
+    assert_eq!(region(Slot::MainSinglePlayer).rect().min.y, 232.0);
 }
 
 #[test]
@@ -724,7 +723,7 @@ fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
     let mut app = app();
     let order = focus_order(app.world_mut());
     let slots: Vec<_> = order.iter().map(|e| app.world().get::<Placed>(*e).unwrap().0).collect();
-    assert_eq!(slots, [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainExit]);
+    assert_eq!(slots, [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainOptions, Slot::MainMapEditor, Slot::MainExit, Slot::MainMods]);
     let first = order[0];
     let label = app.world().get::<Children>(first).unwrap().iter().find(|e| app.world().get::<main_menu::MainMenuLabel>(*e).is_some()).unwrap();
     let normal = app.world().get::<SpriteText>(label).unwrap().color;
@@ -823,6 +822,31 @@ fn hud_layout_dropdown_follows_the_setting() {
     go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let field = app.world_mut().query_filtered::<Entity, With<HudFitSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 1);
+}
+
+/// The Graphics tab's 3D resolution dropdown (#1141) starts at Automatic, writes the setting and survives a rebuild,
+/// in the wide and the compact layout.
+#[test]
+fn render_scale_dropdown_follows_the_setting() {
+    use crate::frontend::screens::view::RenderScaleSelect;
+    use crate::render::render_scale::RenderScale;
+    use crate::ui::theme::Dropdown;
+    for profile in [sta_content::Profile::Native, sta_content::Profile::Sta2Classic] {
+        for size in [(1100, 700), (800, 600)] {
+            let mut data = ScreenData::fake();
+            data.content = warp_content(profile, None);
+            let mut app = app_with(data, Some(size), 1.0);
+            go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
+            let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0, "{size:?}");
+            pick(&mut app, field, 3);
+            assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().render_scale, RenderScale::Percent(50));
+            go(&mut app, Screen::Main);
+            go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
+            let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 3, "{size:?}");
+        }
+    }
 }
 
 /// The texts come from the install's own `label.map`: the stock captions on the

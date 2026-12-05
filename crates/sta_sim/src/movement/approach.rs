@@ -95,6 +95,62 @@ fn pattern_aim(
     }
 }
 
+// Armada II uses the target's bounding sphere for lobe size, the attacker's scan
+// range to limit it, and an orbit around the target if the lobes would run off-map.
+// Read from the executable, static. Steering uses STA64's regular movement controller.
+pub(super) fn cloverleaf_aim(
+    ship: &Entity,
+    target: Vec3,
+    target_radius: Fixed,
+    weapon_range: Fixed,
+    scan_range: Fixed,
+    modifier: Fixed,
+    bounds: Option<(Vec3, Vec3)>,
+) -> Vec3 {
+    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
+    let radius = (diagonal_radius * modifier).min(weapon_range)
+        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
+        .max(Fixed::from_int(50));
+    let offset = (radius + diagonal_radius) / Fixed::from_f64(1.42);
+    let extent = radius * Fixed::from_int(2) + offset;
+    let (dx, dz) = (ship.pos.x - target.x, ship.pos.z - target.z);
+    let left = dx < Fixed::ZERO;
+    let north = dz > Fixed::ZERO;
+    let near_edge = bounds.is_some_and(|(lo, hi)| {
+        (if left { target.x - extent < lo.x } else { target.x + extent > hi.x })
+            || (if north { target.z + extent > hi.z } else { target.z - extent < lo.z })
+    });
+    let (centre, radius, angle) = if near_edge {
+        (target, offset, crate::kinematics::pi() / Fixed::from_int(6))
+    } else {
+        let (hx, hz) = ship.heading;
+        let inside = dx.abs() < offset && dz.abs() < offset;
+        // Inside the centre square, heading decides when pursuit switches to the next lobe.
+        let (left, north) = match (left, north) {
+            (true, true) if inside && hx > hz => (true, false),
+            (true, false) if inside && hz > -hx => (false, false),
+            (false, false) if inside && hx > hz => (false, true),
+            (false, true) if inside && hz < -hx => (true, true),
+            quadrant => quadrant,
+        };
+        let centre = Vec3 {
+            x: target.x + if left { -offset } else { offset },
+            z: target.z + if north { offset } else { -offset },
+            y: ship.pos.y,
+        };
+        (centre, radius, -crate::kinematics::pi() / Fixed::from_int(6))
+    };
+    let radial = (ship.pos.x - centre.x, ship.pos.z - centre.z);
+    let radial = if radial == (Fixed::ZERO, Fixed::ZERO) { (-ship.heading.0, -ship.heading.1) } else { crate::world::unit_heading(radial) };
+    let (x, z) = crate::kinematics::rotate_by(radial, angle);
+    let mut aim = Vec3 { x: centre.x + x * radius, z: centre.z + z * radius, y: ship.pos.y };
+    if let Some((lo, hi)) = bounds {
+        aim.x = aim.x.clamp(lo.x, hi.x);
+        aim.z = aim.z.clamp(lo.z, hi.z);
+    }
+    aim
+}
+
 /// Phase of a craft in [`Warp`].
 pub(crate) const IN_WARP: u8 = 1;
 /// Dropping out: speed falls straight to the approach's limit.
@@ -444,7 +500,7 @@ pub(crate) fn warp_leg(unit: &Entity, goal: Vec3) -> (Fixed, bool) {
 
 /// Whether an armed craft's definition offers Armada II combat patterns.
 pub fn can_set_attack_mode(db: &ContentDb, def: &UnitDef) -> bool {
-    def.raw.bool("combat") != Some(false) && attack_range(db, def).is_some()
+    !def.attack_modes_off && attack_range(db, def).is_some()
 }
 
 impl Sim {
@@ -497,7 +553,7 @@ impl Sim {
             if self.warp_shape_on(u) {
                 // no ramp: not begun yet, or loaded from a snapshot that stored none
                 let phase = if phase == WARP_OUT { WarpPhase::Leaving } else { WarpPhase::AtWarp };
-                return Some(WarpRow { id, phase, ramp_start: self.tick, ramp_len: 0, stretch });
+                return Some(WarpRow { id, phase, ramp_start: self.clock, ramp_len: 0, stretch });
             }
             let leaving = phase == WARP_OUT;
             let (len, done) = crate::kinematics::warp_ramp(&u.stats, u.speed, !leaving);
@@ -508,7 +564,7 @@ impl Sim {
             } else {
                 (WarpPhase::AtWarp, len)
             };
-            Some(WarpRow { id, phase, ramp_start: self.tick.saturating_sub(u64::from(started)), ramp_len: len, stretch })
+            Some(WarpRow { id, phase, ramp_start: self.clock.saturating_sub(u64::from(started)), ramp_len: len, stretch })
         }).collect()
     }
 
@@ -562,9 +618,12 @@ impl Sim {
         // is not established.) Seatless sims (bench, legacy) are omniscient, as
         // their views are.
         let seats = !self.players.is_empty();
-        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick).shared };
+        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         for (id, tid) in attacks {
+            if db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
+                continue;
+            }
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };
             let cloaked = !seats && t.flags.contains(crate::view::UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner);
             let visible = !seats || seen.iter().find(|(p, _)| *p == u.owner).is_some_and(|(_, ids)| ids.binary_search(&tid).is_ok());
@@ -660,7 +719,11 @@ impl Sim {
                 self.attack_mode(id).map_or(goal, |mode| {
                     plan.face = None;
                     plan.cap = Some(combat);
-                    Some(pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t))
+                    Some(if mode == AttackMode::Cloverleaf && db.profile() == sta_content::Profile::Sta2Classic {
+                        cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                    } else {
+                        pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t)
+                    })
                 })
             } else {
                 goal

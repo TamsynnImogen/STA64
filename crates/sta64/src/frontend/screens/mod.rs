@@ -26,7 +26,7 @@ mod data;
 mod mod_actions;
 mod mod_manager;
 pub mod frame;
-mod preview;
+pub(crate) mod preview;
 mod presets;
 pub mod stock;
 #[cfg(test)]
@@ -221,6 +221,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<ScreensConfig>()
             .init_resource::<Settings>()
             .init_resource::<crate::ui::profile::UiPreference>()
+            .init_resource::<preview::PreviewCache>()
             .init_resource::<SelectedMod>()
             .init_resource::<ActiveMod>()
             .init_resource::<Browse>()
@@ -259,18 +260,19 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::WidgetPaint)
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .init_resource::<crate::frontend::campaign::shell_art::ShellArt>()
-            .add_systems(Update, (crate::frontend::campaign::shell_art::load_art, crate::frontend::campaign::shell_art::sync_dropdown_skins)
+            .init_resource::<crate::frontend::shell_art::ShellArt>()
+            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_dropdown_skins)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .before(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .add_systems(Update, (crate::frontend::campaign::shell_art::sync_backdrop, crate::frontend::campaign::shell_art::sync_advanced_backdrop, crate::frontend::campaign::shell_art::paint_buttons, crate::frontend::campaign::shell_art::sync_options_sliders)
+            .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .after(crate::frontend::campaign::rebuild)
+                .after(crate::frontend::lobby::rebuild)
                 .after(stock::paint_main_menu)
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, stock::a2_options::play_sound_preview
@@ -656,6 +658,7 @@ fn on_settings(
     window_size_fields: Query<(), With<view::WindowSizeSelect>>,
     msaa_fields: Query<(), With<view::MsaaSelect>>,
     hud_fit_fields: Query<(), With<view::HudFitSelect>>,
+    render_scale_fields: Query<(), With<view::RenderScaleSelect>>,
     windowed_fields: Query<(), With<view::WindowedMode>>,
     mut settings: ResMut<Settings>,
     mut ui_preference: ResMut<crate::ui::profile::UiPreference>,
@@ -692,6 +695,9 @@ fn on_settings(
         if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
         }
+        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
+            settings.render_scale = scale;
+        }
         if window_size_fields.get(c.entity).is_ok()
             && let Some(&size) = WindowSize::ALL.get(c.index)
         {
@@ -719,7 +725,7 @@ fn rebuild(
     stock_box: Res<stock::StockBox>,
     options: (Res<stock::controls::ControlsDraft>, Res<stock::controls::ControlsRender>),
     strings: Option<Res<crate::ui::i18n::Strings>>,
-    campaigns: Option<Res<crate::frontend::campaign::Campaigns>>,
+    (campaigns, log): (Option<Res<crate::frontend::campaign::Campaigns>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
 ) {
     let (settings, graphics) = presentation;
     let (controls, controls_render) = options;
@@ -731,6 +737,6 @@ fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected };
+    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected, admirals_log: log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_last) };
     view::spawn(&mut commands, *screen.get(), &ctx, camera.map(|c| c.0));
 }

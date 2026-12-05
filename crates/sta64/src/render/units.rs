@@ -530,6 +530,31 @@ struct CachedUnitModel {
     shield: Option<ShieldHull>,
 }
 
+impl UnitModels {
+    pub(crate) fn for_deployment(&mut self, vfs: &sta_vfs::Vfs, name: &str) -> Option<(String, Arc<Model>)> {
+        let key = name.to_ascii_lowercase();
+        let cached = self.get(vfs, key.trim_end_matches(".sod"))?;
+        Some((cached.path, cached.model))
+    }
+
+    fn get(&mut self, vfs: &sta_vfs::Vfs, key: &str) -> Option<CachedUnitModel> {
+        self.models.entry(key.to_owned()).or_insert_with(|| {
+            let (path, format) = sta_assets::find_model(vfs, key)?;
+            match sta_assets::load_model(vfs, &path, format) {
+                Ok(model) => {
+                    let bounds = model.bounds();
+                    let shield = bounds.and_then(|bounds| ShieldHull::from_model(&model, bounds));
+                    Some(CachedUnitModel { path, model: Arc::new(model), bounds, shield })
+                }
+                Err(error) => {
+                    warn!("{error}");
+                    None
+                }
+            }
+        }).clone()
+    }
+}
+
 /// Build the model of every root that [`NeedsModel`], in the owner's team
 /// colour, with the damage-state nodes present (hidden by [`show_damage`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -570,25 +595,7 @@ pub(crate) fn attach_models(
         let def = moons.moon_for(&vfs.0, &content.0, def, sim.map_or(0, |s| s.0.0 as u64)).unwrap_or(def);
         let override_model = build_visual.and_then(crate::render::build_visuals::BuildVisual::model_override);
         let key = override_model.unwrap_or(&def.model).to_ascii_lowercase().trim_end_matches(".sod").to_owned();
-        let found = models
-            .models
-            .entry(key.clone())
-            .or_insert_with(|| {
-                sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| {
-                    match sta_assets::load_model(&vfs.0, &path, fmt) {
-                        Ok(model) => {
-                            let bounds = model.bounds();
-                            let shield = bounds.and_then(|bounds| ShieldHull::from_model(&model, bounds));
-                            Some(CachedUnitModel { path, model: Arc::new(model), bounds, shield })
-                        }
-                    Err(err) => {
-                        warn!("{err}");
-                        None
-                        }
-                    }
-                })
-            })
-            .clone();
+        let found = models.get(&vfs.0, &key);
         let Some(CachedUnitModel { path, model, bounds, shield }) = found else {
             warn!("unit model unavailable: id={:?} odf={} model={key}", sim.map(|s| s.0), def.odf);
             continue;
@@ -684,6 +691,13 @@ pub(crate) fn attach_models(
         if override_model.is_some() {
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
+        }
+        if !partial && let Some(overlay) = def.overlay_model.as_deref()
+            && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
+        {
+            ctx.model_key = path;
+            ctx.damaged = false;
+            model_scene::spawn_with_odf(&mut ctx, &model, e, &def.raw);
         }
         if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::map::BackgroundObject);
@@ -817,8 +831,8 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
     }
 }
 
-/// The pitch (sine above the plane) and scale of `id` from the Armada I wormhole rows of the two
-/// views around the frame (#1481): a gate takes its opening scale, uniformly; a craft in a gate's
+/// The pitch (sine above the plane) and scale of `id` from the stock wormhole rows of the two
+/// views around the frame: a gate takes its opening scale, uniformly; a craft in a gate's
 /// queue is drawn nose along its spline, `stretch` times longer along its forward axis and
 /// `1 / stretch` across it (read from the executable, static, and measured). `None` for anything
 /// else. A craft that changed gates since the last view is not blended across the two.

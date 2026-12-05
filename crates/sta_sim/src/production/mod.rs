@@ -156,7 +156,7 @@ pub struct Production {
 
 #[derive(Default)]
 pub(crate) struct Completions {
-    pub evolved: Vec<(EntityId, EntityId)>,
+    pub replaced_builders: Vec<(EntityId, EntityId)>,
     pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
@@ -329,6 +329,10 @@ impl Production {
         self.rallies.remove_entity(id);
     }
 
+    pub(crate) fn replace_rally_entity(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        self.rallies.replace_entity(old, new, db);
+    }
+
     pub(crate) fn repair_rally(
         &self, db: &ContentDb, units: &Entities, yard: EntityId, bounds: Option<(Vec3, Vec3)>,
     ) -> Option<Vec3> {
@@ -424,6 +428,7 @@ impl Production {
         at: Option<Vec3>,
         bounds: Option<&(Vec3, Vec3)>,
         regions: &[sta_content::Region],
+        retained: &[site::Bounds],
     ) -> bool {
         let Some(b) = units.get(builder) else {
             return false;
@@ -494,8 +499,7 @@ impl Production {
                             && Some(u.id) != parent_planet
                             && u.kind != EntityKind::Projectile
                     })
-                    .filter(|u| db.unit(u.def).is_some())
-                    .map(|u| site::unit_bounds(db, u.def, u.pos));
+                    .filter_map(|u| site::obstacle_bounds(db, u.def, u.pos));
                 let reserved = self
                     .deploys
                     .iter()
@@ -518,7 +522,8 @@ impl Production {
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)
-                        .chain(regions.iter().filter_map(site::region_bounds)),
+                        .chain(regions.iter().filter_map(site::region_bounds))
+                        .chain(retained.iter().copied()),
                 )
                 .is_err()
                 {
@@ -593,6 +598,9 @@ impl Production {
         slot: u32,
         job: BuildQueueId,
     ) -> bool {
+        if db.unit(builder.def).is_some_and(|def| def.fleet_policy.lock_queue) {
+            return false;
+        }
         let Some(queue) = self.queues.get_mut(builder.id) else { return false; };
         let slot = slot as usize;
         if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner) {
@@ -622,7 +630,8 @@ impl Production {
         for &id in ids {
             if units
                 .get(id)
-                .is_some_and(|u| !player.is_player() || u.owner == player)
+                .is_some_and(|u| !player.is_player() || (u.owner == player
+                    && !db.unit(u.def).is_some_and(|def| def.fleet_policy.lock_queue)))
             {
                 self.drop_queue(db, eco, id);
                 self.drop_deploy(db, eco, id);
@@ -689,6 +698,7 @@ impl Production {
             let (pos, heading, yard_def) = (y.pos, y.heading, y.def);
             let builder = db.unit(yard_def);
             let evolves = builder.is_some_and(sta_content::UnitDef::is_evolver);
+            let single_use = builder.is_some_and(|def| db.is_single_use_yard(def));
             let portal = builder.and_then(|d| db.launch_wormhole(d));
             let q = self.queues.get_mut(yard).expect("listed");
             if let Some(head) = q.first_mut()
@@ -756,8 +766,12 @@ impl Production {
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
-                        if evolves {
-                            completed.evolved.push((yard, id));
+                        if evolves || single_use {
+                            completed.replaced_builders.push((yard, id));
+                        }
+                        if single_use {
+                            self.drop_queue(db, eco, yard);
+                            continue;
                         }
                     }
                 }

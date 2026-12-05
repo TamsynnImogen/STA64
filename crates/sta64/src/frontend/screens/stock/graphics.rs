@@ -51,6 +51,7 @@ pub enum GraphicsPart {
     Resolution,
     AntiAliasing,
     HudLayout,
+    RenderScale,
     Renderer,
     Monitor,
     Toggles,
@@ -141,6 +142,14 @@ pub(super) fn hud_layout(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
     let refs: Vec<_> = fits.iter().map(String::as_str).collect();
     let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
     (dropdown(t, &refs, picked, width), view::HudFitSelect)
+}
+
+pub(super) fn render_scale(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+    use crate::render::render_scale::RenderScale;
+    let scales = RenderScale::ALL.map(|scale| trf("3D scale: {0}", &[&tr(scale.label())]));
+    let refs: Vec<_> = scales.iter().map(String::as_str).collect();
+    let picked = RenderScale::ALL.iter().position(|&scale| scale == s.render_scale).unwrap_or(0);
+    (dropdown(t, &refs, picked, width), view::RenderScaleSelect)
 }
 
 pub(super) fn shadows(s: &Settings, info: &GraphicsInfo) -> bool {
@@ -238,15 +247,22 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
         if let Some(post_aa) = &info.post_aa {
             c.spawn(caption(t, &trf("{0} post-processing AA overrides MSAA.", &[post_aa])));
         }
-        // One row: the label is part of each choice ("HUD layout: Centred"); the note beside it
-        // says the option has no effect on the LCARS interface.
+        // One row: the label is part of each choice ("HUD layout: Centred", "3D scale: Automatic"); the note
+        // beside the first (where there is room) says it has no effect on the LCARS interface.
         c.spawn((
             GraphicsPart::HudLayout,
             Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), align_items: AlignItems::Center, column_gap: Val::Px(t.gap), ..default() },
         ))
         .with_children(|f| {
             f.spawn((Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() }, children![hud_layout(t, s, selector_w)]));
-            f.spawn(caption(t, &tr("Stock HUD only")));
+            if wide {
+                f.spawn(caption(t, &tr("Stock HUD only")));
+            }
+            f.spawn((
+                GraphicsPart::RenderScale,
+                Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() },
+                children![render_scale(t, s, selector_w)],
+            ));
         });
         info_row(c, t, GraphicsPart::Renderer, &tr("Renderer"), &info.renderer);
         info_row(c, t, GraphicsPart::Monitor, &tr("Game monitor"), &info.monitor);

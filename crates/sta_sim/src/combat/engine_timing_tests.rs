@@ -118,6 +118,33 @@ fn toggle_pd(st: EntityId) -> Command {
     )
 }
 
+#[test]
+fn fleet_ops_intercepts_only_listed_ordnance_and_scans_past_the_first_hit() {
+    use sta_content::{Lookup, Profile};
+
+    let fixture = pd_db(false, true);
+    let profile = Profile::FleetOps4;
+    let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+    for unit in fixture.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.kind == sta_content::WeaponKind::Projectile {
+            weapon.ordnance_name = Some("fixture_torpedo".into());
+        }
+        if weapon.ordnance_defence {
+            weapon.ordnance_defence_targets = Some(Lookup {
+                base: Fixed::ZERO,
+                rows: vec![(Arc::from("fixture_torpedo.odf"), Fixed::ONE)].into(),
+            });
+        }
+        builder = builder.weapon(weapon);
+    }
+    let (mut sim, boats, station) = pd_scene(builder.build().unwrap(), 2);
+    let (intercepts, _) = run(&mut sim, boats, station, 0, 200);
+    assert!(intercepts.windows(2).any(|ticks| ticks[0] == ticks[1]), "{intercepts:?}");
+}
+
 /// PD `Fired` ticks and `Hit` ticks on the station over `ticks` ticks, the
 /// PD switched on at tick `on_at` and the boats ordered to attack at 0.
 fn run(sim: &mut Sim, boats: Vec<EntityId>, st: EntityId, on_at: u64, ticks: u64) -> (Vec<u64>, Vec<u64>) {

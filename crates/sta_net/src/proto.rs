@@ -93,7 +93,13 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 52 appends `Order::StopTransport`, Order tag 25, and marks the Armada I transporter rule changes
 /// (#1551).
 /// 53 uses snapshot format 73 and appends priority repair, attack patterns and resource exchange.
-pub const PROTOCOL_VERSION: u16 = 53;
+/// 54 appends `Edit::ScriptPause`, tag 52, and uses snapshot format 74 for the script pause (#1576).
+/// 55 appends Stand Down, changes alpha combat rules and uses snapshot format 75.
+/// 56 uses snapshot format 76 for Fleet Operations experience and promotions.
+/// 57 uses snapshot format 77 for Fleet Operations carriers, yards, and cannon target history.
+/// 58 adds Fleet Operations gifts and a cease-fire edit, and uses snapshot format 78 for
+/// retained footprints, cease-fire timing, and replacement log identity.
+pub const PROTOCOL_VERSION: u16 = 58;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1818,6 +1824,11 @@ mod tests {
         }
     }
 
+    /// `Edit::ScriptPause`, Edit tag 52 (protocol 54): the golden covers it.
+    fn script_pause_sample(seq: u32) -> Command {
+        Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::ScriptPause(true)) }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1933,6 +1944,7 @@ mod tests {
                 resource_grant_sample(7),
                 wormhole_sample(8),
                 region_sample(9),
+                script_pause_sample(10),
             ],
             schedule: vec![
                 Scheduled {
@@ -2242,7 +2254,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 53);
+        assert_eq!(PROTOCOL_VERSION, 58);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2250,9 +2262,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 53: the header carries the number,
+    /// Pinned with protocol 58: the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x526e_000c_fe44_922a;
+    const GOLDEN: u64 = 0x0f9f_2b05_7380_9d96;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

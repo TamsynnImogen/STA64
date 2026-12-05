@@ -25,7 +25,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 73);
+    assert_eq!(FORMAT_VERSION, 78);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,6 +42,11 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
+    let before_match = chain::legacy(&bytes, chain::FLEET_MATCH, PRE_FLEET_MATCH_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_match, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_fleet_ops = chain::legacy(&bytes, chain::FLEET_OPS, PRE_FLEET_OPS_STATE_FORMAT);
+    let migrated = Sim::from_snapshot(&before_fleet_ops, sim.content.clone()).unwrap();
+    assert_eq!(migrated.snapshot(), bytes);
     for (record, format) in [
         (chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT),
         (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT),
@@ -173,4 +178,37 @@ fn format_60_snapshot_upgrades_with_fresh_watches() {
     for _ in 0..30 {
         loaded.step(&[]);
     }
+}
+
+#[test]
+fn saves_older_than_the_command_policy_entries_load_on_content_that_now_has_them() {
+    // Content built the same way, with or without a unit that opts out of the combat patterns.
+    let content = |attack_modes_off: bool| {
+        let base = sta_content::fake::db();
+        let mut builder = sta_content::ContentDb::builder();
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            unit.attack_modes_off = attack_modes_off && unit.odf == "fx_cruiser";
+            builder = builder.unit(unit);
+        }
+        std::sync::Arc::new(builder.build().unwrap())
+    };
+    let (before, after) = (content(false), content(true));
+    assert_ne!(before.hash(), after.hash(), "the opt-out is digested");
+    let sim = Sim::from_setup(&crate::setup::GameSetup {
+        seed: 3,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: before,
+        players: Vec::new(),
+        options: Default::default(),
+    });
+    let bytes = sim.snapshot();
+    for (record, format) in [(chain::REPAIR_MOTIONS, PRE_PARITY_FORMAT), (chain::BELTS, PRE_ASTEROID_BELTS_FORMAT)] {
+        let old = chain::legacy(&bytes, record, format);
+        Sim::from_snapshot(&old, Some(after.clone())).unwrap_or_else(|e| panic!("format {format}: {e:?}"));
+    }
+    assert!(matches!(Sim::from_snapshot(&bytes, Some(after)), Err(SnapshotError::ContentMismatch { .. })));
 }

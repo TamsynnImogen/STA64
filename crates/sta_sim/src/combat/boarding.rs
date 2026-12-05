@@ -542,7 +542,7 @@ impl Sim {
             }
         }
         for &id in &ids {
-            self.transports.rows.insert(id, TransportRow { target, next_pulse: self.tick, attack });
+            self.transports.rows.insert(id, TransportRow { target, next_pulse: self.clock, attack });
         }
         true
     }
@@ -568,6 +568,7 @@ impl Sim {
         }
         let units: &[EntityId] = match order {
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -599,11 +600,11 @@ impl Sim {
         let ids: Vec<EntityId> = self.transports.rows.keys().copied().collect();
         for id in ids {
             let Some(row) = self.transports.rows.get(&id).copied() else { continue };
-            if self.tick >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
+            if self.clock >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
                 self.transports.rows.remove(&id);
             }
         }
-        let due = self.transports.parties.partition_point(|p| p.arrive <= self.tick);
+        let due = self.transports.parties.partition_point(|p| p.arrive <= self.clock);
         let arriving: Vec<Party> = self.transports.parties.drain(..due).collect();
         self.transports.reset_seq();
         for party in arriving {
@@ -642,7 +643,7 @@ impl Sim {
         let race = self.unit_race(carrier).unwrap_or("").to_owned();
         // Armada I's carrier keeps its shields (no such key, S).
         let drops = !rules.armada1 && drops_shields(cdef);
-        let tick = self.tick;
+        let tick = self.clock;
         if enemy {
             self.transports.hold(target, TARGET_HOLD, tick + shield_hold(tdef, rules));
         } else if drops {
@@ -763,6 +764,7 @@ impl Sim {
 
     /// The unit's order becomes Stop (as a capture leaves it).
     pub(crate) fn stop_order(&mut self, id: EntityId) {
+        self.specials.cancel_fleet_ram(id);
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.movement.clear_waypoints(id);

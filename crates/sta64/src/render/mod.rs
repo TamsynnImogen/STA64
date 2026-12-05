@@ -30,6 +30,7 @@ pub mod planet;
 pub mod post;
 pub mod profile;
 pub mod quality;
+pub mod render_scale;
 pub mod reveal;
 pub mod rock;
 pub mod shader_shadow;

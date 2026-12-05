@@ -299,6 +299,16 @@ pub(super) fn spawn_impacts(
     let stock_hits = super::stock_hull_hits::stock_hull_hits(profile.as_deref(), effects.as_deref());
     for SimMsg(ev) in msgs.read() {
         match ev {
+            SimEvent::GroundImpact { weapon, at } => {
+                let Some(db) = content.as_ref().map(|c| &*c.0) else { continue };
+                let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref()) else { continue };
+                if let (Some(queue), Some(definition)) = (explosions.as_mut(), db.explosions().explosion(&ground.explosion))
+                    && let Some(request) = super::stock_explosions::with_definition(db, definition, EntityId::NONE,
+                        to_bevy(at.to_f32()), Vec3::Z, ground.radius.to_f32(), clock.now() * TICK_HZ as f64)
+                {
+                    queue.0.push(request);
+                }
+            }
             SimEvent::Dying { id, .. } => {
                 dying.0.insert(*id);
             }
@@ -352,6 +362,19 @@ pub(super) fn spawn_impacts(
                     let seen = now.or_else(|| link.prev().unit(*target).map(|u| (link.prev(), u, 0.0)));
                     seen.is_some_and(|(view, u, taken)| super::stock_shield_hits::a1_flash(&c.0, view, u, *weapon, taken))
                 });
+                let authored_fx = content.as_ref().and_then(|c| {
+                    let db = &*c.0;
+                    let gun = db.weapon(*weapon)?;
+                    let impact = if *shield > sta_sim::Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }?;
+                    let definition = db.explosions().explosion(impact)?;
+                    let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
+                    let radius = gun.look.radius.unwrap_or(8.0).max(1.0);
+                    super::stock_explosions::with_definition(db, definition, *target, spot, dir, radius, clock.now() * TICK_HZ as f64)
+                });
+                if let (Some(queue), Some(request)) = (explosions.as_mut(), authored_fx) {
+                    queue.0.push(request);
+                    continue;
+                }
                 if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
@@ -403,9 +426,10 @@ pub(super) fn spawn_impacts(
                     Transform::from_translation(s.pos),
                 ));
             }
-            SimEvent::Destroyed { id, by, .. } => {
+            SimEvent::Destroyed { id, by, cause } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
+                if matches!(cause, sta_sim::Removal::YardFragmented | sta_sim::Removal::YardDisassembled) { continue; }
                 let p = s.pos;
                 let born = clock.now() * TICK_HZ as f64;
                 let self_destruct = |db: &sta_content::ContentDb, def| {

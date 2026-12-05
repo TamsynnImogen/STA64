@@ -259,14 +259,17 @@ fn on_start(
 }
 
 /// Loading: the loading screen first, then the build, then in.
+#[allow(clippy::too_many_arguments)]
 fn drive_load(
     active: Option<ResMut<ActiveMatch>>,
     link: Option<Res<SimLink>>,
     browser: Option<ResMut<MapBrowser>>,
-    progress: Option<ResMut<LoadProgress>>,
+    mut progress: Option<ResMut<LoadProgress>>,
     mut next: ResMut<NextState<AppState>>,
     mut notices: MessageWriter<Notice>,
     editor_load: Option<Res<crate::editor::EditorLoad>>,
+    mut deployment: Option<ResMut<crate::frontend::deployment::Deployment>>,
+    time: Option<Res<Time<Real>>>,
 ) {
     if editor_load.is_some() {
         return;
@@ -275,11 +278,23 @@ fn drive_load(
         next.set(AppState::FrontEnd);
         return;
     };
-    m.frames += 1;
+    m.frames = m.frames.saturating_add(1);
     if !m.requested {
-        if m.frames >= LEAD_FRAMES {
+        let lead = if let Some(deployment) = &mut deployment {
+            m.frames >= 2 && deployment.map_prepared()
+        } else {
+            m.frames >= LEAD_FRAMES
+        };
+        if lead {
             m.requested = true;
             m.frames = 0;
+            if let (Some(deployment), Some(progress)) = (&deployment, &mut progress)
+                && deployment.prepared_in_background()
+            {
+                progress.report(&LoadReport::finished(LoadStage::MapConvert));
+                progress.report(&LoadReport::finished(LoadStage::SimSetup));
+                progress.report(&LoadReport::counts(LoadStage::Assets, 0, 1));
+            }
             if let Some(mut b) = browser {
                 // The map view builds the map `index` names when `dirty`.
                 if let Some(i) = b.maps.iter().position(|n| *n == m.setup.map.name) {
@@ -301,16 +316,21 @@ fn drive_load(
         }
         return;
     }
-    if link.is_some() {
+    if let Some(link) = link {
         if let Some(mut p) = progress {
             if !p.is_complete() {
                 for stage in LoadStage::ALL {
                     p.report(&LoadReport::finished(stage));
                 }
             }
-            if p.is_active() {
+            if deployment.is_none() && p.is_active() {
                 return;
             }
+        }
+        if let Some(mut deployment) = deployment
+            && !deployment.advance(&link, time.as_deref().map_or(0.0, Time::elapsed_secs_f64))
+        {
+            return;
         }
         info!("start: {} loaded", m.setup.map.name);
         next.set(AppState::InGame);
@@ -329,10 +349,12 @@ fn drive_load(
 }
 
 /// F10 leaves the match at any time; Enter or Esc once it is decided.
-fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
     (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
     mut leave: MessageWriter<LeaveMatch>,
+    log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
 ) {
+    if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
     let (Some(keys), Some(link)) = (keys, link) else { return };
     // A mission ends by its script, not by elimination.
     let decided = mission.is_none() && editor.is_none() && document.is_none() && verdict(link.curr(), link.player()).is_some();

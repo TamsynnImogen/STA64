@@ -8,10 +8,9 @@
 //! [`Grade::Measured`] are the design coordinates Refit (the user's own first-party
 //! mod, `ui/MENUS.md` and its `menus/screens/`) measured on Armada II's running
 //! screens: Game Setup's table, map window and bottom row, and the single player
-//! cards. The main menu is an authored arrangement. Everything marked [`Grade::Arranged`] is a
+//! cards. The main navigation follows the Fleet Ops main form. Everything marked [`Grade::Arranged`] is a
 //! choice of ours made to fit the controls this front end has (our own look, our own
-//! widgets); it is not measured. Fleet Operations' and Armada I's screens are **not
-//! measured**: the same regions are used for every game until they are.
+//! widgets). These frontend regions are shared across compatible mounts.
 //!
 //! **Fit.** The screen is a box of the design's shape, as large as the window allows,
 //! with its aspect clamped to 4:3 .. 16:9 and centred, so a 21:9 window gets a 16:9
@@ -33,6 +32,8 @@ pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
 pub enum Grade {
     /// Measured on the stock Armada II screen (Refit's bench), design pixels.
     Measured,
+    /// Read from the original control definitions or shell constructors.
+    Executable,
     /// Our arrangement; the stock screen's own value is not measured.
     Arranged,
 }
@@ -50,6 +51,10 @@ pub struct Region {
 const fn m(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Measured }
 }
+const fn e(x: f32, y: f32, w: f32, h: f32) -> Region {
+    Region { x, y, w, h, grade: Grade::Executable }
+}
+
 const fn a(x: f32, y: f32, w: f32, h: f32) -> Region {
     Region { x, y, w, h, grade: Grade::Arranged }
 }
@@ -99,13 +104,13 @@ pub enum Slot {
     MainMultiplayer,
     MainMapEditor,
     MainOptions,
-    MainReplayIntro,
     MainCredits,
     MainExit,
     MainMods,
     // Single player.
     Card(usize),
     SpLoad,
+    SpLog,
     SpBack,
     // Game setup (Instant Action).
     SetupTitle,
@@ -202,28 +207,29 @@ pub fn region(slot: Slot) -> Region {
         next - COL_X[i] - 10.0
     };
     match slot {
-        // Main menu: our own left-aligned list. The 1920x1080 reference informs
-        // the arrangement, but these design-space regions are not stock measurements.
+        // Fleet Ops' main form places these in one column over its 1200x900
+        // picture. Keep the centerline and pitch, with taller hit targets.
         Slot::MainKicker => a(64.0, 128.0, 250.0, 23.0),
-        Slot::MainTitle => a(63.0, 85.0, 680.0, 105.0),
-        Slot::MainDivider => a(64.0, 190.5, 122.0, 1.0),
-        Slot::MainSinglePlayer => main_row(0),
-        Slot::MainInstantAction => main_row(1),
-        Slot::MainMultiplayer => main_row(2),
-        Slot::MainMapEditor => main_row(3),
-        Slot::MainMods => main_row(4),
-        Slot::MainOptions => main_row(5),
-        Slot::MainReplayIntro => main_row(6),
-        Slot::MainCredits => main_row(7),
-        Slot::MainExit => main_row(8),
+        Slot::MainTitle => a(62.0, 20.0, 620.0, 73.0),
+        Slot::MainDivider => a(311.0, 98.0, 122.0, 2.0),
+        Slot::MainSinglePlayer => fleet_row(348.0),
+        Slot::MainInstantAction => fleet_row(389.0),
+        Slot::MainMultiplayer => fleet_row(432.0),
+        Slot::MainOptions => fleet_row(474.0),
+        Slot::MainMapEditor => fleet_row(516.0),
+        Slot::MainCredits => fleet_row(558.0),
+        Slot::MainExit => fleet_row(600.0),
+        // STA64's mod picker sits apart from the reference navigation.
+        Slot::MainMods => a(32.0, 548.0, 170.0, 29.0),
         // Single player: four cards in the quadrants the stock panels use (art rectangles
         // measured; clipped above the footer here), the footer below.
         Slot::Card(0) => m(24.0, 16.0, 330.0, 205.0),
         Slot::Card(1) => m(436.0, 22.0, 310.0, 216.0),
         Slot::Card(2) => a(24.0, 338.0, 330.0, 200.0),
         Slot::Card(_) => a(431.0, 340.0, 322.0, 198.0),
-        Slot::SpBack => a(5.0, 562.0, 192.0, 32.0),
-        Slot::SpLoad => a(576.0, 560.0, 200.0, 34.0),
+        Slot::SpBack => e(28.0, 562.0, 192.0, 32.0),
+        Slot::SpLoad => e(600.0, 562.0, 172.0, 32.0),
+        Slot::SpLog => a(300.0, 562.0, 200.0, 32.0),
         // Game setup.
         Slot::SetupTitle => a(26.0, 8.0, 750.0, 40.0),
         Slot::HeadControl => a(COL_X[0], 76.0, col_w(0), 34.0),
@@ -251,8 +257,8 @@ pub fn region(slot: Slot) -> Region {
         Slot::LoadSettings => a(628.0, 374.0, 135.0, 37.0),
         Slot::Advanced => a(483.0, 414.0, 280.0, 37.0),
         // The footer is anchored below both panels.
-        Slot::SetupBack => a(11.0, 568.0, 192.0, 32.0),
-        Slot::Launch => a(616.0, 568.0, 172.0, 32.0),
+        Slot::SetupBack => e(11.0, 568.0, 192.0, 32.0),
+        Slot::Launch => e(616.0, 568.0, 172.0, 32.0),
         Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
@@ -263,8 +269,8 @@ pub fn region(slot: Slot) -> Region {
         Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
         // The Options artwork frames the categories and their settings panel.
         Slot::OptionsTitle | Slot::OptionsPageTitle => a(100.0, 16.0, 600.0, 30.0),
-        Slot::OptionsBody => a(80.0, 73.0, 640.0, 450.0),
-        Slot::OptionsBack => a(5.0, 562.0, 192.0, 32.0),
+        Slot::OptionsBody => a(100.0, 60.0, 600.0, 470.0),
+        Slot::OptionsBack => e(5.0, 562.0, 192.0, 32.0),
         Slot::OptionsEntry(i) => a(203.0, 178.0 + i as f32 * 64.0, 399.0, 30.0),
         Slot::MapPickerList => a(216.5, 188.0, 367.0, 219.0),
         Slot::MapPickerAccept => a(213.5, 416.0, 127.0, 22.0),
@@ -318,8 +324,9 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
     }
 }
 
-fn main_row(index: usize) -> Region {
-    a(72.0, 199.0 + index as f32 * (110.0 / 3.0), 285.0, 32.0)
+fn fleet_row(y: f32) -> Region {
+    let center = 557.0 * (2.0 / 3.0);
+    e(center - 92.0, y * (2.0 / 3.0), 184.0, 24.0)
 }
 
 fn row(col: usize, i: usize) -> Region {

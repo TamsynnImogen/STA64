@@ -691,10 +691,7 @@ fn the_main_menu_opens_the_multiplayer_screen() {
     let off: Vec<_> = app.world_mut().query::<(&Placed, &crate::ui::theme::WidgetState)>()
         .iter(app.world()).filter(|(_, state)| **state == crate::ui::theme::WidgetState::Disabled)
         .map(|(placed, _)| placed.0).collect();
-    assert_eq!(off.len(), 2);
-    for slot in [Slot::MainReplayIntro, Slot::MainCredits] {
-        assert!(off.contains(&slot), "{slot:?} is unavailable");
-    }
+    assert_eq!(off, [Slot::MainCredits]);
     let multiplayer = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
         .find(|(_, act)| **act == Act::Goto(Screen::Multiplayer)).unwrap().0;
     crate::ui::theme::click(app.world_mut(), multiplayer);

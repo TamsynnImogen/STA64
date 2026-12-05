@@ -423,10 +423,10 @@ impl Economy {
         player: PlayerId,
         ids: &[EntityId],
         node: EntityId,
-    ) -> bool {
+    ) -> Vec<EntityId> {
         let Some(n) = units.get(node).filter(|n| n.kind == EntityKind::Resource
             && db.unit(n.def).is_none_or(EntityKind::mineable_def)) else {
-            return false;
+            return Vec::new();
         };
         let res = node_resource(db, n.def);
         let mut ids: Vec<EntityId> = ids
@@ -465,7 +465,7 @@ impl Economy {
                 },
             );
         }
-        !ids.is_empty()
+        ids
     }
 
     /// Send a newly built station's free freighter to its nearest usable node.

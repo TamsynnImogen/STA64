@@ -15,7 +15,8 @@ use crate::frontend::screens::{Col, OptionsPage, Screen, ScreenRoot, ScreensConf
 use crate::ui::{gui_sprites::GuiButton, profile::UiProfile, theme::{DropdownSkin, Fill, Slider, Theme, UiButton, WidgetState}};
 use crate::viewer::Mounted;
 
-// The Armada II shell opens these stems (executable, static).
+// The Fleet Ops main form and Armada II shell open these stems (static).
+pub(crate) const MAIN_PICTURE: &str = "bitmaps/main/mainbkgr";
 pub(crate) const STOCK_A2_SINGLE_PLAYER_PICTURE: &str = "bitmaps/single/singleplay";
 pub(crate) const STOCK_A2_MISSION_LIST_PICTURE: &str = "bitmaps/missionselect/missionselectbg";
 pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
@@ -24,15 +25,19 @@ pub(crate) const ADVANCED_PICTURE: &str = "bitmaps/multisetup/advanced/advancebk
 const MAP_PICKER_PICTURE: &str = "bitmaps/multisetup/mapselect/mapselectbkg";
 pub(crate) const OPTIONS_PICTURE: &str = "bitmaps/backgrounds/optionsbg";
 // Sound requests the shared connection-screen bitmap (executable, static).
-const SOUND_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
+const CONNECTION_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
+const LOBBY_PICTURE: &str = "bitmaps/multisetup/multiplaysetupbkg";
 const SLIDER_DIRECTORY: &str = "bitmaps/sharedbuttons/sliders";
 
 /// Armada II's DrawTransparentBitmap keys this color (executable, static).
 const SHELL_COLOR_KEY: [u8; 3] = [255, 0, 255];
+const OPAQUE_BACKDROP_ALPHA: f32 = 0.27;
+const KEYED_BACKDROP_ALPHA: f32 = 0.65;
 const EXTENSIONS: [&str; 3] = ["png", "bmp", "tga"];
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ShellButton {
+    Main,
     Left,
     Center,
     Right,
@@ -63,6 +68,7 @@ impl ShellButton {
     /// Button state stems (normal, hover, down, disabled) in the mounted art.
     fn stems(self) -> [&'static str; 4] {
         match self {
+            Self::Main => ["button1", "button1_hoover", "button1_down", "button1_disabled"],
             Self::Left => ["largeleft", "largeleft_high", "largelefth", ""],
             Self::Center => ["largecenter", "largecenter_high", "largecenterh", ""],
             Self::Right => ["largeright", "largeright_high", "largerighth", ""],
@@ -82,24 +88,39 @@ impl ShellButton {
 
 fn backdrop_stem(screen: Screen) -> Option<&'static str> {
     Some(match screen {
+        Screen::Main => MAIN_PICTURE,
         Screen::SinglePlayer => STOCK_A2_SINGLE_PLAYER_PICTURE,
         Screen::Missions => STOCK_A2_MISSION_LIST_PICTURE,
         Screen::Setup | Screen::Advanced => SETUP_PICTURE,
-        Screen::MapSelect => MAP_PICKER_PICTURE,
+        Screen::MapSelect | Screen::MapEditorPicker => MAP_PICKER_PICTURE,
         Screen::Settings | Screen::SettingsPage(_) => OPTIONS_PICTURE,
-        _ => return None,
+        Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => CONNECTION_PICTURE,
+        Screen::Lobby => LOBBY_PICTURE,
+        Screen::Briefing | Screen::Debrief | Screen::ModSelect => return None,
     })
 }
+
+struct BackdropImage {
+    image: Handle<Image>,
+    opacity: f32,
+}
+
+/// An optional, separate mount used only to resolve shell pictures and buttons.
+#[derive(Resource)]
+pub(crate) struct ShellArtSource(pub Vfs);
 
 /// Resolved files, including absences, are cached for the current mount.
 #[derive(Resource, Default)]
 pub(crate) struct ShellArt {
-    backdrops: HashMap<&'static str, Option<Handle<Image>>>,
+    backdrops: HashMap<&'static str, Option<BackdropImage>>,
     dropdowns: HashMap<Col, DropdownSkin>,
     buttons: HashMap<ShellButton, [Option<Handle<Image>>; 4]>,
     slider: Option<[Option<Handle<Image>>; 2]>,
     sound_page: bool,
+    sound_backdrop: Option<Option<BackdropImage>>,
     enabled: bool,
+    using_override: bool,
+    overlay_mount: bool,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +168,10 @@ fn decode(path: &str, ext: &str, data: &[u8]) -> Option<Rgba> {
     }
 }
 
-fn read(vfs: &Vfs, stem: &str) -> Option<Rgba> {
-    let mut choices: Vec<_> = EXTENSIONS.iter().filter_map(|&ext| {
+fn read(vfs: &Vfs, stem: &str) -> Option<(Rgba, &'static str)> {
+    // The stock Armada II main-menu BMP shares the Fleet Ops PNG stem.
+    let extensions = if stem == MAIN_PICTURE { &["png"][..] } else { &EXTENSIONS };
+    let mut choices: Vec<_> = extensions.iter().filter_map(|&ext| {
         let path = format!("{stem}.{ext}");
         let (layer, source) = vfs.resolve(&path)?;
         Some((layer, source, path, ext))
@@ -157,7 +180,7 @@ fn read(vfs: &Vfs, stem: &str) -> Option<Rgba> {
     choices.sort_by_key(|(layer, ..)| *layer);
     choices.into_iter().find_map(|(layer, source, path, ext)| {
         let bytes = vfs.read_from(layer, source).ok()?;
-        decode(&path, ext, &bytes)
+        decode(&path, ext, &bytes).map(|rgba| (rgba, ext))
     })
 }
 
@@ -188,43 +211,52 @@ fn apply_shell_key(rgba: &mut Rgba) -> bool {
     keyed
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{apply_shell_key, decode};
-    use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
-    use std::io::Cursor;
-
-    #[test]
-    fn png_uses_authored_alpha_or_the_shell_key_for_rgb() {
-        let load = |image: DynamicImage| {
-            let mut bytes = Cursor::new(Vec::new());
-            image.write_to(&mut bytes, ImageFormat::Png).unwrap();
-            decode("shell.png", "png", bytes.get_ref()).unwrap()
-        };
-        let rgb = RgbImage::from_raw(2, 1, vec![255, 0, 255, 0, 0, 0]).unwrap();
-        let mut keyed = load(rgb.into());
-        assert!(apply_shell_key(&mut keyed));
-        assert_eq!(keyed.pixels, [0, 0, 0, 0, 0, 0, 0, 255]);
-
-        let rgba = RgbaImage::from_raw(2, 1, vec![255, 0, 255, 255, 50, 75, 100, 120]).unwrap();
-        let mut authored = load(rgba.into());
-        assert!(!apply_shell_key(&mut authored));
-        assert_eq!(authored.pixels, [255, 0, 255, 255, 50, 75, 100, 120]);
+fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, images: &mut Assets<Image>) -> Option<BackdropImage> {
+    let (mut rgba, extension) = read(vfs, stem)?;
+    let authored = rgba.has_alpha && rgba.pixels.chunks_exact(4).any(|pixel| pixel[3] != 255);
+    // The legacy menu BMPs use black for the space around the drawn panels.
+    // Leave that part of the live scene clear and blend the drawn surfaces over it.
+    let keyed = overlay && !authored
+        && extension == "bmp"
+        && matches!(stem, SETUP_PICTURE | ADVANCED_PICTURE | OPTIONS_PICTURE | MAP_PICKER_PICTURE);
+    let mut cutout = false;
+    if keyed {
+        for pixel in rgba.pixels.chunks_exact_mut(4) {
+            if pixel[..3] == [0, 0, 0] {
+                pixel[3] = 0;
+                cutout = true;
+            }
+        }
     }
-}
-
-fn load_backdrop(vfs: &Vfs, stem: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
-    let mut rgba = read(vfs, stem)?;
-    apply_shell_key(&mut rgba);
-    Some(upload(rgba, images))
+    if !overlay {
+        apply_shell_key(&mut rgba);
+    }
+    let native_panel = options_sound || matches!(stem, SETUP_PICTURE | ADVANCED_PICTURE | OPTIONS_PICTURE | MAP_PICKER_PICTURE);
+    let opacity = if authored || (!overlay && native_panel) {
+        1.0
+    } else if cutout {
+        KEYED_BACKDROP_ALPHA
+    } else {
+        OPAQUE_BACKDROP_ALPHA
+    };
+    Some(BackdropImage {
+        image: upload(rgba, images),
+        opacity,
+    })
 }
 
 fn load_button(vfs: &Vfs, directory: &str, stem: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
     if stem.is_empty() {
         return None;
     }
-    let mut rgba = read(vfs, &format!("{directory}/{stem}"))?;
-    apply_shell_key(&mut rgba);
+    let (mut rgba, _) = read(vfs, &format!("{directory}/{stem}"))?;
+    // The original uses fixed fuchsia transparency for the shell button mask.
+    for pixel in rgba.pixels.chunks_exact_mut(4) {
+        if pixel[..3] == [255, 0, 255] {
+            // Clear hidden RGB too, so filtering along a cutout cannot tint the edge.
+            pixel.fill(0);
+        }
+    }
     Some(upload(rgba, images))
 }
 
@@ -332,7 +364,7 @@ pub(crate) fn drawn_under(profile: Option<&UiProfile>) -> bool {
 }
 
 pub(crate) fn load_art(
-    mounted: Option<Res<Mounted>>,
+    mounts: (Option<Res<Mounted>>, Option<Res<ShellArtSource>>),
     images: Option<ResMut<Assets<Image>>>,
     profile: Option<Res<UiProfile>>,
     cfg: Res<ScreensConfig>,
@@ -340,6 +372,7 @@ pub(crate) fn load_art(
     data: Res<crate::frontend::screens::ScreenData>,
     mut art: ResMut<ShellArt>,
 ) {
+    let (mounted, override_art) = mounts;
     let enabled = cfg.layout == ScreenLayout::Stock && drawn_under(profile.as_deref());
     let (Some(mounted), Some(mut images), true) = (mounted, images, enabled) else {
         if art.enabled {
@@ -348,26 +381,33 @@ pub(crate) fn load_art(
         return;
     };
     let screen = *screen.get();
-    if mounted.is_changed() {
+    let override_art = override_art.filter(|_| native_panel(screen));
+    let overlay_mount = matches!(profile.as_deref(), Some(UiProfile::FleetOps));
+    if mounted.is_changed() || art.using_override != override_art.is_some() || art.overlay_mount != overlay_mount
+        || override_art.as_ref().is_some_and(|source| source.is_changed())
+    {
         *art = ShellArt::default();
     }
     art.enabled = true;
+    art.using_override = override_art.is_some();
+    art.overlay_mount = overlay_mount;
+    let sources = override_art.iter().map(|source| (&source.0, true)).chain([(&mounted.0, overlay_mount)]);
+    let mut backdrop = |stem, options_sound| sources.clone().find_map(|(vfs, overlay)| load_backdrop(vfs, stem, overlay, options_sound, &mut images));
     if let Some(stem) = backdrop_stem(screen) {
-        art.backdrops.entry(stem).or_insert_with(|| load_backdrop(&mounted.0, stem, &mut images));
+        art.backdrops.entry(stem).or_insert_with(|| backdrop(stem, false));
     }
     if screen == Screen::Advanced {
-        art.backdrops.entry(ADVANCED_PICTURE)
-            .or_insert_with(|| load_backdrop(&mounted.0, ADVANCED_PICTURE, &mut images));
+        art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
+    }
+    art.sound_page = screen == Screen::SettingsPage(OptionsPage::Sound)
+        && data.content.profile() == sta_content::Profile::Sta2Classic;
+    if art.sound_page {
+        art.sound_backdrop.get_or_insert_with(|| backdrop(CONNECTION_PICTURE, true));
     }
     if screen == Screen::Setup {
         for col in [Col::Control, Col::Race, Col::Team] {
             art.dropdowns.entry(col).or_insert_with(|| dropdown_skin(&mounted.0, col, &mut images));
         }
-    }
-    art.sound_page = screen == Screen::SettingsPage(OptionsPage::Sound)
-        && data.content.profile() == sta_content::Profile::Sta2Classic;
-    if art.sound_page {
-        art.backdrops.entry(SOUND_PICTURE).or_insert_with(|| load_backdrop(&mounted.0, SOUND_PICTURE, &mut images));
     }
     if matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics))
         && art.slider.is_none()
@@ -375,22 +415,21 @@ pub(crate) fn load_art(
         // STANDARD_SLIDER's track and the installed horizontal tab artwork.
         art.slider = Some(["slider", "slidetab"].map(|stem| load_button(&mounted.0, SLIDER_DIRECTORY, stem, &mut images)));
     }
-    if !paint_shell_buttons(screen) {
-        return;
-    }
+    let buttons: &[ShellButton] = if screen == Screen::Main { &[ShellButton::Main] } else { &ShellButton::SUBMENU };
     let extra: &[ShellButton] = match screen {
         Screen::Setup => &ShellButton::SETUP,
         Screen::SettingsPage(OptionsPage::Graphics) => &[ShellButton::OptionsBack, ShellButton::OptionsToggle],
         Screen::Settings | Screen::SettingsPage(_) => &[ShellButton::OptionsBack],
         _ => &[],
     };
-    for &button in ShellButton::SUBMENU.iter().chain(extra) {
-        art.buttons.entry(button).or_insert_with(|| {
-            button.stems().map(|stem| load_button(&mounted.0, button.directory(), stem, &mut images))
-        });
+    for &button in buttons.iter().chain(extra) {
+        art.buttons.entry(button).or_insert_with(|| button.stems().map(|stem| {
+            sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), stem, &mut images))
+        }));
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_backdrop(
     mut commands: Commands,
     screen: Res<State<Screen>>,
@@ -402,7 +441,7 @@ pub(crate) fn sync_backdrop(
     mut frames: Query<&mut Visibility, With<ShellFallbackFrame>>,
 ) {
     let screen = *screen.get();
-    let layer = art.sound_page.then(|| art.backdrops.get(SOUND_PICTURE).and_then(Option::as_ref)).flatten()
+    let layer = art.sound_page.then(|| art.sound_backdrop.as_ref().and_then(Option::as_ref)).flatten()
         .or_else(|| backdrop_stem(screen).and_then(|stem| art.backdrops.get(stem)).and_then(Option::as_ref));
     let parent = roots.iter().find(|(_, mark)| mark.0 == screen).map(|(root, _)| {
         children.iter_descendants(root).find(|id| boxes.contains(*id)).unwrap_or(root)
@@ -410,7 +449,7 @@ pub(crate) fn sync_backdrop(
     let mut exists = false;
     for (id, mark, node, link) in &backdrops {
         if !exists && mark.0 == screen && parent == Some(link.parent())
-            && layer.is_some_and(|want| node.image == *want)
+            && layer.is_some_and(|want| node.image == want.image)
         {
             exists = true;
         } else {
@@ -426,15 +465,17 @@ pub(crate) fn sync_backdrop(
             let p = crate::frontend::screens::stock::layout::A2_MAP_PANEL;
             let design = crate::frontend::screens::stock::layout::DESIGN;
             (100.0 * p.x / design.x, 100.0 * p.y / design.y, 100.0 * p.w / design.x, 100.0 * p.h / design.y)
-        } else if screen == Screen::MapSelect {
-            (21.0, 13.0, 58.0, 74.0)
         } else {
-            (0.0, 0.0, 100.0, 100.0)
+            match screen {
+                Screen::Missions => (4.0, 4.0, 47.0, 92.0),
+                Screen::MapSelect | Screen::MapEditorPicker => (21.0, 13.0, 58.0, 74.0),
+                _ => (0.0, 0.0, 100.0, 100.0),
+            }
         };
         let child = commands.spawn((
             ShellBackdrop(screen),
             Name::new("shell backdrop"),
-            backdrop_node(layer),
+            panel_node(layer),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(x),
@@ -457,6 +498,10 @@ fn backdrop_node(layer: &Handle<Image>) -> ImageNode {
     }
 }
 
+fn panel_node(layer: &BackdropImage) -> ImageNode {
+    ImageNode { color: Color::WHITE.with_alpha(layer.opacity), ..backdrop_node(&layer.image) }
+}
+
 pub(crate) fn sync_advanced_backdrop(
     mut commands: Commands,
     art: Res<ShellArt>,
@@ -469,9 +514,9 @@ pub(crate) fn sync_advanced_backdrop(
                 background.0 = Color::NONE;
             }
             match current {
-                Some(mut image) if image.image != *layer => *image = backdrop_node(layer),
+                Some(mut image) if image.image != layer.image => *image = panel_node(layer),
                 None => {
-                    commands.entity(entity).insert(backdrop_node(layer));
+                    commands.entity(entity).insert(panel_node(layer));
                 }
                 _ => {}
             }
@@ -486,7 +531,7 @@ pub(crate) fn sync_advanced_backdrop(
     }
 }
 
-fn paint_shell_buttons(screen: Screen) -> bool {
+fn native_panel(screen: Screen) -> bool {
     matches!(screen, Screen::Setup | Screen::Advanced | Screen::MapSelect | Screen::Settings | Screen::SettingsPage(_))
 }
 
@@ -496,8 +541,9 @@ fn button_for(screen: Screen, slot: Option<Slot>) -> ShellButton {
         Some(Slot::SpLoad | Slot::Launch) => ShellButton::Right,
         Some(Slot::Advanced) => ShellButton::Wide,
         _ => match screen {
-            Screen::MapSelect => ShellButton::SmallLeft,
-            Screen::Settings => ShellButton::Wide,
+            Screen::Main => ShellButton::Main,
+            Screen::Missions | Screen::MapSelect | Screen::MapEditorPicker => ShellButton::SmallLeft,
+            Screen::Multiplayer | Screen::HostGame | Screen::JoinGame | Screen::Settings => ShellButton::Wide,
             _ => ShellButton::Center,
         },
     }
@@ -533,9 +579,6 @@ pub(crate) fn paint_buttons(
     theme: Res<Theme>,
 ) {
     for (root, screen) in &roots {
-        if !paint_shell_buttons(screen.0) {
-            continue;
-        }
         for entity in children.iter_descendants(root) {
             let Ok((state, kind, parent, current, mut bg, supplied)) = buttons.get_mut(entity) else { continue };
             if current.is_some() && !supplied {
@@ -585,5 +628,30 @@ pub(crate) fn paint_buttons(
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_shell_key, decode};
+    use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
+    use std::io::Cursor;
+
+    #[test]
+    fn png_uses_authored_alpha_or_the_shell_key_for_rgb() {
+        let load = |image: DynamicImage| {
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+            decode("shell.png", "png", bytes.get_ref()).unwrap()
+        };
+        let rgb = RgbImage::from_raw(2, 1, vec![255, 0, 255, 0, 0, 0]).unwrap();
+        let mut keyed = load(rgb.into());
+        assert!(apply_shell_key(&mut keyed));
+        assert_eq!(keyed.pixels, [0, 0, 0, 0, 0, 0, 0, 255]);
+
+        let rgba = RgbaImage::from_raw(2, 1, vec![255, 0, 255, 255, 50, 75, 100, 120]).unwrap();
+        let mut authored = load(rgba.into());
+        assert!(!apply_shell_key(&mut authored));
+        assert_eq!(authored.pixels, [255, 0, 255, 255, 50, 75, 100, 120]);
     }
 }

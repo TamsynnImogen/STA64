@@ -113,6 +113,41 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     let mut r = Reader { odf, file: &file, warnings };
 
     d.race = r.text("race").unwrap_or_default();
+    if profile == crate::Profile::FleetOps4 {
+        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        d.fleet_policy = FleetUnitPolicy {
+            ignore_interface: r.flag("ignoreInterface") == Some(true),
+            ignored_target: r.flag("ignoredAsTarget") == Some(true),
+            neutral_appearance: r.flag("perceivedNeutral") == Some(true),
+            excluded_from_victory: r.flag("IamGameToTheDeathCondition") == Some(false),
+            keep_research: r.flag("destroyMeWithResearchStation") == Some(false),
+            lock_queue: r.flag("allowBuildQueuePop") == Some(false),
+            no_footprint: r.flag("createFootprint") == Some(false),
+            keep_footprint: r.flag("destroyFootprint") == Some(false),
+            gift_allowed: r.flag("giveIsAllowed"),
+        };
+        d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
+        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+        let required_xp = r.fixed("nextRankXP");
+        let promotion = r.text("nextRankClass").map(|name| stem(&name))
+            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+            .map(|odf| PromotionDef {
+                odf,
+                required_xp,
+                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+                crew: r.fixed("rankUpCrew"),
+            });
+        if level > 0 || worth_xp > Fixed::ZERO {
+            d.rank = Some(RankDef { level, worth_xp, promotion });
+        }
+    }
+    if profile == crate::Profile::Sta2Classic && d.class.0 == "colony" {
+        d.cleansing_weapon = odf.i64("cleansingWeaponIndex")
+            .filter(|&slot| (0..255).contains(&slot))
+            .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
+            .map(|name| stem(&name));
+    }
     if d.class.0 == "trading_station" {
         // Armada II's executable defaults: 15 units/s and ten percent profit.
         let transfer_rate = r.num("cargoTransferRate").unwrap_or(15.0).max(0.0);
@@ -242,10 +277,28 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     });
     d.repair.can_shipyard_repair = r.flag("canShipyardRepair");
     d.repair.repairs_shields = r.flag("repairsShields");
+    if class.eq_ignore_ascii_case("shipyard") {
+        d.repair.allied_upgrade = r.text("alliedRepairUpgrade").map(|name| crate::odf::stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
+    }
+    if class.eq_ignore_ascii_case("fighter") {
+        d.fighter = Some(crate::def::FighterDef {
+            carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
+            operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
+            clears_fog: r.flag("clearsFog").or_else(|| r.flag("clearFog")).unwrap_or(true),
+        });
+    }
+    if class.eq_ignore_ascii_case("buildyard") {
+        d.yard_vanish = odf.i64("vanishEffect").and_then(|mode| u8::try_from(mode).ok()).unwrap_or(0);
+    }
+    if class.eq_ignore_ascii_case("pod") {
+        d.yard_research = r.flag("isResearchedByYard") == Some(true);
+    }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
     d.repair.decommission_facility = r.flag("decommissionFacility");
     let fraction = |r: &mut Reader, key: &str| odf.raw(key).map(|_| r.fixed(key).max(Fixed::ZERO).min(Fixed::from_int(1_000)));
+    d.attack_modes_off = r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -271,10 +324,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         if weapon.is_empty() || weapon.eq_ignore_ascii_case("null") {
             continue;
         }
-        let node = odf
-            .raw(&format!("weaponHardPoints{n}"))
-            .and_then(|h| words(h).into_iter().next())
-            .unwrap_or_else(|| "root".to_owned());
+        let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
+        let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
+        if profile == crate::Profile::FleetOps4 && nodes.len() > 1 {
+            d.mount_nodes.push((n, nodes));
+        }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs
         // only limit a weapon wherever it is mounted (`restrictFireArc`, `fireArc`).
         let arc_key = format!("STA64_fireArc{n}");
@@ -511,6 +565,13 @@ mod tests {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);
         (d, w)
+    }
+
+    #[test]
+    fn only_a_zero_combat_key_turns_the_attack_modes_off() {
+        assert!(unit("classLabel = \"craft\"\ncombat = 0\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\ncombat = 1\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\n").0.attack_modes_off);
     }
 
     #[test]

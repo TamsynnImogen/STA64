@@ -784,6 +784,8 @@ pub struct Settings {
     pub graphics_detail: Option<u8>,
     pub shadows: Option<bool>,
     pub bloom: Option<bool>,
+    /// The resolution the 3D view is drawn at (#1141); the HUD, text and menus keep the window's.
+    pub render_scale: crate::render::render_scale::RenderScale,
     /// Explicit LCARS presentation override; false leaves the game/mod default in control.
     pub lcars_ui: bool,
     /// How the stock-look HUD sits on a window whose aspect differs from its sheet (ADR 0008 H7).
@@ -801,11 +803,12 @@ pub struct Settings {
     /// The Armada II stock HUD's cinematic window shows its live picture (default on). Off: the window area shows its
     /// still picture and the second render stops (read from the executable, static; the original's performance option).
     pub cinematic_window: bool,
+    pub(crate) deployment: super::super::deployment::Options,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, deployment: Default::default() }
     }
 }
 

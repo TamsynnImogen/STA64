@@ -80,6 +80,12 @@ impl Movement {
         self.courses.remove(id);
     }
 
+    pub(crate) fn transfer_course(&mut self, old: EntityId, new: EntityId) {
+        if let Some(course) = self.courses.remove(old) {
+            self.courses.insert(new, course);
+        }
+    }
+
     /// Drop the queued legs of `id`, keeping its formation.
     pub(crate) fn clear_waypoints(&mut self, id: EntityId) {
         self.edit(id, |c| c.waypoints.clear());

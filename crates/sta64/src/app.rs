@@ -102,6 +102,8 @@ pub enum Opponent {
 pub struct LaunchConfig {
     pub install_root: Option<PathBuf>,
     pub active_mod: Option<String>,
+    /// Optional install supplying artwork for Instant Action and Options.
+    pub shell_art_root: Option<PathBuf>,
     pub view: Option<String>,
     /// `--view` was given (with or without a model): the model viewer instead of the front end.
     pub viewer: bool,
@@ -179,6 +181,7 @@ Usage: sta64 [options]
 
   --install-root <path>    Armada II / Fleet Operations install (default: next to the executable)
   --mod <name>             mod to mount on top of the install
+  --shell-art-root <path>  use another Armada II install's artwork for Instant Action and Options
   --view [<model>]         model viewer (without any mode flag, the front end opens)
   --map [<map>]            fly around a map; without a name, the map browser
   --seat <n>               with --map: play seat n (orders for its units only, its fog and shroud drawn)
@@ -265,6 +268,10 @@ impl LaunchConfig {
             match a.as_str() {
                 "--install-root" => cfg.install_root = value(&mut args).map(PathBuf::from),
                 "--mod" => cfg.active_mod = value(&mut args),
+                "--shell-art-root" => match value(&mut args) {
+                    Some(path) => cfg.shell_art_root = Some(PathBuf::from(path)),
+                    None => cfg.unknown.push("--shell-art-root (needs an install path)".into()),
+                },
                 "--view" => {
                     cfg.viewer = true;
                     cfg.view = value(&mut args);

@@ -6,7 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
-use crate::world::{Entities, EntityKind, Fnv, Table};
+use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
@@ -119,6 +119,93 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
+        if db.profile() != sta_content::Profile::FleetOps4 { return; }
+        let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
+        let mut used = vec![false; old_def.hardpoints.len()];
+        for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
+            if !db.weapon(new_mount.weapon.key).is_some_and(|weapon| weapon.preserve_status) { continue; }
+            let Some(from) = old_def.hardpoints.iter().enumerate()
+                .position(|(i, mount)| !used[i] && mount.weapon.key == new_mount.weapon.key) else { continue };
+            used[from] = true;
+            self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
+            let special_slot = |def, mount| specials_indexed(db, def)
+                .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+            if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
+                self.specials.copy_preserved_a2(source.id, new, from, to);
+            }
+        }
+    }
+
+    fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
+        let new_vessel = self.units.get(new).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
+        if matches!(source.kind, EntityKind::Craft | EntityKind::Station) && new_vessel {
+            self.autonomy.copy_to(source.id, new);
+            self.edit_alert(new, self.alert_of(source.id));
+        }
+        let Some(unit) = self.units.get_mut(new) else { return };
+        unit.hull[0] = scaled(source.hull, unit.hull);
+        let old_shields = source.shields.view();
+        let faces = if unit.shields.directional { 4 } else { 1 };
+        for (face, old) in old_shields.iter().take(faces).enumerate() {
+            unit.shields.now[face] = scaled(*old, [unit.shields.now[face], unit.shields.max]);
+        }
+        if let (Some(old), Some(crew)) = (source.crew, &mut unit.crew) {
+            crew[0] = scaled(old, *crew);
+        }
+        if let Some(energy) = energy && let Some(pool) = db.unit(unit.def).and_then(crate::specials::energy_def) {
+            let transferred = scaled(energy, [pool.max, pool.max]);
+            self.specials.set_energy(&self.units, db, new, transferred);
+        }
+    }
+
+    /// Rank promotion replaces one vessel with its authored class, without a
+    /// construction admission or a weapon activation. The clean hook passes
+    /// the current order, name, relative stats and group to its replacement.
+    pub(crate) fn promote_vessel(&mut self, db: &ContentDb, id: EntityId, key: ContentKey) -> Option<EntityId> {
+        let source = self.units.get(id)?.clone();
+        let next = db.unit(key)?;
+        let kind = EntityKind::of_def(next);
+        if kind != source.kind || !matches!(kind, EntityKind::Craft | EntityKind::Station) {
+            return None;
+        }
+        let capacity = db.unit(source.def).and_then(crate::specials::energy_def).map_or(Fixed::ZERO, |pool| pool.max);
+        let energy = self.specials.energy_of(id).unwrap_or(capacity);
+        let new = self.spawn_unqueued_def(key, source.owner, source.pos, source.heading)?;
+        self.copy_preserved_weapons(db, &source, new);
+        self.copy_replacement_stats(db, &source, new, Some([energy, capacity]));
+        if let Some(race) = self.attrs.race(id).map(str::to_owned) {
+            self.attrs.set_race(new, &race);
+        }
+        if let Some(name) = self.switches.get(id).name {
+            self.apply_switch_edit(&crate::command::Edit::Name(new, name));
+        }
+        if let Some(mode) = self.attack_modes.get(id).copied() {
+            self.attack_modes.insert(new, mode);
+        }
+        if kind == EntityKind::Craft {
+            let vessel = self.units.get_mut(new).expect("newly promoted vessel");
+            vessel.target = source.target;
+            vessel.speed = source.speed;
+            vessel.omega = source.omega;
+            self.movement.transfer_course(id, new);
+            self.groups.replace_member(id, new, &self.units);
+            self.scripted.replace_actor(id, new);
+        }
+        let vessel = self.units.get(new).expect("newly promoted vessel");
+        self.production.replace_rally_entity(id, vessel, db);
+        self.recrew.transfer(id, vessel, db);
+        self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
+        self.dying.replace_attacker(id, new);
+        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        self.fleet_ops4.replace_carrier(id, new);
+        self.retire(id);
+        self.events.push(SimEvent::Replaced { old: id, new, select: true });
+        self.push_build_items(new);
+        Some(new)
+    }
+
     pub(crate) fn order_replacements(
         &mut self, db: &ContentDb, player: PlayerId, ids: &[EntityId], slot: u8, target: Target,
     ) -> bool {
@@ -131,6 +218,12 @@ impl Sim {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
             let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            if db.profile() == sta_content::Profile::FleetOps4 && !weapon.fleet_policy.override_subsystem
+                && (source.flags.contains(UnitFlags::WEAPONS_OFF)
+                    || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
+            {
+                continue;
+            }
             accepted |= self.execute_replacement(db, id, index, weapon, target, true);
         }
         accepted
@@ -212,7 +305,7 @@ impl Sim {
             Target::None => source.pos,
         };
         let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
-        if manual && self.tick < mount.ready {
+        if manual && self.clock < mount.ready {
             return false;
         }
         mount.children.retain(|&child| self.units.get(child).is_some_and(|u| u.owner == source.owner));
@@ -277,6 +370,7 @@ impl Sim {
                 at
             };
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, source.heading) else { continue };
+            self.copy_preserved_weapons(db, &source, new);
             self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
             let new_vessel = self.units.get(new).is_some_and(|unit| {
                 matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
@@ -285,25 +379,7 @@ impl Sim {
                 self.attrs.set_race(new, race);
             }
             if options.transfer_stats {
-                if matches!(source.kind, EntityKind::Craft | EntityKind::Station) && new_vessel {
-                    self.autonomy.copy_to(id, new);
-                    self.edit_alert(new, self.alert_of(id));
-                }
-                if let Some(unit) = self.units.get_mut(new) {
-                    unit.hull[0] = scaled(source.hull, unit.hull);
-                    let old_shields = source.shields.view();
-                    let faces = if unit.shields.directional { 4 } else { 1 };
-                    for (face, old) in old_shields.iter().take(faces).enumerate() {
-                        unit.shields.now[face] = scaled(*old, [unit.shields.now[face], unit.shields.max]);
-                    }
-                    if let (Some(old), Some(new)) = (source.crew, &mut unit.crew) {
-                        new[0] = scaled(old, *new);
-                    }
-                }
-                if !options.reset_energy && let Some(pool) = db.unit(key).and_then(crate::specials::energy_def) {
-                    let transferred = scaled([energy, energy_capacity], [pool.max, pool.max]);
-                    self.specials.set_energy(&self.units, db, new, transferred);
-                }
+                self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
             }
             if options.reset_crew && let Some(crew) = self.units.get_mut(new).and_then(|unit| unit.crew.as_mut()) {
                 crew[0] = crew[1];
@@ -327,6 +403,11 @@ impl Sim {
             spawned.push(new);
         }
         let Some(&last) = spawned.last() else { return false };
+        if db.profile() == sta_content::Profile::FleetOps4 {
+            for (i, &new) in spawned.iter().enumerate() {
+                self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+            }
+        }
         if manual {
             for (slot, cost) in costs.into_iter().enumerate() {
                 if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }
@@ -339,7 +420,7 @@ impl Sim {
             self.specials.set_energy(&self.units, db, id, energy);
         }
         if options.keep_owner {
-            mount.ready = self.tick.saturating_add(weapon.refire);
+            mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
                 mount.children.extend(spawned.iter().copied());
             }
@@ -348,6 +429,7 @@ impl Sim {
             if self.units.get(last).is_some_and(|unit| unit.kind == EntityKind::Craft) {
                 self.weapons.retarget_replacement_shots(id, last);
             }
+            self.fleet_ops4.replace_carrier(id, last);
             self.retire(id);
         }
         // Mode 0 transfers an existing selection to the first result. Mode 2

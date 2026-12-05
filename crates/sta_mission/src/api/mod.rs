@@ -286,7 +286,7 @@ pub(crate) struct Ctx {
     pub label_gaps: label_gap::LabelGaps,
     pub ai_requests_taken: usize,
     pub playback: Playback,
-    /// The view tick each object last fired a weapon (`A1.InAttackMode`).
+    /// The game clock tick each object last fired a weapon (`A1.InAttackMode`).
     pub last_fired: BTreeMap<EntityId, u64>,
     /// Presentation requests a script made with a start delay (a fade's `delay`), by the view
     /// tick they are due: queued as `Edit::Present` at the first update on or after it (LUA-17).

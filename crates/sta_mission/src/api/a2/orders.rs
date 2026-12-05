@@ -629,9 +629,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let from = e.ctx.borrow().placed(unit.id, unit.pos);
         let dir = (to.x - from.x, to.z - from.z);
         if dir == (Fixed::ZERO, Fixed::ZERO) {
-            // The engine builds a facing from a zero-length direction (not finite);
-            // STA64 keeps the facing and counts the call.
-            e.ctx.borrow_mut().unsupported("A2.PointAt: the unit is at the target (the engine's facing is not finite there)");
+            if ov == 0 {
+                // A unit at the path's point, as after `SetPosition` to the same path: the engine
+                // aims from the model's centre, which lies a little off the point, so the unit
+                // takes a facing along that offset and plays on (measured). STA64 has no model
+                // centre: the unit keeps its facing, and the call counts as carried out.
+                return nothing();
+            }
+            // Pointed at itself: the engine's facing and location are no longer finite there
+            // (measured); STA64 keeps the facing and counts the call.
+            e.ctx.borrow_mut().unsupported("A2.PointAt: the unit is pointed at itself (the engine's facing is not finite there)");
             return nothing();
         }
         let heading = dir;

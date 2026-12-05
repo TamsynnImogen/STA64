@@ -779,7 +779,7 @@ fn the_conversion_controls_keep_their_regions_in_every_window_and_scale() {
 // Shell art (#931): authored pictures, generated here
 // ---------------------------------------------------------------------------
 
-use super::shell_art::ShellBackdrop;
+use crate::frontend::shell_art::ShellBackdrop;
 use crate::frontend::screens::stock::StockBoxNode;
 
 /// The single-player picture's colour and the mission list's: authored, distinct from each other.
@@ -824,8 +824,8 @@ fn authored_mount_for(tag: &str, art: bool, ui_profile: &str) -> PathBuf {
     std::fs::write(dir.join("info.ini"), format!("[Mod]\nUiProfile={ui_profile}\n")).unwrap();
     if art {
         // The paths are the code's own constants, so the test cannot drift from them.
-        let single = dir.join(format!("{}.png", super::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE));
-        let list = dir.join(format!("{}.bmp", super::shell_art::STOCK_A2_MISSION_LIST_PICTURE));
+        let single = dir.join(format!("{}.png", crate::frontend::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE));
+        let list = dir.join(format!("{}.bmp", crate::frontend::shell_art::STOCK_A2_MISSION_LIST_PICTURE));
         std::fs::create_dir_all(single.parent().unwrap()).unwrap();
         std::fs::create_dir_all(list.parent().unwrap()).unwrap();
         image::RgbaImage::from_pixel(8, 6, image::Rgba([SINGLE_RGB[0], SINGLE_RGB[1], SINGLE_RGB[2], 255])).save(single).unwrap();
@@ -877,7 +877,9 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
             let first = kids[0];
             assert!(app.world().get::<ShellBackdrop>(first).is_some(), "{name} {screen:?}: under every control of the box ({b:?})");
             let node = app.world().get::<Node>(first).unwrap();
-            assert_eq!((node.width, node.height), (Val::Percent(100.0), Val::Percent(100.0)), "{name} {screen:?}");
+            let size = if screen == Screen::Missions { (47.0, 92.0) } else { (100.0, 100.0) };
+            assert_eq!((node.width, node.height), (Val::Percent(size.0), Val::Percent(size.1)), "{name} {screen:?}");
+            assert!(app.world().get::<ImageNode>(first).unwrap().color.alpha() < 1.0);
             assert!(app.world().get::<Pickable>(first).is_some_and(|p| !p.should_block_lower && !p.is_hoverable), "{name} {screen:?}: a click goes through");
             // The widget theme under the other profile: no picture.
             let mut cs = fixture(true, None);
@@ -900,9 +902,60 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
 }
 
 #[test]
+fn shell_art_keeps_authored_alpha_and_uses_the_buttons_for_the_current_screen() {
+    use crate::frontend::screens::stock::{Placed, Slot};
+    use crate::frontend::shell_art::{MAIN_PICTURE, SETUP_PICTURE};
+
+    let dir = authored_mount("shell-hybrid", false);
+    let put = |stem: &str, pixels: [[u8; 4]; 2]| {
+        let path = dir.join(format!("{stem}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbaImage::from_raw(2, 1, pixels.into_iter().flatten().collect()).unwrap().save(path).unwrap();
+    };
+    put(MAIN_PICTURE, [[30, 80, 180, 0], [30, 80, 180, 128]]);
+    put(SETUP_PICTURE, [[70, 90, 140, 255]; 2]);
+    put("bitmaps/sharedbuttons/button1", [[255, 0, 255, 255], [19, 24, 35, 255]]);
+    put("bitmaps/sharedbuttons/button1_hoover", [[255, 0, 255, 255], [180, 80, 39, 255]]);
+    put("bitmaps/sharedbuttons/largeright", [[255, 0, 255, 255], [45, 160, 77, 255]]);
+
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    let backdrop = {
+        let mut q = app.world_mut().query_filtered::<&ImageNode, With<ShellBackdrop>>();
+        q.single(app.world()).unwrap().clone()
+    };
+    let data = |app: &App, handle: &Handle<Image>| {
+        app.world().resource::<Assets<Image>>().get(handle).unwrap().data.clone().unwrap()
+    };
+    assert_eq!(backdrop.color.alpha(), 1.0);
+    assert_eq!(data(&app, &backdrop.image), [30, 80, 180, 0, 30, 80, 180, 128]);
+
+    let main = {
+        let mut q = app.world_mut().query::<(Entity, &Placed)>();
+        q.iter(app.world()).find(|(_, p)| p.0 == Slot::MainInstantAction).unwrap().0
+    };
+    let handle = app.world().get::<ImageNode>(main).unwrap().image.clone();
+    assert_eq!(data(&app, &handle), [0, 0, 0, 0, 19, 24, 35, 255]);
+    app.world_mut().entity_mut(main).insert(crate::ui::theme::WidgetState::Hovered);
+    use bevy::ecs::system::RunSystemOnce;
+    app.world_mut().run_system_once(crate::frontend::shell_art::paint_buttons).unwrap();
+    let hovered = app.world().get::<ImageNode>(main).unwrap().image.clone();
+    assert_eq!(data(&app, &hovered), [0, 0, 0, 0, 180, 80, 39, 255]);
+
+    go(&mut app, Screen::Setup);
+    assert_eq!(backdrops(&mut app), vec![(Screen::Setup, [70, 90, 140])]);
+    let handle = {
+        let mut q = app.world_mut().query::<(&Placed, &Children)>();
+        let (_, children) = q.iter(app.world()).find(|(p, _)| p.0 == Slot::Launch).unwrap();
+        app.world().get::<ImageNode>(children[0]).unwrap().image.clone()
+    };
+    assert_eq!(data(&app, &handle), [0, 0, 0, 0, 45, 160, 77, 255]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missing() {
     use crate::frontend::screens::{Act, OptionsPage, stock::Placed};
-    use super::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
+    use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
     use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
 
     let dir = authored_mount("setup-options-art", false);
@@ -997,17 +1050,53 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn separate_shell_art_mount_only_overrides_the_requested_menus() {
+    use crate::frontend::shell_art::{OPTIONS_PICTURE, SETUP_PICTURE, ShellArtSource};
+
+    let game = authored_mount("shell-game-mount", true);
+    let art = authored_mount("shell-art-mount", true);
+    let put = |dir: &Path, stem, rgb| {
+        let path = dir.join(format!("{stem}.bmp"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bmp_of(2, 1, rgb)).unwrap();
+    };
+    put(&game, SETUP_PICTURE, [10, 20, 30]);
+    put(&game, OPTIONS_PICTURE, [40, 50, 60]);
+    put(&art, SETUP_PICTURE, [150, 175, 200]);
+    image::RgbaImage::from_pixel(8, 6, image::Rgba([20, 40, 90, 255]))
+        .save(art.join(format!("{}.png", crate::frontend::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE)))
+        .unwrap();
+    let mut vfs = sta_vfs::Vfs::default();
+    vfs.push_dir("shell".into(), art.clone()).unwrap();
+    let mut app = art_app(&game, false, fixture(true, None), (1600, 1200));
+    app.insert_resource(ShellArtSource(vfs));
+
+    for (screen, rgb) in [
+        (Screen::Setup, [150, 175, 200]),
+        (Screen::Advanced, [150, 175, 200]),
+        (Screen::Settings, [40, 50, 60]),
+        (Screen::SinglePlayer, SINGLE_RGB),
+        (Screen::Setup, [150, 175, 200]),
+    ] {
+        go(&mut app, screen);
+        assert_eq!(backdrops(&mut app), vec![(screen, rgb)]);
+    }
+    std::fs::remove_dir_all(game).unwrap();
+    std::fs::remove_dir_all(art).unwrap();
+}
+
 /// The gate, per profile: the profile the pictures were read for draws them; the mod family draws them as an interim
 /// (not read for that profile: it follows the stock reading; a later reading changes this on purpose); the first game's
 /// stock profile and STA64's own look do not.
 #[test]
 fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod_family_and_not_under_the_first_game_or_the_own_look() {
     use crate::ui::profile::UiProfile;
-    assert!(super::shell_art::drawn_under(Some(&UiProfile::Armada2)));
-    assert!(super::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
-    assert!(!super::shell_art::drawn_under(Some(&UiProfile::Armada1)));
-    assert!(!super::shell_art::drawn_under(Some(&UiProfile::Lcars)));
-    assert!(!super::shell_art::drawn_under(None));
+    assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada2)));
+    assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
+    assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada1)));
+    assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Lcars)));
+    assert!(!crate::frontend::shell_art::drawn_under(None));
     for (tag, profile, drawn) in [("shell-gate-a2", "armada2", true), ("shell-gate-fo", "fleetops", true), ("shell-gate-a1", "armada1", false)] {
         let dir = authored_mount_for(tag, true, profile);
         for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, LIST_RGB)] {

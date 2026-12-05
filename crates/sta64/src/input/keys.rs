@@ -35,6 +35,7 @@ pub enum Action {
     Group(u8),
     /// Stop the selected units.
     Stop,
+    StandDown,
     Move,
     OrdersMenu,
     Repair,
@@ -78,7 +79,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 40] = [
+    pub const ALL: [Action; 41] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -93,6 +94,7 @@ impl Action {
         Action::Group(7),
         Action::Group(8),
         Action::Stop,
+        Action::StandDown,
         Action::Formation(FORM_LINE),
         Action::Formation(FORM_COLUMN),
         Action::Formation(FORM_WEDGE),
@@ -129,6 +131,7 @@ impl Action {
             Action::SelectType => "select_type".into(),
             Action::Group(n) => format!("group{}", n + 1),
             Action::Stop => "stop".into(),
+            Action::StandDown => "stand_down".into(),
             Action::Move => "move".into(),
             Action::OrdersMenu => "orders_menu".into(),
             Action::Repair => "repair".into(),
@@ -194,7 +197,7 @@ const MODIFIERS: [Action; 5] = [
 
 fn needs_shift(action: Action, profile: Profile) -> bool {
     matches!((action, profile), (Action::PriorityRepair, Profile::Sta2Classic | Profile::Fo3 | Profile::Native)
-        | (Action::Decommission | Action::Scout | Action::PointDefence, Profile::Sta1Classic))
+        | (Action::Decommission | Action::Scout | Action::PointDefence | Action::StandDown, Profile::Sta1Classic))
 }
 
 // Installed Input.map action keys, with profile-specific cases in game_keys.
@@ -215,6 +218,7 @@ impl Default for KeyBindings {
         m.insert(Action::CentreModifier, vec![KeyCode::AltLeft, KeyCode::AltRight]);
         m.insert(Action::SelectType, vec![KeyCode::KeyY]);
         m.insert(Action::Stop, vec![KeyCode::KeyS, KeyCode::Space]);
+        m.insert(Action::StandDown, vec![KeyCode::KeyS]);
         for (action, key) in ORDER_KEYS {
             m.insert(action, vec![key]);
         }
@@ -266,7 +270,7 @@ impl KeyBindings {
         let keys = self.keys(action);
         match (action, profile, keys) {
             (PriorityRepair, Sta1Classic, _) => &[],
-            (OrdersMenu, profile, _) if profile != Sta1Classic => &[],
+            (OrdersMenu | StandDown, profile, _) if profile != Sta1Classic => &[],
             (Formation(_), Sta1Classic, _) => &[],
             (PriorityRepair, Fo4 | FleetOps4, [KeyR]) => &[KeyX],
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],
@@ -428,6 +432,19 @@ mod tests {
         assert_eq!(bindings.keys(Action::PointDefence), [KeyCode::KeyO]);
         assert_eq!(bindings.keys(Action::SelectType), [KeyCode::KeyY]);
         assert_eq!(bindings.keys(Action::Stop), [KeyCode::KeyB]);
+    }
+
+    #[test]
+    fn stand_down_and_stop_own_distinct_chords_in_armada_one() {
+        let bindings = KeyBindings::default();
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyS);
+        assert!(bindings.game_just_pressed(Action::Stop, Profile::Sta1Classic, &keys));
+        assert!(!bindings.game_just_pressed(Action::StandDown, Profile::Sta1Classic, &keys));
+        keys.press(KeyCode::ShiftLeft);
+        assert!(!bindings.game_just_pressed(Action::Stop, Profile::Sta1Classic, &keys));
+        assert!(bindings.game_just_pressed(Action::StandDown, Profile::Sta1Classic, &keys));
+        assert!(!bindings.game_just_pressed(Action::StandDown, Profile::Sta2Classic, &keys));
     }
 
     #[test]

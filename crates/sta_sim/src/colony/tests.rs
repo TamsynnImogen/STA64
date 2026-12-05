@@ -135,6 +135,55 @@ fn owner(sim: &Sim, id: EntityId) -> PlayerId {
     sim.unit(id).unwrap().owner
 }
 
+#[test]
+fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
+    use sta_content::{Profile, def::ColonizeBeamDef};
+
+    let fixture = content(true);
+    let mut builder = ContentDb::builder().profile(Profile::Sta2Classic);
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.odf == "fx_colbeam" {
+            weapon.colonize_beam = Some(ColonizeBeamDef { amount: 1000, transfer_ticks: 15, duration: 20, energy_cost: n(10) });
+        }
+        builder = builder.weapon(weapon);
+    }
+    let mut ion = WeaponDef::new("fx_ion", "phaser", WeaponKind::Beam);
+    ion.range = n(600);
+    ion.damage = n(3000);
+    ion.refire = 20;
+    ion.duration = 3;
+    builder = builder.weapon(ion);
+    for mut unit in fixture.units().cloned() {
+        if unit.odf == "fx_borg_colony" {
+            unit.cleansing_weapon = Some("fx_ion".into());
+            unit.special_energy_max = n(50);
+            unit.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_ion"), node: "hp02".into(), arc: None });
+        }
+        builder = builder.unit(unit);
+    }
+    let db = Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()));
+    let mut sim = game(Arc::clone(&db));
+    let borg = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let planet = spawn(&mut sim, "fx_pl_h", PlayerId(1), at(2000, 2200));
+    set_pop(&mut sim, planet, 200);
+    assert!(colonize(&mut sim, 0, borg, planet));
+    run(&mut sim, 20);
+    assert_eq!(owner(&sim, planet), NEUTRAL);
+    for _ in 0..100 {
+        run(&mut sim, 1);
+        if pop(&sim, planet) > Fixed::ZERO { break; }
+    }
+    assert!((Fixed::ONE..n(1000)).contains(&pop(&sim, planet)));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(sim.digest(), restored.digest());
+    run(&mut sim, 40);
+    run(&mut restored, 40);
+    assert_eq!(sim.digest(), restored.digest());
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    assert_eq!(pop(&sim, planet), n(1000));
+    assert!(sim.unit(borg).is_some());
+}
+
 fn close(a: Fixed, b: f64, tolerance: f64) {
     let got = a.to_bits() as f64 / (1u64 << 32) as f64;
     assert!((got - b).abs() <= tolerance, "{got} vs {b}");

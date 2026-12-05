@@ -157,7 +157,7 @@ fn setup_frames(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let body = Color::srgba(0.02, 0.025, 0.055, 0.76);
     if ctx.armada_ii() {
         for r in [scaled(9.0, 39.0, 454.0, 259.0), scaled(475.0, 42.0, 316.0, 248.0), scaled(585.0, 314.0, 205.0, 236.0)] {
-            frame(p, r, body, ctx.theme.accent2).insert(crate::frontend::campaign::shell_art::ShellFallbackFrame);
+            frame(p, r, body, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
         }
         return;
     }
@@ -216,6 +216,10 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 put(p, Slot::Card(i), r, disabled_button(ctx.theme, &cap(ctx, key, fallback), r.width()));
             }
         }
+    }
+    if ctx.admirals_log {
+        let log = region(Slot::SpLog).px(b);
+        put(p, Slot::SpLog, log, (kit_button(ctx.theme, &tr("Admiral’s Log"), log.width()), crate::ui::admirals_log::OpenLog::Last));
     }
     let load = region(Slot::SpLoad).px(b);
     put(p, Slot::SpLoad, load, (kit_button(ctx.theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
@@ -364,7 +368,7 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         static_label(p, position(ctx, b, Slot::MapInfo), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
     }
     frame(p, layout::ADVANCED_PANEL.px(b), t.panel, t.accent)
-        .insert(crate::frontend::campaign::shell_art::AdvancedBackdrop(t.panel));
+        .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
     if !ctx.armada_ii() {
         frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
         frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
@@ -471,7 +475,7 @@ const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed
 
 fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let rect = layout::A2_MAP_PANEL.px(b);
-    frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::campaign::shell_art::ShellFallbackFrame);
+    frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
     let r = position(ctx, b, Slot::MapPickerList);
     let mut theme = ctx.theme.clone();
     theme.list_row_h = (r.height() / 10.0).max(theme.small_size + 4.0);

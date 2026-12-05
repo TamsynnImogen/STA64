@@ -6,7 +6,7 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
 use super::{controls, graphics};
-use crate::frontend::campaign::shell_art::{OptionsDropdown, OptionsSlider, ShellButton};
+use crate::frontend::shell_art::{OptionsDropdown, OptionsSlider, ShellButton};
 use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
 use crate::frontend::screens::{OptionsPage, SettingKey};
 use crate::sim_link::{Bus, PlaySound};
@@ -268,25 +268,31 @@ fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
     at(
         p,
         scale,
-        [90.0, 358.0, 330.0, 21.0],
+        selector(350.0),
+        (graphics::render_scale(&compact, s, control_width), OptionsDropdown),
+    );
+    at(
+        p,
+        scale,
+        [90.0, 393.0, 330.0, 21.0],
         label(t, &tr("Display device")),
     );
     at(
         p,
         scale,
-        [90.0, 379.0, 330.0, 35.0],
+        [90.0, 415.0, 330.0, 35.0],
         graphics::value(t, &info.adapter),
     );
     at(
         p,
         scale,
-        [90.0, 421.0, 330.0, 24.0],
+        [90.0, 457.0, 330.0, 24.0],
         graphics::value(t, &trf("Renderer: {0}", &[&info.renderer])),
     );
     at(
         p,
         scale,
-        [90.0, 447.0, 330.0, 24.0],
+        [90.0, 483.0, 330.0, 24.0],
         graphics::value(t, &trf("Game monitor: {0}", &[&info.monitor])),
     );
 

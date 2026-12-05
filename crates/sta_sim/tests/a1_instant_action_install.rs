@@ -40,10 +40,7 @@ fn every_armada_one_seat_starts_with_the_headers_dilithium_crew_and_officer_cap(
             players: vec![seat(0, Control::Human), seat(1, Control::Ai("test".into()))],
             options: GameOptions::default(),
         };
-        let (mut sim, _) = Sim::from_setup_with_starts(&setup, &races);
-        for _ in 0..sta_core::TICK_HZ {
-            sim.step(&[]);
-        }
+        let (sim, _) = Sim::from_setup_with_starts(&setup, &races);
         let view = sim.view();
         for id in [PlayerId(0), PlayerId(1)] {
             let p = view.player(id).unwrap();

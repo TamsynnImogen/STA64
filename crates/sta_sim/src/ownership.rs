@@ -16,6 +16,69 @@ fn unit_team_change(from: Option<sta_core::TeamId>, to: Option<sta_core::TeamId>
 }
 
 impl Sim {
+    fn gift_recipient(&self, from: PlayerId, to: PlayerId) -> bool {
+        from != to && from.is_player() && to.is_player()
+            && !self.victory.is_eliminated(to)
+            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+            && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(from, to)
+            && self.players.iter().any(|&(id, _)| id == from)
+            && self.players.iter().any(|&(id, _)| id == to)
+    }
+
+    pub(crate) fn gift_units(&mut self, from: PlayerId, to: PlayerId, ids: &[EntityId]) -> bool {
+        if !self.gift_recipient(from, to) { return false; }
+        let Some(db) = self.content.clone() else { return false; };
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut accepted = false;
+        for id in ids {
+            let Some(unit) = self.units.get(id).filter(|u| u.owner == from && !u.is_unfinished()) else { continue };
+            let Some(def) = db.unit(unit.def) else { continue };
+            if !def.fleet_policy.gift_allowed.unwrap_or(unit.kind == EntityKind::Craft && !EntityKind::producer_def(def))
+                || self.specials.stasis(id, self.clock)
+                || !crate::tech::gift_allowed(&db, self, to, def)
+            {
+                continue;
+            }
+            let ordinary_identity = self.perceived_owner(id) == Some(from);
+            if self.transfer_owner(PlayerId::BENCH, id, to) {
+                if ordinary_identity { self.set_perceived_owner(id, to); }
+                accepted = true;
+            }
+        }
+        accepted
+    }
+
+    pub(crate) fn gift_resource(&mut self, from: PlayerId, to: PlayerId, slot: u8, amount: Fixed) -> bool {
+        if !self.gift_recipient(from, to) || amount <= Fixed::ZERO
+            || !self.content.as_deref().is_some_and(|db| db.allows_resource_gift(self.seat_race(from).unwrap_or(""), slot))
+        {
+            return false;
+        }
+        let balances = if slot == 4 {
+            self.economy.crew_of(from).zip(self.economy.crew_of(to))
+        } else {
+            let slot = usize::from(slot);
+            self.economy.stock_of(from).get(slot).copied().zip(self.economy.stock_of(to).get(slot).copied())
+        };
+        let Some((source, destination)) = balances.filter(|(source, _)| *source >= amount) else { return false; };
+        let Some(received) = destination.to_bits().checked_add(amount.to_bits()).map(Fixed::from_bits) else { return false; };
+        if slot == 4 {
+            self.economy.edit_team_crew(from, source - amount);
+            self.economy.edit_team_crew(to, received);
+        } else {
+            let slot = usize::from(slot);
+            let mut give: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(from).try_into().expect("fixed stock slots");
+            let mut take: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(to).try_into().expect("fixed stock slots");
+            give[slot] = source - amount;
+            take[slot] = received;
+            self.economy.set_stock(from, give);
+            self.economy.set_stock(to, take);
+        }
+        true
+    }
+
     pub(crate) fn transfer_owner(&mut self, from: PlayerId, id: EntityId, to: PlayerId) -> bool {
         if from != PlayerId::SCRIPT && from != PlayerId::BENCH {
             return false;
@@ -124,7 +187,7 @@ impl Sim {
                         self.specials.order_cloak(db, &self.units, owner, &[id], true);
                     }
                     crate::specials::SpecialKind::PointDefence if !self.weapons.pd_is_on(id, i) => {
-                        let (tick, units) = (self.tick, &self.units);
+                        let (tick, units) = (self.clock, &self.units);
                         self.weapons.order_special(tick, db, units, &mut self.specials, &mut self.rng, &mut self.events, owner, &[id], slot as u8);
                     }
                     _ => {}

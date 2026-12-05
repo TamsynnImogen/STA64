@@ -133,6 +133,9 @@ impl Specials {
             {
                 Some((e.target, fleet))
             }
+            super::Status::Fleet(super::fleet_ops4::Status::Spy(observer)) if owner == observer && e.until > tick => {
+                Some((e.target, true))
+            }
             _ => None,
         })
     }
@@ -283,7 +286,7 @@ impl Sim {
                 source: source.id,
                 weapon: w.key,
                 status,
-                until: sim.tick.saturating_add(time),
+                until: sim.clock.saturating_add(time),
             });
         };
         use crate::command::Subsystem;
@@ -318,7 +321,7 @@ impl Sim {
                 if support < usize::from(min) {
                     return false;
                 }
-                if self.tick >= channel.next_pulse {
+                if self.clock >= channel.next_pulse {
                     self.events.push(crate::event::SimEvent::Hit {
                         target: target.id,
                         by: source.id,
@@ -339,8 +342,8 @@ impl Sim {
                 conversion,
                 interval,
             } => {
-                if self.tick >= channel.next_pulse {
-                    channel.next_pulse = self.tick.saturating_add(interval);
+                if self.clock >= channel.next_pulse {
+                    channel.next_pulse = self.clock.saturating_add(interval);
                     let time =
                         Fixed::from_int(interval.min(86_400 * u64::from(TICK_HZ)) as i32) / ticks;
                     let amount = (rate * time).min(target.hull[0]);
@@ -375,7 +378,7 @@ impl Sim {
                 self.a2_lose_crew(source.id, amount);
             }
             Beam::TechAssimilation { .. } => {
-                if self.tick >= channel.next_pulse {
+                if self.clock >= channel.next_pulse {
                     self.assimilate_weapon(db, source, target, w.key);
                     return false;
                 }
@@ -401,7 +404,7 @@ impl Sim {
                 && u.hull[0] > Fixed::ZERO
                 && !u.is_unfinished()
                 && !u.flags.contains(UnitFlags::WEAPONS_OFF)
-                && !self.specials.stasis(u.id, self.tick)
+                && !self.specials.stasis(u.id, self.clock)
                 && a1::in_range(source.pos, u.pos, w.range))
             .then_some(u.id)
         })
@@ -477,7 +480,7 @@ impl Sim {
                 target,
                 weapon: weapon.key,
                 at,
-                expires: self.tick.saturating_add(delay),
+                expires: self.clock.saturating_add(delay),
             });
         };
         match effect {
@@ -695,7 +698,7 @@ impl Sim {
                     (
                         gate,
                         Status::Portal,
-                        self.tick.saturating_add(rule.duration.max(1)),
+                        self.clock.saturating_add(rule.duration.max(1)),
                     ),
                     (ship, Status::Rogue, Tick::MAX),
                 ] {
@@ -747,7 +750,7 @@ impl Sim {
                     && u.hull[0] > Fixed::ZERO
                     && !u.is_unfinished()
                     && a1::in_range(u.pos, caster.pos, reach)
-                    && !self.specials.stasis(u.id, self.tick)
+                    && !self.specials.stasis(u.id, self.clock)
             })
             .map(|u| (flat(caster.pos, u.pos).1, u.id))
             .collect::<Vec<_>>();
@@ -828,7 +831,7 @@ impl Sim {
     ) -> bool {
         match effect {
             StockSpecial::Field { kind, .. } => {
-                if shot.expires > self.tick {
+                if shot.expires > self.clock {
                     self.specials.a2.shots.push(shot);
                 } else if let Some(def) = w
                     .stock_object
@@ -854,8 +857,8 @@ impl Sim {
                             target: id,
                             source: shot.source,
                             weapon: w.key,
-                            status: super::Status::Stock(Status::Field { started: self.tick }),
-                            until: self.tick.saturating_add(life.max(1)),
+                            status: super::Status::Stock(Status::Field { started: self.clock }),
+                            until: self.clock.saturating_add(life.max(1)),
                         });
                     }
                 }
@@ -865,12 +868,12 @@ impl Sim {
                 growth,
                 shrink,
             } => {
-                if shot.expires > self.tick {
+                if shot.expires > self.clock {
                     if self.units.contains(shot.source) {
                         self.despawn(shot.source, Some(shot.source));
                     }
                     let frac = field_fraction(
-                        self.tick,
+                        self.clock,
                         shot.expires.saturating_sub(rule.duration.max(1)),
                         shot.expires,
                         growth,
@@ -886,7 +889,7 @@ impl Sim {
                 }
             }
             StockSpecial::NebulaFlux { radius, damage } => {
-                if shot.expires > self.tick {
+                if shot.expires > self.clock {
                     self.specials.a2.shots.push(shot);
                 } else {
                     let inside = self.nebula_contents();
@@ -899,10 +902,10 @@ impl Sim {
                 shrink,
                 disable,
             } => {
-                if shot.expires > self.tick {
+                if shot.expires > self.clock {
                     let radius = radius
                         * field_fraction(
-                            self.tick,
+                            self.clock,
                             shot.expires.saturating_sub(rule.duration.max(1)),
                             shot.expires,
                             growth,
@@ -924,7 +927,7 @@ impl Sim {
                                 source: shot.source,
                                 weapon: w.key,
                                 status: super::Status::Disable(system),
-                                until: self.tick.saturating_add(disable.max(1)),
+                                until: self.clock.saturating_add(disable.max(1)),
                             });
                         }
                     }
@@ -1004,7 +1007,7 @@ impl Sim {
             StockSpecial::GravityMine { fraction, .. } => {
                 let cumulative = self
                     .specials
-                    .gravity_slow(unit.id, self.tick)
+                    .gravity_slow(unit.id, self.clock)
                     .unwrap_or(Fixed::ONE)
                     * fraction;
                 self.specials.a2.effects.retain(|e| {
@@ -1083,7 +1086,7 @@ impl Sim {
                 }
             }
             StockSpecial::Nanites { ai_duration } if unit.owner.is_player() => {
-                if self.specials.command_jammed(unit.owner, self.tick) {
+                if self.specials.command_jammed(unit.owner, self.clock) {
                     return None;
                 }
                 let timer = if self.ai_seats.contains(&unit.owner) {
@@ -1096,7 +1099,7 @@ impl Sim {
                     source: shot.source,
                     weapon: w.key,
                     status: super::Status::Stock(Status::Nanites(unit.owner)),
-                    until: self.tick.saturating_add(timer.max(1)),
+                    until: self.clock.saturating_add(timer.max(1)),
                 });
                 return None;
             }
@@ -1113,7 +1116,7 @@ impl Sim {
                 let Some(unit) = self.units.get(effect.target) else {
                     return false;
                 };
-                if !self.specials.stasis(unit.id, self.tick) {
+                if !self.specials.stasis(unit.id, self.clock) {
                     let at = Vec3 {
                         x: unit.pos.x + dx / tick_rate,
                         z: unit.pos.z + dz / tick_rate,
@@ -1132,7 +1135,7 @@ impl Sim {
                 if u.flags.contains(UnitFlags::WEAPONS_OFF) || u.hull[0] <= Fixed::ZERO {
                     return false;
                 }
-                if !self.specials.stasis(u.id, self.tick) {
+                if !self.specials.stasis(u.id, self.clock) {
                     let rate = w.energy_cost / tick_rate;
                     if rate > Fixed::ZERO {
                         let Some(energy) = self.specials.energy_mut(u.id) else {
@@ -1214,7 +1217,7 @@ impl Sim {
                     return false;
                 };
                 if kind != FieldKind::Nebula {
-                    let frac = field_fraction(self.tick, started, effect.until, growth, shrink);
+                    let frac = field_fraction(self.clock, started, effect.until, growth, shrink);
                     let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
                     let damage = if kind == FieldKind::IonStorm {
                         hazard.damage / tick_rate

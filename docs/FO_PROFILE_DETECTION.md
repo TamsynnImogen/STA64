@@ -19,6 +19,10 @@ Fleet Ops 4.0 mod for Roots declares `50000` and therefore selects Jan_B
 Engine Edits. Existing explicit `Profile=fo4` and `Profile=fo` declarations
 also select Jan_B, as they did before the split.
 
+The [AssetVersion registry](asset-version-reservations.toml) records reserved
+targets for the historical Fleet Operations releases and the GOG editions of
+Armada I and II. Install metadata can declare these targets in `info.ini`.
+
 Profile declarations are checked from the active mod down through its mounted
 parents and base game. Within one layer, `manifest.toml`'s `profile` comes
 first, then `[Mod] Profile`, then `[Mod] AssetVersion`. A loose `info.ini`

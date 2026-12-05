@@ -13,7 +13,7 @@ use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, Setti
 use super::data::WindowSize;
 use super::{Col, ListScroll, Screen};
 use crate::app::AppState;
-use crate::frontend::campaign::shell_art::ShellButton;
+use crate::frontend::shell_art::ShellButton;
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, UiButton, WidgetState, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
 
@@ -77,6 +77,10 @@ pub struct WindowSizeSelect;
 /// The Graphics tab's multisampling choice.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MsaaSelect;
+
+/// The Graphics tab's 3D render scale choice (#1141).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct RenderScaleSelect;
 
 /// The Graphics tab's stock HUD layout choice (centred or stretched).
 #[derive(Component, Debug, Clone, Copy)]
@@ -159,6 +163,7 @@ pub struct Ctx<'a> {
     pub campaigns: Option<&'a crate::frontend::campaign::Campaigns>,
     pub editor_maps: &'a [String],
     pub editor_map_selected: usize,
+    pub admirals_log: bool,
 }
 
 /// Spawn `screen`; `camera` is the UI camera when the host has one of its own.
@@ -229,6 +234,7 @@ fn main_menu(ctx: &Ctx) -> impl Bundle {
 }
 
 fn single_player(ctx: &Ctx) -> impl Bundle {
+    let has_log = ctx.admirals_log;
     let t = ctx.theme.clone();
     let cards: Vec<Option<(String, bool)>> = (0..4).map(|i| crate::frontend::campaign::card(ctx.campaigns, i)).collect();
     let w = 520.0;
@@ -247,6 +253,9 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
                     p.spawn(disabled_button(&t, &tr(name), w));
                 }
             }
+        }
+        if has_log {
+            p.spawn((button(&t, &tr("Admiral’s Log"), w), crate::ui::admirals_log::OpenLog::Last));
         }
         p.spawn((button(&t, &tr("Load game"), w), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
         p.spawn((button(&t, &tr("Previous menu"), w), Act::Goto(Screen::Main)));

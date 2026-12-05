@@ -74,7 +74,7 @@ pub(super) fn load(
     let script = match vfs
         .resolve_all(sidecar)
         .into_iter()
-        .find(|(name, _)| *name == vfs.layers()[layer].name())
+        .find(|(name, _)| vfs.layers().get(layer).is_some_and(|l| *name == l.name()))
     {
         Some((_, source)) => {
             let bytes = vfs

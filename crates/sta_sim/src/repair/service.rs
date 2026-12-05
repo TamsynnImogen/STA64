@@ -328,16 +328,19 @@ impl Sim {
     /// A yard `ship` (owned by `owner`) may repair at.
     pub(super) fn repair_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
-            let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
-                crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner)
-            } else {
-                self.repair_team(y.owner, owner)
+            let Some(def) = db.unit(y.def) else { return false };
+            let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            let friendly = match db.profile() {
+                sta_content::Profile::Sta1Classic => diplomacy.confirmed_ally(owner, y.owner),
+                sta_content::Profile::FleetOps4 => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
+                    && self.fleet_ops4.ally_yards.contains(&yard),
+                _ => self.repair_team(y.owner, owner),
             };
             y.kind == EntityKind::Station
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
                 && friendly
-                && db.unit(y.def).is_some_and(|d| d.is_repair_facility(db.profile()))
+                && def.is_repair_facility(db.profile())
         })
     }
 
@@ -451,6 +454,7 @@ impl Sim {
         let units: &[EntityId] = match order {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -651,7 +655,7 @@ impl Sim {
         let Some(def) = db.unit(u.def) else { return };
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
         let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, Fixed::from_bits(858_993_459)));
-        let scale = match self.specials.a2_chant(db, id, self.tick) {
+        let scale = match self.specials.a2_chant(db, id, self.clock) {
             Some(sta_content::A2Effect::DeathChant { repair, .. }) if repair > Fixed::ZERO => {
                 mul(scale, Fixed::ONE / repair)
             }

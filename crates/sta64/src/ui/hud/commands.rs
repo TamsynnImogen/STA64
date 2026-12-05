@@ -111,7 +111,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         rally: ((EntityKind::producer_def(def) && !def.build.list.is_empty())
             || def.trade_station.is_some()) && !u.flags.contains(UnitFlags::BUILDING),
         mine: mobile && def.mines(),
-        colonize: mobile && def.raw.bool("colony_ship").unwrap_or(false) && sta_sim::colony::is_pod_ship(db, def),
+        colonize: mobile && def.raw.bool("colony_ship").unwrap_or(false) && sta_sim::colony::is_colony_ship(db, def),
         transport: t.shown,
         repair: mobile && def.repair.can_shipyard_repair != Some(false),
         decommission: matches!(kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::BUILDING) && u.progress.is_none_or(|p| p >= Fixed::ONE),

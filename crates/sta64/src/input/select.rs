@@ -171,7 +171,12 @@ pub fn own_selection(selection: &Selection, link: &SimLink) -> Vec<EntityId> {
 /// original's rule for picking a dying unit is not established; the selection of one ends when its
 /// hull reaches zero, measured once).
 fn is_own(link: &SimLink, id: EntityId) -> bool {
-    link.curr().unit(id).is_some_and(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+    link.curr().unit(id).is_some_and(|u| u.owner == link.player() && selectable(u))
+}
+
+pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
+    let flags = unit.flags;
+    flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
 }
 
 /// Whether `id` is a ship: a craft by its definition's class. Without content
@@ -285,13 +290,12 @@ pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::Play
     view.visibility.binary_search_by_key(&player, |v| v.0).is_ok_and(|i| view.visibility[i].1.binary_search(&id).is_ok())
 }
 
-/// [`target_seen`] and not in its dying phase: what a click, a right click, the order cursor and a HUD
-/// target may pick. A dying unit cannot be picked, so a right click on a dying enemy is what a click on
+/// [`target_seen`] and selectable: what a click, right click, order cursor, or HUD target may pick. A dying unit cannot be picked, so a right click on a dying enemy is what a click on
 /// the ground there would be, not an attack. INTERIM: the original's rule for picking or ordering
 /// against a dying unit is not established (the sim ignores such an order, and a hostile unit in its
 /// dying phase is not chosen as a target by the original's AI: read from the executable, static).
 pub(crate) fn pickable(view: &sta_sim::WorldView, local: Option<sta_sim::PlayerId>, id: EntityId) -> bool {
-    target_seen(view, local, id) && !view.unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING))
+    target_seen(view, local, id) && view.unit(id).is_none_or(selectable)
 }
 
 /// The unit under the cursor: a strategic icon, else the nearest sphere on the ray.
@@ -387,7 +391,7 @@ fn damaged(u: &sta_sim::UnitView) -> bool {
 /// Elsewhere (ours; stock's own behaviour is not established): the own ship after the highest-id
 /// selected one, wrapping round.
 fn next_own_ship(link: &SimLink, content: Option<&ContentRes>, current: &[EntityId]) -> Option<EntityId> {
-    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && is_ship(link, content, u.id)).map(|u| u.id).collect();
+    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && selectable(u) && is_ship(link, content, u.id)).map(|u| u.id).collect();
     ships.sort();
     let after = current.iter().copied().max();
     ships.iter().copied().find(|&id| after.is_none_or(|a| id > a)).or_else(|| ships.first().copied())
@@ -433,7 +437,7 @@ pub fn select_keys(
                 .curr()
                 .units
                 .iter()
-                .filter(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && defs.contains(&u.def))
+                .filter(|u| u.owner == link.player() && selectable(u) && defs.contains(&u.def))
                 .map(|u| u.id)
                 .collect();
             cap(&mut selection.0, *max);

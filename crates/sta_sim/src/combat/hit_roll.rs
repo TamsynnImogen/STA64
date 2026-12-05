@@ -64,7 +64,7 @@ use crate::world::{Entity, EntityKind};
 
 /// The row of `table` for the unit ODF `odf`, if any. The last matching row
 /// wins, as a later row replaces an earlier one of the same name.
-fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
+pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
     let want = odf.trim_end_matches(".odf");
     table
         .iter()

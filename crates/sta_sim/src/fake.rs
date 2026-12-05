@@ -137,7 +137,7 @@ impl ScriptedSource {
 
     fn view_at(&self, t: Tick) -> WorldView {
         let units = self.rails.iter().filter_map(|r| r.at(t)).collect();
-        WorldView { tick: t, units, ..WorldView::default() }
+        WorldView { tick: t, clock: t, units, ..WorldView::default() }
     }
 
     fn events_at(&self, t: Tick) -> Vec<SimEvent> {

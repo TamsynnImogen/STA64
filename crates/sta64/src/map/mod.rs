@@ -82,6 +82,7 @@ pub struct MapSeat(pub Option<u8>);
 
 /// The sim's content, loaded once per mount: the database and the ODF index its
 /// map conversions resolve scenery through.
+#[derive(Clone)]
 pub(crate) struct SimContent {
     pub(crate) db: Arc<ContentDb>,
     pub(crate) index: Arc<OdfIndex>,
@@ -305,6 +306,27 @@ pub(crate) struct MissionSide {
     pub(crate) local: Option<crate::game::LocalRace>,
 }
 
+/// Parsed layout and authoritative match state, prepared without touching render ECS or the GPU.
+pub(crate) struct PreparedMatch {
+    pub(crate) map: sta_bzn::Map,
+    pub(crate) bytes: Option<Vec<u8>>,
+    side: SimSide,
+}
+
+pub(crate) fn prepare_match(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, cached: &SimContent, selected: &ActiveMatch,
+    mission: Option<&crate::game::mission_host::MissionLaunch>,
+) -> Result<PreparedMatch, String> {
+    let (map, bytes) = read_match_map(vfs, name, path, &cached.index, &cached.db, false)?;
+    let content = with_map_tech_tree(cached.db.clone(), vfs, &map.tech_tree_file, name, false);
+    let side = if let Some(launch) = mission {
+        build_mission_sim(&map, name, &content, &cached.index, vfs, &cached.races, launch)
+    } else {
+        instant_action_side(&map, name, content, &cached.index, vfs, &cached.races, selected)
+    };
+    Ok(PreparedMatch { map, bytes, side })
+}
+
 /// The content with the tech tree the map names for its game: the mount's default tree when the map
 /// names none, names it already, or names one the mount lacks (logged).
 ///
@@ -389,6 +411,16 @@ pub(crate) fn build_sim(
     }
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
     SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
+}
+
+fn instant_action_side(
+    map: &sta_bzn::Map, name: &str, content: Arc<ContentDb>, index: &OdfIndex, vfs: &sta_vfs::Vfs,
+    races: &sta_content::Races, active: &ActiveMatch,
+) -> SimSide {
+    let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
+    let mut side = build_instant_action(converted.map, content, races, active);
+    side.warnings.extend(converted.warnings);
+    side
 }
 
 /// The setup screen already resolved every participant, team and option.
@@ -559,6 +591,7 @@ pub type MainCamera = (
     Without<BackgroundCamera>,
     Without<crate::render::action_camera::ActionCamera>,
     Without<crate::ui::bridge_scene::view::BridgeCamera>,
+    Without<crate::frontend::loading::LoadingCamera>,
 );
 
 #[derive(Component)]
@@ -680,6 +713,7 @@ impl Plugin for MapPlugin {
             })
             .add_plugins(crate::render::planet::PlanetPlugin)
             .add_plugins(crate::render::quality::QualityPlugin)
+            .add_plugins(crate::render::render_scale::RenderScalePlugin)
             .add_plugins(crate::render::rock::RockPlugin)
             .add_plugins(crate::render::nebula::NebulaPlugin)
             // ADR 0009: the sprite nodes' shared look materials and colour slots; adopts every sprite node.
@@ -834,6 +868,8 @@ fn setup(mut commands: Commands) {
             },
             // The nebulae's march stops at the scene's depth: a depth prepass while gas is drawn.
             crate::render::quality::GasDepthPrepass,
+            // Drawn at the render scale (#1141): both cameras into one picture when it is below 1.
+            crate::render::render_scale::SceneScaled::default(),
             projection.clone(),
             Transform::from_xyz(0.0, 3000.0, 6000.0).looking_at(Vec3::ZERO, Vec3::Y),
             Orbit {
@@ -849,6 +885,7 @@ fn setup(mut commands: Commands) {
             BackgroundCamera,
             Camera3d::default(),
             Camera { order: 0, ..default() },
+            crate::render::render_scale::SceneScaled::default(),
             projection,
             RenderLayers::from_layers(&[BACKGROUND_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
         ));
@@ -1121,7 +1158,9 @@ fn rebuild(
     tables: Res<SpriteTables>,
     teams: Res<TeamColours>,
     mut orbit: Query<&mut Orbit>,
-    (state, editing_map): (MapState, Option<Res<crate::editor::EditorLoad>>),
+    (state, editing_map, mut deployment): (
+        MapState, Option<Res<crate::editor::EditorLoad>>, Option<ResMut<crate::frontend::deployment::Deployment>>,
+    ),
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
@@ -1146,6 +1185,17 @@ fn rebuild(
         .or_else(|| browser.maps.get(browser.index).cloned()) else {
         browser.info = "No maps under bzn/".into();
         return;
+    };
+    let mut prepared_side = None;
+    let mut read_match_map = |vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring| {
+        match deployment.as_mut().and_then(|d| d.take_map(path)) {
+            Some(Ok(prepared)) => {
+                prepared_side = Some(prepared.side);
+                Ok((prepared.map, prepared.bytes))
+            }
+            Some(Err(error)) => Err(error),
+            None => self::read_match_map(vfs, name, path, index, content, authoring),
+        }
     };
     let header = format!("{name}  ({}/{})", browser.index + 1, browser.maps.len());
     let authoring = editor_path.is_some();
@@ -1176,7 +1226,10 @@ fn rebuild(
     }
     // The game plays with the tech tree its map names (`techTreeFilename`); a tree the install lacks
     // leaves the default one, with a log line.
-    let content = with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some());
+    let content = prepared_side.as_ref().map_or_else(
+        || with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some()),
+        |side| side.setup.content.clone(),
+    );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
@@ -1196,15 +1249,10 @@ fn rebuild(
         None => None,
     };
     let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } =
-        match (side, mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
+        match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
             (Some(side), _, _, _) => side,
             (None, Some(launch), _, _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
-            (None, None, Some(active), _) => {
-                let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
-                let mut side = build_instant_action(converted.map, content.clone(), &races, active);
-                side.warnings.extend(converted.warnings);
-                side
-            }
+            (None, None, Some(active), _) => instant_action_side(&map, &name, content.clone(), &index, &vfs.0, &races, active),
             (None, None, None, Some(launch)) => {
                 if launch.scene.map_objects() == sta_bench::parse::scene::MapObjects::Strip {
                     map.objects.clear();

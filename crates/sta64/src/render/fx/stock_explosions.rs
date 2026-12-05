@@ -132,7 +132,7 @@ pub fn self_destruct_request(db: &ContentDb, def: ContentKey, unit: EntityId, at
     }
 }
 
-fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
+pub(super) fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
     let explosion = explosion.clone();
     let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w)).cloned();
     Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave })

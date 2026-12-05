@@ -171,7 +171,7 @@ fn recipe_for(def: &sta_content::WeaponDef, recipes: &OrdnanceRecipes) -> Recipe
     if let Some(r) = recipes.0.get(&def.odf.to_ascii_lowercase()).or_else(|| recipes.0.get(&def.class.0)) {
         return r.clone();
     }
-    let shape = if def.kind == WeaponKind::Beam { Shape::Beam } else { Shape::Bolt };
+    let shape = if def.kind == WeaponKind::Beam || def.colonize_beam.is_some() { Shape::Beam } else { Shape::Bolt };
     let mut r = Recipe::new(shape);
     let light: Vec<f32> = def.raw.list("lightColor").iter().filter_map(|t| t.trim_end_matches(['f', 'F', ';']).parse().ok()).collect();
     let odf = match light[..] {
@@ -228,7 +228,9 @@ pub(crate) fn spawn_fx(
     content: Res<ContentRes>,
     live: Query<(Entity, &WeaponFx)>,
     stock: super::stock_shots::StockShots,
+    mut alternates: Local<std::collections::BTreeMap<(EntityId, ContentKey, u8), bool>>,
 ) {
+    alternates.retain(|(unit, _, _), _| link.curr().unit(*unit).is_some());
     let alpha = clock.alpha();
     // A freighter's mining beam is drawn as a shot but is not one for anyone else.
     let mined: Vec<SimEvent> = mining
@@ -248,7 +250,13 @@ pub(crate) fn spawn_fx(
                 let Some(from) = point(&link, *shooter, alpha).map(|p| p + shifted(&offsets, *shooter)) else { continue };
                 // The Stock look draws the classes it has a drawing for as the original does (`stock_shots`);
                 // the Remaster look, and every other class, take what follows.
-                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target) {
+                let second = (def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_))).then(|| {
+                    let next = alternates.entry((*shooter, *weapon, *hardpoint)).or_default();
+                    let second = *next;
+                    *next = !second;
+                    second
+                });
+                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, second) {
                     continue;
                 }
                 // A target the shot has just killed is gone from this tick's view: its last place
@@ -259,6 +267,11 @@ pub(crate) fn spawn_fx(
                         _ => None,
                     })
                     .unwrap_or(from);
+                let from = if second.is_some() {
+                    from + link.curr().unit(*shooter).and_then(|u| content.0.unit(u.def))
+                        .and_then(|unit| stock.muzzle_offset(*shooter, unit, *hardpoint, to - from, second))
+                        .map(|(_, offset)| offset).unwrap_or(Vec3::ZERO)
+                } else { from };
                 let recipe = recipe_for(def, &recipes);
                 let seed = shot_seed(*shooter, *weapon, clock.tick());
                 let sustained_slot = def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
@@ -296,14 +309,20 @@ pub(crate) fn spawn_fx(
                 let flight = if per_tick > 0.0 { (from.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
                 match def.kind {
                     WeaponKind::PointDefence => {}
-                    WeaponKind::Projectile if recipe.shape == Shape::Bolt => {
+                    WeaponKind::Projectile if recipe.shape == Shape::Bolt && def.colonize_beam.is_none() => {
                         cmds.spawn((mk(FxKind::Projectile, flight, Look::new(quad::K_BOLT, recipe.col)), FxAlpha(0.0), Transform::from_translation(from)));
                     }
                     // A beam weapon runs its ribbon for `duration`; a recipe of beam or
                     // cone kind on a shot the sim resolves on arrival, for its flight.
                     _ => {
                         // A mining beam (ordnance class `minebm`) is a projectile kind with a `lifeSpan`: it is drawn for that long, as the sim's income window counts it.
-                        let life = if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) { def.duration.max(1) as f32 } else { flight };
+                        let life = if let Some(beam) = def.colonize_beam {
+                            beam.duration.max(1) as f32
+                        } else if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) {
+                            def.duration.max(1) as f32
+                        } else {
+                            flight
+                        };
                         let kind = if recipe.shape == Shape::Cone { quad::K_CONE } else { quad::K_BEAM };
                         cmds.spawn((mk(FxKind::Beam, life, Look::new(kind, recipe.col)), FxAlpha(0.0), Transform::from_translation(from.midpoint(to))));
                         cmds.spawn((mk(FxKind::Impact, life, flare), FxAlpha(0.0), Transform::from_translation(to)));
@@ -316,7 +335,7 @@ pub(crate) fn spawn_fx(
                     && let Some(def) = content.0.weapon(*weapon).filter(|d| super::a1::beam_per_hit(d))
                 {
                     let hardpoint = stock.nearest_hardpoint(&link, *by, def, *target, alpha);
-                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target));
+                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None);
                 }
                 // The earliest matching shot in flight has arrived.
                 let hit = live

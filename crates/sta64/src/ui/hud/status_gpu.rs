@@ -939,6 +939,9 @@ pub(super) fn press_queue(
     let [builder] = feed.selected.as_slice() else {
         return;
     };
+    if feed.view.unit(*builder).and_then(|unit| feed.def(unit)).is_some_and(|d| d.fleet_policy.lock_queue) {
+        return;
+    }
     let selected = status::selected(&feed, &source);
     let mut sent = Vec::new();
     for cell in clicked {

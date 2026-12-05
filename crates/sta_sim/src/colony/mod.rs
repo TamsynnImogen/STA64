@@ -33,8 +33,8 @@
 //! differs (the shared guarded transfer, so crew capacity follows) and the ship
 //! is consumed (landing spiral duration: not measured, so it goes at once).
 //! Not implemented, with the reason: the ship's crew moves to the planet
-//! (planets have no crew pool in the sim); Borg colonizing beams
-//! (`colonybm` ordnance, `cleansingWeaponIndex`): their order is rejected.
+//! (planets have no crew pool in the sim). See `beam` for stock Armada II's
+//! cleansing and colonizing beams.
 //!
 //! **Interrupts.** Stop while colonizing: population becomes
 //! `max(population at order start, population - colonists launched)` and the
@@ -65,6 +65,10 @@ use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
+
+mod beam;
+pub use beam::can_cleanse;
+pub(crate) use beam::BeamTransfersRec;
 
 /// The 0.2 of the growth rule and the 0.1 of the damage rule, as exact 32.32 values
 /// (the bits `from_f64` gives; a test pins that, so no digest moves).
@@ -122,11 +126,14 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1) })
 }
 
-/// Whether a unit definition is a pod colony ship the sim takes an
-/// `Order::Colonize` for (the client's COLONIZE command is offered by this).
-/// Unchanged gate, shared with the HUD.
+/// Whether a unit definition is a pod colony ship.
 pub fn is_pod_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     pod_of(db, def).is_some()
+}
+
+/// Whether a unit supports `Order::Colonize` in its profile.
+pub fn is_colony_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    is_pod_ship(db, def) || beam::gear(db, def).is_some()
 }
 
 /// Whether a planet definition can be colonized at all: a Producer planet with
@@ -144,6 +151,7 @@ pub fn is_colonizable_planet(db: &ContentDb, def: &sta_content::UnitDef) -> bool
 pub struct Colonies {
     planets: BTreeMap<EntityId, PlanetRow>,
     ships: BTreeMap<EntityId, ShipProc>,
+    beams: BTreeMap<EntityId, beam::Transfer>,
 }
 
 /// What the view shows of one planet row.
@@ -292,6 +300,7 @@ impl Colonies {
 
     /// `keep_row`: the order completed, so the row it made stays whatever it holds.
     fn end_process_keeping(&mut self, ship: EntityId, cancel: bool, keep_row: bool) {
+        self.beams.remove(&ship);
         let Some(p) = self.ships.remove(&ship) else { return };
         let Some(row) = self.planets.get_mut(&p.planet).filter(|r| r.colonizer == Some(ship)) else { return };
         row.colonizer = None;
@@ -316,6 +325,7 @@ impl Colonies {
         self.planets.remove(&id);
         // Ships on their way to a planet without a row end too, so no order names a dead id.
         self.ships.retain(|_, p| p.planet != id);
+        self.beams.retain(|ship, _| self.ships.contains_key(ship));
     }
 
     /// One pod, when it is time. True when the ship is done.
@@ -410,7 +420,7 @@ impl Colonies {
             && ships.iter().all(|(&id, p)| {
                 exists(id) && exists(p.planet) && producer(p.planet) && (!p.active || planets.get(&p.planet).is_some_and(|r| r.colonizer == Some(id)))
             });
-        ok.then_some(Colonies { planets, ships })
+        ok.then_some(Colonies { planets, ships, beams: BTreeMap::new() })
     }
 
     /// A sample with a planet row and an active colonizing ship (digest pin).
@@ -445,6 +455,7 @@ impl Colonies {
             h.u64(p.next_launch);
             h.u64(u64::from(p.made_row));
         }
+        self.hash_beams(h);
     }
 }
 
@@ -453,6 +464,11 @@ fn alive(e: &Entity) -> bool {
 }
 
 impl Sim {
+    pub(crate) fn beam_colony_orders<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = EntityId> + 'a {
+        self.colonies.ships.keys().copied().filter(move |&id| {
+            self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| can_cleanse(db, def))
+        })
+    }
     /// People on a planet, when it has a population row.
     pub fn planet_population(&self, planet: EntityId) -> Option<Fixed> {
         self.colonies.row(planet).map(|r| r.population)
@@ -493,8 +509,8 @@ impl Sim {
                             && (!player.is_player() || u.owner == player)
                             // A mission's Colonize needs the special-forces flag (read from the executable, static).
                             && (player != PlayerId::SCRIPT || self.switches.get(id).special_forces)
-                            && (planet_owner == NEUTRAL || planet_owner == u.owner)
-                            && db.unit(u.def).and_then(|d| pod_of(&db, d)).is_some()
+                            && db.unit(u.def).is_some_and(|d| is_colony_ship(&db, d)
+                                && (planet_owner == NEUTRAL || planet_owner == u.owner || can_cleanse(&db, d)))
                     })
             })
             .collect();
@@ -515,9 +531,10 @@ impl Sim {
             self.colonies.end_process(id, false);
             // The colonists of an order: `cfgPOP_SPARSE`, not the ODF's `colonists`.
             let colonists = rules.cap(1);
+            let our_planet = self.units.get(id).is_some_and(|ship| planet_owner == NEUTRAL || ship.owner == planet_owner);
             self.colonies.ships.insert(
                 id,
-                ShipProc { planet, active: false, colonists_left: colonists, colonists_at_start: colonists, population_at_start: pop0, next_launch: 0, made_row: false },
+                ShipProc { planet, active: false, colonists_left: colonists, colonists_at_start: colonists, population_at_start: if our_planet { pop0 } else { Fixed::ZERO }, next_launch: 0, made_row: false },
             );
         }
         true
@@ -530,7 +547,7 @@ impl Sim {
             return;
         }
         let (units, cancel): (&[EntityId], bool) = match order {
-            Order::Stop { units } => (units, true),
+            Order::Stop { units } | Order::StandDown { units } => (units, true),
             Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -586,6 +603,10 @@ impl Sim {
         let ids: Vec<EntityId> = self.colonies.ships.keys().copied().collect();
         for id in ids {
             let Some(proc) = self.colonies.ships.get(&id).copied() else { continue };
+            if let Some(gear) = self.units.get(id).and_then(|ship| db.unit(ship.def)).and_then(|def| beam::gear(db, def)) {
+                self.step_colony_beam(id, proc, db, rules, gear);
+                continue;
+            }
             let seen = (|| {
                 let (ship, planet) = (self.units.get(id).filter(|u| alive(u))?, self.units.get(proc.planet).filter(|u| alive(u))?);
                 let (sdef, pdef) = (db.unit(ship.def)?, db.unit(planet.def)?);
@@ -620,7 +641,7 @@ impl Sim {
                     if let Some(p) = self.colonies.ships.get_mut(&id) {
                         p.made_row = made_row;
                         p.active = true;
-                        p.next_launch = self.tick;
+                        p.next_launch = self.clock;
                     }
                     self.movement.clear_waypoints(id);
                 }
@@ -629,7 +650,7 @@ impl Sim {
             // While it launches pods the ship circles the planet (read from the executable, static).
             let to = orbit_point(ppos, spos, pod.orbit_range + pr, turn);
             self.set_target(id, to);
-            if self.colonies.fire(id, self.tick, pod, rules.cap(level)) {
+            if self.colonies.fire(id, self.clock, pod, rules.cap(level)) {
                 self.finish_colonization(id, proc.planet, owner, powner);
             }
         }

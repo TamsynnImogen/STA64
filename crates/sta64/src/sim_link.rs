@@ -507,7 +507,7 @@ impl OrderKind {
     pub fn of(order: &Order) -> Option<OrderKind> {
         Some(match order {
             Order::Move { .. } => OrderKind::Move,
-            Order::Stop { .. } => OrderKind::Stop,
+            Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
             Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
@@ -605,7 +605,7 @@ impl Plugin for SimLinkPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
             .add_systems(Update, drop_dying_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
-            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(crate::editor::play_mode));
+            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(not(resource_exists::<crate::frontend::deployment::Deployment>)).run_if(crate::editor::play_mode));
     }
 }
 
@@ -619,6 +619,7 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
+    (mut admirals_log, content): (Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>, Option<Res<ContentRes>>),
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
@@ -628,6 +629,11 @@ fn step_sim(
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
         let Some(mut events) = link.tick() else { break };
         clock.ticked();
+        if let (Some(log), Some(content)) = (&mut admirals_log, &content)
+            && log.has_current()
+        {
+            log.observe(&link.prev, link.real_curr(), &events, &content.0);
+        }
         // A unit the script removed with a removal call raises no death effect, sound, notice or
         // music weight, at any tick of the mission (the script itself still sees the event). A
         // destruction the script causes on purpose, or any other kill, is delivered as it is.
@@ -708,7 +714,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+            && crate::input::select::selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;

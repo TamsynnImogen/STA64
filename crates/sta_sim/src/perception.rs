@@ -22,6 +22,14 @@ impl Sim {
         Some(self.perception.get(id).copied().unwrap_or(unit.owner))
     }
 
+    pub(crate) fn register_fleet_perception(&mut self, id: EntityId) {
+        let default_neutral = self.units.get(id).and_then(|unit| self.content.as_deref()?.unit(unit.def))
+            .is_some_and(|def| def.fleet_policy.neutral_appearance);
+        if default_neutral && self.perception.get(id).is_none() {
+            self.set_perceived_owner(id, NEUTRAL);
+        }
+    }
+
     pub(crate) fn set_perceived_owner(&mut self, id: EntityId, to: PlayerId) -> bool {
         if !valid_destination(&self.players, to) {
             return false;

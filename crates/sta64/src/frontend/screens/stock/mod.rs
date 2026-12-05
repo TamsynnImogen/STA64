@@ -1,6 +1,7 @@
 //! The stock-layout front end (UI-22): main, single player, Instant Action (game
-//! setup) and options. The main menu follows the user's left-column reference;
-//! the other screens use the widget kit (UI-21) with optional artwork from the active mount. Replaces
+//! setup) and options. The main page follows the Fleet Ops navigation column.
+//! Other screens use the Armada II shell regions where they fit STA64's controls.
+//! The active mount supplies the optional shell art. Replaces
 //! UI-07's layouts as the default ([`ScreenLayout::Stock`]); map select and mod
 //! select keep UI-07's list screens, and [`ScreenLayout::Plain`] keeps the old
 //! layouts of every screen.
