@@ -609,6 +609,13 @@ impl ContentDb {
             .filter(|entry| !command_policy_entry(&entry.key)).cloned().collect()).hash64() == hash
     }
 
+    /// Alpha snapshots first digested Cloverleaf geometry, colony beams and
+    /// the independent Fleet Ops 4 cannon and ordnance-defence rules.
+    pub fn matches_pre_alpha_parity_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta2Classic | Profile::FleetOps4)
+            && ContentDigest::from_entries(digest_entries(self, false)).hash64() == hash
+    }
+
     /// The keyed digest of every resolved sim-visible rule (D10): what
     /// peers compare, and what names the first differing key when they
     /// disagree. See [`crate::digest`].
@@ -845,7 +852,7 @@ fn confinement_text(r: Option<&crate::ConfinementRules>) -> String {
 /// A unit's sim-visible values. Display strings (sounds, effects, model and
 /// node names) and the model scale (it reaches the sim only through the
 /// geometry entry) are left out.
-fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
+fn unit_text(db: &ContentDb, u: &UnitDef, alpha_parity: bool) -> String {
     // `a1_combat_dynamics` is digested per unit as its own `a1-dogfight:` entry (see `digest_of`).
     // Every field, so a new one fails to compile here until someone decides
     // whether the sim reads it (then it is digested below) or not.
@@ -855,7 +862,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
     let UnitDef {
         key: _, odf: _, class: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
-        planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
+        planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
@@ -1248,6 +1255,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef) -> String {
         let flag = |b: Option<bool>| b.map_or_else(|| "-".to_owned(), |b| u8::from(b).to_string());
         c.raw("attack_planets", &group(Canon::new().raw("can", &flag(u.stats.can_attack_planets)).raw("only", &flag(u.stats.can_only_attack_planets))));
     }
+    if alpha_parity && db.profile() == Profile::Sta2Classic && let Some(weapon) = &u.cleansing_weapon {
+        c.text("cleansing_weapon", weapon);
+    }
     c.finish()
 }
 
@@ -1291,13 +1301,13 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef) -> String {
     group(&mut c)
 }
 
-fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
+fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _,
-        ignore_shot_delay_effects: _, ordnance_defence: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, base: _, features: _, raw: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -1349,6 +1359,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
     // SIM-30: a colonizer pod's payload and range, only when the ordnance is one.
     if let Some(p) = w.colonize {
         c.raw("colonize", &group(Canon::new().fixed("party_size", p.party_size).fixed("orbit_range", p.orbit_range)));
+    }
+    if alpha_parity && db.profile() == Profile::Sta2Classic && let Some(beam) = w.colonize_beam {
+        c.raw("colonize_beam", &group(Canon::new().int("amount", beam.amount).int("transfer_ticks", beam.transfer_ticks)));
     }
     if let Some(s) = w.a1_special {
         c.raw("a1_special", &group(Canon::new()
@@ -1476,6 +1489,28 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef) -> String {
     // switches and only when set, so every other weapon keeps its text.
     let table = |l: &crate::Lookup| group(Canon::new().fixed("base", l.base).list("rows", l.iter().map(|(name, v)| format!("{}:{}", quoted(name), fixed_text(v)))));
     let features = db.weapon_features(w);
+    if alpha_parity && db.profile() == Profile::FleetOps4 {
+        if let Some(cycle) = &w.cannon_cycle {
+            c.raw("cannon_cycle", &group(Canon::new()
+                .list("delays", cycle.delays.iter().map(ToString::to_string))
+                .int("repeat_at", cycle.repeat_at as i128)
+                .int("ready_idle_reset", cycle.ready_idle_reset)));
+        }
+        if let Some(name) = &w.ordnance_name {
+            c.text("ordnance_name", name);
+        }
+        if w.kind == crate::WeaponKind::Projectile && w.base.beneficial == Some(true) {
+            c.flag("ordnance_beneficial", true);
+        }
+        if w.ordnance_defence {
+            if let Some(l) = &w.ordnance_defence_targets {
+                c.raw("ordnance_defence_targets", &table(l));
+            }
+            if !features.weapon_hit_roll && let Some(l) = &w.base.hit_chance {
+                c.raw("ordnance_defence_hit_chance", &table(l));
+            }
+        }
+    }
     if features.weapon_hit_roll {
         let t = &w.base.to_hit;
         if let Some(l) = &w.base.hit_chance {
@@ -1584,8 +1619,11 @@ fn tech_text(e: &crate::TechEntry) -> String {
 }
 
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
-fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
+fn digest_entries(db: &ContentDb, alpha_parity: bool) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
+    if !alpha_parity {
+        out.retain(|entry| entry.key != "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER");
+    }
     // CON-59: only what is set or shipped, so content without formation data keeps its digest.
     out.extend(db.rules.group_digest_entries(db.profile));
     out.extend(db.formations.digest_entries());
@@ -1625,7 +1663,7 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
     for (name, def) in &db.defs {
         match def {
             Def::Unit(u) => {
-                let value = format!("{};tech={}", unit_text(db, u), tech(name));
+                let value = format!("{};tech={}", unit_text(db, u, alpha_parity), tech(name));
                 out.push(DigestEntry::new(digest::key("unit:", name), value));
                 out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(u)));
                 if db.profile == Profile::Sta1Classic
@@ -1672,7 +1710,7 @@ fn digest_entries(db: &ContentDb) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
-                let value = format!("{};tech={}", weapon_text(db, w), tech(name));
+                let value = format!("{};tech={}", weapon_text(db, w, alpha_parity), tech(name));
                 out.push(DigestEntry::new(digest::key("weapon:", name), value));
             }
         }
@@ -1697,7 +1735,7 @@ fn command_policy_entry(key: &str) -> bool {
 }
 
 fn digest_of(db: &ContentDb) -> ContentDigest {
-    ContentDigest::from_entries(digest_entries(db))
+    ContentDigest::from_entries(digest_entries(db, true))
 }
 
 #[cfg(test)]
@@ -1742,7 +1780,7 @@ mod tests {
         let mut warnings = Vec::new();
         let def = crate::unit::unit_def("yard", &odf, None, &mut warnings);
         let db = ContentDb::builder().unit(def.clone()).build().unwrap();
-        assert_eq!(unit_text(&db, &def), EXPECTED_YARD_TEXT);
+        assert_eq!(unit_text(&db, &def, true), EXPECTED_YARD_TEXT);
     }
 
     #[test]

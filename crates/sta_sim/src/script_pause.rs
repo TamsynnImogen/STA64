@@ -165,8 +165,8 @@ mod tests {
         assert!(restored.script_paused());
         assert_eq!((restored.tick, restored.clock), (sim.tick, sim.clock));
         assert_eq!(restored.view().digest, sim.view().digest);
-        // Format 73 ends before the appended record (a flag, a count and no held orders: a byte each here).
-        let mut old = bytes[..bytes.len() - 3].to_vec();
+        // Format 73 ends before the three pause bytes and the two empty alpha records.
+        let mut old = bytes[..bytes.len() - 5].to_vec();
         old[4..6].copy_from_slice(&73u16.to_le_bytes());
         let old = Sim::from_snapshot(&old, None).unwrap();
         assert!(!old.script_paused());

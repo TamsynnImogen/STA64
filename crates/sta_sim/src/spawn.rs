@@ -231,6 +231,7 @@ impl Sim {
         if self.units.remove(id).is_none() {
             return false;
         }
+        self.weapons.forget_cannon_progress(id);
         self.labels.remove(id);
         self.confinement.remove(id);
         self.perception.remove(id);

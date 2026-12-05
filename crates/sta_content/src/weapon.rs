@@ -31,7 +31,7 @@ use crate::odf::{numbered, stem, Reader};
 use crate::Warning;
 
 /// Ordnance classes that are drawn as a beam rather than flown.
-pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
+pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm", "colonybm"];
 
 /// Ordnance classes of the torpedoes that fly under `ordnance_flight` (a seeking launch phase,
 /// then a straight run at the target; read from the executable, static). The plasma cannon and
@@ -270,6 +270,31 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.initial_shot_delay_modifier = r.num("initialShotDelayModifier").map(Fixed::from_f64);
     d.ignore_shot_delay_effects = r.flag("ignoreShotDelayEffects").unwrap_or(false);
     d.ordnance_defence = own == "ordnancedefenseweapon";
+    if kind == WeaponKind::Projectile {
+        d.ordnance_name = r.text("ordName").map(|name| name.trim().to_ascii_lowercase());
+    }
+    if d.ordnance_defence {
+        d.ordnance_defence_targets = lookup(&mut r, "validTargets");
+    }
+    if own == "cannonimp" {
+        let mut delays = Vec::new();
+        for (expected, (index, _)) in numbered(odf, "shotdelay").into_iter().enumerate() {
+            if expected != index as usize {
+                break;
+            }
+            delays.push(r.ticks(&format!("shotDelay{index}")));
+        }
+        if !delays.is_empty() {
+            let repeat_at = r.num("saveFireCyclePoint").and_then(|n| {
+                (n.is_finite() && n >= 0.0 && n < delays.len() as f64).then_some(n as usize)
+            }).unwrap_or(0);
+            d.cannon_cycle = Some(crate::def::CannonCycleDef {
+                delays,
+                repeat_at,
+                ready_idle_reset: r.ticks("shotCycleResetTime"),
+            });
+        }
+    }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
     d.base = weapon_base(&mut r);
 
@@ -310,6 +335,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             // SIM-30: read from data (A2 colonizer pod ordnance: 100 and 150).
             let party_size = o.num("partySize").filter(|n| *n >= 0.0).unwrap_or(100.0);
             d.colonize = Some(crate::def::ColonizePodDef { party_size: Fixed::from_f64(party_size), orbit_range: o.fixed("orbitRange") });
+        }
+        if ord_class.as_deref() == Some("colonybm") {
+            let seconds = o.num("transferTime").filter(|&value| value > 0.0).unwrap_or(4.0);
+            let amount = ord.i64("transferAmount").unwrap_or(100).clamp(1, 1_000_000) as u32;
+            d.colonize_beam = Some(crate::def::ColonizeBeamDef { amount, transfer_ticks: sta_core::seconds_to_ticks(seconds).max(1) });
+            if odf.raw("specialEnergyCost").is_none() {
+                d.energy_cost = o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100));
+            }
         }
         d.damage_variance = o.fixed("damageVariance");
         d.fx = o.text("shotGeometry").or_else(|| o.text("sprite"));

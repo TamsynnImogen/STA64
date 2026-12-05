@@ -463,6 +463,8 @@ pub struct UnitDef {
     /// `maxPopulation` word, 0 unpopulated, 1 sparse, 2 light, 3 medium, 4 heavy
     /// (read from the executable, static). Zero for other roles.
     pub planet_max_population: u8,
+    /// Weapon named by the zero-based `cleansingWeaponIndex` of a colony ship.
+    pub cleansing_weapon: Option<String>,
     /// `canHaveOrbitalStation` of the resource node a planet names (`resource =`,
     /// e.g. `ResourcePlanet.odf`): an orbital station may be built in its orbit
     /// (SIM-62). False for moons, rocks and everything without the key.
@@ -824,6 +826,7 @@ impl UnitDef {
             planet_crew_gain: 0,
             planet_crew_modifier: None,
             planet_colonizable: false,
+            cleansing_weapon: None,
             planet_civilian_population_modifier: Fixed::ZERO,
             planet_max_population: 0,
             can_have_orbital_station: false,
@@ -1074,6 +1077,12 @@ pub struct WeaponDef {
     /// The weapon's own class is `ordnancedefenseweapon` (FO's point-defence
     /// class, as opposed to `pointdefenselaser`).
     pub ordnance_defence: bool,
+    /// In-flight ordnance class name from `ordName`, for Fleet Ops target lookups.
+    pub ordnance_name: Option<String>,
+    /// `validTargets` on a Fleet Operations ordnance-defence weapon.
+    pub ordnance_defence_targets: Option<Lookup>,
+    /// Indexed reloads used by a Fleet Operations CannonImp mount.
+    pub cannon_cycle: Option<CannonCycleDef>,
     /// `activateOnTeamChange` (an FO mod key, default 0): the weapon's special
     /// is engaged for its new owner after a completed team change (SIM-29).
     pub activate_on_team_change: bool,
@@ -1094,6 +1103,7 @@ pub struct WeaponDef {
     /// The colonizer pod this weapon launches (SIM-30): set when the ordnance's
     /// class is `ColonizerPod`; `None` for every other weapon.
     pub colonize: Option<ColonizePodDef>,
+    pub colonize_beam: Option<ColonizeBeamDef>,
     /// The weapon and ordnance base keys both stock games read (CON-54).
     /// Typed only: the sim rules that apply them are SIM-73.
     pub base: WeaponBaseDef,
@@ -1192,6 +1202,13 @@ pub struct Lookup {
     /// Shared between the weapons whose tables are equal: Fleet Operations
     /// repeats the same few tables over millions of rows.
     pub rows: LookupRows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CannonCycleDef {
+    pub delays: Vec<Tick>,
+    pub repeat_at: usize,
+    pub ready_idle_reset: Tick,
 }
 
 /// The rows of a [`Lookup`]: `(name, value)` in file order.
@@ -1311,6 +1328,13 @@ pub struct ColonizePodDef {
     pub party_size: Fixed,
     /// `orbitRange`: the colonize range of the ship, from the planet surface.
     pub orbit_range: Fixed,
+}
+
+/// How many civilians the beam transfers over its authored transfer time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColonizeBeamDef {
+    pub amount: u32,
+    pub transfer_ticks: Tick,
 }
 
 /// What a hit of this ordnance does to the target's crew (SIM-39): its
@@ -1462,6 +1486,9 @@ impl WeaponDef {
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,
+            ordnance_name: None,
+            ordnance_defence_targets: None,
+            cannon_cycle: None,
             activate_on_team_change: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
@@ -1469,6 +1496,7 @@ impl WeaponDef {
             resource: None,
             replace: None,
             colonize: None,
+            colonize_beam: None,
             base: WeaponBaseDef::default(),
             raw: Arc::new(raw),
         }

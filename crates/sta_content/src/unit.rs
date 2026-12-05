@@ -113,6 +113,12 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     let mut r = Reader { odf, file: &file, warnings };
 
     d.race = r.text("race").unwrap_or_default();
+    if profile == crate::Profile::Sta2Classic && d.class.0 == "colony" {
+        d.cleansing_weapon = odf.i64("cleansingWeaponIndex")
+            .filter(|&slot| (0..255).contains(&slot))
+            .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
+            .map(|name| stem(&name));
+    }
     if d.class.0 == "trading_station" {
         // Armada II's executable defaults: 15 units/s and ten percent profit.
         let transfer_rate = r.num("cargoTransferRate").unwrap_or(15.0).max(0.0);
