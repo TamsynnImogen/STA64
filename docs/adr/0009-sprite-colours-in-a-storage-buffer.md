@@ -1,14 +1,16 @@
 # ADR 0009: Sprite colours in a storage buffer
 
 - **Status:** proposed
-- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26 and 2026-12-03)
+- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26, 2026-12-03 and 2026-12-05)
 - **Deciders:** Tammy and Cedric (accepted when both approve the PR that
   merges this file; not binding before). Agents do not merge it. The
   amendment of S2 and S3 needs the same two approvals. The amendment of S5
   (2026-11-26) was decided by the project lead on that day because the step is
   revertible on its own, and is merged by the merge steward on his instruction;
   the repo owner was informed, not asked. The second amendment of S5
-  (2026-12-03, issue #1457) was accepted by Cedric on 2026-12-03.
+  (2026-12-03, issue #1457) was accepted by Cedric on 2026-12-03. The third
+  amendment of S5 (2026-12-05, issue #1141) changes how the mark is applied,
+  not what it promises; it is open for the same review.
 - **Relates to:** [ADR 0004](0004-modding-v1.md) D12; [ADR 0003](0003-clean-room-content-policy.md);
   WORKPLAN RND-22; issue #1020; PR #1000 (open draft, the earlier
   shared-materials attempt, closed when this ADR is accepted; see "Alternatives
@@ -173,11 +175,14 @@ frame is handled); hulls and rocks in the repo already do so.
 
 **S5. Parity mode, on by default.** When a node's state changed under main's
 rule, `animate` lists the node. In `PostUpdate`, after Bevy has decided which
-views see which nodes and before the specialisation checks, the node's
-`MeshMaterial3d<SpriteMaterial>` is marked changed if at least one view sees
-the node (a camera, or a light's shadow view). In Bevy 0.20.1
+views see which nodes and before the specialisation checks, the node is
+marked if at least one view sees it (a camera, or a light's shadow view). For
+a cut-out look the mark is the change of the node's
+`MeshMaterial3d<SpriteMaterial>`: in Bevy 0.20.1
 `Changed<MeshMaterial3d<M>>` feeds the same specialise, re-queue and mesh
-re-extraction systems as `AssetChanged`, in the same frame. So in every view
+re-extraction systems as `AssetChanged`, in the same frame. For a blended or
+additive look the node is re-queued in the render world's transparent phases
+without re-specialisation (third amendment, below). So in every view
 the nodes re-queued are main's: a node no view sees is in no view's phase, so
 marking it changes nothing any view draws, and a node that comes into a view is
 queued as newly visible, first and once, with or without the mark. The state
@@ -186,8 +191,9 @@ slot is written in `Update` for a node some view saw in the frame before, and fo
 any other node after visibility, in the first frame a view sees it (second
 amendment, below). The mark stays in the frame the state changed (it is ordered before the
 system that turns a changed material into a changed mesh), so it is not a frame
-late. Parity mode keeps main's specialise, queue and mesh re-extraction cost
-for the nodes a view sees only, and removes the material prepare. Turning it
+late. Parity mode keeps main's re-queue for the nodes a view sees only, and
+removes the material prepare; the specialise and mesh re-extraction cost stays
+for cut-out looks only (third amendment). Turning it
 off is a separate, later change (open question 1).
 
 *Amended 2026-11-26 (issue #1237). The mark was applied in `Update` to every
@@ -220,6 +226,59 @@ changed has none). Grade: read from the Bevy 0.20.1 source (asset events are sen
 by `AssetEventSystems` in `PostUpdate`; extraction reads the frame's events); measured
 on STA64: headless frames of a nebula-heavy map (Stock look; a view over the map
 and one among the puffs, still and moving camera), byte-identical to the build before.*
+
+*Amended 2026-12-05 (issue #1141). The mark was the change of the node's
+`MeshMaterial3d` for every look. Colour-cycling and faded boards change state
+in nearly every frame, so on a wide view of a nebula-heavy map every visible
+board was re-specialised and re-queued in every frame (measured on STA64, one
+machine and adapter, release-like `perf-thin` build with `perf-trace`,
+2560x1600 headless, a far wide view over the map: frame 39.5 ms with the mark
+and 18.4 ms without, Bevy's specialise and queue about 20 ms of it). What the mark has to reproduce in a view is
+what Bevy's re-queue does to the phase. In the sorted transparent phase
+(blended and additive looks) Bevy 0.20.1 keeps each item from frame to frame,
+takes its sort centre only when it queues the item, and sorts stably by
+distance, so the phase's list order decides the order of exactly equal sort
+keys. Its queue takes out (swap-remove) the view's newly hidden entities, then
+every entity of its set of changed entities, then the removed ones, and then
+appends the newly visible entities and the changed ones the view sees, each
+once, in that set's iteration order. Re-specialising a node whose material and
+mesh did not change finds the same pipeline. Now a node of a sorted look is
+listed instead of marked, and the list is extracted in the same frame. Before
+Bevy's queue, a render-world system does that dequeue in each view's
+transparent phase with the listed nodes added to Bevy's set of changed
+entities (a mirror of Bevy's set, refilled every frame so its capacity, and
+with it its iteration order, follows the same history as Bevy's set did with
+the marks in it), keeping the listed nodes' items; Bevy's own dequeue then
+finds nothing left to take. After Bevy's queue, a second system puts what Bevy
+appended in that order: the newly visible items first, then Bevy's items and
+the listed nodes' items in the mirror set's iteration order, a listed node's
+item with its sort centre taken from this frame's transform and the other
+fields as Bevy builds a new item, then the rest as Bevy appended it. A view
+whose specialisations are wiped is left to Bevy. A node of a cut-out look keeps
+the change mark, so the binned phases are re-queued by Bevy as before; in the
+shadow views' binned depth phases, which a sorted look's node also reaches,
+nothing is re-queued for the mark any more, and the order of a depth-only
+phase does not change its result. So in every view the nodes re-queued, their
+sort centres and the phase's order are as before, except where Bevy's set of
+changed entities iterated in another order than the mirror: the two sets hold
+the same entities with the same capacity history, but a hash set's order also
+depends on the order of insertion where entities collide, and Bevy inserts
+from a parallel query. That leaves the order of exactly equal sort keys, which
+no rule defined before either (see "Tie order" below). With the change, on
+the same views, interleaved, two runs each: the far wide view 24.2 ms (the two
+systems about 4.9 ms; without the mark 18.4), a nearer wide view 21.2 ms from
+29.4 (18.9 without), a view among the boards 17.2 ms from 19.4 (16.6
+without). Grade of the mechanism: read from the Bevy 0.20.1 source
+(`queue_material_meshes`, `DirtySpecializations::iter_to_dequeue` and
+`iter_to_queue`, `SortedRenderPhase`, `Transparent3d`'s sort); measured on
+STA64: the GPU byte-equality tests all pass (four cameras against the per-node
+reference path, co-located pairs included; two cameras with a board crossing a
+constant one; the positive controls without the mark and with it a frame late
+still differ), and headless frames of a nebula-heavy map with a battle in it
+(three views, Stock and Refit, nine ticks each) are pixel-identical to the
+build before; the documenting tie test (`co_located_boards_on_gpu`) showed one
+crowd size of eight differing from the reference path in both of its cameras,
+where the build before showed none, the other sizes equal.*
 
 *Tie order. At exactly equal distance, draw order follows the order in which
 Bevy's set of changed entities is iterated: by entity index under the set's
@@ -307,7 +366,9 @@ Frame time would go from about 21 to about 13 to 14 ms on that scene, where
 main-world CPU (about 9 ms) would then be close to the bound. Nothing
 here has been built or run; the implementation PR must measure it (outline,
 step 6) and may find less. With parity mode on, specialise, re-queue and mesh re-extraction cost (about
-1 ms together) stays.
+1 ms together) stays. (On a wide view of a nebula-heavy map it was measured
+far larger; the third amendment of S5 keeps the re-queue and drops the rest
+for blended and additive looks.)
 
 The amendment of S2 does not change this: with the bindless form a slot write
 still touches no material asset (only the colour buffer, rewritten in place
@@ -401,7 +462,8 @@ settings and a group toggled hidden and shown.
    other order than on main (one blended sprite on top of the other instead of
    under it; for additive ones a difference at rounding level)? Yes allows
    parity mode to be dropped, saving about 1 ms on the measured scene
-   (forecast). Without a decision, parity mode stays on. Background: the
+   (forecast; on the far wide view of the third amendment of S5, measured
+   there, about 6 ms after that amendment). Without a decision, parity mode stays on. Background: the
    original's order at exactly equal depth follows no designed rule, and for
    additive sprites the order does not change the picture (up to rounding), so
    the question matters for the alpha-blended looks. Cut-out looks are drawn in
