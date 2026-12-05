@@ -515,7 +515,7 @@ impl Sim {
                 let shaped = warp_shape(db, u) && (u.speed > u.stats.max_speed || self.approach_warp.phase(u.id).is_some());
                 let shift = if shaped {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    leave_step(&mut self.approach_warp, u, self.tick, radius, true)
+                    leave_step(&mut self.approach_warp, u, self.clock, radius, true)
                 } else {
                     Fixed::ZERO
                 };
@@ -525,7 +525,7 @@ impl Sim {
                 crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy);
                 continue;
             }
-            if self.specials.engines_held(u.id, self.tick) {
+            if self.specials.engines_held(u.id, self.clock) {
                 u.speed = Fixed::ZERO;
                 u.omega = Fixed::ZERO;
                 continue;
@@ -553,17 +553,17 @@ impl Sim {
                 (u.stats.max_speed, u.stats.warp_speed) = (impulse, warp);
             }
             if let Some(sta_content::A2Effect::DeathChant { turn, speed, .. }) =
-                db.and_then(|db| self.specials.a2_chant(db, u.id, self.tick))
+                db.and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {
                 u.stats.max_speed = (own.0 * speed).min(cap.map_or(Fixed::from_bits(i64::MAX), |v| v.0));
                 u.stats.turn_omega = own.2 * turn;
             }
             if let Some(db) = db {
-                let boost = self.specials.stock_boost(db, u.id, self.tick);
+                let boost = self.specials.stock_boost(db, u.id, self.clock);
                 if boost > Fixed::ONE {
                     u.stats.max_speed = (own.0 * boost).min(cap.map_or(crate::speed_override::MAX_OVERRIDE, |v| v.0));
                 }
-                if let Some(slow) = self.specials.gravity_slow(u.id, self.tick) {
+                if let Some(slow) = self.specials.gravity_slow(u.id, self.clock) {
                     // Gravity mines stack down to half combat speed in Armada II.
                     // Armada I slows the margin above combat speed instead.
                     // Read from the executables, static.
@@ -593,7 +593,7 @@ impl Sim {
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None }, plan, &mut self.approach_warp, self.tick, radius);
+                    step_shaped(model, u, Leg { queued, a1: None }, plan, &mut self.approach_warp, self.clock, radius);
                 }
                 (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None }, plan),
                 // Out of warp with no attack left: the warp-out still runs.

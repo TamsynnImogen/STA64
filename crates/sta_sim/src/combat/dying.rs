@@ -193,7 +193,7 @@ impl Sim {
         self.dying.contains(id)
     }
 
-    /// The tick `id` is removed on, while it is dying.
+    /// The game-clock tick (`Sim::clock`, not the step count) `id` is removed on, while it is dying.
     pub fn dying_ends(&self, id: EntityId) -> Option<Tick> {
         self.dying.ends(id)
     }
@@ -243,7 +243,7 @@ impl Sim {
                 now.push((id, by));
                 continue;
             }
-            let ends = self.tick.saturating_add(phase_ticks(u.speed));
+            let ends = self.clock.saturating_add(phase_ticks(u.speed));
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);
@@ -282,7 +282,7 @@ impl Sim {
         if self.dying.is_empty() {
             return;
         }
-        let next = self.tick + 1;
+        let next = self.clock + 1;
         for e in &self.events[from..] {
             if let SimEvent::Hit { target, .. } = e
                 && let Some(r) = self.dying.rows.get_mut(*target)
@@ -299,7 +299,7 @@ impl Sim {
             return Vec::new();
         }
         let due: Vec<(EntityId, Option<EntityId>)> =
-            self.dying.rows.iter().filter(|(_, r)| r.ends <= self.tick).map(|(id, r)| (id, r.by)).collect();
+            self.dying.rows.iter().filter(|(_, r)| r.ends <= self.clock).map(|(id, r)| (id, r.by)).collect();
         let mut owners = Vec::new();
         for (id, by) in due {
             owners.extend(self.units.get(id).map(|u| u.owner));

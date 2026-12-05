@@ -67,14 +67,14 @@ fn hit(sim: &mut Sim, id: EntityId, damage: i32) {
         0,
         &mut ctx,
         &mut sim.zero_shield_holds,
-        sim.tick,
+        sim.clock,
         &sim.specials,
         &[],
     );
 }
 
 fn pass(sim: &mut Sim, tick: u64) {
-    sim.tick = tick;
+    (sim.tick, sim.clock) = (tick, tick);
     let db = sim.content.clone().unwrap();
     super::damage::recharge(
         &mut sim.units,
@@ -95,7 +95,7 @@ fn shield(sim: &Sim, id: EntityId) -> Fixed {
 #[test]
 fn emptying_hit_holds_exactly_two_seconds_and_a_later_hit_restarts_it() {
     let (mut sim, id) = setup(Profile::Sta2Classic, Some(2.0));
-    sim.tick = 10;
+    (sim.tick, sim.clock) = (10, 10);
     hit(&mut sim, id, 10);
     assert_eq!(shield(&sim, id), Fixed::ZERO);
     assert_eq!(sim.zero_shield_holds.until(id, 0), 70);

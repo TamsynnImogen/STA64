@@ -496,6 +496,10 @@ pub enum Edit {
     /// but its `Destroyed` carries [`Removal::Removed`](crate::Removal::Removed), not an explosion
     /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 51.
     Remove(EntityId),
+    /// Armada I `PauseSimulation` (`true`) and `UnpauseSimulation`: the world stands still while
+    /// the mission goes on (rules in `script_pause`). Always accepted. SCRIPT/BENCH only.
+    /// Appended tag 52.
+    ScriptPause(bool),
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in

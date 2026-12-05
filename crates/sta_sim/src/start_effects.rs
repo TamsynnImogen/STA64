@@ -147,14 +147,14 @@ impl Sim {
         let Some(def) = db.unit(u.def) else { return };
         let kind = self.owner_kind(u.owner);
         if def.hidden && let Some(life) = def.life {
-            self.start_effects.add(Row { at: self.tick + life, id, act: Act::Expire });
+            self.start_effects.add(Row { at: self.clock + life, id, act: Act::Expire });
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
             if let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.replace.as_ref()).filter(|r| {
                 r.fires_for(kind) && (r.options != Default::default()
                     || (r.required_officers.is_none() && (def.hidden || kind == Owner::Ai)))
             }) {
-                self.start_effects.add(Row { at: self.tick + r.delay, id, act: Act::Replace(i as u8) });
+                self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
             }
         }
     }
@@ -165,7 +165,7 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        for row in self.start_effects.take_due(self.tick) {
+        for row in self.start_effects.take_due(self.clock) {
             match row.act {
                 Act::Expire => {
                     self.retire(row.id);
@@ -186,7 +186,7 @@ impl Sim {
             }
             self.execute_replacement(db, id, hardpoint as usize, weapon, crate::command::Target::None, false);
             if r.options.cycle > 0 && self.units.contains(id) {
-                self.start_effects.add(Row { at: self.tick.saturating_add(r.options.cycle), id, act: Act::Replace(hardpoint) });
+                self.start_effects.add(Row { at: self.clock.saturating_add(r.options.cycle), id, act: Act::Replace(hardpoint) });
             }
             return;
         }

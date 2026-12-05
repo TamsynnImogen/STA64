@@ -15,6 +15,10 @@
 /// The converter's version. It is part of the tool token every emitter writes into the first
 /// line of its output, and the conversion cache will key on it: raise it when the output of any
 /// converter changes.
+///
+/// The reference includes the CPython the Python tools run on: the converter reproduces their
+/// output byte for byte, exception texts written into stubs included, and those differ between
+/// CPython versions. The pinned version is `PINNED` in `tests/staleness/mod.rs`.
 pub const CONVERTER_VERSION: u32 = 1;
 
 /// The tool token of the header line of every emitted file: `sta_mission_convert (converter 1)`

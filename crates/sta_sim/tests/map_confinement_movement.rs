@@ -181,28 +181,18 @@ fn active_formation_and_queued_waypoints_are_confined() {
 }
 
 #[test]
-fn station_solid_keeps_own_station_exemption() {
+fn station_solid_blocks_craft_of_any_owner() {
     let db = content(true);
-    let mut own = Sim::from_setup(&setup(db.clone(), vec![], vec![("station", 0, p(0, 0))]));
-    let own_craft = spawn(&mut own, 0, p(-300, 0));
-    accepted(&own.step(&[mv(0, 1, &[own_craft], p(0, 0), false)]).events);
-    let mut enemy = Sim::from_setup(&setup(db, vec![], vec![("station", 1, p(0, 0))]));
-    let enemy_craft = spawn(&mut enemy, 0, p(-300, 0));
-    accepted(
-        &enemy
-            .step(&[mv(0, 1, &[enemy_craft], p(0, 0), false)])
-            .events,
-    );
-    for _ in 0..450 {
-        own.step(&[]);
-        enemy.step(&[]);
+    for owner in [0, 1] {
+        let mut sim = Sim::from_setup(&setup(db.clone(), vec![], vec![("station", owner, p(0, 0))]));
+        let craft = spawn(&mut sim, 0, p(-300, 0));
+        accepted(&sim.step(&[mv(0, 1, &[craft], p(0, 0), false)]).events);
+        for _ in 0..450 {
+            sim.step(&[]);
+        }
+        let at = sim.unit(craft).unwrap().pos;
+        assert!(at.x * at.x + at.z * at.z >= n(105) * n(105), "owner {owner}: {at:?}");
     }
-    assert!((own.unit(own_craft).unwrap().pos.x).abs() < n(40));
-    let away = enemy.unit(enemy_craft).unwrap().pos;
-    assert!(
-        away.x * away.x + away.z * away.z >= n(105) * n(105),
-        "{away:?}"
-    );
 }
 
 #[test]

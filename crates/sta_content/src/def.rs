@@ -492,6 +492,8 @@ pub struct UnitDef {
     pub trade_cargo_capacity: Option<Fixed>,
     /// The stock Armada II neutral trader or scavenger process, from its ODF.
     pub ferengi_role: Option<FerengiRole>,
+    /// `combat = 0`: the craft offers no Armada II combat patterns.
+    pub attack_modes_off: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -833,6 +835,7 @@ impl UnitDef {
             trade_station: None,
             trade_cargo_capacity: None,
             ferengi_role: None,
+            attack_modes_off: false,
             node_income: None,
             race: String::new(),
             model: String::new(),

@@ -120,9 +120,12 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// on it (the fields' live centres are the regions' own). 50 to 71 load with none.
 /// Format 73 appends guided repair docking and departures, priority repairs, combat patterns
 /// and Ferengi encounter state. Earlier snapshots load with those records empty.
-pub const FORMAT_VERSION: u16 = 73;
+/// Format 74 (#1576) appends the script pause; 50 to 73 load unpaused.
+pub const FORMAT_VERSION: u16 = 74;
 type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
 const PRE_PARITY_FORMAT: u16 = 72;
+/// The last format without the script pause (still loads).
+const PRE_SCRIPT_PAUSE_FORMAT: u16 = 73;
 /// The last format without the Director's Cut flag (still loads). Fixed history, not renumbered.
 #[doc(hidden)]
 pub const PRE_DIRECTORS_CUT_FORMAT: u16 = 50;
@@ -224,7 +227,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -694,6 +697,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(self.repairs.dock_motions()).expect("snapshot serialises"));
         let attack_modes: Vec<_> = self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
         out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock, &self.held_orders)).expect("snapshot serialises"));
         out
     }
 
@@ -708,7 +712,7 @@ impl Sim {
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
             format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
-                || format == PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
+                || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_repair_dock_hash(saved)
                 || format <= PRE_WORMHOLE_LINKS_FORMAT && db.matches_pre_damaged_scan_hash(saved)
         });
@@ -927,6 +931,16 @@ impl Sim {
             } else {
                 (CommandPolicyRec::default(), rest)
             };
+        let ((script_paused, paused_for, held_orders), rest): ((bool, u64, Vec<crate::command::Command>), _) = if format > PRE_SCRIPT_PAUSE_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            ((false, 0, Vec::new()), rest)
+        };
+        if !script_paused && !held_orders.is_empty() {
+            return Err(SnapshotError::Corrupt("orders held without a pause".into()));
+        }
+        // The game clock every timed record below is kept on (`Sim::clock`).
+        let clock = b.tick.checked_sub(paused_for).ok_or_else(|| SnapshotError::Corrupt("paused longer than the match".into()))?;
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -1040,12 +1054,12 @@ impl Sim {
         }
         if format <= PRE_FLIGHT_FORMAT {
             if let Some(db) = content.as_deref() {
-                weapons.adopt_flights(db, &units, b.tick);
+                weapons.adopt_flights(db, &units, clock);
             }
-        } else if !weapons.set_flights(content.as_deref(), flight_rows, b.tick) {
+        } else if !weapons.set_flights(content.as_deref(), flight_rows, clock) {
             return Err(corrupt("torpedo flights"));
         }
-        let dying = crate::combat::dying::Dying::from_rows(dying_rows, b.tick, &units)
+        let dying = crate::combat::dying::Dying::from_rows(dying_rows, clock, &units)
             .ok_or_else(|| SnapshotError::Corrupt("dying rows out of order, ended or of a unit that is not dying".into()))?;
         let autonomy = crate::autonomy::Autonomy::from_rec(autonomy_rows).ok_or_else(|| corrupt("autonomy"))?;
         if autonomy.to_rec().iter().any(|(id, _)| {
@@ -1053,7 +1067,7 @@ impl Sim {
         }) {
             return Err(corrupt("autonomy entity"));
         }
-        if watch_rows.iter().any(|(_, r)| r.since > b.tick || r.anchored > b.tick || r.born > b.tick) {
+        if watch_rows.iter().any(|(_, r)| r.since > clock || r.anchored > clock || r.born > clock) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
         let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows).ok_or_else(|| corrupt("order watch rows"))?;
@@ -1084,20 +1098,20 @@ impl Sim {
         // A ramp the rules cannot have made is refused: too long, a shift below zero or beyond
         // what the craft's hull allows, or begun after this snapshot was taken.
         let hull = |id: EntityId| units.get(id).and_then(|u| content.as_deref().and_then(|db| db.unit(u.def))).map_or(Fixed::ZERO, |d| d.radius);
-        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(b.tick, hull(*id))) {
+        if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
-        let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, b.tick, |id| units.contains(id))
+        let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, clock, |id| units.contains(id))
             .ok_or_else(|| SnapshotError::Corrupt("engagement rows out of order, from the future or of an unknown entity".into()))?;
         let mut alerts = crate::alert::Alerts::from_rec(
             alert_rec,
-            b.tick,
+            clock,
             |id| units.get(id).map(|u| u.kind),
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         alerts.restore_aim(aim_rows, |id| units.contains(id)).ok_or_else(|| corrupt("alert fire targets"))?;
         let specials = crate::specials::Specials::from_rec(b.specials)
-            .filter(|s| s.a1.valid(b.tick, &units, content.as_deref(), s) && s.a2.valid(b.tick, &units, content.as_deref()))
+            .filter(|s| s.a1.valid(clock, &units, content.as_deref(), s) && s.a2.valid(clock, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
@@ -1119,27 +1133,28 @@ impl Sim {
             |id| content.as_deref().zip(units.get(id)).and_then(|(db, u)| db.unit(u.def)).is_some_and(|d| d.planet_role == Some(sta_content::PlanetRole::Producer)),
         ).ok_or_else(|| corrupt("colony rows"))?;
         let transports = crate::combat::boarding::Transports::from_rec(transport_rec, |id| units.contains(id)).ok_or_else(|| corrupt("transport rows"))?;
-        let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, b.tick)
+        let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, clock)
             .ok_or_else(|| SnapshotError::Corrupt("invalid station recrew record".into()))?;
         let repairs = crate::repair::Repairs::from_rec(repairs_rec, |id| units.contains(id)).ok_or_else(|| corrupt("repair queues"))?;
         let recycles = crate::economy::recycle::Recycles::from_rec(recycles_rec, |id| units.contains(id)).ok_or_else(|| corrupt("decommissions"))?;
-        let nebula_shields = crate::nebula::NebulaShields::from_rec(nebula_shields_rec, b.tick, |id| units.contains(id)).ok_or_else(|| corrupt("nebula shields"))?;
+        let nebula_shields = crate::nebula::NebulaShields::from_rec(nebula_shields_rec, clock, |id| units.contains(id)).ok_or_else(|| corrupt("nebula shields"))?;
         let mut economy = crate::economy::Economy::from_rec(&b.economy);
-        economy.restore_docks(docks, &units, b.tick).ok_or_else(|| corrupt("freighter docks"))?;
-        economy.restore_trade(trade, &units, content.as_deref(), b.tick).ok_or_else(|| corrupt("cargo routes"))?;
+        economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
+        economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
-        let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, b.tick, &units, content.as_deref())
+        let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
-        let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), b.tick).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
+        let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
         let mut sim = Sim {
             tick: b.tick,
+            clock,
             rng: Rng(b.rng),
             units,
             labels,
@@ -1185,6 +1200,8 @@ impl Sim {
             recycles,
             nebula_shields,
             mission_switches,
+            script_paused,
+            held_orders,
             groups,
             dying,
             ferengi,

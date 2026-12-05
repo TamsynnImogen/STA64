@@ -710,6 +710,7 @@ impl Plugin for MapPlugin {
             })
             .add_plugins(crate::render::planet::PlanetPlugin)
             .add_plugins(crate::render::quality::QualityPlugin)
+            .add_plugins(crate::render::render_scale::RenderScalePlugin)
             .add_plugins(crate::render::rock::RockPlugin)
             .add_plugins(crate::render::nebula::NebulaPlugin)
             // ADR 0009: the sprite nodes' shared look materials and colour slots; adopts every sprite node.
@@ -864,6 +865,8 @@ fn setup(mut commands: Commands) {
             },
             // The nebulae's march stops at the scene's depth: a depth prepass while gas is drawn.
             crate::render::quality::GasDepthPrepass,
+            // Drawn at the render scale (#1141): both cameras into one picture when it is below 1.
+            crate::render::render_scale::SceneScaled::default(),
             projection.clone(),
             Transform::from_xyz(0.0, 3000.0, 6000.0).looking_at(Vec3::ZERO, Vec3::Y),
             Orbit {
@@ -879,6 +882,7 @@ fn setup(mut commands: Commands) {
             BackgroundCamera,
             Camera3d::default(),
             Camera { order: 0, ..default() },
+            crate::render::render_scale::SceneScaled::default(),
             projection,
             RenderLayers::from_layers(&[BACKGROUND_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
         ));

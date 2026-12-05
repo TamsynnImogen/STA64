@@ -872,7 +872,9 @@ fn end_state_after_removal(before: &str, after: &str) -> MissionEndState {
     g.rt.mission_end(v.tick)
 }
 
-const DEAD_ANSWERS: [&str; 5] = [
+const DEAD_ANSWERS: [&str; 7] = [
+    "A2.CountUnitsNearObject({h}, 10, -1, nil) == 0",
+    "A2.CountVisibleUnitsNearObject({h}, 10, -1, true, nil) == 0",
     "A2.GetDistance(2, {h}) > 1e29",
     "A2.GetCrew({h}) < 0",
     "A2.GetCurrentHealth({h}) < 0",

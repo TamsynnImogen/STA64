@@ -290,7 +290,7 @@ impl Sim {
                         owner: source.owner,
                         slot,
                         ends: [first, second],
-                        until: self.tick.saturating_add(rule.duration.max(1)),
+                        until: self.clock.saturating_add(rule.duration.max(1)),
                     });
                     if rule.effect != A2Effect::TranswarpGate {
                         self.apply_movement(source.owner, &crate::command::Order::move_to(vec![source.id], entry, false));
@@ -464,7 +464,7 @@ impl Sim {
             ship.orderable()
                 && ship.mobile()
                 && !self.production.is_welding(ship.id)
-                && !self.specials.engines_held(ship.id, self.tick)
+                && !self.specials.engines_held(ship.id, self.clock)
         };
         if part_a == part_b || !free(source.id) || !can_move(source) {
             return false;
@@ -521,14 +521,14 @@ impl Sim {
             combined,
             goals,
             closing: false,
-            until: self.tick.saturating_add(120 * u64::from(TICK_HZ)),
+            until: self.clock.saturating_add(120 * u64::from(TICK_HZ)),
         });
         true
     }
 
     pub(super) fn step_federation(&mut self, db: &ContentDb) {
         for gate in std::mem::take(&mut self.specials.a2.federation.gates) {
-            if gate.until > self.tick
+            if gate.until > self.clock
                 && self
                     .units
                     .get(gate.source)
@@ -550,7 +550,7 @@ impl Sim {
                 && !self.specials.a2_held(
                     projection.source,
                     crate::command::Subsystem::Weapons,
-                    self.tick,
+                    self.clock,
                 )
                 && self.perceived_owner(projection.source) == Some(projection.perceived)
             {
@@ -597,7 +597,7 @@ impl Sim {
         let A2Effect::GalaxyIntegrate { final_distance, .. } = rule.effect else {
             return false;
         };
-        if self.tick >= fusion.until
+        if self.clock >= fusion.until
             || [&first, &second]
                 .into_iter()
                 .zip(fusion.goals)

@@ -141,7 +141,7 @@ impl Sim {
         let (Some(db), Some(bounds)) = (self.content.clone(), self.bounds) else {
             return;
         };
-        if self.tick.is_multiple_of(SPAWN_INTERVAL) {
+        if self.clock.is_multiple_of(SPAWN_INTERVAL) {
             if self.ferengi.spawn {
                 let count = self
                     .ferengi
@@ -161,7 +161,7 @@ impl Sim {
 
         // Active tows are checked each tick. Searching the unit list for a
         // new wreck is only needed twice a second.
-        let search = self.tick.is_multiple_of(TICK_HZ as Tick / 2);
+        let search = self.clock.is_multiple_of(TICK_HZ as Tick / 2);
         let mut claimed = std::collections::BTreeSet::new();
         let scavengers: Vec<_> = self
             .ferengi
@@ -273,7 +273,7 @@ impl Sim {
                 .ferengi
                 .visits
                 .get(station)
-                .is_some_and(|&last| self.tick - last < db.rules().ferengi_visit_ticks())
+                .is_some_and(|&last| self.clock - last < db.rules().ferengi_visit_ticks())
                 || self.economy.ferengi_visiting(station)
             {
                 continue;
@@ -291,7 +291,7 @@ impl Sim {
                 .economy
                 .dispatch_ferengi(db, &self.units, trader, station)
             {
-                self.ferengi.visits.insert(station, self.tick);
+                self.ferengi.visits.insert(station, self.clock);
             }
         }
     }

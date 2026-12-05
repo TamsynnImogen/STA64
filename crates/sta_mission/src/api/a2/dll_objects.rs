@@ -49,6 +49,7 @@ use sta_sim::view::UnitFlags;
 
 use super::objects::{handle, integer, live, live_craft};
 use super::queries::craft_family;
+use crate::api::PENDING_TOKEN_BASE;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
 use crate::api::search::{stem, unfinished_named};
 use crate::api::{Ctx, Shared, edit_feedback, pos_f64, spawn, special_forces, to_vec3, vector};
@@ -459,12 +460,6 @@ fn id_value(id: Option<EntityId>) -> Value {
 }
 
 /// A live unit as a script handle argument, or an error naming the call.
-fn live_unit(ctx: &Shared, name: &str, args: &MultiValue) -> mlua::Result<EntityId> {
-    let id = handle(name, args, 1)?;
-    live(ctx, name, id)?;
-    Ok(id)
-}
-
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     let st: St = Rc::new(RefCell::new(State::default()));
     st.borrow_mut().ctx = Some(ctx.clone());
@@ -680,11 +675,20 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // void ExplodeNow(int): exe: the Craft's own destroy method runs at once.
     // Queued as a SCRIPT Kill (the sim's only destroy edit; the Destroyed event
     // carries no explosion/removal difference, so this equals RemoveObject).
+    // Measured: a craft already dying is gone within a frame (its dying phase
+    // ends), and a handle naming nothing does nothing. A `BuildObject` token
+    // that never reached an entity id still raises.
     let c = ctx.clone();
     table.set(
         "ExplodeNow",
         lua.create_function(move |_, args: MultiValue| {
-            let id = live_unit(&c, "ExplodeNow", &args)?;
+            let id = handle("ExplodeNow", &args, 1)?;
+            if id.0 >= PENDING_TOKEN_BASE {
+                return Err(mlua::Error::runtime(format!("A2.ExplodeNow: object {} is not alive", id.0)));
+            }
+            if c.borrow().unit(id).is_none() {
+                return Ok(());
+            }
             edit_feedback::queue(&mut c.borrow_mut(), "A2.ExplodeNow", Edit::Kill(id))
         })?,
     )?;
