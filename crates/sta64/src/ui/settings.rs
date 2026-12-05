@@ -10,6 +10,7 @@
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
+//! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
 //! - `hud_layout = centred | stretched`, how the stock-look HUD sits on a window that is not its sheet's aspect
 //!   (ADR 0008 H7; case-insensitive, `centered` accepted; unknown or missing: centred);
@@ -175,6 +176,7 @@ impl Stored {
                     "0" | "1" | "2" => { s.settings.graphics_detail = value.parse().ok(); true }
                     _ => false,
                 },
+                "render_scale" => crate::render::render_scale::RenderScale::from_key(value).map(|r| s.settings.render_scale = r).is_some(),
                 "shadows" | "bloom" => {
                     let parsed = if value == "auto" { Some(None) } else { parse_bool(value).map(Some) };
                     if let Some(choice) = parsed {
@@ -229,6 +231,7 @@ impl Stored {
         let _ = writeln!(t, "graphics_detail = {}", st.graphics_detail.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "shadows = {}", st.shadows.map_or("auto".to_owned(), |v| v.to_string()));
         let _ = writeln!(t, "bloom = {}", st.bloom.map_or("auto".to_owned(), |v| v.to_string()));
+        let _ = writeln!(t, "render_scale = {}", st.render_scale.key());
         let _ = writeln!(t, "window_size = {}", st.window_size.key());
         let _ = writeln!(t, "hud_layout = {}", st.hud_fit.key());
         let _ = writeln!(t, "cursor_scale = {}", st.cursor_scale);
@@ -815,6 +818,27 @@ mod tests {
         let (invalid, warnings) = Stored::parse("msaa = 8\ngraphics_detail = 3\nshadows = perhaps\nbloom = maybe\n");
         assert_eq!(warnings.len(), 4, "{warnings:?}");
         assert_eq!((invalid.settings.msaa, invalid.settings.graphics_detail, invalid.settings.shadows, invalid.settings.bloom), (None, None, None, None));
+    }
+
+    /// The 3D render scale (#1141): automatic until chosen, every offered choice survives the file, an unknown
+    /// percentage keeps automatic with a warning.
+    #[test]
+    fn render_scale_round_trips_and_unknown_values_keep_automatic() {
+        use crate::render::render_scale::RenderScale;
+        let (s, w) = Stored::parse("fullscreen = true\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(s.settings.render_scale, RenderScale::Automatic);
+        assert!(s.to_text().contains("render_scale = auto\n"));
+        for choice in RenderScale::ALL {
+            let mut s = Stored::default();
+            s.settings.render_scale = choice;
+            let (back, w) = Stored::parse(&s.to_text());
+            assert!(w.is_empty(), "{w:?}");
+            assert_eq!(back.settings.render_scale, choice);
+        }
+        let (bad, w) = Stored::parse("render_scale = 33\n");
+        assert_eq!(bad.settings.render_scale, RenderScale::Automatic);
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
