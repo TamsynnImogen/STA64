@@ -681,10 +681,23 @@ fn placement_and_facing_calls_reject_bad_input_without_queuing() {
         let (_, err) = fails(&s, script);
         assert!(err.contains("A2."), "{script}: {err}");
     }
-    // A target at the unit's own place has no direction: counted, nothing queued, no error.
+    // Pointed at itself: the engine's facing is not finite there (measured): counted, nothing
+    // queued, no error.
     let (rt, commands) = run(&s, "A2.PointAt(a, a)");
     assert!(commands.is_empty());
     assert!(counted(&rt, "A2.PointAt"));
+}
+
+#[test]
+fn point_at_the_path_the_unit_was_just_placed_on_is_carried_out() {
+    // A mission places a unit on a path's point and points it at the same path. The engine aims
+    // from the model's centre, a little off the point, and the unit plays on (measured): the call
+    // is carried out, so a later team count is not held back. STA64 keeps the facing.
+    let s = scene();
+    let a = s.ids[0];
+    let (rt, commands) = run(&s, "A2.SetPosition(a, 'P'); A2.PointAt(a, 'P')");
+    assert_eq!(edits(&commands), vec![Edit::Position(a, at(10))]);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

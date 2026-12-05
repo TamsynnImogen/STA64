@@ -434,8 +434,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] UI-11: decide kick policy (`Session::after_kick`) and AI seating (`place_computers_around_humans`). (#566)
 - [ ] UI-11: measure Armada I's and Fleet Operations' multiplayer Game Setup columns. (#566)
 - [ ] SIM-57: measure `SetPosition`/`PointAt` by path name on a bench set-up that loads the map's named paths (a2_borg01 `BORG_CRASH_PATH`), and the y clamp limits. (#570)
-- [ ] SIM-57: bench-check what a zero-length `PointAt` does on the original (borg01). (#570)
-- [ ] SIM-57: measure `PointAt` on Armada I and `SetAngularVelocity` on Roots. (#570)
+- [ ] SIM-57: measure `PointAt` on Armada I by path and at another object (at itself, measured: its position turns non-finite and the game hangs; STA64 counts the call) and `SetAngularVelocity` on Roots. (#570)
 - [ ] LUA-11: converter passes `Vector3 const&` slots as `Ref` tables (`SetAngularVelocity`); unresolved `G[0x...]` operands to `PointAt`. (#570)
 - [ ] Check `Start.map.digest` against each peer's `map_digest` at start (NET). (#569)
 - [x] sta64 networked start: `Control::RemoteAi` must stay an AI seat (flow.rs). (#569) (done: `game/flow.rs` treats `RemoteAi` as an AI seat; `net_match.rs` gives it no local controller)
@@ -1403,6 +1402,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Menu buttons stock palette (#1147, #1408, #1416): not established, left as on main: an allied planet; whether a button or a build item drawn as unavailable can be clicked (no action now, INTERIM); an Evolve button over several classes (not drawn); Armada I and Fleet Operations packed data; a class with every menu role; the Build button drawn as unavailable for a mixed selection (only two builders of one class were staged). The palette rules on the mod family follow the Armada II frames, INTERIM; measure them there.
 
 ### Follow-ups from the mission endings check (#1445, 2026-12-03)
+- [ ] Held-back ends (#1445): in the Armada II sequence once held back by a zero-length `PointAt`, with `PointAt` and `ExplodeNow` now carried out as the original, the loss is held back next by `IsCargoShipReadyToLoad` (no answer: no world-view field) and the win by `SetTeamDistressCallRange` (no seam); each needs its feature.
 - [ ] Held-back end, order with a parameter (#1445): `SetCommandWhatWhoParamVO` with the give-resource command (read from the executable, static) has no order in the sim seam; the object it names stays tainted, and a team-wide count over its team marks a later win as held back (and holds back a loss). Needs a give-resource order (a cargo ship carrying a resource to the target's station) or a reasoned exception. A held-back win ends the mission as won (Cedric); a held-back loss is not taken.
 - [ ] Held-back end, Armada II wormhole link (#1445): `A2.LinkWormholes` stays unsupported, since the sim's link edit (#1480) takes Armada I gates only and Armada II pairs are still the stateless map pair; a later distance read on the gate marks the win as held back. Needs the Armada II gate links in the sim. A held-back win ends the mission as won (Cedric); a held-back loss is not taken.
 - [ ] `CraftCannotDie` (#1445): the original also holds the hull above a floor, tops up crew instead of going derelict and keeps engines from being disabled (read from the executable, static); STA64 keeps only its own immortal flag with its hull floor.
@@ -1410,7 +1410,6 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Ferengi switches (#1445): `A2.FerengiCanTrade(true)` and `A2.FerengiCanSteal(true)` stay counted as unsupported, since the sim has no Ferengi traders or marauders; `false` is carried out.
 - [ ] Presentation-only calls taint nothing (#1445, `PRESENTATION_ONLY` in `api/taint.rs`) INTERIM: STA64's own reasoning (a camera shot or a title changes no object); not measured on the original.
 - [ ] Ending check limits (#1445): an entry sets one flag, so a terminal rule that needs several flags and a unit at a place (a returned ship) is not reached by any single entry; tutorial sequences wait on player actions the headless check does not make. Both are limits of the check, not mission defects.
-- [ ] Held-back end, zero-length `PointAt` (#1445): a unit pointed at the place it stands is counted unsupported (the original's facing there is not finite; not measured, see the SIM-57 bench-check), so a later team count holds the end back: a win still ends the mission, a loss is not taken.
 - [ ] `A2.RemoveAllObjects` (#1445) is unbound.
 - [ ] `A2.RemoveAllCraft` (#1445) is unbound; the original takes a team (-1: any) and a flag that decides whether craft of one class kind go too (read from the executable, static); which kind is not established. A win after it is held back.
 - [ ] `A2.DisableSave` / `A2.EnableSave` / `A2.CraftCanRepair` (#1445) are unsupported in tutorial sequences.
