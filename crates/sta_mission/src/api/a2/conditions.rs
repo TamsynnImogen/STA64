@@ -101,9 +101,15 @@ fn team_filter(c: &Ctx, name: &str, n: i64) -> mlua::Result<Option<PlayerId>> {
     if n == -1 { Ok(None) } else { team(c, name, n).map(Some) }
 }
 
-fn alive<'c>(c: &'c Ctx, name: &str, id: EntityId) -> mlua::Result<&'c sta_sim::view::UnitView> {
-    c.alive(id)
-        .ok_or_else(|| mlua::Error::runtime(format!("A2.{name}: object {} is not alive", id.0)))
+/// The object a count is taken around: `None` for a handle that names nothing live, which the
+/// engine counts as 0 (read from the executable, static). A `BuildObject` token not spawned yet
+/// raises.
+fn centre<'c>(c: &'c Ctx, name: &'static str, id: EntityId) -> mlua::Result<Option<&'c sta_sim::view::UnitView>> {
+    let found = c.alive(id);
+    if found.is_none() {
+        c.dead_handle("A2", name, id)?;
+    }
+    Ok(found)
 }
 
 fn time(c: &Ctx) -> f64 {
@@ -172,12 +178,14 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let name = "CountUnitsNearObject";
         let id = handle(name, a, 0)?;
         c.note_query(id, name);
-        let centre = alive(c, name, id)?;
         let odf = text(name, a, 3)?;
+        let radius = num(name, a, 1)?;
+        let owner = team_filter(c, name, int(name, a, 2)?)?;
+        let Some(centre) = centre(c, name, id)? else { return Ok(0) };
         let q = Query {
             center: pos_f64(centre.pos),
-            radius: num(name, a, 1)?,
-            owner: team_filter(c, name, int(name, a, 2)?)?,
+            radius,
+            owner,
             odf: odf.as_deref(),
             exclude: centre.id,
             seen_by: None,
@@ -207,13 +215,17 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Units near the object that the object's owner can see (reading not measured).
     table.set("CountVisibleUnitsNearObject", query(lua, ctx, "CountVisibleUnitsNearObject", 5, |c, a| {
         let name = "CountVisibleUnitsNearObject";
-        let centre = alive(c, name, handle(name, a, 0)?)?;
+        let id = handle(name, a, 0)?;
+        c.note_query(id, name);
         boolean(name, a, 3)?;
         let odf = text(name, a, 4)?;
+        let radius = num(name, a, 1)?;
+        let owner = team_filter(c, name, int(name, a, 2)?)?;
+        let Some(centre) = centre(c, name, id)? else { return Ok(0) };
         let q = Query {
             center: pos_f64(centre.pos),
-            radius: num(name, a, 1)?,
-            owner: team_filter(c, name, int(name, a, 2)?)?,
+            radius,
+            owner,
             odf: odf.as_deref(),
             exclude: centre.id,
             seen_by: Some(Seen::OwnScan(centre.owner)),

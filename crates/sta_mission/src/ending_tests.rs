@@ -451,6 +451,16 @@ fn the_default_cap_outlasts_a_held_cineractive() {
 }
 
 #[test]
+fn the_test_point_waits_for_the_opening_cineractive_to_end() {
+    let opening = "Cineractive.active = true MMM.register(function(t) if t >= 5 then Cineractive.active = false end end)";
+    let (book, host) = book_and_host([script("", "", opening), good(), good()]);
+    let opts = EndingOptions { warm_max: 100, ..opts() };
+    let p = probe_mission(&host, None, &book, "federation", 0, &opts);
+    let tick = p.test_tick.expect("started");
+    assert!((150..300).contains(&tick), "{tick}");
+}
+
+#[test]
 fn a_held_back_win_ends_the_sequence_but_is_not_credited_as_clean() {
     // The win step reads after a world-effect gap: the player would see a win, the check says why it is none of its own.
     let held = script("", "", "").replace("VarOp('p_WIN', 'set', 0)", "A('NoteGap', 'CommandAllShips', 2) A('CountUnits', -1, 0)");
