@@ -1335,6 +1335,8 @@ pub struct ColonizePodDef {
 pub struct ColonizeBeamDef {
     pub amount: u32,
     pub transfer_ticks: Tick,
+    pub duration: Tick,
+    pub energy_cost: Fixed,
 }
 
 /// What a hit of this ordnance does to the target's crew (SIM-39): its

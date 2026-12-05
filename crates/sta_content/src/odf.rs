@@ -442,9 +442,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             found
         });
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
-            s, odf, ord.as_deref(), profile == Profile::Sta1Classic || a1_module,
-            profile.is_armada2() && !a1_module,
-            &mut warnings,
+            s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
         if let Some(replace) = &def.replace {
             for (i, entry) in replace.entries.iter().enumerate() {

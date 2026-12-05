@@ -1361,7 +1361,8 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
         c.raw("colonize", &group(Canon::new().fixed("party_size", p.party_size).fixed("orbit_range", p.orbit_range)));
     }
     if alpha_parity && db.profile() == Profile::Sta2Classic && let Some(beam) = w.colonize_beam {
-        c.raw("colonize_beam", &group(Canon::new().int("amount", beam.amount).int("transfer_ticks", beam.transfer_ticks)));
+        c.raw("colonize_beam", &group(Canon::new().int("amount", beam.amount).int("transfer_ticks", beam.transfer_ticks)
+            .int("duration", beam.duration).fixed("energy_cost", beam.energy_cost)));
     }
     if let Some(s) = w.a1_special {
         c.raw("a1_special", &group(Canon::new()

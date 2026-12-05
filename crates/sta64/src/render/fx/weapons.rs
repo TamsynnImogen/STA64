@@ -171,7 +171,7 @@ fn recipe_for(def: &sta_content::WeaponDef, recipes: &OrdnanceRecipes) -> Recipe
     if let Some(r) = recipes.0.get(&def.odf.to_ascii_lowercase()).or_else(|| recipes.0.get(&def.class.0)) {
         return r.clone();
     }
-    let shape = if def.kind == WeaponKind::Beam { Shape::Beam } else { Shape::Bolt };
+    let shape = if def.kind == WeaponKind::Beam || def.colonize_beam.is_some() { Shape::Beam } else { Shape::Bolt };
     let mut r = Recipe::new(shape);
     let light: Vec<f32> = def.raw.list("lightColor").iter().filter_map(|t| t.trim_end_matches(['f', 'F', ';']).parse().ok()).collect();
     let odf = match light[..] {
@@ -296,14 +296,20 @@ pub(crate) fn spawn_fx(
                 let flight = if per_tick > 0.0 { (from.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
                 match def.kind {
                     WeaponKind::PointDefence => {}
-                    WeaponKind::Projectile if recipe.shape == Shape::Bolt => {
+                    WeaponKind::Projectile if recipe.shape == Shape::Bolt && def.colonize_beam.is_none() => {
                         cmds.spawn((mk(FxKind::Projectile, flight, Look::new(quad::K_BOLT, recipe.col)), FxAlpha(0.0), Transform::from_translation(from)));
                     }
                     // A beam weapon runs its ribbon for `duration`; a recipe of beam or
                     // cone kind on a shot the sim resolves on arrival, for its flight.
                     _ => {
                         // A mining beam (ordnance class `minebm`) is a projectile kind with a `lifeSpan`: it is drawn for that long, as the sim's income window counts it.
-                        let life = if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) { def.duration.max(1) as f32 } else { flight };
+                        let life = if let Some(beam) = def.colonize_beam {
+                            beam.duration.max(1) as f32
+                        } else if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) {
+                            def.duration.max(1) as f32
+                        } else {
+                            flight
+                        };
                         let kind = if recipe.shape == Shape::Cone { quad::K_CONE } else { quad::K_BEAM };
                         cmds.spawn((mk(FxKind::Beam, life, Look::new(kind, recipe.col)), FxAlpha(0.0), Transform::from_translation(from.midpoint(to))));
                         cmds.spawn((mk(FxKind::Impact, life, flare), FxAlpha(0.0), Transform::from_translation(to)));

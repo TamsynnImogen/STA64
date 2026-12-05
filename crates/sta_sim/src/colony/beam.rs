@@ -148,7 +148,7 @@ impl Sim {
             return;
         }
         let beam = gear.beam.colonize_beam.expect("beam gear");
-        let duration = beam.transfer_ticks.min(gear.beam.duration.max(1));
+        let duration = beam.transfer_ticks.min(beam.duration.max(1));
         if let Some(Transfer::Colonizing { launched, total, delivered }) = self.colonies.beams.get_mut(&id) {
             let elapsed = self.clock.saturating_sub(*launched).min(duration);
             let transferred = (u128::from(*total) * u128::from(elapsed) / u128::from(beam.transfer_ticks)) as u32;
@@ -177,7 +177,7 @@ impl Sim {
             return;
         }
         self.specials.ensure_pool(id, ship_def);
-        let cost = gear.beam.energy_cost.max(Fixed::ZERO);
+        let cost = beam.energy_cost.max(Fixed::ZERO);
         if self.specials.energy_of(id).unwrap_or(Fixed::ZERO) < cost {
             self.colonies.end_process_keeping(id, false, true);
             if owner != planet_owner && active.colonists_left < active.colonists_at_start {

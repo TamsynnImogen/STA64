@@ -31,7 +31,7 @@ use crate::odf::{numbered, stem, Reader};
 use crate::Warning;
 
 /// Ordnance classes that are drawn as a beam rather than flown.
-pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm", "colonybm"];
+pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
 
 /// Ordnance classes of the torpedoes that fly under `ordnance_flight` (a seeking launch phase,
 /// then a straight run at the target; read from the executable, static). The plasma cannon and
@@ -227,10 +227,12 @@ pub fn weapon_def(name: &str, odf: &Odf, ordnance: Option<&Odf>, warnings: &mut 
 /// Decode only for an A1-provenance load. Generic A2 launch classes are not
 /// enough to identify these specials; the ordnance class is authoritative.
 pub(crate) fn weapon_def_with_a1(name: &str, odf: &Odf, ordnance: Option<&Odf>, a1: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
-    weapon_def_for_profile(name, odf, ordnance, a1, false, warnings)
+    weapon_def_for_profile(name, odf, ordnance, crate::Profile::Native, a1, warnings)
 }
 
-pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Odf>, a1: bool, a2: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
+pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
+    let a1 = profile == crate::Profile::Sta1Classic || a1_compat;
+    let a2 = profile.is_armada2() && !a1_compat;
     let file = format!("{}.odf", stem(name));
     let own = odf.class_label().unwrap_or("").trim().to_ascii_lowercase();
     let ord_class = ordnance.and_then(|o| o.class_label()).map(|c| c.trim().to_ascii_lowercase());
@@ -336,13 +338,17 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             let party_size = o.num("partySize").filter(|n| *n >= 0.0).unwrap_or(100.0);
             d.colonize = Some(crate::def::ColonizePodDef { party_size: Fixed::from_f64(party_size), orbit_range: o.fixed("orbitRange") });
         }
-        if ord_class.as_deref() == Some("colonybm") {
+        if profile == crate::Profile::Sta2Classic && !a1_compat && ord_class.as_deref() == Some("colonybm") {
             let seconds = o.num("transferTime").filter(|&value| value > 0.0).unwrap_or(4.0);
             let amount = ord.i64("transferAmount").unwrap_or(100).clamp(1, 1_000_000) as u32;
-            d.colonize_beam = Some(crate::def::ColonizeBeamDef { amount, transfer_ticks: sta_core::seconds_to_ticks(seconds).max(1) });
-            if odf.raw("specialEnergyCost").is_none() {
-                d.energy_cost = o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100));
-            }
+            let transfer_ticks = sta_core::seconds_to_ticks(seconds).max(1);
+            let duration = own_duration.unwrap_or_else(|| o.ticks("lifespan"));
+            let energy_cost = if odf.raw("specialEnergyCost").is_some() {
+                d.energy_cost
+            } else {
+                o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100))
+            };
+            d.colonize_beam = Some(crate::def::ColonizeBeamDef { amount, transfer_ticks, duration, energy_cost });
         }
         d.damage_variance = o.fixed("damageVariance");
         d.fx = o.text("shotGeometry").or_else(|| o.text("sprite"));
@@ -859,6 +865,21 @@ mod look_tests {
     }
 
     #[test]
+    fn stock_colony_beam_leaves_the_existing_weapon_fields_for_legacy_snapshots() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"launcher\"\n".to_owned())).unwrap();
+        let ordnance = sta_odf::resolve("beam", &mut |_| Some(
+            "classLabel = \"colonybm\"\nlifeSpan = 3\ntransferTime = 2\ntransferAmount = 80\nspecialEnergyCost = 40\n".to_owned()
+        )).unwrap();
+        let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+        let stock = read(crate::Profile::Sta2Classic);
+        let roots = read(crate::Profile::Fo4);
+        let beam = stock.colonize_beam.unwrap();
+        assert_eq!((beam.amount, beam.transfer_ticks, beam.duration, beam.energy_cost), (80, 60, 90, Fixed::from_int(40)));
+        assert_eq!((stock.kind, stock.duration, stock.energy_cost), (roots.kind, roots.duration, roots.energy_cost));
+        assert!(roots.colonize_beam.is_none());
+    }
+
+    #[test]
     fn shared_area_special_reads_ordnance_cost_and_effect_in_both_games() {
         let launcher = sta_odf::resolve("gmyotron", &mut |_| Some(
             "classLabel = \"areamissile\"\nspecial = 1\nordName = \"myotron\"\nmaxTargets = 4\nhitCondition = 2\nrange = 400\n".to_owned()
@@ -867,7 +888,7 @@ mod look_tests {
             "classLabel = \"myotron\"\nspecialEnergyCost = 1000\nspecialValue = 15\nlifeSpan = 10\n".to_owned()
         )).unwrap();
         let mut warnings = Vec::new();
-        let a2 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), false, true, &mut warnings).0;
+        let a2 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta2Classic, false, &mut warnings).0;
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(a2.energy_cost, Fixed::from_int(1000));
         assert_eq!(a2.a1_special, None);
@@ -880,7 +901,7 @@ mod look_tests {
             hit_condition: 2,
             projectile: true,
         }));
-        let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), true, false, &mut Vec::new()).0;
+        let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
         assert_eq!(a1.a2_special, a2.a2_special);
         assert_eq!(a1.energy_cost, a2.energy_cost);
     }
@@ -894,7 +915,8 @@ mod look_tests {
             "classLabel = \"micro\"\nspecialEnergyDelay = 4\nspecialEnergyDrainRate = 40\nDrainTime = 5\nDrainRate = 100\naffectedSystem = 7\n".to_owned()
         )).unwrap();
         for (a1, seconds, system, rate) in [(true, 4.0, 9, 10), (false, 5.0, 7, 20)] {
-            let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), a1, !a1, &mut Vec::new());
+            let profile = if a1 { crate::Profile::Sta1Classic } else { crate::Profile::Sta2Classic };
+            let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new());
             let rule = weapon.a2_special.unwrap();
             assert_eq!(rule.duration, sta_core::seconds_to_ticks(seconds));
             assert_eq!(rule.effect, A2Effect::MicroDrain { system, per_second: Fixed::from_int(rate) });
@@ -909,7 +931,7 @@ mod look_tests {
         let ordnance = sta_odf::resolve("wcover", &mut |_| Some(
             "classLabel = \"warpcoreoverload\"\nspecialEnergyCost = 600\nspecialValue = 25\n".to_owned()
         )).unwrap();
-        let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), false, true, &mut Vec::new()).0;
+        let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), crate::Profile::Sta2Classic, false, &mut Vec::new()).0;
         assert_eq!(weapon.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload));
         assert_eq!(weapon.energy_cost, Fixed::from_int(600));
     }
@@ -922,9 +944,9 @@ mod look_tests {
         let ordnance = sta_odf::resolve("o", &mut |_| Some(
             "classLabel = \"plasmacannon\"\ndisableWeapon = 2\ndisableTime = 3\n".to_owned()
         )).unwrap();
-        let effect = |a1, a2| weapon_def_for_profile("w", &launch, Some(&ordnance), a1, a2, &mut Vec::new())
+        let effect = |profile| weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
             .0.a2_special.map(|s| s.effect);
-        assert_eq!(effect(false, true), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
-        assert_eq!(effect(true, false), Some(A2Effect::Plasma));
+        assert_eq!(effect(crate::Profile::Sta2Classic), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
+        assert_eq!(effect(crate::Profile::Sta1Classic), Some(A2Effect::Plasma));
     }
 }

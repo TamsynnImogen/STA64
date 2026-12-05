@@ -143,9 +143,7 @@ fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
     let mut builder = ContentDb::builder().profile(Profile::Sta2Classic);
     for mut weapon in fixture.weapons().cloned() {
         if weapon.odf == "fx_colbeam" {
-            weapon.colonize_beam = Some(ColonizeBeamDef { amount: 1000, transfer_ticks: 15 });
-            weapon.duration = 20;
-            weapon.energy_cost = n(10);
+            weapon.colonize_beam = Some(ColonizeBeamDef { amount: 1000, transfer_ticks: 15, duration: 20, energy_cost: n(10) });
         }
         builder = builder.weapon(weapon);
     }
