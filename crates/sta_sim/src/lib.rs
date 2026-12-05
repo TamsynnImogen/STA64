@@ -383,6 +383,17 @@ impl Sim {
         };
         let ok = self.apply_command(c);
         if ok && let command::CommandKind::Order(o) = &c.kind {
+            // Dispatch cancellation only for the actors that actually took Stand Down.
+            let filtered;
+            let o = if let command::Order::StandDown { units } = o {
+                let units = units.iter().copied().filter(|&id| {
+                    matches!(self.scripted.job(id), Some(orders::Job::StandDown))
+                }).collect();
+                filtered = command::Order::StandDown { units };
+                &filtered
+            } else {
+                o
+            };
             self.colonies_after_order(c.player, o);
             self.transports_after_order(c.player, o);
             self.repairs_after_order(c.player, o);
@@ -429,10 +440,9 @@ impl Sim {
                 let unlocked: Vec<_> = units.iter().copied()
                     .filter(|id| !self.production.is_welding(*id)).collect();
                 if unlocked.is_empty() { return false; }
-                // A queued leg does not extend a patrol (it never ends): it replaces it.
-                let patrols: Vec<_> = unlocked.iter().copied().filter(|id| matches!(self.scripted.job(*id), Some(orders::Job::Patrol { .. }))).collect();
-                self.clear_scripted(c.player, &patrols);
-                if !queue {
+                if *queue {
+                    self.replace_job_for_queued_move(c.player, &unlocked);
+                } else {
                     self.clear_scripted(c.player, &unlocked);
                     // A move replaces an attack (SIM-36: the approach would
                     // otherwise steer the craft back to its target).
@@ -457,10 +467,15 @@ impl Sim {
                 let Some(db) = self.content.clone() else { return false };
                 let unlocked: Vec<_> = units.iter().copied()
                     .filter(|id| !self.production.is_welding(*id)).collect();
-                self.clear_scripted(c.player, &unlocked);
-                self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node)
+                let takers = self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node);
+                self.clear_scripted(c.player, &takers);
+                !takers.is_empty()
             }
-            Order::Stop { units } => {
+            Order::Stop { units } | Order::StandDown { units } => {
+                let stand_down = matches!(order, Order::StandDown { .. });
+                if stand_down && !self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
+                    return false;
+                }
                 // Stop controls activities as well as movement. Select eligible
                 // actors before cleanup, including stations that cannot move.
                 let mut eligible: Vec<_> = units.iter().copied().filter(|&id| {
@@ -468,6 +483,7 @@ impl Sim {
                         (matches!(u.kind, world::EntityKind::Craft | world::EntityKind::Station)
                             || self.content.as_deref().and_then(|db| db.unit(u.def))
                                 .is_some_and(world::EntityKind::producer_def))
+                            && (!stand_down || u.orderable())
                             && (!c.player.is_player() || u.owner == c.player)
                     })
                 }).collect();
@@ -487,6 +503,11 @@ impl Sim {
                 for site in self.production.cancel_welds(&eligible) {
                     self.despawn_removed(site);
                 }
+                if stand_down {
+                    for &id in &eligible {
+                        self.scripted.stand_down(id);
+                    }
+                }
                 // Immobile actors have no course to stop; their accepted
                 // cleanup must not be reported as a rejected movement order.
                 self.apply_movement(c.player, &Order::Stop { units: eligible });
@@ -497,10 +518,12 @@ impl Sim {
                 if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, self, *builder, *what) {
                     return false;
                 }
-                self.clear_scripted(c.player, &[*builder]);
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
                 let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, *at, self.bounds.as_ref(), &regions);
+                if ok {
+                    self.clear_scripted(c.player, &[*builder]);
+                }
                 if ok && self.production.is_deploying(*builder) {
                     // A craft sent to build drops its attack (SIM-36: the
                     // approach would otherwise steer it off its site).
@@ -510,10 +533,10 @@ impl Sim {
             }
             Order::Attack { units, target } => {
                 let Some(db) = self.content.clone() else { return false };
-                self.clear_scripted(c.player, units);
                 let ok = self.weapons.order_attack(&db, &self.units, c.player, units, *target);
                 if ok {
                     let takers: Vec<EntityId> = units.iter().copied().filter(|&id| combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)).collect();
+                    self.clear_scripted(c.player, &takers);
                     self.count_ally_attacks(&takers, *target);
                 }
                 // The attack replaces queued legs, mining and a pending build
@@ -624,7 +647,8 @@ impl Sim {
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         self.follow_into_wormholes();
-        let gate_goers = self.wormhole_goers();
+        let gate_pairs = self.gate_pairs();
+        let gate_goers = self.wormhole_goers(&gate_pairs);
         self.apply_formation_solo_targets();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
@@ -644,7 +668,7 @@ impl Sim {
         self.drift_dying();
         self.restore_targets(held);
         self.restore_targets(routed);
-        self.step_wormholes(&gate_goers);
+        self.step_wormholes(&gate_goers, &gate_pairs);
         let fallen_into_wells = self.step_black_holes();
         self.separate_units();
         // #1482: the moving asteroid fields take their places before they push units out.
@@ -672,6 +696,9 @@ impl Sim {
             self.step_a1_ordnance(&db);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
+            if self.stock_a2_wormholes() {
+                held.extend(self.wormhole_transit.transits.keys().copied());
+            }
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
             self.weapons.set_hidden(hidden);

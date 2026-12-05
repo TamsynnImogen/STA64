@@ -173,6 +173,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | PriorityRepair { units, .. }
         | AttackMode { units, .. }
         | RecycleResources { units, .. }
+        | StandDown { units }
         | Colonize { units, .. }
         | Transport { units, .. }
         | Recrew { units, .. }

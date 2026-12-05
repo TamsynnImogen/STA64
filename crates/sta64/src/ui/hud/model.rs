@@ -304,8 +304,7 @@ pub enum UnitOrder {
     Scout,
     Repair,
     PriorityRepair,
-    /// A slot the stock grid has and the sim cannot take an order for yet: drawn locked.
-    Unavailable,
+    StandDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1097,6 +1096,9 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
     match act {
         Act::Order(UnitOrder::SearchAndDestroy) if caps.attack && caps.move_order => {
             Some((CommandKind::Order(Order::SearchAndDestroy { units: own.clone() }), own))
+        }
+        Act::Order(UnitOrder::StandDown) if caps.move_order && feed.content.as_deref().is_some_and(|db| db.features().a1_compat) => {
+            Some((CommandKind::Order(Order::StandDown { units: own.clone() }), own))
         }
         Act::Order(UnitOrder::Scout) if caps.move_order => Some((CommandKind::Order(Order::Scout { units: own.clone() }), own)),
         Act::Order(kind @ (UnitOrder::Repair | UnitOrder::PriorityRepair)) if caps.repair => {

@@ -30,8 +30,7 @@ fn db_of(profile: sta_content::Profile, a1: bool) -> Arc<ContentDb> {
         }
         b = b.unit(u);
     }
-    // The Armada II family reads none of the transit keys; its scenes keep the bare gate.
-    b = b.unit(if a1 { gate_def() } else { UnitDef::new("fx_gate", "wormhole_obj") });
+    b = b.unit(if a1 || profile == sta_content::Profile::Sta2Classic { gate_def() } else { UnitDef::new("fx_gate", "wormhole_obj") });
     Arc::new(b.build().unwrap())
 }
 
@@ -400,14 +399,14 @@ fn a_map_partner_wins_over_the_creation_order_neighbour() {
 
 #[test]
 fn armada_two_uses_both_authored_pairs_and_keeps_them_on_load() {
-    let d = db(false);
+    let d = db_of(sta_content::Profile::Sta2Classic, false);
     let (mut sim, g, a) = linked_world(&d, &[(0, Some(2)), (1, Some(3)), (2, Some(0)), (3, Some(1))]);
     let expected = [(g[0], g[2]), (g[1], g[3]), (g[2], g[0]), (g[3], g[1])];
     assert_eq!(sim.gate_pairs(), expected);
     let loaded = Sim::from_snapshot(&sim.snapshot(), Some(d)).unwrap();
     assert_eq!(loaded.gate_pairs(), expected);
     let at = send_a_onto(&mut sim, a, 1000, 0);
-    assert!(near(at, -3000, 0), "actual exit: {at:?}");
+    assert!((at.0 + 3000.0).abs() < 350.0 && at.1.abs() < 350.0, "actual exit: {at:?}");
     sim.despawn(g[2], None);
     assert_eq!(sim.gate_pairs(), [(g[1], g[3]), (g[3], g[1])]);
 }
@@ -422,9 +421,29 @@ fn installed_armada_two_mission_loads_multiple_pairs() {
     let bzn = sta_bzn::parse(&bytes).unwrap();
     let (map, _) = sta_content::MapDef::from_bzn_in(&bzn, &db, &vfs, &index);
     assert_eq!(map.wormhole_links.len(), 4);
-    let sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map), content: Arc::new(db),
+    let db = Arc::new(db);
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map), content: Arc::clone(&db),
         players: Vec::new(), options: GameOptions::default() });
-    assert_eq!(sim.gate_pairs().len(), 4);
+    let pairs = sim.gate_pairs();
+    assert_eq!(pairs.len(), 4);
+    let (gate, exit) = pairs[0];
+    let gate_pos = sim.unit(gate).unwrap().pos;
+    let exit_pos = sim.unit(exit).unwrap().pos;
+    let scout = db.units().find(|d| d.class.0 == "scout" && d.movement.max_speed > Fixed::ZERO)
+        .or_else(|| db.units().find(|d| d.class.0 == "craft" && d.movement.max_speed > Fixed::ZERO)).unwrap();
+    let start = Vec3 { x: gate_pos.x + Fixed::from_int(15), ..gate_pos };
+    let ship = sim.spawn_def(scout.key, PlayerId(1), start, (-Fixed::ONE, Fixed::ZERO)).unwrap();
+    let order = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::move_to(vec![ship], gate_pos, false)) };
+    let mut out = sim.step(&[order]);
+    let crossed = (0..sta_core::TICK_HZ * 20).any(|_| {
+        if out.events.iter().any(|e| matches!(e, crate::SimEvent::WormholeTransported { craft, from, to } if (*craft, *from, *to) == (ship, gate, exit))) {
+            return true;
+        }
+        out = sim.step(&[]);
+        false
+    });
+    assert!(crossed);
+    assert_eq!(sim.unit(ship).unwrap().pos, exit_pos);
 }
 
 #[test]
@@ -888,4 +907,87 @@ fn an_older_snapshot_loads_with_every_gate_closed_and_nobody_in_a_queue() {
         old.step(&[]);
     }
     assert!(near(pos(&old, a), 5100, 5000), "travels as a new game does");
+}
+
+#[test]
+fn stock_a2_sends_a_group_through_both_queues_and_closes_afterward() {
+    use crate::view::{GateState, TransitPhase};
+    use crate::SimEvent;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, a, b) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (gate, exit) = sim.gate_pairs()[0];
+    let ships = vec![a, b];
+    let send = Command {
+        player: PlayerId(1),
+        seq: 1,
+        kind: CommandKind::Order(Order::move_to(ships.clone(), v(1000, 0), false)),
+    };
+    let mut phases = [Vec::new(), Vec::new()];
+    let mut transported = Vec::new();
+    let mut restored = None;
+    for tick in 0..(sta_core::TICK_HZ * 30) {
+        let cmds = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let out = sim.step(cmds);
+        if let Some(back) = &mut restored {
+            let restored_out = WorldSource::step(back, cmds);
+            assert_eq!(out.events, restored_out.events);
+            assert_eq!(out.view.digest, restored_out.view.digest);
+        }
+        for (ship, sequence) in ships.iter().zip(phases.iter_mut()) {
+            if let Some(row) = out.view.transit(*ship) {
+                assert!(matches!(out.view.wormhole_gate(row.gate).unwrap().state, GateState::Opening | GateState::Open));
+                if sequence.last() != Some(&row.phase) {
+                    sequence.push(row.phase);
+                }
+            }
+        }
+        for event in out.events {
+            if let SimEvent::WormholeTransported { craft, from, to } = event {
+                assert_eq!((from, to), (gate, exit));
+                assert_eq!(sim.unit(craft).unwrap().pos, sim.unit(exit).unwrap().pos, "the ship starts its exit at the gate");
+                transported.push(craft);
+            }
+        }
+        if restored.is_none() && out.view.transit(a).is_some() {
+            restored = Some(Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap());
+        }
+    }
+    transported.sort();
+    assert_eq!(transported, ships);
+    for sequence in phases {
+        assert_eq!(sequence, [TransitPhase::Entering, TransitPhase::Exiting]);
+    }
+    assert_eq!(sim.view().wormhole_gate(gate).unwrap().state, GateState::Closed);
+    assert_eq!(sim.view().wormhole_gate(exit).unwrap().state, GateState::Closed);
+    assert_ne!(pos(&sim, a), pos(&sim, b));
+    for ship in ships {
+        let (x, z) = pos(&sim, ship);
+        assert!((x - 5000.0).abs() < 350.0 && (z - 5000.0).abs() < 350.0);
+    }
+}
+
+#[test]
+fn stock_a2_gate_removal_releases_a_ship_and_leaves_a_valid_snapshot() {
+    use crate::view::TransitPhase;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (_, exit) = sim.gate_pairs()[0];
+    sim.step(&[Command {
+        player: PlayerId(1),
+        seq: 1,
+        kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)),
+    }]);
+    for _ in 0..(sta_core::TICK_HZ * 15) {
+        if sim.view().transit(ship).is_some_and(|r| r.phase == TransitPhase::Exiting) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    assert_eq!(sim.view().transit(ship).unwrap().phase, TransitPhase::Exiting);
+    sim.despawn(exit, None);
+    assert!(sim.view().transit(ship).is_none());
+    assert_eq!(sim.unit(ship).unwrap().pos.y, Fixed::ZERO);
+    assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
 }

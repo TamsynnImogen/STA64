@@ -1,4 +1,4 @@
-//! Armada I wormhole transit (#1481): the gates opening and closing, the craft flying an entry
+//! Stock wormhole transit: the gates opening and closing, the craft flying an entry
 //! spline down into a gate and an exit spline up out of its partner, and the order a craft
 //! carries through.
 //!
@@ -109,8 +109,8 @@ pub(crate) struct Transit {
     pub post: Option<Post>,
 }
 
-/// A gate definition's transit keys, with the executable's defaults where the file has none
-/// (STA64's choice for the scales: 1, no change).
+/// A gate definition's transit keys. The stock Armada II defaults come from the executable.
+/// For Armada I definitions without authored scales, both ends of the animation use unit scale.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GateParams {
     pub animation_ticks: Fixed,
@@ -127,14 +127,14 @@ pub(crate) struct GateParams {
 }
 
 impl GateParams {
-    pub(crate) fn of(def: Option<&UnitDef>) -> GateParams {
+    pub(crate) fn of(def: Option<&UnitDef>, a2: bool) -> GateParams {
         let w = def.map(|d| d.wormhole_transit).unwrap_or_default();
         let or = |v: Option<Fixed>, default: f64| v.unwrap_or(Fixed::from_f64(default));
         let seconds = or(w.animation_time, 2.0);
         GateParams {
             animation_ticks: (seconds * Fixed::from_int(sta_core::TICK_HZ as i32)).max(Fixed::ONE),
-            closed: or(w.closed_scale, 1.0),
-            open: or(w.open_scale, 1.0),
+            closed: or(w.closed_scale, if a2 { 10.0 } else { 1.0 }),
+            open: or(w.open_scale, if a2 { 50.0 } else { 1.0 }),
             speed_range: or(w.speed_effect_range, 50.0),
             max_speed: or(w.max_speed_factor, 4.0),
             scale_range: or(w.scale_effect_range, 50.0),
@@ -196,6 +196,31 @@ impl Spline {
         }
     }
 
+    /// Armada II's queue spline is set from one endpoint's tangent and the midpoint.
+    /// The midpoint bows up over the opening by twice the craft's radius (executable, static).
+    pub(crate) fn a2_entry(from: Vec3, heading: (Fixed, Fixed), centre: Vec3, radius: Fixed) -> Spline {
+        let tangent = distance(from, centre);
+        Self::through_middle(from, centre, (heading.0 * tangent, heading.1 * tangent), centre.y + radius * Fixed::from_int(2))
+    }
+
+    pub(crate) fn a2_exit(centre: Vec3, to: Vec3, heading: (Fixed, Fixed), tangent: Fixed, radius: Fixed) -> Spline {
+        let reverse = Self::through_middle(to, centre, (-heading.0 * tangent, -heading.1 * tangent), to.y + radius * Fixed::from_int(2));
+        Spline { p0: centre, m0: scale(reverse.m1, -Fixed::ONE), p1: to, m1: scale(reverse.m0, -Fixed::ONE) }
+    }
+
+    fn through_middle(from: Vec3, to: Vec3, tangent: (Fixed, Fixed), height: Fixed) -> Spline {
+        Spline {
+            p0: from,
+            m0: Vec3 { x: tangent.0, y: Fixed::ZERO, z: tangent.1 },
+            p1: to,
+            m1: Vec3 {
+                x: tangent.0,
+                y: ((from.y + to.y) / Fixed::from_int(2) - height) * Fixed::from_int(8),
+                z: tangent.1,
+            },
+        }
+    }
+
     /// The front a craft has at the end of this spline: its unit direction there, level for a
     /// craft that turns in yaw only (`level`).
     pub(crate) fn arrival_front(&self, level: bool) -> Vec3 {
@@ -241,7 +266,7 @@ impl Spline {
 }
 
 /// Every gate's animation, the craft on their way into a gate and the craft in a queue. Empty
-/// outside the Armada I profile.
+/// outside the stock profiles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Transits {
     pub gates: BTreeMap<EntityId, GateAnim>,

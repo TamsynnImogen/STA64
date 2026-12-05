@@ -559,6 +559,7 @@ fn press(
         let actions = [
             (Action::Move, Act::Target(TargetMode::Move)),
             (Action::OrdersMenu, Act::OpenOrders),
+            (Action::StandDown, Act::Order(UnitOrder::StandDown)),
             (Action::Repair, Act::Order(UnitOrder::Repair)),
             (Action::PriorityRepair, Act::Order(UnitOrder::PriorityRepair)),
             (Action::Attack, Act::Target(TargetMode::Attack)),
@@ -638,7 +639,7 @@ fn issue_command(
     issued: &mut MessageWriter<OrderIssued>,
     targets: &mut OrderTargets,
 ) {
-    if matches!(&kind, CommandKind::Order(Order::Stop { .. })) { clear_order_targets(targets, &units); }
+    if matches!(&kind, CommandKind::Order(Order::Stop { .. } | Order::StandDown { .. })) { clear_order_targets(targets, &units); }
     if let CommandKind::Order(o) = &kind
         && let Some(k) = OrderKind::of(o)
     {

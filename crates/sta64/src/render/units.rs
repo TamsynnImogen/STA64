@@ -824,8 +824,8 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
     }
 }
 
-/// The pitch (sine above the plane) and scale of `id` from the Armada I wormhole rows of the two
-/// views around the frame (#1481): a gate takes its opening scale, uniformly; a craft in a gate's
+/// The pitch (sine above the plane) and scale of `id` from the stock wormhole rows of the two
+/// views around the frame: a gate takes its opening scale, uniformly; a craft in a gate's
 /// queue is drawn nose along its spline, `stretch` times longer along its forward axis and
 /// `1 / stretch` across it (read from the executable, static, and measured). `None` for anything
 /// else. A craft that changed gates since the last view is not blended across the two.

@@ -232,6 +232,7 @@ impl Sim {
         let units: &[EntityId] = match order {
             Order::Decommission { .. } => return,
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }

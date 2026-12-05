@@ -1373,6 +1373,7 @@ impl Sim {
             | Order::StopTransport { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Attack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
