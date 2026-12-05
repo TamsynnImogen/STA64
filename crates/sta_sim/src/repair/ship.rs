@@ -108,7 +108,7 @@ impl Sim {
 
     /// Idle repair ships look for work on their own (see the module docs).
     pub(crate) fn auto_repair(&mut self) {
-        if !self.tick.is_multiple_of(u64::from(AUTO_REPAIR_SECS * sta_core::TICK_HZ)) {
+        if !self.clock.is_multiple_of(u64::from(AUTO_REPAIR_SECS * sta_core::TICK_HZ)) {
             return;
         }
         let Some(db) = self.content.clone() else { return };

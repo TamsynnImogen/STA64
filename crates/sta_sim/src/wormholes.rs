@@ -143,7 +143,7 @@ impl Sim {
             return Vec::new();
         }
         let temporary = &self.specials.a2.federation;
-        let mut pairs: Vec<_> = temporary.gate_pairs(self.tick).collect();
+        let mut pairs: Vec<_> = temporary.gate_pairs(self.clock).collect();
         let live = |id: EntityId| self.units.get(id).is_some_and(|e| !e.flags.contains(UnitFlags::DYING));
         if a1 {
             // A gate with no live partner sends a craft out of itself (measured on the original).

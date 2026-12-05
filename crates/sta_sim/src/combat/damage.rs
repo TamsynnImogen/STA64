@@ -484,11 +484,11 @@ impl Sim {
             _ => row.off & (1 << n) == 0,
         };
         let held = match sub {
-            Subsystem::Engines => self.specials.engines_held(id, self.tick),
-            Subsystem::Shields => self.specials.shields_held(id, self.tick),
-            _ => self.specials.a2_held(id, sub, self.tick),
+            Subsystem::Engines => self.specials.engines_held(id, self.clock),
+            Subsystem::Shields => self.specials.shields_held(id, self.clock),
+            _ => self.specials.a2_held(id, sub, self.clock),
         };
-        Some((on && !held && !self.specials.stasis(id, self.tick), Fixed::from_bits(row.damage[n])))
+        Some((on && !held && !self.specials.stasis(id, self.clock), Fixed::from_bits(row.damage[n])))
     }
 
     /// Read-only state of the five systems of every unit with damaged or switched-off systems

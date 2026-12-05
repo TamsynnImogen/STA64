@@ -448,3 +448,52 @@ fn nebula_point_defence_uses_the_a1_toggle_even_without_a2_feature_flags() {
     );
     assert_eq!(sim.weapons.shots_in_flight(), 0);
 }
+
+#[test]
+fn a_special_cast_after_a_script_pause_lasts_its_own_duration() {
+    // #1576: timed specials end on the game clock, which a pause holds; one cast after a pause
+    // is not lengthened by it.
+    let mut sim = world(None, &[K::Gemini]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let ally = spawn(&mut sim, "ship", 3, 130);
+    let script = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::ScriptPause(on)) };
+    sim.step(&[script(true)]);
+    for _ in 0..50 {
+        sim.step(&[]);
+    }
+    sim.step(&[script(false)]);
+    let out = sim.step(&[special(caster, 0, Target::Entity(ally))]);
+    let copy = out.events.iter().find_map(|ev| match ev {
+        SimEvent::Spawned { id } => Some(*id),
+        _ => None,
+    }).unwrap();
+    let status = out.view.a1_specials.statuses.iter().find(|s| s.unit == copy).unwrap();
+    assert!(status.until.unwrap() <= out.view.tick + 8, "the view's end is on its own tick");
+    for _ in 0..8 {
+        sim.step(&[]);
+    }
+    assert!(sim.unit(copy).is_none(), "the copy lasts its duration, not the pause on top");
+}
+
+#[test]
+fn a_special_ordered_during_a_script_pause_takes_effect_after_it() {
+    // #1576, measured on the original: a special weapon ordered in a pause (on the HUD or by a
+    // script) changes nothing until the pause ends, then fires at once.
+    let mut sim = world(None, &[K::Gemini]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let ally = spawn(&mut sim, "ship", 3, 130);
+    let script = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::ScriptPause(on)) };
+    let spawned = |events: &[SimEvent]| events.iter().any(|ev| matches!(ev, SimEvent::Spawned { .. }));
+    sim.step(&[script(true)]);
+    let units = sim.units.len();
+    let out = sim.step(&[special(caster, 0, Target::Entity(ally))]);
+    assert!(!spawned(&out.events) && !rejected(&out.events));
+    for _ in 0..5 {
+        assert!(!spawned(&sim.step(&[]).events), "nothing in the pause");
+    }
+    assert_eq!(sim.units.len(), units);
+    // The order is kept across a save made in the pause.
+    let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+    let out = sim.step(&[script(false)]);
+    assert!(spawned(&out.events), "the copy comes on the first step after the pause");
+}

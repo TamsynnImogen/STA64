@@ -497,7 +497,7 @@ impl Sim {
             if self.warp_shape_on(u) {
                 // no ramp: not begun yet, or loaded from a snapshot that stored none
                 let phase = if phase == WARP_OUT { WarpPhase::Leaving } else { WarpPhase::AtWarp };
-                return Some(WarpRow { id, phase, ramp_start: self.tick, ramp_len: 0, stretch });
+                return Some(WarpRow { id, phase, ramp_start: self.clock, ramp_len: 0, stretch });
             }
             let leaving = phase == WARP_OUT;
             let (len, done) = crate::kinematics::warp_ramp(&u.stats, u.speed, !leaving);
@@ -508,7 +508,7 @@ impl Sim {
             } else {
                 (WarpPhase::AtWarp, len)
             };
-            Some(WarpRow { id, phase, ramp_start: self.tick.saturating_sub(u64::from(started)), ramp_len: len, stretch })
+            Some(WarpRow { id, phase, ramp_start: self.clock.saturating_sub(u64::from(started)), ramp_len: len, stretch })
         }).collect()
     }
 
@@ -562,7 +562,7 @@ impl Sim {
         // is not established.) Seatless sims (bench, legacy) are omniscient, as
         // their views are.
         let seats = !self.players.is_empty();
-        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick).shared };
+        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         for (id, tid) in attacks {
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };

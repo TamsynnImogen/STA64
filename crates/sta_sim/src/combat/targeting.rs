@@ -227,7 +227,7 @@ impl Sim {
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick).shared;
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
@@ -293,7 +293,7 @@ impl Sim {
     /// and under Armada I for its computer seats' answer to an attacker).
     pub(crate) fn record_engagement(&mut self, from: usize) {
         if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
-            let tick = self.tick;
+            let tick = self.clock;
             let events = std::mem::take(&mut self.events);
             self.engagement.record(tick, &events[from..]);
             self.events = events;

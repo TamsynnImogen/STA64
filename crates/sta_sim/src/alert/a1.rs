@@ -125,7 +125,7 @@ impl Sim {
             return;
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock);
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
@@ -182,7 +182,7 @@ impl Sim {
             .iter()
             .filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                    && self.alerts.since_hit(u.id, self.tick).is_some_and(|age| age < u64::from(TICK_HZ))
+                    && self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ))
             })
             .collect();
         if threatened.is_empty() {
