@@ -78,6 +78,10 @@ pub struct WindowSizeSelect;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MsaaSelect;
 
+/// The Graphics tab's 3D render scale choice (#1141).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct RenderScaleSelect;
+
 /// The Graphics tab's stock HUD layout choice (centred or stretched).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct HudFitSelect;
