@@ -175,6 +175,12 @@ pub fn run(cfg: LaunchConfig) {
         app.insert_resource(frontend::screens::SelectedMod(cfg.active_mod.clone()));
         app.insert_resource(frontend::screens::ActiveMod(cfg.active_mod.clone()));
         app.insert_resource(frontend::screens::ModLaunchOptions { no_intro: cfg.nointro, no_ai: cfg.noai });
+        if let Some(root) = &cfg.shell_art_root {
+            match sta_vfs::Vfs::mount_install(root, None) {
+                Ok(art) => { app.insert_resource(frontend::shell_art::ShellArtSource(art)); }
+                Err(error) => warn!("Cannot mount shell artwork from {}: {error}", root.display()),
+            }
+        }
         let rts = sta_content::layered::cfg_h(&vfs, "RTS_CFG.h");
         let mut screens = frontend::screens::ScreensConfig::default();
         let maps = match game::flow::front_end_data(&vfs, &mut catalogue, cfg.install_root.as_deref()) {

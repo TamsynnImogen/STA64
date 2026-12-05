@@ -239,7 +239,7 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
             .init_resource::<crate::frontend::shell_art::ShellArt>()
-            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::paint_buttons)
+            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)

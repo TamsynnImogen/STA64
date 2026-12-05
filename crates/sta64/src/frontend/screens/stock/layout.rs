@@ -23,6 +23,7 @@ use bevy::math::{Rect, Vec2};
 pub const DESIGN: Vec2 = Vec2::new(800.0, 600.0);
 pub const MIN_ASPECT: f32 = 4.0 / 3.0;
 pub const MAX_ASPECT: f32 = 16.0 / 9.0;
+pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
 
 /// How a region's numbers are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,14 +245,14 @@ pub fn region(slot: Slot) -> Region {
         // The footer is anchored below both panels.
         Slot::SetupBack => e(11.0, 568.0, 192.0, 32.0),
         Slot::Launch => e(616.0, 568.0, 172.0, 32.0),
-        Slot::AdvancedTitle => a(173.0, 117.0, 454.0, 40.0),
+        Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedClose => a(173.0, 439.0, 130.0, 36.0),
-        Slot::AdvancedCancel => a(335.0, 439.0, 130.0, 36.0),
-        Slot::AdvancedDefault => a(497.0, 439.0, 130.0, 36.0),
+        Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
+        Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
+        Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
         // Options: not measured.
         Slot::OptionsTitle => a(100.0, 16.0, 600.0, 30.0),
         Slot::OptionsBody => a(100.0, 60.0, 600.0, 470.0),
