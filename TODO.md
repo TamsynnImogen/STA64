@@ -1411,6 +1411,8 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Ferengi switches (#1445): `A2.FerengiCanTrade(true)` and `A2.FerengiCanSteal(true)` stay counted as unsupported, since the sim has no Ferengi traders or marauders; `false` is carried out.
 - [ ] Presentation-only calls taint nothing (#1445, `PRESENTATION_ONLY` in `api/taint.rs`) INTERIM: STA64's own reasoning (a camera shot or a title changes no object); not measured on the original.
 - [ ] Ending check limits (#1445): an entry sets one flag, so a terminal rule that needs several flags and a unit at a place (a returned ship) is not reached by any single entry; tutorial sequences wait on player actions the headless check does not make. Both are limits of the check, not mission defects.
+- [ ] Held-back end, zero-length `PointAt` (#1445): a unit pointed at the place it stands is counted unsupported (the original's facing there is not finite; not measured, see the SIM-57 bench-check), so a later team count holds the end back: a win still ends the mission, a loss is not taken.
+- [ ] `A2.RemoveAllObjects` (#1445) is unbound.
 - [ ] `A2.RemoveAllCraft` (#1445) is unbound; the original takes a team (-1: any) and a flag that decides whether craft of one class kind go too (read from the executable, static); which kind is not established. A win after it is held back.
 - [ ] `A2.DisableSave` / `A2.EnableSave` / `A2.CraftCanRepair` (#1445) are unsupported in tutorial sequences.
 
