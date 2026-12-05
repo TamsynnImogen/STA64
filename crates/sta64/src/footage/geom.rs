@@ -8,8 +8,8 @@ use sta_content::Profile;
 /// A short label for what is being played, to help a cutter sort clips.
 ///
 /// This is a cutting hint, not a rules decision: nothing in the game reads it, and the raw
-/// profile and mod are always logged next to it. `Fo4` covers both Fleet Operations 4 and the
-/// "Roots" content, so it reads `roots` when any of `mod_names` (the active mod's folder and
+/// profile and mod are always logged next to it. The Jan_B profile can host both Fleet Operations 4
+/// and "Roots" content, so it reads `roots` when any of `mod_names` (the active mod's folder and
 /// `[Mod] Name`, the mounted mod layers, and the `[Mod] Name` of every mounted `info.ini`) has
 /// "roots" as a whole word ([`has_word`]), else `fo4`.
 pub fn game_label(profile: Profile, mod_names: &[&str]) -> &'static str {
@@ -18,7 +18,7 @@ pub fn game_label(profile: Profile, mod_names: &[&str]) -> &'static str {
         Profile::Sta2Classic => "a2",
         Profile::Fo3 => "dw",
         Profile::Fo4 if mod_names.iter().any(|n| has_word(n, "roots")) => "roots",
-        Profile::Fo4 => "fo4",
+        Profile::Fo4 | Profile::FleetOps4 => "fo4",
         Profile::Native => "native",
     }
 }

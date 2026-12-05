@@ -11,8 +11,14 @@
 //!   the original's dying phase waits for #1100: INTERIM, the explosion starts at removal, which is when the
 //!   original's fireball starts: read from the executable, static; measured). A unit and a building share the
 //!   rule (read from the executable, static). Which definition: the unit's `fireball` (the `selfDestruct`
-//!   explosion is for a self-destruct, which the event does not tell: INTERIM). A unit whose definition does
-//!   not resolve keeps today's effect (INTERIM: the original's default definition name is not applied yet).
+//!   explosion for a self-destruct, below). A unit whose definition does not resolve keeps today's effect (INTERIM: the
+//!   original's default definition name is not applied yet).
+//! - **Self-destruct.** A unit that removed itself (the event names the unit as its own killer) while the previous view
+//!   had its self-destruct counting down explodes with its `selfDestruct` definition, sized by the self-destruct's own
+//!   radius (the launcher's `radius`), not the unit's: the shockwave's minimum, and the ring, which ends at that radius
+//!   times `radiusFactor` (read from the executable, static; measured: the ring starts at the hull's removal, grows
+//!   linearly, is added, fades out). Without a `selfDestruct` definition that resolves it is the `fireball` as above
+//!   (INTERIM: the original's default name is not applied). The fireball's sprites keep their fixed size (measured).
 //! - **Fireball.** The model `dbName` names is a cluster of sprite nodes at fixed offsets, each a camera-facing
 //!   additive sprite with its own flipbook, played once and then hidden (read from the executable, static;
 //!   measured: once, then hidden; the mechanism, a sprite animation played without looping, is INTERIM). Its
@@ -39,8 +45,8 @@
 //!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). The radius used is the unit's `SelectRadius` (INTERIM: the original's
 //!   radius is its bounding sphere, and the measurements differ from the model's own).
-//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces are
-//!   `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
+//! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces of
+//!   an explosion the local player sees are `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
 //!   cinematic shot. A weapon impact's hull spark stays Refit's in both looks (INTERIM, `impacts.rs`): the
 //!   original's is a node particle whose sprite choice is left for a decision on naming it.
 
@@ -66,6 +72,22 @@ pub const SPIN_PER_FRAME: f32 = 0.01;
 pub const CROSSED_HEIGHT: f32 = 2.0;
 /// The gain on the ring's colour: measured above one, the factor not separated (INTERIM: one).
 pub const RING_GAIN: f32 = 1.0;
+
+/// The radius of the self-destruct that removed unit `id` (of definition `def`) when the removal names `by` as its
+/// killer: the launcher's `radius`, when `by` is the unit itself and `view` (the one before the removal) has the unit's
+/// self-destruct counting down.
+pub fn self_destruct_radius(db: &ContentDb, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId, by: Option<EntityId>) -> Option<f32> {
+    if by != Some(id) {
+        return None;
+    }
+    view.a1_specials.active.iter().filter(|(unit, _)| *unit == id).find_map(|(_, slot)| {
+        let (_, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, def, view, id).nth(usize::from(*slot))?;
+        match weapon.a2_special?.effect {
+            sta_content::A2Effect::SelfDestruct(radius) => Some(radius.to_f32()),
+            _ => None,
+        }
+    })
+}
 
 /// Whether the Stock explosion is the one drawn: under the Stock look with a stock implementation registered.
 /// Without the profile resources (the windowless tests of other effects) it is not.
@@ -97,7 +119,21 @@ pub struct ExplosionRequest {
 /// does not resolve.
 #[allow(clippy::too_many_arguments)]
 pub fn request(db: &ContentDb, def: ContentKey, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
-    let explosion = db.explosion_of(db.unit(def)?)?.clone();
+    with_definition(db, db.explosion_of(db.unit(def)?)?, unit, at, heading, radius, born)
+}
+
+/// The request for a unit of definition `def` that self-destructed with radius `radius` (`self_destruct_radius`): its
+/// `selfDestruct` definition, else its `fireball` as [`request`] with that radius.
+#[allow(clippy::too_many_arguments)]
+pub fn self_destruct_request(db: &ContentDb, def: ContentKey, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
+    match db.self_destruct_explosion_of(db.unit(def)?) {
+        Some(explosion) => with_definition(db, explosion, unit, at, heading, radius, born),
+        None => request(db, def, unit, at, heading, radius, born),
+    }
+}
+
+fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
+    let explosion = explosion.clone();
     let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w)).cloned();
     Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave })
 }

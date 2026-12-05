@@ -165,7 +165,7 @@ pub fn derive_from(
                 kind: "spawn",
                 fields: vec![("obj", obj(*id))],
             }),
-            SimEvent::Destroyed { id, by } => {
+            SimEvent::Destroyed { id, by, .. } => {
                 let mut fields = vec![("obj", obj(*id))];
                 if let Some(by) = by {
                     fields.push(("by", obj(*by)));

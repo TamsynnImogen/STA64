@@ -214,13 +214,18 @@ pub(super) fn spawn_root(
     ]));
 }
 
-/// Move a panel node to `r`.
+/// Move a panel node to `r`. A field already at the wanted value is left alone: an
+/// unconditional write marks `Node` changed (Bevy's change detection fires on the write
+/// itself, not on the value differing) and forces Taffy to redo this subtree's layout
+/// even when nothing moved.
 pub fn place(node: &mut Node, r: super::layout::R) {
-    let v = |a: Val, b: f32| if a == Val::Px(b) { a } else { Val::Px(b) };
-    node.left = v(node.left, r.x);
-    node.top = v(node.top, r.y);
-    node.width = v(node.width, r.w);
-    node.height = v(node.height, r.h);
+    let (left, top, width, height) = (Val::Px(r.x), Val::Px(r.y), Val::Px(r.w), Val::Px(r.h));
+    if node.left != left || node.top != top || node.width != width || node.height != height {
+        node.left = left;
+        node.top = top;
+        node.width = width;
+        node.height = height;
+    }
 }
 
 /// The strip's content: a mark in the resource's colour, its name, its number.

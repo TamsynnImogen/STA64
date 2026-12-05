@@ -44,7 +44,12 @@ struct Shot {
     expires: Tick,
 }
 
+/// A self-destruct shockwave: its ring grows at twice the shockwave's `rate` and, on every tick
+/// until it reaches `radius`, hurts each craft and station whose centre it has reached by
+/// `damageBase x (1 - d / ring) / TICK_HZ` (read from the executable, static, the same in both
+/// games; the integrated losses at several distances measured on Armada I).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "BlastRec", into = "BlastRec")]
 struct Blast {
     source: EntityId,
     def: ContentKey,
@@ -52,7 +57,32 @@ struct Blast {
     at: Vec3,
     radius: Fixed,
     reached: Fixed,
-    hit: Vec<EntityId>,
+}
+
+/// The saved shape of [`Blast`]. `struck` is the list of units hit once each by the blast rule
+/// before #1475; it is kept as an empty slot so earlier snapshots still decode, and what such a
+/// snapshot holds there is dropped at load.
+#[derive(Serialize, Deserialize)]
+struct BlastRec {
+    source: EntityId,
+    def: ContentKey,
+    weapon: ContentKey,
+    at: Vec3,
+    radius: Fixed,
+    reached: Fixed,
+    struck: Vec<EntityId>,
+}
+
+impl From<BlastRec> for Blast {
+    fn from(r: BlastRec) -> Blast {
+        Blast { source: r.source, def: r.def, weapon: r.weapon, at: r.at, radius: r.radius, reached: r.reached }
+    }
+}
+
+impl From<Blast> for BlastRec {
+    fn from(b: Blast) -> BlastRec {
+        BlastRec { source: b.source, def: b.def, weapon: b.weapon, at: b.at, radius: b.radius, reached: b.reached, struck: Vec::new() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +201,9 @@ fn target_ok(
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            valid_def(w, def) && allowed(w, rule, def, dip.view(caster.owner, target.owner))
+            valid_def(w, def) && (allowed(w, rule, def, dip.view(caster.owner, target.owner))
+                || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
+                    && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
         && a1::in_range(caster.pos, target.pos, w.range)
@@ -329,7 +361,6 @@ impl State {
                     && !units.contains(blast.source)
                     && blast.reached >= Fixed::ZERO
                     && blast.radius > blast.reached
-                    && blast.hit.windows(2).all(|w| w[0] < w[1])
                     && db
                         .and_then(|db| db.unit(blast.def))
                         .and_then(|def| def.self_destruct_blast)
@@ -583,7 +614,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -635,7 +666,7 @@ impl Sim {
         }
         if matches!(rule.effect, A2Effect::TractorBeam(_))
             && let Target::Entity(target) = target
-            && (!self.tractor_target_disabled(w, target)
+            && (!self.tractor_target_disabled(db, w, &caster, target)
                 || self.specials.a2.channels.iter().any(|c| c.target == target
                     && db.weapon(c.weapon).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect, A2Effect::TractorBeam(_)))))
         {
@@ -735,6 +766,13 @@ impl Sim {
         Some(true)
     }
 
+    /// The tech assimilation weapon's `CanAttack` refuses a target that may not be
+    /// decommissioned (read from the executable, static).
+    pub(super) fn assimilation_refused(&self, rule: A2SpecialDef, target: EntityId) -> bool {
+        matches!(rule.effect, A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { .. }, .. }))
+            && self.switches.get(target).no_decommission
+    }
+
     fn delay_plasma_mount(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, delay: Tick) {
         let slot = specials_indexed(db, def)
             .position(|(index, kind, _)| index == mount && matches!(kind, SpecialKind::A2(_)))
@@ -759,7 +797,22 @@ impl Sim {
         });
     }
 
-    fn tractor_target_disabled(&self, w: &WeaponDef, target: EntityId) -> bool {
+    pub(crate) fn scavenger_tractor(&self, db: &ContentDb, id: EntityId) -> Option<(u8, Fixed, Option<EntityId>)> {
+        let def = db.unit(self.units.get(id)?.def)?;
+        specials_indexed(db, def).enumerate().find_map(|(slot, (_, _, weapon))| {
+            let slot = u8::try_from(slot).ok()?;
+            if !matches!(weapon.a2_special?.effect, A2Effect::TractorBeam(_)) {
+                return None;
+            }
+            let target = self.specials.a2.channels.iter().find(|c| c.source == id && c.slot == slot).map(|c| c.target);
+            Some((slot, weapon.range, target))
+        })
+    }
+
+    fn tractor_target_disabled(&self, db: &ContentDb, w: &WeaponDef, caster: &Entity, target: EntityId) -> bool {
+        if crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger) {
+            return self.is_derelict(target) == Some(true);
+        }
         matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
     }
@@ -897,6 +950,9 @@ impl Sim {
         let status = match rule.effect {
             A2Effect::Myotron => Some(Status::Disable(Subsystem::Weapons)),
             A2Effect::DeathChant { .. } => Some(Status::Chant),
+            // The plasma cannon's hit is the plain ordnance hit: damage and no
+            // timed status on the target; its one timed effect is on the
+            // caster at launch. Read from the executable, static.
             A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage => None,
             A2Effect::Stock(stock) => self.impact_stock(db, w, rule, shot, stock).map(Status::Stock),
             A2Effect::Commando(size) => {
@@ -1111,7 +1167,6 @@ impl Sim {
                     at: caster.pos,
                     radius,
                     reached: Fixed::ZERO,
-                    hit: Vec::new(),
                 });
             }
         }
@@ -1120,28 +1175,35 @@ impl Sim {
     }
 
     fn step_a2_blasts(&mut self, db: &ContentDb) {
+        let ticks = Fixed::from_int(TICK_HZ as i32);
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let Some(rule) = db.unit(blast.def).and_then(|d| d.self_destruct_blast) else {
                 continue;
             };
-            let step = (rule.rate / Fixed::from_int(TICK_HZ as i32)).max(Fixed::from_bits(1));
+            let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
+            // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,
+            // read from the executable, static; its range not established) is not applied.
+            let per_tick = rule.damage / ticks;
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                let Err(index) = blast.hit.binary_search(&target.id) else {
+                let (dx, dz) = (target.pos.x - blast.at.x, target.pos.z - blast.at.z);
+                let d = (dx * dx + dz * dz).sqrt();
+                let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
+                let hull = per_tick * share;
+                if hull <= Fixed::ZERO {
                     continue;
-                };
-                blast.hit.insert(index, target.id);
+                }
                 self.events.push(SimEvent::Hit {
                     target: target.id,
                     by: blast.source,
                     weapon: blast.weapon,
                     facing: facing(target.heading, target.pos, blast.at),
                     shield: Fixed::ZERO,
-                    hull: rule.damage,
+                    hull,
                     at: target.pos,
                 });
             }

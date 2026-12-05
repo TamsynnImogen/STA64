@@ -33,6 +33,10 @@ pub struct WorldView {
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
     pub visibility: Vec<(PlayerId, Vec<EntityId>)>,
+    /// As `visibility`, but each seat's own scan only, without its allies' sight
+    /// (`crate::sensors::Passes::own`). Empty means omniscient, as there.
+    #[serde(default)]
+    pub scanned: Vec<(PlayerId, Vec<EntityId>)>,
     /// Temporary base sensor ranges, ascending entity id. Apply the owning
     /// team's research multiplier to these just as for a definition's range.
     #[serde(default)]
@@ -66,6 +70,24 @@ pub struct WorldView {
     /// it heads, by shot id. Empty when the switch is off. Derived from the weapons state; no state of its own.
     #[serde(default)]
     pub shot_rows: Vec<ShotRow>,
+    /// The map's nebulae a mission moved or removed (#1485), ascending index into `MapDef::regions`: a
+    /// removed one is drawn nowhere, a moved one at `drawn`. Every other region is as the map placed it.
+    #[serde(default)]
+    pub region_rows: Vec<(u32, crate::regions::RegionState)>,
+    /// Every active transport as `(carrier, target)`, ascending carrier (#1551): the effect on
+    /// both and the carrier's lit button. Derived from the transporter state.
+    #[serde(default)]
+    pub transport_rows: Vec<(EntityId, EntityId)>,
+    /// Armada I wormhole gates' opening state and model scale, ascending id (#1481).
+    #[serde(default)]
+    pub wormhole_gates: Vec<GateRow>,
+    /// Craft in an Armada I wormhole's entry or exit queue, ascending id (#1481).
+    #[serde(default)]
+    pub transit_rows: Vec<TransitRow>,
+    /// The live centres of the Armada I asteroid fields that move along a belt path (#1482), ascending index
+    /// into `MapDef::regions`. Every other region stands where the map placed it.
+    #[serde(default)]
+    pub field_centres: Vec<(u32, Vec3)>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.
@@ -92,6 +114,57 @@ pub struct BeamRow {
     /// The sim tick the beam's hit is applied on (fire tick plus the weapon's `duration`); the view that step
     /// makes has the next tick and no row for the beam.
     pub ends: Tick,
+}
+
+/// An Armada I wormhole gate's opening state (#1481).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GateState {
+    Closed,
+    Opening,
+    Open,
+    Closing,
+}
+
+/// Which spline a craft going through an Armada I wormhole is on (#1481).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransitPhase {
+    /// From where it joined down into the gate.
+    Entering,
+    /// From the partner's centre out to the plane.
+    Exiting,
+}
+
+/// An Armada I wormhole gate for the renderer (#1481): the scale is the gate model's uniform scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateRow {
+    pub id: EntityId,
+    pub state: GateState,
+    pub scale: Fixed,
+}
+
+/// A craft going through an Armada I wormhole (#1481). The renderer draws it `stretch` times
+/// longer along its forward axis and `1 / stretch` across it, its nose pitched to `pitch` (the
+/// sine of the angle above the plane, negative going down). Its position is the unit's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransitRow {
+    pub id: EntityId,
+    /// The entry gate while entering, the exit gate while exiting.
+    pub gate: EntityId,
+    pub phase: TransitPhase,
+    pub stretch: Fixed,
+    pub pitch: Fixed,
+}
+
+impl WorldView {
+    /// `id`'s wormhole transit, if it is in one.
+    pub fn transit(&self, id: EntityId) -> Option<&TransitRow> {
+        self.transit_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.transit_rows[i])
+    }
+
+    /// The gate row of `id`, if it is an Armada I gate.
+    pub fn wormhole_gate(&self, id: EntityId) -> Option<&GateRow> {
+        self.wormhole_gates.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.wormhole_gates[i])
+    }
 }
 
 /// Where a craft is in its warp (SIM-36).
@@ -177,11 +250,21 @@ impl WorldView {
     /// team's sensors reach (`crate::sensors`). Everything when the view
     /// carries no visibility data; nothing for a player it does not know.
     pub fn visible_to(&self, player: PlayerId) -> Vec<&UnitView> {
-        if self.visibility.is_empty() {
+        self.listed_for(&self.visibility, player)
+    }
+
+    /// The units `player`'s own scan holds, ascending id: [`Self::visible_to`] without what
+    /// only an ally sees.
+    pub fn scanned_by(&self, player: PlayerId) -> Vec<&UnitView> {
+        self.listed_for(&self.scanned, player)
+    }
+
+    fn listed_for(&self, sight: &[(PlayerId, Vec<EntityId>)], player: PlayerId) -> Vec<&UnitView> {
+        if sight.is_empty() {
             return self.units.iter().collect();
         }
-        match self.visibility.binary_search_by_key(&player, |v| v.0) {
-            Ok(i) => self.visibility[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
+        match sight.binary_search_by_key(&player, |v| v.0) {
+            Ok(i) => sight[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
             Err(_) => Vec::new(),
         }
     }
@@ -241,10 +324,8 @@ impl UnitFlags {
     pub const CLOAKED: UnitFlags = UnitFlags(1);
     pub const DYING: UnitFlags = UnitFlags(1 << 1);
     pub const BUILDING: UnitFlags = UnitFlags(1 << 2);
-    /// A craft is docked at this unit right now (RND-21): a freighter unloading at
-    /// this station. Set on the facility, not on the craft; derived each tick like
-    /// [`UnitFlags::BUILDING`], so a client that joins or loads mid-dock sees it.
-    /// Repair docks at yards are not modelled yet and do not set it.
+    /// A craft is docked at this facility for transfer or repair (RND-21).
+    /// Derived each tick so a client that joins or loads mid-dock sees it.
     pub const DOCKED: UnitFlags = UnitFlags(1 << 3);
     pub const SELECTABLE: UnitFlags = UnitFlags(1 << 4);
     /// Hull never falls below one (bench `Immortal`).

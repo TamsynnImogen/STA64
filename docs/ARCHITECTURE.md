@@ -71,6 +71,45 @@ depends on `sta_ai`, `sta_mission` or `sta_net`, which plug in through its
 traits. The seams between these crates are specified in
 [WORKPLAN.md](WORKPLAN.md), "Seams".
 
+## Frontend menus
+
+The stock frontend uses the Fleet Ops main form's navigation column and
+Armada II shell regions for the following screens. STA64's interface keeps
+its own title, match setup and relay controls. Shell artwork is resolved
+from the active install or mod. These references come from static inspection
+of the original executables.
+
+The SOL scene supplies the 3D background. Shell pictures draw between the
+scene and the interactive widgets, with authored alpha where available.
+Opaque legacy pictures are translucent. Buttons use the installed shell
+images for their interaction states and keep the widget kit's labels and
+input. Missing pictures or button images fall back to the scene and
+widget kit.
+
+## Pre-match deployment
+
+Windowed offline launches use the existing `Loading` state and `SimLink`.
+The deployment resource holds the tick loop before the link is created,
+through map readiness, and through any arrival. Leaving `Loading` clears
+input accumulated over the briefing and resets the animation clock's debt
+before gameplay resumes. Neither the deployment director nor its random
+visuals uses the simulation clock or random stream.
+
+The Instant Action setup gives the selected seat and authored race start
+mode to the same loadout resolver that sets up the match. A separate
+render-layer scene reuses the menu SOL importer, camera and departure
+director, and model/texture/part caches. Cosmetic ships have no simulation
+IDs. Arrival lights and flashes attach to the authoritative starting
+entities on the gameplay camera. Their positions come from the map's
+starting grid.
+
+A future native avatar chooser can resolve the seat's loadout before the
+existing map-build request. The legacy Fleet Operations path defers the
+fleet until its in-game replacement mechanics run. A future arrival hook
+can consume the resulting entity IDs when the selection finishes. For
+the presentation settings, mod mount paths and network barrier, see
+[Pre-match deployment](DEPLOYMENT.md).
+
 ## Simulation rules
 
 Recorded as [ADR 0002](adr/0002-deterministic-simulation.md).
@@ -85,17 +124,20 @@ Recorded as [ADR 0002](adr/0002-deterministic-simulation.md).
 
 ## Content profiles
 
-One engine, several rule profiles chosen by the mounted mod:
+The mounted mod can select a [behaviour profile](FO_PROFILE_DETECTION.md#behaviour-profiles)
+through `AssetVersion` in `info.ini`.
 
 | Profile | Purpose |
 |---|---|
 | `STA64` native | Main showcase. New features and formats start here. |
-| `FO4` | Fleet Operations 4 compatibility. |
+| `fleetops4` | Fleet Operations 4 compatibility. |
+| `fo3` | Fleet Operations 3 compatibility. |
+| `janb` | Jan_B Engine Edits (Roots). |
 | `STA2 Classic` | Stock Armada II behaviour. |
 | `STA1 Classic` | Armada I behaviour (e.g. `wingman`→`craft`, shields-then-death health model, `addon/` ODF layout). |
 
-Legacy profiles exist to keep their content and behaviour working. They are
-not where new native features go.
+Profiles set default rules. Mods can enable implemented features at the mod or
+ODF level.
 
 ## Formats
 

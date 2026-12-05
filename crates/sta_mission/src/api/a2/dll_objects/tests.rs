@@ -143,12 +143,32 @@ fn a_pending_build_token_keeps_raising_in_the_dead_handle_calls_and_blocks_an_en
     let src = "A2.paths.Q = { {x=40,y=0,z=0}, {x=50,y=0,z=0} }; h = A2.BuildObject('fx_cruiser.odf', 1, 'Q', 1)";
     let rt = MissionRuntime::from_source_with("pending.lua", src, 3, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-    for call in ["GetDistance(h, h)", "GetDistance(0, h)", "GetDistance(99999, h)", "GetCrew(h)", "GetCurrentHealth(h)", "GetMaxHealth(h)", "GetLocation(h)"] {
+    for call in ["GetDistance(h, h)", "GetDistance(0, h)", "GetDistance(99999, h)", "GetCrew(h)", "GetLocation(h)"] {
         let err = rt.eval::<()>(&format!("local _ = A2.{call}")).unwrap_err();
         assert!(err.to_string().contains("not alive"), "{call}: {err}");
     }
     rt.eval::<()>("A2.FailMission(0, 0)").unwrap();
     assert!(matches!(rt.mission_end(100), crate::runtime::MissionEndState::Blocked(_)));
+}
+
+/// #1445: the health of a `BuildObject` token whose object is not spawned yet is the hull the
+/// object is built with; the read is no gap, so a later end stands.
+#[test]
+fn a_pending_build_token_answers_its_health_from_its_definition() {
+    let s = scene();
+    let sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let src = "A2.paths.Q = { {x=40,y=0,z=0}, {x=50,y=0,z=0} }; h = A2.BuildObject('fx_cruiser.odf', 1, 'Q', 1)";
+    let rt = MissionRuntime::from_source_with("pending_health.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let def = s.db.unit(s.db.key("fx_cruiser").expect("key")).expect("def");
+    let max = def.hull.to_f32() as f64;
+    let current = def.initial_hull.unwrap_or(def.hull).to_f32() as f64;
+    assert!(max > 0.0);
+    assert_eq!(rt.eval::<f64>("return A2.GetMaxHealth(h)").unwrap(), max);
+    assert_eq!(rt.eval::<f64>("return A2.GetCurrentHealth(h)").unwrap(), current);
+    rt.eval::<()>("A2.FailMission(0, 0)").unwrap();
+    assert_eq!(rt.mission_end(100), crate::runtime::MissionEndState::Ended { won: false });
 }
 
 #[test]
@@ -181,7 +201,7 @@ fn build_object_queues_a_spawn_and_its_handle_resolves_after_the_receipt() {
     let r: (bool, i64) = rt.eval("return A2.RecruitSpecialForces('fx_cruiser', 1, 0)").unwrap();
     assert_eq!(r, (true, i64::from(id.0)));
     rt.eval::<()>("A2.RemoveObject(h)").unwrap();
-    assert!(matches!(rt.take_commands().last().unwrap().kind, CommandKind::Edit(Edit::Kill(k)) if k == id));
+    assert!(matches!(rt.take_commands().last().unwrap().kind, CommandKind::Edit(Edit::Remove(k)) if k == id));
 }
 
 #[test]
@@ -331,11 +351,27 @@ fn destroy_critical_explode_and_switches_queue_typed_edits() {
         edit(Edit::Decommissionable(s.ids[2], false)),
         edit(Edit::Subsystem(s.ids[3], Subsystem::Shields, false)),
     ]);
-    // Absent objects and bad shapes raise without queuing.
-    for bad in ["A2.DestroyCritical(999999)", "A2.ExplodeNow()", "A2.SetCanBeDecommissioned(a, 0)", "A2.DisableShieldGenerator(a)", "A2.DestroyCritical(a, 1)"] {
+    // Bad shapes raise without queuing.
+    for bad in ["A2.ExplodeNow()", "A2.SetCanBeDecommissioned(a, 0)", "A2.DisableShieldGenerator(a)", "A2.DestroyCritical(a, 1)"] {
         assert!(rt.eval::<()>(bad).is_err(), "{bad}");
     }
     assert!(rt.take_commands().is_empty());
+}
+
+#[test]
+fn destroy_critical_and_the_decommission_switch_do_nothing_on_a_dead_handle() {
+    let mut s = scene();
+    let (dying, removed) = (s.ids[0], s.ids[1]);
+    s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    s.view.units.retain(|u| u.id != removed);
+    let mut rt = runtime(&s);
+    for id in ["0", "a", "b", "999999"] {
+        for script in [format!("A2.DestroyCritical({id})"), format!("A2.SetCanBeDecommissioned({id}, false)")] {
+            rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
+        }
+    }
+    assert!(rt.take_commands().is_empty());
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

@@ -1,10 +1,122 @@
-//! A2 dock-offset math over already-resolved bounds and direction.
-//!
-//! Side-mask behavior is supported by controlled original-instruction fixtures.
-//! This fixed-point port does not resolve SOD geometry or world/model transforms;
-//! live A2/Roots docking and native float rounding remain unmeasured.
+//! Armada II's oriented repair dock in fixed point. The hardpoint, side mask
+//! and final position follow the shipyard and queue-manager routines.
 
-use crate::{Fixed, Vec3};
+use serde::{Deserialize, Serialize};
+use sta_content::{UnitDef, repair_geometry::scale_position};
+
+use crate::{Fixed, Vec3, world::Entity};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum DockMotion {
+    Aligning { start: Vec3, heading: (Fixed, Fixed), t: Fixed },
+    Docked,
+    Leaving,
+}
+
+pub(super) struct DockFrame {
+    pub point: Vec3,
+    pub heading: (Fixed, Fixed),
+    pub entry: Vec3,
+    pub exit: Vec3,
+}
+
+impl DockFrame {
+    pub fn new(yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
+        // Shipyard::InitializeGeometry (004bb2c0) creates a forward node at
+        // 1.5 times the yard's radius when the SOD has no named node.
+        let (local, forward) = match bay.repair_attachment {
+            Some(node) => (scale_position(node.origin, bay.scale), node.axes[2]),
+            None if bay.radius > Fixed::ZERO => (Vec3 {
+                z: bay.radius * Fixed::from_f64(1.5), ..Vec3::ZERO
+            }, Vec3 { z: Fixed::ONE, ..Vec3::ZERO }),
+            None => return None,
+        };
+        let bounds = craft.repair_bounds.map_or(DockBounds { min: Vec3::ZERO, max: Vec3::ZERO }, |b| DockBounds {
+            min: scale_position(b.min, craft.scale),
+            max: scale_position(b.max, craft.scale),
+        });
+        let offset = a2_dock_offset(bay.repair.repair_side.unwrap_or(2), forward, bounds, craft.radius, false)
+            .unwrap_or(Vec3::ZERO);
+        use crate::group::{rotate_offset, unit_vec_xz};
+        let forward = rotate_offset(forward, yard.heading);
+        let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
+        let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
+        let origin = add(yard.pos, rotate_offset(local, yard.heading));
+        let point = add(origin, rotate_offset(offset, yard.heading));
+
+        // Move the approach point back along the dock axis in 25-unit steps,
+        // as OrientedQueueManager does. Leave room for the approaching hull
+        // and STA64's navigation margin before taking it off normal steering.
+        let span = Fixed::from_int(25);
+        let delta = sub(point, yard.pos);
+        let along = dot(delta, axis);
+        let lateral = sub(delta, mul(axis, along));
+        let clearance = bay.radius + craft.radius + span;
+        let reach = (clearance * clearance - lateral.x * lateral.x - lateral.z * lateral.z).max(Fixed::ZERO).sqrt();
+        let steps = (along + reach).max(Fixed::ZERO).to_bits() / span.to_bits() + 1;
+        let entry = sub(point, mul(axis, span * Fixed::from_int(steps as i32) + waiting));
+        // OutputQueueManager (0053a200): clear the hardpoint's plane by
+        // 1.1 times the sum of the two bounding radii, along the craft nose.
+        let exit = add(origin, mul(axis, (bay.radius + craft.radius) * Fixed::from_f64(1.1)));
+        Some(Self { point, heading, entry, exit })
+    }
+
+    /// The native Hermite tangents are 0.4 times the chord, using the incoming
+    /// and dock headings (00539ae0). Advance at the queue's 2.5x combat speed.
+    pub fn approach(&self, craft: &mut Entity, start: Vec3, heading: (Fixed, Fixed), t: Fixed) -> Fixed {
+        let delta = sub(self.point, start);
+        let len = length(delta);
+        let tangent = len * Fixed::from_f64(0.4);
+        let a = Vec3 { x: heading.0 * tangent, y: Fixed::ZERO, z: heading.1 * tangent };
+        let b = Vec3 { x: self.heading.0 * tangent, y: Fixed::ZERO, z: self.heading.1 * tangent };
+        let two = Fixed::from_int(2);
+        let three = Fixed::from_int(3);
+        let six = Fixed::from_int(6);
+        let derivative = |t: Fixed| {
+            let sq = t * t;
+            add(mul(delta, six * (t - sq)), add(
+                mul(a, three * sq - Fixed::from_int(4) * t + Fixed::ONE),
+                mul(b, three * sq - two * t),
+            ))
+        };
+        let speed = queue_speed(craft);
+        let dt = tick_step(speed) / length(derivative(t)).max(Fixed::ONE);
+        let t = (t + dt).min(Fixed::ONE);
+        let sq = t * t;
+        let cube = sq * t;
+        craft.pos = add(start, add(mul(delta, three * sq - two * cube),
+            add(mul(a, cube - two * sq + t), mul(b, cube - sq))));
+        let nose = derivative(t);
+        craft.heading = crate::group::unit_vec_xz(nose.x, nose.z).unwrap_or(self.heading);
+        craft.speed = speed;
+        t
+    }
+
+    /// True when the craft has cleared the output plane.
+    pub fn depart(&self, craft: &mut Entity) -> bool {
+        let axis = Vec3 { x: craft.heading.0, y: Fixed::ZERO, z: craft.heading.1 };
+        let distance = dot(sub(self.exit, craft.pos), axis);
+        let speed = queue_speed(craft);
+        let step = tick_step(speed);
+        craft.pos = add(craft.pos, mul(axis, step.min(distance.max(Fixed::ZERO))));
+        craft.speed = speed;
+        distance <= step
+    }
+}
+
+fn queue_speed(craft: &Entity) -> Fixed {
+    craft.stats.combat_speed.max(Fixed::ONE) * Fixed::from_f64(2.5)
+}
+
+fn tick_step(speed: Fixed) -> Fixed {
+    speed / Fixed::from_int(sta_core::TICK_HZ as i32)
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+fn sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+fn mul(a: Vec3, b: Fixed) -> Vec3 { Vec3 { x: a.x * b, y: a.y * b, z: a.z * b } }
+fn dot(a: Vec3, b: Vec3) -> Fixed { a.x * b.x + a.y * b.y + a.z * b.z }
+fn length(a: Vec3) -> Fixed { dot(a, a).max(Fixed::ZERO).sqrt() }
 
 /// The bounds supplied to the reference offset calculation.
 /// The caller owns geometry resolution and the coordinate-space convention.
@@ -22,8 +134,7 @@ pub struct DockBounds {
 /// do not affect this helper. The optional radius shift uses the full direction,
 /// including Y, without normalizing it.
 ///
-/// No live order or profile calls this yet. Missing horizontal direction when
-/// required, or an unrepresentable final result, returns `None` as a STA64 input
+/// Missing horizontal direction when required, or an unrepresentable final result, returns `None` as a STA64 input
 /// contract; malformed native inputs are outside the measured rule.
 pub fn a2_dock_offset(
     side: i32,

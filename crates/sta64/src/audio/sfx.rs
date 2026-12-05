@@ -222,6 +222,17 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
+            // #1481: an Armada I gate's own sound as it opens or closes, at the gate; none when its
+            // definition names none.
+            SimEvent::WormholeOpening { gate } | SimEvent::WormholeClosing { gate } => {
+                let Some(&(pos, def, owner)) = st.seen.get(gate) else { continue };
+                let key = if matches!(ev, SimEvent::WormholeOpening { .. }) { "openSound" } else { "closeSound" };
+                if let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty())
+                    && sees(*gate, owner)
+                {
+                    want.push((name.to_owned(), pos));
+                }
+            }
             SimEvent::Built { .. } if cutscene => {}
             SimEvent::Built { id, .. } => {
                 // The built object's own kind decides (never the builder's: a rig builds stations,
@@ -414,6 +425,34 @@ mod tests {
         let (mut app, log) = scene(&tl, Some(PlayerId(0)));
         let n = run(&mut app, &log, 16).len();
         assert_eq!(n, SfxConfig::default().max_per_name);
+    }
+
+    /// #1552: an Armada I gate sounds its definition's `openSound` and `closeSound` where it
+    /// stands, and nothing for a key it does not have.
+    #[test]
+    fn a_wormhole_gate_sounds_its_own_open_and_close_sounds() {
+        let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 0, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] }],
+                      events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }, { at: 8, event: { WormholeClosing: { gate: 1 } } }] }"#;
+        let gate = |keys: &str| {
+            let db = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            for w in db.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in db.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_station" {
+                    u.raw = Arc::new(sta_odf::resolve("gate.odf", &mut |_| Some(keys.to_owned())).unwrap());
+                }
+                b = b.unit(u);
+            }
+            b.build().unwrap()
+        };
+        let at = Some([3.0, 0.0, 4.0]);
+        let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\ncloseSound = \"fx_close\"\n"), tl, Some(PlayerId(0)));
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)]);
+        let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\n"), tl, Some(PlayerId(0)));
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key");
     }
 
     #[test]

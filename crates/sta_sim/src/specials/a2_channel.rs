@@ -63,6 +63,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
             )
+            || self.assimilation_refused(rule, channel.target)
         {
             return false;
         }
@@ -167,7 +168,7 @@ impl Sim {
                 }
             }
             A2Effect::TractorBeam(tow_distance) => {
-                if !self.tractor_target_disabled(w, channel.target) {
+                if !self.tractor_target_disabled(db, w, &source, channel.target) {
                     return false;
                 }
                 let (ahead, distance) = crate::combat::weapons::flat(target.pos, source.pos);

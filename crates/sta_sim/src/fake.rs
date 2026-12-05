@@ -147,7 +147,7 @@ impl ScriptedSource {
                 out.push(SimEvent::Spawned { id: r.id });
             }
             if r.until == Some(t) {
-                out.push(SimEvent::Destroyed { id: r.id, by: None });
+                out.push(SimEvent::Destroyed { id: r.id, by: None, cause: crate::Removal::Exploded });
             }
         }
         out.extend(self.events.iter().filter(|e| e.at == t).map(|e| e.event.clone()));
@@ -217,8 +217,8 @@ struct LogFile {
 }
 
 // View logs include the derived PD slots and projected model appearance.
-// Player saves and command replays do not store views. +3 adds the warp rows, +4 the beams in flight, +5 the stretch factor of a warp row, +6 the match option `warp allowed` (`attrs.match_warp_off`), +7 the flown shots (`shot_rows`), +8 the assigned group slot targets (`attrs.group_targets`).
-const VIEW_LOG_REV: u32 = SEAM_REV + 8;
+// Player saves and command replays do not store views. +3 adds the warp rows, +4 the beams in flight, +5 the stretch factor of a warp row, +6 the match option `warp allowed` (`attrs.match_warp_off`), +7 the flown shots (`shot_rows`), +8 the assigned group slot targets (`attrs.group_targets`), +9 the moved and removed nebulae (`region_rows`), +10 the Armada I special statuses (`a1_specials.statuses`), +12 the cause of a removal on `SimEvent::Destroyed` (+11 and +13 are other numbers), +14 the moving asteroid fields (`field_centres`), +15 the active transports (`transport_rows`, #1551).
+const VIEW_LOG_REV: u32 = SEAM_REV + 15;
 
 /// A recorded run, replayed as a [`WorldSource`] that ignores commands.
 /// Past the end it repeats the last view with no events.
@@ -341,7 +341,7 @@ mod tests {
         let fired = SimEvent::Fired { shooter: EntityId(1), weapon: beam, hardpoint: 0, target: Target::Entity(EntityId(2)) };
         assert_eq!(log[1], (30, fired));
         assert!(matches!(log[2], (45, SimEvent::Hit { target: EntityId(2), by: EntityId(1), .. })));
-        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None }));
+        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None, cause: crate::Removal::Exploded }));
         // After its `until` the frigate is gone; the cruiser stands at the end.
         let end = s.view();
         assert!(end.unit(EntityId(2)).is_none());

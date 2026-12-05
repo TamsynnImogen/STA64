@@ -128,6 +128,34 @@ fn visible(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> bool {
     checked().unwrap_or(false)
 }
 
+/// Stop a movement leg at its first obstacle contact. Existing overlaps are
+/// handled by separation, which also lets ships leave a spawn or berth.
+pub(crate) fn stop_at_solid(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> Option<Vec3> {
+    let contact_free = |end| clear(end, solid, radius) && visible(origin, end, solid, radius);
+    if Leg::new(origin, target, radius).is_some_and(|leg| leg.far(solid))
+        || !clear(origin, solid, radius)
+        || contact_free(target)
+    {
+        return None;
+    }
+    let (mut before, mut after) = (Vec3 { y: target.y, ..origin }, target);
+    // Use raw midpoint arithmetic so even long jumps cannot overflow. Keep
+    // the last clear point within one fractional unit of contact.
+    for _ in 0..32 {
+        let halfway = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().midpoint(b.to_bits()));
+        let mid = Vec3 { x: halfway(before.x, after.x), y: target.y, z: halfway(before.z, after.z) };
+        if mid == before || mid == after {
+            break;
+        }
+        if contact_free(mid) {
+            before = mid;
+        } else {
+            after = mid;
+        }
+    }
+    Some(before)
+}
+
 /// Whether a target is in the volume, physically clear and reached by a free
 /// XZ leg. The origin itself need not be inside the volume or clear of solids.
 pub(crate) fn legal_target(

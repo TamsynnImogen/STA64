@@ -62,6 +62,18 @@ cargo run -p sta64 --release -- --install-root "/path/to/Fleet Ops" --mod "Fleet
 opponent that never sends a command. Without a map name the map browser opens
 (Left/Right change the map). `sta64 --help` lists every flag.
 
+In a match, use the arrow keys to pan and Home to reset the camera.
+Ctrl+V resets the cinematic camera framing. Press S or Space to stop
+selected units, T to arm Transport, and Y to select units of the same type.
+O toggles point defence where available (Shift+O in Armada I).
+
+Press R to send damaged ships to an eligible repair yard. Armada II ranks
+yards by travel time and queue length. Right-click a friendly yard to choose
+it yourself. In Armada II-family profiles ships align to the yard's repair
+hardpoint, and the yard sends them to its rally point when they are done.
+Shift+R in stock Armada II and X in Fleet Operations 4 and Roots also
+send ships to a yard automatically. Options → Controls rejects overlapping bindings.
+
 For now `sta64` opens a model viewer over every model the mounted install
 exposes. Left/Right steps through models, T cycles team colour, left-drag
 orbits, right-drag pans, the wheel zooms and R resets the view.
@@ -93,6 +105,7 @@ For a crash, review and share the matching crash report and session log.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine structure and rules
 - [docs/NATIVE_FEATURES.md](docs/NATIVE_FEATURES.md) — FleetOpsHook / A2FOExtensions / Refit → native systems
 - [docs/MISSIONS.md](docs/MISSIONS.md) — mission scripts without DLLs (integrated MMM Lua)
+- [docs/MISSION_CONVERSION.md](docs/MISSION_CONVERSION.md) — how the original mission DLLs become Lua on the player's machine
 - [docs/MISSION_DLL_API.md](docs/MISSION_DLL_API.md) — every engine call the stock A1/A2 mission DLLs make, and what STA64's Lua lacks
 - [docs/TESTBENCH.md](docs/TESTBENCH.md) — test bench plan: scenes, scenarios, determinism, parity with stock
 - [docs/MCP.md](docs/MCP.md) — let an MCP client play an authorized seat in a local match

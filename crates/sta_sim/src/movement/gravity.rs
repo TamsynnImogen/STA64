@@ -1,4 +1,5 @@
-//! Armada II warp suppression (read from the executable, static).
+//! Armada I black-hole gravity and Armada II warp suppression (read from
+//! the executables, static).
 //! Both entry and cruise are checked at the current position. Gravity wells
 //! are passable at impulse, so they do not become obstacles for path planning.
 
@@ -33,6 +34,56 @@ impl GravityWells {
 }
 
 impl Sim {
+    /// Armada I black holes capture craft at their event radius and pull
+    /// craft with inactive engines (static). Use positional drift for the
+    /// native acceleration because the movement model stores heading and
+    /// scalar speed rather than independent velocity.
+    pub(crate) fn step_black_holes(&mut self) -> Vec<sta_core::PlayerId> {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        else { return Vec::new() };
+        let wells: Vec<_> = self.units.iter()
+            .filter(|unit| unit.kind == EntityKind::Prop && !unit.flags.contains(UnitFlags::DYING))
+            .filter_map(|unit| db.unit(unit.def)?.black_hole.map(|hole| (unit.pos, hole)))
+            .collect();
+        if wells.is_empty() {
+            return Vec::new();
+        }
+        let mut captured = Vec::new();
+        for craft in self.units.iter_mut().filter(|unit| unit.kind == EntityKind::Craft
+            && !unit.is_unfinished() && !unit.flags.contains(UnitFlags::DYING) && unit.hull[0] > Fixed::ZERO)
+        {
+            for &(centre, hole) in &wells {
+                let dx = centre.x - craft.pos.x;
+                let dy = centre.y - craft.pos.y;
+                let dz = centre.z - craft.pos.z;
+                let squared = [dx, dy, dz].into_iter()
+                    .map(|v| u128::from(v.to_bits().unsigned_abs()).pow(2))
+                    .fold(0, u128::saturating_add);
+                if squared < u128::from(hole.event_radius.to_bits().unsigned_abs()).pow(2)
+                    && !craft.flags.contains(UnitFlags::IMMORTAL)
+                {
+                    captured.push((craft.id, craft.owner));
+                    break;
+                }
+                if squared == 0 || !craft.flags.contains(UnitFlags::ENGINES_OFF)
+                    || squared > u128::from(hole.radius.to_bits().unsigned_abs()).pow(2)
+                {
+                    continue;
+                }
+                let distance = Fixed::from_bits(squared.isqrt() as i64);
+                let ratio = i128::from((hole.radius / distance.max(Fixed::ONE)).to_bits());
+                let falloff = (ratio * ratio) >> 32;
+                let advance = ((falloff * i128::from(hole.force.to_bits())) >> 32)
+                    / i128::from(sta_core::TICK_HZ);
+                let share = Fixed::from_bits(advance.min(i128::from(distance.to_bits())) as i64) / distance;
+                craft.pos.x = craft.pos.x + dx * share;
+                craft.pos.y = craft.pos.y + dy * share;
+                craft.pos.z = craft.pos.z + dz * share;
+            }
+        }
+        captured.into_iter().filter_map(|(id, owner)| self.despawn(id, None).then_some(owner)).collect()
+    }
+
     /// Live fields, in entity order, sampled once before steering this tick.
     pub(crate) fn gravity_wells(&self) -> GravityWells {
         let Some(db) = self.content.as_deref().filter(|_| self.warp_allowed()) else {

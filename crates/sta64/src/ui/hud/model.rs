@@ -270,6 +270,9 @@ pub enum Act {
     Target(TargetMode),
     /// An immediate supported special slot (including untargeted replace weapons).
     Special(u8),
+    /// Armada I's Orders-page Self Destruct: toggles the countdown of every own selected unit
+    /// that mounts a self-destruct, each at its own slot ([`commands::self_destruct_units`]).
+    SelfDestruct,
     /// UI-02's stop on the own selection.
     Stop,
     /// Station crew recovery from the player's pool.
@@ -299,6 +302,8 @@ pub enum Act {
 pub enum UnitOrder {
     SearchAndDestroy,
     Scout,
+    Repair,
+    PriorityRepair,
     /// A slot the stock grid has and the sim cannot take an order for yet: drawn locked.
     Unavailable,
 }
@@ -317,6 +322,8 @@ pub enum TargetMode {
     TransportAttack,
     /// The stock REPAIR command: pick a repair yard, or anywhere for the best one (SIM-40).
     Repair,
+    /// A repair ship's beam, aimed at a friendly ship.
+    RepairOther,
     /// The stock DECOMMISSION command: pick a yard, or anywhere for the best one or in place (SIM-45).
     Decommission,
     /// Select a trading station as a cargo ship's trade source.
@@ -325,6 +332,10 @@ pub enum TargetMode {
     TradeDestination,
     /// A replace weapon whose authored `needTarget` requires a map pick.
     Special(u8),
+    /// The PATROL command: pick a point; each craft loops between where it was and that point.
+    Patrol,
+    /// The GUARD command: pick the unit to guard.
+    Guard,
 }
 
 /// How a button looks.
@@ -409,6 +420,8 @@ pub fn resource_model(feed: &HudFeed) -> ResourceModel {
 /// prerequisites; capacity counts still use exact unit definitions.
 pub(super) struct HudTechState<'a> {
     db: &'a ContentDb,
+    view: &'a WorldView,
+    player: PlayerId,
     exact: Owned,
     completed: Vec<ContentKey>,
 }
@@ -422,9 +435,12 @@ impl TechState for HudTechState<'_> {
     fn capacity_count(&self, odf: &str) -> u32 { self.exact.count(odf) }
     fn race(&self) -> &str { self.exact.race() }
     fn has_ally(&self, race: &str) -> bool { self.exact.has_ally(race) }
+    fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
+        sta_sim::tech::other_team_in_view(self.db, self.view, self.player, requirement)
+    }
 }
 
-pub(super) fn tech_state<'a>(feed: &HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
+pub(super) fn tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
     let mut state = Owned::new(&race.to_ascii_lowercase());
     let mut completed = Vec::new();
     let me = feed.view.player(player);
@@ -437,7 +453,7 @@ pub(super) fn tech_state<'a>(feed: &HudFeed, db: &'a ContentDb, race: &str, play
             state = state.with_ally(&def.race.to_ascii_lowercase());
         }
     }
-    HudTechState { db, exact: state, completed }
+    HudTechState { db, view: &feed.view, player, exact: state, completed }
 }
 
 /// One slot of a builder's list.
@@ -687,15 +703,18 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Colonize) => (vec!["b_colonize".into()], false),
         Act::Target(TargetMode::Transport) => (vec!["b_transport".into()], false),
         Act::Target(TargetMode::TransportAttack) => (vec!["b_capture".into()], false),
-        Act::Target(TargetMode::Repair) => (vec!["b_repair".into()], false),
+        Act::Target(TargetMode::Repair) | Act::Order(UnitOrder::Repair) => (vec!["b_repair".into()], false),
+        Act::Target(TargetMode::RepairOther) => (vec!["b_repOther".into()], false),
         Act::Target(TargetMode::TradeSource) => (vec!["b_strade".into()], false),
         Act::Target(TargetMode::TradeDestination) => (vec!["b_etrade".into()], false),
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
+        Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
+        Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
         Act::Target(TargetMode::Special(_)) => (Vec::new(), false),
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) => (Vec::new(), false),
+        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -947,7 +966,8 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     if caps.transport {
         let mut b = button(14, &tr("Transport"), Act::Target(TargetMode::Transport), &tooltip_key("Transport"));
         // Shown in its stock place but greyed when the sim would refuse (no transporter crew, Armada I).
-        if !caps.transport_ready { b.look = Look::Locked; }
+        // A running transport can always be stopped, also once the crew is at the floor.
+        if !caps.transport_ready && super::commands::rail_transport(feed).stop.is_empty() { b.look = Look::Locked; }
         out.push(b);
     }
     if caps.repair {
@@ -1079,6 +1099,18 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
             Some((CommandKind::Order(Order::SearchAndDestroy { units: own.clone() }), own))
         }
         Act::Order(UnitOrder::Scout) if caps.move_order => Some((CommandKind::Order(Order::Scout { units: own.clone() }), own)),
+        Act::Order(kind @ (UnitOrder::Repair | UnitOrder::PriorityRepair)) if caps.repair => {
+            let ships = commands::repairers(feed, &own);
+            (!ships.is_empty()).then(|| {
+                let units = ships.clone();
+                let order = if *kind == UnitOrder::PriorityRepair {
+                    Order::PriorityRepair { units, yard: None }
+                } else {
+                    Order::Repair { units, yard: None }
+                };
+                (CommandKind::Order(order), ships)
+            })
+        }
         Act::OpenBuild | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
@@ -1166,6 +1198,24 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
         }
         _ => None,
     }
+}
+
+/// Every command a button's press puts in the queue: [`command`]'s one, or for
+/// [`Act::SelfDestruct`] one `Order::Special` per distinct slot among the own selected units
+/// that mount a self-destruct and may toggle it now (the sim toggles each unit on its own).
+pub fn press_commands(feed: &HudFeed, act: &Act) -> Vec<(CommandKind, Vec<EntityId>)> {
+    let Act::SelfDestruct = act else { return command(feed, act).into_iter().collect() };
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    let mut by_slot: std::collections::BTreeMap<u8, Vec<EntityId>> = std::collections::BTreeMap::new();
+    for (id, slot) in commands::self_destruct_units(feed) {
+        if sta_sim::specials::a2_special_ready(&feed.view, db, id, slot) {
+            by_slot.entry(slot).or_default().push(id);
+        }
+    }
+    by_slot.into_iter().map(|(slot, units)| (
+        CommandKind::Order(Order::Special { units: units.clone(), slot, target: sta_sim::command::Target::None }),
+        units,
+    )).collect()
 }
 
 // ---- the resources strip ----------------------------------------------------
@@ -2205,6 +2255,7 @@ mod tests {
             odf: "cancelbuild.odf".into(), command: "NONE".into(), button: "b_cancel".into(),
             preferred: Some([0, 3]), menu: None, source: Vec::new(), param: None, tooltip: None, verbose: None,
             normal: None, hovered: None, pressed: None, disabled: None, active: None,
+            ..Default::default()
         });
         native
     }

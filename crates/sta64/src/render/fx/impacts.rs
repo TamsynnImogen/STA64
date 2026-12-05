@@ -286,7 +286,8 @@ pub(super) fn spawn_impacts(
     sprites: Option<Res<super::stock_shots::ShotSprites>>,
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
-    mut logged: Local<bool>,
+    // One parameter: the system is at Bevy's limit of sixteen.
+    (mut logged, link): (Local<bool>, Option<Res<crate::sim_link::SimLink>>),
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -344,7 +345,14 @@ pub(super) fn spawn_impacts(
                     b.seed = Vec3::splat(rand(*target, tick, 0, 20));
                     cmds.spawn((b, a, t));
                 }
-                if hull.to_f32() > 0.0 && stock_hits {
+                // The hit that flashes the shield instead (`a1_flash`) leaves no spark. A unit gone with this hit is
+                // judged as it was before it.
+                let flashes = !ripple && content.as_ref().zip(link.as_ref()).is_some_and(|(c, link)| {
+                    let now = link.curr().unit(*target).map(|u| (link.curr(), u, hull.to_f32()));
+                    let seen = now.or_else(|| link.prev().unit(*target).map(|u| (link.prev(), u, 0.0)));
+                    seen.is_some_and(|(view, u, taken)| super::stock_shield_hits::a1_flash(&c.0, view, u, *weapon, taken))
+                });
+                if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
                         && let (Some(store), Some(sprites)) = (store.as_mut(), sprites.as_ref())
@@ -355,7 +363,7 @@ pub(super) fn spawn_impacts(
                         let local = super::stock_flares::to_local(s.heading, spot - s.pos);
                         super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, s.radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);
                     }
-                } else if hull.to_f32() > 0.0 {
+                } else if hull.to_f32() > 0.0 && !stock_hits {
                     let size = (s.radius * 0.14).max(4.0);
                     for i in 0..HIT_SPARKS {
                         cmds.spawn(spark(*target, tick, i, at, dir, size, s));
@@ -395,13 +403,21 @@ pub(super) fn spawn_impacts(
                     Transform::from_translation(s.pos),
                 ));
             }
-            SimEvent::Destroyed { id, .. } => {
+            SimEvent::Destroyed { id, by, .. } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
                 let p = s.pos;
+                let born = clock.now() * TICK_HZ as f64;
+                let self_destruct = |db: &sta_content::ContentDb, def| {
+                    let view = link.as_ref()?.prev();
+                    super::stock_explosions::self_destruct_radius(db, view, db.unit(def)?, *id, *by)
+                };
                 if stock
                     && let (Some(queue), Some(content), Some(def)) = (explosions.as_mut(), content.as_ref(), s.def)
-                    && let Some(req) = super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, clock.now() * TICK_HZ as f64)
+                    && let Some(req) = match self_destruct(&content.0, def) {
+                        Some(radius) => super::stock_explosions::self_destruct_request(&content.0, def, *id, p, s.heading, radius, born),
+                        None => super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, born),
+                    }
                 {
                     queue.0.push(req);
                     continue;
@@ -598,6 +614,13 @@ impl ShieldHull {
             centre: to_bevy(centre.to_array()),
             axes: half * extent.sqrt(),
         })
+    }
+
+    /// The model-space ellipsoid at a unit's scale, with the game's padding: Armada II pads an
+    /// absent `shieldPad` by its default ([`Self::scaled`]); Armada I pads only what the key says
+    /// (the unpadded fit is close to the one ship measured on the original; INTERIM).
+    pub(crate) fn placed(self, scale: f32, pad: Option<f32>, armada2: bool) -> Self {
+        self.scaled(scale, if armada2 { pad } else { pad.or(Some(0.0)) })
     }
 
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
@@ -825,6 +848,16 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An absent `shieldPad` widens an Armada II ellipsoid by its default and an Armada I one not
+    /// at all; a given one counts in both.
+    #[test]
+    fn only_armada_two_pads_a_shield_without_the_key() {
+        let hull = ShieldHull { centre: Vec3::X, axes: Vec3::new(10.0, 5.0, 20.0) };
+        assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
+        assert!(hull.placed(2.0, None, true).axes.z > 40.0);
+        assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
+    }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};
     use bevy::time::TimeUpdateStrategy;

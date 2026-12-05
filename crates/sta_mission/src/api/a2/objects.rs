@@ -4,8 +4,9 @@
 use mlua::{Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, Order};
+use sta_sim::world::EntityKind;
 
-use crate::api::{Shared, pos_f64, vector};
+use crate::api::{PENDING_TOKEN_BASE, Shared, pos_f64, vector};
 
 pub(super) fn integer(name: &str, value: &Value) -> mlua::Result<u32> {
     let n = match value {
@@ -38,6 +39,22 @@ pub(super) fn live(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<()> {
             id.0
         )))
     }
+}
+
+/// The live craft or station `id` names, for the calls that do nothing on any other handle:
+/// `CraftCannotDie`, `SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` resolve
+/// the handle, require a craft (the engine's stations are crafts) that is not destroyed, and
+/// otherwise return silently (read from the executable, static). A `BuildObject` token that
+/// never reached an entity id still raises, as in `Ctx::dead_handle`.
+pub(super) fn live_craft(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<Option<EntityId>> {
+    if id.0 >= PENDING_TOKEN_BASE {
+        return Err(mlua::Error::runtime(format!("A2.{name}: object {} is not alive", id.0)));
+    }
+    let c = ctx.borrow();
+    let craft = c.alive(id).is_some_and(|u| {
+        c.def(u).is_none_or(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
+    });
+    Ok(craft.then_some(id))
 }
 
 fn finite_amount(name: &str, label: &str, value: &Value) -> mlua::Result<Fixed> {
@@ -122,7 +139,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("RemoveObject", &args, 1)?;
             live(&c, "RemoveObject", id)?;
-            c.borrow_mut().edit(Edit::Kill(id));
+            c.borrow_mut().edit(Edit::Remove(id));
             Ok(())
         })?,
     )?;
@@ -133,8 +150,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("SetCurrentHealth", &args, 2)?;
             let hull = finite_amount("SetCurrentHealth", "hull", &args[1])?;
-            live(&c, "SetCurrentHealth", id)?;
-            c.borrow_mut().edit(Edit::Hull(id, hull));
+            if let Some(id) = live_craft(&c, "SetCurrentHealth", id)? {
+                c.borrow_mut().edit(Edit::Hull(id, hull));
+            }
             Ok(())
         })?,
     )?;
@@ -167,20 +185,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set(
         "CraftCannotDie",
         lua.create_function(move |_, args: MultiValue| {
-            // The null handle (0, or the nil of an array slot the script never set) names
-            // no object: the engine's guard makes the call a silent no-op (read from the
-            // executable, static, A1 and A2). The flag stays a strict boolean. That a non-nil, non-zero
-            // handle that is not live raises is STA64's own policy (kept by LUA-21), not the engine's.
-            let null = args.len() == 2 && (matches!(args[0], Value::Nil) || integer("CraftCannotDie", &args[0]).is_ok_and(|n| n == 0));
-            let id = if null { EntityId(0) } else { handle("CraftCannotDie", &args, 2)? };
+            // The nil of an array slot the script never set is the null handle 0, which
+            // names no object (read from the executable, static, A1 and A2). The flag
+            // stays a strict boolean.
+            let id = if args.len() == 2 && matches!(args[0], Value::Nil) { EntityId(0) } else { handle("CraftCannotDie", &args, 2)? };
             let Value::Boolean(on) = &args[1] else {
                 return Err(mlua::Error::runtime("A2.CraftCannotDie requires a boolean"));
             };
-            if null {
-                return Ok(());
+            if let Some(id) = live_craft(&c, "CraftCannotDie", id)? {
+                c.borrow_mut().edit(Edit::Immortal(id, *on));
             }
-            live(&c, "CraftCannotDie", id)?;
-            c.borrow_mut().edit(Edit::Immortal(id, *on));
             Ok(())
         })?,
     )?;

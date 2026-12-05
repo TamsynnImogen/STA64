@@ -1,12 +1,14 @@
 //! Exact A2 camera requests retained in the presentation command stream.
 
+use std::cell::Cell;
+
 use mlua::{Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, PlayerId};
 use sta_sim::command::{CommandKind, Edit};
 use sta_sim::present::{Arg, Presentation};
 
 use super::objects::{integer, live};
-use crate::api::Shared;
+use crate::api::{PENDING_TOKEN_BASE, Shared};
 
 pub(super) fn arity(name: &str, args: &MultiValue, expected: usize) -> mlua::Result<()> {
     if args.len() == expected {
@@ -22,6 +24,23 @@ pub(super) fn entity(ctx: &Shared, name: &str, value: &Value) -> mlua::Result<Ar
     let id = EntityId(integer(name, value)?);
     live(ctx, name, id)?;
     Ok(Arg::Entity(id))
+}
+
+/// A `CineractiveShot` handle. The shot takes any object that resolves, a dying one included
+/// (the camera may frame an exploding ship); for a handle that no longer resolves it does nothing,
+/// silently (read from the executable, static). `None` is that case. The nil of an array slot the
+/// script never set is the null handle, which resolves to nothing (read from the executable,
+/// static). A `BuildObject` token that never reached an entity id still raises, as in
+/// `Ctx::dead_handle`.
+fn shot_entity(ctx: &Shared, value: &Value) -> mlua::Result<Option<Arg>> {
+    if matches!(value, Value::Nil) {
+        return Ok(None);
+    }
+    let id = EntityId(integer("CineractiveShot", value)?);
+    if id.0 >= PENDING_TOKEN_BASE {
+        return Err(mlua::Error::runtime(format!("A2.CineractiveShot: object {} is not alive", id.0)));
+    }
+    Ok(ctx.borrow().unit(id).map(|_| Arg::Entity(id)))
 }
 
 pub(super) fn number(name: &str, value: &Value) -> mlua::Result<Arg> {
@@ -157,13 +176,20 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 _ => number("CineractiveShot", v),
             };
             let n = "CineractiveShot";
+            let gone = Cell::new(false);
+            let object = |v: &Value| -> mlua::Result<Arg> {
+                Ok(shot_entity(&c, v)?.unwrap_or_else(|| {
+                    gone.set(true);
+                    Arg::Int(0)
+                }))
+            };
             let a: Vec<&Value> = args.iter().collect();
             let arguments = match a.as_slice() {
-                [x, y] if is_bool(y) => vec![entity(&c, n, x)?, boolean(n, y)?],
-                [x, y] => vec![entity(&c, n, x)?, entity(&c, n, y)?],
+                [x, y] if is_bool(y) => vec![object(x)?, boolean(n, y)?],
+                [x, y] => vec![object(x)?, object(y)?],
                 [p, t, z] if is_text(p) && is_num(t) && is_bool(z) => vec![text(n, p)?, param(t)?, boolean(n, z)?],
-                [p, t, z] if is_text(p) && is_num(t) => vec![text(n, p)?, param(t)?, entity(&c, n, z)?],
-                [h, p, t] if is_text(p) && is_num(t) => vec![entity(&c, n, h)?, text(n, p)?, param(t)?],
+                [p, t, z] if is_text(p) && is_num(t) => vec![text(n, p)?, param(t)?, object(z)?],
+                [h, p, t] if is_text(p) && is_num(t) => vec![object(h)?, text(n, p)?, param(t)?],
                 [p, t, q, u] if is_text(p) && is_num(t) && is_text(q) && is_num(u) => {
                     vec![text(n, p)?, param(t)?, text(n, q)?, param(u)?]
                 }
@@ -173,7 +199,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     ));
                 }
             };
-            submit(&c, "CineractiveShot", arguments)
+            // A skipped shot is sent without arguments: the cineractive keeps its camera and
+            // reports Done (`cineractive` module docs).
+            submit(&c, n, if gone.get() { Vec::new() } else { arguments })
         })?,
     )?;
     Ok(())

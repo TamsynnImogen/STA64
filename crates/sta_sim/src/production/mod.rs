@@ -157,6 +157,7 @@ pub struct Production {
 #[derive(Default)]
 pub(crate) struct Completions {
     pub evolved: Vec<(EntityId, EntityId)>,
+    pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
 }
@@ -326,6 +327,27 @@ impl Production {
 
     pub(crate) fn remove_rally_entity(&mut self, id: EntityId) {
         self.rallies.remove_entity(id);
+    }
+
+    pub(crate) fn repair_rally(
+        &self, db: &ContentDb, units: &Entities, yard: EntityId, bounds: Option<(Vec3, Vec3)>,
+    ) -> Option<Vec3> {
+        let station = units.get(yard)?;
+        self.rallies.destination(yard, station.owner, units).or_else(|| {
+            let def = db.unit(station.def)?;
+            let out = launch::place(def, station.pos, station.heading);
+            launch::default_rally(def, station.pos, out.heading, bounds)
+        })
+    }
+
+    pub(crate) fn trade_rally(
+        &self, db: &ContentDb, units: &Entities, station: &Entity,
+        berth_heading: (Fixed, Fixed), bounds: Option<(Vec3, Vec3)>,
+    ) -> Option<Vec3> {
+        self.rallies.destination(station.id, station.owner, units).or_else(|| {
+            let heading = db.profile().is_armada2().then_some(berth_heading)?;
+            launch::default_rally(db.unit(station.def)?, station.pos, heading, bounds)
+        })
     }
 
     pub(crate) fn clear_builder_rally(&mut self, id: EntityId) {
@@ -648,7 +670,9 @@ impl Production {
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
-                free_unit::spawn(units, db, eco, id, confinement, events);
+                if let Some(free) = free_unit::spawn(units, db, eco, id, confinement, events) {
+                    completed.free_units.push((id, free));
+                }
                 newly_finished.push(id);
             } else {
                 s.progress = Some(Fixed::from_int(done as i32) / Fixed::from_int(ticks as i32));
@@ -700,7 +724,7 @@ impl Production {
                                 launch::Launch { pos, heading, exit: None }
                             }
                             Some(b) if portal.is_some() => launch::through_wormhole(b, pos, heading),
-                            Some(b) if !evolves => launch::place(b, pos, heading),
+                            Some(b) if !evolves => launch::from_yard(db, b, pos, heading),
                             _ => launch::Launch { pos, heading, exit: None },
                         };
                         let mut unit = Entity::from_def(d, db.features(), owner, out.pos, out.heading);
@@ -710,7 +734,7 @@ impl Production {
                         }
                         if unit.orderable() && !evolves {
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                let a2 = matches!(db.profile(), sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::Fo4);
+                                let a2 = db.profile().is_armada2();
                                 builder.filter(|_| a2)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
                             });

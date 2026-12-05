@@ -3,7 +3,9 @@
 //! keep every `pub mod` line.
 
 pub mod campaign;
+pub(crate) mod deployment;
 pub mod loading;
 pub mod lobby;
 pub mod scene;
 pub mod screens;
+pub(crate) mod shell_art;

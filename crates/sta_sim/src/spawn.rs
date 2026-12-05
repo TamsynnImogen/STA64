@@ -20,7 +20,7 @@ use crate::command::{Edit, Subsystem};
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{Entity, NEUTRAL};
-use crate::{Sim, SimEvent};
+use crate::{Removal, Sim, SimEvent};
 
 impl Sim {
     /// [`Sim::from_setup`], with the map objects it skipped.
@@ -44,12 +44,17 @@ impl Sim {
             .collect();
         sim.ai_seats.sort();
         sim.ai_seats.dedup();
+        sim.idle_seats = s.players.iter().filter(|p| p.control == crate::setup::Control::Idle).map(|p| p.id).collect();
+        sim.idle_seats.sort();
+        sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
+        sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);
         sim.bounds = Some(s.map.bounds);
+        sim.ferengi.enable_spawning(&s.content, s.map.mission.is_none() && !sim.players.is_empty());
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -123,6 +128,7 @@ impl Sim {
         }
         if latched {
             crate::combat::casualty::a1_empty_health(u);
+            self.a1_drop_attacks_on(id);
         } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
             crate::combat::casualty::clear_derelict(u, def, &mut ctx);
             return true;
@@ -164,6 +170,7 @@ impl Sim {
             heading,
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
+        self.ferengi.register(content, self.units.get(id).expect("spawned"));
         self.events.push(SimEvent::Spawned { id });
         self.wormhole_made(id);
         self.register_lifecycle(id);
@@ -183,11 +190,30 @@ impl Sim {
     /// `by`: who destroyed it, if anyone. False when there is no such entity.
     ///
     /// Packages that keep a `Table` of their own drop its row here.
+    /// The removal is an explosion ([`Removal::Exploded`]), or [`Removal::Decommissioned`] for a
+    /// unit with a decommission order under way.
     pub fn despawn(&mut self, id: EntityId, by: Option<EntityId>) -> bool {
+        let cause = self.destruction_cause(id);
+        self.despawn_as(id, by, cause)
+    }
+
+    /// [`Sim::despawn`] for a removal that is not a destruction of its own
+    /// ([`Removal::Removed`]): a script's removal call, or what goes with its holder.
+    pub fn despawn_removed(&mut self, id: EntityId) -> bool {
+        self.despawn_as(id, None, Removal::Removed)
+    }
+
+    /// How a unit destroyed now leaves: decommissioned while its order runs (the original
+    /// skips the hull pieces then; read from the executable, static), else exploded.
+    fn destruction_cause(&self, id: EntityId) -> Removal {
+        if self.recycles.job_of(id).is_some() { Removal::Decommissioned } else { Removal::Exploded }
+    }
+
+    fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
             || self.production.has_upgrade_pods(id, &self.units, self.content.as_deref());
-        let removed = self.remove_entity(id, Some(by));
+        let removed = self.remove_entity(id, Some((by, cause)));
         if removed && researched {
             self.refresh_ship_upgrades();
         }
@@ -201,7 +227,7 @@ impl Sim {
         self.remove_entity(id, None)
     }
 
-    fn remove_entity(&mut self, id: EntityId, destroyed_by: Option<Option<EntityId>>) -> bool {
+    fn remove_entity(&mut self, id: EntityId, destroyed: Option<(Option<EntityId>, Removal)>) -> bool {
         if self.units.remove(id).is_none() {
             return false;
         }
@@ -209,6 +235,8 @@ impl Sim {
         self.confinement.remove(id);
         self.perception.remove(id);
         self.autonomy.remove(id);
+        self.attack_modes.remove(id);
+        self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);
         self.engagement.remove(id);
@@ -217,8 +245,11 @@ impl Sim {
         self.production.remove_rally_entity(id);
         self.production.remove_weld_site(id);
         self.production.clear_officer_upgrades(id);
+        // A pod that loses its station explodes (read from the executable, static), whatever
+        // took the station.
         for pod in self.production.remove_research_entity(id) {
-            self.remove_entity(pod, destroyed_by);
+            let cause = self.destruction_cause(pod);
+            self.remove_entity(pod, destroyed.map(|(by, _)| (by, cause)));
         }
         self.start_effects.remove(id);
         self.replacements.remove(id);
@@ -239,9 +270,11 @@ impl Sim {
         self.alerts.remove(id);
         self.dying.remove(id);
         self.leave_group(id);
-        self.wormhole_links.removed(id);
-        if let Some(by) = destroyed_by {
-            self.events.push(SimEvent::Destroyed { id, by });
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
+        self.wormhole_links.removed(id, a1);
+        self.wormhole_transit.removed(id);
+        if let Some((by, cause)) = destroyed {
+            self.events.push(SimEvent::Destroyed { id, by, cause });
         }
         true
     }
@@ -274,6 +307,7 @@ impl Sim {
                 true
             }
             Edit::Kill(id) => self.despawn(id, None),
+            Edit::Remove(id) => self.despawn_removed(id),
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
             Edit::SetRelation { from, to, relation } => {
@@ -388,6 +422,8 @@ impl Sim {
             Edit::Alert(id, to) => self.edit_alert(id, to),
             Edit::MissionSwitch(which, on) => self.edit_mission_switch(which, on),
             Edit::Wormhole(w) => self.edit_wormhole(w),
+            Edit::Region(crate::command::RegionEdit::Remove(i)) => self.region_states.remove(&self.regions, i),
+            Edit::Region(crate::command::RegionEdit::Move(i, to)) => self.region_states.move_to(&self.regions, i, to),
             Edit::Present(ref p) => {
                 if matches!(p, crate::present::Presentation::Cineractive { on: false, .. }) {
                     self.reset_all_impulse();
@@ -714,7 +750,7 @@ mod tests {
             151,
             SimEvent::Destroyed {
                 id: EntityId(3),
-                by: None
+                by: None, cause: crate::Removal::Exploded
             }
         )));
         assert!(
@@ -753,7 +789,7 @@ mod tests {
             [
                 SimEvent::Destroyed {
                     id: EntityId(2),
-                    by: None
+                    by: None, cause: crate::Removal::Exploded
                 },
                 SimEvent::Spawned { id: EntityId(3) }
             ]
@@ -767,7 +803,7 @@ mod tests {
             [
                 SimEvent::Destroyed {
                     id: EntityId(1),
-                    by: None
+                    by: None, cause: crate::Removal::Exploded
                 },
                 SimEvent::Spawned { id: EntityId(4) }
             ]

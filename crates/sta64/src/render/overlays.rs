@@ -218,10 +218,9 @@ fn sync_overlays(
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
     };
-    // The Armada I marker also shows under the hovered unit, selected or not, except while a
-    // cineractive runs: hover tracking goes on then and ships sweeping under the resting cursor
-    // would flicker markers. Only this overlay is gated; hover for the HUD is unchanged. A
-    // selection kept through the cutscene keeps its marker.
+    // The Armada I marker also shows under the hovered unit, selected or not. While a cineractive
+    // runs there is no marker and no bar, hovered or selected (measured on Armada I). Only the
+    // overlays are gated: the selection is kept, and hover for the HUD is unchanged.
     if art.art.is_some()
         && !cutscene
         && let Some(id) = hovered.as_ref().and_then(|h| h.0)
@@ -236,7 +235,7 @@ fn sync_overlays(
         }
         // The Armada II look shows the selection as the bubble (see [`bubble`]) instead of the team
         // annulus.
-        if !readout_look {
+        if !readout_look && !cutscene {
             want.insert((*id, OverlayKind::Ring), root);
             want.insert((*id, OverlayKind::HullBar), root);
             if link.curr().unit(*id).and_then(shield_share).is_some() {
@@ -768,18 +767,22 @@ mod tests {
     }
 
     #[test]
-    fn no_hover_marker_during_a_cineractive_but_a_kept_selection_keeps_its_marker() {
+    fn a_cineractive_hides_markers_and_bars_and_keeps_the_selection() {
         let mut app = rig(TWO);
         app.update();
         select(&mut app, &[1]);
         give_marker_art(&mut app);
         app.world_mut().insert_resource(HoveredUnit(Some(EntityId(2))));
+        sync(&mut app);
+        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)]);
         app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
         sync(&mut app);
-        assert_eq!(markers(&mut app), vec![EntityId(1)], "selected only: no hover marker in a cutscene");
+        assert_eq!(counts_now(&mut app), OverlayCounts::default(), "no marker and no bars, selected or hovered");
+        assert!(bar_units(&mut app).is_empty());
         app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
         sync(&mut app);
-        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "hover marker is back when it ends");
+        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "back when it ends");
+        assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
     }
 
     #[test]

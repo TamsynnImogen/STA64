@@ -13,19 +13,17 @@
 //! button and page too, an unarmed one without the levels (measured on the original).
 //!
 //! The commands the sim cannot take are drawn locked (disabled) on mobile craft, so the grid keeps
-//! the stock slot positions: Repair, Stand Down, Patrol and Guard (their sim orders or the HUD's
-//! target pick are later work). A station shows none of those. Self-Destruct uses a shared A2 immediate
-//! special when the selected craft carry one; otherwise its old locked control remains.
+//! the Stand Down slot. Stations show no mobile orders. Self-Destruct is shown when a selected
+//! craft or station mounts a self-destruct special; each unit toggles its own.
 //! Not drawn: Transport Special, Upgrade and
 //! Research Upgrade (later). Transport has no control-grid slot where the install's command data gives it none; it
 //! sits on the speed rail ([`super::speed`]), whose buttons the same grid carries (cells from
 //! `speed::RAIL_BASE`).
 
 use bevy::prelude::*;
-use sta_content::{A2Effect, A2Target, ButtonSlots, SlotCommand, button_slots::SLOTS};
+use sta_content::{ButtonSlots, SlotCommand, button_slots::SLOTS};
 use sta_sim::ContentKey;
 use sta_sim::command::AlertState;
-use sta_sim::specials::{SpecialKind, specials_indexed};
 
 use super::super::{StockState, layout::StockLayout};
 use super::{costs, speed};
@@ -65,20 +63,6 @@ fn put(out: &mut Vec<Button>, button: Button) {
     if !out.iter().any(|existing| existing.cell == button.cell) { out.push(button); }
 }
 
-/// The common immediate self-destruct weapon, if every selected craft has it
-/// at the same sim slot. Other immediate A2 weapons cannot own this control.
-fn self_destruct_slot(feed: &HudFeed) -> Option<u8> {
-    let db = feed.content.as_deref()?;
-    commands::shared(feed).specials.into_iter().find_map(|(slot, kind)| {
-        if kind != SpecialKind::A2(A2Target::Immediate) { return None; }
-        feed.selected_units().into_iter().filter(|u| u.owner == feed.player).all(|u| {
-            db.unit(u.def)
-                .and_then(|def| specials_indexed(db, def).nth(slot as usize))
-                .is_some_and(|(_, _, weapon)| weapon.a2_special.is_some_and(|rule| matches!(rule.effect, A2Effect::SelfDestruct(_))))
-        }).then_some(slot)
-    })
-}
-
 /// The command a slot key stands for on the top and Orders pages: label, icon names, and the
 /// act, `None` when the selection cannot have it. Icons are `gui_global.spr` names.
 fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'static str], Act, Look)> {
@@ -98,24 +82,19 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
         }
         SlotCommand::Build if builder.is_some() => ("Build", &["b_build"], Act::OpenBuild, ready),
         SlotCommand::RallyPoint if caps.rally => ("Rally point", &["b_rally"], Act::Target(TargetMode::Rally), ready),
-        // The sim refuses or has no player order for these yet: shown, disabled.
-        SlotCommand::Repair if mobile => ("Repair", &["b_repair"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::Repair if caps.repair => ("Repair", &["b_repair"], Act::Order(UnitOrder::Repair), ready),
         SlotCommand::StandDown if mobile => ("Stand down", &["b_standdown"], Act::Order(UnitOrder::Unavailable), Look::Locked),
         SlotCommand::GreenAlert if alert() => ("Green alert", &["b_galert"], Act::Alert(AlertState::Green), ready),
         SlotCommand::YellowAlert if alert() => ("Yellow alert", &["b_yalert"], Act::Alert(AlertState::Yellow), ready),
         SlotCommand::RedAlert if alert() => ("Red alert", &["b_ralert"], Act::Alert(AlertState::Red), ready),
-        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Order(UnitOrder::Unavailable), Look::Locked),
-        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::Patrol if mobile => ("Patrol", &["b_patrol"], Act::Target(TargetMode::Patrol), ready),
+        SlotCommand::Guard if mobile => ("Guard", &["b_guard"], Act::Target(TargetMode::Guard), ready),
         SlotCommand::Decommission if mobile => ("Decommission", &["b_decom"], Act::Target(TargetMode::Decommission), Look::Ready),
-        SlotCommand::SelfDestruct if mobile => {
-            let (act, look) = if let (Some(slot), Some(db)) = (self_destruct_slot(feed), feed.content.as_deref()) {
-                let ready = feed.own_selection().into_iter().any(|id|
-                    sta_sim::specials::a2_special_ready(&feed.view, db, id, slot));
-                (Act::Special(slot), if ready { Look::Ready } else { Look::Locked })
-            } else {
-                (Act::Order(UnitOrder::Unavailable), Look::Locked)
-            };
-            ("Self destruct", &["b_gselfdes"], act, look)
+        // Shown when a selected unit, craft or station, mounts a self-destruct for this page;
+        // pressed again during a countdown it cancels it (measured on the original).
+        SlotCommand::SelfDestruct if !commands::self_destruct_units(feed).is_empty() => {
+            let ready = !model::press_commands(feed, &Act::SelfDestruct).is_empty();
+            ("Self destruct", &["b_gselfdes"], Act::SelfDestruct, if ready { Look::Ready } else { Look::Locked })
         }
         SlotCommand::Scout if mobile => ("Scout", &["b_scout"], Act::Order(UnitOrder::Scout), ready),
         SlotCommand::SearchAndDestroy if caps.attack && mobile => {

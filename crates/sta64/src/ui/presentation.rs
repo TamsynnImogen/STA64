@@ -12,8 +12,8 @@
 //! | `Cineractive { skippable }` | state in [`CineractiveState`]; Space skips a skippable one ([`ScriptReply::CineractiveSkipped`]: the script's cancel), caps release it ([`ScriptReply::CineractiveReleased`]); the camera is `camera_cinematic` (UI-36 shot model) | `cineractiveCancel` (A2) / `switch_camera_shot` (A1) is Space in `Input.map`; no letterbox exists in the original's data or executables, so none is drawn |
 //! | objectives and briefing (host state, not a `Presentation`) | the modal panel of [`ObjectivesView`], toggled with Alt+O | rectangles of `objectivesPanelArea` and the text areas in A2 stock `gui_glob16x12.cfg`, the A1 `gui_glob.cfg` panel; the completed-line tick **not measured** |
 //! | a message box ([`MessageBox`]) | the same panel with an OK button | the original's message display reuses the objectives keys |
-//! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is **not measured** |
-//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame and the clip's rectangle are drawn by [`super::bridge_scene`] while `PlayBridgeMovie` plays (the animated layers are not) | race number 1 to 4 from the stock scripts; what `ShowBridgeOnScreen` selects is **not measured** |
+//! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
+//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame with the cutscene or the `PlayBridgeMovie` clip in its opening is drawn by [`super::bridge_scene`] (the animated layers are not) | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `Music`, `StopMusic`, `Effect`, `WaitForKey`, other `Call`s | **not shown** (audio and effects lanes); each kind is listed once in [`Unhandled`] | |
 //!
@@ -73,7 +73,7 @@ impl BridgeScene {
     }
 }
 
-/// What the bridge calls last said. Nothing draws the bridge backdrop yet; the state is for the
+/// What the bridge calls last said, drawn by [`super::bridge_scene`]; the state is for the
 /// HUD and tests to read.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct BridgeState {
@@ -607,6 +607,8 @@ pub(crate) fn consume(
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
+            // Drawn by the minimap (`radar_ping`).
+            Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
             // (see [`crate::audio::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
@@ -1392,6 +1394,13 @@ mod tests {
 
     fn replies(app: &mut App) -> Vec<ScriptReply> {
         app.world_mut().resource_mut::<Messages<ScriptReply>>().drain().collect()
+    }
+
+    #[test]
+    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+        let mut app = app();
+        send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
     }
 
     #[test]

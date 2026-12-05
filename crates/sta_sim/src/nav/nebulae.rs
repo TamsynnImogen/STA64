@@ -23,7 +23,7 @@ pub(crate) struct NebulaPlan {
     regions: Vec<Region>,
     pub(super) nebulae: Vec<Nebula>,
     /// The nebulae's hazards, in order.
-    pub(super) hazards: Vec<Hazard>,
+    pub(super) hazards: Arc<[Hazard]>,
     /// The extent of `hazards` (none without any).
     pub(super) extent: Option<Extent>,
     /// `None`: every test scans all nebulae.
@@ -32,7 +32,7 @@ pub(crate) struct NebulaPlan {
 
 impl NebulaPlan {
     pub(super) fn new(content: Option<Arc<ContentDb>>, regions: &[Region], nebulae: Vec<Nebula>) -> NebulaPlan {
-        let hazards: Vec<Hazard> = nebulae.iter().map(|n| n.hazard).collect();
+        let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).collect();
         let extent = hazards.iter().map(hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let buckets = Buckets::new(&nebulae);
         NebulaPlan { content, regions: regions.to_vec(), nebulae, hazards, extent, buckets }
@@ -47,33 +47,13 @@ impl NebulaPlan {
         same && self.regions == regions
     }
 
-    /// The dearest cost of the nebulae whose own extent holds `goal` (blocked as the most),
-    /// at least `floor`.
-    pub(super) fn cost_at(&self, goal: Vec3, floor: u32) -> u32 {
-        let cost = |n: &Nebula| if n.hazard.cost == BLOCKED { u32::MAX } else { n.hazard.cost };
-        let mut most = floor;
-        let x = goal.x.to_bits() as i128;
-        let z = goal.z.to_bits() as i128;
-        let scanned = self.buckets.as_ref().and_then(|b| {
-            b.visit((x, z, x, z), |i| {
-                let n = &self.nebulae[i as usize];
-                if inside(goal, &n.core) {
-                    most = most.max(cost(n));
-                }
-                false
-            })
-        });
-        if scanned.is_none() {
-            most = self.nebulae.iter().filter(|n| inside(goal, &n.core)).map(cost).fold(floor, u32::max);
-        }
-        most
-    }
-
-    /// Whether the leg `p`-`goal` of a craft of `body` passes a nebula dearer than `into` (or
-    /// one that blocks) within its contact distance.
-    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, into: u32) -> bool {
+    /// Whether the leg `p`-`goal` of a craft of `body` passes, within its contact distance, a
+    /// hazard (a nebula dearer than open space, `floor`, or one that blocks) that does not hold
+    /// `goal`. The nebulae the goal lies in are flown into; every other hazard is planned round,
+    /// whatever its cost against theirs (#1502).
+    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, floor: u32) -> bool {
         let test = |n: &Nebula| {
-            (n.hazard.cost == BLOCKED || n.hazard.cost > into) && {
+            hazard(n, floor) && !inside(goal, &n.core) && {
                 let (c, r) = circle(&n.core);
                 segment_near(p, goal, c, r + body)
             }
@@ -87,6 +67,18 @@ impl NebulaPlan {
             None => self.nebulae.iter().any(test),
         }
     }
+
+    /// Whether `p` lies in the area planned round a hazard (as [`NebulaPlan::blocks`] has it;
+    /// its extent times the safety coefficient, which a planned route keeps out of) whose own
+    /// extent does not hold `anchor`.
+    pub(super) fn keeps_out(&self, p: Vec3, anchor: Vec3, floor: u32) -> bool {
+        self.nebulae.iter().any(|n| hazard(n, floor) && inside(p, &n.hazard.shape) && !inside(anchor, &n.core))
+    }
+}
+
+/// Whether `n` is a hazard: dearer than open space (`floor`), or blocking.
+fn hazard(n: &Nebula, floor: u32) -> bool {
+    n.hazard.cost == BLOCKED || n.hazard.cost > floor
 }
 
 /// The whole-unit extent [`super::frame`] adds for a hazard.
@@ -252,16 +244,13 @@ mod tests {
                 let goal = at(floor_units(p.x) + (next() % (2 * reach)) as i64 - reach as i64, floor_units(p.z) + (next() % (2 * reach)) as i64 - reach as i64, next());
                 let body = Fixed::from_int((next() % 300) as i32);
                 let floor = [1, 100, 300][(next() % 3) as usize];
-                let cost = |n: &Nebula| if n.hazard.cost == BLOCKED { u32::MAX } else { n.hazard.cost };
-                let into = plan.nebulae.iter().filter(|n| inside(goal, &n.core)).map(cost).fold(floor, u32::max);
-                assert_eq!(plan.cost_at(goal, floor), into);
                 let blocked = plan.nebulae.iter().any(|n| {
-                    (n.hazard.cost == BLOCKED || n.hazard.cost > into) && {
+                    (n.hazard.cost == BLOCKED || n.hazard.cost > floor) && !inside(goal, &n.core) && {
                         let (c, r) = circle(&n.core);
                         segment_near(p, goal, c, r + body)
                     }
                 });
-                assert_eq!(plan.blocks(p, goal, body, into), blocked, "{p:?} -> {goal:?}, body {body:?}");
+                assert_eq!(plan.blocks(p, goal, body, floor), blocked, "{p:?} -> {goal:?}, body {body:?}");
             }
         }
     }
@@ -271,7 +260,7 @@ mod tests {
         let plan = plan(9, 200);
         let mut lo = (i64::MAX, i64::MAX);
         let mut hi = (i64::MIN, i64::MIN);
-        for h in &plan.hazards {
+        for h in plan.hazards.iter() {
             let (x0, z0, x1, z1) = match h.shape {
                 Solid::Sphere { centre, radius } => (centre.x - radius, centre.z - radius, centre.x + radius, centre.z + radius),
                 Solid::Box { min, max } => (min.x, min.z, max.x, max.z),

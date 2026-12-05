@@ -58,7 +58,7 @@
 //! - **Every required resource is on the map.** After the resource phase a
 //!   required type with no node gets one more placement.
 
-use sta_bzn::{Map, MapObject, MapPath, StartLoc};
+use sta_bzn::{A2ObjectReferences, Map, MapObject, MapPath, StartLoc};
 
 use crate::map::{Conversion, OdfLookup};
 use crate::{ContentDb, MapDef};
@@ -255,6 +255,7 @@ impl Generator<'_> {
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z],
             light_colour: None,
             a1_state: None,
+            a2_references: None,
         });
     }
 
@@ -360,9 +361,13 @@ impl Generator<'_> {
             for _ in 0..PAIR_TRIES {
                 let Some(second) = self.place(WORMHOLE, 300) else { break };
                 if distance2(first, second) >= square(500) {
-                    // Partners are consecutive objects.
+                    let first_index = self.objects.len();
                     self.add(WORMHOLE, first);
                     self.add(WORMHOLE, second);
+                    let a = (first_index + 1) as u32;
+                    let b = a + 1;
+                    self.objects[first_index].a2_references = Some(A2ObjectReferences { object: a, payload: Some(b) });
+                    self.objects[first_index + 1].a2_references = Some(A2ObjectReferences { object: b, payload: Some(a) });
                     break;
                 }
             }
@@ -494,6 +499,7 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
             transform: [1.0, 0.0, 0.0, up[0], up[1], up[2], front[0], front[1], front[2], centre[0], centre[1], centre[2]],
             light_colour: None,
             a1_state: None,
+            a2_references: None,
         });
     }
     Map {

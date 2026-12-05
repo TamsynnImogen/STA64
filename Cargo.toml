@@ -102,3 +102,11 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Iteration on performance work: within about 10% of release frame times, rebuilds in minutes.
+# Needs `tools/agent-cargo --incremental` (the wrapper otherwise sets CARGO_INCREMENTAL=0).
+[profile.perf-thin]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true

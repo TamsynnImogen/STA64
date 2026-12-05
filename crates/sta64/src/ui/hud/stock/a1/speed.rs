@@ -12,6 +12,8 @@
 //!   `GUI_CP_TRANS_TOOLTIP` and `GUI_CP_TRANS_VTOOLTIP`; the press arms the same target pick as any
 //!   other TRANSPORT press (`Act::Target(TargetMode::Transport)`), and the click issues
 //!   `Order::Transport` for the ready carriers through the normal command queue.
+//! - The button is lit while every selected unit transports; while the lead one does, a press
+//!   sends `Order::StopTransport` for those that do (measured on the original).
 //! - Interim (marked, TODO line): the stock button is enabled whenever the carrier has crew; here it
 //!   is shown disabled when the sim would refuse every selected carrier (UI-40's rule), so the
 //!   press never ends in a silent refusal.
@@ -130,7 +132,8 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
             cell: RAIL_BASE + TRANSPORT,
             label: label.to_uppercase(),
             act: Act::Target(TargetMode::Transport),
-            look: if caps.transport_ready { Look::Ready } else { Look::Locked },
+            // A running transport can always be stopped, also once the crew is at the floor.
+            look: if caps.transport_ready || !commands::rail_transport(feed).stop.is_empty() { Look::Ready } else { Look::Locked },
             tip: word("GUI_CP_TRANS_TOOLTIP", &label),
             verbose: strings.map(|s| s.tooltip_text("GUI_CP_TRANS_VTOOLTIP")).filter(|t| *t != "GUI_CP_TRANS_VTOOLTIP").map(|t| t.replace('^', "")),
             sprite_names: vec!["b_transport".into()],

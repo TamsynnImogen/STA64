@@ -38,8 +38,7 @@
 //! by `ConstructionBays` (open from the start of the build until every worker is
 //! home). A freighter docking at a transfer station sets 1 on the station (loop) and
 //! its leaving disables the station's animation (rest). A craft docking at a shipyard
-//! sets 2 and its leaving 4 when the ODF's `repairAnimation` is not 0; the sim has no
-//! repair dock yet, so that one has no signal. A weapon with `animateOwner = 1` sets 2
+//! sets 2 and its leaving 4 when the ODF's `repairAnimation` is not 0. A weapon with `animateOwner = 1` sets 2
 //! on its owner at every shot (what [`Trigger::Fire`] approximates by "armed", since
 //! the weapon key is not in the content database yet). **Deploy** has no trigger of its
 //! own in the engine: a unit that deploys either builds (the rig above) or is armed
@@ -224,6 +223,7 @@ pub struct EventAnim {
     assigned: bool,
     /// Wall-clock time an idle track may play again.
     idle_from: f64,
+    repair: Option<RepairPlayback>,
 }
 
 impl EventAnim {
@@ -237,6 +237,7 @@ impl EventAnim {
             trigger: Trigger::Build,
             assigned: false,
             idle_from: 0.0,
+            repair: None,
         }
     }
 }
@@ -314,7 +315,10 @@ pub fn assign_triggers(
             (Some(id), Some(c)) => {
                 let def = link.curr().unit(id).and_then(|u| c.0.unit(u.def));
                 match def {
-                    Some(d) => Some(Caps::of(d, &c.0)),
+                    Some(d) => {
+                        a.repair = d.animates_repair(c.0.profile()).then(RepairPlayback::default);
+                        Some(Caps::of(d, &c.0))
+                    }
                     None => continue,
                 }
             }
@@ -419,6 +423,39 @@ pub enum AmbientGate {
     Docked(Option<f64>),
     /// Plays forward once from the moment the unit is complete, then holds the last key.
     Once(Option<f64>),
+    /// Shipyard repair flags apply to the whole authored animation.
+    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64> },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RepairPlayback {
+    from: f32,
+    since: Option<f64>,
+    open: bool,
+}
+
+impl RepairPlayback {
+    fn pose(&mut self, track: &NodeAnim, now: f64, docked: bool) -> Option<Transform> {
+        let mut fraction = self.since.map_or(0.0, |since| {
+            let step = (now - since).max(0.0) as f32 / track.period;
+            (self.from + if self.open { step } else { -step }).clamp(0.0, 1.0)
+        });
+        if docked != self.open {
+            self.open = docked;
+            self.from = fraction;
+            self.since = Some(now);
+        }
+        self.since?;
+        if !docked && fraction <= 0.0 {
+            self.since = None;
+            fraction = 0.0;
+        }
+        Some(track.pose_at(fraction))
+    }
+}
+
+fn unit_docked(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
+    link.curr().unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED))
 }
 
 /// Marks an ambient track as looked at, so it is gated once.
@@ -460,7 +497,9 @@ pub fn assign_gates(
         let caps = Caps::of(def, &c.0);
         let mut ec = commands.entity(e);
         ec.insert(GateChecked);
-        if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
+        if def.animates_repair(c.0.profile()) {
+            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
             ec.insert(g);
         }
     }
@@ -490,6 +529,17 @@ pub fn play_gated(
                 let start = start.or_else(|| complete(&link, id).then_some(now));
                 (AmbientGate::Once(start), once_pose(track, start.map(|s| (now - s) as f32)))
             }
+            AmbientGate::Repair { mut playback, mode, started } => {
+                let started = started.or_else(|| (mode == AnimMode::Once && complete(&link, id)).then_some(now));
+                let pose = playback.pose(track, now, unit_docked(&link, id)).unwrap_or_else(|| {
+                    if mode == AnimMode::Once {
+                        once_pose(track, started.map(|s| (now - s) as f32))
+                    } else {
+                        track.loop_at(now as f32)
+                    }
+                });
+                (AmbientGate::Repair { playback, mode, started }, pose)
+            }
         };
         if *gate != next {
             *gate = next;
@@ -500,14 +550,72 @@ pub fn play_gated(
     }
 }
 
+/// The node of a transfer station's model that the original engine draws only while a freighter
+/// is docked (lookup name; read from the executable, static, both games: class `mining`).
+const DOCK_ONLY_NODE: &str = "oreglow";
+
+/// A model node named [`DOCK_ONLY_NODE`].
+#[derive(Component, Default)]
+pub struct DockOnly {
+    /// [`show_docked_nodes`] hid it, so it is the one to show it again.
+    hidden: bool,
+}
+
+pub fn mark_dock_only(mut commands: Commands, fresh: Query<(Entity, &Name), Added<crate::render::appearance::ModelNode>>) {
+    for (e, name) in &fresh {
+        if name.eq_ignore_ascii_case(DOCK_ONLY_NODE) {
+            commands.entity(e).insert(DockOnly::default());
+        }
+    }
+}
+
+/// Hides a `mining` class model's [`DOCK_ONLY_NODE`] (and so everything under it) unless a
+/// freighter is docked; a model with no sim unit (a placement preview) has none docked.
+/// Runs after every `Update` system that shows model nodes, so an idle node stays hidden
+/// when appearance or damage states show it again.
+pub fn show_docked_nodes(
+    link: Res<crate::sim_link::SimLink>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
+    roots: Query<(Option<&crate::sim_link::SimEntity>, Option<&crate::render::appearance::ModelInstance>)>,
+    mut q: Query<(&crate::render::appearance::ModelNode, &mut DockOnly, &mut Visibility)>,
+) {
+    let Some(content) = content else { return };
+    for (node, mut gate, mut visibility) in &mut q {
+        let Ok((sim, instance)) = roots.get(node.root) else { continue };
+        let unit = sim.and_then(|s| link.curr().unit(s.0));
+        let Some(def) = instance.map(|i| i.def).or_else(|| unit.map(|u| u.def)).and_then(|k| content.0.unit(k)) else { continue };
+        if def.class.0 != "mining" {
+            continue;
+        }
+        if unit.is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED)) {
+            if gate.hidden {
+                gate.hidden = false;
+                visibility.set_if_neq(Visibility::Inherited);
+            }
+        } else {
+            gate.hidden = true;
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
 /// Poses event tracks: at rest on the first key, or mid-play.
 pub fn play_events(clock: Res<AnimClock>,
+    link: Option<Res<crate::sim_link::SimLink>>,
     bays: Option<Res<crate::render::fx::specials::ConstructionBays>>,
     roots: Query<&crate::sim_link::SimEntity>,
     mut q: Query<(&mut EventAnim, &mut Transform)>,
 ) {
     let now = clock.now();
     for (mut a, mut tf) in &mut q {
+        let owner = roots.get(a.root).ok().map(|id| id.0);
+        let EventAnim { repair, track, .. } = &mut *a;
+        if let Some(repair) = repair
+            && let Some(pose) = repair.pose(track, now, owner.is_some_and(|id| link.as_deref().is_some_and(|l| unit_docked(l, id))))
+        {
+            if *tf != pose { *tf = pose; }
+            continue;
+        }
         if matches!(a.trigger, Trigger::Dock | Trigger::Loop | Trigger::Once) {
             let elapsed = a.started.map(|s| (now - s) as f32);
             let p = match a.trigger {
@@ -520,10 +628,7 @@ pub fn play_events(clock: Res<AnimClock>,
             }
             continue;
         }
-        let held = roots
-            .get(a.root)
-            .ok()
-            .is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id.0)));
+        let held = owner.is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id)));
         let at = if a.trigger == Trigger::Idle { clock.wall() } else { now };
         let (p, going) = construction_pose(&mut a, at, held);
         if !going && a.started.is_some() {
@@ -580,6 +685,13 @@ pub fn add_systems(app: &mut App) {
             .after(crate::render::fx::specials::ConstructionSet)
             .in_set(GameSet::Interpolate)
             .run_if(resource_exists::<crate::sim_link::SimLink>),
+    )
+    .add_systems(
+        PostUpdate,
+        (mark_dock_only, show_docked_nodes)
+            .chain()
+            .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+            .run_if(resource_exists::<crate::sim_link::SimLink>),
     );
 }
 
@@ -625,6 +737,21 @@ mod tests {
                     .collect(),
             ),
         }
+    }
+
+    #[test]
+    fn shipyard_repair_opens_once_holds_and_closes() {
+        let door = door();
+        let mut repair = RepairPlayback::default();
+        let mut position = |second, docked| repair.pose(&door, second, docked).map(|tf| tf.translation.x);
+        assert_eq!(position(0.0, false), None);
+        assert_eq!(position(1.0, true), Some(0.0));
+        assert_eq!(position(3.0, true), Some(19.0));
+        assert_eq!(position(10.0, true), Some(19.0));
+        assert_eq!(position(11.0, false), Some(19.0));
+        assert!((8.0..=11.0).contains(&position(12.0, false).unwrap()));
+        assert_eq!(position(13.0, false), Some(0.0));
+        assert_eq!(position(14.0, false), None);
     }
 
     #[test]
@@ -896,6 +1023,11 @@ mod tests {
     /// The door's x at each frame while unit 1 (a drop-off with no build list and no weapons)
     /// is docked at for ticks 30..`to`; `joined`: the client starts with the unit already docked.
     fn dock_app(to: u64, joined: bool) -> (App, Entity) {
+        dock_app_of("mining", to, joined)
+    }
+
+    /// [`dock_app`] with unit 1 of ODF class `class`.
+    fn dock_app_of(class: &str, to: u64, joined: bool) -> (App, Entity) {
         use sta_sim::command::LocalRouter;
         let mut db = sta_content::fake::db();
         let mut builder = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
@@ -905,7 +1037,7 @@ mod tests {
         for w in db.weapons() {
             builder = builder.weapon(w.clone());
         }
-        db = builder.unit(sta_content::UnitDef::new("fx_dock", "mining")).build().unwrap();
+        db = builder.unit(sta_content::UnitDef::new("fx_dock", class)).build().unwrap();
         let text = "{ units: [{ id: 1, def: \"fx_dock\", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }], events: [] }";
         let inner = sta_sim::fake::ScriptedSource::from_json5(text, &db).unwrap();
         let src = DockSource { inner, from: if joined { 0 } else { 30 }, to, tick: 0 };
@@ -974,6 +1106,63 @@ mod tests {
         let wraps = docked.windows(2).filter(|w| w[1] < w[0]).count();
         assert!(wraps >= 2, "wraps {wraps}");
         assert!(xs[700..].iter().all(|&x| x == 0.0), "rests after the dock");
+    }
+
+    /// A transfer station's dock-only node is hidden while idle, shown while a freighter is
+    /// docked and hidden again after, even though another system shows every node each frame
+    /// (as appearance does). Other nodes are left alone.
+    #[test]
+    fn a_stations_dock_only_node_shows_only_while_docked() {
+        let (mut app, root) = dock_app(300, false);
+        let node = |app: &mut App, name: &str| {
+            app.world_mut()
+                .spawn((Name::new(name.to_owned()), crate::render::appearance::ModelNode { root, index: 0 }, Visibility::Inherited))
+                .id()
+        };
+        let glow = node(&mut app, &DOCK_ONLY_NODE.to_ascii_uppercase());
+        let hull = node(&mut app, "hull");
+        app.add_systems(Update, |mut q: Query<&mut Visibility>| q.iter_mut().for_each(|mut v| *v = Visibility::Inherited));
+        let shown = |app: &App, e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden;
+        let frames: Vec<bool> = (0..900)
+            .map(|_| {
+                app.update();
+                assert!(shown(&app, hull));
+                shown(&app, glow)
+            })
+            .collect();
+        assert!(frames[..40].iter().all(|&v| !v), "hidden before the dock");
+        assert!(frames[100..560].iter().all(|&v| v), "shown while docked");
+        assert!(frames[700..].iter().all(|&v| !v), "hidden after");
+    }
+
+    /// With no other writer the node comes back by itself; a unit of another class keeps it.
+    #[test]
+    fn the_dock_only_rule_restores_the_node_and_is_the_mining_class_only() {
+        let (mut app, root) = dock_app(300, false);
+        let glow = app
+            .world_mut()
+            .spawn((Name::new(DOCK_ONLY_NODE), crate::render::appearance::ModelNode { root, index: 0 }, Visibility::Inherited))
+            .id();
+        let visibility = |app: &App| *app.world().get::<Visibility>(glow).unwrap();
+        for _ in 0..30 {
+            app.update();
+        }
+        assert_eq!(visibility(&app), Visibility::Hidden);
+        for _ in 0..200 {
+            app.update();
+        }
+        assert_eq!(visibility(&app), Visibility::Inherited);
+
+        // The same node on a unit that is not a transfer station.
+        let (mut app, root) = dock_app_of("starbase", 300, false);
+        let glow = app
+            .world_mut()
+            .spawn((Name::new(DOCK_ONLY_NODE), crate::render::appearance::ModelNode { root, index: 0 }, Visibility::Inherited))
+            .id();
+        for _ in 0..30 {
+            app.update();
+        }
+        assert_eq!(*app.world().get::<Visibility>(glow).unwrap(), Visibility::Inherited);
     }
 
     /// A client that joins (or loads a snapshot) while a freighter is docked plays at once:

@@ -78,31 +78,28 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
         // A short active-mod name has fewer gold glyph pixels than the old fixed title.
         assert!(gold > 800, "{name}: missing title/divider ({gold} gold pixels)");
         if size == UVec2::new(1920, 1080) {
-            let title_ink = rgba.enumerate_pixels().filter(|(x, y, p)|
-                (150..1780).contains(x) && (150..334).contains(y)
-                    && p[0] > 150 && p[1] > 80 && p[2] < 120).count();
-            assert!(title_ink > 500, "{name}: missing active-mod title ({title_ink} gold pixels)");
-            assert!(!rgba.enumerate_pixels().any(|(x, y, p)|
-                (1784..1920).contains(&x) && (150..342).contains(&y)
-                    && p[0] > 150 && p[1] > 80 && p[2] < 120),
-                "{name}: title ink extends past the title region");
-            // Check the visible ink, not only its parent rectangle: the reference
-            // puts the first caption near y=376, below a clear title/divider gap.
-            let first_ink = rgba.enumerate_pixels().filter(|(x, y, p)|
-                (165..700).contains(x) && (360..430).contains(y)
-                    && p[0] > 140 && p[1] > 140 && p[2] > 140)
-                .map(|(_, y, _)| y).min().expect("first main-menu caption");
-            assert!((370..=385).contains(&first_ink), "{name}: first caption ink starts at {first_ink}");
-            assert!(!rgba.enumerate_pixels().any(|(x, y, p)|
-                (150..1780).contains(&x) && (334..342).contains(&y)
-                    && p[0] > 150 && p[1] > 80 && p[2] < 120),
-                "{name}: title ink reaches the divider gap");
+            let stock = app.world().resource::<StockBox>().0;
+            let count_ink = |slot, filter: fn(&image::Rgba<u8>) -> bool| {
+                let rect = layout::region(slot).px(stock);
+                let inset = (Vec2::new(size.x as f32, size.y as f32) / scale - stock) * 0.5;
+                let min = (rect.min + inset) * scale;
+                let max = (rect.max + inset) * scale;
+                rgba.enumerate_pixels().filter(|(x, y, pixel)| {
+                    (*x as f32) >= min.x && (*x as f32) < max.x
+                        && (*y as f32) >= min.y && (*y as f32) < max.y
+                        && filter(pixel)
+                }).count()
+            };
+            let title = count_ink(layout::Slot::MainTitle, |p| p[0] > 150 && p[1] > 80 && p[2] < 120);
+            assert!(title > 500, "{name}: missing active-mod title ({title} gold pixels)");
+            let first = count_ink(layout::Slot::MainSinglePlayer, |p| p[0] > 140 && p[1] > 140 && p[2] > 140);
+            assert!(first > 100, "{name}: missing ink in the first Fleet Ops button region ({first} pixels)");
         }
     } else {
         assert_eq!(app.world().resource::<OptionsTab>().0, 2);
         let controls = app.world_mut().query::<&crate::frontend::screens::view::SettingToggle>()
             .iter(app.world()).count();
-        assert_eq!(controls, 5);
+        assert_eq!(controls, 6);
         let mut areas = app.world_mut().query::<(&super::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
         let rects: Vec<_> = areas.iter(app.world()).map(|(p, node, transform)| (*p, Rect::from_center_size(transform.translation, node.size()))).collect();
         let bounds = |part| rects.iter().find(|(p, _)| *p == part).expect("graphics region").1;

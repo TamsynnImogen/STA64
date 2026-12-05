@@ -19,6 +19,7 @@ fn game() -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
     let mut station = UnitDef::new("market", "trading_station");
     station.hull = n(1000);
     station.build.list = vec![DefRef::new("merchant")];
+    station.repair.recycle_exchange_rate = Some(n(2) / n(3));
     station.trade_station = Some(TradeStationDef {
         transfer_rate: n(50),
         profit_share: n(1) / n(4),
@@ -243,6 +244,38 @@ fn shipment_loads_before_delivery_and_keeps_cargo_when_stopped_or_port_is_lost()
     assert_eq!(sim.economy.traders.get(ship).unwrap().source, Some(home));
 }
 
+/// #1445: latinum a ship unloads at another team's station is tallied for `GetLatinumTraded`, from
+/// the ship's team toward the station's; another resource is not. The tally is in the view, the
+/// digest and the snapshot.
+#[test]
+fn a_latinum_shipment_is_tallied_from_the_ships_team_to_the_stations() {
+    let (mut sim, content, _, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Latinum)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+    assert!(sim.economy.latinum_traded_rows().is_empty(), "loading at home is no trade");
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_none());
+    assert_eq!(sim.economy.latinum_traded_rows(), [(HOME, AWAY, n(40))]);
+    assert_eq!(sim.view().attrs.latinum_traded, [(HOME, AWAY, n(40))]);
+    // The tally is in the digest: the same sim without it hashes differently.
+    let mut without = sim.clone();
+    without.economy.latinum_traded.clear();
+    assert_ne!(without.digest(), sim.digest());
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+    assert_eq!(back.economy.latinum_traded_rows(), [(HOME, AWAY, n(40))]);
+    assert_eq!(back.digest(), sim.digest());
+
+    // Dilithium delivered the same way adds nothing to the tally.
+    let (mut sim, _, _, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_none());
+    assert!(sim.economy.latinum_traded_rows().is_empty());
+}
+
 #[test]
 fn crew_shipment_does_not_change_officer_limit() {
     let (mut sim, _, _, away) = game();
@@ -286,4 +319,41 @@ fn cargo_ships_queue_for_a_single_berth() {
         hold(sim, second).is_some_and(|h| h.amount == n(40))
     });
     assert_eq!(stock(&loaded, HOME, 0), n(20));
+}
+
+#[test]
+fn recycler_debits_the_authored_cost_once_and_rejects_an_unaffordable_lot() {
+    let (mut sim, _, home, away) = game();
+    let from = TradeResource::Metal;
+    let order = |units| CommandKind::Order(Order::RecycleResources { units, from });
+    assert!(!issuing(&mut sim, HOME, order(vec![away])));
+    assert!(!issuing(&mut sim, HOME, order(vec![home])));
+    assert_eq!(stock(&sim, HOME, 2), n(100));
+    sim.economy.set_stock(HOME, [n(100), n(143), n(200), n(0)]);
+    assert!(issuing(&mut sim, HOME, order(vec![home, home])));
+    assert_eq!(stock(&sim, HOME, 2), n(200) - n(100) / (n(2) / n(3)));
+    assert_eq!(stock(&sim, HOME, 0), n(200));
+    assert_eq!(stock(&sim, HOME, 1), n(143));
+}
+
+#[test]
+fn a_trader_uses_the_port_rally_after_loading_and_resumes_its_route() {
+    let (mut sim, db, home, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    let goal = Vec3 { z: n(300), ..Vec3::ZERO };
+    assert!(issuing(&mut sim, HOME, CommandKind::Order(Order::Rally {
+        builders: vec![home],
+        at: crate::command::Target::Point(goal),
+    })));
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+    until(&mut sim, |sim| {
+        sim.economy.traders.get(ship).and_then(|t| t.dock).and_then(|dock| dock.phase)
+            == Some(Phase::Depart(goal))
+    });
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    restored.step(&[]);
+    assert_eq!(restored.units.get(ship).unwrap().target, Some(goal));
+    until(&mut restored, |sim| stock(sim, AWAY, 0) == n(40));
+    assert!(restored.units.get(ship).unwrap().pos.x >= n(4000) - super::super::reach());
 }

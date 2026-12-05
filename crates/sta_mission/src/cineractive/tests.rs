@@ -361,3 +361,19 @@ fn a_release_in_the_same_breath_as_the_end_still_writes_the_cancel_once() {
     assert_eq!(c.take_engine_values(6), Some((0, 1)));
     assert_eq!(c.take_engine_values(7), None);
 }
+
+#[test]
+fn a_skipped_shot_keeps_the_camera_and_reads_done() {
+    let mut c = Cineractive::default();
+    c.observe(&on(), 0, &paths());
+    // A path at speed 0 never finishes.
+    c.observe(&call("A2.CineractiveShot", vec![Arg::Text("RUN".into()), num(0.0), Arg::Bool(false)]), 1, &paths());
+    assert!(!c.done_at(100));
+    let before = c.shot.clone();
+    c.observe(&call("A2.CineractiveShot", Vec::new()), 100, &paths());
+    assert_eq!(c.shot, before);
+    assert!(!c.done_at(100) && c.done_at(101));
+    // The next real shot is judged by its own tracks again.
+    c.observe(&call("A2.CineractiveShot", vec![Arg::Text("RUN".into()), num(0.0), Arg::Bool(false)]), 102, &paths());
+    assert!(!c.done_at(200));
+}

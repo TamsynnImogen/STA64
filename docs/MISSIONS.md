@@ -555,6 +555,10 @@ mission's ending from a mid-mission state (headless, stand-in host).
   now, failed, blocked: None }`, `MissionRuntime::force_mission_end`). It **overrides a pending scripted end** and
   **skips the script's own win and lose steps** (victory cineractive, voice lines, objective updates). No sim
   state, no command, so no snapshot, protocol or replay number; it is a host input of a single-player game.
+- **Held-back ends** (LUA-13, STA64's own rule): an Armada II end call made after a read that rests on a gap is
+  held back. A loss is not taken and the mission goes on (one notice). A win (Cedric's decision, 2026-12-04, #1445)
+  ends the mission as won, and campaign progress advances as for any win; the log names the call it rests on, and
+  the ending check and readiness reports list it apart from a clean end and do not credit it.
 - **Left open**: the original's chat box does not open while a script has called `DisableChat(true)`, a script step
   waits for Enter, or the objectives display is up; STA64 models none of the three for chat. STA64 has no
   single-player in-game chat input (the chat log is display only), so nothing calls `cheat::try_chat_cheat` in the

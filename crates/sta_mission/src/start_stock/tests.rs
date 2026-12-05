@@ -195,8 +195,8 @@ fn a1_bare() -> (Sim, WorldView, Arc<ContentDb>) {
 
 fn a1_table() -> Vec<sta_bzn::a1::A1TeamStart> {
     vec![
-        sta_bzn::a1::A1TeamStart { dilithium: 2468.0, crew: 3131.0, officers: 262 },
-        sta_bzn::a1::A1TeamStart { dilithium: 1357.0, crew: 0.0, officers: 0 },
+        sta_bzn::a1::A1TeamStart { dilithium: 2468.0, crew: 3131.0, max_crew: 5000.0, officers: 262 },
+        sta_bzn::a1::A1TeamStart { dilithium: 1357.0, crew: 0.0, max_crew: 0.0, officers: 0 },
     ]
 }
 
@@ -227,9 +227,21 @@ fn an_armada_i_mission_seat_gets_the_maps_crew_officer_limit_and_dilithium() {
     assert_eq!(p.officers[1], Fixed::from_int(262), "the map's limit, not the header's");
     assert_eq!(stock(&view, 0)[0], 2468);
     let q = view.player(PlayerId(1)).unwrap();
-    assert_eq!(q.crew, None, "a table crew of 0 is not written");
+    assert_eq!(q.crew, Some(Fixed::ZERO), "a table crew of 0 is an empty stock");
     assert_eq!(stock(&view, 1)[0], 1357);
     assert_eq!(stock(&view, 0).get(1).copied().unwrap_or(0), 0, "the table has no latinum");
+}
+
+/// #1553: a script setting a team's crew is clamped to the team's capacity, which
+/// is the map's maximum, else `cfgMaxCrew`; it must not come out as no crew.
+#[test]
+fn an_armada_i_script_sets_crew_up_to_the_maps_maximum_else_the_headers() {
+    let (mut sim, mut view, db) = a1_bare();
+    let script = "A1.SetTeamCrew(1, 6000) A1.SetTeamCrew(2, 20000)";
+    let mut rt = runtime(script, &view, &db, from_a1_table(&a1_table()));
+    play(&mut rt, &mut sim, &mut view, 3);
+    assert_eq!(view.player(PlayerId(0)).unwrap().crew, Some(Fixed::from_int(5000)), "the map's maximum");
+    assert_eq!(view.player(PlayerId(1)).unwrap().crew, Some(Fixed::from_int(9000)), "no maximum in the table: cfgMaxCrew");
 }
 
 #[test]
@@ -241,7 +253,7 @@ fn an_armada_i_seat_with_a_placed_loadout_is_left_alone() {
     play(&mut rt, &mut sim, &mut view, 2);
     let p = view.player(PlayerId(0)).unwrap();
     assert_eq!((p.crew, p.officers[1]), (Some(Fixed::from_int(66)), Fixed::from_int(55)));
-    assert_eq!(view.player(PlayerId(1)).unwrap().crew, None, "the bare seat still gets its own start");
+    assert_eq!(view.player(PlayerId(1)).unwrap().crew, Some(Fixed::ZERO), "the bare seat still gets its own start");
     assert_eq!(stock(&view, 1)[0], 1357);
 }
 
@@ -262,7 +274,7 @@ fn a_table_that_gives_a_seat_values_is_never_topped_up_from_the_header() {
     let (_, _, db) = a1_bare();
     let with_table = StartStock { seats: from_a1_table(&a1_table()), refused: None };
     assert_eq!(with_table.clone().or_header(db.rules(), [PlayerId(0), PlayerId(1)]), with_table);
-    assert_eq!(with_table.seats[1].crew, None, "0 stays unwritten even though the header has a crew value");
+    assert_eq!(with_table.seats[1].crew, Some(0), "the table's 0 holds even though the header has a crew value");
 }
 
 // A seat that starts with finished gain-giving stations (own-authored: gain 20 per station).
@@ -325,7 +337,7 @@ fn a_seat_without_a_station_gets_the_record_as_its_base() {
 #[test]
 fn a_base_that_would_be_negative_is_clamped_at_zero() {
     let (mut sim, mut view, db, _) = a1_world(3);
-    let table = vec![sta_bzn::a1::A1TeamStart { dilithium: 1.0, crew: 5.0, officers: 30 }];
+    let table = vec![sta_bzn::a1::A1TeamStart { dilithium: 1.0, crew: 5.0, max_crew: 0.0, officers: 30 }];
     let mut rt = runtime("", &view, &db, from_a1_table(&table));
     play(&mut rt, &mut sim, &mut view, 2);
     assert_eq!(base_of(&view, 0), Some(Fixed::ZERO), "three gains of 20 exceed the record of 30");

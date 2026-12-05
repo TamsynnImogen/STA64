@@ -1065,9 +1065,9 @@ mod tests {
         let mine = |_| Some((me, "Cruiser".to_string()));
         let theirs = |_| Some((PlayerId(2), "Cruiser".to_string()));
         let id = sta_sim::EntityId(5);
-        let n = notice_for(&SimEvent::Destroyed { id, by: None }, me, mine).unwrap();
+        let n = notice_for(&SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }, me, mine).unwrap();
         assert_eq!((n.severity, n.text.as_str()), (Severity::Bad, "Cruiser destroyed"));
-        let n = notice_for(&SimEvent::Destroyed { id, by: None }, me, theirs).unwrap();
+        let n = notice_for(&SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }, me, theirs).unwrap();
         assert_eq!(n.text, "Enemy Cruiser destroyed");
         assert!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, theirs).is_none());
         assert_eq!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, mine).unwrap().severity, Severity::Warn);

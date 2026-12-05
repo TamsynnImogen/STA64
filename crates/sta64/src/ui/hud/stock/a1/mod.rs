@@ -10,14 +10,14 @@
 //! - [`action`]: the cinematic window (UI-53): the COMM and MENU buttons above the action camera's
 //!   picture.
 //! - [`speed`]: the speed rail's authored special slots and TRANSPORT button, placed from the `speed*` keys.
-//! - [`info`]: the single-selection info panel (`infoSingle*` keys: name, class, shield bar,
-//!   construction and energy bars, crew, race icon).
+//! - [`info`]: the info panel: one unit's card (`infoSingle*` keys: name, class, shield bar,
+//!   construction and energy bars, crew, race icon) or the group's tiles (`infoMulti*`).
 //!
 //! The whole 640x480 sheet scales as one piece (`StockLayout`, ADR 0008 H1 to H3, Centred or
 //! Stretched); panel groups never separate. Evidence for the keys: read from data (the Armada I
 //! install's `gui_<race>.cfg`). Not drawn yet, each a later package (TODO lines in the PR):
 //! tractor beam,
-//! multi-selection icons and the system icons (`infoMulti*`, `infoSystem*`), and the dialogs.
+//! the system icons (`infoSystem*`), and the dialogs.
 //! While a mission clip plays in the cinematic window, `hud::cinematic` (UI-39) draws over it.
 
 pub(in crate::ui::hud) mod action;

@@ -3,7 +3,7 @@
 //! issues commands. Keep this feed separate from `HudFeed` so external frame
 //! runs can continue to supply their existing world-only feed.
 
-use bevy::prelude::Resource;
+use bevy::prelude::{DetectChanges, Resource};
 use sta_sim::command::BuildQueueId;
 use sta_sim::economy::view::CargoView;
 use sta_sim::production::view::ProductionView;
@@ -72,25 +72,38 @@ pub(super) fn population_text(feed: &HudFeed, id: sta_sim::EntityId) -> Option<S
 
 /// Keep optional status at the same simulation tick as the regular HUD feed.
 /// External frame feeds and ended games must not inherit the last game's rows.
+///
+/// `link.production()`/`.cargo()`/`.nodes()`/`.systems()` are refreshed once a sim tick (their own
+/// doc comments), so between ticks they hold the exact bytes they held last frame; the render
+/// frame rate is well above the sim's, so most calls would otherwise re-clone the same rows
+/// (`ProductionView` owns a `Vec` of its own per producer) for nothing. Keyed on the tick `curr`
+/// is at, so a tick that runs the sim backwards (a restart) still re-syncs, and on a new link (a
+/// new match may start at the tick the last one was at).
 pub(super) fn sync(
     link: Option<bevy::prelude::Res<SimLink>>,
     external: Option<bevy::prelude::Res<ExternalFeed>>,
     mut feed: bevy::prelude::ResMut<StatusFeed>,
+    mut synced: bevy::prelude::Local<Option<u64>>,
 ) {
     if external.is_some() || link.is_none() {
+        *synced = None;
         feed.production.clear();
         feed.cargo.clear();
         feed.nodes.clear();
         feed.systems.clear();
     } else if let Some(link) = link {
-        feed.nodes.clear();
-        feed.nodes.extend_from_slice(link.nodes());
-        feed.systems.clear();
-        feed.systems.extend_from_slice(link.systems());
-        feed.production.clear();
-        feed.production.extend_from_slice(link.production());
-        feed.cargo.clear();
-        feed.cargo.extend_from_slice(link.cargo());
+        let tick = link.curr().tick;
+        if link.is_added() || *synced != Some(tick) {
+            *synced = Some(tick);
+            feed.nodes.clear();
+            feed.nodes.extend_from_slice(link.nodes());
+            feed.systems.clear();
+            feed.systems.extend_from_slice(link.systems());
+            feed.production.clear();
+            feed.production.extend_from_slice(link.production());
+            feed.cargo.clear();
+            feed.cargo.extend_from_slice(link.cargo());
+        }
     }
 }
 

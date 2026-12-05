@@ -19,7 +19,8 @@
 //!   starbase runs the same gate). Idle assist ([`Sim::assist_gate`], read by
 //!   `targeting::assist_idle`): green skips the unit; yellow assists as red
 //!   does (assist includes the unit's own hit and fire). The separate pursue
-//!   branch is AI-team and red only (TODO: not split out; assist already covers it). Alert has
+//!   branch is AI-team and red only (TODO: not split out; assist already covers it;
+//!   implemented for Armada I, see `alert::a1`). Alert has
 //!   no effect on shields, recharge, energy or point defence.
 //! - **Last enemy hit**: the tick of the last hit the unit took from an enemy
 //!   (the victim's own view of the attacker's owner is Enemy; any damage;
@@ -423,8 +424,8 @@ impl Sim {
         }
     }
 
-    /// A unit a yard finished starts at its producer's alert level.
-    pub(crate) fn inherit_builder_alert(&mut self, from: usize) {
+    /// A completed unit takes the producer's alert and both autonomy settings.
+    pub(crate) fn inherit_builder_ai(&mut self, from: usize, free_units: Vec<(EntityId, EntityId)>) {
         let built: Vec<(EntityId, EntityId)> = self.events[from..]
             .iter()
             .filter_map(|e| match e {
@@ -432,9 +433,12 @@ impl Sim {
                 _ => None,
             })
             .collect();
-        for (builder, id) in built {
+        for (builder, id) in built.into_iter().chain(free_units) {
             if self.units.get(id).is_some() {
                 self.alerts.set(id, self.alerts.state(builder));
+                if self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) {
+                    self.autonomy.copy_to(builder, id);
+                }
             }
         }
     }

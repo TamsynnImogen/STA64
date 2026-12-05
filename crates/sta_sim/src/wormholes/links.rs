@@ -18,9 +18,10 @@
 //! - **Owner team** (`SetWormholeTeam`): stored per gate, none at first; a map save does not
 //!   carry it (read from data and the executable, static). It stops nobody: a craft of another
 //!   team ordered into the gate goes through. The original reads it only to save and load it.
-//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team. It stops no craft
-//!   ordered into a gate either; its reader in the original is the path planner's routing
-//!   through gate pairs, which STA64 does not model.
+//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team, off until set (human
+//!   and computer teams of a campaign mission or a directly loaded map start off: measured). It
+//!   stops no craft ordered into a gate either; its reader is the routing of a team's attacks
+//!   and moves through gate pairs (`super::transit`, #1481).
 
 use std::collections::BTreeMap;
 
@@ -38,8 +39,8 @@ pub(crate) struct Gate {
     pub owner: Option<PlayerId>,
 }
 
-/// Every Armada I gate's links, the waiting gate and the travel switches. Empty for other
-/// profiles.
+/// Linked map gates. Armada I also keeps its dynamically built gates, the
+/// waiting gate and the travel switches here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WormholeLinks {
     gates: BTreeMap<EntityId, Gate>,
@@ -71,6 +72,11 @@ impl WormholeLinks {
             None => self.waiting = Some(id),
         }
         self.gates.insert(id, Gate { partner, owner: None });
+    }
+
+    /// Place a gate whose partner comes from the map file.
+    pub(crate) fn track(&mut self, id: EntityId) {
+        self.gates.entry(id).or_insert(Gate { partner: None, owner: None });
     }
 
     /// The map's partner for `gate`, one way. False when either is not a gate.
@@ -109,12 +115,12 @@ impl WormholeLinks {
     }
 
     /// An entity left the world.
-    pub(crate) fn removed(&mut self, id: EntityId) {
+    pub(crate) fn removed(&mut self, id: EntityId, a1: bool) {
         let Some(gone) = self.gates.remove(&id) else { return };
         if self.waiting == Some(id) {
             self.waiting = None;
         }
-        if let Some(p) = gone.partner
+        if a1 && let Some(p) = gone.partner
             && let Some(partner) = self.gates.get_mut(&p)
         {
             partner.partner = None;
@@ -135,6 +141,11 @@ impl WormholeLinks {
     #[cfg(test)]
     pub(crate) fn waiting(&self) -> Option<EntityId> {
         self.waiting
+    }
+
+    /// Whether `team` may route through gate pairs (off until a script turns it on).
+    pub(crate) fn travel_on(&self, team: PlayerId) -> bool {
+        self.travel.get(&team).copied().unwrap_or(false)
     }
 
     #[cfg(test)]

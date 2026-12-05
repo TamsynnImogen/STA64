@@ -66,7 +66,7 @@ fn content(with_rules: bool) -> Arc<ContentDb> {
     if with_rules {
         rules = rules
             .with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) })
-            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, races: vec![("fx".into(), n(4))] });
+            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, clamps_stock: false, races: vec![("fx".into(), n(4))] });
     }
     let db = b
         .weapon(pod)
@@ -830,4 +830,66 @@ fn a_ship_launching_pods_circles_the_planet_clockwise_while_it_fires() {
         last = Some(u.pos);
     }
     assert!(turned < Fixed::ZERO, "clockwise, got {turned:?}");
+}
+
+/// A planet of player 1 with `people`, and player 0's warship within range of it.
+fn siege(people: i32) -> (Sim, EntityId, EntityId) {
+    let mut sim = game(content(true));
+    let planet = spawn(&mut sim, "fx_pl_m", PlayerId(1), at(0, 0));
+    set_pop(&mut sim, planet, people);
+    let ship = spawn(&mut sim, "fx_frigate", PlayerId(0), at(0, -200));
+    (sim, planet, ship)
+}
+
+fn order_attack(sim: &mut Sim, ship: EntityId, target: EntityId) -> bool {
+    run_cmd(sim, PlayerId(0), CommandKind::Order(Order::Attack { units: vec![ship], target }))
+}
+
+/// Whether anything hits `target` in the next `ticks`.
+fn hit_within(sim: &mut Sim, target: EntityId, ticks: u32) -> bool {
+    (0..ticks).fold(false, |hit, _| {
+        hit | sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Hit { target: t, .. } if *t == target))
+    })
+}
+
+/// Runs until the planet is neutral, then lets shots already under way land.
+fn empty_out(sim: &mut Sim, planet: EntityId) {
+    for _ in 0..20_000 {
+        if owner(sim, planet) == NEUTRAL {
+            run(sim, 300);
+            return;
+        }
+        sim.step(&[]);
+    }
+    panic!("the planet kept its people: {:?}", sim.planet_population(planet));
+}
+
+#[test]
+fn an_emptied_planet_is_neutral_to_everyone_and_no_longer_chosen() {
+    let (mut sim, planet, _) = siege(20);
+    empty_out(&mut sim, planet);
+    assert_eq!((pop(&sim, planet), sim.perceived_owner(planet)), (Fixed::ZERO, Some(NEUTRAL)));
+    assert!(!hit_within(&mut sim, planet, 600));
+}
+
+#[test]
+fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_does_not_fire() {
+    let (mut sim, planet, ship) = siege(20);
+    assert!(order_attack(&mut sim, ship, planet));
+    empty_out(&mut sim, planet);
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    assert!(!hit_within(&mut sim, planet, 600));
+
+    let bytes = sim.snapshot();
+    let mut loaded = Sim::from_snapshot(&bytes, sim.content().cloned()).unwrap();
+    assert_eq!((loaded.digest(), owner(&loaded, planet), pop(&loaded, planet)), (sim.digest(), NEUTRAL, Fixed::ZERO));
+    for _ in 0..90 {
+        sim.step(&[]);
+        loaded.step(&[]);
+        assert_eq!(sim.digest(), loaded.digest());
+    }
+
+    assert!(order_attack(&mut sim, ship, planet));
+    assert!(!hit_within(&mut sim, planet, 600));
+    assert_eq!(sim.weapons.attack_of(ship), Some(planet));
 }

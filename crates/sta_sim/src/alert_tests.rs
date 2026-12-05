@@ -263,16 +263,20 @@ fn the_throttle_is_one_second_for_ships_and_a_twentieth_for_stations_from_one_sh
 }
 
 #[test]
-fn a_built_unit_copies_its_producers_alert() {
+fn a_built_unit_copies_its_producers_alert_and_both_autonomy_levels() {
     let mut sim = game(&[(1, 1), (2, 2)]);
     let yard = put(&mut sim, "st_seer", 1, v(0, 0));
     let child = put(&mut sim, "st_seer", 1, v(0, 50));
     let other = put(&mut sim, "st_seer", 1, v(0, 90));
     assert!(script(&mut sim, Edit::Alert(yard, AlertState::Green)));
+    sim.autonomy.set_for_test(yard, [0, 2]);
+    sim.autonomy.set_for_test(child, [2, 1]);
     let from = sim.events.len();
     sim.events.push(SimEvent::Built { builder: yard, id: child });
-    sim.inherit_builder_alert(from);
+    sim.inherit_builder_ai(from, Vec::new());
     assert_eq!(sim.alert_of(child), AlertState::Green);
+    assert_eq!(sim.autonomy.levels(child), [0, 2]);
+    assert_eq!(sim.autonomy.levels(other), crate::autonomy::ENGINE_DEFAULT);
     assert_eq!(sim.alert_of(other), AlertState::Red, "a script spawn starts at the default");
 }
 
@@ -336,7 +340,7 @@ fn a_whole_state_digest_with_non_default_alert_state_is_pinned() {
     assert_eq!(sim.digest(), PINNED, "{:#x}", sim.digest());
 }
 
-const PINNED: u64 = 0x62c8_9c40_006b_ad9f;
+const PINNED: u64 = 0xedca_6c4b_ed74_d605;
 
 fn fake_game() -> Sim {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };

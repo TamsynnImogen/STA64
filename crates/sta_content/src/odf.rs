@@ -443,7 +443,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         });
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
             s, odf, ord.as_deref(), profile == Profile::Sta1Classic || a1_module,
-            matches!(profile, Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) && !a1_module,
+            profile.is_armada2() && !a1_module,
             &mut warnings,
         );
         if let Some(replace) = &def.replace {
@@ -569,7 +569,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             def.a1_officer_upgrade_gain = Some(officer_integer(&file, odf, "officerGain", 15, 1_000_000, &mut warnings));
         }
         let mut native = Overrides::default();
-        if matches!(profile, Profile::Fo4 | Profile::Native)
+        if matches!(profile, Profile::Fo4 | Profile::FleetOps4 | Profile::Native)
             && let Some(on) = queue_instant_deduct(&file, odf, &mut warnings)
         {
             native.insert("pay_on_queue", on);
@@ -588,7 +588,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             h.arc = h.arc.or_else(|| weapon_arcs.get(&w).copied().flatten());
             true
         });
-        if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) || a1_module {
+        if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
             let blast_name = if odf.raw("selfDestruct").is_some() {
                 def.stats.self_destruct.clone()
             } else if def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf))) {
@@ -825,6 +825,23 @@ mod tests {
         assert_eq!(explode("quiet"), None);
         assert_eq!(explode("lost"), None);
         assert!(warnings.iter().any(|w| w.file == "lost.odf" && w.message.contains("fireball") && w.message.contains("nowhere.odf")), "{warnings:?}");
+    }
+
+    /// #1433: `explosionChunks = 0` switches a unit's hull pieces off, also through its parent ODF; absent, they stay on.
+    #[test]
+    fn explosion_chunks_off_is_read_and_inherited() {
+        let files = [
+            ("plain.odf", "classLabel = \"craft\"\nunitName = \"Plain\"\n"),
+            ("off.odf", "classLabel = \"craft\"\nunitName = \"Off\"\nexplosionChunks = 0\n"),
+            ("child.odf", "#include \"off.odf\"\nunitName = \"Child\"\n"),
+            ("on.odf", "classLabel = \"craft\"\nunitName = \"On\"\nexplosionChunks = 1\n"),
+        ];
+        let stems: Vec<String> = ["plain", "off", "child", "on"].map(String::from).to_vec();
+        let (db, _) = load_with(Profile::Fo3, &Overrides::default(), &stems, &mut |name, _| {
+            files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let off = |n: &str| db.unit(db.key(n).unwrap()).unwrap().fx.no_explosion_chunks;
+        assert!(!off("plain") && off("off") && off("child") && !off("on"));
     }
 
     #[test]

@@ -61,12 +61,13 @@ fn db(profile: Profile) -> ContentDb {
 }
 
 fn game_with(content: Arc<ContentDb>) -> Sim {
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "st".into(), control: Control::Idle };
+    // Human seats: a computer seat's idle craft would take attack orders of its own (#1483).
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "st".into(), control };
     Sim::from_setup(&GameSetup {
         seed: 5,
         map: Arc::new(sta_content::MapDef::empty()),
         content,
-        players: vec![seat(1), seat(2)],
+        players: vec![seat(1, Control::Human), seat(2, Control::Remote)],
         options: GameOptions::default(),
     })
 }

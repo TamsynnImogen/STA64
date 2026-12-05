@@ -56,7 +56,7 @@ impl Sim {
         // refund contract, particularly for deferred active production.
         let children = self.production.finish_transfer(&mut self.economy, production);
         for child in children {
-            self.despawn(child, None);
+            self.despawn_removed(child);
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
         self.economy.cancel(&self.units, from, &[id]);
@@ -73,6 +73,10 @@ impl Sim {
         let unit = self.units.get_mut(id).expect("validated live unit");
         unit.target = None;
         unit.owner = to;
+        self.ferengi.remove(id);
+        if let Some(db) = self.content.as_deref() {
+            self.ferengi.register(db, unit);
+        }
         self.economy.remove_docks(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.transfer_research_pods(&mut self.units, id, to);

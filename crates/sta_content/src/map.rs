@@ -61,6 +61,137 @@ pub struct MapDef {
     /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
     #[serde(default)]
     pub wormhole_links: Vec<WormholeLink>,
+    /// The map labels of its nebulae (#1485): one entry per labelled nebula, in map order. A mission
+    /// finds a nebula by its label and may move or remove it.
+    #[serde(default)]
+    pub region_labels: Vec<RegionLabel>,
+    /// The Armada I asteroid-belt paths its moving asteroid fields follow (#1482), shared by the fields of
+    /// one belt.
+    #[serde(default)]
+    pub belt_paths: Vec<BeltPath>,
+    /// The asteroid fields that move along a belt path (#1482), in map order.
+    #[serde(default)]
+    pub belts: Vec<AsteroidBelt>,
+}
+
+/// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
+/// per segment the curve's end tangents, worked out once at load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeltPath {
+    pub points: Vec<Vec3>,
+    /// Per segment (points `i` to `i + 1`): the Hermite tangents at its two ends; `None` for a segment whose
+    /// ends (almost) coincide, which stands at its first point.
+    pub segments: Vec<Option<(Vec3, Vec3)>>,
+    /// Path points per second (`asteroid_belt_speed`).
+    pub speed: Fixed,
+}
+
+/// An asteroid field that moves along a belt path: indices into [`MapDef::regions`] and
+/// [`MapDef::belt_paths`], its offset from the path and where on the path it starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AsteroidBelt {
+    pub region: u32,
+    pub path: u32,
+    pub offset: Vec3,
+    /// Path parameter: segment index plus the fraction along it.
+    pub t: Fixed,
+}
+
+/// The `pathType` of an asteroid-belt path in an Armada I map (a format constant; read from data and
+/// from the executable, static).
+const BELT_PATH_TYPE: i32 = 3;
+/// The attach scan's step in path parameter (read from the executable, static).
+const ATTACH_STEP: f32 = 0.01;
+/// A segment whose ends are closer than this (squared distance) stands at its first point (read from
+/// the executable, static).
+const COINCIDENT: f64 = 0.001;
+
+impl BeltPath {
+    /// The path through `points` (two or more) at `speed`.
+    pub fn new(points: Vec<Vec3>, speed: Fixed) -> BeltPath {
+        let f = |v: Vec3| [v.x, v.y, v.z].map(|c| c.to_bits() as f64 / (1u64 << 32) as f64);
+        let p: Vec<[f64; 3]> = points.iter().map(|&v| f(v)).collect();
+        let n = p.len();
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let len = |a: [f64; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        let scaled = |a: [f64; 3], l: f64| {
+            let m = len(a);
+            if m > 0.0 { [a[0] / m * l, a[1] / m * l, a[2] / m * l] } else { [0.0; 3] }
+        };
+        // The point before the first and after the last are mirrored.
+        let at = |i: isize| -> [f64; 3] {
+            if i < 0 {
+                sub([2.0 * p[0][0], 2.0 * p[0][1], 2.0 * p[0][2]], p[1])
+            } else if i as usize >= n {
+                sub([2.0 * p[n - 1][0], 2.0 * p[n - 1][1], 2.0 * p[n - 1][2]], p[n - 2])
+            } else {
+                p[i as usize]
+            }
+        };
+        let v = |a: [f64; 3]| Vec3 { x: Fixed::from_f64(a[0]), y: Fixed::from_f64(a[1]), z: Fixed::from_f64(a[2]) };
+        let segments = (0..n.saturating_sub(1))
+            .map(|i| {
+                let d = sub(p[i + 1], p[i]);
+                let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if l2 < COINCIDENT {
+                    return None;
+                }
+                let l = l2.sqrt();
+                let i = i as isize;
+                Some((v(scaled(sub(at(i + 1), at(i - 1)), l)), v(scaled(sub(at(i + 2), at(i)), l))))
+            })
+            .collect();
+        BeltPath { points, segments, speed }
+    }
+
+    /// The point at parameter `t`: the first point before the start, the last at or past the end.
+    pub fn at(&self, t: Fixed) -> Vec3 {
+        let Some(&last) = self.points.last() else { return Vec3::ZERO };
+        if t < Fixed::ZERO {
+            return self.points[0];
+        }
+        let i = (t.to_bits() >> 32) as usize;
+        if i + 1 >= self.points.len() {
+            return last;
+        }
+        let p0 = self.points[i];
+        let Some((m0, m1)) = self.segments[i] else { return p0 };
+        let p1 = self.points[i + 1];
+        let f = t - Fixed::from_int(i as i32);
+        let (f2, one, two, three) = (f * f, Fixed::ONE, Fixed::from_int(2), Fixed::from_int(3));
+        let f3 = f2 * f;
+        let h00 = two * f3 - three * f2 + one;
+        let h01 = three * f2 - two * f3;
+        let h10 = f3 - two * f2 + f;
+        let h11 = f3 - f2;
+        let c = |a: Fixed, b: Fixed, ma: Fixed, mb: Fixed| h00 * a + h01 * b + h10 * ma + h11 * mb;
+        Vec3 { x: c(p0.x, p1.x, m0.x, m1.x), y: c(p0.y, p1.y, m0.y, m1.y), z: c(p0.z, p1.z, m0.z, m1.z) }
+    }
+
+    /// Where a field at `pos` sits on the path: the parameter among 0, 0.01, 0.02, ... below the point
+    /// count whose point is nearest to it (the first such), and its offset from that point.
+    pub fn attach(&self, pos: Vec3) -> (Fixed, Vec3) {
+        let mut best: Option<(i128, f32, Vec3)> = None;
+        let mut t = 0.0f32;
+        while t < self.points.len() as f32 {
+            let p = self.at(Fixed::from_f64(f64::from(t)));
+            let d = [pos.x - p.x, pos.y - p.y, pos.z - p.z].map(|v| i128::from(v.to_bits()));
+            let d2 = d.iter().map(|v| v * v).sum::<i128>();
+            if best.as_ref().is_none_or(|b| d2 < b.0) {
+                best = Some((d2, t, p));
+            }
+            t += ATTACH_STEP;
+        }
+        let (_, t, p) = best.unwrap_or((0, 0.0, pos));
+        (Fixed::from_f64(f64::from(t)), Vec3 { x: pos.x - p.x, y: pos.y - p.y, z: pos.z - p.z })
+    }
+}
+
+/// A nebula's map label: `region` is an index into [`MapDef::regions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionLabel {
+    pub region: u32,
+    pub label: String,
 }
 
 /// A wormhole's partner as the map file names it: indices into [`MapDef::objects`].
@@ -377,6 +508,8 @@ impl MapDef {
 
         // Objects. Warnings are grouped by (ODF, reason) and counted.
         let mut notes = Notes::new();
+        // The belt paths the belts use, with their index among the map's paths (#1482).
+        let mut belt_paths: Vec<(usize, BeltPath)> = Vec::new();
         // The `map.objects` index of each BZN object placed as a wormhole.
         let mut gates: Vec<Option<u32>> = vec![None; m.objects.len()];
         for (index, o) in m.objects.iter().enumerate() {
@@ -410,11 +543,17 @@ impl MapDef {
             match class.as_str() {
                 "asteroidfield" => {
                     let radius = field_radius(&odf);
+                    if let Some(b) = belt_of(m, index, pos, &mut belt_paths, map.regions.len()) {
+                        map.belts.push(b);
+                    }
                     map.regions.push(Region { kind: RegionKind::AsteroidField, odf: o.odf.clone(), shape: RegionShape::Sphere { centre: pos, radius: fx(radius) } });
                     counts.regions += 1;
                 }
                 "nebula_obj" => {
                     let radius = nebula_radius(&odf);
+                    if let (Some(label), Ok(region)) = (text(&o.label), u32::try_from(map.regions.len())) {
+                        map.region_labels.push(RegionLabel { region, label });
+                    }
                     map.regions.push(Region { kind: RegionKind::Nebula, odf: o.odf.clone(), shape: RegionShape::Sphere { centre: pos, radius: fx(radius) } });
                     counts.regions += 1;
                 }
@@ -454,6 +593,7 @@ impl MapDef {
             warnings.push(Warning::new(&odf, format!("{}: {n} object(s): {why}", map.name)));
         }
         map.wormhole_links = wormhole_links(m, &gates, &mut warnings, &map.name);
+        map.belt_paths = belt_paths.into_iter().map(|(_, p)| p).collect();
 
         // Start locations: entry 0 is the neutral slot, entry n is seat n - 1.
         let multiplayer = m.mission_type.trim().to_ascii_lowercase().starts_with("mp");
@@ -497,30 +637,64 @@ impl MapDef {
             regions: Vec::new(),
             scenery: Scenery::default(),
             wormhole_links: Vec::new(),
+            region_labels: Vec::new(),
+            belt_paths: Vec::new(),
+            belts: Vec::new(),
         }
     }
 }
 
-/// The partners an Armada I map file names for its placed wormholes (`gates`: the `map.objects` index of each
+/// Armada I (#1482): the belt the asteroid field `index` of the map (at `pos`, to be region `region`)
+/// moves along. Its class payload binds it to the first path with that label (labels compared
+/// exactly); a path that is not of the asteroid-belt type, has a speed of 0 or fewer than two points
+/// leaves the field where it is (read from the executable, static). Its place on the path is worked
+/// out again here, as the original does at load ([`BeltPath::attach`]). Armada II and Fleet Operations
+/// never move a field whatever their paths' belt speed says (their belt-move code has no caller; read
+/// from the executable, static): their maps have no such binding here.
+fn belt_of(m: &sta_bzn::Map, index: usize, pos: Vec3, paths: &mut Vec<(usize, BeltPath)>, region: usize) -> Option<AsteroidBelt> {
+    let a1 = m.a1.as_ref()?;
+    let binding = a1.belt_bindings.get(index)?.as_ref()?;
+    let (at, path) = a1.paths.iter().enumerate().find(|(_, p)| p.label == binding.label)?;
+    let speed = path.asteroid_belt_speed;
+    if path.path_type != BELT_PATH_TYPE || speed == 0.0 || !speed.is_finite() || path.points.len() < 2 {
+        return None;
+    }
+    let slot = match paths.iter().position(|(i, _)| *i == at) {
+        Some(slot) => slot,
+        None => {
+            paths.push((at, BeltPath::new(path.points.iter().map(|&p| vec3(p)).collect(), fx(speed))));
+            paths.len() - 1
+        }
+    };
+    let (t, offset) = paths[slot].1.attach(pos);
+    Some(AsteroidBelt { region: u32::try_from(region).ok()?, path: u32::try_from(slot).ok()?, offset, t })
+}
+
+/// The partners a map file names for its placed wormholes (`gates`: the `map.objects` index of each
 /// BZN object placed as one). A wormhole's class payload opens with its partner reference (the only wormhole
 /// field a map save writes; read from the executable, static, and from data): a null
 /// reference is no partner, the reference of another placed wormhole is that one. One-way references are
 /// kept as they are. A reference to anything else is not carried (warned), so that wormhole keeps the
-/// profile's pairing. Empty for other games' maps.
+/// profile's pairing. Armada II uses the kind-8 pointer after the transform.
 fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Warning>, name: &str) -> Vec<WormholeLink> {
-    let Some(a1) = m.a1.as_ref().filter(|a| a.payload_refs.len() == m.objects.len() && a.object_refs.len() == m.objects.len()) else {
-        return Vec::new();
-    };
+    let a1 = m.a1.as_ref().filter(|a| a.payload_refs.len() == m.objects.len() && a.object_refs.len() == m.objects.len());
+    let addresses: std::collections::BTreeMap<_, _> = gates.iter().enumerate().filter_map(|(i, gate)| {
+        let gate = (*gate)?;
+        let address = if let Some(a1) = a1 { a1.object_refs[i] } else { m.objects[i].a2_references?.object };
+        (address != 0).then_some((address, gate))
+    }).collect();
     let mut links = Vec::new();
     for (i, gate) in gates.iter().enumerate() {
-        let (Some(gate), Some(reference)) = (*gate, a1.payload_refs[i]) else { continue };
+        let payload = if let Some(a1) = a1 { a1.payload_refs[i] } else { m.objects[i].a2_references.and_then(|r| r.payload) };
+        let (Some(gate), Some(reference)) = (*gate, payload) else { continue };
         let partner = match reference {
             0 => None,
-            r => match a1.object_refs.iter().position(|&o| o == r).and_then(|j| gates[j]) {
-                Some(p) => Some(p),
+            r => match addresses.get(&r) {
+                Some(&p) => Some(p),
                 None => {
                     warnings.push(Warning::new(&m.objects[i].odf, format!("{name}: a wormhole's partner is not a placed wormhole; not linked")));
-                    continue;
+                    if a1.is_some() { continue; }
+                    None
                 }
             },
         };
@@ -676,6 +850,84 @@ mod tests {
         assert_eq!(c.map.objects.iter().map(|o| (o.odf.as_str(), o.owner, o.label.as_deref())).collect::<Vec<_>>(), [("fx_gate", None, Some("WormholeEntrance1"))]);
     }
 
+    /// #1482: an Armada I asteroid field bound to an asteroid-belt path with a speed gets a belt: its place on
+    /// the path worked out at load; fields of one path share it. A path of another type, a speed of 0, an
+    /// unknown label and no binding leave a field where it is.
+    #[test]
+    fn an_armada_one_field_bound_to_a_belt_path_moves_on_it() {
+        let db = crate::fake::db();
+        let field = |x: f32, z: f32| obj("fx_field", 0, "", [x, 0.0, z], [0.0, 0.0, 1.0]);
+        let mut m = sta_bzn::Map {
+            min_extent: [0.0, -500.0, 0.0],
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![field(110.0, 10.0), field(0.0, 0.0), field(5.0, 5.0), field(6.0, 6.0), field(7.0, 7.0), field(8.0, 8.0)],
+            ..Default::default()
+        };
+        let bind = |label: &str| Some(sta_bzn::a1::BeltBinding { label: label.into(), offset: [0.0; 3], closest_t: 0.0, time: 0.0, speed: 0.0 });
+        let path = |label: &str, path_type: i32, speed: f32| sta_bzn::a1::AiPath {
+            reference: 0,
+            label: label.into(),
+            points: vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [200.0, 0.0, 0.0]],
+            path_type,
+            asteroid_belt_speed: speed,
+        };
+        m.a1 = Some(sta_bzn::a1::MapData {
+            header: sta_bzn::a1::Header { version: 2051, save_game_desc: [0; 128], binary_save: true, metadata_offset: 0 },
+            terrain_name: String::new(),
+            source_bounds: ([0.0; 3], [100.0; 3]),
+            resized: false,
+            declared_object_count: 6,
+            object_refs: vec![1, 2, 3, 4, 5, 6],
+            payload_refs: Vec::new(),
+            belt_bindings: vec![bind("belt"), bind("belt"), bind("still"), bind("route"), bind("nowhere"), None],
+            initial_positions: vec![[0.0; 3]; 6],
+            mission_title: [0; 64],
+            mission_reference: 0,
+            team_values: Vec::new(),
+            paths: vec![path("route", 0, 0.1), path("still", 3, 0.0), path("belt", 3, 0.1), path("belt", 3, 0.5)],
+            areas: Vec::new(),
+        });
+        let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
+        assert_eq!(c.map.regions.len(), 6);
+        assert_eq!(c.map.belt_paths.len(), 1, "the two belt fields share the first path of that label");
+        assert_eq!(c.map.belt_paths[0].speed, Fixed::from_f64(f64::from(0.1f32)));
+        let near = |a: Fixed, b: f64| (a.to_f32() as f64 - b).abs() < 1e-3;
+        let b = &c.map.belts;
+        assert_eq!(b.iter().map(|b| (b.region, b.path)).collect::<Vec<_>>(), [(0, 0), (1, 0)]);
+        assert!(near(b[0].t, 1.1) && near(b[0].offset.x, 0.0) && near(b[0].offset.z, 10.0), "{:?}", b[0]);
+        assert!(near(b[1].t, 0.0) && b[1].offset == Vec3::ZERO, "{:?}", b[1]);
+        // Without the Armada I body (an Armada II map) nothing moves.
+        m.a1 = None;
+        assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.belts.is_empty());
+    }
+
+    /// #1482: the path position: per segment a Hermite curve through the points (a straight, evenly spaced
+    /// path stays straight), the first point before the start, the last at or past the end, a segment with
+    /// coincident ends at its first point.
+    #[test]
+    fn a_belt_path_is_a_hermite_curve_through_its_points() {
+        let v = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+        let close = |a: Vec3, b: Vec3| [a.x - b.x, a.y - b.y, a.z - b.z].iter().all(|d| d.abs() < Fixed::from_f64(1e-3));
+        let line = BeltPath::new(vec![v(0, 0), v(100, 0), v(200, 0)], Fixed::ONE);
+        assert!(close(line.at(Fixed::from_f64(0.25)), v(25, 0)));
+        assert!(close(line.at(Fixed::from_f64(1.5)), v(150, 0)));
+        assert_eq!(line.at(Fixed::from_int(-1)), v(0, 0));
+        assert_eq!(line.at(Fixed::from_int(2)), v(200, 0));
+        assert_eq!(line.at(Fixed::from_int(7)), v(200, 0));
+        // A right-angle corner: the tangents are the unit chords round each end scaled by the segment's
+        // length (100): at the first point from the mirrored point before it, (100, 0, 0); at the second
+        // from the first point to the third, (100, 0, 100) / |..| * 100. Halfway (h00 = h01 = 0.5,
+        // h10 = 0.125, h11 = -0.125): x = 50 + 12.5 - 0.125 m, z = -0.125 m.
+        let corner = BeltPath::new(vec![v(0, 0), v(100, 0), v(100, 100)], Fixed::ONE);
+        let m = 100.0 / 2f64.sqrt();
+        let mid = corner.at(Fixed::from_f64(0.5));
+        let want = Vec3 { x: Fixed::from_f64(62.5 - 0.125 * m), y: Fixed::ZERO, z: Fixed::from_f64(-0.125 * m) };
+        assert!(close(mid, want), "{mid:?} {want:?}");
+        // Coincident ends.
+        let still = BeltPath::new(vec![v(0, 0), v(0, 0), v(50, 0)], Fixed::ONE);
+        assert_eq!(still.at(Fixed::from_f64(0.5)), v(0, 0));
+    }
+
     #[test]
     fn an_armada_one_map_carries_the_partners_its_wormholes_name() {
         let fake = crate::fake::db();
@@ -705,6 +957,7 @@ mod tests {
             // The first names the fourth BZN object (not its neighbour), which names it back; the
             // third has a null partner; the sixth names the unknown object and is not linked.
             payload_refs: vec![Some(0x40), Some(0), Some(0), Some(0x10), None, Some(0x50)],
+            belt_bindings: Vec::new(),
             initial_positions: vec![[0.0; 3]; 6],
             mission_title: [0; 64],
             mission_reference: 0,
@@ -722,6 +975,12 @@ mod tests {
         // A map without the Armada I body names no partners.
         m.a1 = None;
         assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links.is_empty());
+        for (i, object, payload) in [(0, 0x10, 0x40), (2, 0x30, 0), (3, 0x40, 0x10), (5, 0x60, 0x50)] {
+            m.objects[i].a2_references = Some(sta_bzn::A2ObjectReferences { object, payload: Some(payload) });
+        }
+        assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links,
+            [WormholeLink { gate: 0, partner: Some(3) }, WormholeLink { gate: 2, partner: None },
+                WormholeLink { gate: 3, partner: Some(0) }, WormholeLink { gate: 4, partner: None }]);
     }
 
     #[test]
@@ -752,6 +1011,19 @@ mod tests {
         assert_eq!(notes.len(), 3, "{notes:?}");
         assert!(notes.iter().any(|n| n.starts_with("map_dust:") && n.contains("prop")));
         assert!(notes.iter().any(|n| n.starts_with("nonesuch:") && n.contains("no such ODF")));
+    }
+
+    /// A labelled nebula keeps its label, by its index among the regions (#1485); an unlabelled one and an
+    /// asteroid field get none.
+    #[test]
+    fn a_labelled_nebula_keeps_its_label() {
+        let db = crate::fake::db();
+        let mut m = sample();
+        m.objects.push(obj("fx_nebula", 0, " Cloud2 ", [500.0, 0.0, 600.0], [0.0, 0.0, 1.0]));
+        m.objects[3].label = "rocks".into();
+        let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
+        assert_eq!(c.map.regions.len(), 3);
+        assert_eq!(c.map.region_labels, [RegionLabel { region: 2, label: "Cloud2".into() }]);
     }
 
     /// A map places `trigger_dilithium` (a craft-class marker); the game swaps it for one of

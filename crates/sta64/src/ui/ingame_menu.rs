@@ -449,15 +449,16 @@ fn keys_and_requests(
     hud: Option<ResMut<crate::ui::hud::HudState>>,
     drag: Option<ResMut<crate::input::select::Drag>>,
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
 ) {
     let asked = requests.read().count() > 0;
     // Esc belongs to the Save or Load screen while it is over the menu (UI-56).
     if screen.is_some_and(|s| s.open) {
         return;
     }
-    let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.just_pressed(Action::GameMenu, k),
-        None => k.just_pressed(KeyCode::Escape),
+    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| match bindings.as_deref() {
+        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, k),
+        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Escape),
     });
     if menu.open {
         if pressed {
@@ -468,6 +469,12 @@ fn keys_and_requests(
                 menu.page = MenuPage::Main;
             }
         }
+        return;
+    }
+    // While a HUD command is armed, Esc belongs to its cancel action.
+    if !asked && keys.as_deref().is_some_and(|k| k.just_pressed(KeyCode::Escape))
+        && hud.as_deref().is_some_and(|h| h.placing.is_some() || h.targeting.is_some())
+    {
         return;
     }
     // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu; a mission ends by its script.
@@ -550,8 +557,8 @@ fn pause_key(
         return;
     }
     let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.just_pressed(Action::PauseGame, k),
-        None => k.just_pressed(KeyCode::Pause),
+        Some(b) => b.game_just_pressed(Action::PauseGame, sta_content::Profile::Native, k),
+        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Pause),
     });
     if pressed {
         paused.0 = !paused.0;

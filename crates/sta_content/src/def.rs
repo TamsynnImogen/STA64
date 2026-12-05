@@ -217,6 +217,14 @@ pub struct RepairDef {
     pub recycle_amounts: Option<[Fixed; 4]>,
     /// SIM-45 (FO/Roots): `recycleTime`, seconds.
     pub recycle_time: Option<Fixed>,
+    /// A station with the `recycler` command flag and a positive `recycleExchangeRate`.
+    pub recycle_exchange_rate: Option<Fixed>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FerengiRole {
+    Trader,
+    Scavenger,
 }
 
 /// Where a hardpoint can aim, relative to the unit's heading, without
@@ -237,6 +245,28 @@ pub struct Hardpoint {
     pub node: String,
     /// `None`: fires all round, or [`Features::fire_arcs`](crate::Features) is off.
     pub arc: Option<FireArc>,
+}
+
+/// A wormhole gate's (`wormhole_obj`) transit keys (#1481): how it opens and closes and how a
+/// craft flies into it. Each `None` where the file has none (or a negative value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WormholeTransitDef {
+    /// `AnimationTime`, seconds from closed to open and back.
+    pub animation_time: Option<Fixed>,
+    /// `ClosedScale`, `OpenScale`: the model's uniform scale closed and open.
+    pub closed_scale: Option<Fixed>,
+    pub open_scale: Option<Fixed>,
+    /// `SpeedEffectRange`, `MaxSpeedFactor`: where a craft starts to speed up, and the factor
+    /// at the centre.
+    pub speed_effect_range: Option<Fixed>,
+    pub max_speed_factor: Option<Fixed>,
+    /// `ScaleEffectRange`, `MaxScaleFactor`: where a craft starts to stretch, and the stretch at
+    /// the centre.
+    pub scale_effect_range: Option<Fixed>,
+    pub max_scale_factor: Option<Fixed>,
+    /// `moveBelowCombatArea`: whether the gate hangs below the combat area. The engine's gate
+    /// classes set it where the file has none (read from the executable, static).
+    pub move_below_combat_area: Option<bool>,
 }
 
 /// Where a finished unit leaves its builder (SIM-16), in the builder's own
@@ -331,6 +361,10 @@ pub struct FxRefs {
     pub explosion: Option<String>,
     /// Damage effects, lightest first.
     pub damage: Vec<String>,
+    /// `explosionChunks = 0` (Fleet Operations 3.x and Roots, inherited from the parent ODF; absent:
+    /// on): no hull pieces when the unit explodes. Read from the hook DLL, static (#1433); the
+    /// client applies it under those profiles only.
+    pub no_explosion_chunks: bool,
 }
 
 /// A thing that can exist in the world: craft, station, yard, resource, moon.
@@ -456,6 +490,10 @@ pub struct UnitDef {
     pub trade_station: Option<TradeStationDef>,
     /// Cargo capacity for `cargo_ship` class units.
     pub trade_cargo_capacity: Option<Fixed>,
+    /// The stock Armada II neutral trader or scavenger process, from its ODF.
+    pub ferengi_role: Option<FerengiRole>,
+    /// `combat = 0`: the craft offers no Armada II combat patterns.
+    pub attack_modes_off: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -500,8 +538,9 @@ pub struct UnitDef {
     pub casualty: CasualtyDef,
     /// Authored repair metadata only; no profile or runtime policy is implied.
     pub repair: RepairDef,
-    /// Raw composed SOD transform of the authored repair node, when readable.
+    /// Raw composed SOD transform of the repair node, when readable.
     pub repair_attachment: Option<crate::repair_geometry::RepairAttachment>,
+    pub repair_bounds: Option<crate::repair_geometry::RepairBounds>,
     pub research_slots: Vec<ResearchSlot>,
     pub research_build: Vec<ResearchBuildSlot>,
     /// Station upgrade pods use the station origin instead of an external slot.
@@ -525,6 +564,8 @@ pub struct UnitDef {
     pub dock: Option<LaunchPoint>,
     /// Model node named `gate` on a station with a wormhole-generator weapon.
     pub transwarp_gate: Option<LaunchPoint>,
+    /// A wormhole gate's transit keys (#1481); all `None` for any other class.
+    pub wormhole_transit: WormholeTransitDef,
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
     /// not read, the unit takes no room.
     pub radius: Fixed,
@@ -566,6 +607,8 @@ pub struct UnitDef {
     /// What a `nebula_obj` does to the craft inside it (SIM-75); `None` for
     /// every other class.
     pub nebula_effects: Option<NebulaEffects>,
+    /// Armada I map black-hole gravity and capture parameters.
+    pub black_hole: Option<BlackHoleDef>,
     pub special_hazard: Option<crate::stock_special::Hazard>,
     /// `avoidMe = 1`: other units steer around and keep out of this one
     /// (moons and balls in Fleet Operations, SIM-21).
@@ -717,6 +760,18 @@ pub struct NebulaEffects {
 }
 
 impl UnitDef {
+    /// Armada II's yard model animates on dock/undock unless the ODF opts out.
+    pub fn animates_repair(&self, profile: crate::Profile) -> bool {
+        profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()
+            && self.raw.bool("repairAnimation") != Some(false)
+    }
+
+    /// Legacy ShipyardClass enables repairs by default. An authored flag
+    /// overrides that default, including on other station classes.
+    pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
+        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native && self.class.0 == "shipyard")
+    }
+
     /// Armada II creates a freighter transfer interface for these classes.
     pub fn receives_freight(&self) -> bool {
         matches!(self.class.0.as_str(), "starbase" | "mining" | "trading_station")
@@ -779,6 +834,8 @@ impl UnitDef {
             station_mining: None,
             trade_station: None,
             trade_cargo_capacity: None,
+            ferengi_role: None,
+            attack_modes_off: false,
             node_income: None,
             race: String::new(),
             model: String::new(),
@@ -800,6 +857,7 @@ impl UnitDef {
             casualty: CasualtyDef::default(),
             repair: RepairDef::default(),
             repair_attachment: None,
+            repair_bounds: None,
             research_slots: Vec::new(),
             research_build: Vec::new(),
             research_station_upgrade: false,
@@ -811,6 +869,7 @@ impl UnitDef {
             free_unit: None,
             dock: None,
             transwarp_gate: None,
+            wormhole_transit: WormholeTransitDef::default(),
             radius: Fixed::ZERO,
             sounds: SoundRefs::default(),
             fx: FxRefs::default(),
@@ -828,6 +887,7 @@ impl UnitDef {
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
             nebula_effects: None,
+            black_hole: None,
             special_hazard: None,
             avoid_me: false,
             hidden: false,
@@ -838,6 +898,13 @@ impl UnitDef {
             raw: Arc::new(raw),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlackHoleDef {
+    pub radius: Fixed,
+    pub event_radius: Fixed,
+    pub force: Fixed,
 }
 
 /// How a weapon delivers damage.
@@ -1050,6 +1117,9 @@ pub struct ShotScale {
 pub struct ShotLook {
     /// `Sprite`: the sprite's name in the sprite tables (any ordnance class).
     pub sprite: Option<String>,
+    /// `shotGeometry`: the SOD model an ordnance is drawn with (mines, the shield disruptor's shot, the stasis
+    /// field). Kept apart from `Sprite`, which [`WeaponDef::fx`] folds it together with.
+    pub geometry: Option<String>,
     /// `spriteDuration`: when above 0 and the sprite is animated, it replaces the length of
     /// the sprite's first animation channel. The sprite is shared between shots, so which
     /// class wins when several name it is INTERIM: class load order not determined.

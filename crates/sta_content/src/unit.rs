@@ -131,6 +131,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             goods,
         });
     }
+    if let Some(process) = r.text("aiName") {
+        d.ferengi_role = match d.class.0.as_str() {
+            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
+            _ => None,
+        };
+    }
     if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
@@ -156,7 +163,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         None => d.initial_shields.unwrap_or_default(),
     };
     d.shields = ShieldDef { max: max_shields, recharge: r.fixed("shieldRate") / Fixed::from_int(TICK_HZ as i32) };
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3)
+    if profile.is_armada2()
         && max_key.is_none() && current_key.is_none()
     {
         d.shields.max = d.hull;
@@ -239,6 +246,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
     d.repair.decommission_facility = r.flag("decommissionFacility");
     let fraction = |r: &mut Reader, key: &str| odf.raw(key).map(|_| r.fixed(key).max(Fixed::ZERO).min(Fixed::from_int(1_000)));
+    d.attack_modes_off = r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -250,6 +258,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             }
         }
         d.repair.recycle_amounts = Some(a);
+    }
+    if r.flag("recycler") == Some(true) {
+        let rate = r.fixed("recycleExchangeRate");
+        d.repair.recycle_exchange_rate = (rate > Fixed::ZERO).then_some(rate);
     }
     d.repair.recycle_time = odf.raw("recycleTime").map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");
@@ -322,12 +334,26 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         }
     }
     d.avoid_me = odf.bool("avoidMe").unwrap_or(false);
+    if d.class.0 == "wormhole_obj" {
+        let mut key = |k: &str| r.num(k).filter(|v| *v >= 0.0).map(Fixed::from_f64);
+        d.wormhole_transit = crate::WormholeTransitDef {
+            animation_time: key("AnimationTime"),
+            closed_scale: key("ClosedScale"),
+            open_scale: key("OpenScale"),
+            speed_effect_range: key("SpeedEffectRange"),
+            max_speed_factor: key("MaxSpeedFactor"),
+            scale_effect_range: key("ScaleEffectRange"),
+            max_scale_factor: key("MaxScaleFactor"),
+            move_below_combat_area: r.num("moveBelowCombatArea").map(|v| v != 0.0),
+        };
+    }
 
     d.sounds.select = r.text("eventSelect").into_iter().collect();
     d.sounds.ack_move = r.text("eventAcknowledge").into_iter().collect();
     d.sounds.ack_attack = r.text("eventAttack").into_iter().collect();
     d.sounds.ambient = r.text("ambientSound");
     d.fx.explosion = r.text("fireball");
+    d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);
 
     d.special_energy_max = r.fixed("maxSpecialEnergy");
     d.special_energy_rate = r.fixed("specialEnergyRate");
@@ -335,7 +361,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner = miner_key.is_some_and(|v| v != 0.0);
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3) {
+    if profile.is_armada2() {
         let capacity = r.fixed("maxBiomatter");
         d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
     }
@@ -355,6 +381,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             planned: r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
+    }
+    if profile == crate::Profile::Sta1Classic && d.class.0 == "blackhole_obj" {
+        d.black_hole = Some(crate::def::BlackHoleDef {
+            radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
+            event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
+            force: Fixed::from_f64(r.num("GravityForce").unwrap_or(50.0).clamp(0.0, 1_000_000.0)),
+        });
     }
 
     if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
@@ -482,6 +515,13 @@ mod tests {
     }
 
     #[test]
+    fn only_a_zero_combat_key_turns_the_attack_modes_off() {
+        assert!(unit("classLabel = \"craft\"\ncombat = 0\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\ncombat = 1\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\n").0.attack_modes_off);
+    }
+
+    #[test]
     fn stat_keys_absent_stay_unset() {
         let (d, w) = unit("classLabel = \"craft\"\nmaxHealth = 100\n");
         assert_eq!(d.stats, crate::def::UnitStatsDef::default());
@@ -520,6 +560,17 @@ mod tests {
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    #[test]
+    fn a_wormhole_gate_s_transit_keys_are_read_and_other_classes_have_none() {
+        let (d, w) = unit("classLabel = \"wormhole_obj\"\nAnimationTime = 1.5f\nClosedScale = 0.5\nOpenScale = 3\nSpeedEffectRange = 80\nMaxSpeedFactor = 6\nScaleEffectRange = 70\n");
+        assert!(w.is_empty(), "{w:?}");
+        let t = d.wormhole_transit;
+        assert_eq!((t.animation_time, t.closed_scale, t.open_scale), (Some(Fixed::from_f64(1.5)), Some(Fixed::from_f64(0.5)), Some(Fixed::from_int(3))));
+        assert_eq!((t.speed_effect_range, t.max_speed_factor, t.scale_effect_range, t.max_scale_factor), (Some(Fixed::from_int(80)), Some(Fixed::from_int(6)), Some(Fixed::from_int(70)), None));
+        let (craft, _) = unit("classLabel = \"craft\"\nAnimationTime = 1.5\n");
+        assert_eq!(craft.wormhole_transit, crate::WormholeTransitDef::default());
     }
 
     #[test]

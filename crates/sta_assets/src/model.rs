@@ -137,6 +137,19 @@ impl Node {
     }
 }
 
+/// The blend name for a pre-1.7 texture-material entry. The first two mode bytes are the
+/// source and destination blend factors (1 zero, 2 one, 5 source alpha, 6 inverse source
+/// alpha); the engine also alpha-tests unless both are "one" (read from the executable,
+/// static; additive layering measured on the original). Stock files use (one, one),
+/// (one, zero) and (source alpha, inverse source alpha); any other pair takes the nearest.
+fn table_blend(entry: &a2fmt::sod::TextureMaterialDef) -> &'static str {
+    match (entry.modes[0], entry.modes[1]) {
+        (_, 1) => "alphathreshold",
+        (_, 2) => "additive",
+        _ => "alpha",
+    }
+}
+
 impl Model {
     pub fn roots(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.nodes.len()).filter(|&i| self.nodes[i].parent.is_none())
@@ -222,14 +235,12 @@ impl Model {
                             ..Default::default()
                         };
                         // Before 1.7 the name is an ident of the file's texture-material
-                        // table, not a blend mode: such a mesh draws `opaque` (what the
-                        // unknown name fell back to; the alpha-tested reading of its mode
-                        // bytes is a hull matter, RND-24).
-                        let blend = if sod.texture_materials.iter().any(|t| t.ident.eq_ignore_ascii_case(&m.texture_material)) {
-                            "opaque".to_owned()
-                        } else {
-                            m.texture_material.to_ascii_lowercase()
-                        };
+                        // table, whose blend factors say what the mesh draws as.
+                        let blend = sod
+                            .texture_materials
+                            .iter()
+                            .find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material))
+                            .map_or_else(|| m.texture_material.to_ascii_lowercase(), |t| table_blend(t).to_owned());
                         NodeKind::Mesh(Mesh {
                             positions: m.positions.clone(),
                             uvs: m.uvs.clone(),
@@ -316,5 +327,60 @@ impl Model {
             }
         }
         any.then_some((min, max))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A version 1.6 file: one texture-material table entry per `modes`, and one one-triangle mesh naming each.
+    fn old_sod(modes: &[[u8; 3]]) -> Vec<u8> {
+        fn name(out: &mut Vec<u8>, t: &str) {
+            out.extend_from_slice(&(t.len() as u16).to_le_bytes());
+            out.extend_from_slice(t.as_bytes());
+        }
+        let mut d = b"Storm3D_SW".to_vec();
+        let (f, h) = (|d: &mut Vec<u8>, v: f32| d.extend_from_slice(&v.to_le_bytes()), |d: &mut Vec<u8>, v: u16| d.extend_from_slice(&v.to_le_bytes()));
+        f(&mut d, 1.6);
+        h(&mut d, modes.len() as u16);
+        for (i, m) in modes.iter().enumerate() {
+            name(&mut d, &format!("mat{i}"));
+            name(&mut d, &format!("mat{i}")); // its texture, named as itself
+            d.extend_from_slice(&0u32.to_le_bytes());
+            d.extend_from_slice(m);
+        }
+        h(&mut d, 0); // lighting materials
+        h(&mut d, modes.len() as u16);
+        for i in 0..modes.len() {
+            h(&mut d, 1); // a mesh
+            name(&mut d, &format!("part{i}"));
+            name(&mut d, "");
+            Matrix34::IDENTITY.m.iter().for_each(|&v| f(&mut d, v));
+            name(&mut d, &format!("MAT{i}"));
+            for count in [3, 1, 1] {
+                h(&mut d, count); // positions, UVs, groups
+            }
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0].iter().for_each(|&v| f(&mut d, v));
+            h(&mut d, 1);
+            name(&mut d, "light");
+            for p in 0..3 {
+                h(&mut d, p);
+                h(&mut d, 0);
+            }
+            d.push(1);
+            h(&mut d, 0);
+        }
+        h(&mut d, 0); // channels
+        h(&mut d, 0); // anim refs
+        d
+    }
+
+    #[test]
+    fn a_table_entry_draws_by_its_blend_factors() {
+        let sod = Sod::parse(&old_sod(&[[2, 2, 2], [2, 1, 2], [5, 6, 2]])).unwrap();
+        let model = Model::from_sod(&sod);
+        let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
+        assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
     }
 }
