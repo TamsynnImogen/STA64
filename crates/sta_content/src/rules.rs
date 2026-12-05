@@ -134,6 +134,7 @@ pub struct Rules {
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
+    cloverleaf_radius_modifier: Option<Fixed>,
     a1_combat_area: A1CombatArea,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
@@ -142,7 +143,8 @@ pub struct Rules {
 const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
 
-const TYPED_LEN: usize = 7 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
+const TYPED_LEN: usize = 8 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -198,7 +200,8 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
-    out[TYPED_LEN - 5] = FERENGI_VISIT_KEY;
+    out[TYPED_LEN - 6] = FERENGI_VISIT_KEY;
+    out[TYPED_LEN - 5] = CLOVERLEAF_RADIUS_KEY;
     out[TYPED_LEN - 4] = A1CombatArea::KEYS[0];
     out[TYPED_LEN - 3] = A1CombatArea::KEYS[1];
     out[TYPED_LEN - 2] = A1DogfightRules::KEYS[0];
@@ -1091,6 +1094,12 @@ impl Rules {
             }
         }
         rules.a1_dogfight = dogfight;
+        if cfg.raw(CLOVERLEAF_RADIUS_KEY).is_some() {
+            match cfg.f32(CLOVERLEAF_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
+                Some(v) => rules.cloverleaf_radius_modifier = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{CLOVERLEAF_RADIUS_KEY} is not a valid radius multiplier; using the stock default"))),
+            }
+        }
         rules.a1_combat_area = A1CombatArea::from_cfg(&cfg, &mut warnings);
         rules.a1_max_officers = cfg.raw("cfgMaxOfficers")
             .and_then(|_| cfg.i64("cfgMaxOfficers"))
@@ -1443,6 +1452,20 @@ impl Rules {
         self.a1_dogfight
     }
 
+    /// Armada II's Cloverleaf radius multiplier, with the stock default.
+    pub fn cloverleaf_radius_modifier(&self) -> Fixed {
+        self.cloverleaf_radius_modifier.unwrap_or_else(Self::default_cloverleaf_radius_modifier)
+    }
+
+    fn default_cloverleaf_radius_modifier() -> Fixed {
+        Fixed::from_f64(f64::from(1.2_f32))
+    }
+
+    pub(crate) fn without_cloverleaf_rule(mut self) -> Self {
+        self.cloverleaf_radius_modifier = None;
+        self
+    }
+
     /// Armada I's combat area heights, with executable defaults.
     pub fn a1_combat_area(&self) -> A1CombatArea {
         self.a1_combat_area
@@ -1511,6 +1534,10 @@ impl Rules {
         }
         if routing.cost != routing_default.cost {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{}", WarpRoutingRules::KEYS[1]), routing.cost.to_string()));
+        }
+        let cloverleaf = self.cloverleaf_radius_modifier();
+        if cloverleaf != Self::default_cloverleaf_radius_modifier() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{CLOVERLEAF_RADIUS_KEY}"), crate::digest::fixed_text(cloverleaf)));
         }
         if self.a1_dogfight.pursuit_angle != A1DogfightRules::default().pursuit_angle {
             out.push(DigestEntry::new(
@@ -2198,6 +2225,7 @@ mod cfg_tests {
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
+        rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
         let d = ContentDigest::from_entries(rules.with_population(pop).digest_entries());
@@ -2255,6 +2283,21 @@ mod legacy_start_tests {
         assert_eq!(r.legacy_start(), LegacyStart::default());
         assert_eq!(r.officer_limit(0), None);
         assert_eq!(w.len(), 3);
+    }
+
+    #[test]
+    fn cloverleaf_radius_modifier_is_loaded_and_digested_when_changed() {
+        let (default, warnings) = Rules::from_header("float cfgCLOVERLEAF_RADIUS_MODIFIER = 1.2;");
+        assert!(warnings.is_empty());
+        assert_eq!(default.cloverleaf_radius_modifier(), Rules::default().cloverleaf_radius_modifier());
+        let (custom, warnings) = Rules::from_header("float cfgCLOVERLEAF_RADIUS_MODIFIER = 2.0;");
+        assert!(warnings.is_empty());
+        assert_eq!(custom.cloverleaf_radius_modifier(), Fixed::from_int(2));
+        let key = "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER";
+        assert!(custom.digest_entries().iter().any(|entry| entry.key == key));
+        assert!(!default.digest_entries().iter().any(|entry| entry.key == key));
+        assert!(TYPED_CFG_KEYS.contains(&CLOVERLEAF_RADIUS_KEY));
+        assert!(TYPED_CFG_KEYS.contains(&FERENGI_VISIT_KEY));
     }
 
     // The literal mirrors the typed-in header text below and its expected parse; it is not meant as pi.

@@ -692,6 +692,13 @@ pub(crate) fn attach_models(
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
         }
+        if !partial && let Some(overlay) = def.overlay_model.as_deref()
+            && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
+        {
+            ctx.model_key = path;
+            ctx.damaged = false;
+            model_scene::spawn_with_odf(&mut ctx, &model, e, &def.raw);
+        }
         if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::map::BackgroundObject);
         }
@@ -824,8 +831,8 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
     }
 }
 
-/// The pitch (sine above the plane) and scale of `id` from the Armada I wormhole rows of the two
-/// views around the frame (#1481): a gate takes its opening scale, uniformly; a craft in a gate's
+/// The pitch (sine above the plane) and scale of `id` from the stock wormhole rows of the two
+/// views around the frame: a gate takes its opening scale, uniformly; a craft in a gate's
 /// queue is drawn nose along its spline, `stretch` times longer along its forward axis and
 /// `1 / stretch` across it (read from the executable, static, and measured). `None` for anything
 /// else. A craft that changed gates since the last view is not blended across the two.

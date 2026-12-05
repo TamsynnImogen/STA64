@@ -48,10 +48,16 @@ impl Victory {
     }
 
     /// Whether `p` still owns a craft or a station.
-    fn has_assets(units: &Entities, p: PlayerId, previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>) -> bool {
-        units
-            .iter()
-            .any(|u| previous(u).unwrap_or(u.owner) == p && matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+    fn has_assets(
+        units: &Entities, db: Option<&sta_content::ContentDb>, p: PlayerId,
+        previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>,
+    ) -> bool {
+        units.iter().any(|u| Self::counts_as_asset(db, u) && previous(u).unwrap_or(u.owner) == p)
+    }
+
+    pub(crate) fn counts_as_asset(db: Option<&sta_content::ContentDb>, unit: &crate::world::Entity) -> bool {
+        matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+            && !db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.excluded_from_victory)
     }
 
     /// Eliminate those of `lost` (seats that lost a unit this tick) that have
@@ -59,6 +65,7 @@ impl Victory {
     pub(crate) fn step(
         &mut self,
         units: &Entities,
+        db: Option<&sta_content::ContentDb>,
         lost: &mut Vec<PlayerId>,
         events: &mut Vec<SimEvent>,
         previous: impl Fn(&crate::world::Entity) -> Option<PlayerId>,
@@ -66,7 +73,7 @@ impl Victory {
         lost.sort();
         lost.dedup();
         for &p in lost.iter() {
-            if self.is_eliminated(p) || Self::has_assets(units, p, &previous) {
+            if self.is_eliminated(p) || Self::has_assets(units, db, p, &previous) {
                 continue;
             }
             let at = self.eliminated.binary_search(&p).unwrap_err();

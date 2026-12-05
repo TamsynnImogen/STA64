@@ -12,9 +12,8 @@
 //! The alert levels are offered to every craft and to armed stations; a station has the Orders
 //! button and page too, an unarmed one without the levels (measured on the original).
 //!
-//! The commands the sim cannot take are drawn locked (disabled) on mobile craft, so the grid keeps
-//! the Stand Down slot. Stations show no mobile orders. Self-Destruct is shown when a selected
-//! craft or station mounts a self-destruct special; each unit toggles its own.
+//! Stand Down sits on the main command page for mobile units under Armada I rules. Self-Destruct
+//! is shown when a selected craft or station mounts that special; each unit toggles its own.
 //! Not drawn: Transport Special, Upgrade and
 //! Research Upgrade (later). Transport has no control-grid slot where the install's command data gives it none; it
 //! sits on the speed rail ([`super::speed`]), whose buttons the same grid carries (cells from
@@ -83,7 +82,10 @@ fn command(c: SlotCommand, feed: &HudFeed) -> Option<(&'static str, &'static [&'
         SlotCommand::Build if builder.is_some() => ("Build", &["b_build"], Act::OpenBuild, ready),
         SlotCommand::RallyPoint if caps.rally => ("Rally point", &["b_rally"], Act::Target(TargetMode::Rally), ready),
         SlotCommand::Repair if caps.repair => ("Repair", &["b_repair"], Act::Order(UnitOrder::Repair), ready),
-        SlotCommand::StandDown if mobile => ("Stand down", &["b_standdown"], Act::Order(UnitOrder::Unavailable), Look::Locked),
+        SlotCommand::StandDown if mobile => {
+            let supported = feed.content.as_deref().is_some_and(|db| db.features().a1_compat);
+            ("Stand down", &["b_standdown"], Act::Order(UnitOrder::StandDown), if supported { ready } else { Look::Locked })
+        }
         SlotCommand::GreenAlert if alert() => ("Green alert", &["b_galert"], Act::Alert(AlertState::Green), ready),
         SlotCommand::YellowAlert if alert() => ("Yellow alert", &["b_yalert"], Act::Alert(AlertState::Yellow), ready),
         SlotCommand::RedAlert if alert() => ("Red alert", &["b_ralert"], Act::Alert(AlertState::Red), ready),
@@ -129,8 +131,7 @@ fn officer_upgrade(feed: &HudFeed) -> Option<(ContentKey, u32)> {
     (state.completed < policy.maximum_upgrades).then_some((key, state.remaining))
 }
 
-/// The buttons of a page, one per slot (cell = slot - 1). A locked button carries
-/// `UnitOrder::Unavailable`, which `hud::command` never turns into an order.
+/// The buttons of a page, one per slot (cell = slot - 1).
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, slots: &ButtonSlots, strings: Option<&Strings>) -> Vec<Button> {
     if feed.own_selection().is_empty() {
         return Vec::new();

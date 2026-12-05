@@ -126,13 +126,18 @@ pub(crate) struct Inputs {
 impl Inputs {
     fn read(units: &Entities, content: Option<&ContentDb>, dip: Diplomacy<'_>, specials: &Specials, subsystems: &Subsystems, tick: Tick) -> Inputs {
         let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
+        let mut revealed: Vec<_> = specials.fleet_cloak_reveals(tick).collect();
+        revealed.sort_unstable();
         let seers = units
             .iter()
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let range = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
+                let clears_fog = content.filter(|db| db.profile() == sta_content::Profile::FleetOps4)
+                    .and_then(|db| db.unit(e.def)).and_then(|def| def.fighter.as_ref()).is_none_or(|fighter| fighter.clears_fog);
+                let range = if clears_fog { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked: e.flags.contains(UnitFlags::CLOAKED), range, detector }
+                Seer { id: e.id, owner: e.owner, pos: e.pos,
+                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();

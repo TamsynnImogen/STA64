@@ -397,7 +397,9 @@ impl Sim {
         // A hit whose shooter is already gone from the world (removed before this
         // pass) is not stamped: whether the original stamps it is not established (TODO).
         for e in &self.events[from..] {
-            if let SimEvent::Hit { target, by, .. } = *e
+            if let SimEvent::Hit { target, by, weapon, .. } = *e
+                && !self.content.as_deref().and_then(|db| db.weapon(weapon))
+                    .is_some_and(|w| w.fleet_policy.suppress_retaliation)
                 && target != by
                 && let (Some(v), Some(a)) = (self.units.get(target), self.units.get(by))
                 && dip.is_enemy(v.owner, a.owner)

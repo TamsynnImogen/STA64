@@ -577,6 +577,27 @@ impl StockShots<'_, '_> {
         matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::ShieldHits) == RenderProfile::Stock)
     }
 
+    pub(super) fn muzzle_offset(
+        &self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, direction: Vec3, second: Option<bool>,
+    ) -> Option<(Entity, Vec3)> {
+        let primary = def.hardpoints.get(usize::from(slot))?;
+        if let Some(second) = second
+            && let Some((_, nodes)) = def.mount_nodes.iter().find(|(index, _)| *index == u32::from(slot))
+        {
+            let mut candidates: Vec<_> = nodes.iter().filter_map(|name| {
+                let node = self.find_node(unit, name)?;
+                let offset = self.node_offset(unit, node)?;
+                Some((offset.distance_squared(direction), (node, offset)))
+            }).collect();
+            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, offset)) = candidates.get(usize::from(second)).or_else(|| candidates.first()) {
+                return Some(*offset);
+            }
+        }
+        let node = self.find_node(unit, &primary.node)?;
+        Some((node, self.node_offset(unit, node)?))
+    }
+
     /// Whether a flare may name `sprite`: it is an additive sprite of the table (the drawing is additive).
     fn flare_sprite_usable(&self, sprite: &str) -> bool {
         self.tables.as_ref().and_then(|t| t.0.sprite(sprite)).is_some_and(|s| spr_anim::sprite_blend(&s.material) == SpriteBlend::Add)
@@ -609,6 +630,7 @@ impl StockShots<'_, '_> {
         weapon: ContentKey,
         hardpoint: u8,
         target: &Target,
+        second: Option<bool>,
     ) -> bool {
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec(self.look(), def, &tables.0) else { return false };
@@ -627,8 +649,10 @@ impl StockShots<'_, '_> {
         };
         let Some(shooter_view) = link.curr().unit(shooter) else { return false };
         let Some(from) = point(link, shooter, alpha).map(|p| p + shifted(offsets, shooter)) else { return false };
-        let node = content.0.unit(shooter_view.def).and_then(|d| d.hardpoints.get(hardpoint as usize)).and_then(|h| self.find_node(shooter, &h.node));
-        let muzzle = from + node.and_then(|n| self.node_offset(shooter, n)).unwrap_or(Vec3::ZERO);
+        let muzzle_node = content.0.unit(shooter_view.def)
+            .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint, to - from, second));
+        let (node, offset) = muzzle_node.map_or((None, Vec3::ZERO), |(node, offset)| (Some(node), offset));
+        let muzzle = from + offset;
         let seed = shot_seed(shooter, weapon, clock.tick());
         let target_node = match target {
             Target::Entity(id) => link

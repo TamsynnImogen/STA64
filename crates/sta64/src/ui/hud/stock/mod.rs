@@ -60,6 +60,7 @@ pub(super) struct StockState {
     slots: Option<ButtonSlots>,
     a1_shape: Vec<a1::info::Shape>,
     grid: Vec<Button>,
+    module_grid: Vec<([i32; 4], Button)>,
     page: Page,
     build_page: usize,
     loaded: bool,
@@ -167,6 +168,9 @@ fn menu_button(id: u32, name: &str) -> Button {
 /// metadata cannot bypass live Recrew eligibility.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCommands) -> Vec<Button> {
     let mut buttons = model::stock_grid(feed, page);
+    if matches!(page, Page::Modules(_)) {
+        return buttons;
+    }
     let selected = feed.selected_units();
     // The stock repair and decommission commands are immediate. A mod can
     // give either one a target, in which case it keeps the shared map picker.
@@ -637,7 +641,8 @@ pub(super) fn refresh(
         a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref());
     }
     if !a1 && replaced {
-        buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2));
+        buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2),
+            feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4));
         // #1073: the cinematic window, when the mounted layout declares one (nothing otherwise).
         window::spawn_a2(&mut commands, body, &layout, action.as_deref());
     }
@@ -690,12 +695,25 @@ pub(super) fn refresh(
         hud.page = Page::Top;
         next = buttons(&feed, hud.page, &state.native);
     }
+    let module_buttons = match hud.page {
+        Page::Modules(page) if !a1 => model::module_yard::authored_buttons(&feed, page),
+        _ => None,
+    };
+    if module_buttons.is_some() {
+        next.retain(|item| !matches!(item.act, Act::ConfigureModules(_)));
+    }
     model::scramble_buttons(&feed, &mut next);
     if state.page != hud.page {
         state.build_page = 0;
     }
     // Active-state changes patch the existing GuiActive components below.
-    let rebuild = changed || structural || state.page != hud.page || state.grid != next || grids.is_empty();
+    let module_state: Vec<_> = module_buttons.iter().flat_map(|buttons| buttons.iter().cloned()).collect();
+    let rebuild = changed || structural || state.page != hud.page || state.grid != next
+        || state.module_grid != module_state || grids.is_empty();
+    let module_rect = |[x, y, w, h]: [i32; 4]| {
+        R::new(layout.hud.x + x as f32 * layout.scale_x, layout.hud.y + y as f32 * layout.scale,
+            w as f32 * layout.scale_x, h as f32 * layout.scale)
+    };
     state.solid = resource_panels(&layout);
     state.solid.extend(layout.panel("minimap"));
     if !a1 {
@@ -725,6 +743,7 @@ pub(super) fn refresh(
         state.build_page = place.page;
         let (paged, pages) = (place.paged, place.pages);
         let shown = place.shown;
+        state.solid.extend(module_state.iter().map(|(rect, _)| module_rect(*rect)));
         state.solid.extend(shown.iter().map(|(i, _)| cells[*i]));
         if paged {
             state.solid.extend_from_slice(&cells[capacity - 2..]);
@@ -749,6 +768,9 @@ pub(super) fn refresh(
                     &hud,
                     Some(&feed),
                 );
+            }
+            for (rect, button) in &module_state {
+                spawn_button(&mut commands, parent, &theme, module_rect(*rect), button, &state.native, &hud, Some(&feed));
             }
             if paged {
                 for (index, delta, label) in [(capacity - 2, -1, "PREV"), (capacity - 1, 1, "NEXT")] {
@@ -782,6 +804,7 @@ pub(super) fn refresh(
     }
     state.solid.retain(|r| r.w > 0.0);
     state.grid = next;
+    state.module_grid = module_state;
     state.page = hud.page;
     state.layout = Some(layout);
 }

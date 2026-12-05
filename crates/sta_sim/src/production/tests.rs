@@ -110,6 +110,38 @@ fn evolution_charges_once_and_consumes_the_embryo_at_completion() {
 }
 
 #[test]
+fn fleet_ops_build_yard_launches_one_ship_and_refunds_the_paid_waiting_job() {
+    let mut yard = UnitDef::new("fixture_yard", "buildyard");
+    yard.hull = Fixed::from_int(100);
+    yard.build.list = vec![sta_content::DefRef::new("fixture_ship")];
+    let mut ship = UnitDef::new("fixture_ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.build.ticks = 12;
+    ship.build.cost = vec![Fixed::from_int(40)];
+    for profile in [sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let mut features = profile.features();
+        features.pay_on_queue = true;
+        let db = ContentDb::builder().profile(profile).features(features).unit(yard.clone()).unit(ship.clone()).build().unwrap();
+        let mut sim = game_with_content(Arc::new(db));
+        fund(&mut sim, 100);
+        let builder = spawn(&mut sim, "fixture_yard", v(500, 500));
+        assert!(build(&mut sim, builder, "fixture_ship", None));
+        assert!(build(&mut sim, builder, "fixture_ship", None));
+        assert_eq!(dilithium(&sim), Fixed::from_int(20));
+        let finished = (0..14).flat_map(|_| sim.step(&[]).events).collect::<Vec<_>>();
+        assert_eq!(finished.iter().filter(|e| matches!(e, SimEvent::Built { .. })).count(), 1);
+        if profile == sta_content::Profile::FleetOps4 {
+            assert!(sim.unit(builder).is_none());
+            assert_eq!(dilithium(&sim), Fixed::from_int(60));
+            assert!(finished.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == builder)));
+        } else {
+            assert!(sim.unit(builder).is_some());
+            assert_eq!(dilithium(&sim), Fixed::from_int(20));
+        }
+    }
+}
+
+#[test]
 fn station_evolution_has_a_site_and_stop_cancels_the_cocoon() {
     let mut sim = evolution_game();
     let at = v(180, 300);

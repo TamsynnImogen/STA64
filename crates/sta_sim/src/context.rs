@@ -46,7 +46,7 @@ use crate::PlayerId;
 
 /// A resource node: a moon, asteroid or latinum field, by its definition.
 fn is_resource(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(EntityKind::mineable_def)
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
 }
 
 fn is_miner(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
@@ -94,14 +94,17 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
 /// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
-        let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
-            is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player)
-        } else {
-            yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team)
+        let Some(def) = db.unit(yard.def) else { return false };
+        let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
+        let friendly = match db.profile() {
+            sta_content::Profile::Sta1Classic => mutual(),
+            sta_content::Profile::FleetOps4 => yard.owner == player || mutual()
+                && view.allied_repair_yards.binary_search(&target).is_ok(),
+            _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
         };
         friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
             && yard.progress.is_none_or(|p| p >= Fixed::ONE)
-            && db.unit(yard.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile()))
+            && EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile())
     })
 }
 
@@ -202,7 +205,12 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let enemy = is_enemy(view, me, t.owner);
+    let target_owner = if db.is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) {
+        view.perceived_owner(target).unwrap_or(t.owner)
+    } else {
+        t.owner
+    };
+    let enemy = is_enemy(view, me, target_owner);
     let Some(db) = db else {
         // No content to vote with: an enemy is attacked, as before content.
         return enemy.then(|| Order::Attack { units: own.to_vec(), target });

@@ -507,7 +507,7 @@ impl OrderKind {
     pub fn of(order: &Order) -> Option<OrderKind> {
         Some(match order {
             Order::Move { .. } => OrderKind::Move,
-            Order::Stop { .. } => OrderKind::Stop,
+            Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
             Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
@@ -708,7 +708,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+            && crate::input::select::selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;

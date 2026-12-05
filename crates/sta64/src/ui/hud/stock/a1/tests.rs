@@ -326,12 +326,23 @@ fn clicking_slots_issues_orders_through_the_shared_path_and_pages() {
 }
 
 #[test]
-fn a_locked_slot_issues_nothing() {
+fn stand_down_button_and_shortcut_issue_the_same_order() {
     let mut app = app(4.0 / 3.0);
-    let locked = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
-    press(&mut app, locked);
-    assert!(app.world().resource::<CommandQueue>().0.is_empty());
-    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
+    app.insert_resource(feed(&a1_db()))
+        .init_resource::<crate::input::keys::KeyBindings>();
+    app.update();
+    let slot = cell(&mut app, |a| *a == Act::Order(UnitOrder::StandDown));
+    press(&mut app, slot);
+    let clicked = std::mem::take(&mut app.world_mut().resource_mut::<CommandQueue>().0);
+    assert_eq!(clicked, [CommandKind::Order(Order::StandDown { units: vec![EntityId(1)] })]);
+
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ShiftRight);
+        keys.press(KeyCode::KeyS);
+    }
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().0, clicked);
 }
 
 #[test]

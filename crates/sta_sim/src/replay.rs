@@ -65,7 +65,8 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// fields of the embedded map): earlier formats are refused, not migrated.
 /// Format 16 (#1576) may log `Edit::ScriptPause` (an appended edit tag): earlier formats are
 /// refused, not migrated.
-pub const FORMAT_VERSION: u16 = 16;
+/// Format 17 adds Stand Down and the alpha stock and Fleet Ops 4 combat rules.
+pub const FORMAT_VERSION: u16 = 17;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 

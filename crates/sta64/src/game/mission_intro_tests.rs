@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
-use crate::sim_link::PlaySound;
+use crate::sim_link::PlayScriptSound;
 use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog};
 use sta_sim::present::Presentation;
 use bevy::time::TimeUpdateStrategy;
@@ -16,7 +16,7 @@ use std::time::Duration;
 #[derive(Resource, Default)]
 struct Heard(Vec<(u64, String)>);
 
-fn hear(mut msgs: MessageReader<PlaySound>, mut heard: ResMut<Heard>, link: Option<Res<SimLink>>) {
+fn hear(mut msgs: MessageReader<PlayScriptSound>, mut heard: ResMut<Heard>, link: Option<Res<SimLink>>) {
     let tick = link.map_or(0, |l| l.curr().tick);
     heard.0.extend(msgs.read().map(|m| (tick, m.name.clone())));
 }

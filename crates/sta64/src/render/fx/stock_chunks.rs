@@ -411,14 +411,15 @@ fn spawn_pieces(
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut live = Live { alive: sorted.into_iter().map(|(_, e)| e).collect(), max: settings.max_chunks as usize };
     for SimMsg(ev) in msgs.read() {
-        let SimEvent::Destroyed { id, cause: Removal::Exploded, .. } = ev else { continue };
+        let SimEvent::Destroyed { id, cause: cause @ (Removal::Exploded | Removal::YardFragmented | Removal::YardDisassembled), .. } = ev else { continue };
+        let disassemble = *cause == Removal::YardDisassembled;
         // A unit without a drawn entity is one the local player cannot see (and one the client has no model of).
         let Some(&root) = ents.0.get(id) else { continue };
         // The class keys, from the last view that held the unit (the one before its removal).
         let def = link.as_deref().and_then(|l| l.prev().unit(*id).or_else(|| l.curr().unit(*id))).and_then(|u| db.unit(u.def));
         if let ChunkRules::Armada2 { fo_gate } = rules
             && let Some(def) = def
-            && (def.hidden || (fo_gate && def.fx.no_explosion_chunks))
+            && (def.hidden || (*cause == Removal::Exploded && fo_gate && def.fx.no_explosion_chunks))
         {
             continue;
         }
@@ -441,6 +442,7 @@ fn spawn_pieces(
             let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| -> Entity {
                 let (mesh, centre, radius) = piece_mesh(part.tris, faces);
                 let m = match rules {
+                    _ if disassemble => Motion { velocity: Vec3::Y * (model_radius / 10.0), spin: Vec3::ZERO, life: 10.0 },
                     ChunkRules::Armada2 { .. } => motion_a2(rng, &settings, model_radius, radius * world_scale),
                     ChunkRules::Armada1 => motion_a1(rng, &settings),
                 };

@@ -1,6 +1,21 @@
 //! Own-authored assignments; no original game data.
 use sta_odf::{LookupPolicy, Odf, resolve_layered_with_policy};
 
+#[test]
+fn fleet_ops_parameterdb_keeps_the_first_definition_in_include_walk_order() {
+    let odf = resolve_layered_with_policy("ship", LookupPolicy::FirstDefinition, &mut |name, layer| match (name, layer) {
+        ("ship.odf", 0) => Some("#include \"ship.odf\"\n#include \"late.odf\"\nhealth = 10\nHEALTH = 20".into()),
+        ("ship.odf", 1) => Some("#include \"early.odf\"\nhealth = 50\nrange = 60".into()),
+        ("early.odf", 0) => Some("sensor = 70".into()),
+        ("late.odf", 0) => Some("sensor = 80\nrange = 90".into()),
+        _ => None,
+    }).unwrap();
+    assert_eq!(odf.i64("health"), Some(10));
+    assert_eq!(odf.i64("range"), Some(60));
+    assert_eq!(odf.i64("sensor"), Some(70));
+    assert_eq!(odf.source("range").unwrap().version, 1);
+}
+
 fn resolve(policy: LookupPolicy) -> Odf {
     resolve_layered_with_policy("ship", policy, &mut |name, version| {
         match (name, version) {
