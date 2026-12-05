@@ -50,7 +50,8 @@ impl Default for HudFeed {
 impl HudFeed {
     /// The selected units still in the world, in selection order.
     pub fn selected_units(&self) -> Vec<&UnitView> {
-        self.selected.iter().filter_map(|&id| self.view.unit(id)).filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)).collect()
+        self.selected.iter().filter_map(|&id| self.view.unit(id))
+            .filter(|u| crate::input::select::selectable(u)).collect()
     }
 
     pub(super) fn def(&self, u: &UnitView) -> Option<&UnitDef> {

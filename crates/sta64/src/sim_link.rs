@@ -708,7 +708,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+            && crate::input::select::selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;
