@@ -258,6 +258,8 @@ pub struct Sim {
     mission_switches: mission_switches::MissionSwitches,
     /// A script has the world paused (`script_pause`); saved, and in the digest while it is.
     script_paused: bool,
+    /// Orders given while paused, applied in turn on the first step after the pause; saved and hashed.
+    held_orders: Vec<command::Command>,
     /// Movement groups (SIM-76, ADR 0011 G1-G4); saved, and in the digest once any has been created.
     groups: group::Groups,
     /// Units in their dying phase (#1100, `dying_phase`); saved, and in the digest once any is.
@@ -325,6 +327,7 @@ impl Sim {
             nebula_shields: Default::default(),
             mission_switches: Default::default(),
             script_paused: false,
+            held_orders: Vec::new(),
             groups: Default::default(),
             dying: Default::default(),
             wormhole_links: Default::default(),
@@ -1098,6 +1101,11 @@ impl WorldSource for Sim {
         batch.sort_by_key(|c| c.sort_key());
         let mut captured = Vec::new();
         for c in batch {
+            if self.script_paused && matches!(c.kind, command::CommandKind::Order(_)) {
+                // Orders wait out a script pause (`script_pause`).
+                self.held_orders.push(c.clone());
+                continue;
+            }
             let previous = match &c.kind {
                 command::CommandKind::Edit(command::Edit::Team(id, to)) => self.units.get(*id)
                     .filter(|u| u.owner != *to && self.players.iter().any(|(p, _)| *p == u.owner)
@@ -1111,12 +1119,20 @@ impl WorldSource for Sim {
                 captured.push(owner);
             }
         }
+        if !self.script_paused {
+            for c in std::mem::take(&mut self.held_orders) {
+                if !self.apply(&c) {
+                    self.events.push(SimEvent::Rejected { player: c.player, seq: c.seq });
+                }
+            }
+        }
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
         self.victory.step(&self.units, &mut captured, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.clock));
         if self.script_paused {
-            // Between ticks nothing is pending: the weapons pass that reads this list is not run.
+            // Between ticks nothing is pending: the weapons pass that reads this list is not run, so
+            // a team change in a pause does not switch on `activateOnTeamChange` weapons (TODO.md).
             self.team_changes.clear();
             return self.end_tick();
         }

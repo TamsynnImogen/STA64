@@ -697,7 +697,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(self.repairs.dock_motions()).expect("snapshot serialises"));
         let attack_modes: Vec<_> = self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect();
         out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock)).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock, &self.held_orders)).expect("snapshot serialises"));
         out
     }
 
@@ -931,11 +931,14 @@ impl Sim {
             } else {
                 (CommandPolicyRec::default(), rest)
             };
-        let ((script_paused, paused_for), rest): ((bool, u64), _) = if format > PRE_SCRIPT_PAUSE_FORMAT {
+        let ((script_paused, paused_for, held_orders), rest): ((bool, u64, Vec<crate::command::Command>), _) = if format > PRE_SCRIPT_PAUSE_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
-            ((false, 0), rest)
+            ((false, 0, Vec::new()), rest)
         };
+        if !script_paused && !held_orders.is_empty() {
+            return Err(SnapshotError::Corrupt("orders held without a pause".into()));
+        }
         // The game clock every timed record below is kept on (`Sim::clock`).
         let clock = b.tick.checked_sub(paused_for).ok_or_else(|| SnapshotError::Corrupt("paused longer than the match".into()))?;
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
@@ -1198,6 +1201,7 @@ impl Sim {
             nebula_shields,
             mission_switches,
             script_paused,
+            held_orders,
             groups,
             dying,
             ferengi,

@@ -1819,6 +1819,11 @@ mod tests {
         }
     }
 
+    /// `Edit::ScriptPause`, Edit tag 52 (protocol 54): the golden covers it.
+    fn script_pause_sample(seq: u32) -> Command {
+        Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::ScriptPause(true)) }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1934,6 +1939,7 @@ mod tests {
                 resource_grant_sample(7),
                 wormhole_sample(8),
                 region_sample(9),
+                script_pause_sample(10),
             ],
             schedule: vec![
                 Scheduled {
@@ -2253,7 +2259,7 @@ mod tests {
 
     /// Pinned with protocol 54: the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xca3b_f566_7194_2cd8;
+    const GOLDEN: u64 = 0x8286_69e2_6c44_34a6;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

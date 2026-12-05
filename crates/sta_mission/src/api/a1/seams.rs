@@ -168,8 +168,8 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.call("ObstacleAvoidence", args_of(a))?;
         Ok(Value::Nil)
     })?)?;
-    // `PauseSimulation` / `UnpauseSimulation`: the world stands still while the mission goes on
-    // (`sta_sim` `script_pause`; read from the executable, static).
+    // `PauseSimulation` / `UnpauseSimulation`: the world and its game clock stand still while the
+    // mission goes on (`sta_sim` `script_pause`; measured on the original).
     for (name, on) in [("PauseSimulation", true), ("UnpauseSimulation", false)] {
         table.set(name, def(lua, env, name, &[""], move |_, e, _, _| {
             e.edit(name, sta_sim::command::Edit::ScriptPause(on))?;

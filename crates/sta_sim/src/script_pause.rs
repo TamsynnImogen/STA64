@@ -5,8 +5,10 @@
 //! game clock stands still, so every cooldown, timed effect and hit stamp keeps the time it had
 //! left (`Sim::clock`; the script's `GetTime` stands still too). The mission's rules, action
 //! scripts and their timers keep running on the steps, as do movies and presentation, so the
-//! script can end the pause. Commands still apply: an object built then is there at once, and an
-//! order given then is taken at once and carried out after the pause.
+//! script can end the pause. Script edits still apply: an object built then is there at once.
+//! Orders, a player's or a script's, special weapons included, take effect only after the pause:
+//! STA64 holds them and applies them in turn on the first step after it (measured: a move order,
+//! a special ordered by script and one ordered on the HUD).
 //!
 //! Steps keep counting (`Sim::tick`: commands, replays and the view are keyed on it). The view
 //! carries the clock too, and its own tick fields are moved onto the steps, so a remaining time
@@ -35,6 +37,12 @@ impl Sim {
             hash.str("script-pause");
             hash.u64(u64::from(self.script_paused));
             hash.u64(self.paused_for());
+            hash.u64(self.held_orders.len() as u64);
+            for c in &self.held_orders {
+                for b in postcard::to_allocvec(c).expect("a command serialises") {
+                    hash.u64(u64::from(b));
+                }
+            }
         }
     }
 
@@ -157,8 +165,8 @@ mod tests {
         assert!(restored.script_paused());
         assert_eq!((restored.tick, restored.clock), (sim.tick, sim.clock));
         assert_eq!(restored.view().digest, sim.view().digest);
-        // Format 73 ends before the appended record (a flag and a count, one byte each here).
-        let mut old = bytes[..bytes.len() - 2].to_vec();
+        // Format 73 ends before the appended record (a flag, a count and no held orders: a byte each here).
+        let mut old = bytes[..bytes.len() - 3].to_vec();
         old[4..6].copy_from_slice(&73u16.to_le_bytes());
         let old = Sim::from_snapshot(&old, None).unwrap();
         assert!(!old.script_paused());

@@ -183,7 +183,8 @@ labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Ed
 
 `PauseSimulation` / `UnpauseSimulation` send `Edit::ScriptPause` (`sta_sim` `script_pause`). Measured on the
 original: while paused nothing moves, fires, recharges or builds and the game clock stands still, so `GetTime`,
-cooldowns, timed effects and `InAttackMode` keep their time; the mission's rules, scripts and timers run on, an
+cooldowns and timed effects keep their time (STA64 also holds `InAttackMode` on the clock; its source in the
+original was not read); the mission's rules, scripts and timers run on, an
 object built then is there at once and an order given then is carried out after the pause.
 
 ## Dead-handle answers (LUA-21)

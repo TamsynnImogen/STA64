@@ -192,7 +192,7 @@ impl Sim {
         self.dying.contains(id)
     }
 
-    /// The tick `id` is removed on, while it is dying.
+    /// The game-clock tick (`Sim::clock`, not the step count) `id` is removed on, while it is dying.
     pub fn dying_ends(&self, id: EntityId) -> Option<Tick> {
         self.dying.ends(id)
     }

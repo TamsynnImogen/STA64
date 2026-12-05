@@ -752,10 +752,10 @@ impl Sim {
         target: Target,
     ) -> bool {
         let until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         let launch_until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.flight_ticks.max(1)));
         let new_flight = |target, until| Flight {
             id: 0,
@@ -985,7 +985,7 @@ impl Sim {
         }
         let at = target.pos;
         let until = self
-            .tick
+            .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         match data.kind {
             Kind::Mines | Kind::ChainPulsar => {

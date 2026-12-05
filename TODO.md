@@ -615,6 +615,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] `[A1]` moving asteroid belts remembered under fog keep moving in STA64 (the original's remembered copy does not animate; a moving field's copy is not measured) (#1482).
 - [ ] `[A1]` `ASTEROID_BELT_PATHING_COST` / `ASTEROID_BELT_PATHING_DISTANCE`: read by the cfg loader, consumer not traced (#1482).
 - [ ] `[A1]` a moving asteroid belt over a build site: the original's behaviour is not measured; STA64's site checks read the live regions (#1482).
+- [ ] #1576: a unit handed to a player during a script pause does not switch on its `activateOnTeamChange` weapons (Native profile): the list is dropped with the paused step; the original's behaviour in a pause is not measured.
 - [ ] #1576: Armada I `Goto`/`Attack` on a unit a script built with `BuildObject`: on the bench the original ignored both for such a unit even alive (an order guard field the built craft did not have); seen in passing for team 1, not chased. STA64 carries them out.
 - [ ] #1485: re-run the reported Armada I mission headless on main after #1484 with `mission_playthrough --plan` (measured on STA64).
 - [ ] LUA-25 (#737): do NOT wire `map_label_gaps` into the client host while `handle_gap` is global; first narrow the taint to the gapped label's own handle uses.
