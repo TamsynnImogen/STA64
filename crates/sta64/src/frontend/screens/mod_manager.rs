@@ -189,8 +189,6 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
             parent,
             status: if m.blocked.is_some() {
                 "Unavailable"
-            } else if m.asset_version.is_some_and(|v| v < 40_000) {
-                "Legacy assets"
             } else {
                 "Available"
             }

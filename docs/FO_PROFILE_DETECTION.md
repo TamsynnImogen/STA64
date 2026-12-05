@@ -1,12 +1,47 @@
-# Fleet Operations identity on the base Data layer
+# Behaviour profiles and Fleet Operations detection
 
-> **Which order is in force.** The precedence list in this CON-31 contract
-> is the original. It has been amended (2026-11-12, approved by Tammy): the
-> order that applies is the five-step list in
-> [ADR 0006](adr/0006-fo-profile-detection-order.md), implemented by CON-43. The original text below is kept
-> for its history; where the two differ, the amendment wins. The CON-31
-> exclusion of `AssetVersion` no longer applies; `[modules]` lists are not
-> read at all (the extensions are native; Tammy, 2026-11-12).
+## Behaviour profiles
+
+STA64 uses `AssetVersion` in the `[Mod]` section of `info.ini` to choose
+default rules when engine behaviours differ.
+
+| AssetVersion | Behaviour profile | Explicit profile key |
+| --- | --- | --- |
+| 10000–19999 | Star Trek Armada I | `sta1classic` |
+| 20000–29999 | Star Trek Armada II | `sta2classic` |
+| 30000–39999 | Fleet Operations 3 | `fo3` |
+| 40000–49999 | Fleet Operations 4 | `fleetops4` |
+| 50000–59999 | Jan_B Engine Edits (Roots) | `janb` |
+| 60000 and above | STA64 | `native` |
+
+For example, `AssetVersion=30205` selects Fleet Operations 3. The packaged
+Fleet Ops 4.0 mod for Roots declares `50000` and therefore selects Jan_B
+Engine Edits. Existing explicit `Profile=fo4` and `Profile=fo` declarations
+also select Jan_B, as they did before the split.
+
+Profile declarations are checked from the active mod down through its mounted
+parents and base game. Within one layer, `manifest.toml`'s `profile` comes
+first, then `[Mod] Profile`, then `[Mod] AssetVersion`. A loose `info.ini`
+takes priority over one packaged in a root `.sta`. If an explicit profile
+and an assigned AssetVersion range disagree within that layer, the explicit
+profile wins with a load warning. Missing and unassigned values let detection
+continue. Malformed numbers warn and are skipped. When no layer declares a
+profile, STA64 falls back to the Armada I archive signature and the existing
+host and layout heuristics.
+
+Mods can enable implemented features under any profile with `[Features]`
+in `info.ini` or `Feature_<name>` keys in an ODF. Per-ODF settings override mod
+settings. For example, an Armada I mod can set `point_defense_cycles=1` under
+`[Features]` and `Feature_directional_shields=1` for an individual ship.
+
+Fleet Operations 4 shares the established Fleet Operations defaults. Its
+attack approach, opportunity fire, construction-ship fire and ally assistance
+use the existing Armada II rules pending comparison with an independent
+Fleet Operations 4 runtime. The Jan_B profile selects the current Roots
+rules for those conflicts, including its separate repair and selection rules.
+
+The remaining sections record the history of detection before the range
+scheme. The precedence above follows the latest [ADR 0006 amendment](adr/0006-fo-profile-detection-order.md#amendment-2026-12-03-behaviour-profile-ranges).
 
 ## Pre-implementation contract (CON-31)
 

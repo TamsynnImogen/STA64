@@ -48,7 +48,6 @@
 //! Generated transwarp endpoints carry an explicit temporary pair. Ordinary
 //! map gates and gate goers are still derived from entities and courses.
 
-use sta_content::Profile;
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
@@ -130,7 +129,7 @@ impl Sim {
     fn gate_pairs(&self) -> Vec<(EntityId, EntityId)> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let a1 = db.features().a1_compat;
-        let family = matches!(db.profile(), Profile::Fo4 | Profile::Fo3 | Profile::Sta2Classic);
+        let family = db.profile().is_armada2();
         if !a1 && !family {
             return Vec::new();
         }

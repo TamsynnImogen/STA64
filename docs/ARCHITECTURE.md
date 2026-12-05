@@ -85,17 +85,20 @@ Recorded as [ADR 0002](adr/0002-deterministic-simulation.md).
 
 ## Content profiles
 
-One engine, several rule profiles chosen by the mounted mod:
+The mounted mod can select a [behaviour profile](FO_PROFILE_DETECTION.md#behaviour-profiles)
+through `AssetVersion` in `info.ini`.
 
 | Profile | Purpose |
 |---|---|
 | `STA64` native | Main showcase. New features and formats start here. |
-| `FO4` | Fleet Operations 4 compatibility. |
+| `fleetops4` | Fleet Operations 4 compatibility. |
+| `fo3` | Fleet Operations 3 compatibility. |
+| `janb` | Jan_B Engine Edits (Roots). |
 | `STA2 Classic` | Stock Armada II behaviour. |
 | `STA1 Classic` | Armada I behaviour (e.g. `wingman`→`craft`, shields-then-death health model, `addon/` ODF layout). |
 
-Legacy profiles exist to keep their content and behaviour working. They are
-not where new native features go.
+Profiles set default rules. Mods can enable implemented features at the mod or
+ODF level.
 
 ## Formats
 
