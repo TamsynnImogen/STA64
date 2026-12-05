@@ -612,6 +612,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             *b = DefRef::new(n);
             true
         });
+        if profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+            && let Some(config) = odf.str("moduleConf").filter(|name| !name.trim().is_empty())
+        {
+            def.modules = get(config, &mut warnings, loader)
+                .and_then(|config| crate::modules::BuildModules::read(odf, &config, &def.build.list));
+            if def.modules.is_none() {
+                warnings.push(Warning::new(&file, "moduleConf has no usable module and product catalogue"));
+            }
+        }
         if let Some(name) = def.free_unit.take() {
             let n = stem(&name);
             if unit_names.contains(&n) {

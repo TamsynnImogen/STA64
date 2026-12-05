@@ -88,6 +88,7 @@ pub mod spawn;
 pub mod start;
 mod start_effects;
 mod replacement;
+mod ranks;
 pub mod attrs;
 pub mod team_pool;
 #[cfg(test)]
@@ -217,6 +218,7 @@ pub struct Sim {
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
     start_effects: start_effects::StartEffects,
     replacements: replacement::Replacements,
+    ranks: ranks::RankProgress,
     /// Move orders that make no progress (stuck detector): in snapshots, not in the digest.
     watchdog: watchdog::Watchdog,
     /// Path planner grids and fields (SIM-23): a memo, not in the digest.
@@ -309,6 +311,7 @@ impl Sim {
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
+            ranks: Default::default(),
             watchdog: Default::default(),
             nav: Default::default(),
             subsystems: Default::default(),
@@ -752,6 +755,7 @@ impl Sim {
                 self.despawn(id, by);
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from, &cloak_enhanced);
+            self.step_rank_promotions(&db);
             self.victory.step(&self.units, &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
@@ -783,13 +787,13 @@ impl Sim {
             for (unit, rally) in completed.gate_rallies {
                 self.movement.set_waypoints(unit, vec![rally]);
             }
-            for (embryo, product) in completed.evolved {
-                self.autonomy.copy_to(embryo, product);
+            for (builder, product) in completed.replaced_builders {
+                self.autonomy.copy_to(builder, product);
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
-                    self.weapons.retarget_replacement_shots(embryo, product);
+                    self.weapons.retarget_replacement_shots(builder, product);
                 }
-                self.retire(embryo);
-                self.events.push(SimEvent::Replaced { old: embryo, new: product, select: true });
+                self.retire(builder);
+                self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
             }
         }
         self.hold_welding_builders();
@@ -1002,6 +1006,7 @@ impl Sim {
         if !self.replacements.is_empty() {
             self.replacements.hash_into(&mut h);
         }
+        self.ranks.hash_into(&mut h);
         if !self.subsystems.is_empty() {
             self.subsystems.hash_into(&mut h);
         }

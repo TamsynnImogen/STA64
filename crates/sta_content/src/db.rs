@@ -59,6 +59,7 @@ pub struct ContentDb {
     /// only when the file is there and usable.
     a1_play: Option<crate::A1Dynamics>,
     a1_officer_policy: bool,
+    xp_denied: Arc<[String]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
     explosions: Arc<crate::ExplosionTable>,
@@ -197,8 +198,11 @@ impl ContentDb {
     /// [`load`](ContentDb::load) with the profile given instead of detected
     /// (a lobby choice, a test).
     pub fn load_as(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(ContentDb, Vec<Warning>)> {
-        let (db, mut warnings) = crate::odf::load(vfs, profile, index)?;
+        let (mut db, mut warnings) = crate::odf::load(vfs, profile, index)?;
         let (races, race_warnings) = crate::Races::load(vfs, index);
+        if profile == Profile::FleetOps4 {
+            db.xp_denied = Arc::from(races.xp_denied_races());
+        }
         // A bare content database has no race catalogue; keep its historical
         // quiet fallback while reporting malformed authored race metadata.
         if index.get("races").is_some() {
@@ -613,7 +617,28 @@ impl ContentDb {
     /// the independent Fleet Ops 4 cannon and ordnance-defence rules.
     pub fn matches_pre_alpha_parity_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta2Classic | Profile::FleetOps4)
-            && ContentDigest::from_entries(digest_entries(self, false)).hash64() == hash
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreAlpha)).hash64() == hash
+    }
+
+    /// Snapshots written before Fleet Operations 4 tracked experience.
+    pub fn matches_pre_rank_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::FleetOps4
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreRanks)).hash64() == hash
+    }
+
+    /// The native race flag defaults to allowing experience.
+    pub fn race_earns_xp(&self, race: &str) -> bool {
+        self.profile == Profile::FleetOps4 && !self.xp_denied.iter().any(|name| name.eq_ignore_ascii_case(race))
+    }
+
+    /// A clean Fleet Operations 4 BuildYard disposes of itself on successful
+    /// completion, after the underlying shipyard launches the product (static).
+    pub fn is_single_use_yard(&self, def: &UnitDef) -> bool {
+        self.profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+    }
+
+    pub fn build_modules<'a>(&self, def: &'a UnitDef) -> Option<&'a crate::modules::BuildModules> {
+        self.is_single_use_yard(def).then_some(def.modules.as_ref()).flatten()
     }
 
     /// The keyed digest of every resolved sim-visible rule (D10): what
@@ -796,6 +821,9 @@ impl ContentBuilder {
                     for b in &mut u.build.list {
                         resolve(name, b)?;
                     }
+                    if let Some(modules) = u.modules.as_mut() {
+                        modules.resolve_products(&u.build.list);
+                    }
                 }
                 Def::Weapon(w) => w.key = key,
             }
@@ -821,6 +849,7 @@ impl ContentBuilder {
             tech: self.tech.map(Arc::new), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
+            xp_denied: Arc::default(),
             digest: ContentDigest::default(),
         };
         db.digest = digest_of(&db);
@@ -852,7 +881,7 @@ fn confinement_text(r: Option<&crate::ConfinementRules>) -> String {
 /// A unit's sim-visible values. Display strings (sounds, effects, model and
 /// node names) and the model scale (it reaches the sim only through the
 /// geometry entry) are left out.
-fn unit_text(db: &ContentDb, u: &UnitDef, alpha_parity: bool) -> String {
+fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `a1_combat_dynamics` is digested per unit as its own `a1-dogfight:` entry (see `digest_of`).
     // Every field, so a new one fails to compile here until someone decides
     // whether the sim reads it (then it is digested below) or not.
@@ -860,7 +889,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, alpha_parity: bool) -> String {
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
-        key: _, odf: _, class: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
+        key: _, odf: _, class: _, rank: _, modules: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
@@ -1255,8 +1284,23 @@ fn unit_text(db: &ContentDb, u: &UnitDef, alpha_parity: bool) -> String {
         let flag = |b: Option<bool>| b.map_or_else(|| "-".to_owned(), |b| u8::from(b).to_string());
         c.raw("attack_planets", &group(Canon::new().raw("can", &flag(u.stats.can_attack_planets)).raw("only", &flag(u.stats.can_only_attack_planets))));
     }
-    if alpha_parity && db.profile() == Profile::Sta2Classic && let Some(weapon) = &u.cleansing_weapon {
+    if era != ContentEra::PreAlpha && db.profile() == Profile::Sta2Classic && let Some(weapon) = &u.cleansing_weapon {
         c.text("cleansing_weapon", weapon);
+    }
+    if era == ContentEra::Current && db.profile() == Profile::FleetOps4 && let Some(rank) = &u.rank {
+        let mut value = Canon::new();
+        value.int("level", rank.level).fixed("worth", rank.worth_xp);
+        if let Some(promotion) = &rank.promotion {
+            value.text("next", &promotion.odf).fixed("threshold", promotion.required_xp)
+                .list("stock", promotion.stock.map(fixed_text)).fixed("crew", promotion.crew);
+        }
+        c.raw("rank", &group(&mut value));
+    }
+    if era == ContentEra::Current && db.is_single_use_yard(u) {
+        c.flag("single_use_yard", true);
+        if let Some(modules) = db.build_modules(u) {
+            c.raw("modules", &modules.rules_text());
+        }
     }
     c.finish()
 }
@@ -1619,11 +1663,23 @@ fn tech_text(e: &crate::TechEntry) -> String {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentEra {
+    PreAlpha,
+    PreRanks,
+    Current,
+}
+
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
-fn digest_entries(db: &ContentDb, alpha_parity: bool) -> Vec<DigestEntry> {
+fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
-    if !alpha_parity {
+    if era == ContentEra::PreAlpha {
         out.retain(|entry| entry.key != "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER");
+    }
+    if era == ContentEra::Current && !db.xp_denied.is_empty() {
+        let mut denied = Canon::new();
+        denied.list("races", db.xp_denied.iter().map(|race| quoted(race)));
+        out.push(DigestEntry::new("race:xp-denied", denied.finish()));
     }
     // CON-59: only what is set or shipped, so content without formation data keeps its digest.
     out.extend(db.rules.group_digest_entries(db.profile));
@@ -1664,7 +1720,7 @@ fn digest_entries(db: &ContentDb, alpha_parity: bool) -> Vec<DigestEntry> {
     for (name, def) in &db.defs {
         match def {
             Def::Unit(u) => {
-                let value = format!("{};tech={}", unit_text(db, u, alpha_parity), tech(name));
+                let value = format!("{};tech={}", unit_text(db, u, era), tech(name));
                 out.push(DigestEntry::new(digest::key("unit:", name), value));
                 out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(u)));
                 if db.profile == Profile::Sta1Classic
@@ -1711,7 +1767,7 @@ fn digest_entries(db: &ContentDb, alpha_parity: bool) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
-                let value = format!("{};tech={}", weapon_text(db, w, alpha_parity), tech(name));
+                let value = format!("{};tech={}", weapon_text(db, w, era != ContentEra::PreAlpha), tech(name));
                 out.push(DigestEntry::new(digest::key("weapon:", name), value));
             }
         }
@@ -1736,7 +1792,7 @@ fn command_policy_entry(key: &str) -> bool {
 }
 
 fn digest_of(db: &ContentDb) -> ContentDigest {
-    ContentDigest::from_entries(digest_entries(db, true))
+    ContentDigest::from_entries(digest_entries(db, ContentEra::Current))
 }
 
 #[cfg(test)]
@@ -1781,7 +1837,7 @@ mod tests {
         let mut warnings = Vec::new();
         let def = crate::unit::unit_def("yard", &odf, None, &mut warnings);
         let db = ContentDb::builder().unit(def.clone()).build().unwrap();
-        assert_eq!(unit_text(&db, &def, true), EXPECTED_YARD_TEXT);
+        assert_eq!(unit_text(&db, &def, ContentEra::Current), EXPECTED_YARD_TEXT);
     }
 
     #[test]

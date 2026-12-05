@@ -113,6 +113,23 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     let mut r = Reader { odf, file: &file, warnings };
 
     d.race = r.text("race").unwrap_or_default();
+    if profile == crate::Profile::FleetOps4 {
+        use crate::def::{PromotionDef, RankDef};
+        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+        let required_xp = r.fixed("nextRankXP");
+        let promotion = r.text("nextRankClass").map(|name| stem(&name))
+            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+            .map(|odf| PromotionDef {
+                odf,
+                required_xp,
+                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+                crew: r.fixed("rankUpCrew"),
+            });
+        if level > 0 || worth_xp > Fixed::ZERO {
+            d.rank = Some(RankDef { level, worth_xp, promotion });
+        }
+    }
     if profile == crate::Profile::Sta2Classic && d.class.0 == "colony" {
         d.cleansing_weapon = odf.i64("cleansingWeaponIndex")
             .filter(|&slot| (0..255).contains(&slot))

@@ -105,6 +105,8 @@ pub enum SimEvent {
     /// Fleet Operations 4 point defence plays its firing sound on a miss
     /// without creating an interception effect. Appended to preserve event tags.
     WeaponFireSound { shooter: EntityId, weapon: ContentKey },
+    /// A Fleet Operations vessel reached its next class through experience.
+    RankPromoted { id: EntityId, owner: PlayerId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

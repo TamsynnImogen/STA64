@@ -20,6 +20,10 @@ use super::commands;
 
 #[path = "craft_names.rs"]
 pub(crate) mod craft_names;
+#[path = "module_yard.rs"]
+mod module_yard;
+pub use module_yard::ModulePage;
+pub(super) use module_yard::{module_page_current, open_build_page};
 
 /// Everything the HUD reads: the view, whose HUD it is, the selection and the
 /// content. Filled from the sim link, the selection and the content resource
@@ -248,6 +252,7 @@ pub enum Page {
     #[default]
     Top,
     Build,
+    Modules(ModulePage),
     Formations,
     /// Authored stock command menu; its stable ID comes from loaded ODF metadata.
     Native(u32),
@@ -259,6 +264,7 @@ pub enum Page {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     OpenBuild,
+    ConfigureModules(ModulePage),
     OpenFormations,
     OpenNativeMenu(u32),
     /// Armada I's Orders button: open the Orders page.
@@ -713,7 +719,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) => (Vec::new(), false),
+        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -813,6 +819,9 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     }
     let caps = commands::shared(feed);
     let builder = build_enabled(feed, &caps).then(|| builder(feed)).flatten();
+    if let Page::Modules(page) = page {
+        return module_yard::buttons(feed, page, capacity);
+    }
     if page == Page::Formations && caps.move_order {
         if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
             return vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back"))];
@@ -1113,7 +1122,7 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
                 (CommandKind::Order(order), ships)
             })
         }
-        Act::OpenBuild | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
+        Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
             (!units.is_empty()).then(|| (CommandKind::Order(Order::Alert { units: units.clone(), level: *level }), units))

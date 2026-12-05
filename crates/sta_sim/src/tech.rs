@@ -162,12 +162,17 @@ pub(crate) fn build_allowed(
     builder: EntityId,
     what: ContentKey,
 ) -> bool {
-    let Some(tree) = db.tech_tree() else { return true };
     let Some(b) = sim.units.get(builder) else { return false };
-    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    let definition = db.unit(b.def);
+    let modules = definition.and_then(|def| db.build_modules(def));
+    if db.tech_tree().is_none() && modules.is_none() { return true; }
+    let race = definition.map_or("", |d| d.race.as_str());
     let Some(name) = db.name(what) else { return false };
     let state = Owned::in_sim(db, sim, b.owner, race);
-    matches!(tree.availability_for_builder(db, name, db.name(b.def).unwrap_or(""), &state, sim.ai_seats.contains(&b.owner)), Availability::Available)
+    modules.is_none_or(|modules| modules.permits_product(what, |tech| state.count(tech) > 0))
+        && db.tech_tree().is_none_or(|tree| {
+            matches!(tree.availability_for_builder(db, name, db.name(b.def).unwrap_or(""), &state, sim.ai_seats.contains(&b.owner)), Availability::Available)
+        })
 }
 
 /// Replacement checks tech and fleet capacity independently. The projected

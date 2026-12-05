@@ -167,6 +167,9 @@ fn menu_button(id: u32, name: &str) -> Button {
 /// metadata cannot bypass live Recrew eligibility.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCommands) -> Vec<Button> {
     let mut buttons = model::stock_grid(feed, page);
+    if matches!(page, Page::Modules(_)) {
+        return buttons;
+    }
     let selected = feed.selected_units();
     // The stock repair and decommission commands are immediate. A mod can
     // give either one a target, in which case it keeps the shared map picker.

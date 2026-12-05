@@ -436,6 +436,10 @@ pub struct UnitDef {
     /// ODF name without extension; the definition's name in the database.
     pub odf: String,
     pub class: ClassLabel,
+    /// Experience awarded by this class and its Fleet Operations 4 rank.
+    pub rank: Option<RankDef>,
+    /// The Fleet Operations 4 construction yard's authored module catalogue.
+    pub modules: Option<crate::modules::BuildModules>,
     /// Resolved legacy `is_starbase` ODF flag, default false. This is
     /// independent of the simulation's actor kind or producer behavior.
     pub is_starbase: bool,
@@ -819,6 +823,8 @@ impl UnitDef {
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
+            rank: None,
+            modules: None,
             is_starbase: false,
             a1_base_officers: None,
             a1_officer_upgrade_gain: None,
@@ -1337,6 +1343,23 @@ pub struct ColonizeBeamDef {
     pub transfer_ticks: Tick,
     pub duration: Tick,
     pub energy_cost: Fixed,
+}
+
+/// Fleet Operations 4 experience rules for a craft class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankDef {
+    pub level: i32,
+    pub worth_xp: Fixed,
+    pub promotion: Option<PromotionDef>,
+}
+
+/// The next authored class and the signed changes applied when it is reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromotionDef {
+    pub odf: String,
+    pub required_xp: Fixed,
+    pub stock: [Fixed; crate::resources::SLOTS],
+    pub crew: Fixed,
 }
 
 /// What a hit of this ordnance does to the target's crew (SIM-39): its

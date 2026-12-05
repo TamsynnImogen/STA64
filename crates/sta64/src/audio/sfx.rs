@@ -199,6 +199,10 @@ fn run_sfx(
     let mut want: Vec<(String, SimVec3)> = Vec::new();
     for SimMsg(ev) in msgs.read() {
         match ev {
+            SimEvent::RankPromoted { owner, .. } if me == Some(*owner) => {
+                // The clean Fleet Ops hook plays its promotion cue for the local team (static).
+                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui });
+            }
             SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
                     continue;

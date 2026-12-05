@@ -123,7 +123,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 74 (#1576) appends the script pause; 50 to 73 load unpaused.
 /// Format 75 adds CannonImp mount progress, Fleet Ops defence misses, beam colony
 /// transfers and Stand Down.
-pub const FORMAT_VERSION: u16 = 75;
+/// Format 76 appends Fleet Operations 4 experience.
+pub const FORMAT_VERSION: u16 = 76;
+const PRE_RANK_FORMAT: u16 = 75;
 const PRE_ALPHA_PARITY_FORMAT: u16 = 74;
 type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
 type AlphaParityRec = (crate::combat::weapons::CannonProgressRec, crate::colony::BeamTransfersRec);
@@ -231,7 +233,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -703,6 +705,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&(self.repairs.priority_rows(), attack_modes, self.ferengi.record())).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock, &self.held_orders)).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&(self.weapons.cannon_progress_rec(), self.colonies.beam_rec())).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.ranks.to_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -716,7 +719,8 @@ impl Sim {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format <= PRE_ALPHA_PARITY_FORMAT && db.matches_pre_alpha_parity_hash(saved)
+            format == PRE_RANK_FORMAT && db.matches_pre_rank_hash(saved)
+                || format <= PRE_ALPHA_PARITY_FORMAT && db.matches_pre_alpha_parity_hash(saved)
                 || format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_repair_dock_hash(saved)
@@ -947,6 +951,11 @@ impl Sim {
         } else {
             ((Vec::new(), Vec::new()), rest)
         };
+        let (rank_rows, rest): (crate::ranks::RankProgressRec, _) = if format > PRE_RANK_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !script_paused && !held_orders.is_empty() {
             return Err(SnapshotError::Corrupt("orders held without a pause".into()));
         }
@@ -1159,6 +1168,8 @@ impl Sim {
         economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
+        let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Fleet Operations experience"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
@@ -1197,6 +1208,7 @@ impl Sim {
             alerts,
             start_effects,
             replacements,
+            ranks,
             nav: Default::default(),
             subsystems,
             zero_shield_holds,

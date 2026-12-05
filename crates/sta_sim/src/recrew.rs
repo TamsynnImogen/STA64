@@ -56,6 +56,12 @@ impl Recrews {
         self.rows.remove(id);
     }
 
+    pub(crate) fn transfer(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if capable(new, db) && let Some(row) = self.rows.remove(old) {
+            self.rows.insert(new.id, row);
+        }
+    }
+
     /// Switch off while retaining any unexpired hit hold.
     pub(crate) fn cancel(&mut self, id: EntityId, tick: u64) {
         let Some(mut row) = self.rows.remove(id) else {

@@ -97,6 +97,14 @@ impl Dying {
         self.rows.remove(id);
     }
 
+    pub(crate) fn replace_attacker(&mut self, old: EntityId, new: EntityId) {
+        for (_, row) in self.rows.iter_mut() {
+            if row.by == Some(old) {
+                row.by = Some(new);
+            }
+        }
+    }
+
     /// The tick `id` is removed on, while it is dying.
     pub(crate) fn ends(&self, id: EntityId) -> Option<Tick> {
         self.rows.get(id).map(|r| r.ends)

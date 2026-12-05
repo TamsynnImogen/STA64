@@ -493,7 +493,8 @@ fn press(
             clicked_special_slot = Some(*slot);
         }
         match act {
-            Act::OpenBuild => state.page = Page::Build,
+            Act::OpenBuild => state.page = model::open_build_page(&feed),
+            Act::ConfigureModules(page) if model::module_page_current(&feed, *page) => state.page = Page::Modules(*page),
             Act::OpenNativeMenu(id) => state.page = Page::Native(*id),
             Act::OpenOrders => state.page = Page::Orders,
             Act::OpenFormations if commands::shared(&feed).move_order => state.page = Page::Formations,

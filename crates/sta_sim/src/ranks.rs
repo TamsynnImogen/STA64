@@ -1,0 +1,222 @@
+//! Fleet Operations 4 experience and promotion. The clean hook awards the
+//! destroyed class's worth to a credited enemy craft and uses the owner's
+//! race flag and cumulative experience to admit each authored rank (static).
+
+use sta_content::{ContentDb, Profile, def::PromotionDef};
+use sta_core::{EntityId, Fixed, PlayerId};
+
+use crate::{Sim, SimEvent, relations::Diplomacy, view::UnitFlags};
+use crate::world::{Entities, EntityKind, Fnv, Table};
+
+pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RankProgress(Table<Fixed>);
+
+impl RankProgress {
+    pub(crate) fn remove(&mut self, id: EntityId) {
+        self.0.remove(id);
+    }
+
+    pub(crate) fn to_rec(&self) -> RankProgressRec {
+        self.0.iter().map(|(id, xp)| (id, *xp)).collect()
+    }
+
+    pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
+        if !rows.is_empty() && (db.is_none_or(|db| db.profile() != Profile::FleetOps4)
+            || rows.iter().any(|&(id, xp)| xp <= Fixed::ZERO || units.get(id).is_none_or(|u| !vessel(u.kind))))
+        {
+            return None;
+        }
+        Some(Self(Table::from_rows(rows)?))
+    }
+
+    pub(crate) fn hash_into(&self, hash: &mut Fnv) {
+        if self.0.is_empty() { return; }
+        hash.str("fleet-ops-experience");
+        hash.u64(self.0.len() as u64);
+        for (id, xp) in self.0.iter() {
+            hash.u64(u64::from(id.0));
+            hash.fixed(*xp);
+        }
+    }
+}
+
+fn vessel(kind: EntityKind) -> bool {
+    matches!(kind, EntityKind::Craft | EntityKind::Station)
+}
+
+fn add(a: Fixed, b: Fixed) -> Fixed {
+    Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
+}
+
+impl Sim {
+    /// Experience credited to a live vessel through Fleet Operations combat.
+    pub fn experience(&self, id: EntityId) -> Fixed {
+        self.ranks.0.get(id).copied().unwrap_or(Fixed::ZERO)
+    }
+
+    pub(crate) fn credit_rank_kill(&mut self, victim: EntityId, by: EntityId) {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile() == Profile::FleetOps4) else { return };
+        let (Some(dead), Some(killer)) = (self.units.get(victim), self.units.get(by)) else { return };
+        if !vessel(killer.kind) || killer.hull[0] <= Fixed::ZERO || killer.flags.contains(UnitFlags::DYING)
+            || !Diplomacy::new(&self.players, &self.relations).is_enemy(killer.owner, dead.owner)
+            || !db.race_earns_xp(self.seat_race(killer.owner).unwrap_or_default())
+        {
+            return;
+        }
+        let Some(rank) = db.unit(dead.def).filter(|def| !def.hidden).and_then(|def| def.rank.as_ref()) else { return };
+        if rank.worth_xp > Fixed::ZERO {
+            let xp = add(self.experience(by), rank.worth_xp);
+            self.ranks.0.insert(by, xp);
+        }
+    }
+
+    pub(crate) fn step_rank_promotions(&mut self, db: &ContentDb) {
+        if self.ranks.0.is_empty() || db.profile() != Profile::FleetOps4 { return; }
+        for (mut id, xp) in self.ranks.to_rec() {
+            let original = id;
+            // Strictly ascending authored levels bound even a malformed class
+            // graph. Keep the total so one large award can cross several ranks.
+            while let Some(unit) = self.units.get(id).filter(|u| {
+                u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)
+            }) {
+                let Some(rank) = db.unit(unit.def).filter(|def| !def.hidden).and_then(|def| def.rank.as_ref()) else { break };
+                let Some(rule) = rank.promotion.as_ref().filter(|p| p.required_xp > Fixed::ZERO && xp >= p.required_xp) else { break };
+                let owner = unit.owner;
+                if !db.race_earns_xp(self.seat_race(owner).unwrap_or_default()) { break; }
+                let Some(key) = db.key(&rule.odf).filter(|&key| {
+                    db.unit(key).and_then(|def| def.rank.as_ref()).is_some_and(|next| next.level > rank.level)
+                }) else { break };
+                let Some(new) = self.promote_vessel(db, id, key) else { break };
+                self.ranks.0.insert(new, xp);
+                self.apply_promotion_stock(owner, rule);
+                id = new;
+            }
+            if id != original && let Some(unit) = self.units.get(id) {
+                self.events.push(SimEvent::RankPromoted { id, owner: unit.owner });
+            }
+        }
+    }
+
+    fn apply_promotion_stock(&mut self, owner: PlayerId, rule: &PromotionDef) {
+        if rule.stock.iter().any(|&amount| amount != Fixed::ZERO) {
+            let mut stock: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(owner).try_into().expect("fixed stock slots");
+            for (balance, delta) in stock.iter_mut().zip(self.economy.scaled_cost(owner, &rule.stock)) {
+                *balance = add(*balance, delta).max(Fixed::ZERO);
+            }
+            self.economy.set_stock(owner, stock);
+        }
+        if rule.crew != Fixed::ZERO {
+            let crew = self.economy.crew_of(owner).unwrap_or(Fixed::ZERO);
+            self.economy.edit_team_crew(owner, add(crew, rule.crew));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use sta_content::{DefRef, MapDef, MoveStats, UnitDef, def::RankDef};
+    use sta_core::{TeamId, Vec3};
+    use crate::{WorldSource, command::{Command, CommandKind, Order, Target}, setup::{Control, GameOptions, GameSetup, PlayerSetup}};
+
+    fn n(n: i32) -> Fixed { Fixed::from_int(n) }
+    fn point(x: i32, z: i32) -> Vec3 { Vec3 { x: n(x), y: Fixed::ZERO, z: n(z) } }
+
+    fn content(profile: Profile, ranks: bool) -> Arc<ContentDb> {
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        for (key, level, hull, next) in [("patrol", 1, 200, Some(("patrol_two", 10))),
+            ("patrol_two", 2, 220, Some(("patrol_three", 30))), ("patrol_three", 3, 250, None), ("victim", 0, 200, None)]
+        {
+            let mut def = UnitDef::new(key, "craft");
+            def.hull = n(hull);
+            def.crew = n(100);
+            def.radius = n(20);
+            def.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 0.2);
+            if level != 0 { def.build.list.push(DefRef::new("victim")); }
+            if ranks {
+                let promotion = next.map(|(odf, xp)| PromotionDef {
+                    odf: odf.into(), required_xp: n(xp), stock: [n(5), Fixed::ZERO, n(-3), Fixed::ZERO], crew: n(2),
+                });
+                def.rank = Some(RankDef { level, worth_xp: n(8), promotion });
+            }
+            builder = builder.unit(def);
+        }
+        Arc::new(builder.build().unwrap())
+    }
+
+    fn game(db: Arc<ContentDb>) -> Sim {
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Human };
+        Sim::from_setup(&GameSetup { seed: 9, content: db, map: Arc::new(MapDef::empty()), players: vec![seat(0), seat(1)], options: GameOptions::default() })
+    }
+
+    fn spawn(sim: &mut Sim, odf: &str, owner: u8, x: i32, z: i32) -> EntityId {
+        sim.spawn_def(sim.content().unwrap().key(odf).unwrap(), PlayerId(owner), point(x, z), (Fixed::ZERO, Fixed::ONE)).unwrap()
+    }
+
+    #[test]
+    fn ranks_keep_the_vessel_state_and_earned_experience_through_a_snapshot() {
+        let db = content(Profile::FleetOps4, true);
+        let mut sim = game(Arc::clone(&db));
+        let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+        let wing = spawn(&mut sim, "patrol", 0, 1050, 1000);
+        let friend = spawn(&mut sim, "victim", 0, 2000, 2000);
+        sim.despawn(friend, Some(ship));
+        assert_eq!(sim.experience(ship), Fixed::ZERO);
+        let destination = point(2600, 2500);
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units: vec![ship, wing], to: destination, queue: false, mode: None }) }]);
+        assert!(sim.groups.of_entity(ship).is_some());
+        sim.movement.push_waypoint(ship, point(3200, 2900));
+        let rally = point(2400, 1200);
+        assert!(sim.production.order_rally(&db, &sim.units, PlayerId(0), &[ship], Target::Point(rally)));
+        sim.switches.edit(ship, |switch| switch.name = Some("Pathfinder".into()));
+        sim.units.get_mut(ship).unwrap().hull[0] = n(100);
+        sim.economy.set_stock(PlayerId(0), [n(20); 4]);
+        let enemy = spawn(&mut sim, "victim", 1, 2150, 1600);
+        sim.despawn(enemy, Some(ship));
+        assert_eq!(sim.experience(ship), n(8));
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(restored.digest(), sim.digest());
+        for game in [&mut sim, &mut restored] {
+            // A large batch of credits crosses two cumulative thresholds.
+            for _ in 0..3 {
+                let enemy = spawn(game, "victim", 1, 2150, 1600);
+                game.despawn(enemy, Some(ship));
+            }
+            assert_eq!(game.experience(ship), n(32));
+            let out = game.step(&[]);
+            assert_eq!(out.events.iter().filter(|e| matches!(e, SimEvent::Replaced { .. })).count(), 2);
+            assert!(game.unit(ship).is_none());
+            let new = out.view.units.iter().find(|u| db.name(u.def) == Some("patrol_three")).unwrap().id;
+            assert!(out.events.contains(&SimEvent::RankPromoted { id: new, owner: PlayerId(0) }));
+            assert_eq!(game.experience(new), n(32));
+            assert_eq!(game.unit(new).unwrap().hull[0], n(125));
+            assert_eq!(game.switches.get(new).name.as_deref(), Some("Pathfinder"));
+            assert!(game.groups.of_entity(new).unwrap().contains(wing));
+            assert_eq!(game.movement.course(new).unwrap().waypoints, [point(3200, 2900)]);
+            assert_eq!(game.production.repair_rally(&db, &game.units, new, None), Some(rally));
+            assert_eq!(game.economy.stock_of(PlayerId(0)), [n(30), n(20), n(14), n(20)]);
+        }
+        assert_eq!(restored.digest(), sim.digest());
+    }
+
+    #[test]
+    fn previous_fleet_ops_snapshots_load_with_no_experience_and_stock_does_not_award_it() {
+        let old_db = content(Profile::FleetOps4, false);
+        let current_db = content(Profile::FleetOps4, true);
+        assert_ne!(old_db.hash(), current_db.hash());
+        let sim = game(old_db);
+        let bytes = sim.snapshot();
+        let old = crate::snapshot::chain::legacy(&bytes, crate::snapshot::chain::split(&bytes).len() - 1, 75);
+        assert!(Sim::from_snapshot(&old, Some(current_db)).unwrap().ranks.0.is_empty());
+        for profile in [Profile::Sta2Classic, Profile::Fo4] {
+            let mut sim = game(content(profile, true));
+            let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+            let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+            sim.despawn(enemy, Some(ship));
+            assert_eq!(sim.experience(ship), Fixed::ZERO);
+        }
+    }
+}

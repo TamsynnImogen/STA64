@@ -156,7 +156,7 @@ pub struct Production {
 
 #[derive(Default)]
 pub(crate) struct Completions {
-    pub evolved: Vec<(EntityId, EntityId)>,
+    pub replaced_builders: Vec<(EntityId, EntityId)>,
     pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
@@ -327,6 +327,10 @@ impl Production {
 
     pub(crate) fn remove_rally_entity(&mut self, id: EntityId) {
         self.rallies.remove_entity(id);
+    }
+
+    pub(crate) fn replace_rally_entity(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        self.rallies.replace_entity(old, new, db);
     }
 
     pub(crate) fn repair_rally(
@@ -689,6 +693,7 @@ impl Production {
             let (pos, heading, yard_def) = (y.pos, y.heading, y.def);
             let builder = db.unit(yard_def);
             let evolves = builder.is_some_and(sta_content::UnitDef::is_evolver);
+            let single_use = builder.is_some_and(|def| db.is_single_use_yard(def));
             let portal = builder.and_then(|d| db.launch_wormhole(d));
             let q = self.queues.get_mut(yard).expect("listed");
             if let Some(head) = q.first_mut()
@@ -756,8 +761,12 @@ impl Production {
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
-                        if evolves {
-                            completed.evolved.push((yard, id));
+                        if evolves || single_use {
+                            completed.replaced_builders.push((yard, id));
+                        }
+                        if single_use {
+                            self.drop_queue(db, eco, yard);
+                            continue;
                         }
                     }
                 }

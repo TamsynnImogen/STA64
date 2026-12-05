@@ -125,6 +125,16 @@ impl Scripted {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
     }
+    pub(crate) fn replace_actor(&mut self, old: EntityId, new: EntityId) {
+        if let Some(job) = self.rows.remove(old) {
+            self.rows.insert(new, job);
+        }
+        for (_, job) in self.rows.iter_mut() {
+            if let Job::Guard { ward } = job && *ward == old {
+                *ward = new;
+            }
+        }
+    }
     pub fn job(&self, id: EntityId) -> Option<&Job> {
         self.rows.get(id)
     }

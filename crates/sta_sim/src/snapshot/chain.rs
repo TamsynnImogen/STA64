@@ -24,8 +24,8 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns (header plus fifty-three records).
-pub(super) const LEN: usize = 54;
+/// Number of segments [`split`] returns (header plus fifty-four records).
+pub(super) const LEN: usize = 55;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -43,6 +43,7 @@ pub(crate) const UPGRADED_ORDNANCE: usize = 42;
 pub(crate) const ALERT_AIM: usize = 43;
 pub(crate) const WORMHOLE_LINKS: usize = 44;
 pub(crate) const REPAIR_MOTIONS: usize = 50;
+pub(crate) const SCRIPT_PAUSE: usize = 52;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -107,6 +108,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<CommandPolicyRec>(&mut rest, &mut out);
     cut::<(bool, u64, Vec<crate::command::Command>)>(&mut rest, &mut out);
     cut::<AlphaParityRec>(&mut rest, &mut out);
+    cut::<crate::ranks::RankProgressRec>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

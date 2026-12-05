@@ -579,6 +579,23 @@ impl Weapons {
         }
     }
 
+    pub(crate) fn promote_attacker(&mut self, old: EntityId, new: EntityId, keep_attack: bool) {
+        let attack = self.attack.remove(old);
+        for (_, target) in self.attack.iter_mut() {
+            if *target == old { *target = new; }
+        }
+        if keep_attack && let Some(target) = attack.filter(|&target| target != old) {
+            self.attack.insert(new, target);
+        }
+        self.retarget_replacement_shots(old, new);
+        for shot in &mut self.shots {
+            if shot.shooter == old { shot.shooter = new; }
+        }
+        for beam in &mut self.beams {
+            if beam.shooter == old { beam.shooter = new; }
+        }
+    }
+
     pub fn attack_of(&self, unit: EntityId) -> Option<EntityId> {
         self.attack.get(unit).copied()
     }

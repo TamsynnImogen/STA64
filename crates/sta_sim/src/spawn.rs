@@ -210,6 +210,9 @@ impl Sim {
     }
 
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
+        if cause == Removal::Exploded && let Some(killer) = by {
+            self.credit_rank_kill(id, killer);
+        }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
             || self.production.has_upgrade_pods(id, &self.units, self.content.as_deref());
@@ -232,6 +235,7 @@ impl Sim {
             return false;
         }
         self.weapons.forget_cannon_progress(id);
+        self.ranks.remove(id);
         self.labels.remove(id);
         self.confinement.remove(id);
         self.perception.remove(id);

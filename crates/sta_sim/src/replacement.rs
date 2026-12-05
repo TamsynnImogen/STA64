@@ -6,7 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
-use crate::world::{Entities, EntityKind, Fnv, Table};
+use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
@@ -119,6 +119,73 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
+        let new_vessel = self.units.get(new).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
+        if matches!(source.kind, EntityKind::Craft | EntityKind::Station) && new_vessel {
+            self.autonomy.copy_to(source.id, new);
+            self.edit_alert(new, self.alert_of(source.id));
+        }
+        let Some(unit) = self.units.get_mut(new) else { return };
+        unit.hull[0] = scaled(source.hull, unit.hull);
+        let old_shields = source.shields.view();
+        let faces = if unit.shields.directional { 4 } else { 1 };
+        for (face, old) in old_shields.iter().take(faces).enumerate() {
+            unit.shields.now[face] = scaled(*old, [unit.shields.now[face], unit.shields.max]);
+        }
+        if let (Some(old), Some(crew)) = (source.crew, &mut unit.crew) {
+            crew[0] = scaled(old, *crew);
+        }
+        if let Some(energy) = energy && let Some(pool) = db.unit(unit.def).and_then(crate::specials::energy_def) {
+            let transferred = scaled(energy, [pool.max, pool.max]);
+            self.specials.set_energy(&self.units, db, new, transferred);
+        }
+    }
+
+    /// Rank promotion replaces one vessel with its authored class, without a
+    /// construction admission or a weapon activation. The clean hook passes
+    /// the current order, name, relative stats and group to its replacement.
+    pub(crate) fn promote_vessel(&mut self, db: &ContentDb, id: EntityId, key: ContentKey) -> Option<EntityId> {
+        let source = self.units.get(id)?.clone();
+        let next = db.unit(key)?;
+        let kind = EntityKind::of_def(next);
+        if kind != source.kind || !matches!(kind, EntityKind::Craft | EntityKind::Station) {
+            return None;
+        }
+        let capacity = db.unit(source.def).and_then(crate::specials::energy_def).map_or(Fixed::ZERO, |pool| pool.max);
+        let energy = self.specials.energy_of(id).unwrap_or(capacity);
+        let new = self.spawn_unqueued_def(key, source.owner, source.pos, source.heading)?;
+        self.copy_replacement_stats(db, &source, new, Some([energy, capacity]));
+        if let Some(race) = self.attrs.race(id).map(str::to_owned) {
+            self.attrs.set_race(new, &race);
+        }
+        if let Some(name) = self.switches.get(id).name {
+            self.apply_switch_edit(&crate::command::Edit::Name(new, name));
+        }
+        if let Some(mode) = self.attack_modes.get(id).copied() {
+            self.attack_modes.insert(new, mode);
+        }
+        if kind == EntityKind::Craft {
+            let vessel = self.units.get_mut(new).expect("newly promoted vessel");
+            vessel.target = source.target;
+            vessel.speed = source.speed;
+            vessel.omega = source.omega;
+            self.movement.transfer_course(id, new);
+            self.groups.replace_member(id, new, &self.units);
+            self.scripted.replace_actor(id, new);
+        }
+        let vessel = self.units.get(new).expect("newly promoted vessel");
+        self.production.replace_rally_entity(id, vessel, db);
+        self.recrew.transfer(id, vessel, db);
+        self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
+        self.dying.replace_attacker(id, new);
+        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        self.retire(id);
+        self.events.push(SimEvent::Replaced { old: id, new, select: true });
+        self.push_build_items(new);
+        Some(new)
+    }
+
     pub(crate) fn order_replacements(
         &mut self, db: &ContentDb, player: PlayerId, ids: &[EntityId], slot: u8, target: Target,
     ) -> bool {
@@ -285,25 +352,7 @@ impl Sim {
                 self.attrs.set_race(new, race);
             }
             if options.transfer_stats {
-                if matches!(source.kind, EntityKind::Craft | EntityKind::Station) && new_vessel {
-                    self.autonomy.copy_to(id, new);
-                    self.edit_alert(new, self.alert_of(id));
-                }
-                if let Some(unit) = self.units.get_mut(new) {
-                    unit.hull[0] = scaled(source.hull, unit.hull);
-                    let old_shields = source.shields.view();
-                    let faces = if unit.shields.directional { 4 } else { 1 };
-                    for (face, old) in old_shields.iter().take(faces).enumerate() {
-                        unit.shields.now[face] = scaled(*old, [unit.shields.now[face], unit.shields.max]);
-                    }
-                    if let (Some(old), Some(new)) = (source.crew, &mut unit.crew) {
-                        new[0] = scaled(old, *new);
-                    }
-                }
-                if !options.reset_energy && let Some(pool) = db.unit(key).and_then(crate::specials::energy_def) {
-                    let transferred = scaled([energy, energy_capacity], [pool.max, pool.max]);
-                    self.specials.set_energy(&self.units, db, new, transferred);
-                }
+                self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
             }
             if options.reset_crew && let Some(crew) = self.units.get_mut(new).and_then(|unit| unit.crew.as_mut()) {
                 crew[0] = crew[1];
