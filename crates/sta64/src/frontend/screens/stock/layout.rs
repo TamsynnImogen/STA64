@@ -3,7 +3,8 @@
 //!
 //! **Evidence.** The stock games draw their menus from the executable (fixed-pixel
 //! dialogs over 800x600 bitmaps); no cfg or sprite file of the install carries their
-//! positions, so nothing here can be read at run time. The numbers marked
+//! positions. The Armada II artwork uses a shared 4:3 canvas for controls and
+//! backdrops. The remaining stock layouts fit a wider box. The numbers marked
 //! [`Grade::Measured`] are the design coordinates Refit (the user's own first-party
 //! mod, `ui/MENUS.md` and its `menus/screens/`) measured on Armada II's running
 //! screens: Game Setup's table, map window and bottom row, and the single player
@@ -24,6 +25,8 @@ use bevy::math::{Rect, Vec2};
 pub const DESIGN: Vec2 = Vec2::new(800.0, 600.0);
 pub const MIN_ASPECT: f32 = 4.0 / 3.0;
 pub const MAX_ASPECT: f32 = 16.0 / 9.0;
+pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
+pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
 
 /// How a region's numbers are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +81,10 @@ pub fn fit_box(avail: Vec2) -> Vec2 {
     let aspect = (avail.x / avail.y).clamp(MIN_ASPECT, MAX_ASPECT);
     let h = avail.y.min(avail.x / aspect);
     Vec2::new((h * aspect).floor(), h.floor())
+}
+
+pub(super) fn art_box(avail: Vec2) -> Vec2 {
+    DESIGN * (avail / DESIGN).min_element()
 }
 
 /// Each control of the stock screens, by what it is.
@@ -135,8 +142,13 @@ pub enum Slot {
     AdvancedClose,
     // Options.
     OptionsTitle,
+    OptionsPageTitle,
     OptionsBody,
     OptionsBack,
+    OptionsEntry(usize),
+    MapPickerList,
+    MapPickerAccept,
+    MapPickerCancel,
 }
 
 /// Seats the Game Setup table has room for.
@@ -210,7 +222,7 @@ pub fn region(slot: Slot) -> Region {
         Slot::Card(1) => m(436.0, 22.0, 310.0, 216.0),
         Slot::Card(2) => a(24.0, 338.0, 330.0, 200.0),
         Slot::Card(_) => a(431.0, 340.0, 322.0, 198.0),
-        Slot::SpBack => a(24.0, 560.0, 200.0, 34.0),
+        Slot::SpBack => a(5.0, 562.0, 192.0, 32.0),
         Slot::SpLoad => a(576.0, 560.0, 200.0, 34.0),
         // Game setup.
         Slot::SetupTitle => a(26.0, 8.0, 750.0, 40.0),
@@ -223,35 +235,86 @@ pub fn region(slot: Slot) -> Region {
         Slot::SeatTeam(i) => row(2, i),
         Slot::RandomColour => a(42.0, 398.0, 100.0, 37.0),
         Slot::Palette(i) => a(150.0 + i as f32 * 12.0, 411.5, 10.0, 10.0),
-        // Map title and preview in the right-hand panel (arranged).
+        // Armada II creates the minimap on the outside edge of the setup dialog
+        // (executable, static). Give the native controls their own column beside it.
         Slot::MapInfo => a(483.0, 76.0, 280.0, 62.0),
-        Slot::Preview => a(483.0, 143.0, 145.0, 145.0),
+        Slot::Preview => a(616.0, 143.0, 152.0, 152.0),
         // Map choices beside the preview; settings below it.
-        Slot::SelectMap => a(634.0, 143.0, 129.0, 37.0),
-        Slot::PreviewVisibility => a(634.0, 181.0, 129.0, 37.0),
-        Slot::StartMarkers => a(634.0, 219.0, 129.0, 37.0),
-        Slot::Fog => a(634.0, 257.0, 129.0, 37.0),
-        Slot::RandomPlacement => a(634.0, 295.0, 129.0, 37.0),
+        Slot::SelectMap => a(479.0, 143.0, 130.0, 37.0),
+        Slot::PreviewVisibility => a(479.0, 181.0, 130.0, 37.0),
+        Slot::StartMarkers => a(479.0, 219.0, 130.0, 37.0),
+        Slot::Fog => a(479.0, 257.0, 130.0, 37.0),
+        Slot::RandomPlacement => a(479.0, 295.0, 130.0, 37.0),
         Slot::Resources => a(483.0, 334.0, 135.0, 37.0),
         Slot::DefaultSettings => a(628.0, 334.0, 135.0, 37.0),
         Slot::SaveSettings => a(483.0, 374.0, 135.0, 37.0),
         Slot::LoadSettings => a(628.0, 374.0, 135.0, 37.0),
         Slot::Advanced => a(483.0, 414.0, 280.0, 37.0),
         // The footer is anchored below both panels.
-        Slot::SetupBack => a(24.0, 554.0, 200.0, 34.0),
-        Slot::Launch => a(576.0, 554.0, 200.0, 34.0),
-        Slot::AdvancedTitle => a(173.0, 117.0, 454.0, 40.0),
+        Slot::SetupBack => a(11.0, 568.0, 192.0, 32.0),
+        Slot::Launch => a(616.0, 568.0, 172.0, 32.0),
+        Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedClose => a(173.0, 439.0, 130.0, 36.0),
-        Slot::AdvancedCancel => a(335.0, 439.0, 130.0, 36.0),
-        Slot::AdvancedDefault => a(497.0, 439.0, 130.0, 36.0),
-        // Options: not measured.
-        Slot::OptionsTitle => a(100.0, 16.0, 600.0, 30.0),
-        Slot::OptionsBody => a(100.0, 60.0, 600.0, 470.0),
-        Slot::OptionsBack => a(24.0, 560.0, 200.0, 34.0),
+        Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
+        Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
+        Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
+        // The Options artwork frames the categories and their settings panel.
+        Slot::OptionsTitle | Slot::OptionsPageTitle => a(100.0, 16.0, 600.0, 30.0),
+        Slot::OptionsBody => a(80.0, 73.0, 640.0, 450.0),
+        Slot::OptionsBack => a(5.0, 562.0, 192.0, 32.0),
+        Slot::OptionsEntry(i) => a(203.0, 178.0 + i as f32 * 64.0, 399.0, 30.0),
+        Slot::MapPickerList => a(216.5, 188.0, 367.0, 219.0),
+        Slot::MapPickerAccept => a(213.5, 416.0, 127.0, 22.0),
+        Slot::MapPickerCancel => a(468.5, 416.0, 127.0, 22.0),
+    }
+}
+
+/// Use the executable's upper setup and footer anchors (static) and the
+/// preview's measured frame. Native controls without stock equivalents fit
+/// between those anchors, including the additional setup actions.
+pub(super) fn armada_ii_region(slot: Slot) -> Region {
+    let seat_y = |i: usize| 88.0 + 20.0 * i as f32;
+    match slot {
+        Slot::SetupTitle => a(300.0, 5.0, 205.0, 21.0),
+        Slot::HeadControl => a(51.0, 52.0, 146.0, 24.0),
+        Slot::HeadSide => a(203.0, 52.0, 115.0, 24.0),
+        Slot::HeadTeam => a(365.0, 52.0, 70.0, 24.0),
+        Slot::SeatColour(i) => a(30.0, seat_y(i) + 3.0, 10.0, 10.0),
+        Slot::SeatControl(i) => a(51.0, seat_y(i), 146.0, 16.0),
+        Slot::SeatSide(i) => a(203.0, seat_y(i), 115.0, 16.0),
+        Slot::SeatTeam(i) => a(365.0, seat_y(i), 70.0, 16.0),
+        Slot::RandomColour => a(49.0, 272.0, 172.0, 18.0),
+        Slot::Palette(i) => a(273.0 + i as f32 * 20.0, 273.0, 16.0, 16.0),
+        Slot::MapInfo => a(496.0, 52.0, 282.0, 24.0),
+        Slot::Preview => m(627.0, 129.0, 155.0, 155.0),
+        Slot::SelectMap => a(496.0, 114.0, 114.0, 22.0),
+        Slot::PreviewVisibility => a(496.0, 145.0, 119.0, 22.0),
+        Slot::StartMarkers => a(496.0, 176.0, 119.0, 22.0),
+        Slot::Fog => a(496.0, 207.0, 119.0, 22.0),
+        Slot::RandomPlacement => a(496.0, 238.0, 119.0, 22.0),
+        Slot::Resources => a(593.0, 335.0, 188.0, 24.0),
+        Slot::DefaultSettings => a(593.0, 370.0, 188.0, 24.0),
+        Slot::SaveSettings => a(593.0, 405.0, 188.0, 24.0),
+        Slot::LoadSettings => a(593.0, 440.0, 188.0, 24.0),
+        Slot::Advanced => a(607.0, 486.0, 160.0, 22.0),
+        Slot::SetupBack => a(11.0, 575.0, 150.0, 22.0),
+        Slot::Launch => a(616.0, 575.0, 172.0, 22.0),
+        Slot::AdvancedTitle => a(190.0, 97.0, 420.0, 26.0),
+        Slot::AdvancedResources => a(175.0, 147.0, 203.0, 34.0),
+        Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
+        Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
+        Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
+        Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
+        Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
+        Slot::AdvancedDefault => a(505.0, 495.0, 125.0, 22.0),
+        Slot::OptionsTitle => a(143.0, 46.0, 514.0, 25.0),
+        Slot::OptionsPageTitle => a(145.0, 46.0, 514.0, 25.0),
+        Slot::OptionsBody => a(140.0, 112.0, 520.0, 406.0),
+        Slot::OptionsBack => a(5.0, 568.0, 150.0, 22.0),
+        _ => region(slot),
     }
 }
 
@@ -304,7 +367,34 @@ mod tests {
         assert!(r(Slot::Launch).min.y >= 550.0);
         // The three table columns retain their arranged panel positions.
         assert_eq!([r(Slot::SeatControl(0)).min.x, r(Slot::SeatSide(0)).min.x, r(Slot::SeatTeam(0)).min.x], COL_X);
-        assert_eq!(region(Slot::Preview).rect(), Rect::new(483.0, 143.0, 628.0, 288.0));
+        let preview = r(Slot::Preview);
+        assert!(r(Slot::SelectMap).max.x <= preview.min.x);
+        assert_eq!(preview.width(), preview.height());
+    }
+
+    #[test]
+    fn armada_ii_controls_fit_the_artwork_at_each_window_aspect() {
+        let slots: Vec<_> = (0..TABLE_ROWS).flat_map(|i| [
+            Slot::SeatColour(i), Slot::SeatControl(i), Slot::SeatSide(i), Slot::SeatTeam(i), Slot::Palette(i),
+        ]).chain([
+            Slot::RandomColour, Slot::MapInfo, Slot::Preview, Slot::SelectMap,
+            Slot::PreviewVisibility, Slot::StartMarkers, Slot::Fog, Slot::RandomPlacement,
+            Slot::Resources, Slot::DefaultSettings, Slot::SaveSettings, Slot::LoadSettings,
+            Slot::Advanced, Slot::SetupBack, Slot::Launch,
+        ]).collect();
+        for avail in [Vec2::new(800.0, 600.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
+            let canvas = art_box(fit_box(avail));
+            assert_eq!(canvas.x / DESIGN.x, canvas.y / DESIGN.y);
+            assert!(canvas.cmple(avail).all());
+            for (i, &slot) in slots.iter().enumerate() {
+                let rect = armada_ii_region(slot).px(canvas);
+                assert!(rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(canvas).all(), "{slot:?}");
+                for &other in &slots[..i] {
+                    let other_rect = armada_ii_region(other).px(canvas);
+                    assert!(rect.intersect(other_rect).is_empty(), "{slot:?} overlaps {other:?}");
+                }
+            }
+        }
     }
 
     #[test]

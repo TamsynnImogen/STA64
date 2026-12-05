@@ -14,8 +14,8 @@ use super::layout::{self, Slot, region};
 use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
-use crate::frontend::screens::view::{Ctx, ScreenRoot, SettingSlider, SettingToggle};
-use crate::frontend::screens::{Act, Col, Screen, SettingKey};
+use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot, SettingSlider, SettingToggle};
+use crate::frontend::screens::{Act, Col, OptionsPage, Screen, SettingKey};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label, slider_focusable, tab_bar, tab_panel};
 
@@ -54,14 +54,17 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
     if let Some(c) = camera {
         root.insert(UiTargetCamera(c));
     }
-    let b = ctx.stock_box;
+    let a2 = ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect);
+    let b = if a2 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
             Screen::Main => super::main_menu::spawn(p, ctx, b),
             Screen::SinglePlayer => single_player(p, ctx, b),
             Screen::Setup => setup(p, ctx, b),
             Screen::Advanced => advanced(p, ctx, b),
-            Screen::Settings => settings(p, ctx, b),
+            Screen::MapSelect => map_picker(p, ctx, b),
+            Screen::Settings => settings(p, ctx, b, None),
+            Screen::SettingsPage(page) => settings(p, ctx, b, Some(page)),
             _ => {}
         });
     });
@@ -71,6 +74,10 @@ type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
 /// `content` in the rectangle `r` (logical px in the box), centred vertically in it.
 fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
+    let justify_content = match slot {
+        Slot::SetupTitle | Slot::OptionsTitle | Slot::AdvancedTitle => JustifyContent::Center,
+        _ => JustifyContent::default(),
+    };
     p.spawn((
         Placed(slot),
         Node {
@@ -80,33 +87,49 @@ fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
             width: Val::Px(r.width()),
             height: Val::Px(r.height()),
             align_items: AlignItems::Center,
+            justify_content,
             ..default()
         },
         children![content],
     ));
 }
 
-/// A kit button of the region's width, with its `act`.
+fn position(ctx: &Ctx, b: Vec2, slot: Slot) -> Rect {
+    if ctx.armada_ii() { layout::armada_ii_region(slot).px(b) } else { region(slot).px(b) }
+}
+
+fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
+    let mut t = t.clone();
+    t.button_h = height;
+    t.text_size = t.text_size.min(height * 0.72);
+    t.micro_size = t.micro_size.min(height * 0.72);
+    t.pad = t.pad.min(height * 0.32);
+    t
+}
+
+/// Artwork-sized controls use the same rectangle for the widget and its hit box.
 fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
-    let r = region(slot).px(b);
-    put(p, slot, r, (kit_button(ctx.theme, text, r.width()), act));
+    let r = position(ctx, b, slot);
+    let theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
+    put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
-    let r = region(slot).px(b);
-    let mut theme = ctx.theme.clone();
+    let r = position(ctx, b, slot);
+    let mut theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
     theme.text_size = theme.micro_size;
     put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
-    let r = region(slot).px(b);
-    put(p, slot, r, disabled_button(ctx.theme, text, r.width()));
+    let r = position(ctx, b, slot);
+    let theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
+    put(p, slot, r, disabled_button(&theme, text, r.width()));
 }
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
 /// They are inert; interactive children are placed separately above them.
-fn frame(p: &mut Box_, r: Rect, colour: Color, border: Color) {
+fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
     p.spawn((
         Pickable::IGNORE,
         Node {
@@ -117,7 +140,7 @@ fn frame(p: &mut Box_, r: Rect, colour: Color, border: Color) {
             ..default()
         },
         BackgroundColor(colour), BorderColor::all(border),
-    ));
+    ))
 }
 
 fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
@@ -132,6 +155,13 @@ fn setup_frames(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let k = b / layout::DESIGN;
     let scaled = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * k.x, y * k.y, (x + w) * k.x, (y + h) * k.y);
     let body = Color::srgba(0.02, 0.025, 0.055, 0.76);
+    if ctx.armada_ii() {
+        for r in [scaled(9.0, 39.0, 454.0, 259.0), scaled(475.0, 42.0, 316.0, 248.0), scaled(585.0, 314.0, 205.0, 236.0)] {
+            frame(p, r, body, ctx.theme.accent2).insert(crate::frontend::campaign::shell_art::ShellFallbackFrame);
+        }
+        return;
+    }
+
     let left_bottom = layout::setup_region(Slot::RandomColour, ctx.draft.seats.len()).y + 56.0;
     frame(p, scaled(24.0, 54.0, 430.0, left_bottom - 54.0), body, ctx.theme.accent2);
     frame(p, scaled(466.0, 54.0, 310.0, 412.0), body, ctx.theme.accent2);
@@ -141,7 +171,7 @@ fn setup_frames(p: &mut Box_, ctx: &Ctx, b: Vec2) {
 
 fn map_preview(p: &mut Box_, ctx: &Ctx, b: Vec2, placed: bool) {
     let t = ctx.theme;
-    let pv = layout::placed_rect(Slot::Preview, b);
+    let pv = if ctx.armada_ii() { position(ctx, b, Slot::Preview) } else { layout::placed_rect(Slot::Preview, b) };
     let mut preview = p.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -189,7 +219,8 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     }
     let load = region(Slot::SpLoad).px(b);
     put(p, Slot::SpLoad, load, (kit_button(ctx.theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
-    act_button(p, ctx, b, Slot::SpBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
+    let back = region(Slot::SpBack).px(b);
+    put(p, Slot::SpBack, back, (kit_button(ctx.theme, &cap(ctx, "previous_menu", "Previous menu"), back.width()), Act::Goto(Screen::Main)));
 }
 
 fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
@@ -207,15 +238,18 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let colours = draft.effective_colours(ctx.data);
     let starts = ctx.data.maps.get(draft.map).map(|m| m.playable_starts()).unwrap_or_default();
 
-    let title = region(Slot::SetupTitle).px(b);
-    put(p, Slot::SetupTitle, title, kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), t.title_size * 1.15, t.title));
+    let title = position(ctx, b, Slot::SetupTitle);
+    let title_size = (t.title_size * 1.15).min(title.height() * 0.86);
+    put(p, Slot::SetupTitle, title, kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title));
     for (slot, text) in [(Slot::HeadControl, tr("Player")), (Slot::HeadSide, tr("Side")), (Slot::HeadTeam, tr("Team"))] {
-        put(p, slot, region(slot).px(b), label(t, &text));
+        put(p, slot, position(ctx, b, slot), label(t, &text));
     }
     for (i, seat) in draft.seats.iter().enumerate().take(layout::TABLE_ROWS) {
-        let at = |slot: Slot| region(slot).px(b);
+        let at = |slot: Slot| position(ctx, b, slot);
+        let field = at(Slot::SeatControl(i));
+        let field_theme = at_height(t, if ctx.armada_ii() { field.height() } else { t.button_h });
         if let Some(start) = starts.get(i) {
-            let chip = layout::placed_rect(Slot::SeatColour(i), b);
+            let chip = if ctx.armada_ii() { at(Slot::SeatColour(i)) } else { layout::placed_rect(Slot::SeatColour(i), b) };
             let colour = colours.owner_colour(PlayerId(start.slot)).unwrap_or(t.text_dim);
             put(p, Slot::SeatColour(i), chip, (
                 Node { width: Val::Px(chip.width()), height: Val::Px(chip.height()), border: UiRect::all(Val::Px(1.0)), ..default() },
@@ -224,24 +258,24 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         }
         let control = control_choices.iter().position(|c| *c == seat.control).unwrap_or(0);
         let r = at(Slot::SeatControl(i));
-        put(p, Slot::SeatControl(i), r, (dropdown(t, &control_refs, control, r.width()), SeatDrop { row: i, col: Col::Control }));
+        put(p, Slot::SeatControl(i), r, (dropdown(&field_theme, &control_refs, control, r.width()), SeatDrop { row: i, col: Col::Control }));
         let side = races.iter().position(|id| id.eq_ignore_ascii_case(&seat.race)).map_or(0, |i| i + 1);
         let r = at(Slot::SeatSide(i));
-        put(p, Slot::SeatSide(i), r, (dropdown(t, &race_refs, side, r.width()), SeatDrop { row: i, col: Col::Race }));
+        put(p, Slot::SeatSide(i), r, (dropdown(&field_theme, &race_refs, side, r.width()), SeatDrop { row: i, col: Col::Race }));
         let r = at(Slot::SeatTeam(i));
         if seat.control == SeatControl::Human || draft.observer_row() == Some(i) {
             let mut choices = team_refs.clone();
             let observer = tr("Observer");
             choices.push(observer.as_str());
             let selected = if draft.observing { choices.len() - 1 } else { usize::from(seat.team) };
-            put(p, Slot::SeatTeam(i), r, (dropdown(t, &choices, selected, r.width()), SeatDrop { row: i, col: Col::Team }));
+            put(p, Slot::SeatTeam(i), r, (dropdown(&field_theme, &choices, selected, r.width()), SeatDrop { row: i, col: Col::Team }));
         } else {
-            put(p, Slot::SeatTeam(i), r, (dropdown(t, &team_refs, usize::from(seat.team), r.width()), SeatDrop { row: i, col: Col::Team }));
+            put(p, Slot::SeatTeam(i), r, (dropdown(&field_theme, &team_refs, usize::from(seat.team), r.width()), SeatDrop { row: i, col: Col::Team }));
         }
     }
-    let random = layout::setup_region(Slot::RandomColour, draft.seats.len()).px(b);
+    let random = if ctx.armada_ii() { position(ctx, b, Slot::RandomColour) } else { layout::setup_region(Slot::RandomColour, draft.seats.len()).px(b) };
     let random_label = cap(ctx, "random_color", "Random Color");
-    let mut compact = t.clone();
+    let mut compact = at_height(t, if ctx.armada_ii() { random.height() } else { t.button_h });
     compact.text_size = compact.micro_size;
     if draft.colour_enabled() {
         put(p, Slot::RandomColour, random, (kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
@@ -250,7 +284,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     }
     let selected = draft.active_swatch(ctx.data);
     for (i, colour) in ctx.data.colours.swatches().into_iter().enumerate() {
-        let r = layout::setup_rect(Slot::Palette(i), b, draft.seats.len());
+        let r = if ctx.armada_ii() { position(ctx, b, Slot::Palette(i)) } else { layout::setup_rect(Slot::Palette(i), b, draft.seats.len()) };
         let edge = if selected == Some(i) { t.accent } else { t.accent2 };
         let mut chip = p.spawn((
             Name::new(trf("Player colour {0}", &[&(i + 1)])),
@@ -264,7 +298,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
 
     // The map window: its labels above the preview, the preview, the settings beside it.
     let map = ctx.data.maps.get(draft.map);
-    let info = region(Slot::MapInfo).px(b);
+    let info = position(ctx, b, Slot::MapInfo);
     put(
         p,
         Slot::MapInfo,
@@ -322,17 +356,22 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     map_preview(p, ctx, b, false);
     let k = b / layout::DESIGN;
     let scaled = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * k.x, y * k.y, (x + w) * k.x, (y + h) * k.y);
-    static_label(p, scaled(27.0, 8.0, 430.0, 40.0), t, tr("Game setup"));
-    static_label(p, scaled(42.0, 75.0, 390.0, 35.0), t, tr("Players"));
-    if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
-        static_label(p, scaled(483.0, 75.0, 280.0, 58.0), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
+    if !ctx.armada_ii() {
+        static_label(p, scaled(27.0, 8.0, 430.0, 40.0), t, tr("Game setup"));
+        static_label(p, scaled(42.0, 75.0, 390.0, 35.0), t, tr("Players"));
     }
-    frame(p, scaled(151.0, 101.0, 498.0, 394.0), t.panel, t.accent);
-    frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel, t.accent2);
-    frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel, t.accent2);
-    static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
-    static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
-    let title = region(Slot::AdvancedTitle).px(b);
+    if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
+        static_label(p, position(ctx, b, Slot::MapInfo), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
+    }
+    frame(p, layout::ADVANCED_PANEL.px(b), t.panel, t.accent)
+        .insert(crate::frontend::campaign::shell_art::AdvancedBackdrop(t.panel));
+    if !ctx.armada_ii() {
+        frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
+        frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
+        static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
+        static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
+    }
+    let title = position(ctx, b, Slot::AdvancedTitle);
     put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
     let (key, fallback) = match ctx.draft.options.starting_resources {
         StartingResources::Normal => ("sr_normal", "Resources: Normal"),
@@ -368,65 +407,141 @@ pub fn preview_dots(ctx: &Ctx) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2) {
+fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
     let t = ctx.theme;
-    let title = region(Slot::OptionsTitle).px(b);
-    put(p, Slot::OptionsTitle, title, kit_text(t, t.caps(&cap(ctx, "options", "Options"), t.caps_titles), t.title_size, t.title));
-    options_body(p, t, ctx.settings, ctx.controls, ctx.options_tab, ctx.graphics, region(Slot::OptionsBody).px(b), Placed(Slot::OptionsBody));
-    act_button(p, ctx, b, Slot::OptionsBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
+    let caption = |page: OptionsPage| {
+        if ctx.armada_ii() {
+            match page {
+                OptionsPage::Graphics => cap(ctx, "graphics", "Graphics Settings"),
+                OptionsPage::Sound => cap(ctx, "sound", "Sound Settings"),
+                OptionsPage::Game => cap(ctx, "game", "Game Settings"),
+                OptionsPage::Controls => page.title(),
+            }
+        } else {
+            page.title()
+        }
+    };
+    let title = page.map_or_else(|| cap(ctx, "options", "Options"), caption);
+    let title_slot = if ctx.armada_ii() && page.is_some() { Slot::OptionsPageTitle } else { Slot::OptionsTitle };
+    let title_rect = position(ctx, b, title_slot);
+    let title_size = t.title_size.min(title_rect.height() * 0.86);
+    put(p, title_slot, title_rect, kit_text(t, t.caps(&title, t.caps_titles), title_size, t.title));
+    let body = position(ctx, b, Slot::OptionsBody);
+    let back = if let Some(page) = page {
+        if ctx.armada_ii() {
+            super::a2_options::page(p, ctx, b, page);
+        } else {
+            p.spawn((Placed(Slot::OptionsBody), options_node(t, body))).with_children(|p| {
+                options_page(p, t, ctx.settings, ctx.controls, ctx.graphics, body.width(), page);
+            });
+        }
+        Screen::Settings
+    } else {
+        if ctx.armada_ii() {
+            // The executable opens Graphics, Sound and Game in this order.
+            // Controls is STA64's own key binding page.
+            for (i, page) in [OptionsPage::Graphics, OptionsPage::Sound, OptionsPage::Game, OptionsPage::Controls].into_iter().enumerate() {
+                act_button(p, ctx, b, Slot::OptionsEntry(i), &caption(page), Act::Goto(Screen::SettingsPage(page)));
+            }
+        } else {
+            p.spawn((Placed(Slot::OptionsBody), Node {
+                align_items: AlignItems::Center,
+                padding: UiRect::top(Val::Px(body.height() * 0.13)),
+                row_gap: Val::Px(t.gap * 2.0),
+                ..options_node(t, body)
+            })).with_children(|p| {
+                for page in OptionsPage::ALL {
+                    p.spawn((kit_button(t, &page.title(), body.width() * 0.55), Act::Goto(Screen::SettingsPage(page))));
+                }
+            });
+        }
+        Screen::Main
+    };
+    act_button(p, ctx, b, Slot::OptionsBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(back));
 }
 
-/// The options panel: the tabs and their sliders and toggles in the rectangle `body` (logical
-/// px in its parent), for the options screen and for the in-game menu (UI-34), which shows the
-/// same panel over a running match. The sliders and toggles carry `SettingSlider` and
-/// `SettingToggle`; `on_settings` writes them to the `Settings` resource, which the settings
-/// store (UI-29) saves. `tab` is the selected tab; `mark` tags the panel's node.
+const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
+    ("Master volume", SettingKey::MasterVolume),
+    ("Music", SettingKey::MusicVolume),
+    ("Effects", SettingKey::EffectsVolume),
+    ("Voices", SettingKey::VoiceVolume),
+];
+
+const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
+
+fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
+    let rect = layout::A2_MAP_PANEL.px(b);
+    frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::campaign::shell_art::ShellFallbackFrame);
+    let r = position(ctx, b, Slot::MapPickerList);
+    let mut theme = ctx.theme.clone();
+    theme.list_row_h = (r.height() / 10.0).max(theme.small_size + 4.0);
+    let (titles, picked) = view::map_choices(ctx);
+    let rows: Vec<_> = titles.iter().map(String::as_str).collect();
+    let list = view::bounded_list(&theme, &rows, picked, ctx.scroll.offset, MapList, Val::Px(r.height()), true);
+    put(p, Slot::MapPickerList, r, list);
+    if picked.is_some() {
+        act_button(p, ctx, b, Slot::MapPickerAccept, &tr("Select map"), Act::TakeMap);
+    } else {
+        off_button(p, ctx, b, Slot::MapPickerAccept, &tr("Select map"));
+    }
+    act_button(p, ctx, b, Slot::MapPickerCancel, &tr("Cancel"), Act::Goto(Screen::Setup));
+}
+
+fn options_node(theme: &crate::ui::theme::Theme, body: Rect) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(body.min.x), top: Val::Px(body.min.y),
+        width: Val::Px(body.width()), height: Val::Px(body.height()),
+        flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap),
+        ..default()
+    }
+}
+
+/// The settings controls are shared with the tabbed panel in the in-game menu.
+fn options_page(
+    p: &mut Box_,
+    t: &crate::ui::theme::Theme,
+    s: &crate::frontend::screens::Settings,
+    controls: &super::controls::ControlsDraft,
+    info: Option<&super::GraphicsInfo>,
+    width: f32,
+    page: OptionsPage,
+) {
+    let mut slider = |name: &str, key: SettingKey| {
+        p.spawn(Node { column_gap: Val::Px(t.gap), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+            r.spawn((Node { width: Val::Px(width * 0.35), ..default() }, children![label(t, &tr(name))]));
+            r.spawn((slider_focusable(t, width * 0.5, 0.0, 100.0, s.number(key).unwrap_or(0.0), 5.0), SettingSlider(key)));
+        });
+    };
+    match page {
+        OptionsPage::Sound => {
+            for (name, key) in SOUND_SLIDERS {
+                slider(name, key);
+            }
+        }
+        OptionsPage::Game => slider(GAME_SLIDER.0, GAME_SLIDER.1),
+        OptionsPage::Graphics => super::graphics::body(p, t, s, &info.cloned().unwrap_or_default(), width),
+        OptionsPage::Controls => super::controls::body(p, t, controls, width),
+    }
+}
+
+/// The tabbed options panel used in the in-game menu.
 #[allow(clippy::too_many_arguments)]
 pub fn options_body(p: &mut Box_, t: &crate::ui::theme::Theme, settings: &crate::frontend::screens::Settings, controls: &super::controls::ControlsDraft, tab: usize, info: Option<&super::GraphicsInfo>, body: Rect, mark: impl Bundle) {
-    let s = settings.clone();
-    let theme = t.clone();
-    let info = info.cloned().unwrap_or_default();
-    let tabs = [tr("Sound"), tr("Game"), tr("Graphics"), tr("Controls")];
-    let tab = tab.min(3);
-    let controls = controls.clone();
-    p.spawn((
-        mark,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(body.min.x),
-            top: Val::Px(body.min.y),
-            width: Val::Px(body.width()),
-            height: Val::Px(body.height()),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(t.gap),
-            ..default()
-        },
-    ))
-    .with_children(move |c| {
-            let refs: Vec<&str> = tabs.iter().map(String::as_str).collect();
-            let shown = |i: usize| if i == tab { Display::Flex } else { Display::None };
-            let bar = c.spawn(tab_bar(&theme, &refs, tab)).id();
-            let slider_row = |c: &mut RelatedSpawnerCommands<ChildOf>, name: &str, key: SettingKey| {
-                let w = body.width() * 0.5;
-                c.spawn(Node { column_gap: Val::Px(theme.gap), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                    r.spawn((Node { width: Val::Px(body.width() * 0.35), ..default() }, children![label(&theme, name)]));
-                    r.spawn((slider_focusable(&theme, w, 0.0, 100.0, s.number(key).unwrap_or(0.0), 5.0), SettingSlider(key)));
-                });
-            };
-            c.spawn(tab_panel(bar, 0)).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap), display: shown(0), ..default() }).with_children(|c| {
-                slider_row(c, &tr("Master volume"), SettingKey::MasterVolume);
-                slider_row(c, &tr("Music"), SettingKey::MusicVolume);
-                slider_row(c, &tr("Effects"), SettingKey::EffectsVolume);
-                slider_row(c, &tr("Voices"), SettingKey::VoiceVolume);
+    let titles = OptionsPage::ALL.map(OptionsPage::title);
+    let refs = titles.each_ref().map(String::as_str);
+    p.spawn((mark, options_node(t, body))).with_children(|p| {
+        let tab = tab.min(refs.len() - 1);
+        let bar = p.spawn(tab_bar(t, &refs, tab)).id();
+        for (index, page) in OptionsPage::ALL.into_iter().enumerate() {
+            p.spawn(tab_panel(bar, index)).insert(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(t.gap),
+                display: if index == tab { Display::Flex } else { Display::None },
+                ..default()
+            }).with_children(|p| {
+                options_page(p, t, settings, controls, info, body.width(), page);
             });
-            c.spawn(tab_panel(bar, 1)).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap), display: shown(1), ..default() }).with_children(|c| {
-                slider_row(c, &tr("Scroll speed"), SettingKey::ScrollSpeed);
-            });
-            c.spawn(tab_panel(bar, 2)).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap), display: shown(2), ..default() }).with_children(|c| {
-                super::graphics::body(c, &theme, &s, &info, body.width());
-            });
-            c.spawn(tab_panel(bar, 3)).insert(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap), display: shown(3), ..default() }).with_children(|c| {
-                super::controls::body(c, &theme, &controls, body.width());
-            });
+        }
     });
 }

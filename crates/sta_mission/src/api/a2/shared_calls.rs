@@ -112,7 +112,6 @@ fn team_arg(c: &crate::api::Ctx, a: &[Arg]) -> Option<sta_core::PlayerId> {
 
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     call(lua, ctx, table, "MuteSounds", "n", None)?;
-    call(lua, ctx, table, "FadeRemove", "", None)?;
     call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s", None)?;
     call(lua, ctx, table, "SetObjectCullingDistance", "n", None)?;
     call(lua, ctx, table, "RestoreObjectCullingDistance", "", None)?;

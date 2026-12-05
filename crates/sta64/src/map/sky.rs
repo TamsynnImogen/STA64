@@ -5,8 +5,94 @@
 //! picture, only what its depth can hide: here it is scaled until all of it lies beyond the starfield.
 //! Within the sky, parts layer by depth; the stock files' blended parts lie inside their opaque ones.
 
-use bevy::math::Vec3;
+use bevy::image::CompressedImageFormats;
+use bevy::prelude::*;
+use bevy::render::renderer::RenderDevice;
+use sta_sim::{SimEvent, present::{Arg, Presentation}};
+
+use super::{BackgroundCube, Catalogue, Sky};
+use crate::render::model_scene::{self, PartCache, SpawnCtx};
+use crate::render::sprites::SpriteTables;
+use crate::render::textures::{Loader, TextureCache};
+use crate::sim_link::SimMsg;
+use crate::viewer::Mounted;
 use sta_assets::model::Model;
+
+/// A named SOD or six numbered textures (the stock Background loader,
+/// executable, static). The point stars belong to a different sky entity.
+pub(super) fn spawn_background(name: &str, catalogue: &mut Catalogue, ctx: &mut SpawnCtx) -> (Entity, String, bool) {
+    let name = name.to_ascii_lowercase();
+    let cube = name.ends_with(".sod").then(|| catalogue.model(ctx.textures.vfs, &name)).flatten();
+    let size = cube.as_ref().map_or(1500.0, |(_, model)| scale(model));
+    let sky = ctx.commands.spawn((
+        Sky, BackgroundCube(name.clone()), Transform::from_scale(Vec3::splat(size)), Visibility::default(),
+    )).id();
+    if let Some((path, model)) = cube {
+        ctx.model_key = format!("sky:{path}");
+        model_scene::spawn(ctx, &model, sky);
+        (sky, path, true)
+    } else {
+        let prefix = name.strip_suffix(".sod").unwrap_or(&name);
+        let count = crate::render::space::sky_faces(ctx.commands, ctx.meshes, ctx.materials, &mut ctx.textures, prefix, sky);
+        (sky, format!("{prefix} ({count}/6 faces)"), count > 0)
+    }
+}
+
+/// Replace just the background cube when A2's script requests new geometry.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_script_background(
+    mut events: MessageReader<SimMsg>,
+    mut commands: Commands,
+    mut catalogue: ResMut<Catalogue>,
+    mut cache: ResMut<TextureCache>,
+    mut parts: ResMut<PartCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    vfs: Res<Mounted>,
+    tables: Res<SpriteTables>,
+    device: Option<Res<RenderDevice>>,
+    backgrounds: Query<(Entity, &BackgroundCube)>,
+) {
+    let name = events.read().filter_map(|SimMsg(event)| {
+        let SimEvent::Present(Presentation::Call { name, args }) = event else { return None };
+        if let ("A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) = (name.as_str(), args.as_slice()) {
+            Some(background)
+        } else {
+            None
+        }
+    }).last();
+    let Some(name) = name.filter(|name| !name.is_empty()) else { return };
+    if backgrounds.iter().any(|(_, current)| current.0.eq_ignore_ascii_case(name)) {
+        return;
+    }
+
+    let formats = device.as_ref().map_or(CompressedImageFormats::NONE, |d| CompressedImageFormats::from_features(d.features()));
+    let (replacement, _, loaded) = spawn_background(name, &mut catalogue, &mut SpawnCtx {
+        commands: &mut commands,
+        meshes: &mut meshes,
+        materials: &mut materials,
+        textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+        team: Color::WHITE,
+        borg: false,
+        sprites: &tables.0,
+        damaged: false,
+        normal_maps: false,
+        parts: Some(&mut parts),
+        model_key: String::new(),
+        unlit: true,
+        scale: 1.0,
+        diffuse_tint: false,
+    });
+    if loaded {
+        for (previous, _) in &backgrounds {
+            commands.entity(previous).despawn();
+        }
+    } else {
+        // Keep the map's sky when the requested art is absent from this mount.
+        commands.entity(replacement).despawn();
+    }
+}
 
 /// The radius of the starfield's sphere.
 pub(super) const STARFIELD_RADIUS: f32 = 100_000.0;

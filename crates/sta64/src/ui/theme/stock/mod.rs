@@ -44,6 +44,7 @@ use bevy::prelude::*;
 
 pub use buttons::{KitLabel, kit_button, kit_toggle};
 pub use checkbox::{Checkbox, CheckboxChanged, checkbox};
+pub(crate) use dropdown::DropdownSkin;
 pub use dropdown::{Dropdown, DropdownChanged, DropdownOption, DropdownPopup, MAX_ROWS, dropdown, popup_of, popup_place};
 pub use focus::{FocusScope, Focusable, KitCapture, KitFocus, KitKey, focus_order, focusable, is_displayed, kit_key, move_focus, press};
 pub use scroll::{ScrollArea, SliderStep, scroll_list, scroll_to_row, slider_focusable};

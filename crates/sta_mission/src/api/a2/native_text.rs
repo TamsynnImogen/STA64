@@ -18,9 +18,8 @@
 //! The final flag starts the message transparent so it fades in, else fully
 //! visible. A title uses the title font and the Federation light-blue colour, a
 //! subtitle the default font and white: client styling, not carried here.
-//! Removal queues `RemoveTitle { id }` plus `Call A2.RemoveTitle|RemoveSubtitle
-//! [Int id, Bool fade]` (true fades the message out, false removes it at
-//! once). The two removal calls have identical bodies. An id that is not (or no
+//! Removal queues an immediate `RemoveTitle` for a false flag. The companion
+//! call tells the client when a true flag starts a fade-out instead. The two removal calls have identical bodies. An id that is not (or no
 //! longer) on screen is ignored, as in the engine: stock scripts remove
 //! titles they may already have removed.
 
@@ -106,7 +105,9 @@ fn remove(lua: &Lua, ctx: &Shared, name: &'static str) -> mlua::Result<mlua::Fun
         let fade = flag(name, &args[1])?;
         let live = u32::try_from(id).is_ok_and(|id| titles(lua, |t| t.live.remove(&id)));
         if live {
-            push(&c, name, Presentation::RemoveTitle { id: id as u32 })?;
+            if !fade {
+                push(&c, name, Presentation::RemoveTitle { id: id as u32 })?;
+            }
             submit(&c, name, vec![Arg::Int(id), Arg::Bool(fade)])?;
         }
         Ok(())

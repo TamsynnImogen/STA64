@@ -565,6 +565,9 @@ pub type MainCamera = (
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
 pub(crate) struct Sky;
 
+#[derive(Component)]
+struct BackgroundCube(String);
+
 /// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
 /// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
 #[derive(Component)]
@@ -730,7 +733,7 @@ impl Plugin for MapPlugin {
                     pause_spin,
                     spin,
                     crate::render::spin::turn,
-                    sky_follows_camera,
+                    (sky::apply_script_background, sky_follows_camera).chain(),
                     hud,
                     hud_toggle,
                     fps,
@@ -982,6 +985,7 @@ fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     limits: Res<CameraLimits>,
+    settings: Option<Res<crate::frontend::screens::Settings>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
@@ -1002,6 +1006,10 @@ fn pan_keys(
     } else {
         [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
     };
+    // Keep the existing camera rate at the default slider value of 50.
+    let rate = |percent: f32| 0.4 + 0.008 * percent.clamp(0.0, 100.0);
+    let mouse_rate = settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
+    let keyboard_rate = settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
     let keyboard_pan = crate::input::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
@@ -1009,13 +1017,13 @@ fn pan_keys(
         let mut d = Vec3::ZERO;
         for (k, v) in pan.into_iter().zip([fwd, -fwd, right, -right]) {
             if keyboard_pan && keys.pressed(k) {
-                d += v;
+                d += v * keyboard_rate;
             }
         }
         if let Some(e) = edge {
-            d += right * e.x + fwd * e.y;
+            d += (right * e.x + fwd * e.y) * mouse_rate;
         }
-        let step = d * o.dist * 0.8 * time.delta_secs();
+        let step = d * o.dist * time.delta_secs();
         o.focus += step;
         o.focus = o.focus.clamp(limits.lo, limits.hi);
         o.dist = if scripted { o.dist.clamp(50.0, limits.max_dist) } else { limits.clamp_dist(o.dist, o.pitch, o.focus.y) };
@@ -1655,50 +1663,26 @@ fn rebuild(
         drawn += 1;
     }
 
-    // Skybox: the BackgroundArt cube SOD, or six prefix faces, unlit, about the camera.
-    let mut sky_note = String::from("none");
-    if !map.background.is_empty() {
-        sky_note = format!("{} (not found)", map.background);
-        let cube = if map.background.to_ascii_lowercase().ends_with(".sod") { catalogue.model(&vfs.0, &map.background) } else { None };
-        if cube.is_none() {
-            let prefix = map.background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
-            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(1500.0)), Visibility::default())).id();
-            let mut loader = Loader {
-                vfs: &vfs.0,
-                cache: &mut cache,
-                images: &mut images,
-                formats,
-            };
-            let faces = crate::render::space::sky_faces(&mut commands, &mut meshes, &mut materials, &mut loader, &prefix, sky);
-            sky_note = format!("{prefix} ({faces}/6 faces)");
-        }
-        if let Some((path, model)) = cube {
-            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(sky::scale(&model))), Visibility::default())).id();
-            let mut ctx = SpawnCtx {
-                commands: &mut commands,
-                meshes: &mut meshes,
-                materials: &mut materials,
-                textures: Loader {
-                    vfs: &vfs.0,
-                    cache: &mut cache,
-                    images: &mut images,
-                    formats,
-                },
-                team: Color::WHITE,
-                borg: false,
-                sprites: &tables.0,
-                damaged: false,
-                normal_maps: false,
-                parts: Some(&mut parts),
-                model_key: format!("sky:{path}"),
-                unlit: true,
-                scale: 1.0,
-                diffuse_tint: false,
-            };
-            model_scene::spawn(&mut ctx, &model, sky);
-            sky_note = path;
-        }
-    }
+    let sky_note = if map.background.is_empty() {
+        String::from("none")
+    } else {
+        sky::spawn_background(&map.background, &mut catalogue, &mut SpawnCtx {
+            commands: &mut commands,
+            meshes: &mut meshes,
+            materials: &mut materials,
+            textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+            team: Color::WHITE,
+            borg: false,
+            sprites: &tables.0,
+            damaged: false,
+            normal_maps: false,
+            parts: Some(&mut parts),
+            model_key: String::new(),
+            unlit: true,
+            scale: 1.0,
+            diffuse_tint: false,
+        }).1
+    };
 
     // Starfield: the map's starfield ODF, `<sprite> = count` and `<sprite>.scale`.
     let mut star_note = format!("{} (not found)", map.starfield_odf);

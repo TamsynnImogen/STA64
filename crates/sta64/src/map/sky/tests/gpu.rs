@@ -3,15 +3,13 @@
 //! The additive sheet must add onto the cube, and neither may hide a star; the cube's corners lie past the
 //! camera's far plane and are drawn all the same.
 //! Needs `STA64_GPU_TESTS=1` and a hardware adapter; skips otherwise. `STA64_GPU_OUT` keeps the frame.
-use super::*;
+use super::{STARFIELD_RADIUS, cube, model, scale, square};
 use crate::render::model_scene::{self, SpawnCtx};
 use crate::render::textures::{Loader, TextureCache};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-// The parent module's `Mesh` is the model's.
-use bevy::prelude::Mesh;
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};

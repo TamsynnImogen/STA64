@@ -16,7 +16,7 @@ fn key(screen: Screen) -> &'static str {
         Screen::Advanced => "advanced",
         Screen::MapSelect => "map_select",
         Screen::MapEditorPicker => "map_editor",
-        Screen::Settings => "settings",
+        Screen::Settings | Screen::SettingsPage(_) => "settings",
         Screen::ModSelect => "mods",
         Screen::Missions => "missions",
         Screen::Briefing => "briefing",

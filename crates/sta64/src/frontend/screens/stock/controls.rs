@@ -6,7 +6,7 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
 use crate::app::AppState;
-use crate::frontend::screens::Screen;
+use crate::frontend::screens::{OptionsPage, Screen};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{
@@ -130,7 +130,7 @@ pub fn update(
     let open = match state.get() {
         AppState::FrontEnd => screen
             .as_deref()
-            .is_some_and(|s| *s.get() == Screen::Settings),
+            .is_some_and(|s| *s.get() == Screen::SettingsPage(OptionsPage::Controls)),
         AppState::InGame => menu
             .as_deref()
             .is_some_and(|m| m.open && m.page == crate::ui::ingame_menu::MenuPage::Options),

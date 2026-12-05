@@ -899,6 +899,104 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missing() {
+    use crate::frontend::screens::{Act, OptionsPage, stock::Placed};
+    use super::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
+    use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
+
+    let dir = authored_mount("setup-options-art", false);
+    let put_bmp = |stem: &str, pixels| {
+        let path = dir.join(format!("{stem}.bmp"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, pixels).unwrap();
+    };
+    // The magenta pixel is a cutout and the black panel pixel keeps its color.
+    let mut setup = bmp_of(3, 1, [100, 80, 50]);
+    setup[54..60].copy_from_slice(&[255, 0, 255, 0, 0, 0]);
+    put_bmp(SETUP_PICTURE, setup);
+    put_bmp(ADVANCED_PICTURE, bmp_of(2, 1, [55, 95, 150]));
+    put_bmp(OPTIONS_PICTURE, bmp_of(2, 1, [70, 110, 90]));
+    put_bmp("bitmaps/multisetup/buttons/footerbutts/launchnorm", bmp_of(2, 1, [120, 130, 140]));
+    put_bmp("bitmaps/sharedbuttons/middlemedium", bmp_of(2, 1, [30, 40, 50]));
+    put_bmp("bitmaps/sharedbuttons/middlemedium_high", bmp_of(2, 1, [70, 80, 90]));
+    let field_stem = |name| format!("bitmaps/multisetup/buttons/opponentbutts/{name}");
+    for (name, rgb) in [
+        ("racebuttnorm", [50, 60, 70]),
+        ("racebutthilit", [70, 80, 90]),
+        ("raceback", [105, 115, 125]),
+        ("raceglow", [150, 175, 200]),
+    ] {
+        put_bmp(&field_stem(name), bmp_of(2, 1, rgb));
+    }
+
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    let pixels = |app: &App, e: Entity| {
+        let image = app.world().get::<ImageNode>(e).unwrap();
+        app.world().resource::<Assets<Image>>().get(&image.image).unwrap().data.clone().unwrap()
+    };
+    let backdrop = |app: &mut App| {
+        app.world_mut().query_filtered::<Entity, With<ShellBackdrop>>().single(app.world()).unwrap()
+    };
+    let advanced_panel = |app: &mut App| {
+        app.world_mut().query_filtered::<Entity, With<AdvancedBackdrop>>().single(app.world()).unwrap()
+    };
+    let placed = |app: &mut App, slot| {
+        app.world_mut().query::<(Entity, &Placed)>().iter(app.world())
+            .find(|(_, p)| p.0 == slot).unwrap().0
+    };
+    go(&mut app, Screen::Setup);
+    let base = backdrop(&mut app);
+    assert_eq!(pixels(&app, base), [0, 0, 0, 0, 0, 0, 0, 255, 100, 80, 50, 255]);
+    assert!(app.world().get::<ImageNode>(base).unwrap().color.alpha() == 1.0);
+    let launch = placed(&mut app, Slot::Launch);
+    let button = app.world().get::<Children>(launch).unwrap()[0];
+    assert_eq!(pixels(&app, button)[..3], [120, 130, 140]);
+    let side = placed(&mut app, Slot::SeatSide(0));
+    let field = app.world().get::<Children>(side).unwrap()[0];
+    assert_eq!(pixels(&app, field)[..3], [50, 60, 70]);
+    kit_click(app.world_mut(), field);
+    settle(&mut app);
+    assert_eq!(pixels(&app, field)[..3], [70, 80, 90]);
+    let popup = app.world_mut().query::<(Entity, &DropdownPopup)>().single(app.world()).unwrap().0;
+    for row in app.world().get::<Children>(popup).unwrap().iter() {
+        let index = app.world().get::<DropdownOption>(row).unwrap().0;
+        assert_eq!(pixels(&app, row)[..3], if index == 0 { [150, 175, 200] } else { [105, 115, 125] });
+    }
+
+
+    go(&mut app, Screen::Advanced);
+    let base = backdrop(&mut app);
+    let panel = advanced_panel(&mut app);
+    let parent = app.world().get::<ChildOf>(panel).unwrap().parent();
+    let title = placed(&mut app, Slot::AdvancedTitle);
+    let order = app.world().get::<Children>(parent).unwrap();
+    let index = |e| order.iter().position(|child| child == e).unwrap();
+    assert!(index(base) < index(panel) && index(panel) < index(title));
+    assert_eq!(pixels(&app, panel)[..3], [55, 95, 150]);
+    assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, Color::NONE);
+    assert!(app.world().get::<Pickable>(panel).is_some_and(|p| !p.should_block_lower && !p.is_hoverable));
+
+    go(&mut app, Screen::Settings);
+    assert_eq!(backdrops(&mut app), vec![(Screen::Settings, [70, 110, 90])]);
+    let route = Act::Goto(Screen::SettingsPage(OptionsPage::Graphics));
+    let graphics = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
+        .find_map(|(e, act)| (*act == route).then_some(e)).unwrap();
+    assert_eq!(pixels(&app, graphics)[..3], [30, 40, 50]);
+    click(app.world_mut(), graphics);
+    settle(&mut app);
+    assert_eq!(backdrops(&mut app), vec![(Screen::SettingsPage(OptionsPage::Graphics), [70, 110, 90])]);
+
+    go(&mut app, Screen::Advanced);
+    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    settle(&mut app);
+    let panel = advanced_panel(&mut app);
+    assert!(app.world().get::<ImageNode>(panel).is_none());
+    assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, app.world().get::<AdvancedBackdrop>(panel).unwrap().0);
+    assert!(backdrops(&mut app).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The gate, per profile: the profile the pictures were read for draws them; the mod family draws them as an interim
 /// (not read for that profile: it follows the stock reading; a later reading changes this on purpose); the first game's
 /// stock profile and STA64's own look do not.

@@ -79,7 +79,7 @@ impl Default for Stored {
     }
 }
 
-const NUMBERS: [&str; 5] = ["master", "music", "effects", "voice", "scroll_speed"];
+const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
 const FLAGS: [&str; 4] = ["fullscreen", "vsync", "show_fps", "cinematic_window"];
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -213,8 +213,11 @@ impl Stored {
         let _ = writeln!(t, "ui_profile = {}", if self.lcars { "lcars" } else { "stock" });
         let _ = writeln!(t, "max_selection = {}", self.max_selection.get());
         let _ = writeln!(t, "intro = {}", self.intro);
-        for (name, key) in [("master", K::MasterVolume), ("music", K::MusicVolume), ("effects", K::EffectsVolume), ("voice", K::VoiceVolume), ("scroll_speed", K::ScrollSpeed)] {
+        for (name, key) in [("master", K::MasterVolume), ("music", K::MusicVolume), ("effects", K::EffectsVolume), ("voice", K::VoiceVolume), ("button_volume", K::ButtonVolume), ("scroll_speed", K::ScrollSpeed)] {
             let _ = writeln!(t, "{name} = {}", st.number(key).unwrap_or(0.0));
+        }
+        if let Some(speed) = st.keyboard_scroll_speed {
+            let _ = writeln!(t, "keyboard_scroll_speed = {speed}");
         }
         for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window)] {
             let _ = writeln!(t, "{name} = {v}");
@@ -247,6 +250,8 @@ fn number_key(name: &str) -> crate::frontend::screens::SettingKey {
         "music" => K::MusicVolume,
         "effects" => K::EffectsVolume,
         "voice" => K::VoiceVolume,
+        "button_volume" => K::ButtonVolume,
+        "keyboard_scroll_speed" => K::KeyboardScrollSpeed,
         _ => K::ScrollSpeed,
     }
 }
@@ -792,6 +797,21 @@ mod tests {
             assert!(warnings.is_empty(), "{warnings:?}");
             assert_eq!(stored.settings.window_size, size);
         }
+    }
+
+    #[test]
+    fn armada_ii_options_read_legacy_scroll_and_persist_separate_levels() {
+        use crate::frontend::screens::SettingKey;
+        let (mut stored, warnings) = Stored::parse("scroll_speed = 62\n");
+        assert!(warnings.is_empty());
+        assert_eq!(stored.settings.number(SettingKey::KeyboardScrollSpeed), Some(62.0));
+        stored.settings.set_number(SettingKey::MouseScrollSpeed, 32.0);
+        stored.settings.set_number(SettingKey::ButtonVolume, 75.0);
+        let (restored, warnings) = Stored::parse(&stored.to_text());
+        assert!(warnings.is_empty());
+        assert_eq!(restored.settings.number(SettingKey::MouseScrollSpeed), Some(32.0));
+        assert_eq!(restored.settings.number(SettingKey::KeyboardScrollSpeed), Some(62.0));
+        assert_eq!(restored.settings.number(SettingKey::ButtonVolume), Some(75.0));
     }
 
     #[test]

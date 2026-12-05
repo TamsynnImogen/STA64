@@ -103,9 +103,9 @@ pub const FADE_Z: i32 = 950;
 
 /// A2's layout space (stock `screenWidth` / `screenHeight` of `gui_glob16x12.cfg`).
 pub const A2_CANVAS: Vec2 = Vec2::new(1600.0, 1200.0);
-/// An A1 title fades in over this many seconds when the script's flag is set (all stock titles set it;
-/// read from the executable, static; the unit of the engine's step is inferred, not measured).
-pub const A1_TITLE_FADE_SECS: f32 = 1.0;
+/// The script title's RGB scale moves by the game's elapsed time per tick.
+/// One second from clear to full colour or back (A1/A2 executables, static).
+const SCRIPT_TITLE_FADE_SECS: f32 = 1.0;
 /// Typed titles (`ShowTitle`, both games) are drawn in this colour, hard-coded in each
 /// executable (read from the executable, static); subtitles are white. Title colour and font should
 /// become profile or mod data (TODO.md).
@@ -312,7 +312,9 @@ pub struct TitleItem {
     pub a1_rect: Option<[f32; 4]>,
     /// An A2 `ShowTitle` / `ShowSubtitle` with a negative x: centred across the screen at `place.at.y`.
     pub centred: bool,
-    /// An A1 title's fade level (RGB scale) when it is held: 0 to 1 over [`A1_TITLE_FADE_SECS`]
+    /// This title follows a stock script's show/remove fade flags.
+    script_fade: bool,
+    /// The fade level (RGB scale) when the title is held: 0 to 1 over [`SCRIPT_TITLE_FADE_SECS`]
     /// while it fades in (the script's flag), then held; `age` counts seconds into the fade in.
     pub age: f32,
     /// Seconds since `RemoveTitle(id, true)` began the fade out, which takes the level down at
@@ -321,9 +323,12 @@ pub struct TitleItem {
 }
 
 impl TitleItem {
-    /// The colour scale of an A1 title now: the fade in's level less what the fade out took.
+    /// The fade-in level less what the fade-out has taken.
     pub fn level(&self) -> f32 {
-        (self.age.min(A1_TITLE_FADE_SECS) / A1_TITLE_FADE_SECS - self.out.unwrap_or(0.0) / A1_TITLE_FADE_SECS).max(0.0)
+        if !self.script_fade {
+            return 1.0;
+        }
+        (self.age.min(SCRIPT_TITLE_FADE_SECS) / SCRIPT_TITLE_FADE_SECS - self.out.unwrap_or(0.0) / SCRIPT_TITLE_FADE_SECS).max(0.0)
     }
 }
 
@@ -370,11 +375,11 @@ impl Titles {
         }
         self.items.retain(|t| t.left.is_none_or(|l| l > 0.0));
         self.dirty |= n != self.items.len();
-        for t in self.items.iter_mut().filter(|t| t.a1_rect.is_some()) {
+        for t in self.items.iter_mut().filter(|t| t.script_fade) {
             if let Some(o) = &mut t.out {
                 *o += dt;
                 self.dirty = true;
-            } else if t.age < A1_TITLE_FADE_SECS {
+            } else if t.age < SCRIPT_TITLE_FADE_SECS {
                 t.age += dt;
                 self.dirty = true;
             }
@@ -519,6 +524,7 @@ pub(crate) fn consume(
                 left: seconds.map(|s| s.to_f32()),
                 a1_rect: None,
                 centred: false,
+                script_fade: false,
                 age: 0.0,
                 out: None,
             }),
@@ -557,7 +563,7 @@ pub(crate) fn consume(
                 if let [Arg::Int(id), Arg::Text(text), x, y, secs, _] = args.as_slice()
                     && let (Some(x), Some(y), Some(secs), Ok(id)) = (num(x), num(y), num(secs), u32::try_from(*id))
                 {
-                    titles.add(TitleItem { id, text: text_of(strings.as_deref(), text), subtitle, place: Place { canvas: A2_CANVAS, at: Vec2::new(x, y) }, left: (secs > 0.0).then_some(secs), a1_rect: None, centred: false, age: 0.0, out: None });
+                    titles.add(TitleItem { id, text: text_of(strings.as_deref(), text), subtitle, place: Place { canvas: A2_CANVAS, at: Vec2::new(x, y) }, left: (secs > 0.0).then_some(secs), a1_rect: None, centred: false, script_fade: false, age: 0.0, out: None });
                 } else {
                     unhandled.note(name);
                 }
@@ -571,26 +577,40 @@ pub(crate) fn consume(
                     t.place = Place { canvas: A1_CANVAS, at: Vec2::new(x, y) };
                     if let [_, _, _, Arg::Int(w), Arg::Int(h), flag] = args.as_slice() {
                         t.a1_rect = Some([x, y, *w as f32, *h as f32]);
+                        t.script_fade = true;
                         // The flag: fade in over a second (true) or show at once (false).
-                        t.age = if matches!(flag, Arg::Bool(false)) { A1_TITLE_FADE_SECS } else { 0.0 };
+                        t.age = if matches!(flag, Arg::Bool(false)) { SCRIPT_TITLE_FADE_SECS } else { 0.0 };
                     }
                     titles.dirty = true;
                 } else {
                     unhandled.note(name);
                 }
             }
-            // A2 `ShowTitle(id, x, y, fade)` / `ShowSubtitle`, queued after the typed title with its id:
-            // the canvas place; a negative x is centred (read from the executable, static). The
-            // fade flag and the title font are not applied (not measured); wrapped lines
-            // of a centred title are not re-centred; the title layer is under the fade overlay.
+            // Native A2 shows scale RGB up from zero when the flag is true
+            // and begin at full colour otherwise (OverlayText, executable, static).
             Presentation::Call { name, args } if name == "A2.ShowTitle" || name == "A2.ShowSubtitle" => {
-                if let [Arg::Int(id), x, y, ..] = args.as_slice()
+                if let [Arg::Int(id), x, y, Arg::Bool(fade_in)] = args.as_slice()
                     && let (Some(x), Some(y), Ok(id)) = (num(x), num(y), u32::try_from(*id))
                     && let Some(t) = titles.items.iter_mut().find(|t| t.id == id)
                 {
                     t.centred = x < 0.0;
                     t.place = Place { canvas: A2_CANVAS, at: Vec2::new(x.max(0.0), y) };
+                    t.script_fade = true;
+                    t.age = if *fade_in { 0.0 } else { SCRIPT_TITLE_FADE_SECS };
                     titles.dirty = true;
+                } else {
+                    unhandled.note(name);
+                }
+            }
+            Presentation::Call { name, args } if name == "A2.RemoveTitle" || name == "A2.RemoveSubtitle" => {
+                if let [Arg::Int(id), Arg::Bool(fade_out)] = args.as_slice()
+                    && let Ok(id) = u32::try_from(*id)
+                {
+                    if *fade_out {
+                        titles.fade_out(id);
+                    } else {
+                        titles.remove(id);
+                    }
                 } else {
                     unhandled.note(name);
                 }
@@ -604,6 +624,12 @@ pub(crate) fn consume(
                     unhandled.note(name);
                 }
             }
+            Presentation::Call { name, args } if name == "A2.FadeRemove" && args.is_empty() => {
+                *fade = FadeState::default();
+            }
+            // MapPlugin swaps the background cube while leaving the point stars alone.
+            Presentation::Call { name, args } if name == "A2.Starfield_Load_Background_Geometry"
+                && matches!(args.as_slice(), [Arg::Text(_)]) => {}
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
@@ -905,27 +931,26 @@ fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Tit
     for t in &titles.items {
         let size = if t.subtitle { theme.text_size } else { theme.heading_size };
         let p = t.place;
-        let colour = title_colour(t.subtitle);
+        let [r, g, bl] = title_colour(t.subtitle).map(|c| c * t.level());
+        let colour = Color::srgb(r, g, bl);
         if let Some(rect) = t.a1_rect {
             let at = a1_title_at(rect, &t.text);
-            let b = t.level();
-            let [r, g, bl] = title_colour(t.subtitle).map(|c| c * b);
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Vh(at.x / A1_CANVAS.y * 100.0), top: Val::Vh(at.y / A1_CANVAS.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(r, g, bl), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
             ));
             continue;
         }
         if t.centred {
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Percent(0.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, top: Val::Percent(p.at.y / p.canvas.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(colour[0], colour[1], colour[2]), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
             ));
             continue;
         }
         commands.entity(root).with_child((
             Node { position_type: PositionType::Absolute, left: Val::Percent(p.at.x / p.canvas.x * 100.0), top: Val::Percent(p.at.y / p.canvas.y * 100.0), max_width: Val::Percent(80.0), ..default() },
-            children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(colour[0], colour[1], colour[2]), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+            children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
         ));
     }
 }
@@ -1440,6 +1465,41 @@ mod tests {
         assert!(!t.items[1].centred);
         assert_eq!(t.items[1].place.at, Vec2::new(100.0, 120.0));
         assert_eq!(app.world().resource::<Unhandled>().count("A2.ShowTitle"), 0);
+    }
+
+    #[test]
+    fn native_a2_titles_fade_in_and_fade_out_when_requested() {
+        let mut app = app();
+        frozen(&mut app);
+        send(&mut app, Presentation::Title { id: 1, text: "Caption".into(), subtitle: true, seconds: None });
+        send(&mut app, Presentation::Call {
+            name: "A2.ShowSubtitle".into(),
+            args: vec![Arg::Int(1), Arg::Int(-1), Arg::Int(100), Arg::Bool(true)],
+        });
+        assert_eq!(app.world().resource::<Titles>().items[0].level(), 0.0);
+        step(&mut app, 0.5);
+        assert!((app.world().resource::<Titles>().items[0].level() - 0.5).abs() < 0.001);
+        frozen(&mut app);
+        send(&mut app, Presentation::Call {
+            name: "A2.RemoveSubtitle".into(),
+            args: vec![Arg::Int(1), Arg::Bool(true)],
+        });
+        assert_eq!(app.world().resource::<Titles>().items.len(), 1);
+        step(&mut app, 0.25);
+        assert!((app.world().resource::<Titles>().items[0].level() - 0.25).abs() < 0.001);
+        step(&mut app, 0.3);
+        assert!(app.world().resource::<Titles>().items.is_empty());
+    }
+
+    #[test]
+    fn a2_fade_remove_clears_a_held_fade_without_leaving_the_shot() {
+        let mut app = app();
+        frozen(&mut app);
+        send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+        send(&mut app, Presentation::Fade { out: true, seconds: Fixed::ZERO, rgb: [0; 3] });
+        send(&mut app, Presentation::Call { name: "A2.FadeRemove".into(), args: vec![] });
+        assert_eq!(app.world().resource::<FadeState>().alpha, 0.0);
+        assert!(app.world().resource::<CineractiveState>().on);
     }
 
     #[test]

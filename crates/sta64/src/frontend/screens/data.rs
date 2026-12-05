@@ -693,7 +693,10 @@ pub enum SettingKey {
     MusicVolume,
     EffectsVolume,
     VoiceVolume,
+    ButtonVolume,
     ScrollSpeed,
+    MouseScrollSpeed,
+    KeyboardScrollSpeed,
     Fullscreen,
     Vsync,
     ShowFps,
@@ -767,7 +770,10 @@ pub struct Settings {
     pub music: f32,
     pub effects: f32,
     pub voice: f32,
+    pub button_volume: f32,
     pub scroll_speed: f32,
+    /// When absent, the stored scroll speed controls both forms of camera movement.
+    pub keyboard_scroll_speed: Option<f32>,
     pub window_size: WindowSize,
     pub fullscreen: bool,
     pub vsync: bool,
@@ -799,7 +805,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, scroll_speed: 50.0, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true }
     }
 }
 
@@ -810,7 +816,9 @@ impl Settings {
             SettingKey::MusicVolume => self.music,
             SettingKey::EffectsVolume => self.effects,
             SettingKey::VoiceVolume => self.voice,
-            SettingKey::ScrollSpeed => self.scroll_speed,
+            SettingKey::ButtonVolume => self.button_volume,
+            SettingKey::ScrollSpeed | SettingKey::MouseScrollSpeed => self.scroll_speed,
+            SettingKey::KeyboardScrollSpeed => self.keyboard_scroll_speed.unwrap_or(self.scroll_speed),
             SettingKey::GraphicsDetail => return self.graphics_detail.map(f32::from),
             _ => return None,
         })
@@ -841,7 +849,13 @@ impl Settings {
             SettingKey::MusicVolume => self.music = v,
             SettingKey::EffectsVolume => self.effects = v,
             SettingKey::VoiceVolume => self.voice = v,
+            SettingKey::ButtonVolume => self.button_volume = v,
             SettingKey::ScrollSpeed => self.scroll_speed = v,
+            SettingKey::MouseScrollSpeed => {
+                self.keyboard_scroll_speed.get_or_insert(self.scroll_speed);
+                self.scroll_speed = v;
+            }
+            SettingKey::KeyboardScrollSpeed => self.keyboard_scroll_speed = Some(v),
             _ => {}
         }
     }
