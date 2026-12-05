@@ -592,6 +592,8 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
     let builder = feed.def(b);
     items
         .iter()
+        .filter(|it| !(feed.view.allied_repair_yards.binary_search(&b.id).is_ok()
+            && builder.and_then(|def| def.repair.allied_upgrade.as_deref()) == Some(it.odf.as_str())))
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
             let site = builder.zip(definition).is_some_and(|(b, product)| EntityKind::build_requires_site(b, product));

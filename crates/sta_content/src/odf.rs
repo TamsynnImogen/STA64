@@ -315,10 +315,10 @@ pub(crate) fn resolve_for_profile(name: &str, profile: Profile, loader: &mut Loa
 /// duplicate precedence. Stock Armada II 1.1 keeps each file's first
 /// assignment (measured, #1069).
 pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Loader<'_>) -> std::result::Result<Odf, sta_odf::OdfError> {
-    let policy = if profile == Profile::Sta2Classic {
-        sta_odf::LookupPolicy::ExactFirst
-    } else {
-        sta_odf::LookupPolicy::Exact
+    let policy = match profile {
+        Profile::Sta2Classic => sta_odf::LookupPolicy::ExactFirst,
+        Profile::FleetOps4 => sta_odf::LookupPolicy::FirstDefinition,
+        _ => sta_odf::LookupPolicy::Exact,
     };
     sta_odf::resolve_layered_with_policy(name, policy, loader)
 }

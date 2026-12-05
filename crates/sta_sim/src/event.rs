@@ -8,7 +8,7 @@
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 pub use crate::command::Target;
 
@@ -28,6 +28,10 @@ pub enum Removal {
     /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
     /// site, a production child): no explosion of its own.
     Removed,
+    /// A single-use Fleet Operations construction yard shed its hull in pieces.
+    YardFragmented,
+    /// A single-use Fleet Operations construction yard was disassembled.
+    YardDisassembled,
 }
 
 /// Something that happened in a tick.
@@ -107,6 +111,8 @@ pub enum SimEvent {
     WeaponFireSound { shooter: EntityId, weapon: ContentKey },
     /// A Fleet Operations vessel reached its next class through experience.
     RankPromoted { id: EntityId, owner: PlayerId },
+    /// A Fleet Operations detector marks the position on its owner's minimap.
+    CloakPing { owner: PlayerId, at: Vec3, radius: Fixed, shrink: Fixed, color: [Fixed; 3], ticks: Tick },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

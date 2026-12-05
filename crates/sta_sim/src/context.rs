@@ -94,14 +94,17 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
 /// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
-        let friendly = if db.profile() == sta_content::Profile::Sta1Classic {
-            is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player)
-        } else {
-            yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team)
+        let Some(def) = db.unit(yard.def) else { return false };
+        let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
+        let friendly = match db.profile() {
+            sta_content::Profile::Sta1Classic => mutual(),
+            sta_content::Profile::FleetOps4 => yard.owner == player || mutual()
+                && view.allied_repair_yards.binary_search(&target).is_ok(),
+            _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
         };
         friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
             && yard.progress.is_none_or(|p| p >= Fixed::ONE)
-            && db.unit(yard.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile()))
+            && EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile())
     })
 }
 

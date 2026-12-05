@@ -265,6 +265,23 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     });
     d.repair.can_shipyard_repair = r.flag("canShipyardRepair");
     d.repair.repairs_shields = r.flag("repairsShields");
+    if class.eq_ignore_ascii_case("shipyard") {
+        d.repair.allied_upgrade = r.text("alliedRepairUpgrade").map(|name| crate::odf::stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
+    }
+    if class.eq_ignore_ascii_case("fighter") {
+        d.fighter = Some(crate::def::FighterDef {
+            carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
+            operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
+            clears_fog: r.flag("clearsFog").or_else(|| r.flag("clearFog")).unwrap_or(true),
+        });
+    }
+    if class.eq_ignore_ascii_case("buildyard") {
+        d.yard_vanish = odf.i64("vanishEffect").and_then(|mode| u8::try_from(mode).ok()).unwrap_or(0);
+    }
+    if class.eq_ignore_ascii_case("pod") {
+        d.yard_research = r.flag("isResearchedByYard") == Some(true);
+    }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
     d.repair.decommission_facility = r.flag("decommissionFacility");

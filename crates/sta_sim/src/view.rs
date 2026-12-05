@@ -19,6 +19,7 @@ use crate::event::SimEvent;
 /// The world after a tick.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct WorldView {
+    pub allied_repair_yards: Vec<EntityId>,
     /// Native presentation metadata, never a substitute for gameplay state.
     #[serde(default)]
     pub appearance: crate::appearance::AppearanceView,

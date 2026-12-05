@@ -205,6 +205,8 @@ pub struct RepairDef {
     /// `repairsShields` (FO/Roots repair ships): the beam also restores shields. `None` when
     /// absent.
     pub repairs_shields: Option<bool>,
+    /// Fleet Operations 4 research project which opens this yard to allies.
+    pub allied_upgrade: Option<String>,
     /// SIM-45: `recyclesInPlace` (a unit decommissioned where it stands).
     pub recycles_in_place: Option<bool>,
     /// SIM-45: `decommissionFacility` (a yard that takes decommissioned ships).
@@ -431,6 +433,9 @@ pub struct SelfDestructBlast {
 
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub fighter: Option<FighterDef>,
+    pub yard_vanish: u8,
+    pub yard_research: bool,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     /// ODF name without extension; the definition's name in the database.
@@ -639,6 +644,13 @@ pub struct UnitDef {
     pub raw: Arc<sta_odf::Odf>,
 }
 
+#[derive(Debug, Clone)]
+pub struct FighterDef {
+    pub carriers: Lookup,
+    pub operation_range: Fixed,
+    pub clears_fog: bool,
+}
+
 /// Craft and object stat keys (CON-55), each `None` (a list: empty) when the
 /// ODF does not set it. The key names and value types are read from the stock
 /// executables, static; nothing here is measured. Not yet applied by the sim.
@@ -820,6 +832,9 @@ impl UnitDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         UnitDef {
+            fighter: None,
+            yard_vanish: 0,
+            yard_research: false,
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
@@ -990,9 +1005,41 @@ pub enum A2Effect {
     TractorBeam(Fixed),
     DeathChant { fire: Fixed, repair: Fixed, turn: Fixed, damage: Fixed, speed: Fixed, hit: Fixed },
     Stock(crate::stock_special::StockSpecial),
+    FleetOps(FleetSpecial),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FleetSpecial {
+    pub kind: FleetSpecialKind,
+    pub cost: [Fixed; 4],
+    pub crew_cost: Fixed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FleetSpecialKind {
+    Sleeper { award_xp: bool },
+    Sabotage { probability: Fixed, award_xp: bool },
+    Ram { probability: Fixed },
+    Detector { radius: Fixed, shrink: Fixed, color: [Fixed; 3] },
+    Repair,
+    CloakControl(FleetCloak),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FleetCloak {
+    pub initial: bool,
+    pub phase: bool,
+    pub disable_shields: bool,
+    pub shield_delay: Tick,
+    pub disable_weapons: bool,
+    pub drain: Fixed,
 }
 
 impl A2Effect {
+    pub fn is_ram(self) -> bool {
+        matches!(self, Self::FleetOps(FleetSpecial { kind: FleetSpecialKind::Ram { .. }, .. }))
+    }
+
     pub fn sustained_beam(self) -> bool {
         matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator(_) | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_)
             | Self::Stock(crate::stock_special::StockSpecial::Beam { .. }))
@@ -1089,6 +1136,11 @@ pub struct WeaponDef {
     pub ordnance_defence_targets: Option<Lookup>,
     /// Indexed reloads used by a Fleet Operations CannonImp mount.
     pub cannon_cycle: Option<CannonCycleDef>,
+    pub cannon_targets: Option<CannonTargets>,
+    pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    pub fleet_cloak: Option<FleetCloak>,
+    pub fleet_cloak_reveal: Tick,
+    pub preserve_status: bool,
     /// `activateOnTeamChange` (an FO mod key, default 0): the weapon's special
     /// is engaged for its new owner after a completed team change (SIM-29).
     pub activate_on_team_change: bool,
@@ -1215,6 +1267,32 @@ pub struct CannonCycleDef {
     pub delays: Vec<Tick>,
     pub repeat_at: usize,
     pub ready_idle_reset: Tick,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CannonTargets {
+    pub base: i32,
+    pub extra: u32,
+    pub primary: bool,
+    pub repeat_targets: bool,
+    pub self_target: bool,
+    pub closest: bool,
+    pub relation: u8,
+    pub invalid: u8,
+    pub cloaked: u8,
+}
+
+/// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UniOrdnanceDef {
+    pub damage_mode: i32,
+    pub rolls: u16,
+    pub effects: [(Lookup, Lookup); 11],
+    pub drain_rates: [Fixed; 4],
+    pub extra_weapon: Option<String>,
+    pub extra_timer_reset: bool,
+    pub boarding_rate: Fixed,
+    pub boarding_subtract: bool,
 }
 
 /// The rows of a [`Lookup`]: `(name, value)` in file order.
@@ -1514,6 +1592,11 @@ impl WeaponDef {
             ordnance_name: None,
             ordnance_defence_targets: None,
             cannon_cycle: None,
+            cannon_targets: None,
+            uni_ordnance: None,
+            fleet_cloak: None,
+            fleet_cloak_reveal: 0,
+            preserve_status: false,
             activate_on_team_change: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,

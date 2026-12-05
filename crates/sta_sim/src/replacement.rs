@@ -119,6 +119,24 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
+        if db.profile() != sta_content::Profile::FleetOps4 { return; }
+        let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
+        let mut used = vec![false; old_def.hardpoints.len()];
+        for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
+            if !db.weapon(new_mount.weapon.key).is_some_and(|weapon| weapon.preserve_status) { continue; }
+            let Some(from) = old_def.hardpoints.iter().enumerate()
+                .position(|(i, mount)| !used[i] && mount.weapon.key == new_mount.weapon.key) else { continue };
+            used[from] = true;
+            self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
+            let special_slot = |def, mount| specials_indexed(db, def)
+                .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+            if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
+                self.specials.copy_preserved_a2(source.id, new, from, to);
+            }
+        }
+    }
+
     fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
         let new_vessel = self.units.get(new).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
         if matches!(source.kind, EntityKind::Craft | EntityKind::Station) && new_vessel {
@@ -154,6 +172,7 @@ impl Sim {
         let capacity = db.unit(source.def).and_then(crate::specials::energy_def).map_or(Fixed::ZERO, |pool| pool.max);
         let energy = self.specials.energy_of(id).unwrap_or(capacity);
         let new = self.spawn_unqueued_def(key, source.owner, source.pos, source.heading)?;
+        self.copy_preserved_weapons(db, &source, new);
         self.copy_replacement_stats(db, &source, new, Some([energy, capacity]));
         if let Some(race) = self.attrs.race(id).map(str::to_owned) {
             self.attrs.set_race(new, &race);
@@ -180,6 +199,7 @@ impl Sim {
         self.dying.replace_attacker(id, new);
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        self.fleet_ops4.replace_carrier(id, new);
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
@@ -344,6 +364,7 @@ impl Sim {
                 at
             };
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, source.heading) else { continue };
+            self.copy_preserved_weapons(db, &source, new);
             self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
             let new_vessel = self.units.get(new).is_some_and(|unit| {
                 matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
@@ -397,6 +418,7 @@ impl Sim {
             if self.units.get(last).is_some_and(|unit| unit.kind == EntityKind::Craft) {
                 self.weapons.retarget_replacement_shots(id, last);
             }
+            self.fleet_ops4.replace_carrier(id, last);
             self.retire(id);
         }
         // Mode 0 transfers an existing selection to the first result. Mode 2

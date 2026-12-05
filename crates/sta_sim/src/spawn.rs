@@ -176,6 +176,7 @@ impl Sim {
         self.register_lifecycle(id);
         self.default_autonomy(id);
         self.default_alert(id);
+        self.register_fleet_cloak(id);
         Some(id)
     }
 
@@ -201,6 +202,17 @@ impl Sim {
     /// ([`Removal::Removed`]): a script's removal call, or what goes with its holder.
     pub fn despawn_removed(&mut self, id: EntityId) -> bool {
         self.despawn_as(id, None, Removal::Removed)
+    }
+
+    pub(crate) fn finish_replaced_builder(&mut self, id: EntityId) {
+        let vanish = self.units.get(id).and_then(|unit| self.content.as_deref().and_then(|db| {
+            db.unit(unit.def).filter(|def| db.is_single_use_yard(def)).map(|def| def.yard_vanish)
+        }));
+        match vanish {
+            Some(0) => { self.despawn_as(id, None, Removal::YardFragmented); }
+            Some(1) => { self.despawn_as(id, None, Removal::YardDisassembled); }
+            _ => { self.retire(id); }
+        }
     }
 
     /// How a unit destroyed now leaves: decommissioned while its order runs (the original
@@ -236,6 +248,7 @@ impl Sim {
         }
         self.weapons.forget_cannon_progress(id);
         self.ranks.remove(id);
+        self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.confinement.remove(id);
         self.perception.remove(id);

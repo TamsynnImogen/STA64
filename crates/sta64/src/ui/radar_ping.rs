@@ -37,6 +37,7 @@ struct Ping {
     step: f64,
     /// Seconds into the current step.
     into: f64,
+    color: Color,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -82,7 +83,7 @@ fn ping_of(args: &[Arg], link: Option<&SimLink>, paths: &ScenePaths) -> Option<P
     };
     let radius = u32::try_from(*radius).ok().filter(|r| *r > 0)?;
     let step = f64::from(step.to_f32());
-    (step > 0.0).then_some(Ping { at, radius, step, into: 0.0 })
+    (step > 0.0).then_some(Ping { at, radius, step, into: 0.0, color: Color::WHITE })
 }
 
 fn update(
@@ -95,6 +96,20 @@ fn update(
     pings.advance(clock.map_or(0.0, |c| c.now()));
     let none = ScenePaths::default();
     for SimMsg(e) in events.read() {
+        if let SimEvent::CloakPing { owner, at, radius, shrink, color, ticks } = e {
+            if link.as_ref().is_some_and(|link| link.player() == *owner) && *ticks > 0 && *radius > sta_core::Fixed::ZERO {
+                let radius = radius.to_f32().ceil().min(GRID as f32) as u32;
+                let duration = *ticks as f64 / f64::from(sta_core::TICK_HZ);
+                let step = if *shrink > sta_core::Fixed::ZERO {
+                    f64::from(shrink.to_f32()).max(duration / f64::from(radius))
+                } else {
+                    duration / f64::from(radius)
+                };
+                let [red, green, blue] = color.map(sta_core::Fixed::to_f32);
+                pings.list.push(Ping { at: Vec2::new(at.x.to_f32(), at.z.to_f32()), radius, step, into: 0.0, color: Color::srgb(red, green, blue) });
+            }
+            continue;
+        }
         let SimEvent::Present(Presentation::Call { name, args }) = e else { continue };
         if name == "A1.MinimapMessage" {
             pings.list.extend(ping_of(args, link.as_deref(), paths.as_deref().unwrap_or(&none)));
@@ -140,12 +155,12 @@ fn draw(
     state: Res<RadarState>,
     square: Query<(Entity, &Node), (With<RadarSquare>, Without<RadarPing>)>,
     drawn: Query<(Entity, &ChildOf), With<RadarPing>>,
-    mut last: Local<Vec<Line>>,
+    mut last: Local<Vec<(Line, Color)>>,
 ) {
     let target = square.single().ok().zip(state.map);
     let side = target.map_or(Vec2::splat(RADAR_SIDE), |((_, node), _)| square_inner(node));
-    let lines: Vec<Line> = target.map_or_else(Vec::new, |(_, map)| {
-        pings.list.iter().flat_map(|p| outline(map.to_square(p.at) * side, p.radius, side)).collect()
+    let lines: Vec<(Line, Color)> = target.map_or_else(Vec::new, |(_, map)| {
+        pings.list.iter().flat_map(|p| outline(map.to_square(p.at) * side, p.radius, side).map(|line| (line, p.color))).collect()
     });
     // A rebuilt square has lost its lines.
     let kept = drawn.iter().filter(|(_, parent)| target.is_some_and(|((e, _), _)| parent.parent() == e)).count();
@@ -157,7 +172,7 @@ fn draw(
     }
     if let Some(((square, _), _)) = target {
         let width = side.x / GRID as f32;
-        for &(a, b) in &lines {
+        for &((a, b), color) in &lines {
             let (mid, d) = ((a + b) / 2.0, b - a);
             commands.spawn((
                 RadarPing,
@@ -170,7 +185,7 @@ fn draw(
                     ..default()
                 },
                 UiTransform::from_rotation(Rot2::radians(d.y.atan2(d.x))),
-                BackgroundColor(Color::WHITE),
+                BackgroundColor(color),
                 ZIndex(LAYER),
                 Pickable::IGNORE,
                 ChildOf(square),

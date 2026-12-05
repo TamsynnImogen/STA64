@@ -164,6 +164,18 @@ pub(crate) fn build_allowed(
 ) -> bool {
     let Some(b) = sim.units.get(builder) else { return false };
     let definition = db.unit(b.def);
+    if db.profile() == sta_content::Profile::FleetOps4 && let Some(def) = definition {
+        if def.repair.allied_upgrade.as_deref() == db.name(what) && def.repair.allied_upgrade.is_some()
+            && (sim.fleet_ops4.ally_yards.contains(&builder) || sim.production.queue(builder).iter().any(|&(key, _)| key == what))
+        {
+            return false;
+        }
+        if sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
+            && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
+        {
+            return false;
+        }
+    }
     let modules = definition.and_then(|def| db.build_modules(def));
     if db.tech_tree().is_none() && modules.is_none() { return true; }
     let race = definition.map_or("", |d| d.race.as_str());

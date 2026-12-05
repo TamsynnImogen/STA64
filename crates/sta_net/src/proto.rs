@@ -96,7 +96,7 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 54 appends `Edit::ScriptPause`, tag 52, and uses snapshot format 74 for the script pause (#1576).
 /// 55 appends Stand Down, changes alpha combat rules and uses snapshot format 75.
 /// 56 uses snapshot format 76 for Fleet Operations experience and promotions.
-pub const PROTOCOL_VERSION: u16 = 56;
+pub const PROTOCOL_VERSION: u16 = 57;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2251,7 +2251,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 56);
+        assert_eq!(PROTOCOL_VERSION, 57);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2259,9 +2259,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 56: the header carries the number,
+    /// Pinned with protocol 57: the header carries the number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xa625_bb8f_2d33_c54a;
+    const GOLDEN: u64 = 0xa762_5ec7_909e_9b4e;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

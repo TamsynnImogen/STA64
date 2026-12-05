@@ -89,6 +89,7 @@ pub mod start;
 mod start_effects;
 mod replacement;
 mod ranks;
+mod fleet_ops4;
 pub mod attrs;
 pub mod team_pool;
 #[cfg(test)]
@@ -219,6 +220,7 @@ pub struct Sim {
     start_effects: start_effects::StartEffects,
     replacements: replacement::Replacements,
     ranks: ranks::RankProgress,
+    fleet_ops4: fleet_ops4::State,
     /// Move orders that make no progress (stuck detector): in snapshots, not in the digest.
     watchdog: watchdog::Watchdog,
     /// Path planner grids and fields (SIM-23): a memo, not in the digest.
@@ -312,6 +314,7 @@ impl Sim {
             start_effects: Default::default(),
             replacements: Default::default(),
             ranks: Default::default(),
+            fleet_ops4: Default::default(),
             watchdog: Default::default(),
             nav: Default::default(),
             subsystems: Default::default(),
@@ -638,6 +641,7 @@ impl Sim {
         self.assist_idle();
         self.step_green_flee();
         self.step_scripted();
+        self.step_fighters();
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
@@ -684,6 +688,7 @@ impl Sim {
             let returned = self.transports.expire(self.clock);
             self.restore_carrier_shields(&returned);
             let shields_off = if nebulae.is_empty() { Vec::new() } else { self.nebula_shields_enter(&db, &nebulae) };
+            self.update_fleet_cloak(&db);
             combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             self.nebula_shields_tail(&shields_off);
@@ -727,6 +732,7 @@ impl Sim {
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &variance_modifiers);
+            self.apply_uni_ordnance(&db, from);
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));
             }
@@ -774,6 +780,7 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from);
+            if let Some(db) = self.content.clone() { self.fleet_built(&db, from); }
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
             for id in built {
                 if let (Some(db), Some(unit)) = (self.content.as_deref(), self.units.get(id)) {
@@ -781,6 +788,7 @@ impl Sim {
                 }
                 self.default_autonomy(id);
                 self.default_alert(id);
+                self.register_fleet_cloak(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);
@@ -792,7 +800,7 @@ impl Sim {
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
                     self.weapons.retarget_replacement_shots(builder, product);
                 }
-                self.retire(builder);
+                self.finish_replaced_builder(builder);
                 self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
             }
         }
@@ -922,7 +930,7 @@ impl Sim {
             sensors::range_override(u, self.content.as_deref(), &self.subsystems, &self.specials, self.clock)
                 .map(|range| (u.id, range))
         }).collect();
-        let mut view = WorldView { tick: self.tick, clock: self.clock, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
+        let mut view = WorldView { allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, visibility, scanned, sensor_range_overrides, perceived_owners, appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
         self.to_view_time(&mut view);
         view
     }
@@ -1007,6 +1015,7 @@ impl Sim {
             self.replacements.hash_into(&mut h);
         }
         self.ranks.hash_into(&mut h);
+        self.fleet_ops4.hash_into(&mut h);
         if !self.subsystems.is_empty() {
             self.subsystems.hash_into(&mut h);
         }

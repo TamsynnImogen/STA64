@@ -124,11 +124,14 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 75 adds CannonImp mount progress, Fleet Ops defence misses, beam colony
 /// transfers and Stand Down.
 /// Format 76 appends Fleet Operations 4 experience.
-pub const FORMAT_VERSION: u16 = 76;
+/// Format 77 adds carrier assignments and shipyard upgrade state.
+pub const FORMAT_VERSION: u16 = 77;
+const PRE_FLEET_OPS_STATE_FORMAT: u16 = 76;
 const PRE_RANK_FORMAT: u16 = 75;
 const PRE_ALPHA_PARITY_FORMAT: u16 = 74;
 type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
 type AlphaParityRec = (crate::combat::weapons::CannonProgressRec, crate::colony::BeamTransfersRec);
+type FleetOpsRec = (crate::fleet_ops4::Record, crate::combat::cannon_targets::Record);
 const PRE_PARITY_FORMAT: u16 = 72;
 /// The last format without the script pause (still loads).
 const PRE_SCRIPT_PAUSE_FORMAT: u16 = 73;
@@ -706,6 +709,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&(self.script_paused, self.tick - self.clock, &self.held_orders)).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&(self.weapons.cannon_progress_rec(), self.colonies.beam_rec())).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.ranks.to_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&(self.fleet_ops4.record(), self.weapons.cannon_history_rec())).expect("snapshot serialises"));
         out
     }
 
@@ -956,6 +960,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let ((fleet_ops_rows, cannon_history), rest): (FleetOpsRec, _) = if format > PRE_FLEET_OPS_STATE_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         if !script_paused && !held_orders.is_empty() {
             return Err(SnapshotError::Corrupt("orders held without a pause".into()));
         }
@@ -1065,6 +1074,7 @@ impl Sim {
         }
         let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
         weapons.restore_cannon_progress(cannon_progress, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp cycle"))?;
+        weapons.restore_cannon_history(cannon_history, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp target history"))?;
         if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
             weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
         } else if legacy_damage_through.is_some_and(|through| through != 0) {
@@ -1170,6 +1180,8 @@ impl Sim {
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
+        let fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
+            .ok_or_else(|| corrupt("Fleet Operations fighters or shipyard upgrades"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
@@ -1209,6 +1221,7 @@ impl Sim {
             start_effects,
             replacements,
             ranks,
+            fleet_ops4,
             nav: Default::default(),
             subsystems,
             zero_shield_holds,

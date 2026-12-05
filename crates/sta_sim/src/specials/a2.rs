@@ -21,6 +21,8 @@ mod channel;
 mod federation;
 #[path = "stock.rs"]
 mod stock;
+#[path = "fleet_ops4.rs"]
+mod fleet_ops4;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {
@@ -94,6 +96,7 @@ enum Status {
     Regenerate(u8),
     Chant,
     Stock(stock::Status),
+    Fleet(fleet_ops4::Status),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -206,7 +209,7 @@ fn target_ok(
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
-        && a1::in_range(caster.pos, target.pos, w.range)
+        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, w.range))
 }
 
 /// Whether the mounted Armada II special meets its current tech requirement.
@@ -284,7 +287,7 @@ pub fn a2_special_target_ok(
                 && db
                     .unit(t.def)
                     .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation))
-                && a1::in_range(u.pos, t.pos, w.range)
+                && (rule.effect.is_ram() || a1::in_range(u.pos, t.pos, w.range))
         }),
         _ => false,
     }
@@ -293,7 +296,8 @@ pub fn a2_special_target_ok(
 impl State {
     pub(super) fn assimilated(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
         self.effects.iter().filter_map(move |e| match e.status {
-            Status::Stock(stock::Status::Assimilated(key)) if e.target == id => Some(key),
+            Status::Stock(stock::Status::Assimilated(key)) | Status::Fleet(fleet_ops4::Status::ExtraWeapon(key))
+                if e.target == id => Some(key),
             _ => None,
         })
     }
@@ -369,6 +373,13 @@ impl State {
                         .is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_)))
             })
             && self.effects.iter().all(|e| {
+                if let Status::Fleet(status) = e.status {
+                    return units.contains(e.target) && e.until >= tick && fleet_ops4::valid(db, e.weapon, status)
+                        && match status { fleet_ops4::Status::Ramming(target) => units.contains(target) && target != e.target, _ => true };
+                }
+                if matches!(e.status, Status::Disable(_)) && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()) {
+                    return units.contains(e.target) && e.until >= tick;
+                }
                 let Some(w) = by_key(e.weapon) else {
                     return false;
                 };
@@ -385,6 +396,9 @@ impl State {
                         | (Status::Drain, A2Effect::MicroDrain { .. })
                         | (Status::Remodulate, A2Effect::Remodulate)
                         | (Status::Chant, A2Effect::DeathChant { .. }) => true,
+                        (Status::Disable(Subsystem::Engines | Subsystem::Shields), A2Effect::FleetOps(sta_content::def::FleetSpecial {
+                            kind: sta_content::def::FleetSpecialKind::Ram { .. }, ..
+                        })) => true,
                         (Status::Disable(_), A2Effect::Stock(StockSpecial::FluxWave { .. }
                             | StockSpecial::Beam { effect: sta_content::stock_special::Beam::ShieldDisruptor
                                 | sta_content::stock_special::Beam::PsionicDisruption
@@ -406,7 +420,7 @@ impl State {
 
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
         self.cooling.retain(|r| r.0 != id);
-        self.effects.retain(|e| e.target != id);
+        self.effects.retain(|e| e.target != id && e.status != Status::Fleet(fleet_ops4::Status::Ramming(id)));
         self.shots.retain(|s| s.target != id);
         self.channels.retain(|c| c.source != id && c.target != id);
     }
@@ -449,6 +463,7 @@ impl State {
         view.active.extend(self.federation.active(tick));
         view.assimilated.extend(self.effects.iter().filter_map(|e| match e.status {
             Status::Stock(stock::Status::Assimilated(key)) => Some((e.target, key)),
+            Status::Fleet(fleet_ops4::Status::ExtraWeapon(key)) if e.until > tick => Some((e.target, key)),
             _ => None,
         }));
         view.scrambled.extend(self.effects.iter().filter_map(|e| match e.status {
@@ -457,9 +472,13 @@ impl State {
         }));
         if let Some(db) = db {
             view.romulan_spies.extend(self.effects.iter().filter_map(|e| {
-                (e.until > tick && matches!(e.status, Status::Stock(stock::Status::Intel { .. }))
-                    && db.weapon(e.weapon)?.a2_special?.effect == A2Effect::Stock(StockSpecial::RomulanSpy))
-                    .then_some(e.target)
+                if e.until <= tick { return None; }
+                match e.status {
+                    Status::Fleet(fleet_ops4::Status::Spy(_)) => Some(e.target),
+                    Status::Stock(stock::Status::Intel { .. })
+                        if db.weapon(e.weapon)?.a2_special?.effect == A2Effect::Stock(StockSpecial::RomulanSpy) => Some(e.target),
+                    _ => None,
+                }
             }));
             view.romulan_spies.sort_unstable();
             view.romulan_spies.dedup();
@@ -469,12 +488,24 @@ impl State {
 }
 
 impl Specials {
+    pub(crate) fn copy_preserved_a2(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
+        if let Ok(index) = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)) {
+            let until = self.a2.cooling[index].2;
+            match self.a2.cooling.binary_search_by_key(&(new, to), |r| (r.0, r.1)) {
+                Ok(index) => self.a2.cooling[index].2 = until,
+                Err(index) => self.a2.cooling.insert(index, (new, to, until)),
+            }
+        }
+    }
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
             .iter()
             .any(|e| e.target == id && e.until > now
                 && (e.status == Status::Disable(sub)
+                    || sub == Subsystem::Weapons && e.status == Status::Fleet(fleet_ops4::Status::Repair)
+                    || sub == Subsystem::Weapons && matches!(e.status, Status::Fleet(fleet_ops4::Status::Ramming(_)))
+                    || sub == Subsystem::Shields && e.status == Status::Fleet(fleet_ops4::Status::CloakShield)
                     || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { .. }))))
             || sub == Subsystem::Engines
                 && self
@@ -660,6 +691,22 @@ impl Sim {
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             }
             return Some(accepted);
+        }
+        if let A2Effect::FleetOps(ability) = rule.effect {
+            if matches!(ability.kind, sta_content::def::FleetSpecialKind::CloakControl(_))
+                && !def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.fleet_cloak.is_some()))
+            {
+                return Some(false);
+            }
+            if !self.pay_fleet_special(caster.owner, ability) { return Some(false); }
+            if !rule.effect.is_ram() {
+                self.charge_a2_special(db, &caster, def, w, slot, cooldown);
+            }
+            self.cast_fleet_special(db, &caster, w, rule, ability.kind, target);
+            if !rule.effect.is_ram() {
+                self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+            }
+            return Some(true);
         }
         if rule.effect.sustained_beam() && !matches!(target, Target::Entity(t) if t != id) {
             return Some(false);
@@ -861,10 +908,14 @@ impl Sim {
                 if let Status::Stock(status) = effect.status {
                     self.expire_stock(effect, status);
                 }
+                if effect.status == Status::Fleet(fleet_ops4::Status::Repair) {
+                    self.fleet_repair_effects(effect.target);
+                }
                 continue;
             }
             match effect.status {
                 Status::Drain => lost.extend(self.a2_drain(db, effect)),
+                Status::Fleet(status) => lost.extend(self.step_fleet_effect(db, effect, status)),
                 Status::Regenerate(_) if !self.a2_regenerate(db, effect) => {
                     self.specials.a2.effects.retain(|e| *e != effect);
                 }
@@ -948,6 +999,10 @@ impl Sim {
     fn a2_impact(&mut self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, shot: Shot) {
         let id = shot.target;
         let status = match rule.effect {
+            A2Effect::FleetOps(ability) => {
+                self.impact_fleet_special(db, w, shot, ability.kind);
+                return;
+            }
             A2Effect::Myotron => Some(Status::Disable(Subsystem::Weapons)),
             A2Effect::DeathChant { .. } => Some(Status::Chant),
             // The plasma cannon's hit is the plain ordnance hit: damage and no
@@ -1065,6 +1120,10 @@ impl Sim {
             return None;
         };
         let amount = per_second / Fixed::from_int(TICK_HZ as i32);
+        self.apply_drain(effect, system, amount)
+    }
+
+    fn apply_drain(&mut self, effect: Effect, system: u32, amount: Fixed) -> Option<PlayerId> {
         if self.specials.stasis(effect.target, self.clock) || amount <= Fixed::ZERO {
             return None;
         }
