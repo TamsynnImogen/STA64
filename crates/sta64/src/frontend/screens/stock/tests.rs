@@ -807,6 +807,30 @@ fn hud_layout_dropdown_follows_the_setting() {
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 1);
 }
 
+/// The Graphics tab's 3D resolution dropdown (#1141) starts at Automatic, writes the setting and survives a rebuild,
+/// in the wide and the compact layout.
+#[test]
+fn render_scale_dropdown_follows_the_setting() {
+    use crate::frontend::screens::view::RenderScaleSelect;
+    use crate::render::render_scale::RenderScale;
+    use crate::ui::theme::Dropdown;
+    for size in [(1100, 700), (800, 600)] {
+        let mut app = app_with(ScreenData::fake(), Some(size), 1.0);
+        go(&mut app, Screen::Settings);
+        let tab2 = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 2).map(|(e, _)| e).unwrap();
+        kit_click(app.world_mut(), tab2);
+        settle(&mut app);
+        let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0, "{size:?}");
+        pick(&mut app, field, 3);
+        assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().render_scale, RenderScale::Percent(50));
+        go(&mut app, Screen::Main);
+        go(&mut app, Screen::Settings);
+        let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 3, "{size:?}");
+    }
+}
+
 /// The texts come from the install's own `label.map`: the stock captions on the
 /// stock buttons. Needs `STA64_TEST_INSTALL` (and `STA64_TEST_MOD`).
 #[test]
