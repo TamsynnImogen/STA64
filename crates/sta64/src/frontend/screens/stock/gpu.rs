@@ -1,5 +1,4 @@
-//! Opt-in windowless main-menu captures on synthetic content, with an optional
-//! mount for the installed fonts. The background scene is not rendered here.
+//! Opt-in windowless menu captures, with optional mounts for artwork and fonts.
 
 use std::sync::{Arc, Mutex};
 
@@ -14,8 +13,9 @@ use crate::app::{AppState, configure_sets};
 use crate::frontend::screens::{ActiveMod, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
 use crate::ui::profile::{UiProfile, UiProfilePlugin};
 
-fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen) {
+fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen, shell_art: Option<sta_vfs::Vfs>) {
     let ingame = name.starts_with("ingame");
+    let check_shell_art = shell_art.is_some();
     let mut app = App::new();
     app.add_plugins(DefaultPlugins
         .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
@@ -41,12 +41,22 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
     if let Some(vfs) = mounted {
         app.insert_resource(crate::viewer::Mounted(vfs));
     }
+    if let Some(vfs) = shell_art {
+        app.insert_resource(crate::frontend::shell_art::ShellArtSource(vfs));
+    }
     let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
-    let camera = app.world_mut().spawn((Camera2d, bevy::ui::IsDefaultUiCamera,
-        Camera { clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
-        RenderTarget::from(target.clone()), Msaa::Off)).id();
+    let clear = if check_shell_art { Color::srgb_u8(20, 70, 120) } else { Color::BLACK };
+    let mut camera = app.world_mut().spawn((bevy::ui::IsDefaultUiCamera,
+        Camera { clear_color: ClearColorConfig::Custom(clear), ..default() },
+        RenderTarget::from(target.clone()), Msaa::Off));
+    if check_shell_art {
+        camera.insert((Camera3d::default(), bevy::core_pipeline::tonemapping::Tonemapping::None));
+    } else {
+        camera.insert(Camera2d);
+    }
+    let camera = camera.id();
     app.insert_resource(ScreensCamera(camera)).add_plugins(ScreensPlugin);
     if ingame {
         app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin)
@@ -74,7 +84,17 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
     let lit = rgba.pixels().filter(|p| p[0] > 30 || p[1] > 30 || p[2] > 30).count();
     let gold = rgba.pixels().filter(|p| p[0] > 150 && p[1] > 80 && p[2] < 120).count();
     assert!(lit > 2500, "{name}: missing menu text ({lit} visible pixels)");
-    if screen == Screen::Main {
+    if check_shell_art {
+        let clear = rgba.get_pixel(4, 5);
+        assert_eq!(clear.0, [20, 70, 120, 255], "{name}: the cutout shows the 3D camera");
+        let (x, y) = match screen {
+            Screen::Setup => (418, 587),
+            Screen::Advanced => (400, 516),
+            Screen::Settings => (715, 230),
+            _ => unreachable!(),
+        };
+        assert_ne!(rgba.get_pixel(x, y), clear, "{name}: art should be visible over the camera");
+    } else if screen == Screen::Main {
         // A short active-mod name has fewer gold glyph pixels than the old fixed title.
         assert!(gold > 800, "{name}: missing title/divider ({gold} gold pixels)");
         if size == UVec2::new(1920, 1080) {
@@ -122,7 +142,7 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
     }
     if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
-        let prefix = if screen == Screen::Main { "main-menu" } else { "graphics-options" };
+        let prefix = if check_shell_art { "shell-art" } else if screen == Screen::Main { "main-menu" } else { "graphics-options" };
         dynamic.save(std::path::Path::new(&dir).join(format!("{prefix}-{name}.png"))).unwrap();
     }
 }
@@ -138,14 +158,14 @@ fn main_menu_renders_without_a_window() {
         (UVec2::new(1280, 960), "4x3"),
         (UVec2::new(3440, 1440), "ultrawide"),
     ] {
-        capture(size, name, None, None, Screen::Main);
+        capture(size, name, None, None, Screen::Main, None);
     }
-    capture(UVec2::new(1920, 1080), "short-mod", Some("Roots"), None, Screen::Main);
-    capture(UVec2::new(1920, 1080), "long-mod", Some("Expanded Fleet Operations and Starship Construction Project"), None, Screen::Main);
+    capture(UVec2::new(1920, 1080), "short-mod", Some("Roots"), None, Screen::Main, None);
+    capture(UVec2::new(1920, 1080), "long-mod", Some("Expanded Fleet Operations and Starship Construction Project"), None, Screen::Main, None);
     if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("main-menu capture install mount");
-        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Main);
+        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Main, None);
     }
 }
 
@@ -164,11 +184,29 @@ fn graphics_options_render_without_a_window() {
         (UVec2::new(1280, 960), "4x3"),
         (UVec2::new(3440, 1440), "ultrawide"),
     ] {
-        capture(size, name, None, None, Screen::Settings);
+        capture(size, name, None, None, Screen::Settings, None);
     }
     if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("graphics capture install mount");
-        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Settings);
+        capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Settings, None);
+    }
+}
+
+#[test]
+fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let Some(roots) = crate::testsupport::find(sta_testkit::Kind::ModFamily) else { return };
+    let Some(a2) = crate::testsupport::find(sta_testkit::Kind::StockSecond) else { return };
+    let game = sta_vfs::Vfs::mount_install(&roots.root, roots.active_mod.as_deref()).unwrap();
+    let art = sta_vfs::Vfs::mount_install(&a2.root, a2.active_mod.as_deref()).unwrap();
+    for (name, screen) in [
+        ("setup-compact", Screen::Setup),
+        ("advanced-compact", Screen::Advanced),
+        ("options-compact", Screen::Settings),
+    ] {
+        capture(UVec2::new(800, 600), name, None, Some(game.clone()), screen, Some(art.clone()));
     }
 }

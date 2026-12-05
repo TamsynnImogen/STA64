@@ -125,6 +125,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
             app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin);
             // UI-56: the Save and Load screens (in-game menu entries; the front end's Load game).
             app.add_plugins(crate::ui::save_menu::SaveMenuPlugin);
+            app.add_plugins(crate::ui::admirals_log::AdmiralsLogPlugin);
         }
 
         // audio —

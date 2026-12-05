@@ -764,6 +764,7 @@ impl Sim {
 
     /// The unit's order becomes Stop (as a capture leaves it).
     pub(crate) fn stop_order(&mut self, id: EntityId) {
+        self.specials.cancel_fleet_ram(id);
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.movement.clear_waypoints(id);

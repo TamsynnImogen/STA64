@@ -125,6 +125,17 @@ impl Rallies {
         self.targets.remove(id);
     }
 
+    pub(super) fn replace_entity(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if builder(new, db) && let Some(rally) = self.targets.remove(old) {
+            self.targets.insert(new.id, rally);
+        }
+        for (_, rally) in self.targets.iter_mut() {
+            if rally.at == Target::Entity(old) {
+                rally.at = Target::Entity(new.id);
+            }
+        }
+    }
+
     pub(super) fn remove_entity(&mut self, id: EntityId) {
         self.remove_builder(id);
         let refs: Vec<_> = self

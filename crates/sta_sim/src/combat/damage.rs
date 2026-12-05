@@ -197,10 +197,11 @@ pub(crate) fn apply(
             };
             // SIM-39: the engine's casualty model for ordnance that has it.
             let model = db.unit(t.def).zip(db.weapon(weapon)).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
+            let bypass = specials.shields_held(target, tick) || db.weapon(weapon)
+                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
             let floor = if t.flags.contains(UnitFlags::IMMORTAL) { Fixed::ONE } else { Fixed::ZERO };
             let wanted = match model {
                 Some((def, w)) => {
-                    let bypass = specials.shields_held(target, tick);
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
                     let multiplier = variance_modifiers.binary_search_by_key(&index, |row| row.0)
@@ -211,7 +212,7 @@ pub(crate) fn apply(
                     h
                 }
                 None => {
-                    if !specials.shields_held(target, tick) {
+                    if !bypass {
                         let held = t.shields.now[pool];
                         shield = damage.min(held);
                         t.shields.now[pool] = held - shield;

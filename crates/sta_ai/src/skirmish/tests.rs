@@ -250,6 +250,7 @@ fn welding_rigs_are_skipped_until_the_building_flag_clears() {
         home: Vec3::ZERO,
         enemy_starts: Vec::new(),
         nodes: Vec::new(),
+        map: None,
         seed: 1,
         params: Params::default(),
     };
@@ -357,6 +358,7 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
         home: Vec3::ZERO,
         enemy_starts: Vec::new(),
         nodes: Vec::new(),
+        map: None,
         seed: 1,
         params: Params::default(),
     };
@@ -543,7 +545,7 @@ fn empty_aip_builds_one_armed_ship_producer_after_mining() {
     let key = |name| db.key(name).unwrap();
     let mut cfg = SkirmishConfig {
         player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
-        enemy_starts: Vec::new(), nodes: Vec::new(), seed: 1, params: Params::default(),
+        enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
     };
     cfg.params.miners = 1;
     let me = PlayerView {
@@ -734,6 +736,7 @@ fn fo4_aip_counts_promoted_craft_by_distance_below_grid() {
             home: Vec3::ZERO,
             enemy_starts: Vec::new(),
             nodes: Vec::new(),
+            map: None,
             seed: 1,
             params: Params::default(),
         };

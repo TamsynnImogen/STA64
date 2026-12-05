@@ -501,6 +501,7 @@ pub(crate) fn rebuild(
     camera: Option<Res<crate::frontend::screens::ScreensCamera>>,
     convert: Option<Res<crate::game::mission_convert::ConversionState>>,
     mut busy: Local<bool>,
+    admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
     if !covers(screen) {
@@ -518,7 +519,7 @@ pub(crate) fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0 }, camera.map(|c| c.0));
+    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign) }, camera.map(|c| c.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -535,6 +536,7 @@ pub struct Ctx<'a> {
     pub wait: bool,
     /// The box the regions are fractions of, logical px.
     pub b: Vec2,
+    pub admirals_log: bool,
 }
 
 type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
@@ -846,6 +848,13 @@ fn debrief(p: &mut Box_, ctx: &Ctx) {
             b.spawn(para(t, trf("Progress could not be saved: {0}", &[e]), t.small_size, t.bad));
         }
     });
+    if ctx.admirals_log {
+        let area = region(CSlot::DebLog).px(ctx.b);
+        put(p, CSlot::DebLog, area, (
+            kit_button(t, &tr("View Admiral’s Log"), area.width()),
+            crate::ui::admirals_log::OpenLog::Last,
+        ));
+    }
     act_button(p, ctx, CSlot::DebList, &tr("Mission list"), CampaignAct::ToMissions, true);
     match &d.transition {
         Transition::Next { mission, .. } => {

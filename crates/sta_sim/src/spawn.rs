@@ -176,6 +176,8 @@ impl Sim {
         self.register_lifecycle(id);
         self.default_autonomy(id);
         self.default_alert(id);
+        self.register_fleet_cloak(id);
+        self.register_fleet_perception(id);
         Some(id)
     }
 
@@ -203,6 +205,17 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
+    pub(crate) fn finish_replaced_builder(&mut self, id: EntityId) {
+        let vanish = self.units.get(id).and_then(|unit| self.content.as_deref().and_then(|db| {
+            db.unit(unit.def).filter(|def| db.is_single_use_yard(def)).map(|def| def.yard_vanish)
+        }));
+        match vanish {
+            Some(0) => { self.despawn_as(id, None, Removal::YardFragmented); }
+            Some(1) => { self.despawn_as(id, None, Removal::YardDisassembled); }
+            _ => { self.retire(id); }
+        }
+    }
+
     /// How a unit destroyed now leaves: decommissioned while its order runs (the original
     /// skips the hull pieces then; read from the executable, static), else exploded.
     fn destruction_cause(&self, id: EntityId) -> Removal {
@@ -210,6 +223,9 @@ impl Sim {
     }
 
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
+        if cause == Removal::Exploded && let Some(killer) = by {
+            self.credit_rank_kill(id, killer);
+        }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
             || self.production.has_upgrade_pods(id, &self.units, self.content.as_deref());
@@ -228,9 +244,20 @@ impl Sim {
     }
 
     fn remove_entity(&mut self, id: EntityId, destroyed: Option<(Option<EntityId>, Removal)>) -> bool {
+        if let (Some(unit), Some(db)) = (self.units.get(id), self.content.as_deref())
+            && unit.kind == crate::world::EntityKind::Station && !unit.is_unfinished()
+            && db.unit(unit.def).is_some_and(|def| def.fleet_policy.keep_footprint)
+            && let Some(bounds) = crate::production::site::obstacle_bounds(db, unit.def, unit.pos)
+            && !self.fleet_ops4.rules.retained_footprints.contains(&bounds)
+        {
+            self.fleet_ops4.rules.retained_footprints.push(bounds);
+        }
         if self.units.remove(id).is_none() {
             return false;
         }
+        self.weapons.forget_cannon_progress(id);
+        self.ranks.remove(id);
+        self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.confinement.remove(id);
         self.perception.remove(id);
@@ -248,6 +275,11 @@ impl Sim {
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {
+            if self.units.get(pod).and_then(|u| self.content.as_deref()?.unit(u.def))
+                .is_some_and(|def| def.fleet_policy.keep_research)
+            {
+                continue;
+            }
             let cause = self.destruction_cause(pod);
             self.remove_entity(pod, destroyed.map(|(by, _)| (by, cause)));
         }
@@ -314,6 +346,11 @@ impl Sim {
             }
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
+            Edit::FleetCeaseFire(until) => {
+                if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) { return false; }
+                self.fleet_ops4.rules.cease_fire_until = until;
+                true
+            }
             Edit::SetRelation { from, to, relation } => {
                 let seat = |p: PlayerId| self.players.iter().any(|s| s.0 == p);
                 if from == to || !seat(from) || !seat(to) {

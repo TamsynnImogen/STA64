@@ -125,6 +125,16 @@ impl Scripted {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
     }
+    pub(crate) fn replace_actor(&mut self, old: EntityId, new: EntityId) {
+        if let Some(job) = self.rows.remove(old) {
+            self.rows.insert(new, job);
+        }
+        for (_, job) in self.rows.iter_mut() {
+            if let Job::Guard { ward } = job && *ward == old {
+                *ward = new;
+            }
+        }
+    }
     pub fn job(&self, id: EntityId) -> Option<&Job> {
         self.rows.get(id)
     }
@@ -223,13 +233,16 @@ impl Sim {
     /// Drop the scripted orders of `ids` (a new ordinary order replaces them).
     /// Only crafts `player` may order lose theirs (any, for scripts and the bench).
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
-        if self.scripted.is_empty() {
+        let ramming = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+            && self.specials.has_fleet_ram();
+        if self.scripted.is_empty() && !ramming {
             return;
         }
         for &id in ids {
             if !self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
                 continue;
             }
+            if ramming { self.specials.cancel_fleet_ram(id); }
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);
             }
@@ -486,7 +499,6 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
         let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
-        let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else {
                 self.scripted.remove(id);

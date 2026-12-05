@@ -349,10 +349,12 @@ fn drive_load(
 }
 
 /// F10 leaves the match at any time; Enter or Esc once it is decided.
-fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
     (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
     mut leave: MessageWriter<LeaveMatch>,
+    log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
 ) {
+    if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
     let (Some(keys), Some(link)) = (keys, link) else { return };
     // A mission ends by its script, not by elimination.
     let decided = mission.is_none() && editor.is_none() && document.is_none() && verdict(link.curr(), link.player()).is_some();

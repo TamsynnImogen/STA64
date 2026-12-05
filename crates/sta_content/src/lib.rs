@@ -28,6 +28,7 @@ pub mod formation;
 pub mod gui_cfg;
 pub mod launch;
 pub mod lifecycle;
+pub mod modules;
 pub mod coverage;
 pub mod layered;
 pub mod index;

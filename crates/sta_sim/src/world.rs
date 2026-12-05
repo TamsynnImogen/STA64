@@ -257,6 +257,11 @@ impl Entity {
         };
         let mut e = Entity::new(kind, def.key, owner, pos, heading, def.movement);
         e.mobile_station = kind == EntityKind::Station && def.allows_station_motion();
+        if def.fleet_policy.ignore_interface
+            && !matches!(def.class.0.as_str(), "asteroidfield" | "background_obj" | "areaeffectobject")
+        {
+            e.flags = e.flags.with(UnitFlags::SELECTABLE, false);
+        }
         e.hull = [def.initial_hull.unwrap_or(def.hull), def.hull];
         e.shields = Shields::full(def.shields.max, features.directional_shields);
         let strength = def.initial_shields.unwrap_or(def.shields.max);

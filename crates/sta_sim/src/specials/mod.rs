@@ -31,9 +31,7 @@
 //! Weapons are blocked through `UnitFlags::WEAPONS_OFF`, which the bench's
 //! `Weapons` edit also uses; this module clears it only if it set it.
 //!
-//! Not yet (no data in `UnitDef`): `initialCloak`, `decloakShieldDelay`,
-//! `disableShield`, `unsafeCloakDistance`, `warpEnable`, detectors
-//! (`cloakdetector`), the energy cost of other specials, effect names.
+//! Fleet Operations 4 cloak control and shield holds use the shared timed effects.
 //!
 //! State is in the digest and the snapshot only once any exists, so sims with
 //! no special-capable unit keep their digests.
@@ -191,7 +189,7 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         cost: w.energy_cost,
         disable_weapons: w.disable_weapons,
         decloak_on_hit: w.decloak_on_hit,
-        phased: w.class.0 == "phasecloakdevice",
+        phased: w.class.0 == "phasecloakdevice" || w.fleet_cloak.is_some_and(|c| c.phase),
     })
 }
 
@@ -270,7 +268,17 @@ impl Specials {
 
     pub(crate) fn phased(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
         self.cloak_state(unit.id) == Some(CloakState::Cloaked)
-            && db.unit(unit.def).and_then(|d| cloak_def(db, d)).is_some_and(|c| c.phased)
+            && self.effective_cloak(db, unit).is_some_and(|c| c.phased)
+    }
+
+    fn effective_cloak(&self, db: &ContentDb, unit: &crate::world::Entity) -> Option<CloakDef> {
+        let mut def = cloak_def(db, db.unit(unit.def)?)?;
+        if let Some(control) = self.fleet_cloak_control(db, unit.id) {
+            def.phased = control.phase;
+            def.disable_weapons = control.disable_weapons;
+            def.drain = per_tick(control.drain);
+        }
+        Some(def)
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -376,7 +384,7 @@ impl Specials {
         else {
             return false;
         };
-        let Some(def) = db.unit(u.def).and_then(|d| cloak_def(db, d)) else {
+        let Some(def) = self.effective_cloak(db, u) else {
             return false;
         };
         if self.energy.get(id).is_none() {
@@ -472,12 +480,18 @@ impl Specials {
         for (id, mut state) in cloaking {
             let Some(def) = units
                 .get(id)
-                .and_then(|u| db.unit(u.def))
-                .and_then(|d| cloak_def(db, d))
+                .and_then(|u| self.effective_cloak(db, u))
             else {
                 self.cloak.remove(id);
                 continue;
             };
+            if db.profile() == sta_content::Profile::FleetOps4 && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
+                if def.disable_weapons && units.get(id).is_some_and(|unit| !unit.flags.contains(UnitFlags::WEAPONS_OFF)) {
+                    self.muted.insert(id, ());
+                } else if !def.disable_weapons && self.muted.remove(id).is_some() {
+                    set_flag(units, id, UnitFlags::WEAPONS_OFF, false);
+                }
+            }
             let draining = (state == CloakState::Cloaked
                 || !def.phased && matches!(state, CloakState::Engaging(_)))
                 && def.drain > Fixed::ZERO;

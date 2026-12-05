@@ -184,6 +184,8 @@ impl Plugin for HudPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
             .add_systems(Update, pointer.before(GameSet::Input))
+            .add_systems(Update, hovered_weapon_range
+                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(
                 Update,
                 (
@@ -437,6 +439,28 @@ fn pointer(
     }
 }
 
+fn hovered_weapon_range(
+    feed: Res<HudFeed>,
+    buttons: Query<(&GridCell, &crate::ui::theme::WidgetState)>,
+    mut gizmos: Gizmos,
+) {
+    let Some(slot) = buttons.iter().find_map(|(cell, state)| {
+        if *state != crate::ui::theme::WidgetState::Hovered { return None; }
+        match cell.0 {
+            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => Some(slot),
+            _ => None,
+        }
+    }) else { return; };
+    let Some(weapon) = model::selected_special_weapon(&feed, slot).filter(|w| w.fleet_policy.display_range) else { return; };
+    let range = weapon.fleet_policy.visible_range.unwrap_or(weapon.range).to_f32();
+    if range <= 0.0 { return; }
+    for unit in feed.own_selection().into_iter().filter_map(|id| feed.view.unit(id)) {
+        let [x, y, z] = unit.pos.to_f32();
+        let ring = Isometry3d::new(Vec3::new(x, y + 1.0, -z), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        gizmos.circle(ring, range, Color::srgba(0.38, 0.78, 0.95, 0.62)).resolution(96);
+    }
+}
+
 /// Presses: grid cells and group tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)] // group related resources within Bevy's parameter limit
 fn press(
@@ -493,7 +517,16 @@ fn press(
             clicked_special_slot = Some(*slot);
         }
         match act {
-            Act::OpenBuild => state.page = Page::Build,
+            Act::OpenBuild => state.page = model::open_build_page(&feed),
+            Act::Communications(to) => state.page = Page::Communications(*to),
+            Act::VesselLog => state.page = Page::VesselLog,
+            Act::LogVessel(unit) => {
+                if feed.view.unit(*unit).is_some_and(|u| u.owner == feed.player && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)) {
+                    selection.0 = vec![*unit];
+                    changed.write(SelectionChanged);
+                }
+            }
+            Act::ConfigureModules(page) if model::module_page_current(&feed, *page) => state.page = Page::Modules(*page),
             Act::OpenNativeMenu(id) => state.page = Page::Native(*id),
             Act::OpenOrders => state.page = Page::Orders,
             Act::OpenFormations if commands::shared(&feed).move_order => state.page = Page::Formations,
@@ -1103,7 +1136,13 @@ fn target_order(
         TargetMode::Colonize => {
             let planet = target?;
             if !colonizable_by(feed, planet) { return None; }
-            let ships = commands::colony_ships(feed, &ids);
+            let mut ships = commands::colony_ships(feed, &ids);
+            let target = feed.view.unit(planet)?;
+            if target.owner != sta_sim::world::NEUTRAL && target.owner != feed.player {
+                let db = feed.content.as_deref()?;
+                ships.retain(|&ship| feed.view.unit(ship).and_then(|u| db.unit(u.def))
+                    .is_some_and(|def| sta_sim::colony::can_cleanse(db, def)));
+            }
             if ships.is_empty() { return None; }
             // Only the colony ships take part, as with Mine.
             ids = ships.clone();
@@ -1278,14 +1317,13 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live
-/// colonizable Producer planet, unowned or owned by the player's own seat (a
-/// teammate's, an ally's or an enemy's is refused), with no colonizer yet.
+/// colonizable Producer planet with no colonizer yet. Ship eligibility for
+/// colonizing a foreign planet is checked separately.
 /// Evidence: the sim's gate (SIM-30), unchanged and shared with the HUD; read from the sim's stated rule.
 fn colonizable_by(feed: &HudFeed, planet: EntityId) -> bool {
     let (Some(db), Some(p)) = (feed.content.as_deref(), feed.view.unit(planet)) else { return false };
     !p.flags.contains(UnitFlags::DYING)
         && p.hull[0] > sta_sim::Fixed::ZERO
-        && (p.owner == sta_sim::world::NEUTRAL || p.owner == feed.player)
         && db.unit(p.def).is_some_and(|d| sta_sim::colony::is_colonizable_planet(db, d))
         && !feed.view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
 }

@@ -619,6 +619,7 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
+    (mut admirals_log, content): (Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>, Option<Res<ContentRes>>),
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
@@ -628,6 +629,11 @@ fn step_sim(
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
         let Some(mut events) = link.tick() else { break };
         clock.ticked();
+        if let (Some(log), Some(content)) = (&mut admirals_log, &content)
+            && log.has_current()
+        {
+            log.observe(&link.prev, link.real_curr(), &events, &content.0);
+        }
         // A unit the script removed with a removal call raises no death effect, sound, notice or
         // music weight, at any tick of the mission (the script itself still sees the event). A
         // destruction the script causes on purpose, or any other kill, is delivered as it is.
@@ -708,7 +714,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+            && crate::input::select::selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;

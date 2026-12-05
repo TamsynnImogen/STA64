@@ -1,0 +1,264 @@
+//! Fleet Operations 4 per-shipyard upgrades and fighter carrier assignment.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use sta_content::{ContentDb, Profile};
+use sta_core::{EntityId, Fixed, Tick, TICK_HZ};
+use crate::production::site::Bounds;
+
+use crate::{Sim, SimEvent, command::AttackMode, view::UnitFlags, world::{Entities, EntityKind, Fnv}};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FighterLink {
+    carrier: Option<EntityId>,
+    since: Tick,
+}
+
+pub(crate) type Record = (Vec<(EntityId, FighterLink)>, Vec<EntityId>);
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct State {
+    fighters: BTreeMap<EntityId, FighterLink>,
+    pub ally_yards: BTreeSet<EntityId>,
+    pub rules: MatchState,
+}
+
+impl State {
+    pub(crate) fn record(&self) -> Record {
+        (self.fighters.iter().map(|(&id, &link)| (id, link)).collect(), self.ally_yards.iter().copied().collect())
+    }
+
+    pub(crate) fn restore((fighters, yards): Record, db: Option<&ContentDb>, units: &Entities, now: Tick) -> Option<Self> {
+        if fighters.is_empty() && yards.is_empty() { return Some(Self::default()); }
+        let db = db.filter(|db| db.profile() == Profile::FleetOps4)?;
+        if !fighters.windows(2).all(|rows| rows[0].0 < rows[1].0) || !yards.windows(2).all(|rows| rows[0] < rows[1])
+            || !fighters.iter().all(|&(id, link)| link.since <= now
+                && units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| def.fighter.is_some())
+                && link.carrier.is_none_or(|carrier| carrier != id && units.contains(carrier)))
+            || !yards.iter().all(|&id| units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| def.repair.allied_upgrade.is_some()))
+        {
+            return None;
+        }
+        Some(Self { fighters: fighters.into_iter().collect(), ally_yards: yards.into_iter().collect(), rules: MatchState::default() })
+    }
+
+    pub(crate) fn hash_into(&self, hash: &mut Fnv) {
+        self.rules.hash_into(hash);
+        if self.fighters.is_empty() && self.ally_yards.is_empty() { return; }
+        hash.str("fleet-operations-4-state");
+        hash.u64(self.fighters.len() as u64);
+        for (&id, link) in &self.fighters {
+            hash.u64(u64::from(id.0));
+            hash.u64(u64::from(link.carrier.map_or(0, |id| id.0)));
+            hash.u64(link.since);
+        }
+        hash.u64(self.ally_yards.len() as u64);
+        for id in &self.ally_yards { hash.u64(u64::from(id.0)); }
+    }
+
+    pub(crate) fn remove(&mut self, id: EntityId, now: Tick) {
+        self.ally_yards.remove(&id);
+        self.fighters.remove(&id);
+        for link in self.fighters.values_mut().filter(|link| link.carrier == Some(id)) {
+            *link = FighterLink { carrier: None, since: now };
+        }
+    }
+
+    pub(crate) fn replace_carrier(&mut self, old: EntityId, new: EntityId) {
+        for link in self.fighters.values_mut().filter(|link| link.carrier == Some(old)) { link.carrier = Some(new); }
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct MatchState {
+    pub cease_fire_until: Tick,
+    pub retained_footprints: Vec<Bounds>,
+    pub refit_log: BTreeMap<EntityId, crate::view::RefitRecord>,
+}
+
+impl MatchState {
+    pub(crate) fn valid(&self, db: Option<&ContentDb>) -> bool {
+        (self.cease_fire_until == 0 && self.retained_footprints.is_empty() && self.refit_log.is_empty()
+            || db.is_some_and(|db| db.profile() == Profile::FleetOps4))
+            && self.retained_footprints.iter().all(|r| r.min.0 < r.max.0 && r.min.1 < r.max.1)
+            && self.refit_log.iter().all(|(&id, row)| id == row.vessel && row.source < id
+                && row.log_id <= id && row.log_id != EntityId::NONE
+                && db.is_some_and(|db| db.unit(row.definition).is_some()))
+    }
+
+    fn hash_into(&self, hash: &mut Fnv) {
+        if self.cease_fire_until == 0 && self.retained_footprints.is_empty() && self.refit_log.is_empty() { return; }
+        hash.str("fleet-operations-4-match");
+        hash.u64(self.cease_fire_until);
+        hash.u64(self.retained_footprints.len() as u64);
+        for r in &self.retained_footprints {
+            for coord in [r.min.0, r.min.1, r.max.0, r.max.1] { hash.fixed(coord); }
+        }
+        hash.u64(self.refit_log.len() as u64);
+        for row in self.refit_log.values() {
+            for id in [row.source, row.vessel, row.log_id] { hash.u64(u64::from(id.0)); }
+            hash.u64(u64::from(row.owner.0));
+            hash.u64(u64::from(row.definition.0));
+            hash.u64(row.clock);
+            hash.u64(u64::from(row.evolved));
+        }
+    }
+}
+
+impl Sim {
+    pub(crate) fn log_fleet_replacement(&mut self, old: EntityId, new: EntityId, reuse: bool, evolved: bool) {
+        let Some(unit) = self.units.get(new) else { return };
+        let log = &mut self.fleet_ops4.rules.refit_log;
+        let log_id = if reuse { log.get(&old).map_or(old, |row| row.log_id) } else { new };
+        log.insert(new, crate::view::RefitRecord {
+            source: old, vessel: new, log_id, owner: unit.owner, definition: unit.def, clock: self.clock, evolved,
+        });
+    }
+
+    pub(crate) fn fleet_cease_fire(&self) -> bool {
+        self.clock < self.fleet_ops4.rules.cease_fire_until
+    }
+
+    pub(crate) fn fleet_built(&mut self, db: &ContentDb, from: usize) {
+        if db.profile() != Profile::FleetOps4 { return; }
+        for event in &self.events[from..] {
+            let SimEvent::Built { builder, id } = *event else { continue };
+            let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { continue };
+            if self.units.get(builder).and_then(|u| db.unit(u.def)).and_then(|yard| yard.repair.allied_upgrade.as_deref()) == Some(def.odf.as_str()) {
+                self.fleet_ops4.ally_yards.insert(builder);
+            }
+        }
+    }
+
+    pub(crate) fn step_fighters(&mut self) {
+        let Some(db) = self.content.clone().filter(|db| db.profile() == Profile::FleetOps4) else { return };
+        let fighters: Vec<_> = self.units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.fighter.is_some())).map(|u| u.id).collect();
+        for id in fighters {
+            let Some(unit) = self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)) else { continue };
+            let Some(fighter) = db.unit(unit.def).and_then(|def| def.fighter.as_ref()) else { continue };
+            let link = self.fleet_ops4.fighters.entry(id).or_insert(FighterLink { carrier: None, since: self.clock });
+            if link.carrier.is_some_and(|carrier| self.units.get(carrier).is_none_or(|u| u.owner != unit.owner || u.hull[0] <= Fixed::ZERO)) {
+                *link = FighterLink { carrier: None, since: self.clock };
+            }
+            if link.carrier.is_none() {
+                let sensor = crate::sensors::range(unit, Some(&db));
+                link.carrier = self.units.iter().filter_map(|other| {
+                    if other.id == id || other.owner != unit.owner || !matches!(other.kind, EntityKind::Craft | EntityKind::Station)
+                        || other.hull[0] <= Fixed::ZERO || other.is_unfinished() || other.flags.contains(UnitFlags::DYING) { return None; }
+                    let distance = crate::combat::weapons::flat(unit.pos, other.pos).1;
+                    if distance > sensor { return None; }
+                    let name = db.name(other.def)?;
+                    let weight = fighter.carriers.iter().find(|(odf, _)| odf.trim_end_matches(".odf") == name)
+                        .map_or(fighter.carriers.base, |(_, weight)| weight);
+                    (weight > Fixed::ZERO).then_some((weight, std::cmp::Reverse(distance), std::cmp::Reverse(other.id)))
+                }).max().map(|(_, _, id)| id.0);
+            }
+            let owner = unit.owner;
+            if let Some(carrier) = link.carrier.and_then(|id| self.units.get(id)) {
+                let pos = carrier.pos;
+                let distance = crate::combat::weapons::flat(unit.pos, pos).1;
+                let needs_recycle_cancel = self.recycles.job_of(id).is_some();
+                self.attack_modes.insert(id, AttackMode::Cloverleaf);
+                if needs_recycle_cancel || distance > fighter.operation_range && fighter.operation_range > Fixed::ZERO {
+                    self.recycles.remove_entity(id);
+                    self.stop_order(id);
+                    self.set_target(id, Some(pos));
+                }
+            } else {
+                self.attack_modes.remove(id);
+                if self.clock.saturating_sub(link.since) >= 20 * Tick::from(TICK_HZ) && self.recycles.job_of(id).is_none() {
+                    self.apply_decommission(owner, &[id], None);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{WorldSource, setup::{Control, GameOptions, GameSetup, PlayerSetup}};
+    use sta_content::{Lookup, MapDef, UnitDef, def::FighterDef};
+    use sta_core::{PlayerId, TeamId, Vec3};
+    use std::sync::Arc;
+
+    #[test]
+    fn native_fighter_policies_end_the_match_and_persist_station_footprints() {
+        use crate::command::{Command, CommandKind, Edit};
+        let mut fighter = UnitDef::new("fixture_fighter", "fighter");
+        fighter.hull = Fixed::from_int(10);
+        fighter.fleet_policy.ignore_interface = true;
+        fighter.fleet_policy.excluded_from_victory = true;
+        fighter.fleet_policy.neutral_appearance = true;
+        let mut base = UnitDef::new("base", "shipyard");
+        base.hull = Fixed::from_int(100);
+        base.fleet_policy.keep_footprint = true;
+        let db = Arc::new(ContentDb::builder().profile(Profile::FleetOps4).features(Profile::FleetOps4.features())
+            .unit(fighter).unit(base).build().unwrap());
+        let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Human });
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: db.clone(), map: Arc::new(MapDef::empty()),
+            players: seats.to_vec(), options: GameOptions::default() });
+        let spawn = |sim: &mut Sim, name, x, owner| sim.spawn_def(db.key(name).unwrap(), owner,
+            Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let fighter = spawn(&mut sim, "fixture_fighter", 10, PlayerId(1));
+        let base = spawn(&mut sim, "base", 10, PlayerId(1));
+        spawn(&mut sim, "base", 300, PlayerId(0));
+        assert_eq!(sim.perceived_owner(fighter), Some(crate::world::NEUTRAL));
+        assert!(!sim.view().unit(fighter).unwrap().flags.contains(UnitFlags::SELECTABLE));
+        assert_eq!(sim.winners(), None);
+        sim.step(&[
+            Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Hull(base, Fixed::ZERO)) },
+            Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(Edit::FleetCeaseFire(100)) },
+        ]);
+        assert_eq!(sim.winners(), Some(vec![PlayerId(0)]));
+        assert!(sim.view().unit(fighter).is_some());
+        assert_eq!(sim.view().retained_footprints.len(), 1);
+        assert_eq!(sim.view().cease_fire_until, 100);
+        let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.digest(), sim.digest());
+        assert_eq!(restored.view().retained_footprints, sim.view().retained_footprints);
+    }
+
+    #[test]
+    fn fighters_keep_their_carrier_and_shipyard_upgrades_belong_to_one_yard() {
+        let profile = Profile::FleetOps4;
+        let mut carrier = UnitDef::new("carrier", "shipyard");
+        carrier.hull = Fixed::from_int(100);
+        carrier.repair.allied_upgrade = Some("upgrade".into());
+        carrier.repair.repair_facility = Some(true);
+        let mut fighter = UnitDef::new("fixture_fighter", "fighter");
+        fighter.hull = Fixed::from_int(10);
+        fighter.sensor = Fixed::from_int(100);
+        fighter.fighter = Some(FighterDef { carriers: Lookup { base: Fixed::ZERO, rows: [("carrier".into(), Fixed::ONE)].into() },
+            operation_range: Fixed::from_int(25), clears_fog: false });
+        let upgrade = UnitDef::new("upgrade", "pod");
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(fighter).unit(carrier).unit(upgrade).build().unwrap());
+        let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(0), race: "fixture".into(), control: Control::Human });
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+            players: seats.to_vec(), options: GameOptions::default() });
+        let spawn = |sim: &mut Sim, name, x, owner| sim.spawn_def(db.key(name).unwrap(), owner,
+            Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let team = PlayerId(0);
+        let first = spawn(&mut sim, "carrier", 10, team);
+        let fighter = spawn(&mut sim, "fixture_fighter", 50, team);
+        sim.step_fighters();
+        let second = spawn(&mut sim, "carrier", 45, team);
+        sim.step_fighters();
+        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(first));
+        assert_eq!(sim.unit(fighter).unwrap().target, sim.unit(first).map(|u| u.pos));
+        let project = spawn(&mut sim, "upgrade", 10, team);
+        let from = sim.events.len();
+        sim.events.push(SimEvent::Built { builder: first, id: project });
+        sim.fleet_built(&db, from);
+        let ally = PlayerId(1);
+        assert!(crate::context::repair_yard_for(&db, &sim.view(), ally, first));
+        assert!(!crate::context::repair_yard_for(&db, &sim.view(), ally, second));
+        let resumed = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(sim.digest(), resumed.digest());
+        sim.despawn_removed(first);
+        sim.step_fighters();
+        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(second));
+    }
+}

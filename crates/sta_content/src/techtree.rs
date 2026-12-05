@@ -17,8 +17,7 @@
 //!
 //! How the XML is read (from installed data and the original team requirement evaluator):
 //!
-//! - Requirements of an object without a `logicGroups` attribute must all
-//!   hold. Requirements sharing a `logicGroups` value form one group whose
+//! - Ungrouped requirements of an object are alternatives. Requirements sharing a `logicGroups` value form one group whose
 //!   members must all hold; if an object has any groups, at least one group
 //!   must hold. So distinct groups are alternatives (a shared "dummy" object
 //!   unlocks when any race's upgrade exists) and one group is a plain AND.
@@ -92,7 +91,7 @@ impl TeamRequirement {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Requirement {
     /// `logicGroups`; requirements of one group form an AND, groups are ORed.
-    pub group: Option<u32>,
+    pub groups: Vec<u32>,
     pub hide_unavailable: bool,
     pub conditions: Vec<Condition>,
 }
@@ -299,13 +298,8 @@ impl TechTree {
         let mut cycle = None;
         match load(name, 0) {
             Some(text) => {
-                if name.to_ascii_lowercase().ends_with(".xml") {
-                    tree.files.push(name.to_owned());
-                    parse_xml(name, &text, &mut tree, &mut warnings);
-                } else {
-                    let mut stack = vec![(name.to_ascii_lowercase(), 0)];
-                    apply_tt(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut cycle);
-                }
+                let mut stack = vec![(tech_file_key(name), 0)];
+                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut cycle);
             }
             None => warnings.push(Warning::new(name, "not found")),
         }
@@ -442,40 +436,24 @@ impl TechTree {
         }
         let mut unmet = Vec::new();
         let mut hidden = false;
-        let mut groups: BTreeMap<u32, Vec<&Requirement>> = BTreeMap::new();
-        for r in &entry.requirements {
-            match r.group {
-                Some(g) => groups.entry(g).or_default().push(r),
-                None => {
-                    let u = self.unmet_of(r, &me, state, check_capacity);
-                    hidden |= r.hide_unavailable && !u.is_empty();
-                    unmet.extend(u);
-                }
+        let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
+        let mut groups: BTreeMap<u32, Vec<Unmet>> = BTreeMap::new();
+        for requirement in &entry.requirements {
+            if has_groups && requirement.groups.is_empty() {
+                continue;
             }
+            let missing = self.unmet_of(requirement, &me, state, check_capacity);
+            if !has_groups && missing.is_empty() {
+                return Availability::Available;
+            }
+            hidden |= requirement.hide_unavailable && !missing.is_empty();
+            for &group in &requirement.groups {
+                groups.entry(group).or_default().extend(missing.iter().cloned());
+            }
+            unmet.extend(missing);
         }
-        if !groups.is_empty() {
-            let mut group_unmet = Vec::new();
-            let mut group_hidden = false;
-            let mut any_holds = false;
-            for rs in groups.values() {
-                let mut u = Vec::new();
-                let mut h = false;
-                for r in rs {
-                    let m = self.unmet_of(r, &me, state, check_capacity);
-                    h |= r.hide_unavailable && !m.is_empty();
-                    u.extend(m);
-                }
-                if u.is_empty() {
-                    any_holds = true;
-                    break;
-                }
-                group_hidden |= h;
-                group_unmet.extend(u);
-            }
-            if !any_holds {
-                hidden |= group_hidden;
-                unmet.extend(group_unmet);
-            }
+        if groups.values().any(Vec::is_empty) {
+            return Availability::Available;
         }
         unmet.dedup();
         if unmet.is_empty() {
@@ -555,16 +533,18 @@ impl TechTree {
             used >= list.max
         });
         if let Some(entry) = self.entries.get(&me) {
+            let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
             let mut groups: BTreeMap<u32, bool> = BTreeMap::new();
+            let mut ungrouped_available = entry.requirements.is_empty();
             for requirement in &entry.requirements {
                 let blocked = requirement.conditions.iter().any(|c| matches!(c, Condition::CapList(name) if full(name)));
-                if let Some(group) = requirement.group {
+                ungrouped_available |= requirement.groups.is_empty() && !blocked;
+                for &group in &requirement.groups {
                     *groups.entry(group).or_insert(false) |= blocked;
-                } else if blocked {
-                    return false;
                 }
             }
-            if !groups.is_empty() && groups.values().all(|blocked| *blocked) {
+            let available = if has_groups { groups.values().any(|blocked| !blocked) } else { ungrouped_available };
+            if !available {
                 return false;
             }
         }
@@ -746,27 +726,8 @@ fn apply_tt(
             let rest = rest.trim_start();
             if let Some(inc) = rest.strip_prefix("include") {
                 let inc = inc.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
-                let key = inc.rsplit(['/', '\\']).next().unwrap_or(inc).to_ascii_lowercase();
-                // A file including its own name inherits the copy below it.
-                let target = if key == own_key { version + 1 } else { 0 };
-                if stack.contains(&(key.clone(), target)) {
-                    let mut chain: Vec<String> = stack.iter().map(|(k, _)| k.clone()).collect();
-                    chain.push(key);
-                    let chain = chain.join(" -> ");
-                    warnings.push(Warning::new(name, format!("include loop: {chain}")));
-                    cycle.get_or_insert(chain);
-                } else {
-                    match load(inc, target) {
-                        Some(t) => {
-                            stack.push((key, target));
-                            apply_tt(inc, target, &t, load, tree, stack, warnings, cycle);
-                            stack.pop();
-                        }
-                        // The last copy including itself: nothing below to inherit.
-                        None if target > 0 => {}
-                        None => warnings.push(Warning::new(name, format!("include not found: {inc}"))),
-                    }
-                }
+                let target = if tech_file_key(inc) == own_key { version + 1 } else { 0 };
+                apply_include(name, inc, target, load, tree, stack, warnings, cycle);
             }
             // Any other `#` line is a comment.
             continue;
@@ -793,7 +754,7 @@ fn apply_tt(
         }
         let requirements = if n > 0 && !deps.is_empty() {
             vec![Requirement {
-                group: None,
+                groups: Vec::new(),
                 hide_unavailable: false,
                 conditions: deps.into_iter().map(|odf| Condition::Have { odf, must_not: false }).collect(),
             }]
@@ -805,6 +766,46 @@ fn apply_tt(
             key.clone(),
             TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements },
         );
+    }
+}
+
+fn tech_file_key(name: &str) -> String {
+    name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_file(
+    name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
+    if name.to_ascii_lowercase().ends_with(".xml") {
+        tree.files.push(name.to_owned());
+        parse_xml(name, version, text, load, tree, stack, warnings, cycle);
+    } else {
+        apply_tt(name, version, text, load, tree, stack, warnings, cycle);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_include(
+    from: &str, name: &str, version: usize, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
+    let key = tech_file_key(name);
+    if stack.contains(&(key.clone(), version)) {
+        let chain = stack.iter().map(|(name, _)| name.as_str()).chain([key.as_str()]).collect::<Vec<_>>().join(" -> ");
+        warnings.push(Warning::new(from, format!("include loop: {chain}")));
+        cycle.get_or_insert(chain);
+        return;
+    }
+    if let Some(text) = load(name, version) {
+        stack.push((key, version));
+        apply_file(name, version, &text, load, tree, stack, warnings, cycle);
+        stack.pop();
+    } else if version == 0 {
+        warnings.push(Warning::new(from, format!("include not found: {name}")));
     }
 }
 
@@ -821,7 +822,7 @@ struct Node {
 
 impl Node {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
     fn flag(&self, name: &str, default: bool) -> bool {
@@ -972,7 +973,12 @@ fn parse_document(text: &str) -> XmlResult<Node> {
     Ok(root)
 }
 
-fn parse_xml(name: &str, text: &str, tree: &mut TechTree, warnings: &mut Vec<Warning>) {
+#[allow(clippy::too_many_arguments)]
+fn parse_xml(
+    name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
     let root = match parse_document(text) {
         Ok(r) => r,
         Err(e) => {
@@ -985,9 +991,16 @@ fn parse_xml(name: &str, text: &str, tree: &mut TechTree, warnings: &mut Vec<War
         return;
     }
     for child in &root.children {
-        match child.name.as_str() {
+        match child.name.to_ascii_lowercase().as_str() {
             "object" => object(name, child, tree, warnings),
             "capacitylist" => capacity_list(name, child, tree, warnings),
+            "include" => {
+                if let Some(file) = child.attr("File").map(str::trim).filter(|file| !file.is_empty()) {
+                    let target = if tech_file_key(file) == tech_file_key(name) { version + 1 } else { 0 };
+                    apply_include(name, file, target, load, tree, stack, warnings, cycle);
+                }
+            }
+            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, cycle),
             other => warnings.push(Warning::new(name, format!("unknown element <{other}>"))),
         }
     }
@@ -1037,7 +1050,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     let mut requirements = Vec::new();
     if let Some(race) = n.attr("race") {
         requirements.push(Requirement {
-            group: None,
+            groups: Vec::new(),
             hide_unavailable: false,
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
         });
@@ -1048,7 +1061,14 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
             continue;
         }
         let mut req = Requirement {
-            group: int_attr(name, r, "logicGroups", warnings).and_then(|g| u32::try_from(g).ok()),
+            groups: r.attr("logicGroups").into_iter().flat_map(|value| value.split(','))
+                .filter_map(|value| {
+                    let group = value.trim().parse::<u32>().ok();
+                    if group.is_none() {
+                        warnings.push(Warning::new(name, format!("{odf}: invalid logic group {value:?}")));
+                    }
+                    group
+                }).collect(),
             hide_unavailable: r.flag("buttonHideUnavailable", false),
             conditions: Vec::new(),
         };
@@ -1101,6 +1121,28 @@ mod tests {
         let (t, w) = TechTree::parse("t.tt", text);
         assert!(w.is_empty(), "{w:?}");
         t
+    }
+
+    #[test]
+    fn fleet_xml_includes_at_their_position_and_resolves_alternative_groups() {
+        let mut loader = |name: &str, version| match (name, version) {
+            ("tech1.xml", 0) => Some(r#"<techtree><parentInclude/><include File="bonus.tt"/>
+              <object ODF="ship"><requirement><obj>yard_a</obj></requirement><requirement><obj>yard_b</obj></requirement></object>
+              <object ODF="station"><requirement logicGroups="1,2"><obj>core</obj></requirement>
+                <requirement logicGroups="1"><obj>dock</obj></requirement>
+                <requirement logicGroups="2"><obj>lab</obj></requirement></object></techtree>"#.into()),
+            ("tech1.xml", 1) => Some(r#"<techtree><object ODF="from_parent"/></techtree>"#.into()),
+            ("bonus.tt", 0) => Some("from_legacy.odf 0".into()),
+            _ => None,
+        };
+        let (tree, warnings) = TechTree::load_layered("tech1.xml", &mut loader).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let owned = Owned::new("borg").with("yard_b", 1).with("lab", 1);
+        assert!(tree.availability("ship", &owned).is_available());
+        assert!(tree.availability("from_parent", &owned).is_available());
+        assert!(tree.availability("from_legacy", &owned).is_available());
+        assert!(!tree.availability("station", &owned).is_available());
+        assert!(tree.availability("station", &owned.with("core", 1)).is_available());
     }
 
     #[test]

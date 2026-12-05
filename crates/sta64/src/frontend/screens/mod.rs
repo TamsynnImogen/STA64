@@ -239,7 +239,7 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
             .init_resource::<crate::frontend::shell_art::ShellArt>()
-            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::paint_buttons)
+            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
@@ -684,7 +684,7 @@ fn rebuild(
     stock_box: Res<stock::StockBox>,
     options: (Res<stock::OptionsTab>, Res<stock::controls::ControlsDraft>, Res<stock::controls::ControlsRender>),
     strings: Option<Res<crate::ui::i18n::Strings>>,
-    campaigns: Option<Res<crate::frontend::campaign::Campaigns>>,
+    (campaigns, log): (Option<Res<crate::frontend::campaign::Campaigns>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
 ) {
     let (settings, graphics) = presentation;
     let (options_tab, controls, controls_render) = options;
@@ -696,6 +696,6 @@ fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, options_tab: options_tab.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected };
+    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, options_tab: options_tab.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected, admirals_log: log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_last) };
     view::spawn(&mut commands, *screen.get(), &ctx, camera.map(|c| c.0));
 }

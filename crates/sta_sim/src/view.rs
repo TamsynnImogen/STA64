@@ -49,6 +49,12 @@ pub struct WorldView {
     /// real owner; this never grants command authority or sensor sharing.
     #[serde(default)]
     pub perceived_owners: Vec<(EntityId, PlayerId)>,
+    #[serde(default)]
+    pub retained_footprints: Vec<crate::production::site::Bounds>,
+    #[serde(default)]
+    pub cease_fire_until: Tick,
+    #[serde(default)]
+    pub refit_log: Vec<RefitRecord>,
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
@@ -92,6 +98,9 @@ pub struct WorldView {
     /// into `MapDef::regions`. Every other region stands where the map placed it.
     #[serde(default)]
     pub field_centres: Vec<(u32, Vec3)>,
+    /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
+    #[serde(default)]
+    pub allied_repair_yards: Vec<EntityId>,
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.
@@ -363,6 +372,18 @@ pub enum Relation {
     Ally,
     Neutral,
     Enemy,
+}
+
+/// A replacement as it appears in the Fleet Operations vessel log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefitRecord {
+    pub source: EntityId,
+    pub vessel: EntityId,
+    pub log_id: EntityId,
+    pub owner: PlayerId,
+    pub definition: ContentKey,
+    pub clock: Tick,
+    pub evolved: bool,
 }
 
 /// One player.

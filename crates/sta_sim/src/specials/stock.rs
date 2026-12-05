@@ -133,6 +133,9 @@ impl Specials {
             {
                 Some((e.target, fleet))
             }
+            super::Status::Fleet(super::fleet_ops4::Status::Spy(observer)) if owner == observer && e.until > tick => {
+                Some((e.target, true))
+            }
             _ => None,
         })
     }

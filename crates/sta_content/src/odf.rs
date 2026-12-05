@@ -315,10 +315,10 @@ pub(crate) fn resolve_for_profile(name: &str, profile: Profile, loader: &mut Loa
 /// duplicate precedence. Stock Armada II 1.1 keeps each file's first
 /// assignment (measured, #1069).
 pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Loader<'_>) -> std::result::Result<Odf, sta_odf::OdfError> {
-    let policy = if profile == Profile::Sta2Classic {
-        sta_odf::LookupPolicy::ExactFirst
-    } else {
-        sta_odf::LookupPolicy::Exact
+    let policy = match profile {
+        Profile::Sta2Classic => sta_odf::LookupPolicy::ExactFirst,
+        Profile::FleetOps4 => sta_odf::LookupPolicy::FirstDefinition,
+        _ => sta_odf::LookupPolicy::Exact,
     };
     sta_odf::resolve_layered_with_policy(name, policy, loader)
 }
@@ -433,6 +433,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut weapon_arcs = BTreeMap::new();
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
+    let mut weapon_explosions = BTreeSet::new();
     for (s, odf) in &weapons {
         let ord = odf.str("ordName").map(str::trim).filter(|o| !o.is_empty()).and_then(|o| {
             let found = get(o, &mut warnings, loader);
@@ -442,10 +443,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             found
         });
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
-            s, odf, ord.as_deref(), profile == Profile::Sta1Classic || a1_module,
-            profile.is_armada2() && !a1_module,
-            &mut warnings,
+            s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
+        weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
+        if let Some(ground) = &mut def.ground_ordnance {
+            ground.blast = self_destruct_blast(&ground.explosion, profile, loader, &mut warnings);
+            weapon_explosions.insert(ground.explosion.clone());
+        }
         if let Some(replace) = &def.replace {
             for (i, entry) in replace.entries.iter().enumerate() {
                 for (j, class) in entry.classes.iter().enumerate() {
@@ -577,6 +581,18 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.features = Some(features_of(&file, odf, &native, &mut warnings));
         // References to ODFs that are not definitions are dropped and listed,
         // so the database always builds.
+        // Build an index into the surviving mount slots for the renderer.
+        if profile == Profile::FleetOps4 {
+            let mut authored = std::mem::take(&mut def.mount_nodes).into_iter().peekable();
+            let mut slot = 0u32;
+            for (n, value) in numbered(odf, "weapon") {
+                let name = stem(value.trim().trim_matches('"').trim());
+                let nodes = authored.next_if(|(index, _)| *index == n).map(|(_, nodes)| nodes);
+                if !weapon_names.contains(&name) { continue; }
+                if let Some(nodes) = nodes { def.mount_nodes.push((slot, nodes)); }
+                slot += 1;
+            }
+        }
         def.hardpoints.retain_mut(|h| {
             let w = stem(&h.weapon.odf);
             if !weapon_names.contains(&w) {
@@ -614,6 +630,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             *b = DefRef::new(n);
             true
         });
+        if profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+            && let Some(config) = odf.str("moduleConf").filter(|name| !name.trim().is_empty())
+        {
+            def.modules = get(config, &mut warnings, loader)
+                .and_then(|config| crate::modules::BuildModules::read(odf, &config, &def.build.list));
+            if def.modules.is_none() {
+                warnings.push(Warning::new(&file, "moduleConf has no usable module and product catalogue"));
+            }
+        }
         if let Some(name) = def.free_unit.take() {
             let n = stem(&name);
             if unit_names.contains(&n) {
@@ -658,7 +683,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let (db, research_warnings) = builder.build()?.with_research_builds_warned();
     warnings.extend(research_warnings);
     let db = db.with_a1_officer_upgrades(a1_officers, &race_upgrades, &mut warnings);
-    let explosions = crate::ExplosionTable::read(explosion_names.iter().map(String::as_str), profile, loader, &mut warnings);
+    let explosions = crate::ExplosionTable::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), profile, loader, &mut warnings);
     let db = db.with_explosions(explosions);
     Ok((db, warnings))
 }

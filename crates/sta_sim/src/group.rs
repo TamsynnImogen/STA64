@@ -454,6 +454,17 @@ impl Groups {
         takeover
     }
 
+    pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
+        let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
+        let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");
+        group.members[index].entity = new;
+        group.members.sort_unstable_by_key(|member| member.entity);
+        if group.leader == old {
+            group.leader = new;
+        }
+        group.recompute_pace(units);
+    }
+
     pub(crate) fn to_rec(&self) -> GroupsRec {
         GroupsRec {
             version: 2,
@@ -1356,6 +1367,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
+            Order::GiftUnits { .. } | Order::GiftResource { .. } => return,
             // Handled by `plan_group_move` before targets are written.
             Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders

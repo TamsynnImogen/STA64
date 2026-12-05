@@ -204,6 +204,9 @@ fn install_skirmish_starts_and_the_ai_acts() {
     let m = found.mod_string();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
     let Some(map_name) = sta_testkit::a_map(&vfs) else { return };
+    if let Some(requested) = sta_testkit::var("STA64_TEST_MAP") {
+        assert!(map_name.eq_ignore_ascii_case(&requested), "{requested} is not mounted in {root} + {m}");
+    }
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
@@ -240,6 +243,7 @@ fn install_skirmish_starts_and_the_ai_acts() {
         }
     }
     for _ in 0..ticks {
+        let pending = link.in_flight().to_vec();
         for e in link.tick().unwrap() {
             match e {
                 SimEvent::Built { id, .. } => {
@@ -251,7 +255,11 @@ fn install_skirmish_starts_and_the_ai_acts() {
                 }
                 SimEvent::Hit { by, target, .. }
                     if armed_built.contains(&by) && link.curr().unit(target).is_some_and(|u| u.owner == PlayerId(0)) => built_ship_hits += 1,
-                SimEvent::Rejected { player, .. } if player == ai => rejected += 1,
+                SimEvent::Rejected { player, seq } if player == ai => {
+                    rejected += 1;
+                    let command = pending.iter().find(|c| c.player == player && c.seq == seq);
+                    eprintln!("AI order rejected at tick {}: {:?}", link.curr().tick, command.map(|c| &c.kind));
+                }
                 SimEvent::Delivered { player, .. } if player == ai => mined += 1,
                 _ => {}
             }

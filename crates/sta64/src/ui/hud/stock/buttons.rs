@@ -45,6 +45,7 @@ use crate::ui::theme::{ButtonClicked, Theme, UiButton, WidgetState};
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui::hud) enum PanelButton {
     Menu,
+    Communications,
     Objectives,
     Idle,
     /// Swap the strategic and tactical cameras.
@@ -143,7 +144,7 @@ pub(in crate::ui::hud) fn solid(layout: &StockLayout, more: bool, profile: Optio
 
 /// Spawn the panel group: its background pieces and every button whose area the cfg authors (a zero
 /// rectangle hides it).
-pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout: &StockLayout, theme: &Theme, more: bool, display_tint: bool) {
+pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout: &StockLayout, theme: &Theme, more: bool, display_tint: bool, fleet_ops: bool) {
     let area = panel_rect(layout).unwrap_or(R::new(0.0, 0.0, 0.0, 0.0));
     let group = commands
         .spawn((
@@ -156,7 +157,8 @@ pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout:
     super::a1::frame_pieces(commands, group, layout, "button", Vec2::ZERO);
     for k in &BUTTONS {
         let Some(rect) = layout.rect(k.area) else { continue };
-        let state = if k.act == PanelButton::Unavailable { WidgetState::Disabled } else { WidgetState::Normal };
+        let action = if fleet_ops && k.area == "commButtonArea" { PanelButton::Communications } else { k.act };
+        let state = if action == PanelButton::Unavailable { WidgetState::Disabled } else { WidgetState::Normal };
         let second = SECOND_ROW.contains(&k.area);
         let mut node = node(rect);
         if second && !more {
@@ -167,7 +169,7 @@ pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout:
             tip = tip.verbose(verbose);
         }
         let mut button = commands.spawn((
-            k.act,
+            action,
             UiButton,
             state,
             GuiButtonColors::default(),
@@ -225,6 +227,7 @@ pub(in crate::ui::hud) fn press(
     (subject, entities): (Option<Res<crate::render::action_camera::ActionSubject>>, Option<Res<crate::sim_link::SimEntities>>),
     mut last: Local<Option<sta_sim::EntityId>>,
     mut more: ResMut<ShowMore>,
+    mut hud: Option<ResMut<crate::ui::hud::HudState>>,
     tactical: Option<ResMut<crate::input::camera_tactical::TacticalView>>,
     (time, mut last_picture_click, a2_window): (Res<Time>, Local<Option<f64>>, Query<(), With<super::window::CinematicSwitch>>),
 ) {
@@ -236,6 +239,13 @@ pub(in crate::ui::hud) fn press(
                 menu.write(OpenInGameMenu);
             }
             Ok(PanelButton::More) => more.0 = !more.0,
+            Ok(PanelButton::Communications) => {
+                if let Some(hud) = hud.as_mut() {
+                    hud.page = crate::ui::hud::model::Page::Communications(None);
+                    hud.placing = None;
+                    hud.targeting = None;
+                }
+            }
             Ok(PanelButton::ToggleView) => {
                 if let Some(view) = tactical.as_mut() {
                     view.request_toggle();

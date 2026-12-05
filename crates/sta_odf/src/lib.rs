@@ -183,6 +183,9 @@ pub enum LookupPolicy {
     /// A file's own keys still override its includes. Stock Armada II rule:
     /// measured on the running game for two keys; other value types unmeasured.
     ExactFirst,
+    /// Whole-key matching, first definition across the file and its ordered
+    /// include tree. Fleet Operations 4 ParameterDB rule (static).
+    FirstDefinition,
     /// First case-insensitive prefix match, own assignments before includes.
     /// Armada I rule: read from the executable, static; lexer parity unmeasured.
     PrefixFirst,
@@ -408,6 +411,15 @@ fn apply(
             source: KeySource { file: std::sync::Arc::clone(&file_arc), version, line: entry.line },
         }));
     }
+    if odf.policy == LookupPolicy::FirstDefinition {
+        for entry in &raw.entries {
+            if odf.raw(&entry.key).is_none() {
+                odf.set(&entry.key, &entry.value, &entry.rows, KeySource {
+                    file: std::sync::Arc::clone(&file_arc), version, line: entry.line,
+                });
+            }
+        }
+    }
     for inc in &raw.includes {
         let inc_key = with_odf_ext(inc).to_ascii_lowercase();
         if inc_key == w.root {
@@ -428,6 +440,9 @@ fn apply(
         }
     }
     w.stack.pop();
+    if odf.policy == LookupPolicy::FirstDefinition {
+        return Ok(());
+    }
     let mut seen_in_file = std::collections::HashSet::new();
     for e in &raw.entries {
         if odf.policy == LookupPolicy::ExactFirst && !seen_in_file.insert(e.key.to_ascii_lowercase()) {
