@@ -1536,7 +1536,7 @@ Other text files opened by fixed name:
 
 - [ ] `[A2]` Capture the Flag (`ctfUnits#`, race `canPlayCaptureTheFlag`) and Collect Latinum (`canPlayCollectLatinum`): absent.
 - [ ] `[A1]` Instant-4X keys `myScrap`, `myPilots`, `hisScrap`, `hisPilots`: absent.
-- [ ] `[A2]` Admiral's Log: `ADLOG_CFG.h` (28 names) and its screens (build, battles, ships, economy, military, score, tally, timeline): none read.
+- [ ] `[A2]` Admiral's Log: the eight tabs, pause-menu and debrief entry points, text export, and mounted military and colony scoring weights are implemented. Remaining stock parity includes full economy, crew and trade scoring, grouped battles, the native strength timeline, and mission-authored log entries. Resuming a save starts a new log from the saved tick.
 - [ ] `[A1]` Saved-game state per object is not imported (`docs/A1_BZN_SUPPORT.md`; CON-40). Most state: craft orders and alert status, per-object flags, AI team state, timed effects (disable, drain, hyper, invincible, change team, give vision, scramble interface).
 - [ ] `[A1]` Mission calls (`crates/sta_mission/src/api/a1/README.md`): of 172 bound calls, 81 change the game, 35 raise an event nothing consumes, 42 are retained with no effect, 14 always raise. No stock mission has been run through the table.
 - [ ] `[A2]` Mission calls: `DisableLifeSupport(int, bool)` and `DisableSensors(int, bool)` lack the original signature. Of the methods no stock mission calls, 98 have no binding (community missions can call them):

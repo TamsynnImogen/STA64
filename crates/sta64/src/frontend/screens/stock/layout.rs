@@ -103,6 +103,7 @@ pub enum Slot {
     // Single player.
     Card(usize),
     SpLoad,
+    SpLog,
     SpBack,
     // Game setup (Instant Action).
     SetupTitle,
@@ -216,6 +217,7 @@ pub fn region(slot: Slot) -> Region {
         Slot::Card(_) => a(431.0, 340.0, 322.0, 198.0),
         Slot::SpBack => e(28.0, 562.0, 192.0, 32.0),
         Slot::SpLoad => e(600.0, 562.0, 172.0, 32.0),
+        Slot::SpLog => a(300.0, 562.0, 200.0, 32.0),
         // Game setup.
         Slot::SetupTitle => a(26.0, 8.0, 750.0, 40.0),
         Slot::HeadControl => a(COL_X[0], 76.0, col_w(0), 34.0),

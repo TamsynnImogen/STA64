@@ -144,6 +144,7 @@ pub struct Ctx<'a> {
     pub campaigns: Option<&'a crate::frontend::campaign::Campaigns>,
     pub editor_maps: &'a [String],
     pub editor_map_selected: usize,
+    pub admirals_log: bool,
 }
 
 /// Spawn `screen`; `camera` is the UI camera when the host has one of its own.
@@ -211,6 +212,7 @@ fn main_menu(ctx: &Ctx) -> impl Bundle {
 }
 
 fn single_player(ctx: &Ctx) -> impl Bundle {
+    let has_log = ctx.admirals_log;
     let t = ctx.theme.clone();
     let cards: Vec<Option<(String, bool)>> = (0..4).map(|i| crate::frontend::campaign::card(ctx.campaigns, i)).collect();
     let w = 520.0;
@@ -229,6 +231,9 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
                     p.spawn(disabled_button(&t, &tr(name), w));
                 }
             }
+        }
+        if has_log {
+            p.spawn((button(&t, &tr("Admiral’s Log"), w), crate::ui::admirals_log::OpenLog::Last));
         }
         p.spawn((button(&t, &tr("Load game"), w), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
         p.spawn((button(&t, &tr("Previous menu"), w), Act::Goto(Screen::Main)));

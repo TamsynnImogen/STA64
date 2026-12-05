@@ -13,6 +13,7 @@ pub mod hud;
 pub mod ingame_menu;
 pub mod pause_box;
 pub mod save_menu;
+pub(crate) mod admirals_log;
 pub mod i18n;
 pub mod notices;
 pub mod theme;
