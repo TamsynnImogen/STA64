@@ -671,6 +671,10 @@ fn stop_all_ships_stops_the_team_and_filters_by_odf() {
     assert_eq!(stopped, BTreeSet::from([a, st]));
     let (_, commands) = run(&s, "A1.StopAllShips(0, 'fx_station.odf', false, true)");
     assert_eq!(commands.len(), 1);
+    // Team -1 is every team.
+    let (rt, commands) = run(&s, "A1.StopAllShips(-1, nil, true, true)");
+    assert_eq!(commands.len(), 4);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

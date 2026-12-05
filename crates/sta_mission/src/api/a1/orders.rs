@@ -86,15 +86,16 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Nil)
     })?)?;
     // `StopAllShips(team, odf-or-nil, bool, bool)`: stop every live unit of the
-    // team (matching the ODF when one is given). The two bools are not measured.
+    // team (matching the ODF when one is given); team -1 is every team (read from the executable,
+    // static; units no player owns take no orders here). The two bools are not measured.
     table.set("StopAllShips", def(lua, env, "StopAllShips", &["iSbb"], |_, e, _, a| {
-        let team = e.team("StopAllShips", a[0].int())?;
+        let team = e.team_filter("StopAllShips", a[0].int())?;
         let ids: Vec<EntityId> = {
             let c = e.ctx.borrow();
             c.view
                 .units
                 .iter()
-                .filter(|u| u.owner == team && c.alive(u.id).is_some())
+                .filter(|u| u.owner.is_player() && team.is_none_or(|t| u.owner == t) && c.alive(u.id).is_some())
                 .filter(|u| match &a[1] {
                     A::Str(s) if !s.is_empty() => {
                         c.odf_name(u).trim_end_matches(".odf").eq_ignore_ascii_case(s.trim_end_matches(".odf"))
