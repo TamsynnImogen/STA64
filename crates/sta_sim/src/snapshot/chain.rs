@@ -105,7 +105,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::belts::BeltsRec>(&mut rest, &mut out);
     cut::<crate::repair::DockMotionsRec>(&mut rest, &mut out);
     cut::<CommandPolicyRec>(&mut rest, &mut out);
-    cut::<bool>(&mut rest, &mut out);
+    cut::<(bool, u64)>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

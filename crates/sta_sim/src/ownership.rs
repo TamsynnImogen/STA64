@@ -124,7 +124,7 @@ impl Sim {
                         self.specials.order_cloak(db, &self.units, owner, &[id], true);
                     }
                     crate::specials::SpecialKind::PointDefence if !self.weapons.pd_is_on(id, i) => {
-                        let (tick, units) = (self.tick, &self.units);
+                        let (tick, units) = (self.clock, &self.units);
                         self.weapons.order_special(tick, db, units, &mut self.specials, &mut self.rng, &mut self.events, owner, &[id], slot as u8);
                     }
                     _ => {}

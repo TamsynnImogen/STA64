@@ -190,7 +190,7 @@ impl Sim {
             let Job::Guard { ward } = *job else { return None };
             let u = self.units.get(id)?;
             self.live_ward(ward)?;
-            if self.alerts.since_hit(ward, self.tick).is_none_or(|age| age >= u64::from(TICK_HZ)) {
+            if self.alerts.since_hit(ward, self.clock).is_none_or(|age| age >= u64::from(TICK_HZ)) {
                 return None;
             }
             let reach = approach::attack_range(db, db.unit(u.def)?)?;

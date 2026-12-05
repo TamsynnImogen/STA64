@@ -65,7 +65,7 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
         production: _, victory: _, specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
@@ -387,8 +387,8 @@ impl Sim {
                 if !self.mission_switches.is_default() {
                     row(None, "mission switches (script)", format!("{:?}", self.mission_switches));
                 }
-                if self.script_paused {
-                    row(None, "script pause", "on".to_owned());
+                if self.script_paused || self.tick != self.clock {
+                    row(None, "script pause", format!("{}, game clock {}", if self.script_paused { "on" } else { "off" }, self.clock));
                 }
                 if !self.wormhole_links.is_empty() {
                     row(None, "wormhole links (hash)", block("wormhole links", &|h| self.wormhole_links.hash_into(h)));
@@ -610,7 +610,7 @@ mod tests {
             ("progress", Box::new(|s| s.units.iter_mut().next().unwrap().progress = Some(Fixed::from_int(1))), "economy"),
             ("stock", Box::new(|s| s.economy.set_stock(PlayerId(0), [Fixed::from_int(9); 4])), "economy"),
             ("rng", Box::new(|s| { s.rng.next_u64(); }), "rng"),
-            ("tick", Box::new(|s| s.tick += 1), "roster"),
+            ("tick", Box::new(|s| { s.tick += 1; s.clock += 1; }), "roster"),
             ("ai seats", Box::new(|s| s.ai_seats.push(PlayerId(1))), "roster"),
         ];
         for (name, change, section) in cases {

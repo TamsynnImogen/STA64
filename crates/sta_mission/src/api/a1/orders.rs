@@ -25,8 +25,9 @@ const ATTACK_MODE_SECONDS: u32 = 3;
 
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     // `Goto(unit, path, int)` moves along the path's points in order;
-    // `Goto(unit, target, int)` moves to the target's position. A handle that names nothing live, as
-    // unit or as target, does nothing (read from the executable, static).
+    // `Goto(unit, target, int)` moves to the target's position. Measured on the original: a unit
+    // that is gone or dying takes no order, nor does a unit sent to a target that is gone; sent to a
+    // target that is dying (still in the world) the unit's order ends at once and it stops.
     table.set("Goto", def(lua, env, "Goto", &["hsi", "hhi"], |lua, e, ov, a| {
         let id = a[0].id();
         let Some(unit) = e.ordered("Goto", id)? else { return Ok(Value::Nil) };
@@ -44,8 +45,13 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 send(e, "Goto", id, |units| Order::Move { units, to, queue: n > 0, mode: None })?;
             }
         } else {
-            let Some(target) = e.ordered("Goto", a[1].id())? else { return Ok(Value::Nil) };
-            send(e, "Goto", id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?;
+            let target = a[1].id();
+            let dying = e.ctx.borrow().unit(target).is_some_and(|t| t.flags.contains(sta_sim::view::UnitFlags::DYING));
+            if dying {
+                send(e, "Goto", id, |units| Order::Stop { units })?;
+            } else if let Some(target) = e.ordered("Goto", target)? {
+                send(e, "Goto", id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?;
+            }
         }
         Ok(Value::Nil)
     })?)?;
@@ -53,8 +59,8 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Stop", a[0].id(), |units| Order::Stop { units })?;
         Ok(Value::Nil)
     })?)?;
-    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A handle that names
-    // nothing live, as unit or as target, does nothing (read from the executable, static).
+    // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A unit or a target
+    // that is gone or dying: the call does nothing (measured on the original).
     table.set("Attack", def(lua, env, "Attack", &["hhi", "hv"], |_, e, ov, a| {
         let id = a[0].id();
         if e.ordered("Attack", id)?.is_none() {
@@ -130,12 +136,12 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Boolean(e.ctx.borrow().view.transit(id).is_some()))
     })?)?;
     // `InAttackMode(unit)`: the unit fired a weapon within the last
-    // `ATTACK_MODE_SECONDS` (stock missions ask it before ordering an idle patrol to engage).
+    // `ATTACK_MODE_SECONDS` of game clock (stock missions ask it before ordering an idle patrol to engage).
     table.set("InAttackMode", def(lua, env, "InAttackMode", &["h"], |_, e, _, a| {
         let id = e.unit("InAttackMode", a[0].id())?.id;
         let c = e.ctx.borrow();
         let within = u64::from(ATTACK_MODE_SECONDS * sta_core::TICK_HZ);
-        Ok(Value::Boolean(c.last_fired.get(&id).is_some_and(|t| c.view.tick.saturating_sub(*t) <= within)))
+        Ok(Value::Boolean(c.last_fired.get(&id).is_some_and(|t| c.view.clock.saturating_sub(*t) <= within)))
     })?)?;
     // Ally attack counters (LUA-32): the sim's `[team][byTeam]` order counts.
     table.set("GetAllyShipAttacks", def(lua, env, "GetAllyShipAttacks", &["ii"], |_, e, _, a| {

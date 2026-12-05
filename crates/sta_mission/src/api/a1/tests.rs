@@ -666,19 +666,39 @@ fn pause_and_unpause_simulation_queue_the_sims_script_pause() {
 }
 
 #[test]
-fn goto_and_attack_on_a_destroyed_ship_do_nothing() {
+fn get_time_reads_the_game_clock_which_a_pause_holds() {
+    let mut s = scene();
+    s.view.tick = 3 * u64::from(sta_core::TICK_HZ);
+    s.view.clock = u64::from(sta_core::TICK_HZ);
+    let rt = runtime(&s);
+    assert_eq!(rt.eval::<f64>("return A1.GetTime()").unwrap(), 1.0);
+}
+
+#[test]
+fn goto_and_attack_on_a_destroyed_ship_follow_the_original() {
+    use sta_sim::command::Order;
     let mut s = scene();
     let dying = s.ids[1];
     s.view.units.iter_mut().find(|u| u.id == dying).unwrap().flags = sta_sim::view::UnitFlags::DYING;
+    // Gone, never there, or dying as the ordered unit; gone as the target: nothing at all.
     for dead in ["0", "99999", "b"] {
         let script = format!(
-            "A1.Goto({dead}, 'P', 1); A1.Goto({dead}, a, 1); A1.Goto(a, {dead}, 1)
-             A1.Attack({dead}, a, 1); A1.Attack(a, {dead}, 1); A1.Attack({dead}, A1.GetLocation(a))"
+            "A1.Goto({dead}, 'P', 1); A1.Goto({dead}, a, 1); A1.Attack({dead}, a, 1); A1.Attack({dead}, A1.GetLocation(a))"
         );
         let (rt, commands) = run(&s, &script);
         assert!(commands.is_empty(), "{dead}: {commands:?}");
         assert!(rt.unsupported().is_empty(), "{dead}: {:?}", rt.unsupported());
     }
+    for gone in ["0", "99999"] {
+        let (rt, commands) = run(&s, &format!("A1.Goto(a, {gone}, 1); A1.Attack(a, {gone}, 1)"));
+        assert!(commands.is_empty(), "{gone}: {commands:?}");
+        assert!(rt.unsupported().is_empty(), "{gone}: {:?}", rt.unsupported());
+    }
+    // A dying target: Attack does nothing, Goto ends the unit's order (it stops).
+    let (rt, commands) = run(&s, "A1.Attack(a, b, 1); A1.Goto(a, b, 1)");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert!(matches!(&commands[0].kind, CommandKind::Order(Order::Stop { units }) if units == &vec![s.ids[0]]), "{commands:?}");
 }
 
 #[test]

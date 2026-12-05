@@ -212,7 +212,7 @@ impl Sim {
             Target::None => source.pos,
         };
         let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
-        if manual && self.tick < mount.ready {
+        if manual && self.clock < mount.ready {
             return false;
         }
         mount.children.retain(|&child| self.units.get(child).is_some_and(|u| u.owner == source.owner));
@@ -339,7 +339,7 @@ impl Sim {
             self.specials.set_energy(&self.units, db, id, energy);
         }
         if options.keep_owner {
-            mount.ready = self.tick.saturating_add(weapon.refire);
+            mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
                 mount.children.extend(spawned.iter().copied());
             }

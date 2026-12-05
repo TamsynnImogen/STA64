@@ -179,10 +179,18 @@ a team that must see the object; each answers 0 for a handle naming nothing live
 labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Edit::Region`, and
 `RemoveObject`/`SetPosition` on a handle naming nothing live do nothing (`regions.rs`).
 
+## Script pause
+
+`PauseSimulation` / `UnpauseSimulation` send `Edit::ScriptPause` (`sta_sim` `script_pause`). Measured on the
+original: while paused nothing moves, fires, recharges or builds and the game clock stands still, so `GetTime`,
+cooldowns, timed effects and `InAttackMode` keep their time; the mission's rules, scripts and timers run on, an
+object built then is there at once and an order given then is carried out after the pause.
+
 ## Dead-handle answers (LUA-21)
 
-`Goto` and `Attack` do nothing when the unit or the target they name is no live object (read from the
-executable, static). `GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
+`Goto` and `Attack` do nothing when the unit they name is gone or dying, or the target is gone; `Attack` also
+does nothing for a dying target, while `Goto` to a dying target (still in the world) ends the unit's order and it
+stops (measured on the original). `GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
 executable's constants for a handle that names nothing live (1e30, -33.0, -1.0, the zero vector),
 instead of raising. Read from the executable, static; not measured. A live object of any kind answers
 as before. In the path form `GetDistance(h, path, i)` an absent handle answers 1e30 before the path is looked up; for a
