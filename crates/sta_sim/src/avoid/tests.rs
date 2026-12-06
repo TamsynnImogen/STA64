@@ -441,3 +441,60 @@ fn a_mining_node_moon_stays_non_solid() {
     let closest = closest_pass(with_node("moon"));
     assert!(closest < 100.0, "a moon node blocked the way at {closest}");
 }
+
+/// #1598: orders at impulse and at warp, to a point inside a planet and straight through one,
+/// leave the craft outside the planet's solid (its definition carries a resource node).
+fn warp_to(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
+    sim.step(&[Command {
+        player: PlayerId(1),
+        seq: 0,
+        kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false }),
+    }]);
+}
+
+fn ends_clear_of_planet(warp: bool, to: Vec3) -> f64 {
+    let content = content_with(|u| {
+        if u.odf == "fx_moon" {
+            u.class = sta_content::ClassLabel("planet".into());
+            u.resource = Some(1);
+        }
+        if u.odf == "fx_cruiser" {
+            u.movement.warp_speed = Fixed::from_int(400);
+        }
+    });
+    let mut sim = sim_with(Vec::new(), content);
+    let planet = put(&mut sim, "fx_moon", 0, v(0, 0));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(0, -4000));
+    let mut warped = false;
+    if warp {
+        warp_to(&mut sim, &[ship], to);
+    } else {
+        go(&mut sim, 1, &[ship], to);
+    }
+    let mut closest = f64::MAX;
+    for _ in 0..3600 {
+        sim.step(&[]);
+        warped |= sim.approach_warp.contains(ship);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos));
+    }
+    assert_eq!(warped, warp, "the craft's warp state does not match the order");
+    let end = gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos);
+    assert!(end >= 300.0 + 75.0 - TOLERANCE, "ended {end} from the planet's centre (warp: {warp})");
+    closest
+}
+
+#[test]
+fn a_move_to_a_point_inside_a_planet_ends_outside_it_at_impulse_and_warp() {
+    for warp in [false, true] {
+        ends_clear_of_planet(warp, v(0, 0));
+        ends_clear_of_planet(warp, v(0, 100));
+    }
+}
+
+#[test]
+fn a_move_through_a_planet_never_enters_it_at_impulse_and_warp() {
+    for warp in [false, true] {
+        let closest = ends_clear_of_planet(warp, v(0, 4000));
+        assert!(closest >= 300.0 + 75.0 - TOLERANCE, "came within {closest} (warp: {warp})");
+    }
+}
