@@ -106,6 +106,8 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
         Some(Order::Attack { .. }) => "c_attack",
         Some(Order::Mine { .. }) => "c_mining",
         Some(Order::Repair { .. }) => "c_repair",
+        // The armed Colonize command's cursor (read from the executable, static).
+        Some(Order::Colonize { .. }) => "c_colonize",
         // A wormhole is the one target `context_order` answers with a move.
         Some(Order::Move { .. }) => "c_wormin",
         // Alt over a place a selected own craft would be moved to: the warp cursor (read from the
@@ -173,7 +175,7 @@ pub fn cursor(
     wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap });
     let want = match icon {
         Some(Order::Attack { .. }) => SystemCursorIcon::Crosshair,
-        Some(Order::Mine { .. }) => SystemCursorIcon::Pointer,
+        Some(Order::Mine { .. } | Order::Colonize { .. }) => SystemCursorIcon::Pointer,
         _ => SystemCursorIcon::Default,
     };
     let want = CursorIcon::from(want);
@@ -342,6 +344,8 @@ mod tests {
         assert_eq!(decide(&situation(Some(&attack))), "c_attack");
         assert_eq!(decide(&situation(Some(&mine))), "c_mining");
         assert_eq!(decide(&situation(Some(&repair))), "c_repair");
+        let colonize = Order::Colonize { units: vec![EntityId(1)], planet: EntityId(2) };
+        assert_eq!(decide(&situation(Some(&colonize))), "c_colonize");
         assert_eq!(decide(&situation(Some(&wormhole))), "c_wormin");
         // Open space, or a unit without a vote (an own ship, a moon for warships): the move cursor.
         assert_eq!(decide(&situation(None)), "c_move");
@@ -385,6 +389,7 @@ mod tests {
         match cmds.first()? {
             CommandKind::Order(Order::Attack { .. }) => Some("c_attack"),
             CommandKind::Order(Order::Mine { .. }) => Some("c_mining"),
+            CommandKind::Order(Order::Colonize { .. }) => Some("c_colonize"),
             CommandKind::Order(Order::Move { .. }) => Some("c_move"),
             CommandKind::Order(Order::MoveWarp { .. }) => Some("c_warp"),
             _ => None,

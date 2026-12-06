@@ -579,6 +579,13 @@ pub struct StopScriptSound {
     pub id: u32,
 }
 
+/// Fades the script stream `id` out over `secs` and then stops it (a finished or unknown id is ignored).
+#[derive(Message, Debug, Clone, Copy)]
+pub struct FadeScriptSound {
+    pub id: u32,
+    pub secs: f32,
+}
+
 /// A request to cut what plays on one bus (a mission's `Media:stopSounds()`).
 #[derive(Message, Debug, Clone, Copy)]
 pub struct StopSounds {
@@ -598,6 +605,7 @@ impl Plugin for SimLinkPlugin {
             .add_message::<StopSounds>()
             .add_message::<PlayScriptSound>()
             .add_message::<StopScriptSound>()
+            .add_message::<FadeScriptSound>()
             .init_resource::<AnimClock>()
             .init_resource::<CommandQueue>()
             .init_resource::<Selection>()

@@ -36,7 +36,7 @@ pub use ui::{UiContext, UiSound, UiSoundPlugin, UiSounds};
 pub use voices::{VoiceConfig, VoiceNames, VoicePlugin};
 
 use crate::app::{GameSet, Mode};
-use crate::sim_link::{Bus, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
+use crate::sim_link::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
 
 /// Turns a bare sound name into decoded audio.
 pub trait SoundResolver: Send + Sync {
@@ -210,6 +210,7 @@ impl Plugin for AudioPlugin {
             .add_message::<StopSounds>()
             .add_message::<PlayScriptSound>()
             .add_message::<StopScriptSound>()
+            .add_message::<FadeScriptSound>()
             .add_message::<SoundStarted>()
             .init_resource::<ReportsSoundLengths>()
             .init_resource::<Volumes>()
@@ -217,7 +218,7 @@ impl Plugin for AudioPlugin {
             .insert_resource(Resolver(Box::new(StubResolver::default())))
             .add_message::<crate::frontend::screens::ModChosen>()
             .add_systems(Update, remount_sound.in_set(GameSet::Audio).before(play_sounds))
-            .add_systems(Update, (sync_volumes, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (sync_volumes, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
             app.add_systems(Startup, test_tones);
@@ -334,6 +335,12 @@ fn play_script_sounds(mut msgs: MessageReader<PlayScriptSound>, mut mixer: NonSe
 fn stop_script_sounds(mut msgs: MessageReader<StopScriptSound>, mut mixer: NonSendMut<Mixer>) {
     for m in msgs.read() {
         mixer.backend.stop_tag(m.id);
+    }
+}
+
+fn fade_script_sounds(mut msgs: MessageReader<FadeScriptSound>, mut mixer: NonSendMut<Mixer>) {
+    for m in msgs.read() {
+        mixer.backend.fade_tag(m.id, m.secs);
     }
 }
 
