@@ -1,4 +1,4 @@
-//! The dying phase (issue #1100, `Features::dying_phase`, on for stock Armada II).
+//! The dying phase (issue #1100, `Features::dying_phase`, on in both stock games).
 //!
 //! A craft or station whose hull reaches zero from hits (weapons, the nebula, a script's
 //! damage) is not removed at once. It enters a dying phase and is removed, with
@@ -32,8 +32,8 @@
 //!   phase (read from the executable, static; seen on the bench).
 //!
 //! INTERIM (not settled; STA64's behaviour of today, where the phase changes nothing):
-//! - a unit set to zero hull by a script (`Edit::Hull`) and the kills of special weapons,
-//!   self-destruct, decommission, mines and freighters are removed at once;
+//! - a unit set to zero hull by a script (`Edit::Hull`) and a craft finishing
+//!   decommission still leave without a combat death phase;
 //! - a dying unit stays a solid for craft when it is a station, and is still pushed out of
 //!   solids itself;
 //! - the speed is STA64's speed along the heading, read at hull zero;
@@ -254,7 +254,9 @@ impl Sim {
                 now.push((id, by));
                 continue;
             };
-            let duration = if db.profile() == sta_content::Profile::Sta2Classic && def.stats.is_hero == Some(true) {
+            let duration = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                && def.stats.is_hero == Some(true)
+            {
                 DYING_MOVING_TICKS + DYING_LATE_TICKS
             } else {
                 phase_ticks(u.speed)

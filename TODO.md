@@ -1296,8 +1296,8 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Armada II cinematic window (#1364 review): `a_hidden_picture_wants_no_cameras_and_a_visible_one_does` guards existing code and passes without the PR.
 - [ ] Armada II cinematic window (#1364 review): the "Cinematic window" checkbox shows for every profile but acts only on Armada II's window: say so in its place or show it only there.
 - [ ] Armada II cinematic window (#1364 review): no test pins that a hidden picture takes no click.
-- [ ] Dying phase (#1100, #1367) INTERIM: `Edit::Hull` to zero and the kills of special weapons, self-destruct, decommission, mines and freighters still remove at once under `dying_phase`; read what the original does for each.
-- [ ] Self-destruct (#1475): in Armada I (measured) and Armada II (read from the executable, static) the countdown's end starts the normal dying phase and the shockwave starts at removal; STA64 removes the caster and starts the shockwave at once (Armada I profiles have no dying phase yet).
+- [ ] Dying phase (#1100, #1367): direct hull edits and completed decommission have their own removal paths. Confirm the original cases and death motion in both games.
+- [x] Stock self-destruct (#1475): a finished countdown starts the normal dying phase in both games. The shockwave starts at removal, including across save and reload during the phase.
 - [ ] Self-destruct shockwave (#1475) INTERIM: the `damageVariance` term (a random share added to `damageBase`, read from the executable, static) is not read: its range is not established; Armada II's per-target-class damage lookup of the shockwave is not applied either.
 - [x] Stock Armada II `isHero` (#1100): stationary heroes use the five-second destruction phase. The class flag enters the content digest and is covered by a simulation test.
 - [ ] Dying phase (#1100) INTERIM: a dying station stays a solid for craft and a dying craft is still pushed out of solids; only craft-to-craft collision follows the rule.

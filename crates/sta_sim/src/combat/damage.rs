@@ -186,6 +186,7 @@ pub(crate) fn apply(
         let (mut shield, mut hull, mut down) = (Fixed::ZERO, Fixed::ZERO, false);
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
+                && !t.flags.contains(crate::view::UnitFlags::DYING)
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
                 && !specials.a2_invulnerable(target, tick) && !specials.phased(db, t)

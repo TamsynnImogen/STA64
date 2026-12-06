@@ -291,8 +291,8 @@ impl Profile {
                 weapon_cloak_fire: true,
                 ..off
             },
-            // A1: its own class labels and health model, officers.
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, ..off },
+            // A1: its own class labels, health model, officers and destruction sequence.
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ..off },
         }
     }
 
@@ -973,7 +973,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit"]);
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "dying_phase"]);
     }
 
     #[test]

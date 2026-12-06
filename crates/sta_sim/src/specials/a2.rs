@@ -416,8 +416,12 @@ impl State {
                 units.contains(e.target)
                     && e.until >= tick
                     && match (e.status, w.effect) {
-                        (Status::Destruct(slot), A2Effect::SelfDestruct(_))
-                        | (Status::Regenerate(slot), A2Effect::Regeneration(_)) => {
+                        (Status::Destruct(slot), A2Effect::SelfDestruct(_)) => {
+                            by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
+                                && (e.until < Tick::MAX || e.source == e.target && units.get(e.target)
+                                    .is_some_and(|u| u.flags.contains(UnitFlags::DYING)))
+                        }
+                        (Status::Regenerate(slot), A2Effect::Regeneration(_)) => {
                             by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
                         }
                         (Status::Disable(Subsystem::Weapons), A2Effect::Myotron)
@@ -1344,30 +1348,51 @@ impl Sim {
     }
 
     fn a2_self_destruct(&mut self, db: &ContentDb, effect: Effect) -> Option<PlayerId> {
-        let w = db.weapon(effect.weapon)?;
-        let A2Effect::SelfDestruct(radius) = w.a2_special?.effect else {
-            return None;
-        };
         let caster = self.units.get(effect.target)?;
-        if caster.flags.contains(UnitFlags::IMMORTAL) {
+        if caster.flags.contains(UnitFlags::IMMORTAL) || caster.flags.contains(UnitFlags::DYING) {
             return None;
         }
         let owner = caster.owner;
+        if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+            && matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
+            && db.unit(caster.def).is_some_and(|def| db.unit_features(def).dying_phase)
+        {
+            self.units.get_mut(effect.target)?.hull[0] = Fixed::ZERO;
+            self.start_dying(db, vec![(effect.target, Some(effect.target))]);
+            // Keep the weapon identity until actual removal, including through a save.
+            self.specials.a2.record_effect(Effect { until: Tick::MAX, ..effect });
+            return None;
+        }
+        self.queue_self_destruct_blast(db, effect);
+        self.despawn(effect.target, Some(effect.target)).then_some(owner)
+    }
+
+    /// A committed countdown explodes at the craft's final position.
+    pub(crate) fn release_self_destruct(&mut self, id: EntityId) {
+        let Some(db) = self.content.clone() else { return };
+        if let Some(effect) = self.specials.a2.effects.iter().copied().find(|effect| {
+            effect.target == id && effect.until == Tick::MAX && matches!(effect.status, Status::Destruct(_))
+        }) {
+            self.queue_self_destruct_blast(&db, effect);
+        }
+    }
+
+    fn queue_self_destruct_blast(&mut self, db: &ContentDb, effect: Effect) {
+        let Some(A2Effect::SelfDestruct(radius)) = db.weapon(effect.weapon).and_then(|w| w.a2_special).map(|s| s.effect) else { return };
+        let Some(caster) = self.units.get(effect.target) else { return };
         if let Some(blast) = db.unit(caster.def).and_then(|d| d.self_destruct_blast) {
             let radius = radius * blast.radius_factor;
             if radius > Fixed::ZERO {
                 self.specials.a2.blasts.push(Blast {
                     source: caster.id,
                     def: caster.def,
-                    weapon: w.key,
+                    weapon: effect.weapon,
                     at: caster.pos,
                     radius,
                     reached: Fixed::ZERO,
                 });
             }
         }
-        self.despawn(effect.target, Some(effect.target))
-            .then_some(owner)
     }
 
     fn step_a2_blasts(&mut self, db: &ContentDb) {

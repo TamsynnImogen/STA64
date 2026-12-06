@@ -595,17 +595,20 @@ fn a2_energy_recharge_caps_the_target_and_self_destruct_can_cancel() {
     let bytes = sim.snapshot();
     let mut restored = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     let mut destroyed = 0;
-    for _ in 0..8 {
+    let mut dying = 0;
+    for _ in 0..(8 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS) {
         let a = sim.step(&[]);
         let b = restored.step(&[]);
         assert_eq!(a.events, b.events);
         assert_eq!(a.view.digest, b.view.digest);
+        dying += a.events.iter().filter(|event| matches!(event, SimEvent::Dying { id, .. } if *id == caster)).count();
         destroyed += a
             .events
             .iter()
             .filter(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::Removal::Exploded, .. } if *id == caster))
             .count();
     }
+    assert_eq!(dying, 1);
     assert_eq!(destroyed, 1);
     assert!(sim.view().unit(caster).is_none());
 }
@@ -640,9 +643,10 @@ fn a2_self_destruct_blast_survives_save() {
     let near = spawn(&mut sim, "target", 1, 75);
     let far = spawn(&mut sim, "target", 1, 175);
     sim.step(&[cast(0, caster, 3, Target::None)]);
+    let limit = 8 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS;
     while sim.view().unit(caster).is_some() {
         sim.step(&[]);
-        assert!(sim.view().tick < 12);
+        assert!(sim.view().tick <= limit);
     }
     let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(200));
@@ -682,11 +686,21 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
         let enemies = at.map(|x| spawn(&mut sim, "target", 1, x));
         let friend = spawn(&mut sim, "target", 0, -120);
         sim.step(&[cast(0, caster, 0, Target::None)]);
+        let dying = sim.step(&[]);
+        assert!(dying.events.iter().any(|e| matches!(e, SimEvent::Dying { id, by: Some(by) } if *id == caster && *by == caster)));
+        let end = sim.dying_ends(caster).expect("the countdown begins the death phase");
+        assert_eq!(end, 1 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
         while sim.view().unit(caster).is_some() {
-            sim.step(&[]);
-            assert!(sim.view().tick < 10);
+            let original = sim.step(&[]);
+            let loaded = restored.step(&[]);
+            assert_eq!(original.events, loaded.events);
+            assert_eq!(original.view.digest, loaded.view.digest);
+            assert!(original.view.tick <= end + 1);
+            assert!(original.events.iter().all(|e| !matches!(e, SimEvent::Hit { by, .. } if *by == caster)));
         }
         let start = sim.view().tick;
+        assert_eq!(start, end + 1);
         let mut first_hit = None;
         for _ in 0..(21 * sta_core::TICK_HZ) {
             let out = sim.step(&[]);

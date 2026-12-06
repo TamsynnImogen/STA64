@@ -66,8 +66,13 @@ fn db(dying: bool) -> Arc<ContentDb> {
 }
 
 #[test]
-fn stock_armada_two_hero_uses_the_long_death_phase_even_at_rest() {
-    let profile = Profile::Sta2Classic;
+fn stock_heroes_use_the_long_death_phase_even_at_rest() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        kinds_and_durations(profile);
+    }
+}
+
+fn kinds_and_durations(profile: Profile) {
     let mut regular = UnitDef::new("regular", "craft");
     regular.hull = Fixed::from_int(80);
     let mut hero = regular.clone();
@@ -77,7 +82,15 @@ fn stock_armada_two_hero_uses_the_long_death_phase_even_at_rest() {
     hero.stats.is_hero = Some(true);
     let db = Arc::new(base.unit(hero).build().unwrap());
     assert_ne!(db.hash(), legacy.hash());
-    assert!(db.matches_pre_stock_combat_hash(legacy.hash()));
+    if profile == Profile::Sta2Classic {
+        assert!(db.matches_pre_stock_combat_hash(legacy.hash()));
+    } else {
+        let mut old = profile.features();
+        old.dying_phase = false;
+        let legacy = ContentDb::builder().profile(profile).features(old)
+            .unit(regular).unit(db.unit(db.key("hero").unwrap()).unwrap().clone()).build().unwrap();
+        assert!(db.matches_pre_stock_death_hash(legacy.hash()));
+    }
     let mut g = game(db);
     let ordinary = g.put("regular", 1, Vec3::ZERO);
     let hero = g.put("hero", 1, v(100, 0));

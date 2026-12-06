@@ -667,6 +667,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockCombat)).hash64() == hash
     }
 
+    /// Stock snapshots before Armada I dying phases and deferred self-destruct explosions.
+    pub fn matches_pre_stock_death_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockDeath)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -912,8 +918,12 @@ impl ContentBuilder {
 }
 
 /// The switches that are on, by name: `[fire_arcs,turrets]`.
-fn features_text(f: &Features) -> String {
-    let on: Vec<&str> = f.bits().iter().zip(crate::FEATURE_NAMES).filter(|(b, _)| **b).map(|(_, n)| n).collect();
+fn features_text(f: &Features, profile: Profile, era: ContentEra, raw: Option<&sta_odf::Odf>) -> String {
+    let old_a1 = profile == Profile::Sta1Classic && era < ContentEra::Current;
+    let on: Vec<&str> = f.bits().iter().zip(crate::FEATURE_NAMES)
+        .filter(|(enabled, name)| **enabled && (!old_a1 || *name != "dying_phase"
+            || raw.is_some_and(|raw| raw.bool("Feature_dying_phase") == Some(true))))
+        .map(|(_, name)| name).collect();
     format!("[{}]", on.join(","))
 }
 
@@ -1015,7 +1025,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         .flag("invalid_as_target", u.invalid_as_target)
         .raw("life", &u.life.map_or_else(|| "-".into(), |t| t.to_string()))
         .fixed("crew_gain", u.crew_gain)
-        .raw("features", &features_text(db.unit_features(u)))
+        .raw("features", &features_text(db.unit_features(u), db.profile, era, Some(&u.raw)))
         // A disabled or unsupported map rule confines nothing, whatever its
         // other fields say; the construction rule applies only under it.
         .raw("confinement", &match db.map_confinement(u.key).filter(|r| r.is_enabled()) {
@@ -1511,7 +1521,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
                 .flag("always_ai", r.always_ai),
         )))
         .raw("replace", &w.replace.as_ref().map_or_else(|| "-".into(), replace_text))
-        .raw("features", &features_text(db.weapon_features(w)));
+        .raw("features", &features_text(db.weapon_features(w), db.profile, era, Some(&w.raw)));
     // SIM-29, SIM-39: only when set, so content without the keys keeps its digest.
     if w.activate_on_team_change {
         c.flag("activate_on_team_change", true);
@@ -1696,7 +1706,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     let antimatter = era >= ContentEra::PreStockCombat && w.class.0 == "antimine"
         && w.a1_special.is_some_and(|data| data.kind == crate::A1SpecialKind::Mines);
-    let gravity = era == ContentEra::Current && w.class.0 == "gravmine"
+    let gravity = era >= ContentEra::PreStockDeath && w.class.0 == "gravmine"
         && w.a2_special.is_some_and(|data| matches!(data.effect,
             crate::A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. })));
     if regular_stock && (antimatter || gravity)
@@ -1870,6 +1880,7 @@ enum ContentEra {
     PreBlackHole,
     PreMineFlight,
     PreStockCombat,
+    PreStockDeath,
     Current,
 }
 
@@ -1896,7 +1907,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     out.extend(db.rules.group_digest_entries(db.profile));
     out.extend(db.formations.digest_entries());
     out.push(DigestEntry::new("content:profile", db.lineage()));
-    out.push(DigestEntry::new("content:features", features_text(&db.features)));
+    out.push(DigestEntry::new("content:features", features_text(&db.features, db.profile, era, None)));
     if db.profile.is_armada2() {
         let ranges: Vec<_> = db.defs.iter().filter_map(|(name, def)| match def {
             Def::Unit(u) => u.stats.damaged_scan.filter(|&range| range != Fixed::ZERO)
@@ -1954,7 +1965,8 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 if era >= ContentEra::PreStockCombat && db.profile == Profile::Sta2Classic && let Some(aim) = u.mine_aim {
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), vector(aim)));
                 }
-                if era == ContentEra::Current && db.profile == Profile::Sta2Classic
+                if (era >= ContentEra::PreStockDeath && db.profile == Profile::Sta2Classic
+                    || era == ContentEra::Current && db.profile == Profile::Sta1Classic)
                     && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
                 {
                     out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));

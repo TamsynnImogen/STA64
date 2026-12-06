@@ -283,8 +283,11 @@ impl Sim {
     }
 
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
-        if cause == Removal::Exploded && let Some(killer) = by {
-            self.credit_rank_kill(id, killer);
+        if cause == Removal::Exploded {
+            self.release_self_destruct(id);
+            if let Some(killer) = by {
+                self.credit_rank_kill(id, killer);
+            }
         }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
