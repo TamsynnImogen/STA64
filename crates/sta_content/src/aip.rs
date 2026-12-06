@@ -26,6 +26,43 @@ use sta_core::Fixed;
 
 use crate::Warning;
 
+/// The race's initial plan in Armada II Instant Action (read from the executable, static).
+const INSTANT_ACTION_SUFFIX: &str = "_instant_action_build_list.aip";
+const AIP_DIR: &str = "ai/aips/";
+
+#[derive(Debug, Clone)]
+pub(crate) struct InstantActionPlan {
+    pub aip: Aip,
+    pub unchecked: BTreeSet<String>,
+}
+
+pub(crate) fn instant_action_plans(
+    vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>,
+) -> BTreeMap<String, InstantActionPlan> {
+    vfs.list(AIP_DIR).into_iter().filter_map(|path| {
+        let name = path.strip_prefix(AIP_DIR)?;
+        let race = name.strip_suffix(INSTANT_ACTION_SUFFIX)?;
+        if race.contains('/') || race.is_empty() { return None; }
+        let read = |path: &str| {
+            let bytes = vfs.read(path)?.ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let (aip, found) = Aip::load(&path, &mut |name| {
+            if name == path { read(name) } else { read(&format!("{AIP_DIR}{name}")).or_else(|| read(name)) }
+        });
+        warnings.extend(found);
+        let unchecked = if aip.int("checkTechnologyAvailable") == Some(0) {
+            aip.build_list("the_build_list").into_iter().flatten()
+                .map(|row| crate::techtree::stem(&row.unit))
+                .filter(|name| !name.is_empty())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        Some((race.to_owned(), InstantActionPlan { aip, unchecked }))
+    }).collect()
+}
+
 /// One parsed value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AipValue {
@@ -718,6 +755,54 @@ struct Way_Better_Build_List_Element
     fn load(name: &str) -> (Aip, Vec<Warning>) {
         let f = files();
         Aip::load(name, &mut |n| f.get(n.to_ascii_lowercase().as_str()).map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn instant_action_tech_switch_is_resolved_and_digested() {
+        use crate::{ContentDb, OdfIndex, Profile, techtree::Owned};
+        use std::{fs, path::PathBuf};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let fixture = Fixture(std::env::temp_dir().join(format!("sta_aip_instant_{}", std::process::id())));
+        for path in ["AI/AIPs", "odf", "techtree"] {
+            fs::create_dir_all(fixture.0.join(path)).unwrap();
+        }
+        let write = |path: &str, contents: &str| fs::write(fixture.0.join(path), contents).unwrap();
+        write("AI/AIPs/AipDef.h", AIPDEF);
+        write("odf/yard.odf", "classLabel = \"shipyard\"\nbuildItem0 = \"opening\"\nbuildItem1 = \"other\"\n");
+        write("odf/opening.odf", "classLabel = \"craft\"\n");
+        write("odf/other.odf", "classLabel = \"craft\"\n");
+        write("techtree/tech1.tt", "yard.odf 0\n");
+        let load_db = |tech_switch: i32| {
+            write("AI/AIPs/Blue_Instant_Action_Build_List.aip", &format!(
+                "#include \"AIPDEF.h\"\nint checkTechnologyAvailable = {tech_switch};\n\
+                 Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"Opening.ODF\", 1 }};\n"
+            ));
+            let mut vfs = sta_vfs::Vfs::default();
+            vfs.push_dir("test".into(), fixture.0.clone()).unwrap();
+            let (index, _) = OdfIndex::build(&vfs);
+            ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).unwrap().0
+        };
+
+        let checked = load_db(1);
+        let unchecked = load_db(0);
+        assert_ne!(checked.hash(), unchecked.hash());
+        let plan = unchecked.instant_action_aip("BLUE").unwrap();
+        assert_eq!(plan.build_list("the_build_list").unwrap()[0].count, Fixed::ONE);
+        let state = Owned::new("blue");
+        let allows = |db: &ContentDb, product, plan| {
+            db.tech_tree().unwrap().allows_ai_build(db, product, "yard", &state, plan)
+        };
+        assert!(allows(&unchecked, "opening", Some("blue")));
+        assert!(!allows(&checked, "opening", Some("blue")));
+        assert!(!allows(&unchecked, "opening", None));
+        assert!(!allows(&unchecked, "opening", Some("red")));
+        assert!(!allows(&unchecked, "other", Some("blue")));
     }
 
     #[test]

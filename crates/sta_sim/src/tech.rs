@@ -26,7 +26,7 @@
 //! - Checked when the order is accepted, not again when a queued item
 //!   starts or a rig deploys.
 
-use sta_content::{Availability, ContentDb, TechState};
+use sta_content::{ContentDb, TechState};
 use sta_content::techtree::TeamRequirement;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId};
 
@@ -194,7 +194,12 @@ pub(crate) fn build_allowed(
     let state = Owned::in_sim(db, sim, b.owner, race);
     modules.is_none_or(|modules| modules.permits_product(what, |tech| state.count(tech) > 0))
         && db.tech_tree().is_none_or(|tree| {
-            matches!(tree.availability_for_builder(db, name, db.name(b.def).unwrap_or(""), &state, sim.ai_seats.contains(&b.owner)), Availability::Available)
+            let builder = db.name(b.def).unwrap_or("");
+            if sim.ai_seats.contains(&b.owner) {
+                tree.allows_ai_build(db, name, builder, &state, sim.seat_race(b.owner))
+            } else {
+                tree.availability_for_builder(db, name, builder, &state, false).is_available()
+            }
         })
 }
 

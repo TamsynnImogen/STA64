@@ -133,7 +133,7 @@ pub struct SkirmishConfig {
     pub enemy_starts: Vec<Vec3>,
     /// Where the map places resource objects.
     pub nodes: Vec<Vec3>,
-    /// Map geometry for construction-site selection in the stock profiles.
+    /// Map geometry for construction-site selection.
     pub map: Option<Arc<sta_content::MapDef>>,
     pub seed: u64,
     pub params: Params,
@@ -186,6 +186,14 @@ impl SkirmishConfig {
         self.params = Params::from_aip(aip);
         self
     }
+
+    fn for_instant_action(setup: &GameSetup, player: PlayerId) -> Option<Self> {
+        let mut cfg = Self::from_setup(setup, player)?;
+        if let Some(plan) = setup.content.instant_action_aip(&cfg.race) {
+            cfg.params = Params::from_aip(plan);
+        }
+        Some(cfg)
+    }
 }
 
 /// What a unit is to the AI.
@@ -193,6 +201,8 @@ impl SkirmishConfig {
 enum Role {
     /// A station that builds ships or other units.
     Yard,
+    /// A craft that changes into its queued product, or travels to the new starbase's site.
+    Evolver,
     /// A construction rig: builds stations where told.
     Rig,
     Miner,
@@ -204,6 +214,7 @@ enum Role {
 
 fn role_of(db: &ContentDb, key: ContentKey) -> Role {
     let Some(d) = db.unit(key) else { return Role::Other };
+    if d.is_evolver() && !d.build.list.is_empty() { return Role::Evolver; }
     match EntityKind::of_def(d) {
         EntityKind::Station if d.build.list.is_empty() => Role::Fort,
         EntityKind::Station => Role::Yard,
@@ -363,6 +374,7 @@ struct Foe {
 #[derive(Debug)]
 pub struct SkirmishController {
     cfg: SkirmishConfig,
+    instant_action: bool,
     period: Tick,
     rng: u64,
     seq: u32,
@@ -403,6 +415,7 @@ impl SkirmishController {
         let wave_size = cfg.params.min_attack.max(1);
         SkirmishController {
             cfg,
+            instant_action: false,
             period,
             rng,
             seq: 0,
@@ -444,8 +457,8 @@ impl SkirmishController {
 
     /// For [`Registry::register_seat`](crate::Registry::register_seat).
     pub(crate) fn for_seat(setup: &GameSetup, player: PlayerId) -> Box<dyn Controller> {
-        match SkirmishConfig::from_setup(setup, player) {
-            Some(cfg) => Box::new(SkirmishController::new(cfg)),
+        match SkirmishConfig::for_instant_action(setup, player) {
+            Some(cfg) => Self::instant_action(cfg, PERIOD),
             // A seat that is not in the setup has nothing to play.
             None => Box::new(crate::IdleController),
         }
@@ -453,27 +466,33 @@ impl SkirmishController {
 
     /// Presets change only planner timing and the existing economy and fleet targets.
     pub(crate) fn easy_for_seat(setup: &GameSetup, player: PlayerId) -> Box<dyn Controller> {
-        match SkirmishConfig::from_setup(setup, player) {
+        match SkirmishConfig::for_instant_action(setup, player) {
             Some(mut cfg) => {
                 cfg.params.miners = 2;
                 cfg.params.defence = 1;
                 cfg.params.min_attack = 6;
                 cfg.params.max_attack = 8;
-                Box::new(Self::with_period(cfg, 30))
+                Self::instant_action(cfg, 30)
             }
             None => Box::new(crate::IdleController),
         }
     }
 
     pub(crate) fn hard_for_seat(setup: &GameSetup, player: PlayerId) -> Box<dyn Controller> {
-        match SkirmishConfig::from_setup(setup, player) {
+        match SkirmishConfig::for_instant_action(setup, player) {
             Some(mut cfg) => {
                 cfg.params.miners = 4;
                 cfg.params.min_attack = 3;
-                Box::new(Self::with_period(cfg, 5))
+                Self::instant_action(cfg, 5)
             }
             None => Box::new(crate::IdleController),
         }
+    }
+
+    fn instant_action(cfg: SkirmishConfig, period: Tick) -> Box<dyn Controller> {
+        let mut controller = Self::with_period(cfg, period);
+        controller.instant_action = true;
+        Box::new(controller)
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -710,18 +729,18 @@ impl SkirmishController {
                 }
             }
         };
+        let plan_race = self.instant_action.then(|| state.race());
         let buildable = |builder: ContentKey| -> Vec<ContentKey> {
             let Some(u) = db.unit(builder) else { return Vec::new() };
-            match db.tech_tree() {
-                Some(tree) => tree
-                    .build_options(&db, &u.odf, &state, true)
-                    .into_iter()
-                    .filter(|o| o.availability.is_available())
-                    .map(|o| o.def.key)
-                    .filter(|&k| k != ContentKey::NONE)
-                    .collect(),
-                None => u.build.list.iter().map(|d| d.key).filter(|&k| k != ContentKey::NONE).collect(),
-            }
+            u.build.list.iter()
+                .filter(|d| d.key != ContentKey::NONE)
+                .filter(|d| db.tech_tree().is_none_or(|tree| tree.allows_ai_build(&db, &d.odf, &u.odf, &state, plan_race)))
+                .map(|d| d.key)
+                .collect()
+        };
+        let needs_site = |builder, product| {
+            db.unit(builder).zip(db.unit(product))
+                .is_some_and(|(b, p)| EntityKind::build_requires_site(b, p))
         };
         // Roots counts promoted and replacement units with equal positive tags toward the same
         // AIP build goal. The tech tree and ordinary role totals above still use the actual ODF.
@@ -794,11 +813,16 @@ impl SkirmishController {
                 }));
 
         // Yards, ascending id.
-        for y in own.iter().filter(|o| o.role == Role::Yard && o.finished) {
+        for y in own.iter().filter(|o| matches!(o.role, Role::Yard | Role::Evolver) && o.finished) {
+            if y.role == Role::Evolver
+                && (self.queued.contains_key(&y.id) || self.rig_jobs.contains_key(&y.id) || y.welding)
+            {
+                continue;
+            }
             if self.queued.get(&y.id).map_or(0, Vec::len) >= MAX_QUEUED {
                 continue;
             }
-            let opts = buildable(y.def);
+            let opts: Vec<_> = buildable(y.def).into_iter().filter(|&k| !needs_site(y.def, k)).collect();
             let miners = count_role(&total, Role::Miner);
             let armies = count_role(&total, Role::Warship);
             let mut want: Option<ContentKey> = None;
@@ -806,13 +830,12 @@ impl SkirmishController {
                 want = opts.iter().copied().filter(|&k| role_of(&db, k) == Role::Miner).min_by_key(|&k| (cost_sum(&db, k), k));
             }
             if want.is_none() {
-                // The AIP's rows, in order; stations are the rigs' business.
+                // The AIP's rows that this producer can queue, in order.
                 want = rows
                     .iter()
                     .filter_map(|r| db.key(&sta_content::techtree::stem(&r.unit)))
                     .find(|&k| {
                         opts.contains(&k)
-                            && !is_station(&db, k)
                             && role_of(&db, k) != Role::Miner
                             && list_limits.get(&k).is_some_and(|&lim| list_count(&total, k) < lim)
                     });
@@ -845,7 +868,8 @@ impl SkirmishController {
         // or (after mining starts) a producer that can make an armed craft.
         let idle_rigs: Vec<&Own> = own
             .iter()
-            .filter(|o| o.role == Role::Rig && o.finished && !o.welding && !self.rig_jobs.contains_key(&o.id))
+            .filter(|o| matches!(o.role, Role::Rig | Role::Evolver) && o.finished && !o.welding
+                && !self.rig_jobs.contains_key(&o.id) && !self.queued.contains_key(&o.id))
             .collect();
         // Orbit slots of planets, nearest to a rig first; each is used once.
         let (planets, mut taken) = sta_sim::production::orbit::from_view(&db, view);
@@ -858,7 +882,7 @@ impl SkirmishController {
             order.into_iter().find_map(|p| sta_sim::production::orbit::snap(&planets, taken, p.pos).ok()).map(|slot| slot.at)
         };
         for r in idle_rigs {
-            let opts = buildable(r.def);
+            let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k)).collect();
             let want = rows
                 .iter()
                 .filter_map(|row| db.key(&sta_content::techtree::stem(&row.unit)))
@@ -926,7 +950,7 @@ impl SkirmishController {
 
         let db = &self.cfg.content;
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
-            matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+            db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
         }) else {
             return Some((self.sites_used, self.site(self.sites_used)));
         };
@@ -935,7 +959,7 @@ impl SkirmishController {
             .filter(|unit| unit.id != builder && db.unit(unit.def).is_some())
             .filter(|unit| unit.owner == self.cfg.player || view.player(unit.owner).is_none()
                 || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()))
-            .map(|unit| site::unit_bounds(db, unit.def, unit.pos))
+            .filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos))
             .chain(self.rig_jobs.values().map(|&(def, _, at)| site::unit_bounds(db, def, at)))
             .chain(map.regions.iter().filter_map(site::region_bounds))
             .collect();

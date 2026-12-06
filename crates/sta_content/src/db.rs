@@ -1,5 +1,6 @@
 //! The content database (S5): every definition under one name-sorted table.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sta_core::{ContentKey, Fixed};
@@ -47,6 +48,7 @@ pub struct ContentDb {
     /// What may be built given what is owned (CON-06); `None` allows
     /// everything, as the fakes do.
     tech: Option<Arc<TechTree>>,
+    instant_action: Arc<BTreeMap<String, crate::aip::InstantActionPlan>>,
     /// Definition-key-aligned immutable map rules; weapons have no policy.
     map_confinement: Vec<Option<crate::ConfinementRules>>,
     construction_confinement: Vec<Option<crate::ConfinementRules>>,
@@ -72,6 +74,22 @@ pub struct ContentDb {
 
 impl ContentDb {
     pub fn rules(&self) -> &crate::Rules { &self.rules }
+
+    /// The initial Instant Action build plan mounted for this race, if any.
+    pub fn instant_action_aip(&self, race: &str) -> Option<&crate::Aip> {
+        self.instant_action_plan(race).map(|plan| &plan.aip)
+    }
+
+    pub(crate) fn instant_action_skips_tech(&self, race: &str, odf: &str) -> bool {
+        self.instant_action_plan(race).is_some_and(|plan| plan.unchecked.contains(odf))
+    }
+
+    fn instant_action_plan(&self, race: &str) -> Option<&crate::aip::InstantActionPlan> {
+        self.instant_action.get(race).or_else(|| {
+            race.bytes().any(|b| b.is_ascii_uppercase()).then(|| race.to_ascii_lowercase())
+                .and_then(|name| self.instant_action.get(&name))
+        })
+    }
 
     /// The group-movement rules of this content's profile (CON-59, ADR 0011 G12).
     pub fn group_rules(&self) -> crate::GroupRules {
@@ -212,6 +230,9 @@ impl ContentDb {
         }
         let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
         warnings.extend(rule_warnings);
+        if profile.is_armada2() {
+            db.instant_action = Arc::new(crate::aip::instant_action_plans(vfs, &mut warnings));
+        }
         let (db, radius_warnings) = db.with_rules(rules).with_launch_points_warned(vfs);
         warnings.extend(radius_warnings);
         // Armada I has no formation files (its grid is built in code, ADR 0011 G3).
@@ -854,7 +875,7 @@ impl ContentBuilder {
         }).collect();
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
-            tech: self.tech.map(Arc::new), map_confinement, construction_confinement, has_map_confinement,
+            tech: self.tech.map(Arc::new), instant_action: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
@@ -1834,6 +1855,13 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         out.push(DigestEntry::new("content:a1-play-physics", crate::a1_physics::dynamics_text(p)));
     }
     out.push(DigestEntry::new("content:tech-tree", if db.tech.is_some() { "gated" } else { "none" }));
+    if era == ContentEra::Current && db.tech.is_some() {
+        for (race, plan) in db.instant_action.iter().filter(|(_, plan)| !plan.unchecked.is_empty()) {
+            let mut entry = Canon::new();
+            entry.list("units", plan.unchecked.iter().map(|unit| quoted(unit)));
+            out.push(DigestEntry::new(digest::key("ai:unchecked-tech:", race), entry.finish()));
+        }
+    }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));
     // A definition's tech tree entry is part of its own entry (the `tech`

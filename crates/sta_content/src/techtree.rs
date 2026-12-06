@@ -539,6 +539,18 @@ impl TechTree {
         self.availability_for_builder_with_capacity(db, odf, builder, state, ai, true)
     }
 
+    /// The AI's runtime build gate. Armada II AIPs can skip the technology check
+    /// when choosing their requested units (read from the executable, static).
+    /// The caller still enforces the producer's build list and the order's cost.
+    pub fn allows_ai_build(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, plan_race: Option<&str>) -> bool {
+        self.availability_for_builder(db, odf, builder, state, true).is_available()
+            || plan_race.is_some_and(|race| {
+                let name = stem(odf);
+                !name.starts_with("edit_") && db.instant_action_skips_tech(race, &name)
+                    && self.capacity_available_for(db, &name, state)
+            })
+    }
+
     /// The replacement tech test, with capacity handled separately against
     /// projected post-replacement holdings.
     pub fn availability_for_builder_without_capacity(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, ai: bool) -> Availability {
