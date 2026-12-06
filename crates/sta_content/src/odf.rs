@@ -330,26 +330,30 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_a1(profile, mod_overrides, stems, loader, false)
 }
 
-fn self_destruct_blast(name: &str, profile: Profile, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
-    let fireball = match resolve_for_profile(name, profile, loader) {
+fn explosion_blast(name: &str, profile: Profile, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
+    let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
         Err(error) => {
-            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Self-destruct explosion unavailable: {error}")));
+            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Explosion unavailable: {error}")));
             return None;
         }
     };
-    let shockwave_name = fireball.str("shockwave")?.trim();
-    if shockwave_name.is_empty() || shockwave_name.eq_ignore_ascii_case("null") {
-        return None;
-    }
-    let shockwave = match resolve_for_profile(shockwave_name, profile, loader) {
-        Ok(odf) => odf,
-        Err(error) => {
-            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Self-destruct shockwave {shockwave_name} unavailable: {error}")));
+    let (shockwave_name, shockwave) = if explosion.class_label().is_some_and(|class| class.eq_ignore_ascii_case("shockwavexplode")) {
+        (name.to_owned(), explosion)
+    } else {
+        let shockwave_name = explosion.str("shockwave")?.trim();
+        if shockwave_name.is_empty() || shockwave_name.eq_ignore_ascii_case("null") {
             return None;
         }
+        match resolve_for_profile(shockwave_name, profile, loader) {
+            Ok(odf) => (shockwave_name.to_owned(), odf),
+            Err(error) => {
+                warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Shockwave {shockwave_name} unavailable: {error}")));
+                return None;
+            }
+        }
     };
-    let file = format!("{}.odf", stem(shockwave_name));
+    let file = format!("{}.odf", stem(&shockwave_name));
     let mut reader = Reader { odf: &shockwave, file: &file, warnings };
     let blast = crate::SelfDestructBlast {
         damage: reader.fixed("damageBase"),
@@ -448,7 +452,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         );
         weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
         if let Some(ground) = &mut def.ground_ordnance {
-            ground.blast = self_destruct_blast(&ground.explosion, profile, loader, &mut warnings);
+            ground.blast = explosion_blast(&ground.explosion, profile, loader, &mut warnings);
             weapon_explosions.insert(ground.explosion.clone());
         }
         if let Some(replace) = &def.replace {
@@ -602,7 +606,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             if let Some(name) = blast_name {
                 let key = stem(&name);
                 if !self_destruct_blasts.contains_key(&key) {
-                    let blast = self_destruct_blast(&key, profile, loader, &mut warnings);
+                    let blast = explosion_blast(&key, profile, loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
                 }
                 def.self_destruct_blast = self_destruct_blasts[&key];
@@ -726,6 +730,30 @@ mod tests {
     use super::*;
     use crate::def::WeaponKind;
     use std::collections::HashMap;
+
+    #[test]
+    fn stock_artillery_resolves_an_explosion_that_is_itself_a_shockwave() {
+        let files = [
+            ("gun.odf", "classLabel = \"cannon\"\nordName = \"round\"\ntargetLocation = 1\nrange = 650\n"),
+            ("round.odf", "classLabel = \"artillery\"\nobjectName = \"wave\"\nblastRadius = 95\nlifeSpan = 4\nshotSpeed = 250\n"),
+            ("wave.odf", "classLabel = \"shockwavexplode\"\ndamageBase = 70\nradiusFactor = 1.5\nrate = 40\n"),
+        ];
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &["gun".into()], &mut |name, _| {
+                files.iter().find(|(file, _)| name.eq_ignore_ascii_case(file)).map(|(_, body)| (*body).to_owned())
+            }).unwrap();
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let weapon = db.weapon(db.key("gun").unwrap()).unwrap();
+            let ground = weapon.ground_ordnance.as_ref().unwrap();
+            assert_eq!(ground.explosion, "wave");
+            assert_eq!(ground.radius, Fixed::from_int(95));
+            assert_eq!(ground.life, sta_core::seconds_to_ticks(4.0));
+            let blast = ground.blast.unwrap();
+            assert_eq!(blast.damage, Fixed::from_int(70));
+            assert_eq!(blast.radius_factor, Fixed::from_f64(1.5));
+            assert_eq!(blast.rate, Fixed::from_int(40));
+        }
+    }
 
     #[test]
     fn self_destruct_blast_resolves_default_override_and_explicit_null() {

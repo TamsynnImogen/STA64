@@ -748,7 +748,8 @@ impl Sim {
             self.step_a1_ordnance(&db);
             self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
-            held.extend(self.scripted.holding_fire(db.profile() == sta_content::Profile::Sta1Classic));
+            held.extend(self.scripted.holding_fire());
+            self.weapons.set_attack_points(self.scripted.attack_points());
             held.extend(self.beam_colony_orders(&db));
             if self.stock_a2_wormholes() {
                 held.extend(self.wormhole_transit.transits.keys().copied());

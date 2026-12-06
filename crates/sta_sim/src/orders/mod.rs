@@ -44,8 +44,8 @@
 //!   what is in range. Measured on stock Armada II (it stopped at the distance an
 //!   attack on a unit stops at, and only then fired at an enemy it had passed
 //!   within range). A
-//!   craft that cannot attack drops the order. Artillery fire at the point is not
-//!   modelled.
+//!   craft that cannot attack drops the order. A stock artillery mount
+//!   continues to fire at a visible point while the order is active (static).
 //! - **Armada I point attacks.** Both orders can fire on enemies within range
 //!   during approach. The direct order stops at regular weapon range, less an
 //!   approach buffer measured from the craft's surface. The AI order can use
@@ -96,19 +96,19 @@ fn too_close_to_warp(sim: &Sim) -> Fixed {
     sim.content.as_deref().map_or(sta_content::ApproachRules::DEFAULT_TOO_CLOSE_TO_WARP, |db| db.rules().approach().too_close_to_warp)
 }
 
-/// Armada I uses three-dimensional surface distance for both point attacks
-/// and considers the special group only for an AI attack (static executable).
-fn a1_attack_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3, tactical: bool) -> bool {
+/// Armada I's tactical approach includes the special weapon group (static executable).
+fn a1_tactical_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3) -> bool {
     let Some(def) = db.unit(unit.def) else { return true };
-    let mut range = approach::attack_range(db, def).unwrap_or(Fixed::ZERO);
-    if tactical {
-        let special_range = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
-            .filter(|weapon| weapon.base.special == Some(true) || crate::specials::is_special(weapon))
-            .map(|weapon| weapon.range).max().unwrap_or(Fixed::ZERO);
-        range = range.max(special_range);
-    }
-    let (x, y, z) = (at.x - unit.pos.x, at.y - unit.pos.y, at.z - unit.pos.z);
-    (x * x + y * y + z * z).sqrt() - def.radius <= range - Fixed::from_int(50)
+    let regular = approach::attack_range(db, def).unwrap_or(Fixed::ZERO);
+    let special = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+        .filter(|weapon| weapon.base.special == Some(true) || crate::specials::is_special(weapon))
+        .map(|weapon| weapon.range).max().unwrap_or(Fixed::ZERO);
+    a1_point_distance(unit.pos, at, def.radius) <= regular.max(special) - Fixed::from_int(50)
+}
+
+fn a1_point_distance(from: Vec3, at: Vec3, radius: Fixed) -> Fixed {
+    let (x, y, z) = (at.x - from.x, at.y - from.y, at.z - from.z);
+    (x * x + y * y + z * z).sqrt() - radius
 }
 
 /// Scout cells and radius step.
@@ -165,10 +165,13 @@ impl Scripted {
         self.rows.insert(id, Job::StandDown);
     }
     /// Craft whose current task suppresses autonomous fire.
-    pub(crate) fn holding_fire(&self, armada_one: bool) -> Vec<EntityId> {
+    pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
+        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::Scout { .. } | Job::StandDown).then_some(id)).collect()
+    }
+    /// Direct point attacks supply the position separately from entity targets.
+    pub(crate) fn attack_points(&self) -> Vec<(EntityId, Vec3)> {
         self.rows.iter().filter_map(|(id, job)| match job {
-            Job::Scout { .. } | Job::StandDown => Some(id),
-            Job::AttackPoint { .. } if !armada_one => Some(id),
+            Job::AttackPoint { at } => Some((id, *at)),
             _ => None,
         }).collect()
     }
@@ -565,17 +568,30 @@ impl Sim {
                         self.approach_warp.end(id);
                     }
                 }
-                Job::TacticalAttackPoint { at } if has_target && !a1_attack_point_reached(&db, u, at, true) => {}
+                Job::TacticalAttackPoint { at } if has_target && !a1_tactical_point_reached(&db, u, at) => {}
                 Job::AttackPoint { at } => {
-                    let reached = if armada_one {
-                        a1_attack_point_reached(&db, u, at, false)
+                    let Some(def) = db.unit(u.def) else {
+                        self.set_target(id, None);
+                        self.scripted.remove(id);
+                        continue;
+                    };
+                    // A direct ground attack approaches until a location mount can fire.
+                    let artillery_range = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+                        .filter(|weapon| crate::combat::weapons::regular_artillery(weapon))
+                        .map(|weapon| weapon.range).max();
+                    let reach = artillery_range.or_else(|| approach::attack_range(&db, def)).unwrap_or(Fixed::ZERO);
+                    let buffer = Fixed::from_int(50);
+                    let reached = if armada_one && artillery_range.is_none() {
+                        a1_point_distance(pos, at, def.radius) <= reach - buffer
                     } else {
-                        let reach = db.unit(u.def).and_then(|d| approach::attack_range(&db, d)).unwrap_or(Fixed::ZERO);
-                        flat(pos, at) <= (reach - Fixed::from_int(50)).max(Fixed::ZERO)
+                        flat(pos, at) <= (reach - buffer).max(Fixed::ZERO)
                     };
                     if reached || !has_target {
                         self.set_target(id, None);
-                        self.scripted.remove(id);
+                        // The native attack process keeps the firing task while a point is in artillery range.
+                        if artillery_range.is_none() || !reached {
+                            self.scripted.remove(id);
+                        }
                     }
                 }
                 Job::SearchAndDestroy | Job::AttackAny | Job::TacticalAttackPoint { .. } => {

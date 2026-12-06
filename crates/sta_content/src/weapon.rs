@@ -380,21 +380,25 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
 
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file: &file, warnings };
+        let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
         if profile == crate::Profile::FleetOps4 {
             d.fleet_policy.suppress_retaliation = o.flag("registerTargetHit") == Some(false);
-            let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
-                .filter(|name| !name.is_empty() && name != "null");
             d.hull_impact = impact(&mut o, "explosionHit");
             d.shield_impact = impact(&mut o, "explosionShieldHit");
-            if d.fleet_policy.terrain_only && class == "artillery" {
-                d.ground_ordnance = Some(crate::def::GroundOrdnance {
-                    explosion: impact(&mut o, "objectName").unwrap_or_else(|| "xartil".to_owned()),
-                    radius: o.num("blastRadius").map_or(Fixed::from_int(100), Fixed::from_f64).max(Fixed::ZERO),
-                    blast: None,
-                });
-                if odf.raw("specialEnergyCost").is_none() {
-                    d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
-                }
+        }
+        let stock_artillery = matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic)
+            && d.base.targets.location == Some(true) && d.base.special != Some(true);
+        if class == "artillery" && (stock_artillery || d.fleet_policy.terrain_only) {
+            // The native ArtilleryClass reads the shockwave name and radius from the ordnance (static).
+            d.ground_ordnance = Some(crate::def::GroundOrdnance {
+                explosion: impact(&mut o, "objectName").unwrap_or_else(|| "xartil".to_owned()),
+                radius: o.num("blastRadius").map_or(Fixed::from_int(100), Fixed::from_f64).max(Fixed::ZERO),
+                blast: None,
+                life: if stock_artillery { o.ticks("lifeSpan") } else { 0 },
+            });
+            if d.fleet_policy.terrain_only && odf.raw("specialEnergyCost").is_none() {
+                d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
             }
         }
         if profile == crate::Profile::FleetOps4 && matches!(class.as_str(), "unitorpedo" | "unibeam") {

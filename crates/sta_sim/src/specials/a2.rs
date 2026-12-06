@@ -364,8 +364,9 @@ impl State {
                 .iter()
                 .all(|&(id, slot, until)| until >= tick && by_slot(id, slot).is_some())
             && self.shots.iter().all(|s| {
+                let artillery = db.and_then(|db| db.weapon(s.weapon)).is_some_and(crate::combat::weapons::regular_artillery);
                 s.expires >= tick
-                    && by_key(s.weapon)
+                    && (artillery && s.target == EntityId::NONE || by_key(s.weapon)
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
                             A2Effect::TranswarpDrive => s.source == s.target && units.contains(s.target),
@@ -375,7 +376,7 @@ impl State {
                                 | StockSpecial::Singularity { .. } | StockSpecial::NebulaFlux { .. } | StockSpecial::FluxWave { .. })
                                 if s.target == EntityId(0) => true,
                             _ => units.contains(s.target),
-                        })
+                        }))
             })
             && self.channels.iter().all(|c| {
                 c.until >= tick
@@ -526,6 +527,20 @@ impl Specials {
             }
         }
     }
+    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3) {
+        let Some(round) = &weapon.ground_ordnance else { return };
+        let step = weapon.shot_speed / Fixed::from_int(TICK_HZ as i32);
+        if step <= Fixed::ZERO {
+            return;
+        }
+        let (x, y, z) = (at.x - caster.pos.x, at.y - caster.pos.y, at.z - caster.pos.z);
+        let distance = (x * x + y * y + z * z).sqrt().to_bits() as u64;
+        let flight = distance / step.to_bits() as u64 + 1;
+        if round.life == 0 || flight <= round.life {
+            self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight) });
+        }
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -1037,13 +1052,6 @@ impl Sim {
             let Some(w) = db.weapon(shot.weapon) else {
                 continue;
             };
-            let Some(rule) = w.a2_special else { continue };
-            if let A2Effect::Stock(effect) = rule.effect
-                && shot.target == EntityId(0)
-                && self.step_stock_point(db, w, rule, shot, effect)
-            {
-                continue;
-            }
             if let Some(ground) = &w.ground_ordnance {
                 if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
@@ -1059,6 +1067,13 @@ impl Sim {
                         }
                     }
                 }
+                continue;
+            }
+            let Some(rule) = w.a2_special else { continue };
+            if let A2Effect::Stock(effect) = rule.effect
+                && shot.target == EntityId(0)
+                && self.step_stock_point(db, w, rule, shot, effect)
+            {
                 continue;
             }
             if rule.effect == A2Effect::TranswarpDrive {
@@ -1355,8 +1370,9 @@ impl Sim {
     fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ticks = Fixed::from_int(TICK_HZ as i32);
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
-            let rule = if blast.def == ContentKey::NONE {
-                db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast)
+            let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
+            let rule = if let Some(weapon) = artillery {
+                weapon.ground_ordnance.as_ref().and_then(|ground| ground.blast)
             } else {
                 db.unit(blast.def).and_then(|d| d.self_destruct_blast)
             };
@@ -1366,13 +1382,18 @@ impl Sim {
             // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,
             // read from the executable, static; its range not established) is not applied.
             let per_tick = rule.damage / ticks;
+            let spatial = artillery.is_some_and(crate::combat::weapons::regular_artillery);
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                let (dx, dz) = (target.pos.x - blast.at.x, target.pos.z - blast.at.z);
-                let d = (dx * dx + dz * dz).sqrt();
+                let (dx, dy, dz) = (target.pos.x - blast.at.x, target.pos.y - blast.at.y, target.pos.z - blast.at.z);
+                if spatial && dy.abs() > blast.reached {
+                    continue;
+                }
+                let height = if spatial { dy * dy } else { Fixed::ZERO };
+                let d = (dx * dx + dz * dz + height).sqrt();
                 let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
                 let hull = per_tick * share;
                 if hull <= Fixed::ZERO {

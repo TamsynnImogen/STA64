@@ -1656,6 +1656,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
     if let Some(ground) = &w.ground_ordnance {
         let mut rule = Canon::new();
         rule.text("explosion", &ground.explosion).fixed("radius", ground.radius);
+        if ground.life > 0 {
+            rule.int("life", ground.life);
+        }
         if let Some(blast) = ground.blast {
             rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
         }

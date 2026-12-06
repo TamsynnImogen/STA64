@@ -146,6 +146,10 @@ pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
         && w.colonize_beam.is_none()
 }
 
+pub(crate) fn regular_artillery(weapon: &sta_content::WeaponDef) -> bool {
+    weapon.ground_ordnance.is_some() && !weapon.fleet_policy.terrain_only && attacks_units(weapon)
+}
+
 /// Does `id` take an `Attack` order on `target` from `player` (any unit, for
 /// scripts and the bench): an armed unit that is not the target and that the
 /// player may order. The target's own validity is checked by the caller.
@@ -398,6 +402,8 @@ pub struct Weapons {
     /// construction ship flying to its site or building). Set by the sim
     /// before each step from production state; not state of its own.
     held: Vec<EntityId>,
+    /// Current direct point orders, supplied by the scripted order step.
+    attack_points: Vec<(EntityId, Vec3)>,
     /// Units inside a hiding nebula this tick (`hideContents`), ascending: only
     /// a unit that is itself in one may fire at them. Set by the sim before each
     /// step; not state of its own.
@@ -451,6 +457,7 @@ impl Weapons {
             legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
+            attack_points: Vec::new(),
             hidden: Vec::new(),
             ended: Vec::new(),
             crew_delay: Vec::new(),
@@ -648,6 +655,10 @@ impl Weapons {
         ids.sort();
         ids.dedup();
         self.held = ids;
+    }
+
+    pub(crate) fn set_attack_points(&mut self, points: Vec<(EntityId, Vec3)>) {
+        self.attack_points = points;
     }
 
     /// The units inside a hiding nebula on the next step (ascending).
@@ -1010,6 +1021,8 @@ impl Weapons {
             // LUA-32: green never fires at a target other than the ordered one; yellow only
             // after a recent enemy hit, under Armada I only at who is firing at it.
             let armada1 = db.profile() == sta_content::Profile::Sta1Classic;
+            let point_order = self.attack_points.binary_search_by_key(&u.id, |row| row.0)
+                .ok().map(|i| self.attack_points[i].1);
             let opportunity = match alerts.opportunity(u.id, tick, armada1) {
                 // Armada I: a cloaked unit at red only returns fire.
                 Opportunity::Any if armada1 && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
@@ -1058,6 +1071,10 @@ impl Weapons {
                     continue;
                 };
                 let resupply = w.resupply_filter.is_some();
+                let artillery = regular_artillery(w);
+                if point_order.is_some() && !armada1 && !artillery {
+                    continue;
+                }
                 // Tools and specials do not fire as regular weapons.
                 if (!resupply && !attacks_units(w)) || w.resource.is_some() || cease_fire && !w.fleet_policy.override_cease_fire {
                     continue;
@@ -1088,13 +1105,17 @@ impl Weapons {
                 let trigger = opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
                 let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
-                let seen = (!resupply && trigger && (!rogue || cannon_search) && !teams.players.is_empty()).then(|| {
+                let point_aim = point_order.filter(|_| artillery);
+                let needs_sight = point_aim.is_some() || !resupply && trigger && (!rogue || cannon_search);
+                let seen = (needs_sight && !teams.players.is_empty()).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
                         crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
-                let target = if resupply {
+                let target = if point_aim.is_some() {
+                    None
+                } else if resupply {
                     self.ammunition.marker_target(u.id, i as u8).and_then(|target| units.get(target))
                         .filter(|target| flat(u.pos, target.pos).1 <= w.range && arc.allows(u, target.pos))
                 } else if rogue {
@@ -1113,11 +1134,22 @@ impl Weapons {
                     Vec::new()
                 };
                 let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search));
-                let Some(t) = targets.next() else {
-                    continue;
+                let first = targets.next();
+                let impact = if artillery {
+                    point_aim.or_else(|| first.map(|target| target.pos)).filter(|&at| {
+                        (teams.players.is_empty() || sight.covers(u.owner, at))
+                            && flat(u.pos, at).1 <= w.range * range_factor && arc.allows(u, at)
+                    })
+                } else {
+                    None
                 };
+                if impact.is_none() && (artillery || first.is_none()) {
+                    continue;
+                }
                 // A second mount does not move it, except onto the ordered target.
-                if !resupply && armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id)) {
+                if let Some(t) = first
+                    && !resupply && armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
+                {
                     alerts.set_aim(u.id, t.id);
                 }
                 if temporary {
@@ -1167,7 +1199,14 @@ impl Weapons {
                         progress.reset_at = (cycle.ready_idle_reset > 0).then(|| m[i].ready.saturating_add(cycle.ready_idle_reset - 1));
                     }
                 }
-                for t in std::iter::once(t).chain(targets) {
+                if let Some(at) = impact {
+                    if self.ammunition.spend(u, def, w.ammunition_cost) {
+                        specials.launch_stock_artillery(tick, u, w, at);
+                        events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                    }
+                    continue;
+                }
+                for t in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     events.push(SimEvent::Fired {
                         shooter: u.id,

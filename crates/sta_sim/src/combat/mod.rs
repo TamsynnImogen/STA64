@@ -11,6 +11,8 @@ pub mod hit_roll;
 pub mod pd;
 pub mod targeting;
 pub mod weapons;
+#[cfg(test)]
+mod artillery_tests;
 
 #[cfg(test)]
 mod boarding_tests;

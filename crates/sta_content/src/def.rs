@@ -1124,6 +1124,8 @@ pub struct GroundOrdnance {
     pub explosion: String,
     pub radius: Fixed,
     pub blast: Option<SelfDestructBlast>,
+    /// Maximum time for a stock artillery shot to reach its aim.
+    pub life: Tick,
 }
 
 /// A weapon.

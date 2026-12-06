@@ -252,6 +252,23 @@ pub(crate) struct Memo {
     pub(crate) off: bool,
 }
 
+impl Memo {
+    /// Whether a team's allied sensor coverage includes a ground position.
+    pub(crate) fn covers(&self, owner: PlayerId, point: Vec3) -> bool {
+        let Some((inputs, _)) = &self.last else { return false };
+        let Some(p) = inputs.players.iter().position(|&p| p == owner) else { return false };
+        inputs.players.iter().enumerate().any(|(q, &player)| {
+            inputs.allies[p * inputs.players.len() + q] && inputs.seers.iter().any(|seer| {
+                if seer.range <= Fixed::ZERO || (seer.owner != player && inputs.intel[q].binary_search(&seer.id).is_err()) {
+                    return false;
+                }
+                let (dx, dz) = (point.x - seer.pos.x, point.z - seer.pos.z);
+                dx.abs() <= seer.range && dz.abs() <= seer.range && dx * dx <= seer.range * seer.range - dz * dz
+            })
+        })
+    }
+}
+
 /// [`compute`], answered from `memo` where the inputs are the ones of its last pass.
 pub(crate) fn compute_memo(
     memo: &mut Memo,
@@ -266,7 +283,9 @@ pub(crate) fn compute_memo(
     #[cfg(test)]
     if memo.off {
         memo.counts.1 += 1;
-        return sight(&inputs);
+        let seen = sight(&inputs);
+        memo.last = Some((inputs, seen.clone()));
+        return seen;
     }
     if let Some((had, seen)) = &memo.last
         && *had == inputs
