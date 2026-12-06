@@ -789,6 +789,7 @@ impl Controller for MissionRuntime {
             api::process_spawns(&mut c);
         }
         crate::sandbox::refill(&self.inner.lua);
+        api::replay_spawn_orders(&self.inner.lua);
         api::fire_text_input(&self.inner.lua, &self.inner.ctx, &mut failures);
         let room = MAX_LOGGED.saturating_sub(self.errors.len());
         self.errors.extend(failures.into_iter().take(room));

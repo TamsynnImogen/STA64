@@ -563,6 +563,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.orbit_time = crate::planet::resolve_orbit_time(&file, odf, &def.class.0, &mut warnings);
         def.build.queue_limit = build_queue_limit(&file, odf, &mut warnings);
         def.is_starbase = station_flag(&file, odf, profile, &mut warnings);
+        def.is_transwarp_gate = def.class.0 == "sensor" && odf.bool("isTranswarpGate").unwrap_or(false);
         if a1_officers && def.class.0 == "starbase" {
             def.a1_base_officers = Some(crate::A1BaseOfficers {
                 gain: officer_integer(&file, odf, "officerGain", 20, 1_000_000, &mut warnings),

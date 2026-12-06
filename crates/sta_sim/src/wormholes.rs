@@ -119,35 +119,58 @@ impl Sim {
         match e {
             WormholeEdit::Link(a, b) if a1 => self.wormhole_links.link(a, b),
             WormholeEdit::Link(a, b) => self.relink_a2_wormholes(a, b),
-            WormholeEdit::Team(gate, team) => a1 && self.wormhole_links.set_owner(gate, team),
+            WormholeEdit::Team(gate, team) => {
+                if !a1 {
+                    if !self.is_live_a2_gate(gate) { return false; }
+                    self.seed_a2_gate_links();
+                    self.wormhole_links.track(gate);
+                }
+                self.wormhole_links.set_owner(gate, team)
+            }
             WormholeEdit::Travel(team, on) => {
                 self.wormhole_links.set_travel(team, on);
+                true
+            }
+            WormholeEdit::DeleteOnTransport(gate, on) => {
+                if !self.is_live_a2_gate(gate) { return false; }
+                self.wormhole_links.set_delete_on_transport(gate, on);
                 true
             }
         }
     }
 
+    pub(crate) fn is_a2_gate(&self, id: EntityId) -> bool {
+        self.content.as_deref().is_some_and(|db| {
+            db.profile().is_armada2() && !db.features().a1_compat
+                && self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| def.class.0 == WORMHOLE_CLASS)
+        })
+    }
+
+    fn is_live_a2_gate(&self, id: EntityId) -> bool {
+        self.is_a2_gate(id) && self.units.get(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING))
+    }
+
     fn relink_a2_wormholes(&mut self, a: EntityId, b: EntityId) -> bool {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false; };
-        let live_gate = |id| self.units.get(id).is_some_and(|unit| {
-            !unit.flags.contains(UnitFlags::DYING) && db.unit(unit.def).is_some_and(|def| def.class.0 == WORMHOLE_CLASS)
-        });
-        if !live_gate(a) || !live_gate(b) { return false; }
+        if !self.is_live_a2_gate(a) || !self.is_live_a2_gate(b) { return false; }
+        self.seed_a2_gate_links();
+        self.wormhole_links.track(a);
+        self.wormhole_links.track(b);
+        self.wormhole_links.relink_a2(a, b)
+    }
+
+    fn seed_a2_gate_links(&mut self) {
         if self.wormhole_links.gates().next().is_none() {
             // Keep the pair inferred from a legacy map before inserting explicit links.
             // Temporary transwarp gates keep their own lifecycle.
             let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
             for (gate, partner) in self.gate_pairs().into_iter().filter(|(gate, partner)| {
-                !temporary.contains(gate) && !temporary.contains(partner)
+                gate != partner && !temporary.contains(gate) && !temporary.contains(partner)
             }) {
                 self.wormhole_links.track(gate);
                 self.wormhole_links.track(partner);
                 self.wormhole_links.set_partner(gate, Some(partner));
             }
         }
-        self.wormhole_links.track(a);
-        self.wormhole_links.track(b);
-        self.wormhole_links.relink_a2(a, b)
     }
 
     /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I gates by
@@ -163,6 +186,14 @@ impl Sim {
         let temporary = &self.specials.a2.federation;
         let mut pairs: Vec<_> = temporary.gate_pairs(self.clock).collect();
         let live = |id: EntityId| self.units.get(id).is_some_and(|e| !e.flags.contains(UnitFlags::DYING));
+        let with_delete_exits = |mut pairs: Vec<(EntityId, EntityId)>| {
+            // An explicitly approached entrance can consume a craft even without a partner.
+            for gate in self.wormhole_links.delete_gates().filter(|&gate| live(gate)) {
+                if !pairs.iter().any(|&(from, _)| from == gate) { pairs.push((gate, gate)); }
+            }
+            pairs.sort_unstable();
+            pairs
+        };
         if a1 {
             // A gate with no live partner sends a craft out of itself (measured on the original).
             pairs.extend(self.wormhole_links.gates().filter(|&(gate, _)| live(gate)).map(|(gate, g)| (gate, g.partner.filter(|&p| live(p)).unwrap_or(gate))));
@@ -174,8 +205,7 @@ impl Sim {
                 let partner = row.partner?;
                 (live(gate) && live(partner)).then_some((gate, partner))
             }));
-            pairs.sort_unstable();
-            return pairs;
+            return with_delete_exits(pairs);
         }
         let gates: Vec<EntityId> = self
             .units
@@ -190,11 +220,10 @@ impl Sim {
         // Armada II family: exactly two map gates are a pair; any other number is not paired
         // until LUA-33 carries the partner pointers.
         if gates.len() != 2 {
-            return pairs;
+            return with_delete_exits(pairs);
         }
         pairs.extend([(gates[0], gates[1]), (gates[1], gates[0])]);
-        pairs.sort_unstable();
-        pairs
+        with_delete_exits(pairs)
     }
 
     /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
@@ -212,6 +241,7 @@ impl Sim {
             return Vec::new();
         }
         let on_gate = Fixed::from_int(ON_GATE);
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         let mut out = Vec::new();
         for e in self.units.iter() {
             if e.kind != crate::world::EntityKind::Craft || e.flags.contains(UnitFlags::DYING) {
@@ -222,7 +252,9 @@ impl Sim {
             }
             let Some(goal) = e.target else { continue };
             for &(gate, partner) in pairs {
-                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate) {
+                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate)
+                    && (a1 || self.wormhole_links.owner_allows(gate, e.owner))
+                {
                     out.push((e.id, gate, partner));
                     break;
                 }
@@ -264,6 +296,10 @@ impl Sim {
             let (gate_pos, exit) = (g.pos, p.pos);
             let Some(u) = self.units.get(id) else { continue };
             if u.flags.contains(UnitFlags::DYING) || flat_distance(u.pos, gate_pos) > u.stats.too_close_to_turn + reach {
+                continue;
+            }
+            if self.wormhole_links.deletes_on_transport(gate) {
+                self.despawn_removed(id);
                 continue;
             }
             let Some(to) = self.free_exit_spot(id, exit, None) else { continue };
@@ -375,6 +411,10 @@ impl Sim {
                 let facing = if tangent.x == Fixed::ZERO && tangent.z == Fixed::ZERO { None } else { Some(crate::world::unit_heading((tangent.x, tangent.z))) };
                 (tr.spline.at(tr.t), facing)
             } else if tr.phase == Phase::Entering {
+                if a2 && self.wormhole_links.deletes_on_transport(tr.gate) {
+                    self.despawn_removed(id);
+                    continue;
+                }
                 // Transport: at the partner's centre in one tick, into its exit queue.
                 let front = tr.spline.arrival_front(self.stays_level(id));
                 let heading = if front.x == Fixed::ZERO && front.z == Fixed::ZERO { tr.heading } else { crate::world::unit_heading((front.x, front.z)) };

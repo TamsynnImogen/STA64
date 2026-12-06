@@ -190,7 +190,10 @@ fn build_object_queues_a_spawn_and_its_handle_resolves_after_the_receipt() {
         if *player == PlayerId(1) && *pos == Vec3::from_f32([50.0, 0.0, 0.0])));
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let flagged = sim.step(&resumed);
+    rt.think(&flagged.view, &flagged.events, &mut Vec::new());
     // Every A2 call now accepts the token as the real object.
     assert!(rt.eval::<bool>("return A2.Exists(h) and A2.IsAlive(h)").unwrap());
     assert_eq!(rt.eval::<f64>("return A2.GetLocation(h).x").unwrap(), 50.0);
@@ -482,7 +485,7 @@ fn seam_gaps_raise_with_a_reason_and_are_counted() {
     let mut rt = runtime(&s);
     let names = [
         "StuffIntoWormhole",
-        "SetWormholeDeleteOnTransport", "LoadCargoShip", "GetNearestShipyard",
+        "LoadCargoShip", "GetNearestShipyard",
     ];
     for name in names {
         let err = rt.eval::<()>(&format!("A2.{name}(a, 1)")).expect_err(name).to_string();
@@ -505,9 +508,50 @@ fn armada_two_wormhole_link_requires_two_gates() {
     let second = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
     let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("link.lua", "", 3, cfg);
-    let calls = format!("A2.LinkWormholes({}, 0); A2.LinkWormholes({}, {})", first.0, first.0, second.0);
+    let calls = format!("A2.LinkWormholes({0}, 0); A2.LinkWormholes({0}, {1}); A2.SetWormholeDeleteOnTransport(0, true); A2.SetWormholeDeleteOnTransport({0}, true); A2.SetWormholeTeam({0}, 1)", first.0, second.0);
     rt.eval::<()>(&calls).unwrap();
-    assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second)))]);
+    assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::DeleteOnTransport(first, true))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Team(first, Some(PlayerId(1))))),
+    ]);
+}
+
+#[test]
+fn armada_two_bulk_cleanup_filters_craft_and_sees_earlier_spawns() {
+    use sta_content::{PlanetRole, Profile, UnitDef};
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.is_starbase = true;
+    let mut planet = UnitDef::new("colony_world", "planet");
+    planet.planet_role = Some(PlanetRole::Producer);
+    planet.hull = Fixed::from_int(100);
+    let mut shuttle = UnitDef::new("shuttle", "craft");
+    shuttle.hull = Fixed::from_int(100);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(shuttle).unit(yard).unit(planet)
+        .unit(UnitDef::new("dlight", "background_obj"))
+        .unit(UnitDef::new("fixture", "background_obj")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let mut spawn = |odf, owner| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let ship = spawn("shuttle", 1);
+    let own = spawn("shuttle", 0);
+    let starbase = spawn("yard", 1);
+    let colony = spawn("colony_world", 1);
+    let light = spawn("dlight", 0);
+    let fixture = spawn("fixture", 0);
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut mission = MissionRuntime::from_source_with("cleanup.lua", "", 3, cfg);
+    mission.eval::<()>("A2.RemoveAllCraft(false, 1)").unwrap();
+    let first = sim.step(&mission.take_commands());
+    assert!(first.view.unit(ship).is_none());
+    assert_eq!(first.view.unit(colony).unwrap().owner, sta_sim::world::NEUTRAL);
+    for id in [starbase, own, light, fixture] { assert!(first.view.unit(id).is_some()); }
+    let mut emitted = Vec::new();
+    mission.think(&first.view, &first.events, &mut emitted);
+    mission.eval::<()>("A2.paths.P = {{x=100,y=0,z=0}}; A2.BuildObject('shuttle', 1, 'P', 0); A2.RemoveAllObjects()").unwrap();
+    let second = sim.step(&mission.take_commands());
+    assert!(second.events.iter().any(|event| matches!(event, SimEvent::ScriptSpawned { .. })));
+    assert_eq!(second.view.units.iter().map(|u| u.id).collect::<Vec<_>>(), [light]);
 }
 
 #[test]
@@ -576,10 +620,9 @@ fn an_order_given_to_a_handle_built_this_tick_is_held_and_replayed_after_the_rec
     assert_eq!(unsupported(&rt, "still being built"), 0, "holding is not a failure");
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    // The first A2 call after the receipt replays the held orders, in order.
-    assert!(rt.eval::<bool>("return A2.Exists(h)").unwrap());
-    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(kinds[0], CommandKind::Edit(Edit::Heading(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[1], CommandKind::Edit(Edit::AngularVelocity(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[2], CommandKind::Edit(Edit::MaxSpeed(i, Some(_))) if i == id), "{kinds:?}");
@@ -650,9 +693,9 @@ fn a_fleet_member_built_this_tick_is_ordered_after_its_receipt() {
     assert_eq!(commands.len(), 1, "only the spawn request is queued: {commands:?}");
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    assert!(rt.eval::<bool>("return A2.Exists(f.ships[1])").unwrap());
-    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(&kinds[..], [CommandKind::Order(Order::AttackPoint { units, .. })] if units == &vec![id]), "{kinds:?}");
 }
 

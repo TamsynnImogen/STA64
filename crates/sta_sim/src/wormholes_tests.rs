@@ -1020,3 +1020,50 @@ fn stock_a2_relink_clears_the_first_old_exit_and_routes_to_the_new_one() {
     }
     panic!("the craft never reached the scripted exit");
 }
+
+#[test]
+fn stock_a2_delete_on_transport_removes_craft_at_the_entrance_after_restore() {
+    use crate::command::WormholeEdit;
+    use crate::view::TransitPhase;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (entry, exit) = sim.gate_pairs()[0];
+    assert!(!sim.edit_wormhole(WormholeEdit::DeleteOnTransport(ship, true)));
+    script(&mut sim, WormholeEdit::DeleteOnTransport(entry, true));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let send = Command { player: PlayerId(1), seq: 1,
+        kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    let mut entered = false;
+    for tick in 0..sta_core::TICK_HZ * 20 {
+        let commands = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let frame = sim.step(commands);
+        assert_eq!(frame.view.digest, restored.step(commands).view.digest);
+        assert!(!frame.events.iter().any(|event| matches!(event, crate::SimEvent::WormholeTransported { craft, .. } if *craft == ship)));
+        entered |= frame.view.transit(ship).is_some_and(|row| row.phase == TransitPhase::Entering);
+        if frame.view.unit(ship).is_none() {
+            assert!(entered);
+            assert!(frame.view.unit(entry).is_some());
+            assert!(frame.view.unit(exit).is_some());
+            return;
+        }
+    }
+    panic!("the craft never reached the transfer point");
+}
+
+#[test]
+fn stock_a2_gate_team_limits_entry_without_changing_the_partner() {
+    use crate::command::WormholeEdit;
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world2(&db);
+    let pairs = sim.gate_pairs();
+    let (entry, _) = pairs[0];
+    script(&mut sim, WormholeEdit::Team(entry, Some(PlayerId(2))));
+    assert_eq!(sim.gate_pairs(), pairs);
+    sim.units.get_mut(ship).unwrap().target = Some(v(1000, 0));
+    assert!(sim.wormhole_goers(&pairs).is_empty());
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert!(restored.wormhole_goers(&pairs).is_empty());
+    restored.edit_wormhole(WormholeEdit::Team(entry, None));
+    assert_eq!(restored.wormhole_goers(&pairs), [(ship, entry, pairs[0].1)]);
+}

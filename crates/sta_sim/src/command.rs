@@ -486,8 +486,7 @@ pub enum Edit {
     /// no unit. Always accepted. SCRIPT/BENCH only. Appended tag 48.
     MissionSwitch(MissionSwitch, bool),
     /// Armada I wormhole links (#1480): `LinkWormHoles`, `SetWormholeTeam`,
-    /// `EnableWormholeTravel`. `Link` and `Team` are rejected for an entity that
-    /// is not an Armada I gate (so under every other profile); `Travel` is
+    /// `EnableWormholeTravel`. `Link` and `Team` require a live game gate. `Travel` is
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
@@ -506,6 +505,10 @@ pub enum Edit {
     ScriptPause(bool),
     /// Set the Fleet Operations cease-fire end on the game clock. SCRIPT/BENCH only.
     FleetCeaseFire(Tick),
+    /// Armada II mission cleanup of all live objects except the directional light.
+    RemoveAllObjects,
+    /// Armada II mission cleanup of craft, including optional starbases and planet neutralization.
+    RemoveAllCraft { include_starbases: bool, owner: Option<PlayerId> },
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in
@@ -527,6 +530,8 @@ pub enum WormholeEdit {
     Team(EntityId, Option<PlayerId>),
     /// `EnableWormholeTravel(team, on)`.
     Travel(PlayerId, bool),
+    /// Armada II `SetWormholeDeleteOnTransport(gate, on)`.
+    DeleteOnTransport(EntityId, bool),
 }
 
 /// Which switch an [`Edit::MissionSwitch`] sets (appended variants only).
@@ -798,6 +803,7 @@ mod tests {
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), None)), vec![49, 1, 1, 0]),
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), Some(PlayerId(2)))), vec![49, 1, 1, 1, 2]),
             (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
+            (Edit::Wormhole(WormholeEdit::DeleteOnTransport(EntityId(4), true)), vec![49, 3, 4, 1]),
         ];
         for (edit, bytes) in edits {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
@@ -823,6 +829,19 @@ mod tests {
         assert_eq!(postcard::to_allocvec(&edit).unwrap(), [51, 3]);
         assert_eq!(postcard::from_bytes::<Edit>(&[51, 3]).unwrap(), edit);
         assert_eq!(postcard::to_allocvec(&Edit::Kill(EntityId(3))).unwrap(), [1, 3], "Kill keeps its tag");
+    }
+
+    #[test]
+    fn bulk_removal_edits_keep_the_previous_wire_tags() {
+        let edits = [
+            (Edit::RemoveAllObjects, vec![54]),
+            (Edit::RemoveAllCraft { include_starbases: true, owner: None }, vec![55, 1, 0]),
+            (Edit::RemoveAllCraft { include_starbases: false, owner: Some(PlayerId(1)) }, vec![55, 0, 1, 1]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes);
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
     }
 
     #[test]

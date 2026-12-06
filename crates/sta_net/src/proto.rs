@@ -100,7 +100,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 58 adds Fleet Operations gifts and a cease-fire edit, and uses snapshot format 78 for
 /// retained footprints, cease-fire timing, and replacement log identity.
 /// 59 uses snapshot format 79 for ammunition and resupply state, and adds custom fire-arc rules.
-pub const PROTOCOL_VERSION: u16 = 59;
+/// 60 adds Armada II wormhole deletion and mission cleanup edits.
+pub const PROTOCOL_VERSION: u16 = 60;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2255,7 +2256,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 59);
+        assert_eq!(PROTOCOL_VERSION, 60);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2263,9 +2264,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 58: the header carries the number,
+    /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x0f9f_2b05_7380_9d96;
+    const GOLDEN: u64 = 0x0308_4ac5_57e5_eca2;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

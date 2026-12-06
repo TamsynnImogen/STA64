@@ -584,6 +584,12 @@ impl Sim {
         true
     }
 
+    pub(crate) fn neutralize_scripted_planet(&mut self, id: EntityId) {
+        if self.units.get(id).is_some_and(|planet| planet.owner.is_player()) && self.hand_planet(id, NEUTRAL) {
+            self.edit_planet_population(id, Fixed::ZERO);
+        }
+    }
+
     /// A craft changed owner: its colonization ends.
     pub(crate) fn colonies_craft_transferred(&mut self, id: EntityId) {
         self.colonies.end_process(id, false);

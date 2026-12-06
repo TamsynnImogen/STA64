@@ -7,13 +7,11 @@
 //! through the sim's command queue, so the handle is a pending token until the
 //! spawn receipt one tick later. As for `A2` (see `a2/dll_objects.rs`), a void
 //! order, setter or camera call named in [`HELD`] that is given a still-pending
-//! token is held and replayed, in call order, by the first `A1` call after the
+//! token is held and replayed, in call order, when the host delivers the
 //! receipt; a failed spawn drops it. While anything is held, later calls of that list
 //! (and cineractive start/end/offset) are held behind it, so the order of the script's
-//! calls is kept. Queries still raise until the receipt is in. The replay runs on the
-//! next `A1` call: converted scripts make one every tick (their rule conditions poll), so
-//! in practice it is one tick late; a script that makes no further `A1` call never
-//! releases what is held. Argument errors of a held call show in `unsupported()` when it
+//! calls is kept. Queries still raise until the receipt is in.
+//! Argument errors of a held call show in `unsupported()` when it
 //! is replayed, not at the call site.
 
 use std::cell::RefCell;
@@ -114,7 +112,19 @@ struct Held {
     args: Vec<Value>,
 }
 
-fn replay(env: &Env, held: &Rc<RefCell<Vec<Held>>>) {
+struct HoldQueue {
+    env: Env,
+    calls: RefCell<Vec<Held>>,
+}
+
+pub(in crate::api) fn replay_spawn_orders(lua: &Lua) {
+    let queue = lua.app_data_ref::<Rc<HoldQueue>>().map(|queue| queue.clone());
+    if let Some(queue) = queue {
+        replay(&queue.env, &queue.calls);
+    }
+}
+
+fn replay(env: &Env, held: &RefCell<Vec<Held>>) {
     if held.borrow().is_empty() {
         return;
     }
@@ -140,7 +150,8 @@ fn replay(env: &Env, held: &Rc<RefCell<Vec<Held>>>) {
 
 /// Wrap every function of the `A1` table (after all modules installed it).
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
-    let held: Rc<RefCell<Vec<Held>>> = Rc::default();
+    let held = Rc::new(HoldQueue { env: env.clone(), calls: RefCell::default() });
+    lua.set_app_data(held.clone());
     let entries: Vec<(String, Function)> = table
         .pairs::<String, Value>()
         .filter_map(Result::ok)
@@ -161,17 +172,16 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
             }
             None => inner,
         };
-        let (env, held) = (env.clone(), held.clone());
+        let held = held.clone();
         let holds = HELD.contains(&name.as_str());
         let label = name.clone();
         table.set(
             name,
             lua.create_function(move |_, args: MultiValue| {
-                replay(&env, &held);
-                let queued = !held.borrow().is_empty();
+                let queued = !held.calls.borrow().is_empty();
                 let ordered = holds || KEEP_ORDER.contains(&label.as_str());
-                if ordered && (queued || (holds && args.iter().any(|v| tok(&env, v) == Tok::Pending))) {
-                    held.borrow_mut().push(Held { name: label.clone(), inner: inner.clone(), args: args.into_iter().collect() });
+                if ordered && (queued || (holds && args.iter().any(|v| tok(&held.env, v) == Tok::Pending))) {
+                    held.calls.borrow_mut().push(Held { name: label.clone(), inner: inner.clone(), args: args.into_iter().collect() });
                     return Ok(MultiValue::new());
                 }
                 inner.call::<MultiValue>(args)

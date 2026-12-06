@@ -19,7 +19,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 use crate::command::{Edit, Subsystem};
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
-use crate::world::{Entity, NEUTRAL};
+use crate::world::{Entity, EntityKind, NEUTRAL};
 use crate::{Removal, Sim, SimEvent};
 
 impl Sim {
@@ -205,6 +205,36 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
+    fn remove_all_a2_objects(&mut self) -> bool {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+        let removals: Vec<_> = self.units.iter().filter(|u| {
+            !u.flags.contains(UnitFlags::DYING) && db.name(u.def) != Some("dlight")
+        }).map(|u| u.id).collect();
+        for id in removals {
+            self.despawn_removed(id);
+        }
+        true
+    }
+
+    fn remove_all_a2_craft(&mut self, include_starbases: bool, owner: Option<PlayerId>) -> bool {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+        let craft: Vec<_> = self.units.iter().filter_map(|u| {
+            let def = db.unit(u.def)?;
+            let planet = def.planet_role == Some(sta_content::PlanetRole::Producer);
+            (!u.flags.contains(UnitFlags::DYING) && owner.is_none_or(|owner| owner == u.owner)
+                && (include_starbases || !def.is_starbase)
+                && (planet || matches!(u.kind, EntityKind::Craft | EntityKind::Station))).then_some((u.id, planet))
+        }).collect();
+        for (id, planet) in craft {
+            if planet {
+                self.neutralize_scripted_planet(id);
+            } else {
+                self.despawn_removed(id);
+            }
+        }
+        true
+    }
+
     pub(crate) fn finish_replaced_builder(&mut self, id: EntityId) {
         let vanish = self.units.get(id).and_then(|unit| self.content.as_deref().and_then(|db| {
             db.unit(unit.def).filter(|def| db.is_single_use_yard(def)).map(|def| def.yard_vanish)
@@ -340,6 +370,8 @@ impl Sim {
             }
             Edit::Kill(id) => self.despawn(id, None),
             Edit::Remove(id) => self.despawn_removed(id),
+            Edit::RemoveAllObjects => self.remove_all_a2_objects(),
+            Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_a2_craft(include_starbases, owner),
             Edit::ScriptPause(on) => {
                 self.script_paused = on;
                 true

@@ -18,6 +18,7 @@ mod autonomy_call;
 mod camera;
 pub(crate) mod conditions;
 mod dll_objects;
+pub(super) use dll_objects::replay_spawn_orders;
 mod controls;
 mod handles;
 mod media;

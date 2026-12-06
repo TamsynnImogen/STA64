@@ -247,7 +247,25 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             .and_then(|i| ctx.alive(exits[i].1)).map_or(0, |exit| i64::from(exit.id.0));
         Ok(Value::Integer(exit))
     })?)?;
-    table.set("GetNearestTranswarpGate", no_data(lua, env, "GetNearestTranswarpGate", &["h"], "no transwarp gate classification in the world view")?)?;
+    table.set("GetNearestTranswarpGate", def(lua, env, "GetNearestTranswarpGate", &["h"], |_, e, _, a| {
+        let Some(origin) = e.ordered("GetNearestTranswarpGate", a[0].id())? else { return Ok(Value::Integer(0)) };
+        let ctx = e.ctx.borrow();
+        let mut nearest = (1e30, 0);
+        for gate in &ctx.view.units {
+            if gate.id == origin.id || ctx.alive(gate.id).is_none()
+                || !ctx.def(gate).is_some_and(|def| def.is_transwarp_gate)
+            {
+                continue;
+            }
+            let dx = origin.pos.x.to_f32() - gate.pos.x.to_f32();
+            let dz = origin.pos.z.to_f32() - gate.pos.z.to_f32();
+            let distance = dx * dx + dz * dz;
+            if distance < nearest.0 {
+                nearest = (distance, i64::from(gate.id.0));
+            }
+        }
+        Ok(Value::Integer(nearest.1))
+    })?)?;
 
     // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,
     // text)` retain the delay and text for the host's outcome screen and mark

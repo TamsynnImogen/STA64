@@ -593,6 +593,8 @@ pub struct UnitDef {
     pub dock: Option<LaunchPoint>,
     /// Model node named `gate` on a station with a wormhole-generator weapon.
     pub transwarp_gate: Option<LaunchPoint>,
+    /// A sensor array marked `isTranswarpGate` for Armada I mission searches.
+    pub is_transwarp_gate: bool,
     /// A wormhole gate's transit keys (#1481); all `None` for any other class.
     pub wormhole_transit: WormholeTransitDef,
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
@@ -915,6 +917,7 @@ impl UnitDef {
             free_unit: None,
             dock: None,
             transwarp_gate: None,
+            is_transwarp_gate: false,
             wormhole_transit: WormholeTransitDef::default(),
             radius: Fixed::ZERO,
             sounds: SoundRefs::default(),

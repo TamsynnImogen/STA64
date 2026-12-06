@@ -73,10 +73,6 @@ fn unsupported(rt: &MissionRuntime, needle: &str) -> u32 {
     rt.unsupported().iter().filter(|(k, _)| k.contains(needle)).map(|(_, n)| *n).sum()
 }
 
-fn kinds(rt: &mut MissionRuntime) -> Vec<(PlayerId, CommandKind)> {
-    rt.take_commands().into_iter().map(|c| (c.player, c.kind)).collect()
-}
-
 /// The queued commands, after the sim has taken them: none may be rejected.
 fn kinds_stepped(rt: &mut MissionRuntime, s: &mut Scene) -> (Vec<(PlayerId, CommandKind)>, WorldView) {
     let commands = rt.take_commands();
@@ -159,11 +155,10 @@ fn the_command_calls_wait_for_a_handle_still_being_built() {
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
     let out = s.sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    assert!(rt.eval::<bool>("return A2.Exists(h)").unwrap());
-    let sent = kinds(&mut rt);
+    let mut sent = Vec::new();
+    rt.think(&out.view, &out.events, &mut sent);
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(matches!(&sent[0].1, CommandKind::Order(Order::Autonomy { units, .. }) if *units == [id]));
+    assert!(matches!(&sent[0].kind, CommandKind::Order(Order::Autonomy { units, .. }) if *units == [id]));
     // A command with a parameter has no order in the sim: it is then, and only then, a counted gap.
     assert!(unsupported(&rt, "SetCommandWhatWhoParamVO") >= 1, "{:?}", rt.unsupported());
 }

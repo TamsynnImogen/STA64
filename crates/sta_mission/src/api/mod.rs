@@ -100,6 +100,11 @@ pub(crate) fn process_spawns(ctx: &mut Ctx) {
     camera_intent::process(ctx);
 }
 
+pub(crate) fn replay_spawn_orders(lua: &Lua) {
+    a1::replay_spawn_orders(lua);
+    a2::replay_spawn_orders(lua);
+}
+
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
     let mut c = ctx.borrow_mut();
     let commands = spawn::drain(&mut c);

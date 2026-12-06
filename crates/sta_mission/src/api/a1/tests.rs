@@ -282,7 +282,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("RestrictSpecialFlag", "A1.RestrictSpecialFlag(f, 1)", Fine),
     ("RestrictSpecialFlag", "A1.RestrictSpecialFlag(f, 2, 0)", Fine),
     ("GetNearestObjectNearPosition", "assert(A1.GetNearestObjectNearPosition(Vector(95, 0, 0), 20, 1, nil, -1, false, 0) == b)", Fine),
-    ("GetNearestTranswarpGate", "A1.GetNearestTranswarpGate(a)", Fail),
+    ("GetNearestTranswarpGate", "assert(A1.GetNearestTranswarpGate(a) == 0)", Fine),
     ("AllowMultipleSpecialWeaponFire", "A1.AllowMultipleSpecialWeaponFire(a, true)", Fine),
     ("DestroySensors", "A1.DestroySensors(a)", Fine),
     ("RemoveBillboardEffect", "A1.RemoveBillboardEffect(1)", Fine),
@@ -333,24 +333,29 @@ fn obstacle_avoidence_is_not_a_gap() {
 }
 
 #[test]
-fn transwarp_exit_returns_the_sensor_gates_active_exit() {
+fn transwarp_queries_find_the_marked_sensor_and_its_active_exit() {
     use sta_content::{ContentDb, Profile, UnitDef};
 
+    let mut transwarp = UnitDef::new("transwarp_sensor", "sensor");
+    transwarp.is_transwarp_gate = true;
     let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
         .unit(UnitDef::new("sensor_station", "sensor"))
-        .unit(UnitDef::new("exit_gate", "wormhole_obj")).build().unwrap());
+        .unit(UnitDef::new("exit_gate", "wormhole_obj")).unit(transwarp).build().unwrap());
     let mut view = WorldView::default();
-    let make = |name, id| {
+    let make = |name, id, pos| {
         let def = db.unit(db.key(name).unwrap()).unwrap();
-        let mut unit = sta_sim::world::Entity::from_def(def, db.features(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO));
+        let mut unit = sta_sim::world::Entity::from_def(def, db.features(), PlayerId(1), pos, (Fixed::ONE, Fixed::ZERO));
         unit.id = EntityId(id);
         unit.view()
     };
-    view.units = vec![make("sensor_station", 1), make("exit_gate", 2)];
-    view.a1_specials.transwarp_exits = vec![(EntityId(1), EntityId(2))];
+    view.units = vec![make("sensor_station", 1, Vec3::ZERO), make("exit_gate", 2, Vec3::ZERO),
+        make("transwarp_sensor", 3, Vec3::from_f32([20.0, 1000.0, 0.0])), make("transwarp_sensor", 4, Vec3::from_f32([40.0, 0.0, 0.0]))];
+    view.a1_specials.transwarp_exits = vec![(EntityId(3), EntityId(2))];
     let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("exit.lua", "", 1, cfg);
-    rt.eval::<()>("assert(A1.GetTranswarpExitWormhole(1) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
+    rt.eval::<()>("assert(A1.GetNearestTranswarpGate(1) == 3); assert(A1.GetNearestTranswarpGate(3) == 4); \
+        assert(A1.GetTranswarpExitWormhole(3) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); \
+        assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
 }
 
 #[test]
@@ -953,9 +958,9 @@ fn build_object_handles_resolve_after_the_receipt() {
     let mut later = Vec::new();
     use sta_sim::setup::Controller;
     rt.think(&out.view, &out.events, &mut later);
-    // The first A1 call after the receipt replays the held Stop.
     assert!(rt.eval::<bool>("return A1.IsAlive(h) and A1.Exists(h)").unwrap());
-    let held = rt.take_commands();
+    assert!(rt.take_commands().is_empty());
+    let held = later;
     assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Order(Order::Stop { units: vec![id] })).count(), 1, "{held:?}");
     for state in [AlertState::Red, AlertState::Green, AlertState::Yellow] {
         assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::Alert(id, state))).count(), 1, "{state:?}: {held:?}");
@@ -1131,9 +1136,9 @@ fn held_calls_keep_the_script_order() {
     assert!(!first.iter().any(|c| matches!(c.kind, CommandKind::Order(_))), "nothing ordered before the receipt: {first:?}");
     assert!(!presented_any(&first).contains(&Presentation::Cineractive { on: false, skippable: true }), "the end waits too");
     let out = sim.step(&first);
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    rt.eval::<bool>("return A1.Exists(h)").unwrap();
-    let kinds: Vec<CommandKind> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<CommandKind> = resumed.into_iter().map(|c| c.kind).collect();
     let attack = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Attack { .. }))).expect("attack");
     let goto = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Move { .. }))).expect("goto");
     let end = kinds.iter().position(|k| matches!(k, CommandKind::Edit(Edit::Present(Presentation::Cineractive { on: false, .. })))).expect("end");

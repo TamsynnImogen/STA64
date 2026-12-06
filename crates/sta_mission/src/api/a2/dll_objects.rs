@@ -25,7 +25,7 @@
 //! through the sim's command queue, which delivers the receipt one tick later
 //! (a synchronous spawn would be a sim seam, not made here). A void order or
 //! setter named in `DEFERRED_ON_PENDING` that is given a still-pending handle
-//! is held and replayed, in order, by the first `A2` call after the receipt
+//! is held and replayed when the host delivers the receipt and the handle
 //! resolves (at most one tick later than the original); a failed spawn drops
 //! it (the original's handle is 0 then, a no-op). Anything that needs the
 //! object itself (queries, `Exists`) still raises and is counted until the
@@ -113,6 +113,8 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "SetMaxShields",
     "SetName",
     "SetRace",
+    "SetWormholeDeleteOnTransport",
+    "SetWormholeTeam",
     "SetPerceivedTeam",
     "SetPosition",
     "SetRedAlert",
@@ -785,6 +787,26 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
             Ok(Value::Nil)
         })?,
     )?;
+    let c = ctx.clone();
+    table.set("RemoveAllObjects", lua.create_function(move |_, args: MultiValue| {
+        arity("RemoveAllObjects", &args, 0)?;
+        edit_feedback::queue(&mut c.borrow_mut(), "A2.RemoveAllObjects", Edit::RemoveAllObjects)
+    })?)?;
+    let c = ctx.clone();
+    table.set("RemoveAllCraft", lua.create_function(move |_, args: MultiValue| {
+        let name = "RemoveAllCraft";
+        arity(name, &args, 2)?;
+        let include_starbases = boolean(name, &args, 0)?;
+        let team = signed(name, &args, 1)?;
+        let mut context = c.borrow_mut();
+        let owner = if team == -1 {
+            None
+        } else {
+            let Some(owner) = u8::try_from(team).ok().and_then(|team| context.player_numbering.decode(team)) else { return Ok(()) };
+            Some(owner)
+        };
+        edit_feedback::queue(&mut context, "A2.RemoveAllCraft", Edit::RemoveAllCraft { include_starbases, owner })
+    })?)?;
     table.set("CraftCanRepair", bool_edit(lua, ctx, "CraftCanRepair", "A2.CraftCanRepair", Edit::CraftCanRepair)?)?;
     table.set("ButItCanBeDerelicted", bool_edit(lua, ctx, "ButItCanBeDerelicted", "A2.ButItCanBeDerelicted", Edit::DerelictAllowed)?)?;
     table.set("CraftCanRecrew", bool_edit(lua, ctx, "CraftCanRecrew", "A2.CraftCanRecrew", Edit::CanRecrew)?)?;
@@ -828,7 +850,34 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
         }
         Ok(Value::Nil)
     })?)?;
-    table.set("SetWormholeDeleteOnTransport", no_data_fn(lua, ctx, "SetWormholeDeleteOnTransport", "the sim has no wormhole transport rules")?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeTeam", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeTeam";
+        let gate = handle(name, &args, 2)?;
+        let team = signed(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        let owner = if team == -1 {
+            None
+        } else {
+            let Some(owner) = u8::try_from(team).ok().and_then(|team| ctx.player_numbering.decode(team)) else { return Ok(Value::Nil) };
+            Some(owner)
+        };
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeTeam", Edit::Wormhole(WormholeEdit::Team(gate, owner)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeDeleteOnTransport", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeDeleteOnTransport";
+        let gate = handle(name, &args, 2)?;
+        let on = boolean(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeDeleteOnTransport", Edit::Wormhole(WormholeEdit::DeleteOnTransport(gate, on)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     table.set("LoadCargoShip", no_data_fn(lua, ctx, "LoadCargoShip", "the world view carries no cargo state")?)?;
     table.set("GetNearestShipyard", no_data_fn(lua, ctx, "GetNearestShipyard", "the search's team-bit test and shipyard list are not measured")?)?;
     Ok(())
@@ -865,6 +914,13 @@ fn replay(st: &St) {
     s.deferred = waiting;
 }
 
+pub(in crate::api) fn replay_spawn_orders(lua: &Lua) {
+    let state = lua.app_data_ref::<St>().map(|state| state.clone());
+    if let Some(state) = state {
+        replay(&state);
+    }
+}
+
 /// Wrap every function of the `A2` table so a resolved `BuildObject` token
 /// reaches it as the real entity id. Call once, after all modules installed.
 pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
@@ -891,7 +947,6 @@ pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
         table.set(
             name,
             lua.create_function(move |_, args: MultiValue| {
-                replay(&st);
                 if defers && args.iter().any(|v| st.borrow().is_pending(v)) {
                     let args: Vec<Value> = args.into_iter().collect();
                     // `SetSpecialForcesFlag` returns the handle it was given.

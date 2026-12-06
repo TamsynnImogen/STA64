@@ -23,7 +23,7 @@
 //!   stops no craft ordered into a gate either; its reader is the routing of a team's attacks
 //!   and moves through gate pairs (`super::transit`, #1481).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, PlayerId};
@@ -46,6 +46,7 @@ pub(crate) struct WormholeLinks {
     gates: BTreeMap<EntityId, Gate>,
     waiting: Option<EntityId>,
     travel: BTreeMap<PlayerId, bool>,
+    deletes: BTreeSet<EntityId>,
 }
 
 /// The snapshot record (format 64).
@@ -61,7 +62,7 @@ pub(crate) struct WormholeLinksRec {
 
 impl WormholeLinks {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty()
+        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty() && self.deletes.is_empty()
     }
 
     /// A new gate: it pairs with the waiting gate, or waits.
@@ -121,13 +122,34 @@ impl WormholeLinks {
         true
     }
 
+    pub(crate) fn owner_allows(&self, gate: EntityId, player: PlayerId) -> bool {
+        self.gates.get(&gate).and_then(|gate| gate.owner).is_none_or(|owner| owner == player)
+    }
+
     /// `EnableWormholeTravel`.
     pub(crate) fn set_travel(&mut self, team: PlayerId, on: bool) {
         self.travel.insert(team, on);
     }
 
+    pub(crate) fn set_delete_on_transport(&mut self, gate: EntityId, on: bool) {
+        if on {
+            self.deletes.insert(gate);
+        } else {
+            self.deletes.remove(&gate);
+        }
+    }
+
+    pub(crate) fn deletes_on_transport(&self, gate: EntityId) -> bool {
+        self.deletes.contains(&gate)
+    }
+
+    pub(crate) fn delete_gates(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.deletes.iter().copied()
+    }
+
     /// An entity left the world.
     pub(crate) fn removed(&mut self, id: EntityId, a1: bool) {
+        self.deletes.remove(&id);
         let Some(gone) = self.gates.remove(&id) else { return };
         if self.waiting == Some(id) {
             self.waiting = None;
@@ -181,6 +203,10 @@ impl WormholeLinks {
         for (&team, &on) in &self.travel {
             h.u64(u64::from(team.0) << 1 | u64::from(on));
         }
+        if !self.deletes.is_empty() {
+            h.str("wormhole-delete-on-transport");
+            for id in self.delete_gates() { h.u64(u64::from(id.0)); }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> WormholeLinksRec {
@@ -206,6 +232,6 @@ impl WormholeLinks {
         if !gates.keys().all(|&g| is_unit(g)) || !gates.values().filter_map(|g| g.partner).all(known) || !rec.waiting.is_none_or(known) {
             return Err("wormhole links name an unknown gate");
         }
-        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect() })
+        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect(), deletes: BTreeSet::new() })
     }
 }
