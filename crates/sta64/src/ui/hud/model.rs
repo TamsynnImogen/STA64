@@ -446,6 +446,9 @@ impl TechState for HudTechState<'_> {
     }
 
     fn capacity_count(&self, odf: &str) -> u32 { self.exact.count(odf) }
+    fn construction_count(&self, odf: &str) -> u32 {
+        self.db.key(odf).map_or(0, |key| self.view.construction_count(self.player, key))
+    }
     fn race(&self) -> &str { self.exact.race() }
     fn has_ally(&self, race: &str) -> bool { self.exact.has_ally(race) }
     fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {

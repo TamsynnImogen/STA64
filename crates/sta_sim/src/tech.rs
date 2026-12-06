@@ -94,6 +94,11 @@ impl TechState for Owned<'_> {
             .count() as u32
     }
 
+    fn construction_count(&self, odf: &str) -> u32 {
+        let (Some(sim), Some(key)) = (self.sim, self.db.key(odf)) else { return 0 };
+        sim.production.constructions(self.db, self.units).filter(|entry| *entry == (self.player, key)).count() as u32
+    }
+
     fn race(&self) -> &str {
         &self.race
     }
@@ -222,7 +227,7 @@ pub(crate) fn replacement_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{Command, CommandKind, Order};
+    use crate::command::{Command, CommandKind, Edit, Order};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use crate::{Sim, SimEvent, WorldSource};
     use sta_content::{TechTree, UnitDef};
@@ -268,7 +273,8 @@ mod tests {
         if let Some(t) = tree {
             // A tree starting with `#xml-fallback` stands for the XML form (the inferred
             // unlisted-slot fallback is its rule; a text tree blocks unlisted items).
-            let (t, w) = TechTree::parse("t.tt", t.trim_start_matches("#xml-fallback\n"));
+            let path = if t.trim_start().starts_with('<') { "t.xml" } else { "t.tt" };
+            let (t, w) = TechTree::parse(path, t.trim_start_matches("#xml-fallback\n"));
             assert!(w.is_empty(), "{w:?}");
             let mut t = t;
             if tree.is_some_and(|x| x.starts_with("#xml-fallback")) {
@@ -514,6 +520,36 @@ mod tests {
         spawn(&mut other, "fx_cruiser", P1);
         spawn(&mut other, "fx_cruiser", P1);
         assert!(build(&mut other, P0, yard, "fx_cruiser"));
+    }
+
+    #[test]
+    fn xml_limits_count_the_prepaid_queue_but_only_active_deferred_jobs() {
+        let tree = r#"<techtree>
+            <object ODF="fx_cruiser"><requirement><cap maxCapValue="2"/></requirement></object>
+            <object ODF="fx_frigate"><requirement><cap maxCapValue="1" countConstructions="false"/></requirement></object>
+        </techtree>"#;
+        for prepaid in [false, true] {
+            let mut sim = game_with(Some(tree), [0, 1], |u| {
+                if u.odf == "fx_yard" {
+                    let mut features = sta_content::fake::db().features().clone();
+                    features.pay_on_queue = prepaid;
+                    u.features = Some(features);
+                }
+            });
+            let yard = spawn(&mut sim, "fx_yard", P0);
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0,
+                kind: CommandKind::Edit(Edit::Cargo(P0, 0, Fixed::from_int(5000))) }]);
+            assert_eq!(sim.economy.stock_of(P0)[0], Fixed::from_int(5000));
+            assert!(build(&mut sim, P0, yard, "fx_cruiser"));
+            assert!(build(&mut sim, P0, yard, "fx_cruiser"));
+            let cruiser = sim.content().unwrap().key("fx_cruiser").unwrap();
+            let restored = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+            assert_eq!(sim.view().construction_count(P0, cruiser), if prepaid { 2 } else { 1 });
+            assert_eq!(sim.view().construction_count(P0, cruiser), restored.view().construction_count(P0, cruiser));
+            assert_eq!(build(&mut sim, P0, yard, "fx_cruiser"), !prepaid);
+            assert!(build(&mut sim, P0, yard, "fx_frigate"));
+            assert!(build(&mut sim, P0, yard, "fx_frigate"));
+        }
     }
 
     #[test]

@@ -337,6 +337,10 @@ impl PlanningTech<'_> {
 impl TechState for PlanningTech<'_> {
     fn count(&self, odf: &str) -> u32 { self.own.count(odf) }
 
+    fn construction_count(&self, odf: &str) -> u32 {
+        self.db.key(odf).map_or(0, |key| self.view.construction_count(self.player, key))
+    }
+
     fn race(&self) -> &str { self.own.race() }
 
     fn has_ally(&self, race: &str) -> bool {

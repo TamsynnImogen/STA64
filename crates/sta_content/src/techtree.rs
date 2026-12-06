@@ -69,9 +69,9 @@ pub enum Condition {
     /// The player is this race.
     Race(String),
     /// Unique research: the object counts against its own cap.
-    Unique { max: i64, tooltip: String, tooltip_reached: String, tooltip_over: String },
+    Unique { max: i64, count_constructions: bool, tooltip: String, tooltip_reached: String, tooltip_over: String },
     /// A named [`CapacityList`] still has room.
-    CapList(String),
+    CapList { name: String, context: Option<String> },
 }
 
 /// A Fleet Operations `<ally>` or `<enemy>` requirement.
@@ -107,11 +107,28 @@ pub struct Requirement {
 pub struct CapacityList {
     pub name: String,
     pub max: i64,
+    pub count_constructions: bool,
     pub tooltip: String,
     pub tooltip_reached: String,
     pub tooltip_over: String,
     /// `(odf, capValue)` in file order.
     pub members: Vec<(String, i64)>,
+}
+
+impl CapacityList {
+    fn allows(&self, state: &dyn TechState, context: &str) -> bool {
+        let weighted = |name: &str, value: i64| {
+            let count = owned_for_cap(state, name, self.count_constructions) + i64::from(name == context);
+            count.saturating_mul(value)
+        };
+        let mut total = self.members.iter().filter(|(_, weight)| *weight < 0)
+            .map(|(name, weight)| weighted(name, *weight)).fold(0i64, i64::saturating_add);
+        for (name, weight) in self.members.iter().filter(|(_, weight)| *weight > 0) {
+            total = total.saturating_add(weighted(name, *weight));
+            if total > self.max { return false; }
+        }
+        true
+    }
 }
 
 /// One buildable thing's gate.
@@ -156,6 +173,8 @@ pub trait TechState {
     /// Count against a capacity list. Replacement can project the holdings
     /// after its source retires while other requirements see the live state.
     fn capacity_count(&self, odf: &str) -> u32 { self.count(odf) }
+    /// In-progress builds counted by a capacity list that includes construction.
+    fn construction_count(&self, _odf: &str) -> u32 { 0 }
     /// The player's race (lower-case, e.g. `borg`, `unitedfederation`).
     fn race(&self) -> &str;
     /// Whether the player has an ally of this race.
@@ -165,6 +184,10 @@ pub trait TechState {
         requirement.ally && requirement.objects.is_empty()
             && requirement.race.as_deref().is_some_and(|race| self.has_ally(race))
     }
+}
+
+fn owned_for_cap(state: &dyn TechState, odf: &str, count_constructions: bool) -> i64 {
+    i64::from(state.capacity_count(odf)) + if count_constructions { i64::from(state.construction_count(odf)) } else { 0 }
 }
 
 /// A [`TechState`] held as plain data.
@@ -546,18 +569,18 @@ impl TechTree {
     /// grouped requirement passes if any group has capacity available.
     pub fn capacity_available_for(&self, db: &ContentDb, odf: &str, state: &dyn TechState) -> bool {
         let me = stem(odf);
-        let full = |name: &str| self.caps.get(name).is_some_and(|list| {
-            let used = list.members.iter().map(|(o, v)| v.saturating_mul(i64::from(state.capacity_count(o))))
-                .fold(0i64, i64::saturating_add);
-            used >= list.max
-        });
+        let full = |condition: &&Condition| match condition {
+            Condition::CapList { name, context } => self.caps.get(name)
+                .is_some_and(|list| !list.allows(state, context.as_deref().unwrap_or(&me))),
+            _ => false,
+        };
         if let Some(entry) = self.entries.get(&me) {
             let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
             let mut groups: BTreeMap<u32, bool> = BTreeMap::new();
             let mut results = BTreeMap::new();
             let mut ungrouped_available = entry.requirements.is_empty();
             for requirement in &entry.requirements {
-                let missing = requirement.conditions.iter().filter(|c| matches!(c, Condition::CapList(name) if full(name))).count();
+                let missing = requirement.conditions.iter().filter(full).count();
                 let condition_count = requirement.conditions.iter().filter(|c| !matches!(c, Condition::Race(_))).count();
                 let blocked = if requirement.minimum_conditions == 0 {
                     missing > 0
@@ -668,17 +691,16 @@ impl TechTree {
                         out.push(Unmet::WrongRace(race.clone()));
                     }
                 }
-                Condition::Unique { max, .. } => {
-                    if i64::from(state.count(me)) >= *max {
+                Condition::Unique { max, count_constructions, .. } => {
+                    if owned_for_cap(state, me, *count_constructions) >= *max {
                         out.push(Unmet::AlreadyResearched);
                     }
                 }
-                Condition::CapList(name) => {
+                Condition::CapList { name, context } => {
                     if !check_capacity { continue; }
                     // An undefined list was warned about at load; it imposes no limit.
                     if let Some(list) = self.caps.get(name) {
-                        let used: i64 = list.members.iter().map(|(o, v)| v * i64::from(state.capacity_count(o))).sum();
-                        if used >= list.max {
+                        if !list.allows(state, context.as_deref().unwrap_or(me)) {
                             out.push(Unmet::CapacityFull(name.clone()));
                         }
                     }
@@ -697,7 +719,7 @@ impl TechTree {
         let mut missing = BTreeSet::new();
         for e in self.entries.values() {
             for c in e.requirements.iter().flat_map(|r| &r.conditions) {
-                if let Condition::CapList(n) = c
+                if let Condition::CapList { name: n, .. } = c
                     && !self.caps.contains_key(n)
                 {
                     missing.insert((e.odf.clone(), n.clone()));
@@ -1068,6 +1090,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     let mut list = CapacityList {
         name: list_name.clone(),
         max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(0),
+        count_constructions: n.flag("countConstructions", true),
         tooltip: n.attr("tooltip").unwrap_or("").to_owned(),
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
         tooltip_over: n.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1134,9 +1157,13 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                     }
                     req.conditions.push(Condition::OtherTeam(TeamRequirement { ally: c.name == "ally", race, objects }));
                 }
-                "capList" => req.conditions.push(Condition::CapList(c.text.trim().to_ascii_lowercase())),
+                "capList" => req.conditions.push(Condition::CapList {
+                    name: c.text.trim().to_ascii_lowercase(),
+                    context: c.attr("contextODF").map(stem).filter(|name| !name.is_empty()),
+                }),
                 "cap" => req.conditions.push(Condition::Unique {
                     max: int_attr(name, c, "maxCapValue", warnings).unwrap_or(1),
+                    count_constructions: c.flag("countConstructions", true),
                     tooltip: c.attr("tooltip").unwrap_or("").to_owned(),
                     tooltip_reached: c.attr("tooltipReached").unwrap_or("").to_owned(),
                     tooltip_over: c.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1415,7 +1442,7 @@ mod tests {
             <capacitylist name="full" maxCapValue="1"><obj>used</obj></capacitylist>
             <capacitylist name="open" maxCapValue="1"><obj>other</obj></capacitylist>
             <object ODF="result">
-                <requirement logicGroups="1"><obj>owned</obj><capList>full</capList></requirement>
+                <requirement logicGroups="1"><obj>owned</obj><capList contextODF="used.odf">full</capList></requirement>
                 <requirement logicGroups="2"><obj>missing</obj><capList>open</capList></requirement>
             </object>
         </techtree>"#;
@@ -1425,6 +1452,24 @@ mod tests {
         assert!(tree.availability_with_capacity("result", &holdings, false).is_available());
         assert!(tree.capacity_available_for(&crate::fake::db(), "result", &holdings));
         assert!(!tree.availability("result", &holdings).is_available());
+    }
+
+    #[test]
+    fn a_capacity_list_applies_allowances_before_weighing_the_requested_unit() {
+        let xml = r#"<techtree>
+            <capacitylist name="combined" maxCapValue="2">
+                <obj capValue="2">heavy</obj><obj capValue="-1">supply</obj>
+            </capacitylist>
+            <object ODF="proxy"><requirement><capList contextODF="Heavy.odf">combined</capList></requirement></object>
+            <object ODF="supply"><requirement><capList>combined</capList></requirement></object>
+        </techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let holdings = Owned::new("test").with("heavy", 1);
+        assert!(!tree.availability("proxy", &holdings).is_available());
+        assert!(tree.availability("supply", &holdings).is_available());
+        assert!(!tree.availability("proxy", &holdings.clone().with("supply", 1)).is_available());
+        assert!(tree.availability("proxy", &holdings.with("supply", 2)).is_available());
     }
 
     #[test]

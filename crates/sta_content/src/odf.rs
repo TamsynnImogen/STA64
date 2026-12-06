@@ -725,6 +725,7 @@ pub(crate) fn fleet_cap_list(name: &str, odf: &Odf, warnings: &mut Vec<Warning>)
     }
     let text = |key: &str| odf.str(key).map(|t| t.trim().trim_matches('"').to_owned()).unwrap_or_default();
     crate::CapacityList {
+        count_constructions: false,
         name: name.to_owned(),
         max: int("maxCap", warnings).unwrap_or(i64::MAX),
         tooltip: text("capTooltip"),

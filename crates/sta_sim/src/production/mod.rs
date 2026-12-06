@@ -366,6 +366,24 @@ impl Production {
             .unwrap_or_default()
     }
 
+    /// XML tech capacities use every accepted job at prepaid builders and
+    /// only the active work at builders that charge on start.
+    pub(crate) fn constructions<'a>(
+        &'a self, db: &'a ContentDb, units: &'a Entities,
+    ) -> impl Iterator<Item = (PlayerId, ContentKey)> + 'a {
+        let queues = self.queues.iter().filter_map(move |(yard, jobs)| {
+            let builder = db.unit(units.get(yard)?.def)?;
+            Some((jobs, db.unit_features(builder).pay_on_queue))
+        }).flat_map(|(jobs, prepaid)| {
+            jobs.iter().filter(move |item| prepaid || item.started).map(|item| (item.owner, item.def))
+        });
+        let welds = self.welds.iter().filter_map(move |(site, _)| {
+            let unit = units.get(site)?;
+            Some((unit.owner, unit.def))
+        });
+        queues.chain(welds)
+    }
+
     /// Whether `rig` has a deploy pending.
     pub fn is_deploying(&self, rig: EntityId) -> bool {
         self.deploys.get(rig).is_some()

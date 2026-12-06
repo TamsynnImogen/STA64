@@ -35,6 +35,9 @@ pub struct WorldView {
     pub ammunition: AmmunitionView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
+    /// Construction counts for XML technology limits, sorted by player and definition.
+    #[serde(default)]
+    pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,
     /// Per player, the ids it sees (ascending), ascending player. Empty when
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
@@ -190,6 +193,11 @@ pub struct TransitRow {
 }
 
 impl WorldView {
+    pub fn construction_count(&self, player: PlayerId, def: ContentKey) -> u32 {
+        self.construction_counts.binary_search_by_key(&(player, def), |&(key, _)| key)
+            .map_or(0, |i| self.construction_counts[i].1)
+    }
+
     /// `id`'s wormhole transit, if it is in one.
     pub fn transit(&self, id: EntityId) -> Option<&TransitRow> {
         self.transit_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.transit_rows[i])

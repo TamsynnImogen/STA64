@@ -1753,8 +1753,11 @@ fn condition_text(c: &crate::Condition) -> String {
         }
         C::Race(r) => format!("race:{}", quoted(r)),
         // The tooltips are display text.
-        C::Unique { max, .. } => format!("unique:{max}"),
-        C::CapList(n) => format!("cap:{}", quoted(n)),
+        C::Unique { max, count_constructions, .. } => format!("unique:{max}:{count_constructions}"),
+        C::CapList { name, context } => {
+            let context = context.as_deref().map_or_else(|| "-".into(), quoted);
+            format!("cap:{}:{context}", quoted(name))
+        }
     }
 }
 
@@ -1916,6 +1919,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         for c in t.capacity_lists() {
             let value = Canon::new()
                 .int("max", c.max)
+                .flag("countConstructions", c.count_constructions)
                 .list("members", c.members.iter().map(|(odf, n)| format!("{}:{n}", quoted(odf))))
                 .finish();
             // Keyed by lower-cased name in the tree, so unique.
