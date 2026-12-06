@@ -834,6 +834,12 @@ pub(super) fn refresh(
     state.layout = Some(layout);
 }
 
+/// The Recrew button is lit while the toggle is on for every selected station it would act on.
+/// INTERIM (not established): whether the original lights a mixed selection only when all are on.
+fn recrew_lit(view: &sta_sim::view::WorldView, stations: &[sta_sim::EntityId]) -> bool {
+    !stations.is_empty() && stations.iter().all(|&id| view.is_recrewing(id))
+}
+
 pub(super) fn active(
     hud: Res<HudState>,
     feed: Res<HudFeed>,
@@ -847,6 +853,7 @@ pub(super) fn active(
                 .unwrap_or(false),
             Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
             Act::Target(mode) => hud.targeting == Some(*mode),
+            Act::Recrew => recrew_lit(&feed.view, &super::commands::recrew_stations(&feed, &feed.own_selection())),
             // Lit when every selected unit that takes a level is at this one.
             Act::Alert(level) => {
                 let units = super::commands::alert_units(&feed, &feed.own_selection());

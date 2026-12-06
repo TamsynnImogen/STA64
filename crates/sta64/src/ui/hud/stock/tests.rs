@@ -1342,6 +1342,19 @@ fn metadata_groups_only_available_actions() {
 }
 
 #[test]
+fn recrew_button_is_lit_while_the_toggle_is_on() {
+    let mut view = sta_sim::view::WorldView::default();
+    let (a, b) = (EntityId(1), EntityId(2));
+    assert!(!recrew_lit(&view, &[a]));
+    assert!(!recrew_lit(&view, &[]), "nothing to recrew: not lit");
+    view.recrewing = vec![a];
+    assert!(recrew_lit(&view, &[a]));
+    assert!(!recrew_lit(&view, &[a, b]), "a mixed selection is lit only when every station is on");
+    view.recrewing.clear();
+    assert!(!recrew_lit(&view, &[a]), "the highlight clears when recrewing ends");
+}
+
+#[test]
 fn move_shows_in_the_stock_palette_only_where_the_install_command_list_names_it() {
     let db = content();
     let feed = feed(&db);
