@@ -624,7 +624,7 @@ impl ShieldHull {
             let transform = model.model_transform(i);
             Some(mesh.positions.iter().map(move |&p| transform.transform_point(p)))
         }).flatten();
-        let hull = a2fmt::math::Ellipsoid::fit(lo, hi, points)?;
+        let hull = sta_assets::a2fmt::math::Ellipsoid::fit(lo, hi, points)?;
         Some(Self { centre: to_bevy(hull.centre), axes: Vec3::from(hull.axes) })
     }
 
@@ -634,7 +634,7 @@ impl ShieldHull {
     }
 
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
-        use a2fmt::math::Ellipsoid;
+        use sta_assets::a2fmt::math::Ellipsoid;
         let hull = Ellipsoid { centre: self.centre.to_array(), axes: self.axes.to_array() };
         let hull = hull.scaled(scale, pad.unwrap_or(Ellipsoid::DEFAULT_SHIELD_PAD));
         Self { centre: Vec3::from(hull.centre), axes: Vec3::from(hull.axes) }
