@@ -47,7 +47,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 100);
+    assert_eq!(FORMAT_VERSION, 101);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -77,6 +77,21 @@ fn stock_format_97_uses_the_pre_shield_hash() {
         bytes[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
         assert!(matches!(Sim::from_snapshot(&bytes, Some(now)), Err(SnapshotError::ContentMismatch { .. })));
     }
+}
+
+#[test]
+fn armada_one_format_100_loads_after_the_header_cap_is_digested() {
+    use sta_content::{ContentDb, Profile, Rules};
+
+    let content = |header| ContentDb::builder().profile(Profile::Sta1Classic).build().unwrap()
+        .with_rules(Rules::from_header(header).0);
+    let start = "int cfgStartingDilithium = 90;\nint cfgStartingCrew = 20;\n";
+    let old = approach_tests::sim(content(start));
+    let bytes = chain::legacy(&old.snapshot(), chain::DILITHIUM_CAPS, PRE_DILITHIUM_CAP_FORMAT);
+    let now = std::sync::Arc::new(content(&format!("{start}int cfgMaxDilithium = 123;\n")));
+    assert_ne!(old.content().unwrap().hash(), now.hash());
+    let back = Sim::from_snapshot(&bytes, Some(now)).unwrap();
+    assert!(back.seat_views().iter().all(|seat| seat.dilithium_cap == Some(Fixed::from_int(123))));
 }
 
 #[test]

@@ -105,6 +105,9 @@ pub struct SeatView {
     /// seat), so a host can tell a placed loadout from a bare seat. Derived from state each tick; not saved.
     #[serde(default)]
     pub officer_base: Option<Fixed>,
+    /// The Armada I team's resolved dilithium limit (from the map or the install).
+    #[serde(default)]
+    pub dilithium_cap: Option<Fixed>,
 }
 
 /// The wire form of [`Attrs`] (snapshot suffix, format 22).
@@ -224,6 +227,7 @@ impl crate::Sim {
                     self.economy.officer_base(player)
                 },
                 officer_base: self.economy.officer_base(player),
+                dilithium_cap: self.content.as_deref().and_then(|db| self.economy.a1_dilithium_cap(db, player)),
             })
             .collect()
     }

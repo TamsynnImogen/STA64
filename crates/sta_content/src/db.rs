@@ -699,6 +699,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreInfiniteMoon)).hash64() == hash
     }
 
+    /// Armada I snapshots before the team's maximum dilithium affected gameplay.
+    pub fn matches_pre_dilithium_cap_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreDilithiumCap)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -1350,7 +1356,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                 .raw("infinite", &n.infinite.map_or_else(|| "-".to_owned(), |b| u8::from(b).to_string()))
                 .list("amounts", n.amounts.map(|a| a.map_or_else(|| "-".to_owned(), fixed_text)))));
     }
-    if era == ContentEra::Current && db.profile == Profile::Sta1Classic && u.a1_infinite_moon {
+    if era >= ContentEra::PreDilithiumCap && db.profile == Profile::Sta1Classic && u.a1_infinite_moon {
         c.flag("a1_infinite_moon", true);
     }
     // SIM-65: `addToPlanner = 0` leaves the unit out of path planning (read by `sta_sim::nav`); only when set.
@@ -1928,12 +1934,18 @@ enum ContentEra {
     PreMineShield,
     PreStockMissile,
     PreInfiniteMoon,
+    PreDilithiumCap,
     Current,
 }
 
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
 fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
+    if era == ContentEra::Current && db.profile == Profile::Sta1Classic
+        && let Some(max) = db.rules.legacy_start().max_dilithium
+    {
+        out.push(DigestEntry::new("RTS_CFG.h:cfgMaxDilithium", max.to_string()));
+    }
     if era < ContentEra::PreStockArtillery {
         out.retain(|entry| entry.key != "RTS_CFG.h:firearc");
     }

@@ -195,8 +195,8 @@ fn a1_bare() -> (Sim, WorldView, Arc<ContentDb>) {
 
 fn a1_table() -> Vec<sta_bzn::a1::A1TeamStart> {
     vec![
-        sta_bzn::a1::A1TeamStart { dilithium: 2468.0, crew: 3131.0, max_crew: 5000.0, officers: 262 },
-        sta_bzn::a1::A1TeamStart { dilithium: 1357.0, crew: 0.0, max_crew: 0.0, officers: 0 },
+        sta_bzn::a1::A1TeamStart { dilithium: 2468.0, max_dilithium: 3000.0, crew: 3131.0, max_crew: 5000.0, officers: 262 },
+        sta_bzn::a1::A1TeamStart { dilithium: 1357.0, max_dilithium: 0.0, crew: 0.0, max_crew: 0.0, officers: 0 },
     ]
 }
 
@@ -230,6 +230,27 @@ fn an_armada_i_mission_seat_gets_the_maps_crew_officer_limit_and_dilithium() {
     assert_eq!(q.crew, Some(Fixed::ZERO), "a table crew of 0 is an empty stock");
     assert_eq!(stock(&view, 1)[0], 1357);
     assert_eq!(stock(&view, 0).get(1).copied().unwrap_or(0), 0, "the table has no latinum");
+}
+
+#[test]
+fn an_armada_i_mission_applies_its_dilithium_cap_before_script_writes() {
+    let (mut sim, mut view, db) = a1_bare();
+    let script = r#"
+        assert(A1.GetDilithium(1) == 2468)
+        assert(A1.GetMaxDilithium(1) == 3000)
+        assert(A1.AddDilithium(1, 900) == 3000)
+        assert(A1.GetDilithium(1) == 3000)
+        assert(A1.AddDilithium(1, -7) == 2993)
+        assert(A1.GetMaxDilithium(2) == 0)
+        assert(A1.SetDilithium(2, 5) == 0)
+        assert(A1.AddDilithium(2, -3) == -3)
+    "#;
+    let mut rt = runtime(script, &view, &db, from_a1_table(&a1_table()));
+    play(&mut rt, &mut sim, &mut view, 2);
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.view().digest, sim.view().digest);
+    assert_eq!(restored.view().attrs.seats, view.attrs.seats);
+    assert_eq!((stock(&view, 0)[0], stock(&view, 1)[0]), (2993, -3));
 }
 
 /// #1553: a script setting a team's crew is clamped to the team's capacity, which
@@ -337,7 +358,7 @@ fn a_seat_without_a_station_gets_the_record_as_its_base() {
 #[test]
 fn a_base_that_would_be_negative_is_clamped_at_zero() {
     let (mut sim, mut view, db, _) = a1_world(3);
-    let table = vec![sta_bzn::a1::A1TeamStart { dilithium: 1.0, crew: 5.0, max_crew: 0.0, officers: 30 }];
+    let table = vec![sta_bzn::a1::A1TeamStart { dilithium: 1.0, max_dilithium: 200.0, crew: 5.0, max_crew: 0.0, officers: 30 }];
     let mut rt = runtime("", &view, &db, from_a1_table(&table));
     play(&mut rt, &mut sim, &mut view, 2);
     assert_eq!(base_of(&view, 0), Some(Fixed::ZERO), "three gains of 20 exceed the record of 30");

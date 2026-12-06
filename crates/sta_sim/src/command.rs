@@ -596,6 +596,12 @@ pub enum TeamOp {
     OfficersSetA1,
     /// Add a nonnegative amount to resource stock when this command applies.
     ResourceAdd(u8),
+    /// Armada I mission map's maximum dilithium for this team.
+    DilithiumCapacityA1,
+    /// Armada I `SetDilithium`: write the requested amount up to the team maximum.
+    DilithiumSetA1,
+    /// Armada I `AddDilithium`: apply a signed delta up to the team maximum.
+    DilithiumAddA1,
 }
 
 /// The largest turn rate (radians per second) a script may set.
@@ -775,6 +781,10 @@ mod tests {
         let op = TeamOp::ResourceAdd(2);
         assert_eq!(postcard::to_allocvec(&op).unwrap(), [7, 2]);
         assert_eq!(postcard::from_bytes::<TeamOp>(&[7, 2]).unwrap(), op);
+        for (tag, op) in [(8, TeamOp::DilithiumCapacityA1), (9, TeamOp::DilithiumSetA1), (10, TeamOp::DilithiumAddA1)] {
+            assert_eq!(postcard::to_allocvec(&op).unwrap(), [tag]);
+            assert_eq!(postcard::from_bytes::<TeamOp>(&[tag]).unwrap(), op);
+        }
     }
 
     #[test]

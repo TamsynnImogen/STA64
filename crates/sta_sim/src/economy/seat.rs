@@ -118,7 +118,7 @@ impl Economy {
                 self.set_adjust(player, None, Some(bound(adjust)));
                 true
             }
-            TeamOp::ResourceAdd(_) => false,
+            TeamOp::ResourceAdd(_) | TeamOp::DilithiumCapacityA1 | TeamOp::DilithiumSetA1 | TeamOp::DilithiumAddA1 => false,
         }
     }
 

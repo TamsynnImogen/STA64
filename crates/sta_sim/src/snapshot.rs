@@ -146,7 +146,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// with the new geometry and retain their existing mine motion.
 /// Format 99 stores the vertical heading of existing stock torpedoes.
 /// Format 100 digests the Armada I moon's inexhaustible deposit flag.
-pub const FORMAT_VERSION: u16 = 100;
+/// Format 101 stores the Armada I campaign's maximum dilithium per team.
+pub const FORMAT_VERSION: u16 = 101;
+const PRE_DILITHIUM_CAP_FORMAT: u16 = 100;
 const PRE_INFINITE_MOON_FORMAT: u16 = 99;
 const PRE_MISSILE_HEADING_Y_FORMAT: u16 = 98;
 const PRE_MINE_SHIELD_FORMAT: u16 = 97;
@@ -280,7 +282,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -775,6 +777,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.black_hole_drift.to_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.a1.mine_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.flight_heading_y_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.economy.a1_dilithium_caps()).expect("snapshot serialises"));
         out
     }
 
@@ -788,7 +791,8 @@ impl Sim {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format <= PRE_INFINITE_MOON_FORMAT && db.matches_pre_infinite_moon_hash(saved)
+            format <= PRE_DILITHIUM_CAP_FORMAT && db.matches_pre_dilithium_cap_hash(saved)
+                || format <= PRE_INFINITE_MOON_FORMAT && db.matches_pre_infinite_moon_hash(saved)
                 || format <= PRE_MISSILE_HEADING_Y_FORMAT && db.matches_pre_stock_missile_hash(saved)
                 || format <= PRE_MINE_SHIELD_FORMAT && db.matches_pre_mine_shield_hash(saved)
                 || format <= PRE_STOCK_DEATH_FORMAT && db.matches_pre_stock_death_hash(saved)
@@ -1147,6 +1151,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (a1_dilithium_caps, rest) = if format > PRE_DILITHIUM_CAP_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1374,6 +1383,9 @@ impl Sim {
         let recycles = crate::economy::recycle::Recycles::from_rec(recycles_rec, |id| units.contains(id)).ok_or_else(|| corrupt("decommissions"))?;
         let nebula_shields = crate::nebula::NebulaShields::from_rec(nebula_shields_rec, clock, |id| units.contains(id)).ok_or_else(|| corrupt("nebula shields"))?;
         let mut economy = crate::economy::Economy::from_rec(&b.economy);
+        if !economy.restore_a1_dilithium_caps(a1_dilithium_caps, &b.players, content.as_deref()) {
+            return Err(corrupt("invalid Armada I dilithium capacities"));
+        }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;

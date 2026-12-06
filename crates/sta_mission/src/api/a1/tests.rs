@@ -203,6 +203,8 @@ const CASES: &[(&str, &str, Expect)] = &[
     // Resources and crew.
     ("SetDilithium", "assert(A1.SetDilithium(0, 500) == 500)", Fine),
     ("AddDilithium", "assert(A1.AddDilithium(0, 10) >= 10)", Fine),
+    ("GetDilithium", "A1.SetDilithium(0, 25); assert(A1.GetDilithium(0) == 25)", Fine),
+    ("GetMaxDilithium", "assert(A1.GetMaxDilithium(0) == 0)", Fine),
     // The returned count is clamped to the cap in the view (none in this world).
     ("SetOfficers", "assert(A1.SetOfficers(0, 100.0) <= 100.0)", Fine),
     ("AddOfficers", "A1.AddOfficers(0, 1.0)", Fine),

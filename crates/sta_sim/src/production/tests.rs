@@ -1,5 +1,5 @@
 use super::*;
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, Edit, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 use sta_content::{ContentDb, MoveStats, UnitDef};

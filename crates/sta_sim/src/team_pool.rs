@@ -77,22 +77,22 @@ impl Sim {
 
     /// [`crate::command::Edit::TeamPool`].
     pub(crate) fn edit_team_pool(&mut self, player: PlayerId, op: TeamOp, x: Fixed) -> bool {
+        if !self.players.iter().any(|(id, _)| *id == player) {
+            return false;
+        }
         if let TeamOp::ResourceAdd(slot) = op {
-            if !self.players.iter().any(|(id, _)| *id == player)
-                || usize::from(slot) >= crate::economy::RESOURCES
+            if usize::from(slot) >= crate::economy::RESOURCES
                 || x < Fixed::ZERO
             {
                 return false;
             }
-            let mut stock: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(player).try_into().unwrap_or([Fixed::ZERO; crate::economy::RESOURCES]);
-            let index = usize::from(slot);
-            stock[index] = Fixed::from_bits(stock[index].to_bits().saturating_add(x.to_bits()));
-            self.economy.set_stock(player, stock);
+            self.economy.credit_stock(self.content.as_deref(), player, slot, x);
             return true;
         }
         let Some(db) = self.content.clone() else { return false };
-        if !self.players.iter().any(|(id, _)| *id == player) {
-            return false;
+        if matches!(op, TeamOp::DilithiumCapacityA1 | TeamOp::DilithiumSetA1 | TeamOp::DilithiumAddA1) {
+            return db.profile() == sta_content::Profile::Sta1Classic
+                && self.economy.a1_dilithium_edit(&db, player, op, x);
         }
         let capacity = Economy::derived_crew_capacity(&self.units, &db, &self.attrs, player);
         let census = self.production.officer_census(&self.units, &db, player);
@@ -103,6 +103,12 @@ impl Sim {
 
 fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
+}
+
+/// Armada I's dilithium writes clamp only at the upper bound (read from the executable, static).
+pub fn dilithium_after(stock: Fixed, amount: Fixed, capacity: Option<Fixed>, add_to_stock: bool) -> Fixed {
+    let next = if add_to_stock { add(stock, amount) } else { amount };
+    capacity.map_or(next, |cap| next.min(cap))
 }
 
 /// A float to an integer count truncated toward zero, as the original does.

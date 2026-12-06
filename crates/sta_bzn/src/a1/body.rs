@@ -324,6 +324,8 @@ fn team_block(recs: &[Rec<'_>], mission_at: usize) -> Option<Vec<[u32; 7]>> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct A1TeamStart {
     pub dilithium: f32,
+    /// The team's maximum dilithium stock.
+    pub max_dilithium: f32,
     /// The team's crew stock.
     pub crew: f32,
     /// The most crew the team's stock can hold.
@@ -336,7 +338,7 @@ pub struct A1TeamStart {
 /// block 0, the neutral team, is not returned). Empty when the map is not an Armada I binary map or its team
 /// block does not have the nine-block shape of [`team_block`].
 ///
-/// Per block the seven records are start dilithium (f32), maximum dilithium (f32, not read), officer limit
+/// Per block the seven records are start dilithium (f32), maximum dilithium (f32), officer limit
 /// (i32), start crew (f32), maximum crew (f32), then the two colour entries. Evidence: read from
 /// data. Start crew and maximum crew: read from the executable, static, and measured. The meaning of the
 /// dilithium and officer records is inferred, from agreement with the header keys `cfgStartingDilithium`
@@ -379,7 +381,10 @@ fn start_block(recs: &[Rec<'_>], mission_at: usize) -> A1StartTable {
         return A1StartTable::Absent;
     }
     let Some(blocks) = team_block(recs, mission_at) else { return A1StartTable::Refused };
-    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart { dilithium: f32::from_bits(b[0]), officers: b[2] as i32, crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]) }).collect())
+    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart {
+        dilithium: f32::from_bits(b[0]), max_dilithium: f32::from_bits(b[1]), officers: b[2] as i32,
+        crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]),
+    }).collect())
 }
 
 fn mission(recs: &[Rec<'_>]) -> bool {
@@ -648,8 +653,8 @@ mod team_colour_tests {
         let recs: Vec<Rec<'_>> = owned.iter().map(|(k, d)| Rec { kind: *k, data: d }).collect();
         let A1StartTable::Found(got) = start_block(&recs, recs.len()) else { panic!("a table") };
         assert_eq!(got.len(), 8);
-        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, max_crew: 1005.0, officers: 107 });
-        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, max_crew: 8005.0, officers: 807 });
+        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, max_dilithium: 2.0, crew: 1003.0, max_crew: 1005.0, officers: 107 });
+        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, max_dilithium: 2.0, crew: 8003.0, max_crew: 8005.0, officers: 807 });
         assert_eq!(start_block(&recs[..recs.len() - 1], recs.len() - 1), A1StartTable::Absent, "a short table");
         let mut skew = owned.clone();
         skew[2].0 = 5;

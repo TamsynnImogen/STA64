@@ -627,6 +627,8 @@ impl TransporterRules {
 pub struct LegacyStart {
     /// `cfgStartingDilithium`: the dilithium stock of a seat.
     pub dilithium: Option<i64>,
+    /// `cfgMaxDilithium`: the team's maximum stock unless a map provides its own.
+    pub max_dilithium: Option<i64>,
     /// `cfgStartingCrew`: the team crew stock of a seat.
     pub crew: Option<i64>,
     /// `cfgMaxOfficers`: the officer cap of a seat.
@@ -647,7 +649,7 @@ impl LegacyStart {
         };
         let max_dilithium = cfg.i64("cfgMaxDilithium").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000));
         let mut start = |key| read(key).or_else(|| max_dilithium.filter(|_| cfg.raw(key).is_none()));
-        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
+        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), max_dilithium, // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
         // Armada II style officer key is present.
         officers: if cfg.raw("MP_OFFICER_LIMIT").is_none() && cfg.raw("SINGLE_PLAYER_OFFICER_LIMIT").is_none() {
             cfg.i64("cfgMaxOfficers").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000))
@@ -2242,7 +2244,7 @@ mod cfg_tests {
         rules.ferengi_visit_ticks = ferengi.ferengi_visit_ticks;
         assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
-        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), officers: None };
+        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), ..LegacyStart::default() };
         rules.cfg.facing_weight = Some(Fixed::ONE);
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
@@ -2275,7 +2277,7 @@ mod legacy_start_tests {
     fn armada_one_header_start_and_officer_cap_are_typed() {
         let (r, w) = Rules::from_header(A1);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), crew: Some(2345), officers: Some(77) });
+        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), max_dilithium: Some(888888), crew: Some(2345), officers: Some(77) });
         assert_eq!(r.officer_limit(0), Some(77));
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));

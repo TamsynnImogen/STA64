@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3, TICK_HZ};
 
-use crate::command::Edit;
+use crate::command::{Edit, TeamOp};
 use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv, Table};
 
@@ -288,6 +288,8 @@ pub struct Economy {
     /// Dilithium and metal shipped in stock Armada II. Latinum has its own legacy record.
     other_traded: Vec<((PlayerId, PlayerId), [Fixed; 2])>,
     trade_display_to: Option<PlayerId>,
+    /// Armada I per-team dilithium limits loaded from a campaign map.
+    a1_dilithium_caps: Vec<(PlayerId, Fixed)>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -330,7 +332,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none()
+        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -404,6 +406,60 @@ impl Economy {
     /// Set a player's whole stock (a game's starting resources).
     pub(crate) fn set_stock(&mut self, p: PlayerId, stock: [Fixed; RESOURCES]) {
         *self.slot(p) = stock;
+    }
+
+    fn stock_amount(&self, player: PlayerId, resource: u8) -> Fixed {
+        self.stock.binary_search_by_key(&player, |row| row.0).ok()
+            .map_or(Fixed::ZERO, |i| self.stock[i].1[usize::from(resource)])
+    }
+
+    pub(crate) fn a1_dilithium_cap(&self, db: &ContentDb, player: PlayerId) -> Option<Fixed> {
+        if db.profile() != sta_content::Profile::Sta1Classic { return None; }
+        self.a1_dilithium_caps.binary_search_by_key(&player, |row| row.0).ok()
+            .map(|i| self.a1_dilithium_caps[i].1)
+            .or_else(|| db.rules().legacy_start().max_dilithium.map(|max| Fixed::from_int(max as i32)))
+    }
+
+    pub(crate) fn a1_dilithium_edit(&mut self, db: &ContentDb, player: PlayerId, op: TeamOp, value: Fixed) -> bool {
+        if op == TeamOp::DilithiumCapacityA1 {
+            if !(Fixed::ZERO..=Fixed::from_int(1_000_000_000)).contains(&value) { return false; }
+            match self.a1_dilithium_caps.binary_search_by_key(&player, |row| row.0) {
+                Ok(i) => self.a1_dilithium_caps[i].1 = value,
+                Err(i) => self.a1_dilithium_caps.insert(i, (player, value)),
+            }
+            return true;
+        }
+        let cap = self.a1_dilithium_cap(db, player);
+        let stock = &mut self.slot(player)[sta_content::resources::DILITHIUM];
+        *stock = crate::team_pool::dilithium_after(*stock, value, cap, op == TeamOp::DilithiumAddA1);
+        true
+    }
+
+    pub(crate) fn credit_stock(&mut self, db: Option<&ContentDb>, player: PlayerId, resource: u8, amount: Fixed) {
+        let cap = if usize::from(resource) == sta_content::resources::DILITHIUM {
+            db.and_then(|db| self.a1_dilithium_cap(db, player))
+        } else {
+            None
+        };
+        let stock = &mut self.slot(player)[usize::from(resource)];
+        *stock = crate::team_pool::dilithium_after(*stock, amount, cap, true);
+    }
+
+    pub(crate) fn a1_dilithium_caps(&self) -> &[(PlayerId, Fixed)] {
+        &self.a1_dilithium_caps
+    }
+
+    pub(crate) fn restore_a1_dilithium_caps(&mut self, rows: Vec<(PlayerId, Fixed)>, players: &[(PlayerId, sta_core::TeamId)], db: Option<&ContentDb>) -> bool {
+        if rows.is_empty() { return true; }
+        if !db.is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            || rows.windows(2).any(|w| w[0].0 >= w[1].0)
+            || rows.iter().any(|&(p, v)| !(Fixed::ZERO..=Fixed::from_int(1_000_000_000)).contains(&v)
+                || !players.iter().any(|&(player, _)| player == p))
+        {
+            return false;
+        }
+        self.a1_dilithium_caps = rows;
+        true
     }
 
     /// Take `amount` of `res` from `p` if there is that much (SIM-08 builds).
@@ -598,6 +654,8 @@ impl Economy {
                 continue;
             };
             let capacity = capacity_for(db, def, m.res, cfg.capacity);
+            let stock_full = usize::from(m.res) == sta_content::resources::DILITHIUM
+                && self.a1_dilithium_cap(db, owner).is_some_and(|cap| self.stock_amount(owner, m.res) >= cap);
             let node_def = units.get(m.node).map_or(def, |n| n.def);
             let node_pos = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)).map(|n| n.pos);
@@ -678,6 +736,11 @@ impl Economy {
                         break;
                     }
                     Phase::ToDock => {
+                        if stock_full {
+                            self.docks.remove(id);
+                            set_target(units, id, None);
+                            break;
+                        }
                         let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload) else {
                             // Retain a beamless freighter's last leg. A beam miner
                             // clears its old orbit point when there is no receiver.
@@ -739,6 +802,17 @@ impl Economy {
                         m.phase = Phase::Unloading;
                     }
                     Phase::Unloading => {
+                        // Armada I releases the berth at capacity and leaves the remaining cargo aboard.
+                        if stock_full {
+                            self.docks.remove(id);
+                            if m.unloaded > Fixed::ZERO {
+                                events.push(SimEvent::Delivered { player: owner, resource: m.res, amount: m.unloaded });
+                                m.unloaded = Fixed::ZERO;
+                            }
+                            m.phase = Phase::ToDock;
+                            set_target(units, id, None);
+                            break;
+                        }
                         let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
                             .and_then(|station| {
                                 let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
@@ -762,8 +836,7 @@ impl Economy {
                         let give = rate.min(m.cargo);
                         m.cargo = m.cargo - give;
                         m.unloaded = m.unloaded + give;
-                        let s = &mut self.slot(owner)[m.res as usize];
-                        *s = *s + give;
+                        self.credit_stock(Some(db), owner, m.res, give);
                         if m.cargo == Fixed::ZERO {
                             self.docks.remove(id);
                             dock = None;
@@ -839,6 +912,14 @@ impl Economy {
         self.hash_personnel(h);
         self.hash_adjust(h);
         self.hash_trade(h);
+        if !self.a1_dilithium_caps.is_empty() {
+            h.u64(0x6131_6469_6c63_6170);
+            h.u64(self.a1_dilithium_caps.len() as u64);
+            for &(player, max) in &self.a1_dilithium_caps {
+                h.u64(u64::from(player.0));
+                h.fixed(max);
+            }
+        }
     }
 
     /// The state in plain form, for the snapshot.

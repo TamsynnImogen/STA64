@@ -32,6 +32,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 94: black-hole drift velocities
     0,          // 95: stock mine flight state
     0,          // 99: stock torpedo vertical headings
+    0,          // 101: Armada I team dilithium maxima
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

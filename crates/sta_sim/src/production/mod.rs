@@ -56,7 +56,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use crate::command::{BuildQueueId, Edit};
+use crate::command::BuildQueueId;
 use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
@@ -245,8 +245,7 @@ fn refund(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let now = eco.stock_of(p).get(i).copied().unwrap_or(Fixed::ZERO);
-            eco.apply_edit(PlayerId::BENCH, &Edit::Cargo(p, i as u8, now + c));
+            eco.credit_stock(Some(db), p, i as u8, c);
         }
     }
     officer_upgrades::credit_crew(eco, p, officer_upgrades::crew_cost(d));
