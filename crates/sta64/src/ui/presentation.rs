@@ -39,7 +39,7 @@ use sta_sim::present::{Arg, Presentation};
 use crate::app::{AppState, GameSet};
 use crate::game::flow::Flow;
 use crate::media::{MovieFinished, MovieId, mission::Requested};
-use crate::sim_link::{PlayScriptSound, SimLink, SimMsg, StopScriptSound};
+use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::ui::i18n::Strings;
 use crate::ui::notices::{ChatRoot, NoticeRoot};
 use crate::ui::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
@@ -195,7 +195,15 @@ pub struct ScriptSounds {
     pending: Vec<(u32, String, Option<f32>)>,
     /// The sim tick last seen, to notice a restart in place (the tick going back).
     last_tick: u64,
+    /// The ids of the music tracks (`A2.PlayMusic`) among the messages.
+    music: Vec<u32>,
+    /// Seconds left of the fade-out of the cutscene's music; the ambient music waits for it.
+    fade_left: f32,
 }
+
+/// The fade-out of a script's music track when the opening cutscene ends, in seconds. INTERIM:
+/// the original's rule at that point (cut, fade or let the track finish) is not measured.
+pub const CUTSCENE_MUSIC_FADE_SECS: f32 = 1.5;
 
 impl ScriptSounds {
     /// Notes the sim's tick; true when it went back, which is a restart of the mission in place.
@@ -203,6 +211,23 @@ impl ScriptSounds {
         let back = tick < self.last_tick;
         self.last_tick = tick;
         back
+    }
+
+    /// The cutscene ended: the script music tracks still playing are to fade out over
+    /// [`CUTSCENE_MUSIC_FADE_SECS`] (the ids returned), and the ambient music waits that long.
+    fn end_cutscene(&mut self) -> Vec<u32> {
+        let pending = &self.pending;
+        self.music.retain(|id| pending.iter().any(|p| p.0 == *id));
+        let faded = std::mem::take(&mut self.music);
+        if !faded.is_empty() {
+            self.fade_left = CUTSCENE_MUSIC_FADE_SECS;
+        }
+        faded
+    }
+
+    /// Whether the cutscene's music is still fading out (the ambient music director is held meanwhile).
+    pub fn music_fading(&self) -> bool {
+        self.fade_left > 0.0
     }
 
     /// Whether a script message or track is still playing: the event voices stay silent meanwhile
@@ -658,6 +683,7 @@ pub(crate) fn consume(
             Presentation::Call { name, args } if name == "A2.PlayMusic" => {
                 if let [Arg::Int(id), Arg::Text(file)] = args.as_slice() && let Ok(id) = u32::try_from(*id) {
                     start_script_sound(id, file, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                    sounds.music.push(id);
                 } else {
                     unhandled.note(name);
                 }
@@ -717,6 +743,24 @@ fn start_script_sound(
     } else {
         replies.write(ScriptReply::SoundDone { id });
     }
+}
+
+/// When the cutscene ends, the script's music still playing fades out before the ambient music
+/// starts (the director is held while `fade_left` runs; see `audio::music`). INTERIM, original not measured.
+fn fade_cutscene_music(
+    cine: Option<Res<CineractiveState>>,
+    time: Res<Time<Real>>,
+    mut sounds: ResMut<ScriptSounds>,
+    mut fade: MessageWriter<FadeScriptSound>,
+    mut was_running: Local<bool>,
+) {
+    let running = cutscene_running(cine);
+    if std::mem::replace(&mut *was_running, running) && !running {
+        for id in sounds.end_cutscene() {
+            fade.write(FadeScriptSound { id, secs: CUTSCENE_MUSIC_FADE_SECS });
+        }
+    }
+    sounds.fade_left = (sounds.fade_left - time.delta_secs()).max(0.0);
 }
 
 /// Ends the mission messages: the audio layer says how long each clip is when it takes the request
@@ -1338,6 +1382,8 @@ fn reset_presentation(
         stop.write(StopScriptSound { id });
     }
     sounds.last_tick = 0;
+    sounds.music.clear();
+    sounds.fade_left = 0.0;
     titles.items.clear();
     // `Titles::default()` is not dirty, so the layer would keep what it drew.
     titles.dirty = true;
@@ -1372,12 +1418,13 @@ impl Plugin for PresentationPlugin {
             .add_message::<MovieFinished>()
             .add_message::<SimMsg>()
             .add_message::<StopScriptSound>()
+            .add_message::<FadeScriptSound>()
             .add_message::<PlayScriptSound>()
             .add_message::<ButtonClicked>()
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>)).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>)).chain().in_set(GameSet::Ui),
             );
     }
 }
@@ -1560,6 +1607,29 @@ mod tests {
 
     fn bus_cuts(app: &mut App) -> usize {
         stops(app).len()
+    }
+
+    /// The opening cutscene ends while its music still plays: that track alone fades out (a voice
+    /// line plays on), and the ambient music is held until the fade is over.
+    #[test]
+    fn the_cutscene_music_fades_out_when_the_cutscene_ends() {
+        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        let mut app = app();
+        frozen(&mut app);
+        app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
+        app.world_mut().resource_mut::<CineractiveState>().on = true;
+        start(&mut app, a2_music(1, "clip_t.wav"), "clip_t.wav", 60.0);
+        start(&mut app, Presentation::Sound { id: 2, name: "clip_b.wav".into(), at: None }, "clip_b.wav", 60.0);
+        let fades = |app: &mut App| -> Vec<(u32, f32)> { app.world_mut().resource_mut::<Messages<FadeScriptSound>>().drain().map(|m| (m.id, m.secs)).collect() };
+        assert!(fades(&mut app).is_empty(), "nothing fades while the cutscene runs");
+        assert!(!app.world().resource::<ScriptSounds>().music_fading());
+        app.world_mut().resource_mut::<CineractiveState>().on = false;
+        app.update();
+        assert_eq!(fades(&mut app), [(1, CUTSCENE_MUSIC_FADE_SECS)]);
+        assert!(app.world().resource::<ScriptSounds>().music_fading(), "the ambient music waits for the fade");
+        step(&mut app, CUTSCENE_MUSIC_FADE_SECS + 0.1);
+        assert!(!app.world().resource::<ScriptSounds>().music_fading());
+        assert!(fades(&mut app).is_empty(), "faded once");
     }
 
     #[test]

@@ -323,12 +323,19 @@ fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Conte
     ctx.set_if_neq(want);
 }
 
-fn sync_director(ctx: Res<Context>, cfg: Res<MusicConfig>, cine: Option<Res<crate::ui::presentation::CineractiveState>>, mut st: ResMut<MusicState>) {
+fn sync_director(
+    ctx: Res<Context>,
+    cfg: Res<MusicConfig>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
+    mut st: ResMut<MusicState>,
+) {
     if cfg.is_changed() {
         st.director.set_config(cfg.clone());
     }
     st.director.set_context(*ctx);
-    st.director.set_hold(crate::ui::presentation::cutscene_running(cine));
+    // Also held while the cutscene's own music fades out, so the two do not overlap (INTERIM, not measured).
+    st.director.set_hold(crate::ui::presentation::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading()));
 }
 
 fn run_music(

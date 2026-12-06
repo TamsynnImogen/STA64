@@ -314,6 +314,10 @@ impl AudioBackend for Resilient {
         self.inner.stop_tag(tag);
     }
 
+    fn fade_tag(&mut self, tag: u32, secs: f32) {
+        self.inner.fade_tag(tag, secs);
+    }
+
     fn bus_busy(&self, bus: Bus) -> bool {
         self.inner.bus_busy(bus)
     }
