@@ -45,7 +45,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "addon", "adddilithium", "addlatinum", "addmetal", "addbiomatter", "addcrew", "alwaysactiveplayer", "alwaysactiveai", "onetimemode", "atmospheretexturename", "avoidme", "buildhardpoint", "canattack", "classlabel",
     "constructionchunks", "curhealth", "dont_load_sod", "effectradius", "effecttimer",
     "energydrainrate", "fieldradius", "firearc", "fire_arcs", "forwardaccel", "groundtexturename",
-    "impulsespeed", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
+    "impulsespeed", "infinite", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
     "maxspecialenergy", "minasteroids", "minimappanelarea", "nolatinum", "numberofraces",
     "numberofworkerbees", "orbitingspeed", "ordname", "physicsfile", "possiblecraftnames", "podhardpoints", "isupgrade",
     "preferredposition", "queueinstantdeduct", "radius", "rotationspeed", "scalesod", "shotdelay",

@@ -80,6 +80,32 @@ fn an_infinite_node_never_falls() {
     assert!(got > Fixed::from_int(200));
 }
 
+#[test]
+fn an_inexhaustible_armada_one_moon_delivers_without_depleting() {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder()
+        .profile(sta_content::Profile::Sta1Classic).features(base.features().clone());
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let mut moon = UnitDef::new("fx_inexhaustible", "scrap");
+    moon.resource = Some(0);
+    moon.a1_infinite_moon = true;
+    moon.node_income = Some(NodeIncome { amounts: amounts(200), ..NodeIncome::default() });
+    let mut sim = game_with_content(builder.unit(moon).build().unwrap());
+    let node = spawn(&mut sim, "fx_inexhaustible", NEUTRAL, v(0, 0));
+    spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
+    let freighter = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    assert!(mine(&mut sim, 0, freighter, node));
+    for _ in 0..3000 { sim.step(&[]); }
+
+    assert!(left(&sim, node).is_none_or(|remaining| remaining == Fixed::from_int(200)));
+    assert!(sim.view().player(PlayerId(0)).unwrap().resources[0] > Fixed::from_int(200));
+}
+
 /// The key path: `isInfinite` of the node ODF, read by the content loader, keeps a planet's node
 /// from falling and from ever meeting the trickle floor, for a miner.
 #[test]

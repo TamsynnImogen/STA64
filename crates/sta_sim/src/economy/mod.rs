@@ -169,7 +169,10 @@ fn planet_trickle(db: &ContentDb, def: ContentKey) -> Option<(Fixed, Fixed)> {
 
 /// Whether the node's data says it never depletes (`infinite`).
 fn is_infinite(db: &ContentDb, def: ContentKey) -> bool {
-    db.unit(def).and_then(|d| d.node_income).and_then(|n| n.infinite) == Some(true)
+    db.unit(def).is_some_and(|d| {
+        db.profile() == sta_content::Profile::Sta1Classic && d.a1_infinite_moon
+            || d.node_income.and_then(|n| n.infinite) == Some(true)
+    })
 }
 
 /// Ordnance class of a mining beam (`classLabel = "minebm"`).

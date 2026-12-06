@@ -693,6 +693,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockMissile)).hash64() == hash
     }
 
+    /// Armada I snapshots written before the moon's `infinite` flag was digested.
+    pub fn matches_pre_infinite_moon_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreInfiniteMoon)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -940,7 +946,7 @@ impl ContentBuilder {
 /// The switches that are on, by name: `[fire_arcs,turrets]`.
 fn features_text(f: &Features, profile: Profile, era: ContentEra, raw: Option<&sta_odf::Odf>) -> String {
     let old_a1 = profile == Profile::Sta1Classic && era < ContentEra::PreMineShield;
-    let old_missile = profile == Profile::Sta1Classic && era < ContentEra::Current;
+    let old_missile = profile == Profile::Sta1Classic && era < ContentEra::PreInfiniteMoon;
     let on: Vec<&str> = f.bits().iter().zip(crate::FEATURE_NAMES)
         .filter(|(enabled, name)| **enabled
             && (!old_a1 || *name != "dying_phase" || raw.is_some_and(|raw| raw.bool("Feature_dying_phase") == Some(true)))
@@ -982,7 +988,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
@@ -1343,6 +1349,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                 .opt_fixed("trickle_fraction", n.trickle_fraction)
                 .raw("infinite", &n.infinite.map_or_else(|| "-".to_owned(), |b| u8::from(b).to_string()))
                 .list("amounts", n.amounts.map(|a| a.map_or_else(|| "-".to_owned(), fixed_text)))));
+    }
+    if era == ContentEra::Current && db.profile == Profile::Sta1Classic && u.a1_infinite_moon {
+        c.flag("a1_infinite_moon", true);
     }
     // SIM-65: `addToPlanner = 0` leaves the unit out of path planning (read by `sta_sim::nav`); only when set.
     if let Some(on) = u.stats.add_to_planner {
@@ -1811,7 +1820,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // `ordnance_flight`: the keys a torpedo's flight reads, only under the switch and only for a
     // torpedo class, so every other weapon keeps its text.
     let missile_flight = features.ordnance_flight && (db.profile != Profile::Sta1Classic
-        || era == ContentEra::Current || w.raw.bool("Feature_ordnance_flight") == Some(true));
+        || era >= ContentEra::PreInfiniteMoon || w.raw.bool("Feature_ordnance_flight") == Some(true));
     if missile_flight && w.kind == crate::WeaponKind::Projectile && crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
         c.raw("flight", &group(
             Canon::new()
@@ -1851,7 +1860,7 @@ fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);
         text.list("shield_centre", vector(shield.centre)).list("shield_axes", vector(shield.axes));
     }
-    if era == ContentEra::Current && !u.torpedo_origins.is_empty() {
+    if era >= ContentEra::PreInfiniteMoon && !u.torpedo_origins.is_empty() {
         text.list("torpedo_origins", u.torpedo_origins.iter().map(|(mount, at)| {
             format!("{}:{},{},{}", mount, fixed_text(at.x), fixed_text(at.y), fixed_text(at.z))
         }));
@@ -1918,6 +1927,7 @@ enum ContentEra {
     PreStockDeath,
     PreMineShield,
     PreStockMissile,
+    PreInfiniteMoon,
     Current,
 }
 

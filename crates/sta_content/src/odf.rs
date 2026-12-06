@@ -281,11 +281,11 @@ fn queue_instant_deduct(file: &str, odf: &Odf, warnings: &mut Vec<Warning>) -> O
     }
 }
 
-/// The station flag uses a signed decimal prefix: A1 scans an integer,
+/// Stock unit flags use a signed decimal prefix: A1 scans an integer,
 /// A2/FO try Boolean words before their integer conversion. Out-of-range
 /// and no-prefix native edge behavior is outside this bounded reader.
-fn station_flag(file: &str, odf: &Odf, profile: Profile, warnings: &mut Vec<Warning>) -> bool {
-    let Some(raw) = odf.str("is_starbase") else { return false };
+fn unit_flag(file: &str, odf: &Odf, key: &str, profile: Profile, warnings: &mut Vec<Warning>) -> bool {
+    let Some(raw) = odf.str(key) else { return false };
     let value = raw.trim();
     let words = profile != Profile::Sta1Classic;
     if words && value.eq_ignore_ascii_case("true") {
@@ -300,7 +300,7 @@ fn station_flag(file: &str, odf: &Odf, profile: Profile, warnings: &mut Vec<Warn
         return n != 0;
     }
     let expected = if words { "a Boolean or representable signed 32-bit decimal prefix" } else { "a representable signed 32-bit decimal prefix" };
-    warnings.push(Warning::new(file, format!("is_starbase = {raw} is not {expected}; using false")));
+    warnings.push(Warning::new(file, format!("{key} = {raw} is not {expected}; using false")));
     false
 }
 
@@ -529,11 +529,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             // CON-51: the node's income keys, typed here (the sim's use is SIM-72's).
             def.node_income = node.as_ref().and_then(|n| crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, &mut warnings));
         }
-        // Armada I: a moon carries no `resource` key (CON-53); the class and the absent scrap keys mark it.
-        if def.resource.is_none() && profile == Profile::Sta1Classic && crate::resources::is_sta1_moon(odf) {
-            def.resource = Some(crate::resources::DILITHIUM as u8);
-        }
         let file = format!("{s}.odf");
+        // Armada I moons may omit `resource`. `ScrapClass` reads `infinite` as an integer
+        // and the running moon leaves its stock unchanged when set (read from the executable, static).
+        if profile == Profile::Sta1Classic && crate::resources::is_sta1_moon(odf) {
+            def.resource.get_or_insert(crate::resources::DILITHIUM as u8);
+            def.a1_infinite_moon = unit_flag(&file, odf, "infinite", profile, &mut warnings);
+        }
         if let Some(cap) = odf.str("fleetCapFile").map(str::trim).filter(|c| !c.is_empty()) {
             let key = stem(cap);
             if !caps.contains_key(&key) {
@@ -554,7 +556,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.planet_max_population = crate::planet::resolve_max_population(&file, odf, def.planet_role, &mut warnings);
         def.orbit_time = crate::planet::resolve_orbit_time(&file, odf, &def.class.0, &mut warnings);
         def.build.queue_limit = build_queue_limit(&file, odf, &mut warnings);
-        def.is_starbase = station_flag(&file, odf, profile, &mut warnings);
+        def.is_starbase = unit_flag(&file, odf, "is_starbase", profile, &mut warnings);
         def.is_transwarp_gate = def.class.0 == "sensor" && odf.bool("isTranswarpGate").unwrap_or(false);
         if a1_officers && def.class.0 == "starbase" {
             def.a1_base_officers = Some(crate::A1BaseOfficers {

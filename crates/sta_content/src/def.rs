@@ -642,6 +642,8 @@ pub struct UnitDef {
     /// Resource id a node gives (`resource`, text: latinum 1, metal or
     /// tritanium 2, biomatter 3, anything else 0); `None` when not set.
     pub resource: Option<u8>,
+    /// Armada I's `infinite` flag on a resource moon.
+    pub a1_infinite_moon: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -953,6 +955,7 @@ impl UnitDef {
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
             resource: None,
+            a1_infinite_moon: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
