@@ -447,6 +447,7 @@ pub struct FleetUnitPolicy {
 
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub ammunition: crate::ammunition::Config,
     pub fleet_policy: FleetUnitPolicy,
     pub overlay_model: Option<String>,
     pub mount_nodes: Vec<(u32, Vec<String>)>,
@@ -849,6 +850,7 @@ impl UnitDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         UnitDef {
+            ammunition: crate::ammunition::Config::default(),
             fighter: None,
             yard_vanish: 0,
             yard_research: false,
@@ -1119,6 +1121,9 @@ pub struct GroundOrdnance {
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
+    pub ammunition_cost: crate::ammunition::Amounts,
+    pub resupply_filter: Option<crate::ammunition::TargetFilter>,
+    pub custom_arc: Option<crate::fire_arcs::CustomArc>,
     pub fleet_policy: FleetWeaponPolicy,
     pub ground_ordnance: Option<GroundOrdnance>,
     pub replacement_keeps_log: bool,
@@ -1609,6 +1614,9 @@ impl WeaponDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         WeaponDef {
+            ammunition_cost: [Fixed::ZERO; 3],
+            resupply_filter: None,
+            custom_arc: None,
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),

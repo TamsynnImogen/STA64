@@ -271,6 +271,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.replace = crate::lifecycle::replace_def(odf);
 
     let mut r = Reader { odf, file: &file, warnings };
+    d.ammunition_cost = crate::ammunition::read_costs(&mut r);
+    d.custom_arc = crate::fire_arcs::CustomArc::read(&mut r);
+    d.resupply_filter = (own == "resupplyweapon").then(|| crate::ammunition::TargetFilter::read(&mut r));
     d.range = r.fixed("range");
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")

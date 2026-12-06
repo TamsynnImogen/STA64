@@ -96,6 +96,26 @@ pub fn in_arc(heading: (Fixed, Fixed), arc: Option<FireArc>, from: Vec3, to: Vec
     ax * dir.0 + az * dir.1 >= arc.min_dot
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ArcGate {
+    legacy: Option<FireArc>,
+    custom: Option<sta_content::fire_arcs::CustomArc>,
+}
+
+impl ArcGate {
+    pub(super) fn for_mount(db: &ContentDb, weapon: &sta_content::WeaponDef, legacy: Option<FireArc>) -> Self {
+        Self {
+            legacy: legacy.filter(|_| db.features().fire_arcs),
+            custom: weapon.custom_arc.filter(|_| db.rules().custom_fire_arcs()),
+        }
+    }
+
+    pub(super) fn allows(self, owner: &Entity, target: Vec3) -> bool {
+        self.custom.map_or_else(|| in_arc(owner.heading, self.legacy, owner.pos, target),
+            |arc| arc.allows(owner.heading, owner.pos, target))
+    }
+}
+
 /// Which side of a target (heading `heading`, at `at`) `from` is on:
 /// 0 fore, 1 aft, 2 port, 3 starboard (the `Hit.facing` of S4).
 pub fn facing(heading: (Fixed, Fixed), at: Vec3, from: Vec3) -> u8 {
@@ -118,6 +138,7 @@ pub fn facing(heading: (Fixed, Fixed), at: Vec3, from: Vec3) -> u8 {
 pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
     let tool = matches!(w.class.0.as_str(), "minebm" | "tractor_bm");
     w.kind != WeaponKind::PointDefence
+        && w.resupply_filter.is_none()
         && w.base.special != Some(true)
         && !crate::specials::is_special(w)
         && !tool
@@ -360,6 +381,7 @@ pub(crate) struct Beam {
 /// Weapon state of the whole sim.
 #[derive(Debug, Clone, Default)]
 pub struct Weapons {
+    pub(crate) ammunition: super::ammunition::Ammunition,
     /// What each unit was ordered to attack.
     attack: Table<EntityId>,
     mounts: Table<Vec<Mount>>,
@@ -418,6 +440,7 @@ impl Weapons {
     /// `None` if the rows are not ascending by id.
     pub(crate) fn from_rec(r: WeaponsRec) -> Option<Weapons> {
         Some(Weapons {
+            ammunition: Default::default(),
             attack: Table::from_rows(r.attack)?,
             mounts: Table::from_rows(r.mounts)?,
             cannon_cycles: BTreeMap::new(),
@@ -439,7 +462,8 @@ impl Weapons {
         self.cannon_cycles.iter().map(|(&mount, &progress)| (mount, progress)).collect()
     }
 
-    pub(crate) fn forget_cannon_progress(&mut self, id: EntityId) {
+    pub(crate) fn forget_unit(&mut self, id: EntityId) {
+        self.ammunition.forget(id);
         self.cannon_cycles.retain(|&(shooter, _), _| shooter != id);
         self.cannon_history.retain(|&(shooter, _), targets| {
             targets.retain(|&target| target != id);
@@ -717,7 +741,7 @@ impl Weapons {
 
     /// Nothing to hash: the digest then equals the one from before weapons.
     pub(crate) fn is_empty(&self) -> bool {
-        self.attack.is_empty()
+        self.ammunition.is_empty() && self.attack.is_empty()
             && self.mounts.is_empty()
             && self.cannon_cycles.is_empty()
             && self.cannon_history.is_empty()
@@ -728,6 +752,7 @@ impl Weapons {
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        self.ammunition.hash_into(h);
         if !self.cannon_history.is_empty() {
             h.str("fleet-ops-cannon-target-history");
             h.u64(self.cannon_history.len() as u64);
@@ -840,6 +865,7 @@ impl Weapons {
         (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
         cease_fire: bool,
     ) -> Vec<(usize, Fixed)> {
+        self.ammunition.reload(tick, units, db);
         let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
@@ -871,7 +897,7 @@ impl Weapons {
         self.cannon_cycles.retain(|&(id, _), _| units.contains(id));
 
         self.pd
-            .step(tick, units, db, teams, &mut self.shots, specials, rng, events);
+            .step(tick, units, db, teams, &mut self.shots, specials, &mut self.ammunition, rng, events);
 
         // Shots in flight home on the target's current position.
         let mut flying = Vec::with_capacity(self.shots.len());
@@ -1031,10 +1057,14 @@ impl Weapons {
                 let Some(w) = db.weapon(key) else {
                     continue;
                 };
+                let resupply = w.resupply_filter.is_some();
                 // Tools and specials do not fire as regular weapons.
-                if !attacks_units(w) || w.resource.is_some() || cease_fire && !w.fleet_policy.override_cease_fire {
+                if (!resupply && !attacks_units(w)) || w.resource.is_some() || cease_fire && !w.fleet_policy.override_cease_fire {
                     continue;
                 }
+                if resupply && db.tech_tree().is_some_and(|tree| tree.entry(&w.odf).is_some())
+                    && !crate::specials::a1::researched_in_world(db, units, teams, u, w)
+                { continue; }
                 if tick < START_HOLD_TICKS && db.weapon_features(w).start_fire_hold {
                     continue;
                 }
@@ -1042,11 +1072,9 @@ impl Weapons {
                 if db.weapon_features(w).weapon_cloak_fire && u.flags.contains(UnitFlags::CLOAKED) && !super::hit_roll::fires_from_cloak(w) {
                     continue;
                 }
-                let arc = if db.features().fire_arcs {
-                    hardpoint_arc
-                } else {
-                    None
-                };
+                let affordable = self.ammunition.affordable(u, def, w.ammunition_cost);
+                if affordable == 0 { continue; }
+                let arc = ArcGate::for_mount(db, w, hardpoint_arc);
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1059,24 +1087,28 @@ impl Weapons {
                     }).unwrap_or((Fixed::ONE, Fixed::ONE));
                 let trigger = opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
-                let cannon_search = trigger && !temporary && w.cannon_targets.is_some();
-                let seen = (trigger && (!rogue || cannon_search) && !teams.players.is_empty()).then(|| {
+                let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
+                let seen = (!resupply && trigger && (!rogue || cannon_search) && !teams.players.is_empty()).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
                         crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick).shared
                     });
                     visibility.iter().find(|(player, _)| *player == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice())
                 });
-                let target = if rogue {
+                let target = if resupply {
+                    self.ammunition.marker_target(u.id, i as u8).and_then(|target| units.get(target))
+                        .filter(|target| flat(u.pos, target.pos).1 <= w.range && arc.allows(u, target.pos))
+                } else if rogue {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id) && flat(u.pos, target.pos).1 <= w.range
-                            && in_arc(u.heading, arc, u.pos, target.pos))
+                            && arc.allows(u, target.pos))
                 } else if trigger {
-                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, &mut scored)
+                    let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
+                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
                 let spread = if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
@@ -1085,7 +1117,7 @@ impl Weapons {
                     continue;
                 };
                 // A second mount does not move it, except onto the ordered target.
-                if armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id)) {
+                if !resupply && armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id)) {
                     alerts.set_aim(u.id, t.id);
                 }
                 if temporary {
@@ -1130,6 +1162,7 @@ impl Weapons {
                     }
                 }
                 for t in std::iter::once(t).chain(targets) {
+                    if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     events.push(SimEvent::Fired {
                         shooter: u.id,
                         weapon: w.key,
@@ -1338,7 +1371,7 @@ impl Weapons {
         db: &ContentDb,
         u: &Entity,
         range: Fixed,
-        arc: Option<FireArc>,
+        arc: ArcGate,
         units: &'a Entities,
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
@@ -1346,6 +1379,7 @@ impl Weapons {
         (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
         (opportunity, alerts): (Opportunity, &crate::alert::Alerts),
         masked: Option<&sta_content::WeaponDef>,
+        primary_only: bool,
         // `(reach, best)` of an earlier mount of `u` this tick: the best-scoring candidate
         // depends on the unit and the reach only, not on the mount.
         scored: &mut Option<(Fixed, Option<EntityId>)>,
@@ -1382,7 +1416,7 @@ impl Weapons {
                 && t.hull[1] > Fixed::ZERO
                 && !t.flags.contains(UnitFlags::DYING)
                 && flat(u.pos, t.pos).1 <= range
-                && in_arc(u.heading, arc, u.pos, t.pos)
+                && arc.allows(u, t.pos)
         };
         if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
             return Some(t);
@@ -1390,7 +1424,7 @@ impl Weapons {
         if let Some(t) = self.attack.get(u.id).and_then(|&t| units.get(t)) {
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
-            if hittable(t) || !db.features().attack_opportunity_fire {
+            if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }

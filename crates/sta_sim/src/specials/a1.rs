@@ -719,8 +719,13 @@ impl Sim {
                     ),
             );
         }
-        if !self.cast_a1(db, &caster, w, data, slot, target) {
+        if self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
+            || !self.cast_a1(db, &caster, w, data, slot, target)
+        {
             return Some(false);
+        }
+        if self.units.contains(id) {
+            self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
         }
         self.specials.ensure_pool(id, def);
         if data.kind != Kind::Reflector

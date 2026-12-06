@@ -255,7 +255,7 @@ impl Sim {
         if self.units.remove(id).is_none() {
             return false;
         }
-        self.weapons.forget_cannon_progress(id);
+        self.weapons.forget_unit(id);
         self.ranks.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);

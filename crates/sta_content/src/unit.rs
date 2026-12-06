@@ -112,6 +112,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
+    d.ammunition = crate::ammunition::read_craft(&mut r, &d.class.0);
     d.race = r.text("race").unwrap_or_default();
     if profile == crate::Profile::FleetOps4 {
         use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};

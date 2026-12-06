@@ -329,7 +329,7 @@ impl Colonies {
     }
 
     /// One pod, when it is time. True when the ship is done.
-    pub(crate) fn fire(&mut self, ship: EntityId, tick: Tick, pod: Pod, cap: Fixed) -> bool {
+    pub(crate) fn fire(&mut self, ship: EntityId, tick: Tick, pod: Pod, cap: Fixed, admit: impl FnOnce() -> bool) -> bool {
         let Some(p) = self.ships.get_mut(&ship) else { return false };
         let Some(row) = self.planets.get_mut(&p.planet) else { return false };
         let done = |row: &PlanetRow, p: &ShipProc| row.population >= cap || p.colonists_left < Fixed::ONE;
@@ -343,6 +343,7 @@ impl Colonies {
         if payload <= Fixed::ZERO {
             return true;
         }
+        if !admit() { return false; }
         p.colonists_left = p.colonists_left - payload;
         row.population = (row.population + payload).max(Fixed::ZERO).min(cap);
         p.next_launch = tick + pod.delay;
@@ -650,7 +651,13 @@ impl Sim {
             // While it launches pods the ship circles the planet (read from the executable, static).
             let to = orbit_point(ppos, spos, pod.orbit_range + pr, turn);
             self.set_target(id, to);
-            if self.colonies.fire(id, self.clock, pod, rules.cap(level)) {
+            if self.colonies.fire(id, self.clock, pod, rules.cap(level), || {
+                let Some(ship) = self.units.get(id) else { return false; };
+                let Some(def) = db.unit(ship.def) else { return false; };
+                let Some(weapon) = def.hardpoints.first().and_then(|hp| db.weapon(hp.weapon.key)) else { return false; };
+                (!db.rules().custom_fire_arcs() || weapon.custom_arc.is_none_or(|arc| arc.allows(ship.heading, ship.pos, ppos)))
+                    && self.weapons.ammunition.spend(ship, def, weapon.ammunition_cost)
+            }) {
                 self.finish_colonization(id, proc.planet, owner, powner);
             }
         }

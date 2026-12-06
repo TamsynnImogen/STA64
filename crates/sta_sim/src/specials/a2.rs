@@ -667,6 +667,12 @@ impl Sim {
             }
             _ => return Some(false),
         };
+        let shots = self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost);
+        if shots == 0 || db.rules().custom_fire_arcs()
+            && w.custom_arc.is_some_and(|arc| !arc.allows(caster.heading, caster.pos, at))
+        {
+            return Some(false);
+        }
         if matches!(rule.effect, A2Effect::SelfDestruct(_))
             && !matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
         {
@@ -735,7 +741,7 @@ impl Sim {
             return Some(accepted);
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let targets = match target {
+        let mut targets = match target {
             Target::Entity(t) => vec![t],
             _ if toggle.is_some() => Vec::new(),
             _ => {
@@ -757,6 +763,9 @@ impl Sim {
             return Some(false);
         }
 
+        if w.kind == sta_content::WeaponKind::Projectile {
+            targets.truncate(shots);
+        }
         self.charge_a2_special(db, &caster, def, w, slot, cooldown);
         if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
             self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
@@ -780,7 +789,10 @@ impl Sim {
                 target: Target::None,
             });
         }
-        for target in targets {
+        for (i, target) in targets.into_iter().enumerate() {
+            if i > 0 && w.kind == sta_content::WeaponKind::Projectile {
+                self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
+            }
             self.events.push(SimEvent::Fired {
                 shooter: id,
                 weapon: w.key,
@@ -872,6 +884,7 @@ impl Sim {
 
     fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
         let id = caster.id;
+        self.weapons.ammunition.spend(caster, def, w.ammunition_cost);
         self.specials.ensure_pool(id, def);
         if !matches!(w.a2_special.expect("A2 special").effect,
             A2Effect::Regeneration(_) | A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))

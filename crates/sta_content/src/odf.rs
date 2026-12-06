@@ -96,6 +96,7 @@ pub const WEAPON_CLASSES: &[&str] = &[
     "areamissile",
     "toggleweapon",
     "utilityweapon",
+    "resupplyweapon",
     "replaceweapon",
     "cloakingdevice",
     "cloakingdeviceimp",

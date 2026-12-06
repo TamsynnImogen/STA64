@@ -1,6 +1,7 @@
 //! Fleet Operations weapon pictures over the single-selection systems backdrop.
 
 use bevy::prelude::*;
+use bevy::ui::RelativeCursorPosition;
 use sta_content::{Availability, ContentDb};
 use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
@@ -8,17 +9,17 @@ use super::super::{HudFeed, model::tech_state};
 use super::node;
 use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
 
-/// The native consecutive weapon reader stops at the first absent `weaponN`; its UI has
-/// 32 slots (read from the executable, static). Missing icon positions or unresolved
-/// weapons do not change later slots' one-based ODF ordinals.
-const WEAPON_SLOTS: usize = 32;
+/// Consecutive weapon entries retain their one-based ODF labels, including after
+/// unresolved weapons. A2FOExtensions can author as many as 128 icon positions.
+const WEAPON_SLOTS: usize = 128;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui::hud) struct WeaponIcon {
     pub slot: usize,
     backdrop: Entity,
-    unit: EntityId,
-    weapon: ContentKey,
+    pub(super) unit: EntityId,
+    pub(super) weapon: ContentKey,
+    pub(super) mount: u8,
 }
 
 // The ready, negative and tech-locked colours are the native icon's own colour constants,
@@ -92,6 +93,7 @@ pub(super) fn spawn(
 ) {
     let Some(def) = db.unit(unit.def) else { return };
 
+    let mut mount = 0;
     for slot in 1..=WEAPON_SLOTS {
         let key = format!("weapon{slot}");
         if !has_key(&def.raw, &key) {
@@ -102,10 +104,12 @@ pub(super) fn spawn(
         if name.is_empty() {
             break;
         }
-        let Some(position) = icon_position(&def.raw, slot) else {
+        let Some(weapon) = db.key(weapon_stem(name)).and_then(|key| db.weapon(key)) else {
             continue;
         };
-        let Some(weapon) = db.key(weapon_stem(name)).and_then(|key| db.weapon(key)) else {
+        let index = mount;
+        mount += 1;
+        let Some(position) = icon_position(&def.raw, slot) else {
             continue;
         };
         let stem = weapon_stem(&weapon.odf);
@@ -130,7 +134,9 @@ pub(super) fn spawn(
                 backdrop,
                 unit: unit.id,
                 weapon: weapon.key,
+                mount: index,
             },
+            RelativeCursorPosition::default(),
             Visibility::Hidden,
             ChildOf(root),
         ));
@@ -139,6 +145,7 @@ pub(super) fn spawn(
 
 pub(in crate::ui::hud) fn update_tint(
     feed: Res<HudFeed>,
+    stock: Option<Res<super::StockState>>,
     mut icons: Query<(&WeaponIcon, &mut GuiImage)>,
 ) {
     // Only the single-selection card owns these sprites.
@@ -161,14 +168,27 @@ pub(in crate::ui::hud) fn update_tint(
         let Some(weapon) = db.weapon(icon.weapon) else {
             continue;
         };
-        let locked = weapon.base.special == Some(true)
+        let locked = (weapon.base.special == Some(true) || weapon.resupply_filter.is_some())
             && tech.as_ref().is_some_and(|(tree, owned)| {
                 matches!(
                     tree.availability(&weapon.odf, owned),
                     Availability::Locked { .. } | Availability::Withheld
                 )
             });
-        let color = weapon_tint(locked, energy, weapon.energy_cost);
+        let layout = stock.as_ref().and_then(|state| state.layout.as_ref());
+        let amounts = feed.view.ammunition.stores_for(unit.id).unwrap_or_default();
+        let empty = amounts.into_iter().zip(weapon.ammunition_cost).any(|([now, _], cost)| now < cost);
+        let color = if locked || empty {
+            TECH_LOCKED
+        } else if weapon.resupply_filter.is_some() {
+            if feed.view.ammunition.resupply_target(unit.id, icon.mount).is_some() {
+                layout.and_then(|l| l.colour("resupplyWeaponIconColor")).unwrap_or(Color::srgb(0.10, 1.0, 0.10))
+            } else {
+                layout.and_then(|l| l.colour("passiveWeaponIconColor")).unwrap_or(TECH_LOCKED)
+            }
+        } else {
+            weapon_tint(false, energy, weapon.energy_cost)
+        };
         if image.color != color {
             image.color = color;
         }

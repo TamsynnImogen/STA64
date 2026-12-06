@@ -184,7 +184,7 @@ impl Plugin for HudPlugin {
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
             .add_systems(Update, pointer.before(GameSet::Input))
-            .add_systems(Update, hovered_weapon_range
+            .add_systems(Update, (hovered_weapon_range, stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(
                 Update,
@@ -229,7 +229,7 @@ impl Plugin for HudPlugin {
                     ghost::update_ghost,
                     ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
-                    (stock::update_weapon_icon_tint, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility).chain(),
+                    (stock::update_weapon_icon_tint, stock::tint_ammunition, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility).chain(),
                 )
                     .chain()
                     .in_set(GameSet::Ui)

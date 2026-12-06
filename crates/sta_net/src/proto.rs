@@ -99,7 +99,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 57 uses snapshot format 77 for Fleet Operations carriers, yards, and cannon target history.
 /// 58 adds Fleet Operations gifts and a cease-fire edit, and uses snapshot format 78 for
 /// retained footprints, cease-fire timing, and replacement log identity.
-pub const PROTOCOL_VERSION: u16 = 58;
+/// 59 uses snapshot format 79 for ammunition and resupply state, and adds custom fire-arc rules.
+pub const PROTOCOL_VERSION: u16 = 59;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2254,7 +2255,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 58);
+        assert_eq!(PROTOCOL_VERSION, 59);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,

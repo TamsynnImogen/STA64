@@ -236,6 +236,7 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        ammunition: &mut super::ammunition::Ammunition,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -270,16 +271,18 @@ impl Pd {
                 if !feats.point_defense_cycles && !a1 {
                     continue;
                 }
+                let arc = super::weapons::ArcGate::for_mount(db, w, None);
                 if db.profile() == sta_content::Profile::FleetOps4 && w.ordnance_defence && feats.pd_energy {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
-                        Self::fleet_ops_scan(&mut mounts[i], i as u8, w, u, db, units, teams, shots, specials, rng, events);
+                        Self::fleet_ops_scan(&mut mounts[i], i as u8, w, u, db, units, teams, shots, specials, arc,
+                            |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
                     }
                     continue;
                 }
                 if feats.pd_energy || a1 {
                     self.energy_cycle(
                         u.id, i, w, feats.pd_debt_timer || a1, db.profile().is_armada2(),
-                        u, units, teams, shots, specials, rng, events,
+                        u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -297,12 +300,13 @@ impl Pd {
                         .get(s.shooter)
                         .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
                     let d = flat(u.pos, s.pos).1;
-                    if friendly || d > w.range || best.is_some_and(|(bd, _)| d >= bd) {
+                    if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
                     best = Some((d, k));
                 }
                 let Some((_, k)) = best else { continue };
+                if !ammunition.spend(u, def, w.ammunition_cost) { continue; }
                 let s = shots.remove(k);
                 if self.ready.get(u.id).is_none() {
                     self.ready.insert(u.id, vec![Mount::default(); def.hardpoints.len()]);
@@ -331,6 +335,8 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        arc: super::weapons::ArcGate,
+        mut spend: impl FnMut(&sta_content::WeaponDef) -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -345,7 +351,7 @@ impl Pd {
             if !teams.confirmed_ally(unit.owner, target.owner)
                 || projectile.base.beneficial == Some(true)
                 || (shot.pos.x - unit.pos.x).abs() > weapon.range
-                || (shot.pos.z - unit.pos.z).abs() > weapon.range
+                || (shot.pos.z - unit.pos.z).abs() > weapon.range || !arc.allows(unit, shot.pos)
             {
                 return true;
             }
@@ -356,6 +362,7 @@ impl Pd {
                 return true;
             }
             let Err(index) = mount.missed.binary_search(&shot.id) else { return true };
+            if !spend(weapon) { return true; }
             let chance = weapon.base.hit_chance.as_ref().map_or(Fixed::ONE, |lookup| {
                 super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base)
             });
@@ -387,6 +394,7 @@ impl Pd {
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
+        arc: super::weapons::ArcGate,
     ) -> Option<usize> {
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
@@ -400,7 +408,7 @@ impl Pd {
                 .get(s.shooter)
                 .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
             let d = flat(u.pos, s.pos).1;
-            if friendly || d > w.range || best.is_some_and(|(bd, _)| d >= bd) {
+            if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
             best = Some((d, k));
@@ -422,6 +430,8 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        arc: super::weapons::ArcGate,
+        mut spend: impl FnMut() -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -441,7 +451,8 @@ impl Pd {
         let fixed_reload = w.ordnance_defence || a1;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
         while (!a1 || !empty) && (!(debt || fixed_reload) || m.timer <= Fixed::ZERO) {
-            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots) else { break };
+            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
+            if !spend() { break; }
             let s = shots.remove(k);
             if fixed_reload {
                 m.timer = shot_delay;
@@ -522,7 +533,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     let mut events = Vec::new();
     let scan = |pd: &mut Pd, shots: &mut Vec<Shot>, events: &mut Vec<SimEvent>| {
         Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], 0, weapon, unit, &db, &sim.units,
-            crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), &mut Rng::new(7), events);
+            crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), |_| true, &mut Rng::new(7), events);
     };
     scan(&mut pd, &mut shots, &mut events);
     assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), [1, 2, 4]);

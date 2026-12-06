@@ -259,6 +259,7 @@ impl Sim {
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);
+            self.weapons.ammunition.forget_markers(id);
             u.target = None;
             u.omega = Fixed::ZERO;
             // INTERIM: a unit killed at warp drifts from its impulse speed, not its warp speed;

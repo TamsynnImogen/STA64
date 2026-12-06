@@ -1,5 +1,6 @@
 //! Combat: weapons (SIM-04), damage (SIM-05), point defence (SIM-06), the dying phase (#1100).
 
+pub(crate) mod ammunition;
 pub mod boarding;
 pub(crate) mod cannon_targets;
 pub mod casualty;

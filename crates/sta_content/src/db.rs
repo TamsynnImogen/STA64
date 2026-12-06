@@ -898,7 +898,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
     // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
     let UnitDef {
-        key: _, odf: _, class: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
+        key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
@@ -1337,7 +1337,29 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             if enabled { c.flag(key, true); }
         }
     }
+    if era == ContentEra::Current {
+        let ammo = &u.ammunition;
+        if ammo.capacity() != [Fixed::ZERO; 3] {
+            c.list("ammunition", ammo.stores.map(|s| {
+                group(Canon::new().fixed("capacity", s.capacity).fixed("rate", s.rate).int("mode", s.recharge as u8))
+            }));
+        }
+        if let Some(provider) = &ammo.provider {
+            c.raw("resupply_provider", &group(Canon::new().flag("enabled", provider.enabled).fixed("range", provider.range)
+                .flag("self", provider.self_supply).raw("filter", &resupply_filter_text(&provider.filter))));
+        }
+        if !ammo.target_type.is_empty() {
+            c.text("resupply_target_type", &ammo.target_type);
+        }
+    }
     c.finish()
+}
+
+fn resupply_filter_text(filter: &crate::ammunition::TargetFilter) -> String {
+    let rules = |rules: &std::collections::BTreeMap<String, bool>| {
+        rules.iter().map(|(key, &allow)| format!("{}:{}", quoted(key), u8::from(allow))).collect::<Vec<_>>()
+    };
+    group(Canon::new().flag("default", filter.default_allow).list("types", rules(&filter.types)).list("odfs", rules(&filter.odfs)))
 }
 
 /// A start helper's replacement rule (SIM-28).
@@ -1389,7 +1411,7 @@ fn fleet_cloak_text(cloak: crate::def::FleetCloak) -> String {
 fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
-        key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _,
+        key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _,
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
@@ -1764,6 +1786,9 @@ enum ContentEra {
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
 fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
+    if era != ContentEra::Current {
+        out.retain(|entry| entry.key != "RTS_CFG.h:firearc");
+    }
     if era == ContentEra::PreAlpha {
         out.retain(|entry| entry.key != "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER");
     }
@@ -1863,7 +1888,26 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
-                let value = format!("{};tech={}", weapon_text(db, w, era != ContentEra::PreAlpha), tech(name));
+                let mut value = weapon_text(db, w, era != ContentEra::PreAlpha);
+                if era == ContentEra::Current {
+                    let mut extension = Canon::new();
+                    if w.ammunition_cost != [Fixed::ZERO; 3] {
+                        extension.list("ammunition_cost", w.ammunition_cost.map(fixed_text));
+                    }
+                    if let Some(filter) = &w.resupply_filter {
+                        extension.raw("resupply_weapon", &resupply_filter_text(filter));
+                    }
+                    if db.rules.custom_fire_arcs() && let Some(arc) = w.custom_arc {
+                        extension.raw("custom_fire_arc", &group(Canon::new().flag("cone", arc.cone)
+                            .fixed("yaw", arc.yaw).fixed("pitch", arc.pitch).list("widths", arc.widths.map(fixed_text))));
+                    }
+                    let extension = extension.finish();
+                    if !extension.is_empty() {
+                        value.push(';');
+                        value.push_str(&extension);
+                    }
+                }
+                let value = format!("{value};tech={}", tech(name));
                 out.push(DigestEntry::new(digest::key("weapon:", name), value));
             }
         }

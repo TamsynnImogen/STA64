@@ -31,6 +31,8 @@ pub struct WorldView {
     pub digest: u64,
     /// Ascending id.
     pub units: Vec<UnitView>,
+    #[serde(default)]
+    pub ammunition: AmmunitionView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
     /// Per player, the ids it sees (ascending), ascending player. Empty when
@@ -101,6 +103,25 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+}
+
+/// Ammunition is sparse. Units with no authored stores have no row.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AmmunitionView {
+    pub stores: Vec<(EntityId, [[Fixed; 2]; 3])>,
+    pub resupplying: Vec<(EntityId, u8, EntityId)>,
+    pub supplied: Vec<EntityId>,
+}
+
+impl AmmunitionView {
+    pub fn stores_for(&self, id: EntityId) -> Option<[[Fixed; 2]; 3]> {
+        self.stores.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.stores[i].1)
+    }
+
+    pub fn resupply_target(&self, id: EntityId, slot: u8) -> Option<EntityId> {
+        self.resupplying.binary_search_by_key(&(id, slot), |&(provider, mount, _)| (provider, mount))
+            .ok().map(|i| self.resupplying[i].2)
+    }
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.

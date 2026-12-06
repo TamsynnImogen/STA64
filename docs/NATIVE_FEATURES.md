@@ -72,9 +72,9 @@ hard-coded.
 |---|---|---|---|
 | Weapons, damage controls, normal weapon tech | FOH, A2X `weapon_damage_controls`, `normal_weapon_tech` | combat | todo |
 | Point-defence cycles (numbered firing cycles) | FOH, A2X `point_defense_cycles` | combat | todo |
-| Fire arcs | A2X `fire_arcs` | combat | todo |
+| Fire arcs | A2X `fire_arcs` | Box and cone admission in combat; stock weapon-icon and weapons-system hover preview | Simulation uses the unit's horizontal heading and world up. Preview origins follow available mounted hardpoints |
 | Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | defence | todo |
-| Energy systems | A2X `energy_systems` | ship systems | todo |
+| Ammunition and resupply | A2X `energy_systems` | Three persistent stores, per-projectile costs, filtered same-team recharge, resupply weapons and stock HUD | See the ammunition rules below |
 | Turrets, linked hull turrets | A2X `turrets` | hardpoints | todo |
 | Team-change weapons | A2X | combat | todo |
 | Resources (data-driven, incl. biomatter, latinum, metal) | FO, A2X `resources` | economy | todo |
@@ -110,3 +110,11 @@ hard-coded.
 | Internet play without DirectPlay | Refit `Online` | native lockstep relay (new protocol) | todo |
 
 Not a goal: wire compatibility with stock Armada II or FO multiplayer.
+
+## Ammunition rules
+
+`maxPhotonTorpedoes`, `maxQuantumTorpedoes` and `maxShuttleCraft` enable independent stores. The corresponding `*Rate` values are units per second. `*RechargeMode` selects no recharge (`0`), automatic recharge (`1`) or nearby resupply (`2`). The craft starts full. Each committed projectile must cover every positive `*Cost` declared by its weapon. When a volley runs out of any required pool, the remaining projectiles wait until a later firing cycle.
+
+Shipyards and repair ships supply their own team within 200 units by default. `torpedoResupply`, `torpedoResupplyRange` and `canResupplySelf` override that policy. `resupplyValidTargets` accepts case-insensitive `type:` and `odf:` rules, `!` exclusions and `*`. Exact ODF rules take precedence over type rules, then the default. An empty explicit filter denies other craft. A `resupplyweapon` can mark any eligible external craft whose stores its provider is replenishing. Its own filter narrows the provider's filter.
+
+Snapshot format 79 preserves depleted stores and active resupply markers. Older recognized snapshots with matching content start their stores full. The content digest includes gameplay-relevant store, provider and arc settings. The stock HUD reads optional store text positions, labels, tooltips, atlas crops and colours from mounted content.

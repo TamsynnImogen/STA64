@@ -15,6 +15,7 @@
 //! without any install. [`legacy`] still serves the map view's scenery ODFs.
 
 pub mod a1_physics;
+pub mod ammunition;
 pub mod aip;
 pub mod button_slots;
 pub mod confinement;
@@ -24,6 +25,7 @@ pub mod digest;
 pub mod explosion;
 pub mod fake;
 pub mod features;
+pub mod fire_arcs;
 pub mod formation;
 pub mod gui_cfg;
 pub mod launch;
