@@ -305,6 +305,7 @@ pub(crate) fn sync_dropdown_skins(
 }
 
 /// Apply art to the slider track and move its thumb with the existing value.
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_options_sliders(
     mut commands: Commands,
     art: Res<ShellArt>,

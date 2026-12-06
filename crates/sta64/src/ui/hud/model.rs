@@ -1127,11 +1127,11 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
     let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
         let status = if row.evolved { "Evolved" } else { "Replaced" };
         let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
-            &format!("{status} vessel log entry {} at tick {}", row.log_id.0, row.clock));
+            &trf("{0} vessel log entry {1} at tick {2}", &[&tr(status), &row.log_id.0, &row.clock]));
         if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }
         item
     }).collect();
-    buttons.push(button(BACK_CELL, "Back", Act::Communications(None), "Return to communications"));
+    buttons.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tooltip_key("Return to communications")));
     buttons
 }
 
@@ -1147,7 +1147,7 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
     if let Some(to) = recipient.filter(|&to| allies.clone().any(|peer| peer.id == to)) {
         let own = feed.own_selection();
         if !own.is_empty() {
-            out.push(button(0, "Gift ships", Act::GiftUnits(to), &format!("Transfer eligible selected ships to Player {}", u16::from(to.0) + 1)));
+            out.push(button(0, &tr("Gift ships"), Act::GiftUnits(to), &trf("Transfer eligible selected ships to Player {0}", &[&(u16::from(to.0) + 1)])));
         }
         if let Some(me) = feed.view.player(feed.player) {
             let race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
@@ -1157,20 +1157,20 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
             for (cell, (slot, amount)) in cells.filter(|&cell| cell != 0).zip(slots.flat_map(|slot| [(slot, 100), (slot, 500)])) {
                 let name = if slot == 4 { "Crew" } else { stock.name(usize::from(slot)) };
                 let balance = if slot == 4 { me.crew } else { me.resources.get(usize::from(slot)).copied() };
-                let mut item = button(cell, &format!("{amount} {name}"), Act::GiftResource { to, slot, amount },
-                    &format!("Give {amount} {name} to Player {}", u16::from(to.0) + 1));
+                let mut item = button(cell, &trf("{0} {1}", &[&amount, &name]), Act::GiftResource { to, slot, amount },
+                    &trf("Give {0} {1} to Player {2}", &[&amount, &name, &(u16::from(to.0) + 1)]));
                 item.look = if balance.is_some_and(|b| b >= Fixed::from_int(amount)) { Look::Ready } else { Look::Locked };
                 out.push(item);
             }
         }
-        out.push(button(BACK_CELL, "Back", Act::Communications(None), "Choose an ally"));
+        out.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tooltip_key("Choose an ally")));
     } else {
         for (cell, peer) in cells.filter(|&cell| cell != 4).zip(allies) {
             let label = format!("Player {}", u16::from(peer.id.0) + 1);
-            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &format!("Send gifts to {label}")));
+            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &trf("Send gifts to {0}", &[&label])));
         }
-        out.push(button(4, "Vessel log", Act::VesselLog, "Open the Fleet Operations vessel log"));
-        out.push(button(BACK_CELL, "Back", Act::Back, "Close communications"));
+        out.push(button(4, &tr("Vessel log"), Act::VesselLog, &tooltip_key("Open the Fleet Operations vessel log")));
+        out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications")));
     }
     out
 }

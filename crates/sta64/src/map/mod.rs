@@ -1017,7 +1017,7 @@ fn radar_camera(
 
 /// The window edges and camera keys move the focus over the map plane.
 /// The browser uses WASD; a match or editor playtest uses the arrows.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
