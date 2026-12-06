@@ -8,7 +8,7 @@ use crate::Sim;
 use crate::view::UnitFlags;
 use crate::world::{Entities, EntityKind, Fnv, Table};
 
-/// Extra velocity from an Armada II black hole, separate from propulsion.
+/// Extra velocity from a stock black hole, separate from propulsion.
 /// The ordinary movement model stores only the speed along the craft's heading.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BlackHoleDrift(Table<Vec3>);
@@ -26,7 +26,7 @@ impl BlackHoleDrift {
         if rows.is_empty() {
             return Some(Self::default());
         }
-        db.filter(|db| db.profile() == Profile::Sta2Classic)?;
+        db.filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))?;
         if rows.iter().any(|(id, velocity)| {
             *velocity == Vec3::ZERO || units.get(*id).is_none_or(|unit| {
                 !matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
@@ -74,6 +74,10 @@ fn scaled(v: Vec3, factor: Fixed) -> Vec3 {
     Vec3 { x: v.x * factor, y: v.y * factor, z: v.z * factor }
 }
 
+fn horizon_margin(event_radius: Fixed) -> Fixed {
+    event_radius * Fixed::from_f64(1.5)
+}
+
 pub(crate) struct GravityWells(Vec<(Vec3, Fixed)>, Vec<(Vec3, Fixed)>);
 
 impl GravityWells {
@@ -99,23 +103,12 @@ impl GravityWells {
 }
 
 impl Sim {
-    /// Armada I black holes capture craft at their event radius and pull
-    /// craft with inactive engines (static). Use positional drift for the
-    /// native acceleration because the movement model stores heading and
-    /// scalar speed rather than independent velocity.
     pub(crate) fn step_black_holes(&mut self) -> Vec<PlayerId> {
-        let Some(db) = self.content.as_deref() else { return Vec::new() };
-        match db.profile() {
-            Profile::Sta1Classic => {
-                let wells: Vec<_> = self.black_holes(db).map(|(_, at, hole)| (at, hole)).collect();
-                self.step_a1_black_holes(&wells)
-            }
-            Profile::Sta2Classic => {
-                let wells: Vec<_> = self.black_holes(db).map(|(_, at, hole)| (at, hole)).collect();
-                self.step_a2_black_holes(&wells)
-            }
-            _ => Vec::new(),
-        }
+        let Some(db) = self.content.clone().filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)) else {
+            return Vec::new();
+        };
+        let wells: Vec<_> = self.black_holes(&db).map(|(_, at, hole)| (at, hole)).collect();
+        self.step_stock_black_holes(&db, &wells)
     }
 
     fn black_holes<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = (EntityId, Vec3, BlackHoleDef)> + 'a {
@@ -124,57 +117,20 @@ impl Sim {
             .filter_map(|unit| db.unit(unit.def)?.black_hole.map(|hole| (unit.id, unit.pos, hole)))
     }
 
-    fn step_a1_black_holes(&mut self, wells: &[(Vec3, BlackHoleDef)]) -> Vec<PlayerId> {
-        if wells.is_empty() {
-            return Vec::new();
-        }
-        let mut captured = Vec::new();
-        for craft in self.units.iter_mut().filter(|unit| unit.kind == EntityKind::Craft
-            && !unit.is_unfinished() && !unit.flags.contains(UnitFlags::DYING) && unit.hull[0] > Fixed::ZERO)
-        {
-            for &(centre, hole) in wells {
-                let dx = centre.x - craft.pos.x;
-                let dy = centre.y - craft.pos.y;
-                let dz = centre.z - craft.pos.z;
-                let squared = [dx, dy, dz].into_iter()
-                    .map(|v| u128::from(v.to_bits().unsigned_abs()).pow(2))
-                    .fold(0, u128::saturating_add);
-                if squared < u128::from(hole.event_radius.to_bits().unsigned_abs()).pow(2)
-                    && !craft.flags.contains(UnitFlags::IMMORTAL)
-                {
-                    captured.push((craft.id, craft.owner));
-                    break;
-                }
-                if squared == 0 || !craft.flags.contains(UnitFlags::ENGINES_OFF)
-                    || squared > u128::from(hole.radius.to_bits().unsigned_abs()).pow(2)
-                {
-                    continue;
-                }
-                let distance = Fixed::from_bits(squared.isqrt() as i64);
-                let ratio = i128::from((hole.radius / distance.max(Fixed::ONE)).to_bits());
-                let falloff = (ratio * ratio) >> 32;
-                let advance = ((falloff * i128::from(hole.force.to_bits())) >> 32)
-                    / i128::from(sta_core::TICK_HZ);
-                let share = Fixed::from_bits(advance.min(i128::from(distance.to_bits())) as i64) / distance;
-                craft.pos.x = craft.pos.x + dx * share;
-                craft.pos.y = craft.pos.y + dy * share;
-                craft.pos.z = craft.pos.z + dz * share;
-            }
-        }
-        captured.into_iter().filter_map(|(id, owner)| self.despawn(id, None).then_some(owner)).collect()
-    }
-
-    /// Armada II has a flat event horizon and a spherical inverse-square
-    /// gravity field. Propulsion overrides the pull while engines work.
-    fn step_a2_black_holes(&mut self, wells: &[(Vec3, BlackHoleDef)]) -> Vec<PlayerId> {
+    /// Both games capture through a horizontal horizon and apply three-dimensional
+    /// acceleration when propulsion no longer controls the craft's velocity.
+    fn step_stock_black_holes(&mut self, db: &ContentDb, wells: &[(Vec3, BlackHoleDef)]) -> Vec<PlayerId> {
         if wells.is_empty() && self.black_hole_drift.0.is_empty() {
             return Vec::new();
         }
         let mut captures = Vec::new();
+        let armada_one = db.profile() == Profile::Sta1Classic;
         let hz = Fixed::from_int(TICK_HZ as i32);
         let dt = Fixed::ONE / hz;
-        let decay = Fixed::ONE - crate::kinematics::DRIFT_DECAY / hz;
-        for unit in self.units.iter_mut().filter(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station)) {
+        let decay = if armada_one { Fixed::ONE } else { Fixed::ONE - crate::kinematics::DRIFT_DECAY / hz };
+        for unit in self.units.iter_mut().filter(|unit| unit.kind == EntityKind::Craft
+            || !armada_one && unit.kind == EntityKind::Station)
+        {
             let id = unit.id;
             if self.wormhole_transit.is_stuffed(id) || self.wormhole_transit.in_transit(id) {
                 self.black_hole_drift.remove(id);
@@ -183,16 +139,22 @@ impl Sim {
             let derelict = self.subsystems.get(id).is_some_and(|row| row.derelict);
             let engines_out = unit.flags.contains(UnitFlags::ENGINES_OFF) || self.specials.engines_held(id, self.clock);
             let dying = unit.flags.contains(UnitFlags::DYING);
-            let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL);
+            let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL)
+                && (!armada_one || !unit.is_unfinished() && unit.hull[0] > Fixed::ZERO);
             let coast = (engines_out || derelict || dying) && unit.stats.max_speed > Fixed::ZERO;
             let base = Vec3 { x: unit.heading.0 * unit.speed, y: Fixed::ZERO, z: unit.heading.1 * unit.speed };
             let mut extra = self.black_hole_drift.0.get(id).copied().unwrap_or_default();
             let mut captured = false;
             for &(centre, hole) in wells {
                 let inward = delta(unit.pos, centre);
-                if can_fall && hole.event_radius > Fixed::ZERO
-                    && magnitude(Vec3 { y: Fixed::ZERO, ..inward }) <= hole.event_radius
-                {
+                let horizontal = magnitude(Vec3 { y: Fixed::ZERO, ..inward });
+                let in_horizon = if armada_one {
+                    let hull = db.unit(unit.def).map_or(Fixed::ZERO, |d| d.radius);
+                    horizontal < horizon_margin(hole.event_radius) + hull
+                } else {
+                    horizontal <= hole.event_radius
+                };
+                if can_fall && hole.event_radius > Fixed::ZERO && in_horizon {
                     captures.push((id, unit.owner, centre));
                     captured = true;
                     break;
@@ -237,11 +199,11 @@ impl Sim {
     /// Only the planner steers clear of the event horizon. The widened area
     /// in the stock planner is a safety margin around the native radius.
     pub(crate) fn black_hole_navigation(&self) -> impl Iterator<Item = crate::avoid::Obstacle> + '_ {
-        self.content.as_deref().filter(|db| db.profile() == Profile::Sta2Classic)
+        self.content.as_deref().filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))
             .into_iter().flat_map(|db| self.black_holes(db))
             .filter(|(_, _, hole)| hole.event_radius > Fixed::ZERO)
             .map(|(id, centre, hole)| crate::avoid::Obstacle {
-                solid: crate::spatial::Solid::Sphere { centre, radius: hole.event_radius * Fixed::from_f64(1.5) },
+                solid: crate::spatial::Solid::Sphere { centre, radius: horizon_margin(hole.event_radius) },
                 source: Some(id),
                 station: false,
             })

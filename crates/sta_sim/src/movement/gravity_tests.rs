@@ -170,6 +170,7 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
 
     let mut craft = UnitDef::new("craft", "craft");
     craft.hull = n(100);
+    craft.radius = n(2);
     craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
     let mut well = UnitDef::new("well", "blackhole_obj");
     well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(50), event_radius: n(10), force: n(50) });
@@ -187,14 +188,23 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     let key = db.key("craft").unwrap();
     let active = sim.spawn_def(key, player, at(30, 0, 0), heading).unwrap();
     let disabled = sim.spawn_def(key, player, at(-30, 0, 0), heading).unwrap();
-    let captured = sim.spawn_def(key, player, at(0, 0, 5), heading).unwrap();
+    let captured = sim.spawn_def(key, player, at(0, 300, 16), heading).unwrap();
     let flags = &mut sim.units.get_mut(disabled).unwrap().flags;
     *flags = flags.with(UnitFlags::ENGINES_OFF, true);
 
     assert_eq!(sim.step_black_holes(), vec![player]);
     assert!(sim.units.get(captured).is_none());
+    assert!(sim.events.iter().any(|event| matches!(event,
+        crate::SimEvent::Destroyed { id, cause: crate::event::Removal::BlackHole { .. }, .. } if *id == captured)));
     assert_eq!(sim.units.get(active).unwrap().pos, at(30, 0, 0));
-    assert!(sim.units.get(disabled).unwrap().pos.x > n(-30));
+    let first = sim.units.get(disabled).unwrap().pos.x;
+    let advance = first - n(-30);
+    assert!(advance > Fixed::from_f64(0.1) && advance < Fixed::from_f64(0.2), "{advance:?}");
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    sim.step_black_holes();
+    restored.step_black_holes();
+    assert!(sim.units.get(disabled).unwrap().pos.x - first > advance);
+    assert_eq!(restored.digest(), sim.digest());
 }
 
 fn a2_black_hole_fixture(hole: bool) -> Arc<ContentDb> {
