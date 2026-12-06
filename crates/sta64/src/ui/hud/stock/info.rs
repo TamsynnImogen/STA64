@@ -109,7 +109,7 @@ fn system_slot_visible(def: &sta_content::UnitDef, slot: usize) -> bool {
 /// icon, a quarter-green base plus a three-quarter-green wedge for damage,
 /// and a fifth-intensity neutral base when off (read from the executable,
 /// static). Blend the two green values by health for STA64's single tint.
-pub(super) fn system_tint(layout: Option<&StockLayout>, health: sta_sim::Fixed, on: bool) -> Color {
+pub(super) fn system_tint(layout: Option<&StockLayout>, health: sta_sim::Fixed, on: bool, healthy: Color) -> Color {
     let h = health.to_f32().clamp(0.0, 1.0);
     let key = if !on {
         "systemIconDisabledColor"
@@ -125,9 +125,12 @@ pub(super) fn system_tint(layout: Option<&StockLayout>, health: sta_sim::Fixed, 
     let fallback = if !on {
         Color::srgb(0.2, 0.2, 0.2)
     } else if h == 1.0 {
-        Color::srgb(0.0, 1.0, 0.0)
+        healthy
     } else {
-        Color::srgb(0.0, 0.25 + 0.5 * h, 0.0)
+        // The damage blend keeps the healthy colour's hue, scaled.
+        let scale = 0.25 + 0.5 * h;
+        let c = healthy.to_srgba();
+        Color::srgb(c.red * scale, c.green * scale, c.blue * scale)
     };
     layout.and_then(|l| l.colour(key)).unwrap_or(fallback)
 }
@@ -1018,7 +1021,7 @@ pub(in crate::ui::hud) fn update(
             } else {
                 slot_status(status.as_deref(), s.id, icon.0)
             };
-            let tint = system_tint(layout, health, on);
+            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(|| super::infobar::healthy_colour(sta_content::Profile::Native), |st| st.info_style.healthy()));
             if image.color != tint {
                 image.color = tint;
             }
@@ -1882,13 +1885,18 @@ mod tests {
         let feed = crate::ui::hud::status::StatusFeed { systems: vec![view], ..Default::default() };
         let slot_tint = |layout, id, slot| {
             let (health, on) = slot_status(Some(&feed), id, slot);
-            system_tint(layout, health, on)
+            system_tint(layout, health, on, Color::srgb(0.0, 1.0, 0.0))
         };
         assert_eq!(slot_tint(None, EntityId(5), 3), Color::srgb(0.0, 0.3125, 0.0));
         assert_eq!(slot_tint(None, EntityId(5), 1), Color::srgb(0.0, 0.5, 0.0));
         assert_eq!(slot_tint(None, EntityId(5), 4), Color::srgb(0.0, 0.25, 0.0));
         assert_eq!(slot_tint(None, EntityId(5), 0), Color::srgb(0.2, 0.2, 0.2));
         assert_eq!(slot_tint(None, EntityId(5), 2), Color::srgb(0.0, 1.0, 0.0));
+        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        let (health, on) = slot_status(Some(&feed), EntityId(9), 3);
+        assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the profile's healthy colour");
+        let (health, on) = slot_status(Some(&feed), EntityId(5), 3);
+        assert_eq!(system_tint(None, health, on, blue), Color::srgb(0.0, 0.0, 0.3125), "damage keeps the hue");
         assert_eq!(slot_tint(None, EntityId(9), 3), Color::srgb(0.0, 1.0, 0.0), "an unlisted unit is whole");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 1).0), "50");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 4).0), "0");

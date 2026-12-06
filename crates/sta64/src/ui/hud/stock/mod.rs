@@ -172,6 +172,9 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         return buttons;
     }
     let selected = feed.selected_units();
+    // The Move button is a shared fallback: the stock bar has it only where the install's own command list
+    // names it (read from data; the stock lists do not, a move is the right-click order).
+    buttons.retain(|b| b.act != Act::Target(TargetMode::Move) || native.offers("move"));
     // The stock repair and decommission commands are immediate. A mod can
     // give either one a target, in which case it keeps the shared map picker.
     buttons.retain(|button| !matches!(button.act, Act::Target(TargetMode::Repair | TargetMode::Decommission))
@@ -331,6 +334,11 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     // preferred position then shared action order; native qsort ties are unspecified.
     buttons.sort_by_key(|b| {
         let meta = metadata(native, &b.act);
+        if meta.is_none()
+            && let Some(key) = menu_opener_key(native, &b.act)
+        {
+            return key;
+        }
         let rank = meta.map_or(9, |m| command_rank(&m.command));
         let position = meta
             .and_then(|m| m.preferred)
@@ -352,6 +360,19 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         });
     }
     buttons
+}
+
+/// Sort key of a menu opener on the stock bar: the orders menu follows the immediate commands and precedes
+/// Transport, the formations opener and any other menu follow Transport, ahead of the special weapons.
+/// INTERIM (not measured; the stock order seen in a playtest of the Roots profile, stated by the user):
+/// no rule from the install's data is known that gives this order.
+fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(u8, (usize, usize))> {
+    match act {
+        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((5, (usize::MAX, 0))),
+        Act::OpenNativeMenu(id) => Some((7, (1, *id as usize))),
+        Act::OpenFormations => Some((7, (0, 0))),
+        _ => None,
+    }
 }
 
 /// Twice the native static command priority (read from the stock A2 command-name
@@ -813,6 +834,12 @@ pub(super) fn refresh(
     state.layout = Some(layout);
 }
 
+/// The Recrew button is lit while the toggle is on for every selected station it would act on.
+/// INTERIM (not established): whether the original lights a mixed selection only when all are on.
+fn recrew_lit(view: &sta_sim::view::WorldView, stations: &[sta_sim::EntityId]) -> bool {
+    !stations.is_empty() && stations.iter().all(|&id| view.is_recrewing(id))
+}
+
 pub(super) fn active(
     hud: Res<HudState>,
     feed: Res<HudFeed>,
@@ -826,6 +853,7 @@ pub(super) fn active(
                 .unwrap_or(false),
             Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
             Act::Target(mode) => hud.targeting == Some(*mode),
+            Act::Recrew => recrew_lit(&feed.view, &super::commands::recrew_stations(&feed, &feed.own_selection())),
             // Lit when every selected unit that takes a level is at this one.
             Act::Alert(level) => {
                 let units = super::commands::alert_units(&feed, &feed.own_selection());

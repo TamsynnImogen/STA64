@@ -77,6 +77,11 @@ impl Recrews {
         self.rows.get(id).is_some_and(|r| r.on)
     }
 
+    /// The stations whose Recrew is switched on, ascending by id.
+    pub(crate) fn active_ids(&self) -> Vec<EntityId> {
+        self.rows.iter().filter(|(_, row)| row.on).map(|(id, _)| id).collect()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }

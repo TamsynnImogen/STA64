@@ -21,17 +21,17 @@ pub(in crate::ui::hud) struct WeaponIcon {
     weapon: ContentKey,
 }
 
-// The ready, negative and tech-locked colours are the native icon's own colour constants,
-// and the depleted underlay is a literal colour of its own (read from the executable, static).
-pub(super) const READY: Color = Color::srgb(0.0, 1.0, 0.0);
+// The negative and tech-locked colours are the native icon's own colour constants, and the depleted underlay
+// is a literal colour of its own (read from the executable, static). The ready colour is the profile's healthy
+// colour (`infobar::healthy_colour`).
 const NEGATIVE: Color = Color::srgb(1.0, 1.0, 0.0);
 const TECH_LOCKED: Color = Color::srgb(0.5, 0.5, 0.5);
 
-fn weapon_tint(locked: bool, energy: Fixed, cost: Fixed) -> Color {
+fn weapon_tint(locked: bool, energy: Fixed, cost: Fixed, ready: Color) -> Color {
     if locked {
         TECH_LOCKED
     } else if cost <= Fixed::ZERO || energy >= cost {
-        READY
+        ready
     } else if energy < Fixed::ZERO {
         NEGATIVE
     } else {
@@ -109,7 +109,7 @@ pub(super) fn spawn(
             continue;
         };
         let stem = weapon_stem(&weapon.odf);
-        let mut image = GuiImage::new(format!("i_{stem}")).with_color(READY);
+        let mut image = GuiImage::new(format!("i_{stem}")).with_color(Color::srgb(0.0, 1.0, 0.0));
         // The native icon names this ordered fallback (read from the executable, static).
         image.names.push("systemicon_default".to_owned());
         let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
@@ -168,7 +168,7 @@ pub(in crate::ui::hud) fn update_tint(
                     Availability::Locked { .. } | Availability::Withheld
                 )
             });
-        let color = weapon_tint(locked, energy, weapon.energy_cost);
+        let color = weapon_tint(locked, energy, weapon.energy_cost, super::infobar::healthy_colour(db.profile()));
         if image.color != color {
             image.color = color;
         }
@@ -201,15 +201,18 @@ mod tests {
     #[test]
     fn weapon_tints_follow_native_palette_with_live_charge() {
         let f = Fixed::from_int;
-        assert_eq!(weapon_tint(false, f(0), f(0)), Color::srgb(0.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(false, f(10), f(10)), Color::srgb(0.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(false, f(0), f(10)), Color::srgb(0.25, 0.2, 0.0));
+        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        assert_eq!(weapon_tint(false, f(10), f(10), blue), blue);
+        assert_ne!(blue, Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(0), f(0), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(0), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.25, 0.2, 0.0));
         assert_eq!(
-            weapon_tint(false, f(5), f(10)),
+            weapon_tint(false, f(5), f(10), Color::srgb(0.0, 1.0, 0.0)),
             Color::srgb(0.125, 0.6, 0.0)
         );
-        assert_eq!(weapon_tint(false, f(-1), f(10)), Color::srgb(1.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(true, f(10), f(10)), Color::srgb(0.5, 0.5, 0.5));
+        assert_eq!(weapon_tint(false, f(-1), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(1.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(true, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.5, 0.5, 0.5));
     }
 
     #[test]

@@ -65,6 +65,9 @@ pub struct WorldView {
     /// Switched-on point defence, sorted by entity id and `Order::Special` slot.
     #[serde(default)]
     pub active_point_defence: Vec<(EntityId, u8)>,
+    /// Stations whose Recrew toggle is on (`Sim::is_recrewing`), ascending by entity id.
+    #[serde(default)]
+    pub recrewing: Vec<EntityId>,
     #[serde(default)]
     pub a1_specials: crate::specials::SpecialView,
     /// Every craft in warp or dropping out of it (the attack approach and
@@ -245,6 +248,10 @@ impl WorldView {
     /// The craft's warp row, if it is in warp or dropping out.
     pub fn warp_of(&self, id: EntityId) -> Option<&WarpRow> {
         self.warp_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.warp_rows[i])
+    }
+
+    pub fn is_recrewing(&self, id: EntityId) -> bool {
+        self.recrewing.binary_search(&id).is_ok()
     }
 
     pub fn point_defence_on(&self, id: EntityId, slot: u8) -> bool {
