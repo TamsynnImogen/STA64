@@ -481,27 +481,18 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             Some(p) => {
                 let found = get(p, &mut warnings, loader);
                 if found.is_none() {
-                    warnings.push(Warning::new(format!("{s}.odf"), format!("physicsFile {p} has no ODF; the unit does not move")));
+                    let message = if profile == Profile::Sta1Classic {
+                        format!("physicsFile {p} has no ODF; using the craft's own physics keys")
+                    } else {
+                        format!("physicsFile {p} has no ODF; the unit does not move")
+                    };
+                    warnings.push(Warning::new(format!("{s}.odf"), message));
                 }
                 found
             }
             None => None,
         };
         let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), profile, &mut warnings);
-        // Director's Cut's Armada I dogfight path integrates with the craft's
-        // ordinary physicsFile. Reuse the shared parser and validity rules,
-        // but keep its fallback/validation diagnostics local to avoid one
-        // warning per craft for absent optional integrator keys.
-        if profile == Profile::Sta1Classic && def.movement.max_speed > Fixed::ZERO
-            && let Some(p) = phys.as_deref()
-        {
-            let mut ignored = Vec::new();
-            def.a1_combat_dynamics = crate::a1_physics::play_dynamics(
-                p,
-                &format!("{}.odf", stem(odf.str("physicsFile").unwrap_or_default())),
-                &mut ignored,
-            );
-        }
         // The explosion ODF a unit names (`fireball`) carries the sound of its death
         // (`explSound`, as stock `fireballexplode` / `rumbleexplode` ODFs set it).
         // Presentation only: sounds are not part of the content digest.
@@ -520,12 +511,6 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // #1153: the explosion definitions the unit names are typed on the database.
         explosion_names.extend(def.fx.explosion.clone());
         explosion_names.extend(def.stats.self_destruct.clone());
-        // CON-52: Armada I's Borg spin keys, from the craft's own physics file.
-        if profile == Profile::Sta1Classic
-            && let Some(p) = phys.as_deref()
-        {
-            def.a1_borg = crate::a1_physics::borg(p, &format!("{}.odf", stem(odf.str("physicsFile").unwrap_or_default())), &mut warnings);
-        }
         // A node's resource: the slot its resource ODF fills (`amtlatinum` on Fleet Ops 4.0's
         // tritanium moon, `amtmetal` on Roots'), else the game's word for it in the text.
         if let Some(text) = odf.str("resource").map(str::trim).filter(|t| !t.is_empty()) {
