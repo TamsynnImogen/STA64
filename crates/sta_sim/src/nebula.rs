@@ -79,7 +79,6 @@ use std::sync::Arc;
 use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, Region};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
-use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 use crate::regions::state::RegionStates;
@@ -479,7 +478,7 @@ impl Sim {
                     t.shields.now[0] = t.shields.now[0] - taken;
                     d - taken
                 };
-                let floor = if t.flags.contains(UnitFlags::IMMORTAL) { Fixed::ONE } else { Fixed::ZERO };
+                let floor = crate::combat::damage::hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
                 let hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
                 t.hull[0] = t.hull[0] - hull;
                 if t.hull[0] <= Fixed::ZERO {

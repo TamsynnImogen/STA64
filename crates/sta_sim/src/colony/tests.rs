@@ -942,3 +942,27 @@ fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_does_not_fire() {
     assert!(!hit_within(&mut sim, planet, 600));
     assert_eq!(sim.weapons.attack_of(ship), Some(planet));
 }
+
+#[test]
+fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
+    let mut producer = planet("producer", 1, 1.0, true, 300);
+    producer.maximum_crew = Some(n(300));
+    let mut station = UnitDef::new("station", "research");
+    station.race = "borg".into();
+    station.hull = n(500);
+    let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .unit(producer).unit(station).build().unwrap());
+    let mut sim = game(Arc::clone(&db));
+    let planet = spawn(&mut sim, "producer", NEUTRAL, at(0, 0));
+    let station = spawn(&mut sim, "station", PlayerId(1), at(300, 0));
+    for edit in [Edit::UnitCrew(planet, n(20)), Edit::UnitRace(planet, "BORG".into()), Edit::DerelictAllowed(station, true)] {
+        assert!(run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(edit)));
+    }
+
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.digest(), sim.digest());
+    assert_eq!(restored.view().unit(planet).unwrap().crew, Some([n(20), n(300)]));
+    assert_eq!(restored.attrs.race(planet), Some("borg"));
+    assert!(restored.switches(station).unwrap().derelict_ok);
+    assert_eq!(restored.planet_population(planet), sim.planet_population(planet));
+}

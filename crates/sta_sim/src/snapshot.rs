@@ -1064,7 +1064,9 @@ impl Sim {
                 return Err(SnapshotError::Corrupt("invalid unit crew pool".into()));
             }
             let unit = units.get_mut(id).ok_or_else(|| SnapshotError::Corrupt("unknown unit crew entity".into()))?;
-            if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+            let producer_planet = content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                .and_then(|db| db.unit(unit.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
+            if !producer_planet && !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
                 return Err(SnapshotError::Corrupt("unit crew entity is not a craft or station".into()));
             }
             unit.crew = Some([Fixed::from_bits(now), Fixed::from_bits(max)]);

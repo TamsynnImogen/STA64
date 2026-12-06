@@ -418,17 +418,14 @@ impl Sim {
             }
             Edit::ForceOntoMap { id, enabled } => self.units.get(id).is_some_and(|u| self.confinement.set(u, enabled)),
             Edit::Damage(id, amount) => {
+                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 // Straight to the hull, past the shields; lethal unless immortal.
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
+                let floor = crate::combat::damage::hull_floor(u, stock_a2);
                 let before = u.hull[0];
-                u.hull[0] = (u.hull[0] - amount).max(floor).min(u.hull[0]);
+                u.hull[0] = (before - amount).max(floor).min(before);
                 let taken = before - u.hull[0];
                 if u.hull[0] <= Fixed::ZERO {
                     // Under `dying_phase` a script's lethal damage starts the dying phase
@@ -441,15 +438,12 @@ impl Sim {
                 true
             }
             Edit::Hull(id, to) => {
+                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
-                u.hull[0] = to.max(floor).min(u.hull[1]);
+                let floor = crate::combat::damage::hull_floor(u, stock_a2);
+                u.hull[0] = if stock_a2 && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
                     return self.despawn(id, None);
                 }
@@ -520,11 +514,18 @@ impl Sim {
             Edit::MaxOfficers(player, value) => self.players.iter().any(|(id, _)| *id == player) && self.economy.edit_officer_limit(player, value),
             Edit::TeamCrew(player, value) => self.players.iter().any(|(id, _)| *id == player) && self.economy.edit_team_crew(player, value),
             Edit::UnitCrew(id, value) => {
-                let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)) else {
+                let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)) else {
                     return false;
                 };
-                let Some([_, max]) = u.crew else { return false };
-                // Cap: the current maximum crew (read from the executable, static).
+                let planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                    .and_then(|db| db.unit(u.def)).filter(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
+                let max = if let Some([_, max]) = u.crew {
+                    max
+                } else if let Some(def) = planet {
+                    def.maximum_crew.unwrap_or(def.crew).max(Fixed::ZERO)
+                } else {
+                    return false;
+                };
                 u.crew = Some([value.max(Fixed::ZERO).min(max), max]);
                 // Armada I: a `SetCrew` that re-crews a derelict leaves its order Stop; the
                 // derelict keeps its order while latched, and a transport that re-crews it

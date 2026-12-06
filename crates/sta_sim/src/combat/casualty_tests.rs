@@ -478,3 +478,29 @@ fn edit_other(s: &mut Sim, id: EntityId) {
     use crate::command::{Command, CommandKind, Edit};
     s.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, fx(5.0))) }]);
 }
+
+#[test]
+fn stock_a2_cannot_die_protects_engines_and_keeps_the_native_hull_floor() {
+    use crate::command::{Edit, Subsystem};
+
+    let d = db(&Cfg { hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
+    let (mut s, id) = sim(&d, 1);
+    s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+    hit(&mut s, &d, id, 60.0);
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Engines, fx(60.0))));
+    assert_eq!(s.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)));
+    assert_eq!(hull(&s, id), 100_000.0);
+    assert_eq!(crew(&s, id), 250.0);
+
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(150_000.0))));
+    assert_eq!(hull(&s, id), 150_000.0);
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, Fixed::ZERO)));
+    assert_eq!(hull(&s, id), 10_000.0);
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(50_000.0))));
+    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, true)));
+    hit(&mut s, &d, id, 60.0);
+    assert!(!s.subsystem_state(id, Subsystem::Engines).unwrap().0);
+    hit(&mut s, &d, id, 60_000.0);
+    assert_eq!(hull(&s, id), 10_000.0);
+}

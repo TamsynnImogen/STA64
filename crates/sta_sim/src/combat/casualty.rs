@@ -412,6 +412,8 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
             Spot::Crew => {
                 kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE));
             }
+            Spot::System(ENGINES) if db.profile() == sta_content::Profile::Sta2Classic
+                && super::damage::protects_engines(t, ctx.switches) => {}
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;

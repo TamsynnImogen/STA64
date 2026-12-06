@@ -291,7 +291,11 @@ impl crate::Sim {
     }
 
     pub(crate) fn edit_unit_race(&mut self, id: EntityId, race: &str) -> bool {
-        let Some(race) = self.known_race(race).filter(|_| self.script_unit(id).is_some()) else { return false };
+        let producer_planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            .and_then(|db| db.unit(self.units.get(id)?.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
+        let live_planet = producer_planet && self.units.get(id).is_some_and(|u| u.hull[0] > Fixed::ZERO
+            && !u.flags.contains(crate::view::UnitFlags::DYING));
+        let Some(race) = self.known_race(race).filter(|_| live_planet || self.script_unit(id).is_some()) else { return false };
         self.attrs.set_race(id, &race);
         true
     }

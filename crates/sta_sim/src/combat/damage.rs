@@ -199,7 +199,7 @@ pub(crate) fn apply(
             let model = db.unit(t.def).zip(db.weapon(weapon)).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
             let bypass = specials.shields_held(target, tick) || db.weapon(weapon)
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
-            let floor = if t.flags.contains(UnitFlags::IMMORTAL) { Fixed::ONE } else { Fixed::ZERO };
+            let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
             let wanted = match model {
                 Some((def, w)) => {
                     let saved = t.shields.now[pool];
@@ -274,6 +274,22 @@ pub(crate) fn apply(
         }
     }
     killed
+}
+
+/// Armada II's `GameObject::SetCurHealth` keeps a protected craft at a minimum
+/// of one tenth of its maximum. Other profiles use the existing positive floor.
+pub(crate) fn hull_floor(unit: &crate::world::Entity, stock_a2: bool) -> Fixed {
+    if !unit.flags.contains(UnitFlags::IMMORTAL) {
+        return Fixed::ZERO;
+    }
+    if stock_a2 && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+        return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
+    }
+    Fixed::ONE
+}
+
+pub(super) fn protects_engines(unit: &crate::world::Entity, switches: &crate::switches::SwitchTable) -> bool {
+    matches!(unit.kind, EntityKind::Craft | EntityKind::Station) && unit.flags.contains(UnitFlags::IMMORTAL) && !switches.get(unit.id).derelict_ok
 }
 
 /// The five systems, in the order of `UnitDef::system_hit_points`.
@@ -435,9 +451,13 @@ impl Sim {
         if !self.live_ship(id) {
             return false;
         }
-        let Some(hp) = self.content.as_deref().and_then(|db| db.unit(self.units.get(id)?.def)).map(|d| d.system_hit_points[n]) else {
-            return false;
-        };
+        let ship = self.units.get(id).expect("live ship");
+        let Some(db) = self.content.as_deref() else { return false };
+        let Some(def) = db.unit(ship.def) else { return false };
+        if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
+            return true;
+        }
+        let hp = def.system_hit_points[n];
         if hp <= Fixed::ZERO {
             return false;
         }
