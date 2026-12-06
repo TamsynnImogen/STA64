@@ -470,6 +470,11 @@ impl MissionRuntime {
         self.inner.ctx.borrow().save_enabled
     }
 
+    /// Whether opening an input line is allowed while this mission runs.
+    pub fn chat_input_allowed(&self) -> bool {
+        !self.inner.ctx.borrow().chat_disabled && !api::awaiting_enter(&self.inner.lua)
+    }
+
     /// A pending response whose playback or input UI would need to resume with the mission.
     pub fn waiting_for_presentation(&self) -> bool {
         let ctx = self.inner.ctx.borrow();

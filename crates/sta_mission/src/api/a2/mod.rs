@@ -25,7 +25,7 @@ mod media;
 mod mission_end;
 mod native_camera;
 mod native_flow;
-pub(crate) use native_flow::awaiting_player;
+pub(crate) use native_flow::{awaiting_enter, awaiting_player};
 mod native_presentation;
 mod native_text;
 mod near_mask;

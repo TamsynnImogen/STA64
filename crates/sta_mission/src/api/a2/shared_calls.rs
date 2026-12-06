@@ -30,20 +30,15 @@ fn arg(name: &str, kind: char, v: &Value) -> mlua::Result<Arg> {
     }
 }
 
-/// `why`: `None` for a presentation hint, else the reason it has no effect
-/// (counted as unsupported).
-fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'static str, why: Option<&'static str>) -> mlua::Result<()> {
+/// Keep a presentation request in the command stream.
+fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'static str) -> mlua::Result<()> {
     let c = ctx.clone();
     table.set(
         name,
         lua.create_function(move |_, args: MultiValue| {
             arity(name, &args, sig.len())?;
             let args = sig.chars().zip(args.iter()).map(|(k, v)| arg(name, k, v)).collect::<mlua::Result<Vec<_>>>()?;
-            submit(&c, name, args)?;
-            if let Some(why) = why {
-                c.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
-            }
-            Ok(())
+            submit(&c, name, args)
         })?,
     )
 }
@@ -136,20 +131,20 @@ fn special_weapon_policy(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result
 }
 
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
-    call(lua, ctx, table, "MuteSounds", "n", None)?;
-    call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s", None)?;
-    call(lua, ctx, table, "SetObjectCullingDistance", "n", None)?;
-    call(lua, ctx, table, "RestoreObjectCullingDistance", "", None)?;
+    call(lua, ctx, table, "MuteSounds", "n")?;
+    call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s")?;
+    call(lua, ctx, table, "SetObjectCullingDistance", "n")?;
+    call(lua, ctx, table, "RestoreObjectCullingDistance", "")?;
     // `ObstacleAvoidance` writes a flag that nothing reads (read from the executable, static: LUA-36),
     // so it is an accepted no-op, not a gap. A1's `ObstacleAvoidence` is read there and is not this call.
-    call(lua, ctx, table, "ObstacleAvoidance", "b", None)?;
+    call(lua, ctx, table, "ObstacleAvoidance", "b")?;
     // `PathPlanning`, `CollisionPrevention` and `AllowWarp` are sim edits now (`switch_calls`, LUA-41).
     ferengi_switches(lua, ctx, table)?;
     ai_switches(lua, ctx, table)?;
     special_weapon_policy(lua, ctx, table)?;
-    call(lua, ctx, table, "SetClippingDistance", "n", None)?;
-    call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s", None)?;
-    call(lua, ctx, table, "ClearShroud", "", None)?;
+    call(lua, ctx, table, "SetClippingDistance", "n")?;
+    call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s")?;
+    call(lua, ctx, table, "ClearShroud", "")?;
     let c = ctx.clone();
     table.set("EnableWormholeTravel", lua.create_function(move |_, args: MultiValue| {
         use sta_sim::command::{Edit, WormholeEdit};
@@ -172,7 +167,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             Ok(())
         })?)?;
     }
-    call(lua, ctx, table, "DisableChat", "b", Some("chat is not a sim feature"))?;
+    let c = ctx.clone();
+    table.set("DisableChat", lua.create_function(move |_, args: MultiValue| {
+        let name = "DisableChat";
+        arity(name, &args, 1)?;
+        let value = boolean(name, &args[0])?;
+        let disabled = value == Arg::Bool(true);
+        submit(&c, name, vec![value])?;
+        c.borrow_mut().chat_disabled = disabled;
+        Ok(())
+    })?)?;
     let c = ctx.clone();
     table.set(
         "ShowTradesTo",

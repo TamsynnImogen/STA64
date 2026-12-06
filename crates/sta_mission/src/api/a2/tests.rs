@@ -147,3 +147,18 @@ fn a2_paths_are_filled_from_the_map_first_label_wins() {
     assert_eq!(rt.eval::<i64>("return #A2.paths.pat_1").unwrap(), 2);
     assert_eq!(rt.eval::<f64>("return A2.paths.Cam[1].x").unwrap(), 0.5);
 }
+
+#[test]
+fn disable_chat_and_enter_waits_gate_text_input() {
+    let rt = crate::runtime::MissionRuntime::from_source("chat.lua", "", 1);
+    assert!(rt.chat_input_allowed());
+    rt.eval::<()>("A2.DisableChat(true)").unwrap();
+    assert!(!rt.chat_input_allowed());
+    rt.eval::<()>("A2.DisableChat(false)").unwrap();
+    assert!(rt.chat_input_allowed());
+    rt.eval::<()>("script = {}; A2.WaitForEnterKey(script)").unwrap();
+    assert!(!rt.chat_input_allowed());
+    rt.eval::<()>("A2.EnterKeyDone(1)").unwrap();
+    assert!(rt.chat_input_allowed());
+    assert!(rt.unsupported().is_empty());
+}

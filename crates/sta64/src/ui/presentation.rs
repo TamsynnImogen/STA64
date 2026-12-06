@@ -652,6 +652,8 @@ pub(crate) fn consume(
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
             Presentation::Call { name, args } if name == "A2.ClearShroud" && args.is_empty() => {}
+            // The mission runtime owns the input gate and restores it during catch-up.
+            Presentation::Call { name, args } if name == "A2.DisableChat" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // Drawn by the minimap (`radar_ping`).
             Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
@@ -1317,7 +1319,7 @@ fn ok_pressed(
     mut out: MessageWriter<ScriptReply>,
 ) {
     let clicked = clicks.read().any(|c| buttons.contains(c.0));
-    let pressed_enter = keys.just_pressed(KeyCode::Enter);
+    let pressed_enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
     let open = !queue.0.is_empty() || view.visible;
     if !open {
         if pressed_enter && let Some(id) = enter.0.pop_front() {
