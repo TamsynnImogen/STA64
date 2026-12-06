@@ -142,6 +142,13 @@ impl Sim {
             let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL)
                 && (!armada_one || !unit.is_unfinished() && unit.hull[0] > Fixed::ZERO);
             let coast = (engines_out || derelict || dying) && unit.stats.max_speed > Fixed::ZERO;
+            // The Armada I black hole caps the corrected velocity at the craft's
+            // live warp speed (read from the executable, static).
+            let speed_limit = if armada_one && unit.stats.warp_speed > Fixed::ZERO {
+                unit.stats.warp_speed
+            } else {
+                unit.stats.max_speed
+            };
             let base = Vec3 { x: unit.heading.0 * unit.speed, y: Fixed::ZERO, z: unit.heading.1 * unit.speed };
             let mut extra = self.black_hole_drift.0.get(id).copied().unwrap_or_default();
             let mut captured = false;
@@ -179,8 +186,8 @@ impl Sim {
             }
             let mut total = added(base, extra);
             let speed = magnitude(total);
-            if speed > unit.stats.max_speed {
-                total = scaled(total, unit.stats.max_speed / speed);
+            if speed > speed_limit {
+                total = scaled(total, speed_limit / speed);
             }
             let induced = delta(base, total);
             unit.pos = added(unit.pos, scaled(induced, dt));

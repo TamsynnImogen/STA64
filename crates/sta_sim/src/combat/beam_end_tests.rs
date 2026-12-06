@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, WeaponDef, WeaponKind};
+use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, Profile, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::weapons::{lands_at_end, Beam, Weapons, BEAM_BREAK_RANGE_FACTOR, REGULAR_BEAM_CLASS};
@@ -161,6 +161,35 @@ fn the_hit_lands_on_the_tick_the_beams_life_ends() {
     assert_eq!(g.beams(), 0);
     g.run(2 * LIFE);
     assert_eq!((g.fired.len(), g.hits.len()), (1, 1), "one beam, one hit");
+}
+
+#[test]
+fn armada_one_phasers_land_at_beam_end_and_drop_when_altitude_breaks_range() {
+    let base = db(false, |_, _| {});
+    let mut builder = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features());
+    for w in base.weapons() { builder = builder.weapon(w.clone()); }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_frigate" { u.hardpoints.clear(); }
+        builder = builder.unit(u);
+    }
+    let db = Arc::new(builder.build().unwrap());
+
+    let mut held = game(db.clone());
+    let fired = held.until_fired();
+    assert_eq!(held.beams(), 1);
+    held.run(LIFE - 1);
+    assert!(held.hits.is_empty());
+    held.run(1);
+    assert_eq!(held.hits.iter().map(|h| h.0).collect::<Vec<_>>(), [fired + LIFE]);
+
+    let mut broken = game(db);
+    broken.until_fired();
+    broken.sim.units.get_mut(broken.target).unwrap().pos.y = Fixed::from_int(RANGE * BEAM_BREAK_RANGE_FACTOR);
+    broken.run(1);
+    assert_eq!(broken.beams(), 0);
+    broken.run(LIFE);
+    assert!(broken.hits.is_empty());
 }
 
 #[test]
@@ -376,12 +405,12 @@ fn only_a_regular_beam_with_a_life_lands_at_its_end() {
     on.beam_damage_at_end = true;
     let mut regular = WeaponDef::new("fx_a", REGULAR_BEAM_CLASS, WeaponKind::Beam);
     regular.duration = LIFE;
-    assert!(lands_at_end(&on, &regular));
-    assert!(!lands_at_end(&sta_content::Features::default(), &regular), "the switch off");
+    assert!(lands_at_end(Profile::Native, &on, &regular));
+    assert!(!lands_at_end(Profile::Native, &sta_content::Features::default(), &regular), "the switch off");
     let with = |edit: &dyn Fn(&mut WeaponDef)| {
         let mut w = regular.clone();
         edit(&mut w);
-        lands_at_end(&on, &w)
+        lands_at_end(Profile::Native, &on, &w)
     };
     assert!(!with(&|w| w.duration = 0), "no life");
     assert!(!with(&|w| w.kind = WeaponKind::PointDefence), "point defence");

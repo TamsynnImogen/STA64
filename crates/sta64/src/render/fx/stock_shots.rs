@@ -569,7 +569,7 @@ impl StockShots<'_, '_> {
     /// its life ends (`sta_sim::combat::weapons::lands_at_end`). `false` under every other profile and for every
     /// other weapon: the drawing then reads the beam as it always did.
     pub(super) fn lands_at_end(&self, def: &WeaponDef) -> bool {
-        self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.features(), def))
+        self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.profile(), c.0.features(), def))
     }
 
     /// Whether the stock Armada I special weapons (`Effect::SpecialWeapons`, `a1.rs`) are the ones drawing.

@@ -29,10 +29,10 @@ pub struct Capabilities {
     /// (`transport.odf` names the `transporter` class as its source; the sim treats every
     /// crewed craft and station as one). Evidence: read from data; the sim's rule.
     pub transport: bool,
-    /// The sim would take `Order::Transport` from at least one selected unit: the carrier's game
-    /// family has the derelict latch (Armada I is refused for now) and its crew is above the
-    /// transporter floor. When false the button is shown disabled.
+    /// At least one selected unit meets the simulation's crew floor and transporter rules.
     pub transport_ready: bool,
+    /// At least one selected transporter has a positive crew count, the stock Armada I UI gate.
+    pub transport_has_crew: bool,
     /// At least one ready carrier has the Roots transport-attack switch and zero weld speed.
     pub transport_attack_ready: bool,
     /// At least one selected transporter belongs to a game family the sim takes the order for
@@ -98,6 +98,8 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         })
         .collect();
     let t = transport_state(db, def, kind, u);
+    let transport_has_crew = t.shown && u.crew.is_some_and(|crew| crew[0] > Fixed::ZERO)
+        && (db.profile() != sta_content::Profile::Sta1Classic || view.a1_specials.copies.binary_search(&u.id).is_err());
     let recrew = kind == EntityKind::Station
         && def.facility != Some(false)
         && def.has_crew != Some(false)
@@ -116,7 +118,8 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         repair: mobile && def.repair.can_shipyard_repair != Some(false),
         decommission: matches!(kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::BUILDING) && u.progress.is_none_or(|p| p >= Fixed::ONE),
         transport_family: t.family,
-        transport_ready: t.ready,
+        transport_ready: t.ready && transport_has_crew,
+        transport_has_crew,
         transport_attack_ready: t.ready && sta_sim::combat::boarding::attack_capable(db, def),
         recrew,
         recrew_ready,
@@ -165,6 +168,7 @@ pub fn shared(feed: &HudFeed) -> Capabilities {
         // Transport shows when any selected unit is a transporter and is ready when any can take the order.
         common.transport |= next.transport;
         common.transport_ready |= next.transport_ready;
+        common.transport_has_crew |= next.transport_has_crew;
         common.transport_attack_ready |= next.transport_attack_ready;
         common.transport_family |= next.transport_family;
         // Only the craft of a mixed selection that can go to a yard take the order (see `repairers`).
@@ -274,6 +278,15 @@ pub fn rail_transport(feed: &HudFeed) -> RailTransport {
     let on = |id: &EntityId| feed.view.transport_rows.binary_search_by_key(id, |row| row.0).is_ok();
     let stop = if own.first().is_some_and(on) { own.iter().copied().filter(on).collect() } else { Vec::new() };
     RailTransport { lit: !own.is_empty() && own.iter().all(on), stop }
+}
+
+/// Armada I can aim with any crew aboard. Picking a target still checks the crew floor.
+pub fn transport_can_aim(feed: &HudFeed, caps: &Capabilities) -> bool {
+    if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+        caps.transport_has_crew
+    } else {
+        caps.transport_ready
+    }
 }
 
 /// The carriers of `ids` close enough to `target` for the pick: Armada I refuses an

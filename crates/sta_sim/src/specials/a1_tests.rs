@@ -386,6 +386,14 @@ fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     assert_eq!(out.view.unit(copy).unwrap().hull[0], Fixed::from_int(100));
     assert!(out.view.a1_specials.copies.contains(&copy));
     assert!(out.view.a1_specials.statuses.iter().any(|s| s.unit == copy && s.kind == crate::specials::StatusKind::Clone && s.until.is_some()));
+    for id in [caster, ally, copy] {
+        let mut crew = [Fixed::from_int(40), Fixed::from_int(50)];
+        if id == caster { crew[0] = crew[1]; }
+        sim.units.get_mut(id).unwrap().crew = Some(crew);
+    }
+    assert!(!sim.apply_transport(PlayerId(1), &[caster], copy, false));
+    assert!(!sim.apply_transport(PlayerId(1), &[copy], caster, false));
+    assert!(sim.apply_transport(PlayerId(1), &[caster], ally, false));
     for _ in 0..8 {
         sim.step(&[]);
     }

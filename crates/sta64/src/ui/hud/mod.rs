@@ -496,6 +496,10 @@ fn press(
     let mut clicked_pd_slot = None;
     let mut clicked_special_slot = None;
     let mut clicked_order = false;
+    let transport_stop = || {
+        let units = commands::rail_transport(&feed).stop;
+        (!units.is_empty()).then(|| (CommandKind::Order(Order::StopTransport { units: units.clone() }), units))
+    };
     for ButtonClicked(e) in clicks.read() {
         if let Ok(GroupTile(id)) = tiles.get(*e) {
             let shift = keys
@@ -536,10 +540,9 @@ fn press(
                 state.targeting = None;
             }
             // While transporting, the button stops instead of arming a new pick.
-            Act::Target(TargetMode::Transport) if !commands::rail_transport(&feed).stop.is_empty() => {
+            Act::Target(TargetMode::Transport) if let Some(order) = transport_stop() => {
                 state.targeting = None;
-                let units = commands::rail_transport(&feed).stop;
-                issue_command((CommandKind::Order(Order::StopTransport { units: units.clone() }), units), &mut queue, &mut issued, &mut targets);
+                issue_command(order, &mut queue, &mut issued, &mut targets);
             }
             Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, act), *mode) => {
                 arm_order(&mut state, &mut notices, *mode);
@@ -607,6 +610,10 @@ fn press(
         if let Some((action, act)) = actions.into_iter().find(|(action, _)| bindings.game_just_pressed(*action, command_profile, keys)) {
             match act {
                 Act::OpenOrders => state.page = Page::Orders,
+                Act::Target(TargetMode::Transport) if let Some(order) = transport_stop() => {
+                    state.targeting = None;
+                    issue_command(order, &mut queue, &mut issued, &mut targets);
+                }
                 Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode)), mode) => {
                     arm_order(&mut state, &mut notices, mode);
                 }
@@ -1049,7 +1056,7 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Mine => c.mine,
         TargetMode::Rally => c.rally,
         TargetMode::Colonize => c.colonize,
-        TargetMode::Transport => c.transport_ready,
+        TargetMode::Transport => commands::transport_can_aim(feed, &c),
         TargetMode::TransportAttack => c.transport_attack_ready,
         TargetMode::Repair => c.repair,
         TargetMode::Decommission => c.decommission,
@@ -1071,7 +1078,8 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
 /// `None` without the button) and the orders its pick sends on a click at `target`.
 #[cfg(test)]
 pub(crate) fn a1_rail_transport(feed: &HudFeed, target: EntityId) -> (Option<model::Look>, Option<Vec<Order>>) {
-    let look = stock::a1::speed::buttons(feed, None).first().map(|b| b.look);
+    let look = stock::a1::speed::buttons(feed, None).into_iter()
+        .find(|b| b.act == Act::Target(TargetMode::Transport)).map(|b| b.look);
     (look, target_order(feed, TargetMode::Transport, Some(target), None).map(|(orders, _)| orders))
 }
 
@@ -1312,8 +1320,7 @@ fn repair_yard(feed: &HudFeed, id: EntityId) -> bool {
     feed.content.as_deref().is_some_and(|db| sta_sim::context::repair_yard_for(db, &feed.view, feed.player, id))
 }
 
-/// The sim's target gate for `Order::Transport`, read from the view: a live ship or station with a crew
-/// capacity of at least one that is not a planet. Whose it is, how far and its shields are decided by the sim.
+/// A live, crew-capable ship or station. Armada I also excludes Gemini copies.
 fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
     let (Some(db), Some(t)) = (feed.content.as_deref(), feed.view.unit(target)) else { return false };
     let Some(def) = db.unit(t.def) else { return false };
@@ -1322,6 +1329,7 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
         && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
         && def.planet_role.is_none()
         && t.crew.is_some_and(|c| c[1] >= sta_sim::Fixed::ONE)
+        && (db.profile() != sta_content::Profile::Sta1Classic || feed.view.a1_specials.copies.binary_search(&target).is_err())
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live

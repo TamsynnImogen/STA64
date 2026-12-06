@@ -10,7 +10,8 @@
 //!   client derives `fire.end` as the `Fired` tick plus `duration`). A
 //!   projectile flies at `shot_speed` toward its target's current position and
 //!   hits on the tick it arrives; its first move is the tick after it fired.
-//! - Under `beam_damage_at_end` (issue #1068, stock Armada II) a beam's hit is
+//! - In stock Armada I (read from the executable, static) and with
+//!   `beam_damage_at_end` (issue #1068, stock Armada II) a regular beam's hit is
 //!   not sent on the tick it fires but on the tick its life ends: the beam is
 //!   kept as a [`Beam`] in flight until then. On every tick of its life it is
 //!   lost, for good, when its shooter or its target is gone or the target is
@@ -261,12 +262,11 @@ pub const BEAM_BREAK_RANGE_FACTOR: i32 = 2;
 /// `beam_damage_at_end` covers (a data key value, as in `sta_content::weapon::BEAM_CLASSES`).
 pub(crate) const REGULAR_BEAM_CLASS: &str = "phaser";
 
-/// Whether a shot of `w` under `features` lands when its life ends instead of when it
-/// fires: the switch is on, and `w` is a beam of the regular class with a life. Every other
-/// beam class, a weapon without ordnance (its class is its own) and a beam with no
-/// `duration` hit on the tick they fire, as without the switch.
-pub fn lands_at_end(features: &sta_content::Features, w: &sta_content::WeaponDef) -> bool {
-    features.beam_damage_at_end && w.kind == WeaponKind::Beam && w.class.0 == REGULAR_BEAM_CLASS && w.duration > 0
+/// Regular phasers with a lifetime land at expiry in Armada I and under
+/// `beam_damage_at_end`. Beams with no lifetime and other beam classes hit on firing.
+pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Features, w: &sta_content::WeaponDef) -> bool {
+    (profile == sta_content::Profile::Sta1Classic || features.beam_damage_at_end)
+        && w.kind == WeaponKind::Beam && w.class.0 == REGULAR_BEAM_CLASS && w.duration > 0
 }
 
 /// Whether a beam in flight still holds on this tick, and between what: its shooter and its
@@ -276,7 +276,7 @@ pub fn lands_at_end(features: &sta_content::Features, w: &sta_content::WeaponDef
 ///   #1100; a shooter that dies during the life: measured, repeated). A dying target still
 ///   takes the hit (measured, repeated).
 /// - The target is farther than [`BEAM_BREAK_RANGE_FACTOR`] times the weapon's range.
-///   Armada II checks distance in three dimensions (read from the executable, static).
+///   Both stock games check distance in three dimensions (read from the executables, static).
 ///   The sim uses unit centres pending beam hardpoint selection.
 /// - The target is phased (`Specials::phased`, the state in which `damage` applies no
 ///   hit): a target that phases during the beam's life and comes back before its end
@@ -292,7 +292,7 @@ pub fn lands_at_end(features: &sta_content::Features, w: &sta_content::WeaponDef
 fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &Beam) -> Option<(&'a Entity, &'a Entity)> {
     let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
     let (s, t) = (alive(b.shooter).filter(|s| !s.flags.contains(UnitFlags::DYING))?, alive(b.target)?);
-    let distance = if db.profile() == sta_content::Profile::Sta2Classic {
+    let distance = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic) {
         super::ordnance_motion::length(super::ordnance_motion::difference(t.pos, s.pos))
     } else {
         flat(s.pos, t.pos).1
@@ -1301,7 +1301,7 @@ impl Weapons {
                             damage,
                             flight,
                         });
-                    } else if lands_at_end(features, w) {
+                    } else if lands_at_end(db.profile(), features, w) {
                         self.beams.push(Beam {
                             shooter: u.id,
                             weapon: w.key,

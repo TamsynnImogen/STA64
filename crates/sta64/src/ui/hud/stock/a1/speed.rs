@@ -14,10 +14,8 @@
 //!   `Order::Transport` for the ready carriers through the normal command queue.
 //! - The button is lit while every selected unit transports; while the lead one does, a press
 //!   sends `Order::StopTransport` for those that do (measured on the original).
-//! - Interim (marked, TODO line): the stock button is enabled whenever the carrier has crew; here it
-//!   is shown disabled when the sim would refuse every selected carrier (UI-40's rule), so the
-//!   press never ends in a silent refusal.
-//! - The T hotkey remains the client's own `select_type` default.
+//! - The stock button and its T shortcut allow aiming whenever the carrier has crew.
+//!   The target pick still checks the carrier's crew floor before issuing an order.
 
 use bevy::prelude::*;
 use sta_content::A2Target;
@@ -65,6 +63,7 @@ pub(in crate::ui::hud) fn queue_slots(layout: &StockLayout) -> Vec<(usize, R)> {
 /// The rail's authored special positions and transport button.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> Vec<Button> {
     let caps = commands::shared(feed);
+    let transport_enabled = commands::transport_can_aim(feed, &caps);
     let word = |key: &str, fallback: &str| {
         strings.map(|s| s.tooltip_text(key)).filter(|t| *t != key).map_or_else(|| fallback.replace('^', ""), |t| t.replace('^', ""))
     };
@@ -133,7 +132,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
             label: label.to_uppercase(),
             act: Act::Target(TargetMode::Transport),
             // A running transport can always be stopped, also once the crew is at the floor.
-            look: if caps.transport_ready || !commands::rail_transport(feed).stop.is_empty() { Look::Ready } else { Look::Locked },
+            look: if transport_enabled || !commands::rail_transport(feed).stop.is_empty() { Look::Ready } else { Look::Locked },
             tip: word("GUI_CP_TRANS_TOOLTIP", &label),
             verbose: strings.map(|s| s.tooltip_text("GUI_CP_TRANS_VTOOLTIP")).filter(|t| *t != "GUI_CP_TRANS_VTOOLTIP").map(|t| t.replace('^', "")),
             sprite_names: vec!["b_transport".into()],

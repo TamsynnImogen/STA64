@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use sta_content::{ContentDb, MoveStats, Profile, Rules, UnitDef};
-use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Order};
 use crate::movement::approach::{ENTERING, IN_WARP, WARP_OUT};
@@ -172,6 +172,7 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     craft.hull = n(100);
     craft.radius = n(2);
     craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
+    craft.movement.warp_speed = n(60);
     let mut well = UnitDef::new("well", "blackhole_obj");
     well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(50), event_radius: n(10), force: n(50) });
     let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).unit(well).build().unwrap());
@@ -188,9 +189,13 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     let key = db.key("craft").unwrap();
     let active = sim.spawn_def(key, player, at(30, 0, 0), heading).unwrap();
     let disabled = sim.spawn_def(key, player, at(-30, 0, 0), heading).unwrap();
+    let coasting = sim.spawn_def(key, player, at(0, 0, -20), heading).unwrap();
     let captured = sim.spawn_def(key, player, at(0, 300, 16), heading).unwrap();
     let flags = &mut sim.units.get_mut(disabled).unwrap().flags;
     *flags = flags.with(UnitFlags::ENGINES_OFF, true);
+    let coasting_unit = sim.units.get_mut(coasting).unwrap();
+    coasting_unit.flags = coasting_unit.flags.with(UnitFlags::ENGINES_OFF, true);
+    coasting_unit.speed = n(50);
 
     assert_eq!(sim.step_black_holes(), vec![player]);
     assert!(sim.units.get(captured).is_none());
@@ -200,6 +205,8 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     let first = sim.units.get(disabled).unwrap().pos.x;
     let advance = first - n(-30);
     assert!(advance > Fixed::from_f64(0.1) && advance < Fixed::from_f64(0.2), "{advance:?}");
+    let warp_pull = sim.units.get(coasting).unwrap().pos.z - n(-20);
+    assert!((warp_pull - n(10) / n(TICK_HZ as i32)).abs() < Fixed::from_f64(0.001), "{warp_pull:?}");
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     sim.step_black_holes();
     restored.step_black_holes();
