@@ -74,8 +74,8 @@ fn click_and_rebound_hotkey_send_the_same_slot_once_per_frame() {
     assert_eq!(app.world().resource::<CommandQueue>().0.len(), 1);
     assert!(matches!(&app.world().resource::<CommandQueue>().0[0], CommandKind::Order(Order::Special { slot: sent, .. }) if *sent == slot));
 
-    app.world_mut().resource_mut::<KeyBindings>().rebind(Action::PointDefence, KeyCode::KeyB);
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyB);
+    app.world_mut().resource_mut::<KeyBindings>().rebind(Action::PointDefence, KeyCode::KeyH);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyH);
     app.update();
     assert_eq!(app.world().resource::<CommandQueue>().0.len(), 2);
     assert!(matches!(&app.world().resource::<CommandQueue>().0[1], CommandKind::Order(Order::Special { slot: sent, .. }) if *sent == slot));
