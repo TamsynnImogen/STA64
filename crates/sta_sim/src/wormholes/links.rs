@@ -102,6 +102,18 @@ impl WormholeLinks {
         true
     }
 
+    /// Armada II clears the first gate's old partner before linking the new pair
+    /// (read from the executable, static).
+    pub(crate) fn relink_a2(&mut self, a: EntityId, b: EntityId) -> bool {
+        if !self.gates.contains_key(&a) || !self.gates.contains_key(&b) {
+            return false;
+        }
+        if let Some(previous) = self.gates.get(&a).and_then(|gate| gate.partner) {
+            self.set_partner(previous, None);
+        }
+        self.link(a, b)
+    }
+
     /// `SetWormholeTeam`. False when `gate` is not a gate.
     pub(crate) fn set_owner(&mut self, gate: EntityId, owner: Option<PlayerId>) -> bool {
         let Some(g) = self.gates.get_mut(&gate) else { return false };

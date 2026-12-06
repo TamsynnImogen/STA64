@@ -991,3 +991,32 @@ fn stock_a2_gate_removal_releases_a_ship_and_leaves_a_valid_snapshot() {
     assert_eq!(sim.unit(ship).unwrap().pos.y, Fixed::ZERO);
     assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
 }
+
+#[test]
+fn stock_a2_relink_clears_the_first_old_exit_and_routes_to_the_new_one() {
+    use crate::command::WormholeEdit;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (entry, old_exit) = sim.gate_pairs()[0];
+    let new_exit = sim.spawn_def(db.key("fx_gate").unwrap(), PlayerId(255), v(-4000, 2500), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert!(!sim.edit_wormhole(WormholeEdit::Link(entry, ship)));
+    assert_eq!(sim.gate_pairs(), [(entry, old_exit), (old_exit, entry)]);
+    script(&mut sim, WormholeEdit::Link(entry, new_exit));
+    assert_eq!(sim.gate_pairs(), [(entry, new_exit), (new_exit, entry)]);
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(loaded.gate_pairs(), sim.gate_pairs());
+    let send = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    for tick in 0..sta_core::TICK_HZ * 20 {
+        let cmds = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let actual = sim.step(cmds);
+        let copied = loaded.step(cmds);
+        assert_eq!(actual.view.digest, copied.view.digest);
+        if actual.events.iter().any(|event| matches!(event,
+            crate::SimEvent::WormholeTransported { craft, from, to } if (*craft, *from, *to) == (ship, entry, new_exit)))
+        {
+            return;
+        }
+    }
+    panic!("the craft never reached the scripted exit");
+}

@@ -482,7 +482,7 @@ fn seam_gaps_raise_with_a_reason_and_are_counted() {
     let mut rt = runtime(&s);
     let names = [
         "StuffIntoWormhole",
-        "LinkWormholes", "SetWormholeDeleteOnTransport", "LoadCargoShip", "GetNearestShipyard",
+        "SetWormholeDeleteOnTransport", "LoadCargoShip", "GetNearestShipyard",
     ];
     for name in names {
         let err = rt.eval::<()>(&format!("A2.{name}(a, 1)")).expect_err(name).to_string();
@@ -490,6 +490,24 @@ fn seam_gaps_raise_with_a_reason_and_are_counted() {
         assert_eq!(unsupported(&rt, &format!("A2.{name}:")), 1, "{name}");
     }
     assert!(rt.take_commands().is_empty());
+}
+
+#[test]
+fn armada_two_wormhole_link_requires_two_gates() {
+    use sta_sim::command::WormholeEdit;
+
+    let db = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .unit(sta_content::UnitDef::new("gateway", "wormhole_obj"))
+        .unit(sta_content::UnitDef::new("shuttle", "craft")).build().unwrap());
+    let setup = game(&db);
+    let mut sim = Sim::from_setup(&setup);
+    let first = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let second = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("link.lua", "", 3, cfg);
+    let calls = format!("A2.LinkWormholes({}, 0); A2.LinkWormholes({}, {})", first.0, first.0, second.0);
+    rt.eval::<()>(&calls).unwrap();
+    assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second)))]);
 }
 
 #[test]

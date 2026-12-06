@@ -44,7 +44,7 @@ use std::rc::Rc;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, Vec3};
-use sta_sim::command::{Edit, Subsystem};
+use sta_sim::command::{Edit, Subsystem, WormholeEdit};
 use sta_sim::view::UnitFlags;
 
 use super::objects::{handle, integer, live, live_craft};
@@ -91,6 +91,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "Goto",
     "HideObject",
     "ImmediateCloak",
+    "LinkWormholes",
     "Mine",
     "Patrol",
     "PointAt",
@@ -815,7 +816,18 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     // sim rejects a handle that is not a live producer planet.
     table.set("SetPlanetCivPop", float_edit(lua, ctx, "SetPlanetCivPop", "A2.SetPlanetCivPop", Edit::PlanetPopulation)?)?;
     table.set("StuffIntoWormhole", no_data_fn(lua, ctx, "StuffIntoWormhole", "the sim has no wormhole transport edit")?)?;
-    table.set("LinkWormholes", no_data_fn(lua, ctx, "LinkWormholes", "the sim has no wormhole link edit")?)?;
+    let c = ctx.clone();
+    table.set("LinkWormholes", lua.create_function(move |_, args: MultiValue| {
+        let name = "LinkWormholes";
+        let first = handle(name, &args, 2)?;
+        let second = EntityId(integer(name, &args[1])?);
+        let mut ctx = c.borrow_mut();
+        let gate = |id| ctx.alive(id).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj");
+        if gate(first) && gate(second) {
+            edit_feedback::queue(&mut ctx, "A2.LinkWormholes", Edit::Wormhole(WormholeEdit::Link(first, second)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     table.set("SetWormholeDeleteOnTransport", no_data_fn(lua, ctx, "SetWormholeDeleteOnTransport", "the sim has no wormhole transport rules")?)?;
     table.set("LoadCargoShip", no_data_fn(lua, ctx, "LoadCargoShip", "the world view carries no cargo state")?)?;
     table.set("GetNearestShipyard", no_data_fn(lua, ctx, "GetNearestShipyard", "the search's team-bit test and shipyard list are not measured")?)?;

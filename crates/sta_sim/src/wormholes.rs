@@ -112,18 +112,42 @@ impl Sim {
         }
     }
 
-    /// `Edit::Wormhole`: false for an entity that is not an Armada I gate.
+    /// `Edit::Wormhole`: scripted links also accept authored or spawned Armada II gates.
     pub(crate) fn edit_wormhole(&mut self, e: crate::command::WormholeEdit) -> bool {
         use crate::command::WormholeEdit;
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         match e {
-            WormholeEdit::Link(a, b) => a1 && self.wormhole_links.link(a, b),
+            WormholeEdit::Link(a, b) if a1 => self.wormhole_links.link(a, b),
+            WormholeEdit::Link(a, b) => self.relink_a2_wormholes(a, b),
             WormholeEdit::Team(gate, team) => a1 && self.wormhole_links.set_owner(gate, team),
             WormholeEdit::Travel(team, on) => {
                 self.wormhole_links.set_travel(team, on);
                 true
             }
         }
+    }
+
+    fn relink_a2_wormholes(&mut self, a: EntityId, b: EntityId) -> bool {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false; };
+        let live_gate = |id| self.units.get(id).is_some_and(|unit| {
+            !unit.flags.contains(UnitFlags::DYING) && db.unit(unit.def).is_some_and(|def| def.class.0 == WORMHOLE_CLASS)
+        });
+        if !live_gate(a) || !live_gate(b) { return false; }
+        if self.wormhole_links.gates().next().is_none() {
+            // Keep the pair inferred from a legacy map before inserting explicit links.
+            // Temporary transwarp gates keep their own lifecycle.
+            let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
+            for (gate, partner) in self.gate_pairs().into_iter().filter(|(gate, partner)| {
+                !temporary.contains(gate) && !temporary.contains(partner)
+            }) {
+                self.wormhole_links.track(gate);
+                self.wormhole_links.track(partner);
+                self.wormhole_links.set_partner(gate, Some(partner));
+            }
+        }
+        self.wormhole_links.track(a);
+        self.wormhole_links.track(b);
+        self.wormhole_links.relink_a2(a, b)
     }
 
     /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I gates by
