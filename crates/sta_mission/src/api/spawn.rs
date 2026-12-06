@@ -173,6 +173,12 @@ pub(super) fn default_mine_node(c: &Ctx, actor: &EntityRef) -> Option<EntityRef>
 
 /// [`queue_spawn_any_class`] with the rule of `Entity.add` on what the neutral owner may hold.
 pub(super) fn queue_spawn(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3) -> Result<EntityRef, &'static str> {
+    queue_spawn_facing(c, odf, owner, pos, (Fixed::ZERO, Fixed::ONE))
+}
+
+pub(super) fn queue_spawn_facing(
+    c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed),
+) -> Result<EntityRef, &'static str> {
     // Neutral is the owner of what no team plays: resources and the map's
     // fixtures (props: gates, wormholes, background objects), as the core
     // classifies them (explicit resource metadata counts as a resource). Craft
@@ -185,7 +191,7 @@ pub(super) fn queue_spawn(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Ve
     {
         return Err("Entity.add neutral ownership requires a resource or a prop definition");
     }
-    queue_spawn_any_class(c, odf, owner, pos)
+    queue_spawn_at(c, odf, owner, pos, heading, None)
 }
 
 /// Queue a spawn for a player or the neutral owner, whatever the definition's class. Armada I's

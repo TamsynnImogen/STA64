@@ -491,33 +491,36 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     .filter(|p| p.is_player() || *p == sta_sim::world::NEUTRAL)
                     .ok_or_else(|| mlua::Error::runtime("A2.BuildObject requires a valid team number"))?
             };
-            let pos: Vec3 = if args.len() == 4 {
+            let (pos, heading) = if args.len() == 4 {
                 let path = text(name, &args, 2)?.ok_or_else(|| bad(name, 2, "a path name"))?;
                 let index = signed(name, &args, 3)?;
                 match path_point(lua, &c, name, &path, index, false)? {
-                    Some((x, y, z)) => to_vec3(x, y, z),
+                    Some((x, y, z)) => (to_vec3(x, y, z), (Fixed::ZERO, Fixed::ONE)),
                     None => return Ok(Value::Integer(0)),
                 }
             } else {
                 let reference = EntityId(integer(name, &args[2])?);
-                let offset = [number(name, &args, 3)?, number(name, &args, 4)?, number(name, &args, 5)?];
-                if offset != [0.0; 3] {
-                    return Err(mlua::Error::runtime(
-                        "A2.BuildObject: a non-zero offset from an object needs the object's rotation convention (not measured)",
-                    ));
-                }
+                let offset = to_vec3(number(name, &args, 3)?, number(name, &args, 4)?, number(name, &args, 5)?);
                 let c = c.borrow();
-                let unit = c.alive(reference).ok_or_else(|| {
-                    mlua::Error::runtime(format!("A2.BuildObject: object {} is not alive", reference.0))
-                })?;
-                unit.pos
+                let pending = pending_spawn(lua, reference.0);
+                let Some(unit) = c.alive(reference).or_else(|| pending.as_ref().map(|handle| &handle.hint)) else {
+                    return Ok(Value::Integer(0));
+                };
+                // Native Armada II transforms the offset by the reference
+                // entity and points the new unit back at the reference (static).
+                let origin = c.placed(unit.id, unit.pos);
+                let (hx, hz) = unit.heading;
+                let dx = offset.x * hz + offset.z * hx;
+                let dz = offset.z * hz - offset.x * hx;
+                let pos = Vec3 { x: origin.x + dx, y: origin.y + offset.y, z: origin.z + dz };
+                (pos, sta_sim::world::unit_heading((-dx, -dz)))
             };
             let mut cx = c.borrow_mut();
             let Some(key) = cx.content.as_ref().and_then(|db| db.key(stem(&odf))) else {
                 cx.unsupported(&format!("A2.BuildObject: unknown ODF '{odf}'"));
                 return Ok(Value::Integer(0));
             };
-            let queued = spawn::queue_spawn(&mut cx, key, owner, pos).map_err(mlua::Error::runtime)?;
+            let queued = spawn::queue_spawn_facing(&mut cx, key, owner, pos, heading).map_err(mlua::Error::runtime)?;
             let EntityRef::Spawn(handle) = queued else {
                 return Err(mlua::Error::runtime("A2.BuildObject: spawn was not queued"));
             };

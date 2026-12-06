@@ -154,6 +154,19 @@ fn a_pending_build_token_keeps_raising_in_the_dead_handle_calls_and_blocks_an_en
 /// #1445: the health of a `BuildObject` token whose object is not spawned yet is the hull the
 /// object is built with; the read is no gap, so a later end stands.
 #[test]
+fn spawn_offsets_follow_the_reference_heading_and_face_it() {
+    let mut s = scene();
+    let reference = s.ids[1];
+    let b = s.view.units.iter_mut().find(|unit| unit.id == reference).unwrap();
+    b.heading = (Fixed::ONE, Fixed::ZERO);
+    let mut rt = runtime(&s);
+    assert_eq!(rt.eval::<bool>("return A2.BuildObject('fx_cruiser', 0, b, 25, 13, 0) > 0").unwrap(), true);
+    let commands = rt.take_commands();
+    assert!(matches!(&commands[..], [Command { kind: CommandKind::Edit(Edit::SpawnRequest { pos, heading, .. }), .. }]
+        if *pos == Vec3::from_f32([100.0, 13.0, -25.0]) && *heading == (Fixed::ZERO, Fixed::ONE)), "{commands:?}");
+}
+
+#[test]
 fn same_step_type_and_speed_queries_can_order_a_newly_built_ship() {
     let db = Arc::new(fake::db());
     let mut sim = Sim::from_setup(&game(&db));
@@ -263,8 +276,7 @@ fn build_object_edge_cases() {
     assert!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 1, b, 0, 0, 0)").unwrap() >= i64::from(super::TOKEN_BASE));
     let spawned = rt.take_commands();
     assert!(matches!(&spawned[0].kind, CommandKind::Edit(Edit::SpawnRequest { pos, .. }) if *pos == Vec3::from_f32([100.0, 0.0, 0.0])));
-    assert!(rt.eval::<()>("A2.BuildObject('fx_cruiser', 1, b, 1, 0, 0)").is_err());
-    assert!(rt.eval::<()>("A2.BuildObject('fx_cruiser', 1, 999999, 0, 0, 0)").is_err());
+    assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 1, 999999, 0, 0, 0)").unwrap(), 0);
     // Bad shapes.
     for bad in ["", "'fx_cruiser', 0", "'fx_cruiser', 0, 'P'", "nil, 0, 'P', 0", "'fx_cruiser', 9, 'P', 0", "'fx_cruiser', 0, 'P', 'x'"] {
         assert!(rt.eval::<()>(&format!("A2.BuildObject({bad})")).is_err(), "{bad}");
