@@ -129,7 +129,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 79 appends spent ammunition and current resupply weapon targets.
 /// Format 80 appends Armada II gates set to delete entering craft.
 /// Format 81 appends the gates that expire after closing.
-pub const FORMAT_VERSION: u16 = 82;
+/// Format 82 appends the craft held inside Armada II wormholes.
+/// Format 83 appends stock Armada II colony pods in flight and ships descending to a planet.
+pub const FORMAT_VERSION: u16 = 83;
+const PRE_COLONY_FLIGHT_FORMAT: u16 = 82;
 const PRE_WORMHOLE_STUFF_FORMAT: u16 = 81;
 const PRE_WORMHOLE_EXPIRY_FORMAT: u16 = 80;
 const PRE_WORMHOLE_DELETE_FORMAT: u16 = 79;
@@ -245,7 +248,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -726,6 +729,7 @@ impl Sim {
         let expiring_gates: Vec<EntityId> = self.wormhole_links.expiring_gates().collect();
         out.extend(postcard::to_allocvec(&expiring_gates).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_transit.stuffed).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.colonies.flight_record()).expect("snapshot serialises"));
         out
     }
 
@@ -1006,6 +1010,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (colony_flights, rest): (crate::colony::Flights, _) = if format > PRE_COLONY_FLIGHT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         if !script_paused && !held_orders.is_empty() {
             return Err(SnapshotError::Corrupt("orders held without a pause".into()));
         }
@@ -1213,6 +1222,7 @@ impl Sim {
             |id| content.as_deref().zip(units.get(id)).and_then(|(db, u)| db.unit(u.def)).is_some_and(|d| d.planet_role == Some(sta_content::PlanetRole::Producer)),
         ).ok_or_else(|| corrupt("colony rows"))?;
         colonies.restore_beams(colony_beams, &units, content.as_deref(), clock).ok_or_else(|| corrupt("colonizing beams"))?;
+        colonies.restore_flights(colony_flights, &units, content.as_deref()).ok_or_else(|| corrupt("colony flights"))?;
         let transports = crate::combat::boarding::Transports::from_rec(transport_rec, |id| units.contains(id)).ok_or_else(|| corrupt("transport rows"))?;
         let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, clock)
             .ok_or_else(|| SnapshotError::Corrupt("invalid station recrew record".into()))?;

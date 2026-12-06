@@ -25,16 +25,16 @@
 //!
 //! **Pods.** The first pod leaves at once, then one per `shotDelay` of the
 //! launcher; its payload is `min(colonists left, partySize)`, taken from the
-//! ship at launch. It lands at once (flight time: not measured) when the
-//! planet is unowned or the ship's: population becomes
+//! ship at launch. Stock Armada II's pods fly toward the planet's surface,
+//! slowing inside the ordnance's orbit range. On contact with an eligible planet,
+//! population becomes
 //! `clamp(population + payload, 0, cap)` with `cap` the `cfgPOP_` of the
 //! planet's level. Done when population reaches the cap or fewer than one
 //! colonist is left: the planet changes owner to the ship's owner if it
 //! differs (the shared guarded transfer, so crew capacity follows) and the ship
-//! is consumed (landing spiral duration: not measured, so it goes at once).
-//! Not implemented, with the reason: the ship's crew moves to the planet
-//! (planets have no crew pool in the sim). See `beam` for stock Armada II's
-//! cleansing and colonizing beams.
+//! descends before it leaves the world. Its crew joins the planet's garrison
+//! when the descent begins. See `beam` for stock Armada II's cleansing and
+//! colonizing beams.
 //!
 //! **Interrupts.** Stop while colonizing: population becomes
 //! `max(population at order start, population - colonists launched)` and the
@@ -67,8 +67,10 @@ use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
 
 mod beam;
+mod pod;
 pub use beam::can_cleanse;
 pub(crate) use beam::BeamTransfersRec;
+pub(crate) use pod::Flights;
 
 /// The 0.2 of the growth rule and the 0.1 of the damage rule, as exact 32.32 values
 /// (the bits `from_f64` gives; a test pins that, so no digest moves).
@@ -113,6 +115,7 @@ pub(crate) struct Pod {
     pub orbit_range: Fixed,
     /// Ticks between pods.
     pub delay: Tick,
+    pub speed: Fixed,
 }
 
 /// A pod ship's numbers: class `colony` whose first weapon's ordnance is a
@@ -123,7 +126,8 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     }
     let w = db.weapon(def.hardpoints.first()?.weapon.key)?;
     let c = w.colonize?;
-    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1) })
+    let speed = if db.profile() == sta_content::Profile::Sta2Classic { w.shot_speed } else { Fixed::ZERO };
+    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
 }
 
 /// Whether a unit definition is a pod colony ship.
@@ -152,6 +156,13 @@ pub struct Colonies {
     planets: BTreeMap<EntityId, PlanetRow>,
     ships: BTreeMap<EntityId, ShipProc>,
     beams: BTreeMap<EntityId, beam::Transfer>,
+    flights: pod::Flights,
+}
+
+enum PodStep {
+    Waiting,
+    Launched(Fixed),
+    Complete,
 }
 
 /// What the view shows of one planet row.
@@ -196,13 +207,15 @@ fn isqrt(n: u128) -> u128 {
     }
 }
 
-/// XZ distance in 128-bit arithmetic, so map-sized separations do not wrap the
-/// 32.32 multiply (the review of this package found the naive form overflowing
-/// above about 46 000 units).
-fn flat(a: Vec3, b: Vec3) -> Fixed {
-    let (dx, dz) = (i128::from(a.x.to_bits()) - i128::from(b.x.to_bits()), i128::from(a.z.to_bits()) - i128::from(b.z.to_bits()));
-    let d = isqrt((dx * dx + dz * dz) as u128);
+/// Distance in 128-bit arithmetic so map-sized separations cannot wrap a 32.32 square.
+fn distance(a: Vec3, b: Vec3) -> Fixed {
+    let square = |a: Fixed, b: Fixed| (i128::from(a.to_bits()) - i128::from(b.to_bits())).unsigned_abs().pow(2);
+    let d = isqrt(square(a.x, b.x).saturating_add(square(a.y, b.y)).saturating_add(square(a.z, b.z)));
     Fixed::from_bits(i64::try_from(d).unwrap_or(i64::MAX))
+}
+
+fn flat(a: Vec3, b: Vec3) -> Fixed {
+    distance(a, Vec3 { y: a.y, ..b })
 }
 
 /// The ship is close enough to start: centre distance at most
@@ -281,7 +294,7 @@ pub(crate) fn cancelled_population(at_start: Fixed, now: Fixed, launched: Fixed)
 
 impl Colonies {
     pub fn is_empty(&self) -> bool {
-        self.planets.is_empty() && self.ships.is_empty()
+        self.planets.is_empty() && self.ships.is_empty() && self.flights.is_empty()
     }
 
     pub fn row(&self, planet: EntityId) -> Option<&PlanetRow> {
@@ -302,10 +315,12 @@ impl Colonies {
     fn end_process_keeping(&mut self, ship: EntityId, cancel: bool, keep_row: bool) {
         self.beams.remove(&ship);
         let Some(p) = self.ships.remove(&ship) else { return };
+        let pending = if keep_row { Fixed::ZERO } else { self.flights.remove_pods(ship) };
         let Some(row) = self.planets.get_mut(&p.planet).filter(|r| r.colonizer == Some(ship)) else { return };
         row.colonizer = None;
+        let landed = p.colonists_at_start - p.colonists_left - pending;
         if cancel {
-            row.population = cancelled_population(p.population_at_start, row.population, p.colonists_at_start - p.colonists_left);
+            row.population = cancelled_population(p.population_at_start, row.population, landed);
         }
         // An order that made the row and ends with nobody landed (no pod left the ship,
         // or Stop took them all back) leaves no row behind: a row would keep the
@@ -313,7 +328,7 @@ impl Colonies {
         // would neutralise an owned planet that had none. Pods that landed and were
         // later killed by damage are not "nobody landed": the row stays, and a
         // completed order never removes it.
-        let nobody_landed = cancel || p.colonists_left == p.colonists_at_start;
+        let nobody_landed = cancel || landed <= Fixed::ZERO;
         if p.made_row && !keep_row && nobody_landed && self.planets.get(&p.planet).is_some_and(|r| r.population <= Fixed::ZERO && r.colonizer.is_none()) {
             self.planets.remove(&p.planet);
         }
@@ -326,28 +341,32 @@ impl Colonies {
         // Ships on their way to a planet without a row end too, so no order names a dead id.
         self.ships.retain(|_, p| p.planet != id);
         self.beams.retain(|ship, _| self.ships.contains_key(ship));
+        self.flights.remove_entity(id);
     }
 
-    /// One pod, when it is time. True when the ship is done.
-    pub(crate) fn fire(&mut self, ship: EntityId, tick: Tick, pod: Pod, cap: Fixed, admit: impl FnOnce() -> bool) -> bool {
-        let Some(p) = self.ships.get_mut(&ship) else { return false };
-        let Some(row) = self.planets.get_mut(&p.planet) else { return false };
+    /// Take the payload from the launcher when a pod leaves.
+    fn fire(&mut self, ship: EntityId, tick: Tick, pod: Pod, cap: Fixed, admit: impl FnOnce() -> bool) -> PodStep {
+        let Some(p) = self.ships.get_mut(&ship) else { return PodStep::Waiting };
+        let Some(row) = self.planets.get_mut(&p.planet) else { return PodStep::Waiting };
         let done = |row: &PlanetRow, p: &ShipProc| row.population >= cap || p.colonists_left < Fixed::ONE;
         if done(row, p) {
-            return true;
+            return PodStep::Complete;
         }
         if tick < p.next_launch {
-            return false;
+            return PodStep::Waiting;
         }
         let payload = pod_payload(p.colonists_left, pod.party);
         if payload <= Fixed::ZERO {
-            return true;
+            return PodStep::Complete;
         }
-        if !admit() { return false; }
+        if !admit() { return PodStep::Waiting; }
         p.colonists_left = p.colonists_left - payload;
-        row.population = (row.population + payload).max(Fixed::ZERO).min(cap);
         p.next_launch = tick + pod.delay;
-        done(row, p)
+        if pod.speed > Fixed::ZERO {
+            return PodStep::Launched(payload);
+        }
+        row.population = (row.population + payload).max(Fixed::ZERO).min(cap);
+        if done(row, p) { PodStep::Complete } else { PodStep::Waiting }
     }
 
     /// Whether the planet has a population row (its hull damage costs people).
@@ -421,7 +440,7 @@ impl Colonies {
             && ships.iter().all(|(&id, p)| {
                 exists(id) && exists(p.planet) && producer(p.planet) && (!p.active || planets.get(&p.planet).is_some_and(|r| r.colonizer == Some(id)))
             });
-        ok.then_some(Colonies { planets, ships, beams: BTreeMap::new() })
+        ok.then_some(Colonies { planets, ships, ..Colonies::default() })
     }
 
     /// A sample with a planet row and an active colonizing ship (digest pin).
@@ -457,6 +476,7 @@ impl Colonies {
             h.u64(u64::from(p.made_row));
         }
         self.hash_beams(h);
+        self.flights.hash_into(h);
     }
 }
 
@@ -504,7 +524,7 @@ impl Sim {
             .iter()
             .copied()
             .filter(|&id| {
-                !self.production.is_welding(id)
+                !self.production.is_welding(id) && !self.colonies.flights.is_landing(id)
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         u.orderable()
                             && (!player.is_player() || u.owner == player)
@@ -593,6 +613,7 @@ impl Sim {
     /// A craft changed owner: its colonization ends.
     pub(crate) fn colonies_craft_transferred(&mut self, id: EntityId) {
         self.colonies.end_process(id, false);
+        self.colonies.flights.discard_ship(id);
     }
 
     /// One tick of every colony ship, then every planet.
@@ -602,6 +623,7 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         let Some(rules) = db.rules().population().copied() else { return };
+        self.step_colony_flights(&db, &rules);
         self.step_colony_ships(&db, &rules);
         self.step_colony_planets(&db, &rules);
     }
@@ -623,9 +645,11 @@ impl Sim {
                 self.colonies.end_process(id, false);
                 continue;
             };
-            if !in_colonize_range(flat(spos, ppos), pod.orbit_range, pr, sr) {
+            let range = if pod.speed > Fixed::ZERO { distance(spos, ppos) } else { flat(spos, ppos) };
+            if !in_colonize_range(range, pod.orbit_range, pr, sr) {
                 if !has_target {
-                    let to = approach_point(ppos, spos, heading, pr, sr, pod.orbit_range);
+                    let mut to = approach_point(ppos, spos, heading, pr, sr, pod.orbit_range);
+                    if pod.speed > Fixed::ZERO { to.y = ppos.y; }
                     self.set_target(id, Some(to));
                     self.movement.clear_waypoints(id);
                 }
@@ -657,14 +681,20 @@ impl Sim {
             // While it launches pods the ship circles the planet (read from the executable, static).
             let to = orbit_point(ppos, spos, pod.orbit_range + pr, turn);
             self.set_target(id, to);
-            if self.colonies.fire(id, self.clock, pod, rules.cap(level), || {
+            let step = self.colonies.fire(id, self.clock, pod, rules.cap(level), || {
                 let Some(ship) = self.units.get(id) else { return false; };
                 let Some(def) = db.unit(ship.def) else { return false; };
                 let Some(weapon) = def.hardpoints.first().and_then(|hp| db.weapon(hp.weapon.key)) else { return false; };
                 (!db.rules().custom_fire_arcs() || weapon.custom_arc.is_none_or(|arc| arc.allows(ship.heading, ship.pos, ppos)))
                     && self.weapons.ammunition.spend(ship, def, weapon.ammunition_cost)
-            }) {
-                self.finish_colonization(id, proc.planet, owner, powner);
+            });
+            match step {
+                PodStep::Launched(payload) => self.colonies.flights.launch(id, proc.planet, owner, spos, payload),
+                PodStep::Complete if pod.speed > Fixed::ZERO => {
+                    self.begin_colony_landing(id, proc.planet, owner, powner, distance(spos, ppos) - pr, rules);
+                }
+                PodStep::Complete => self.finish_colonization(id, proc.planet, owner, powner),
+                PodStep::Waiting => {}
             }
         }
     }
