@@ -4,7 +4,7 @@ import starlight from '@astrojs/starlight';
 
 // GitHub Pages project hosting: https://<owner>.github.io/STA64/
 // Override for forks or a custom domain: HANDBOOK_SITE, HANDBOOK_BASE.
-const site = process.env.HANDBOOK_SITE ?? 'https://sta64.github.io';
+const site = process.env.HANDBOOK_SITE ?? 'https://tamsynnimogen.github.io';
 const base = process.env.HANDBOOK_BASE ?? '/STA64/';
 
 const section = (label, directory) => ({ label, items: [{ autogenerate: { directory } }] });
