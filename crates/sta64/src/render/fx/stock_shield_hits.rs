@@ -456,6 +456,10 @@ pub(super) fn collect_hits(
             continue;
         }
         let Some(unit) = link.curr().unit(*target) else { continue };
+        // No cap for a craft that is dying: its shield drawing ends when the explosion starts.
+        if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
+            continue;
+        }
         let a1 = content.0.unit(unit.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
         let flash = a1_flash(&content.0, link.curr(), unit, *weapon, hull.to_f32());
         if absorbed <= 0.0 && !flash {
@@ -573,7 +577,8 @@ pub(super) fn update_caps(
     let alpha = clock.alpha();
     for (e, mut cap, mut tf, mut vis, visual) in &mut caps {
         // Its target gone, or its life run out (a hard cut): it ends.
-        let body = ctx.body(&link, cap.target, alpha, &offsets, None).filter(|_| cap_live(now, cap.born, cap.life));
+        let dying = link.curr().unit(cap.target).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING));
+        let body = ctx.body(&link, cap.target, alpha, &offsets, None).filter(|_| cap_live(now, cap.born, cap.life) && !dying);
         let Some(body) = body else {
             cmds.entity(e).try_despawn();
             continue;
