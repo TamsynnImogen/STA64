@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod geometry;
 pub mod bubble;
 pub mod marker;
+pub mod range;
 pub mod extras;
 pub mod readout;
 pub mod systems;
@@ -145,7 +146,7 @@ impl Plugin for OverlaysPlugin {
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient, update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, systems::sync_icons, count)
+                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient, update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
