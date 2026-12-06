@@ -1171,7 +1171,7 @@ fn draw_panel(
     let stock = art_node.map(|a| a.0);
     let s = strings.as_deref();
     let l = &layout;
-    let [px, py, pw, ph] = l.panel;
+    let [_, _, pw, ph] = l.panel;
     let pct = |v: f32, of: f32| Val::Percent(v / of * 100.0);
     let at = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: pct(r[0], pw), top: pct(r[1], ph), width: pct(r[2], pw), flex_direction: FlexDirection::Column, ..default() };
     // A box on a cfg rectangle, its content kept at the box's left edge and vertically centred.
@@ -1199,7 +1199,8 @@ fn draw_panel(
     let header_colour = l.header_colour.unwrap_or(summary_colour);
     let text_colour = l.text_colour.unwrap_or(theme.text);
     let ok = fixed(s, &l.ok_text, "OK");
-    let frac = if stock.is_some() { op::panel_fractions(l.canvas, l.panel, aspect, fit) } else { [px / l.canvas.0, py / l.canvas.1, pw / l.canvas.0, ph / l.canvas.1] };
+    // The plain fallback sits where the art would: fitted to the window like the cfg's canvas, not stretched across it.
+    let frac = op::panel_fractions(l.canvas, l.panel, aspect, fit);
     let mut panel = commands.spawn((
         PanelRoot,
         Node { position_type: PositionType::Absolute, left: Val::Percent(frac[0] * 100.0), top: Val::Percent(frac[1] * 100.0), width: Val::Percent(frac[2] * 100.0), height: Val::Percent(frac[3] * 100.0), ..default() },
