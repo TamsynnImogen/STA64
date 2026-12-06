@@ -8,6 +8,8 @@ sources:
   - crates/sta_content/src/json5.rs
   - crates/sta64/src/editor/mod.rs
   - docs/MAP_CONFINEMENT.md
+  - crates/sta_sim/src/boundary.rs
+  - crates/sta_content/src/confinement.rs
   - docs/START_HELPERS.md
   - docs/PLANET_ROLES.md
 adr:
@@ -79,13 +81,13 @@ textures) still come from the parent.
 
 ## What is not finished
 
-- **Map confinement.** ODF keys `STA64_mapConfinement`, `STA64_mapConfinementInitial`,
+- **Map confinement.** Implemented: the simulation keeps units inside the map
+  and enforces it in movement (`crates/sta_sim/src/boundary.rs`). The ODF keys
+  `STA64_mapConfinement`, `STA64_mapConfinementInitial`,
   `STA64_mapConfinementRearm`, `STA64_mapConfinementInset` and
-  `STA64_mapConfinementUpperEpsilon` are read by the content loader. The
-  repository's design note describes confinement as a staged proposal: the
-  geometry operation is specified first, and movement integration follows.
-  Do not rely on units being kept inside the map yet. See
-  `docs/MAP_CONFINEMENT.md`.
+  `STA64_mapConfinementUpperEpsilon` set the rules per unit
+  (`crates/sta_content/src/confinement.rs`), and a mission script can place a
+  unit back on the map with `forceOntoMap`. See `docs/MAP_CONFINEMENT.md`.
 - **Map editor.** A local map editor lives in the client with a palette, an
   inspector and map settings, and works on the running view. It is incomplete.
   :::note[Unverified]

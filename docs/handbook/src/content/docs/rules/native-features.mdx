@@ -84,9 +84,14 @@ Status of the work behind the switches:
 
 - A switch existing in the code does not mean the behaviour is finished.
   `docs/NATIVE_FEATURES.md` keeps a status per behaviour (`todo`, `wip`,
-  `done`). At the time of writing most rows were still marked `todo` there,
-  while several switches are already read by the simulation. Check that file,
-  or try the switch in a test match, before relying on one.
+  `partial`, `done`). A row marked "switch only" means the switch is parsed but
+  no code reads it yet: this holds today for `weapon_damage_controls`,
+  `energy_systems`, `turrets` (in the simulation), `officer_capacity`,
+  `multi_yard_builds`, `construction_rigs`, `upgrade_pods`, `hybrid_yards`,
+  `collective_xp`, `breeders`, `squadrons`, `station_rotation`, `wreckage` and
+  `craft_identity`. `fire_arcs` is parsed per ODF but the simulation does not
+  read it. The switches `directional_shields`, `team_change_weapons`,
+  `point_defense_cycles`, `pay_on_queue` and `a1_compat` do change behaviour.
 - Native features that are done or in progress according to that file include
   the mod chain, the FPQ archive reader, Star Trek: Legacy model loading
   (M3D), Armada II and Fleet Operations BZN maps (partial), pre-match
@@ -94,7 +99,4 @@ Status of the work behind the switches:
   planned on a new protocol; wire compatibility with the original multiplayer
   is not a goal.
 
-:::note[Unverified]
-Which switches the simulation reads today, and the exact default of each per
-profile, was not checked switch by switch for this page.
-:::
+The per-profile defaults are pinned by tests in `crates/sta_content/src/profile.rs`.

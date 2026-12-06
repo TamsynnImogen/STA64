@@ -116,12 +116,10 @@ Rules for what a file may reference:
 ### M3D
 
 M3D files of versions 1.93 to 2.06 load, with their node hierarchy. LOD control
-nodes and the light payload are kept in the model as typed nodes. The loader's
-own notes say it keeps the finest-LOD presentation and keeps authored lights as
-data without claiming light parity (`docs/M3D_NODE_SUPPORT.md`, written before
-later render work; the current state of LOD switching inside a model was not
-re-checked). Other `.m3d` files of the same family (chunk-material or database
-files) are not whole models and are not read as one.
+nodes and the light payload are kept in the model as typed nodes. The client
+always draws the finest LOD branch: distance-based LOD switching and light
+playback are not implemented (`docs/M3D_NODE_SUPPORT.md`). Other `.m3d` files of the same family
+(chunk-material or database files) are not whole models and are not read as one.
 
 ### Where model parts are named
 

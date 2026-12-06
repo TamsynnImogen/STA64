@@ -116,10 +116,9 @@ dependencies and `load.after` / `load.before` hints. `sta_vfs::order` turns
 these into one order, rejects missing dependencies, wrong versions, id clashes
 and loops, and for legacy mods gives exactly the `ParentMod` chain.
 
-:::note[Unverified]
-The code that launches the game mounts the `ParentMod` chain and checks a
-manifest's `engine` requirement. I found no caller of the full manifest load
-order outside tests, so `dependencies` and `load` hints may not yet affect a
-normal launch. There is no load-order editor in v1.
+:::caution
+Launching mounts the `ParentMod` chain and checks a manifest's `engine`
+requirement. `dependencies` and `load` hints are not applied yet (the resolver
+runs only in tests). There is no load-order editor in v1.
 :::
 

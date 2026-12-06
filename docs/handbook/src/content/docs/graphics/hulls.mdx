@@ -129,8 +129,6 @@ interface comments; its renderer's shader is not available. Do not expect
 pixel equality with the extension.
 :::
 
-:::note[Unverified]
-Ordinary weapon hits do not yet cause subsystem damage in the simulation, and
-yards do not yet repair the pools, so these effects show with scripted or
-test damage until those packages land (`docs/HULL_CUSTOMIZATION.md`).
-:::
+Ordinary weapon hits cause subsystem damage only under the `crew_loss_on_hit`
+switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
+`docs/HULL_CUSTOMIZATION.md`.

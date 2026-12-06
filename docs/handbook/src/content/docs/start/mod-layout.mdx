@@ -160,10 +160,9 @@ before = []
 - Legacy versions (such as `4.0Z`) are kept as text; a requirement other than
   `*` on such a mod cannot be checked and fails.
 
-:::note[Unverified]
-`dependencies` and `load` are resolved by library code (`sta_vfs::order`) and
-tested there; I found no use of them when the game mounts a mod, which follows
-`ParentMod`.
+:::caution
+The game does not apply `dependencies` or `load` yet. `sta_vfs::order` resolves
+them in tests only; mounting follows the `ParentMod` chain.
 :::
 
 ### Layered files

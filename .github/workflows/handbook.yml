@@ -21,6 +21,8 @@ concurrency:
   group: handbook-pages
   cancel-in-progress: false
 
+# Deploying needs GitHub Pages enabled with "GitHub Actions" as the source and
+# the repository variable HANDBOOK_PAGES set to true; until then main only builds.
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,14 +38,14 @@ jobs:
       - run: npm run build
         working-directory: docs/handbook
       - uses: actions/configure-pages@v5
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.HANDBOOK_PAGES == 'true'
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.HANDBOOK_PAGES == 'true'
         with:
           path: docs/handbook/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && vars.HANDBOOK_PAGES == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:

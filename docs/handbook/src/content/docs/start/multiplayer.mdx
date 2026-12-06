@@ -52,11 +52,9 @@ values, for example the `RTS_CFG.h` entry and its value on each side. For
 geometry the refusal names the unit and the differing value. Replays record the
 lineage and pack names.
 
-:::note[Unverified]
-The digest, the key-naming refusal and the pack list are in the code. ADR 0004
-extends the geometry value (SIM-32); I did not check that every part of the
-geometry value is in the digest yet, nor how the refusal reads on screen.
-:::
+Collision geometry is part of the digest (one `geometry:<unit>` key per unit),
+and the refusal names the first differing key. The archive `content_hash` is not
+part of the handshake.
 
 ## Advice for mod authors
 

@@ -51,8 +51,9 @@ active language, which defaults to `english`.
 - **Not in v1:** overlays of the game's string table by key, markup in strings,
   Markdown, and tags for font size, links or images.
 
-:::note[Unverified]
-How a player selects a language other than `english` was not found in the code,
-and the list of keys STA64 uses is not published yet; the surest way to find a key
-is to read the English text as it appears in the game.
+:::caution
+Nothing selects a language other than `english` yet: no option, flag or setting
+changes the `Language` resource (`crates/sta64/src/ui/i18n.rs`). The list of keys
+STA64 uses is not published; the surest way to find a key is to read the English
+text as it appears in the game.
 :::

@@ -92,9 +92,8 @@ file of a parent mod or the base game.
 - A mod's manifest or `info.ini` may live inside its root `.sta`; a loose copy
   wins.
 
-:::note[Unverified]
-`docs/STA_ARCHIVE.md` still says "draft, nothing is implemented yet"; the code
-for reading, writing, signing and the tool exists. I did not check whether the
-`pack` command can write whiteout entries (the library writer can). Whether the
-game checks signatures at mount time is also unverified: `sta.rs` says it does not.
+:::caution
+The game does **not** check a `.sta` signature when it mounts the archive; only
+`sta-archive verify` and `info` do. `sta-archive pack` writes no whiteout
+entries; the library writer and the mount support them.
 :::
