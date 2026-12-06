@@ -6,17 +6,20 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
+use sta_content::{ContentDb, Profile, UnitDef};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
 use crate::combat::targeting::{self, Derelicts};
-use crate::command::{AlertState, SpecialWeaponPolicy, Subsystem, Target};
+use crate::command::{AlertState, SpecialWeaponPolicy, Target};
 use crate::orders::Job;
 use crate::relations::Diplomacy;
 use crate::setup::{Control, GameSetup};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
+
+mod utility;
+use utility::{Situation, distance, hull_ratio};
 
 const DEFAULT_INTERVAL: Fixed = Fixed::from_int(5);
 const DEFAULT_READY: Tick = 5 * TICK_HZ as Tick;
@@ -177,32 +180,6 @@ impl Teams {
     }
 }
 
-fn distance(a: Vec3, b: Vec3) -> Fixed {
-    let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
-
-fn shield_ratio(unit: &Entity) -> Fixed {
-    if unit.shields.max > Fixed::ZERO { unit.shields.now[0] / unit.shields.max } else { Fixed::ZERO }
-}
-
-struct Situation<'a> {
-    caster: &'a Entity,
-    enemies: Vec<&'a Entity>,
-    allies: Vec<&'a Entity>,
-}
-
-impl Situation<'_> {
-    fn enemies_in(&self, range: Fixed) -> impl Iterator<Item = &Entity> {
-        self.enemies.iter().copied().filter(move |target| distance(self.caster.pos, target.pos) <= range)
-    }
-
-    fn ally_support(&self, range: Fixed) -> impl Iterator<Item = &Entity> {
-        std::iter::once(self.caster).chain(self.allies.iter().copied())
-            .filter(move |target| distance(self.caster.pos, target.pos) <= range)
-    }
-}
-
 impl Sim {
     pub(crate) fn edit_special_weapon_policy(&mut self, seat: PlayerId, policy: SpecialWeaponPolicy) -> bool {
         if !valid_seat(seat) || !self.content.as_deref().is_some_and(supported) {
@@ -232,7 +209,7 @@ impl Sim {
                 && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. }));
         }
         if self.switches.get(unit.id).special_forces
-            || matches!(job, Some(Job::AttackPoint { .. } | Job::StandDown | Job::Scout { .. }))
+            || matches!(job, Some(Job::StandDown | Job::Scout { .. }))
         {
             return false;
         }
@@ -253,7 +230,7 @@ impl Sim {
                 self.automatic_a2_utility(db, combat, weapon, data, dip)
                     .filter(|_| self.ready_automatic_a2(db, caster, def, weapon, slot))
             } else if let Some(data) = weapon.a1_special {
-                self.automatic_a1_utility(combat, weapon, data)
+                self.automatic_a1_utility(db, combat, weapon, data)
                     .filter(|_| self.ready_automatic_a1(db, caster, def, weapon, data, slot))
             } else {
                 None
@@ -341,27 +318,54 @@ impl Sim {
         for (id, bypass) in casters {
             let Some(caster) = self.units.get(id) else { continue };
             let Some(def) = db.unit(caster.def) else { continue };
+            // Armada II assesses the larger of its scan and regular weapon
+            // ranges. The separate 750-unit limit applies to high autonomy
+            // outside an active attack (static executable).
+            let scan = if armada_two {
+                def.sensor.max(crate::movement::approach::attack_range(db, def).unwrap_or(Fixed::ZERO))
+            } else {
+                Fixed::from_int(750)
+            };
+            let attacking = self.weapons.attack_of(id).is_some()
+                || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }));
             let seen = sight.iter().find(|(owner, _)| *owner == caster.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
-            let nearby = self.units.iter().filter(|target| target.id != id && target.hull[0] > Fixed::ZERO
-                && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
-                && hidden.binary_search(&target.id).is_err() && !self.wormhole_transit.is_stuffed(target.id));
+            let nearby = self.units.iter().filter(|target| {
+                target.id != id && target.hull[0] > Fixed::ZERO && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
+                    && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
+                    && hidden.binary_search(&target.id).is_err() && !self.wormhole_transit.is_stuffed(target.id)
+                    && (caster.pos.x - target.pos.x).abs() <= scan && (caster.pos.z - target.pos.z).abs() <= scan
+            });
             let arms = Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
             let enemies: Vec<_> = nearby.clone().filter(|target| {
-                let max = Fixed::from_int(750);
-                distance(caster.pos, target.pos) < max
+                (armada_two || distance(caster.pos, target.pos) < scan)
                     && targeting::candidate(db, caster, target, dip, &self.perception, Some(seen), Some(&self.switches), arms)
             }).collect();
-            if enemies.is_empty() {
+            if !armada_two && enemies.is_empty() {
+                continue;
+            }
+            if armada_two && self.autonomy.levels(id)[1] == 2 && !attacking
+                && !enemies.iter().any(|target| distance(caster.pos, target.pos) < Fixed::from_int(750))
+            {
                 continue;
             }
             let allies = nearby.filter(|target| dip.view(caster.owner, target.owner) == crate::view::Relation::Ally
-                && distance(caster.pos, target.pos) < Fixed::from_int(750)).collect();
-            let situation = Situation { caster, enemies, allies };
-            let Some((score, cast)) = self.select_automatic_special(db, def, &situation, dip) else { continue };
+                && (armada_two || distance(caster.pos, target.pos) < scan)).collect();
+            let situation = Situation { caster, enemies, allies, scan };
+            let Some((mut score, cast)) = self.select_automatic_special(db, def, &situation, dip) else { continue };
             if bypass {
                 bypassed.push((caster.owner, cast));
-            } else if scheduled.get(&caster.owner).is_none_or(|(old_score, _)| score > *old_score) {
-                scheduled.insert(caster.owner, (score, cast));
+            } else {
+                if armada_two {
+                    if hull_ratio(caster) < Fixed::from_f64(0.2) {
+                        score = score * Fixed::from_f64(1.5);
+                    }
+                    if attacking && self.scripted.job(id).is_none() && !matches!(cast.target, Target::Point(_)) {
+                        score = score * Fixed::from_f64(1.2);
+                    }
+                }
+                if scheduled.get(&caster.owner).is_none_or(|(old_score, _)| score > *old_score) {
+                    scheduled.insert(caster.owner, (score, cast));
+                }
             }
         }
         for (owner, (_, cast)) in scheduled {
@@ -370,62 +374,6 @@ impl Sim {
         for (owner, cast) in bypassed {
             self.consume_automatic(db, owner, cast);
         }
-    }
-
-    fn automatic_a1_utility(&self, combat: &Situation<'_>, weapon: &WeaponDef, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
-        use A1SpecialKind::*;
-        let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
-        match data.kind {
-            Mines if self.armada1() => Some((Fixed::ONE / Fixed::from_int(2), Target::None)),
-            Mines => Some(((enemy_count() / Fixed::from_int(4)).min(Fixed::ONE), Target::None)),
-            ChainPulsar => {
-                let count = combat.enemies_in(weapon.range).count();
-                let n = Fixed::from_int(count as i32);
-                (count >= 3).then_some(((weapon.damage + (n + Fixed::ONE) * data.bonus_damage / Fixed::from_int(2)) * n, Target::None))
-            }
-            EngineOverload if enemy_count() >= Fixed::from_int(2) => Some((enemy_count(), Target::None)),
-            ShieldDisruptor => {
-                let n = enemy_count();
-                let shields = combat.enemies_in(weapon.range).fold(Fixed::ZERO, |total, target| total + target.shields.now[0]);
-                (n >= Fixed::from_int(2) || shields >= Fixed::from_int(3000)).then_some((shields / Fixed::from_int(8000), Target::None))
-            }
-            EngineeringTeam => {
-                combat.ally_support(weapon.range).filter(|target| {
-                    super::a1::target_allowed(weapon, data.kind, target.kind == EntityKind::Craft, crate::view::Relation::Ally)
-                        && target.hull[0] >= Fixed::from_int(100) && target.shields.now[0] < data.shields_returned
-                }).map(|target| (data.shields_returned - target.shields.now[0], Target::Entity(target.id))).max_by_key(|(score, target)| {
-                    let Target::Entity(id) = target else { unreachable!() };
-                    (*score, std::cmp::Reverse(*id))
-                })
-            }
-            _ => None,
-        }
-    }
-
-    fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>) -> Option<(Fixed, Target)> {
-        if rule.target != A2Target::Entity {
-            return None;
-        }
-        combat.enemies_in(weapon.range)
-            .filter(|target| super::a2::target_ok(db, weapon, rule, combat.caster, target, dip, weapon.range))
-            .filter_map(|target| {
-                let score = match rule.effect {
-                    A2Effect::Polaron if !self.specials.a2_held(target.id, Subsystem::Engines, self.clock) => {
-                        let value = db.unit(target.def).and_then(|def| def.stats.intrinsic_value).unwrap_or(Fixed::ONE);
-                        value / Fixed::from_int(2) + shield_ratio(target) / Fixed::from_int(4)
-                    }
-                    A2Effect::Plasma => shield_ratio(target).max(target.hull[0] / target.hull[1]),
-                    A2Effect::ShieldInversion(_) if shield_ratio(combat.caster) >= Fixed::from_f64(0.3)
-                        && target.shields.now[0] >= combat.caster.shields.max / Fixed::from_int(10) =>
-                    {
-                        shield_ratio(target) * Fixed::from_int(2)
-                    }
-                    _ => return None,
-                };
-                Some((score, target.id))
-            })
-            .max_by_key(|(score, id)| (*score, std::cmp::Reverse(*id)))
-            .map(|(score, id)| (score, Target::Entity(id)))
     }
 }
 
