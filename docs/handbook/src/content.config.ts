@@ -22,9 +22,8 @@ const docs = defineCollection({
 });
 
 // Single source of truth: docs/data/odf_keys.csv, read in place, not copied.
-// Columns: key,A1,A2,FO,sta64,kind,classes,samples. Only the key name, its classes,
-// value kind and whether STA64 reads it are published; the per-game counts
-// and sample values come from game files and stay out of the site.
+// Columns: key,A1,A2,FO,sta64,kind,classes,samples. Only the key name, value kind and sta64 flag are published; the per-game counts,
+// class labels and sample values come from game files and stay out of the site.
 const odfKeys = defineCollection({
   loader: file('../data/odf_keys.csv', {
     parser: (text) =>
@@ -32,14 +31,12 @@ const odfKeys = defineCollection({
         id: r.key,
         key: r.key,
         kind: r.kind,
-        classes: (r.classes ?? '').split(';').filter(Boolean),
         sta64: r.sta64 === '1',
       })),
   }),
   schema: z.object({
     key: z.string(),
     kind: z.string(),
-    classes: z.array(z.string()),
     sta64: z.boolean(),
   }),
 });
