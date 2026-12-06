@@ -14,11 +14,15 @@ use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
+mod mines;
+pub(crate) use mines::MineMotion;
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
     holds: Table<Hold>,
     ready: Vec<(EntityId, u8, Tick)>,
     ordnance: Vec<Flight>,
+    mines: std::collections::BTreeMap<u64, MineMotion>,
     fields: Vec<Field>,
     next_effect: u64,
 }
@@ -410,6 +414,7 @@ impl State {
             holds: Table::from_rows(r.holds)?,
             ready: r.ready,
             ordnance: r.ordnance,
+            mines: Default::default(),
             fields: r.fields,
             next_effect: r.next_effect,
         })
@@ -427,6 +432,7 @@ impl State {
             word[..chunk.len()].copy_from_slice(chunk);
             h.u64(u64::from_le_bytes(word));
         }
+        self.hash_mines(h);
     }
 
     pub(crate) fn valid(&self, now: Tick, units: &Entities, db: Option<&ContentDb>, specials: &Specials) -> bool {
@@ -779,7 +785,13 @@ impl Sim {
                 .specials
                 .a1
                 .edit_hold(u.id, |h| h.reflector = Some((slot, w.key))),
-            (Kind::Mines, Target::None) => self.specials.a1.launch(new_flight(None, launch_until)),
+            (Kind::Mines, Target::None) => {
+                self.specials.a1.launch(new_flight(None, launch_until));
+                if mines::stock_mine(db, w) {
+                    let id = self.specials.a1.next_effect;
+                    self.specials.a1.mines.insert(id, MineMotion::launched(u, self.clock));
+                }
+            }
             (Kind::ChainPulsar, Target::None) => {
                 let first = self
                     .a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Enemy)
@@ -941,6 +953,7 @@ impl Sim {
             return;
         }
         for mut flight in std::mem::take(&mut self.specials.a1.ordnance) {
+            let mine = self.specials.a1.mines.remove(&flight.id);
             if flight.until <= self.clock {
                 continue;
             }
@@ -948,6 +961,14 @@ impl Sim {
                 continue;
             };
             let Some(data) = w.a1_special else { continue };
+            if mines::stock_mine(db, w) {
+                let mut motion = mine.unwrap_or_else(|| MineMotion::restored_without_motion(self.units.get(flight.caster), self.clock));
+                if self.step_stock_mine(db, &mut flight, w, data, &mut motion) {
+                    self.specials.a1.mines.insert(flight.id, motion);
+                    self.specials.a1.ordnance.push(flight);
+                }
+                continue;
+            }
             if self.step_a1_flight(db, &mut flight, w, data) {
                 self.specials.a1.ordnance.push(flight);
             }

@@ -578,6 +578,8 @@ pub struct UnitDef {
     /// Sensor range, units.
     pub sensor: Fixed,
     pub hardpoints: Vec<Hardpoint>,
+    /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
+    pub mine_aim: Option<sta_core::Vec3>,
     pub build: BuildDef,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
@@ -915,6 +917,7 @@ impl UnitDef {
             system_upgrade: None,
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
+            mine_aim: None,
             build: BuildDef::default(),
             launch: None,
             free_unit: None,

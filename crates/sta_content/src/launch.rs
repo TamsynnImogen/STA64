@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use a2fmt::sod::Sod;
 use sta_core::Fixed;
 
-use crate::Warning;
+use crate::{Profile, Warning};
 use crate::def::{LaunchPoint, UnitDef};
 
 /// Clear radius, units, when the builder's model cannot be read.
@@ -204,12 +204,15 @@ pub fn attach<'a>(
     vfs: &sta_vfs::Vfs,
     units: impl Iterator<Item = &'a mut UnitDef>,
     gate_weapons: &std::collections::BTreeSet<String>,
+    profile: Profile,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let mut sods: BTreeMap<String, Option<Sod>> = BTreeMap::new();
     for u in units {
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
-        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight() && !has_generator {
+        let mine_target = profile == Profile::Sta2Classic && !u.stats.critical_target_hardpoints.is_empty();
+        u.mine_aim = None;
+        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight() && !has_generator && !mine_target {
             continue;
         }
         let key = u
@@ -231,6 +234,9 @@ pub fn attach<'a>(
             let point = point_at(u, sod.as_ref(), Some("gate"));
             u.transwarp_gate = point.node.is_some().then_some(point);
         }
+        if mine_target && let Some(sod) = sod {
+            u.mine_aim = mine_aim(u, sod);
+        }
         for slot in &mut u.research_slots {
             slot.pose = sod.as_ref().and_then(|sod| {
                 crate::RepairAttachment::from_sod(sod, sod.find(&slot.node)?)
@@ -242,4 +248,21 @@ pub fn attach<'a>(
         }
     }
     warnings
+}
+
+/// Armada II mines ask for the critical hardpoint nearest the target's origin (static executable).
+fn mine_aim(def: &UnitDef, sod: &Sod) -> Option<sta_core::Vec3> {
+    let (position, _) = def.stats.critical_target_hardpoints.iter().filter_map(|name| {
+        let position = if name.eq_ignore_ascii_case("root") {
+            [0.0; 3]
+        } else {
+            sod.model_transform(sod.find(name)?).translation()
+        };
+        let distance: f64 = position.into_iter().map(|v| f64::from(v).powi(2)).sum();
+        distance.is_finite().then_some((position, distance))
+    }).min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let scale = if def.scale > Fixed::ZERO { def.scale } else { Fixed::ONE };
+    let [x, y, z] = position.map(|v| fx(v) * scale);
+    let offset = sta_core::Vec3 { x, y, z };
+    (offset != sta_core::Vec3::ZERO).then_some(offset)
 }
