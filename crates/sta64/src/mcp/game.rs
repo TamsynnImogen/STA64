@@ -152,6 +152,7 @@ fn build_feed(
             .cloned()
             .collect(),
         names: Default::default(),
+        texts: Default::default(),
     }
 }
 

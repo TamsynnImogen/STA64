@@ -159,19 +159,21 @@ pub fn cursor(
     let passive = rally_builders(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own);
     // The move `orders::order` would give: units that are not busy building, a point on their mean-height plane.
     let heights: Vec<f32> = own.iter().filter(|_| !passive).filter_map(|&id| link.curr().unit(id)).filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING)).map(|u| u.pos.to_f32()[1]).collect();
+    let movers: Vec<sta_sim::EntityId> = own.iter().copied().filter(|_| !passive).filter(|&id| link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
+    let can_warp = super::orders::movers_can_warp(content.as_deref().map(|c| &*c.0), link.curr(), &movers);
     let moves = !heights.is_empty() && aim.0.is_some_and(|a| plane_hit(a.ray, heights.iter().sum::<f32>() / heights.len() as f32));
     // The minimap's right-click needs no ray, only a point inside the map.
     let minimap = radar.iter().find(|r| r.cursor_over).zip(radar_state.as_deref().and_then(|s| s.map.map(|m| (s, m)))).and_then(|(r, (s, m))| {
         let at = crate::ui::radar::click_at(s, m, r.normalized?, bevy::picking::pointer::PointerButton::Secondary);
         Some(MinimapPointer {
             inside_map: at.inside_map,
-            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
+            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !can_warp || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
             movers: !heights.is_empty(),
         })
     });
     // The armed pick (the HUD's system) writes over this when it is on.
     let over_hud = hud.is_some_and(|h| h.0);
-    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
+    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && can_warp && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
     wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap });
     let want = match icon {
         Some(Order::Attack { .. }) => SystemCursorIcon::Crosshair,
@@ -238,13 +240,17 @@ mod tests {
         let fake = fake::db();
         let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
         for unit in fake.units() {
-            builder = builder.unit(unit.clone());
+            // The fixture's craft can warp (a craft with no warp speed gets the plain move, #1599).
+            let mut unit = unit.clone();
+            unit.movement.warp_speed = Fixed::from_int(300);
+            builder = builder.unit(unit);
         }
         for weapon in fake.weapons() {
             builder = builder.weapon(weapon.clone());
         }
         let mut rig = UnitDef::new("fx_rig", "constructionrig");
         rig.movement = fake.unit(fake.key("fx_cruiser").unwrap()).unwrap().movement;
+        rig.movement.warp_speed = Fixed::from_int(300);
         rig.build.list = vec![DefRef::new("fx_station")];
         rig.hull = Fixed::from_int(100);
         // A station that builds nothing: no rally, and not busy building.
@@ -435,7 +441,7 @@ mod tests {
             (0, 3000.0, "c_mining"),  // a miner over a moon
             (5, 10000.0, "c_select"), // a stationary yard: no order, no warp
             (6, 13000.0, "c_warp"),   // a mobile rig
-            (9, 19000.0, "c_warp"),   // a station that builds nothing (as the plain click)
+            (9, 19000.0, "c_move"),   // a station that builds nothing: it cannot warp, so the plain move
         ];
         for (select, x, cursor_name) in cases {
             let (mut app, _) = app_as(select, A2);

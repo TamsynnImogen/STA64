@@ -182,6 +182,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         content: Some(db.clone()),
         production: Vec::new(),
         names: Default::default(),
+        texts: Default::default(),
     };
     let source = StatusFeed {
         production: vec![ProductionView {

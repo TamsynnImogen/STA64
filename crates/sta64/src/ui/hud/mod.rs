@@ -248,13 +248,18 @@ impl Plugin for HudPlugin {
 }
 
 /// Copy the game's view, player, selection and content into the feed.
-pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<instance_names::InstanceNames>>, mut feed: ResMut<HudFeed>) {
+pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<instance_names::InstanceNames>>, strings: Option<Res<crate::ui::i18n::Strings>>, mut feed: ResMut<HudFeed>) {
     feed.view = link.curr().clone();
     feed.names = names.map(|n| n.clone()).unwrap_or_default();
     feed.player = link.player();
     feed.selected.clone_from(&selection.0);
     feed.content = content.map(|c| c.0.clone());
     feed.production = link.production().to_vec();
+    if let Some(strings) = strings
+        && (strings.is_changed() || feed.is_added())
+    {
+        feed.texts = strings.game_table();
+    }
 }
 
 /// Fit the UI to the primary window and keep the layout's aspect.
