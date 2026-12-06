@@ -27,6 +27,11 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 88: Defend Planet state
     0,          // 89: Assault deadline and results
     0, 0, 0,    // 90: cargo trade display, trade totals and disabled map lights
+    0,          // 92: automatic special weapon teams
+    0,          // 93: Armada I fractional damage
+    0,          // 94: black-hole drift velocities
+    0,          // 95: stock mine flight state
+    0,          // 99: stock torpedo vertical headings
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
