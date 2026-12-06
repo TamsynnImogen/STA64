@@ -2608,3 +2608,20 @@ infoEnergyIcon = 8 95 24 24
     assert_eq!(label(&mut app, "infoOfficers").2, Visibility::Hidden);
     assert_eq!(icon(&mut app, "infoOfficersIcon").1, Visibility::Hidden);
 }
+
+#[test]
+fn an_install_formations_menu_replaces_the_shared_formations_opener() {
+    let db = content();
+    let feed = feed(&db);
+    let opener = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().filter(|b| b.act == Act::OpenFormations).count();
+    assert_eq!(opener(&NativeCommands::default()), 1);
+    let mut native = NativeCommands::default();
+    native.groups = vec!["formations".into()];
+    native.commands.insert("move".into(), NativeCommand {
+        odf: "move.odf".into(), command: "GO".into(), button: "b_move".into(), preferred: Some([0, 0]),
+        menu: Some("formations".into()), ..Default::default()
+    });
+    let top = buttons(&feed, Page::Top, &native);
+    assert_eq!(opener(&native), 0, "{:?}", top.iter().map(|b| &b.act).collect::<Vec<_>>());
+    assert_eq!(top.iter().filter(|b| matches!(b.act, Act::OpenNativeMenu(_))).count(), 1);
+}
