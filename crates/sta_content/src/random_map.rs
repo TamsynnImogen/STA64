@@ -31,17 +31,12 @@
 //!   is within 2,000 (or the clearance, when larger) of the object's own
 //!   sphere. When every draw fails the thing is left out.
 //!
-//! # What differs from the original
+//! # Generator choices
 //!
-//! - Arithmetic is in whole units (determinism rule 1), where the original
-//!   uses floats. A seed gives the same map on every peer and platform, but
-//!   not the map Armada II itself makes for that seed.
-//! - The sideways wander of a belt follows a normal distribution. The
-//!   original reads it from a table; here it is the sum of four draws.
-//! - The original also asks the object's class whether a place suits it. What
-//!   the classes answer is not read; here every class accepts every place.
-//! - The original retries the second wormhole of a pair without limit. Here
-//!   it gives up after [`PAIR_TRIES`] placements.
+//! - [`stock::generate`] uses the original's floating coordinate rounding and
+//!   Gaussian table, tests class footprints, and models vertical field stacks.
+//! - The configurable table generator uses whole units, approximates Gaussian
+//!   wander with four draws, and limits the second wormhole to [`PAIR_TRIES`].
 //! - Sky, starfield, ambient light, the two lights and the map height are the
 //!   stock multiplayer maps' (read from data), as the generator sets none.
 //!
@@ -96,6 +91,7 @@ const PLACE_MARGIN: i32 = 1200;
 const START_CLEARANCE: i64 = 2000;
 const OBJECT_GAP: i64 = 300;
 const PLACE_TRIES: u32 = 5000;
+const MAP_HEIGHT: f32 = 2500.0;
 
 /// The game's integer random sequence: a 32-bit linear step (the product
 /// wraps before the modulus is taken) and a result reduced to the bound.
@@ -179,6 +175,11 @@ pub trait Classes {
     /// Whether a nebula is a large one (`ScaleSOD` above 1): its fill is 500
     /// apart, a small one's 160.
     fn large_nebula(&mut self, odf: &str) -> bool;
+
+    /// The asteroid field radius that sets the spacing of its vertical stack.
+    fn asteroid_field_radius(&mut self, _odf: &str) -> f32 {
+        200.0
+    }
 }
 
 /// Sizes of the stock objects for callers without content (tests, tools):
@@ -212,6 +213,10 @@ impl Classes for ContentClasses<'_, '_> {
     }
     fn large_nebula(&mut self, odf: &str) -> bool {
         (self.odfs)(odf).and_then(|o| o.f32("ScaleSOD")).is_none_or(|s| s > 1.0)
+    }
+
+    fn asteroid_field_radius(&mut self, odf: &str) -> f32 {
+        (self.odfs)(odf).map_or(200.0, |o| crate::map::field_radius(&o))
     }
 }
 
@@ -522,8 +527,8 @@ fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects:
         file_name: "RandomMap.bzn".into(),
         tech_tree: "tech1.tt".into(),
         scripts: Vec::new(),
-        min_extent: [0.0, -1250.0, 0.0],
-        size: [size, 2500.0, size],
+        min_extent: [0.0, -MAP_HEIGHT * 0.5, 0.0],
+        size: [size, MAP_HEIGHT, size],
         ambient: [64.0 / 255.0; 3],
         background: "mbg02.sod".into(),
         starfield_odf: "ststars.odf".into(),

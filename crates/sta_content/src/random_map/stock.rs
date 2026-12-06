@@ -1,15 +1,16 @@
 //! Armada II's stock random-map arithmetic, read from the executable. Map
 //! assembly stays separate from the simulation. Geometry uses the mounted
-//! class radii and approximate spatial checks in place of the old world grid.
+//! class radii and checks its placed objects directly.
 //! The Gaussian samples come from the player's executable at runtime.
 
 use sha2::{Digest, Sha256};
 use sta_bzn::{A2ObjectReferences, Map, MapObject, MapPath};
 
-use super::{ASTEROID_FIELD, BELTS, BLACK_HOLE, Classes, LATINUM, MOON, MOON_INFINITE, NEBULAE, NEBULA_KINDS, PAIR_TRIES, PLANETS, PLACE_TRIES, RESOURCES, START_PLANET, Sequence, WORMHOLE, ANOMALIES, assemble};
+use super::{ASTEROID_FIELD, BELTS, BLACK_HOLE, Classes, LATINUM, MAP_HEIGHT, MOON, MOON_INFINITE, NEBULAE, NEBULA_KINDS, PAIR_TRIES, PLANETS, PLACE_TRIES, RESOURCES, START_PLANET, Sequence, WORMHOLE, ANOMALIES, assemble};
 
 const START_MARGIN: f32 = 200.0;
 const PLACEMENT_MARGIN: f32 = START_MARGIN + 1000.0;
+const FOOTPRINT_MARGIN: f32 = 100.0;
 const FRACTION: f64 = 0.00001_f32 as f64;
 
 type Point = [f32; 3];
@@ -120,15 +121,19 @@ struct Generator<'a> {
     classes: &'a mut dyn Classes,
     extent: f32,
     starts: Vec<Start>,
-    occupied: Vec<(Point, f32)>,
+    occupied: Vec<(Point, f32, bool)>,
     objects: Vec<MapObject>,
     paths: Vec<MapPath>,
+    legacy: bool,
 }
 
 impl Generator<'_> {
     fn add(&mut self, odf: &str, position: Point) {
         let radius = self.classes.radius_float(odf);
-        self.occupied.push((position, radius));
+        // The stock nebula kinds in this generator and latinum fields pass the
+        // native station-placement filter. The sphere test runs independently.
+        let blocks_footprint = odf != LATINUM && !odf.starts_with("mnebula");
+        self.occupied.push((position, radius, blocks_footprint));
         let entity_id = self.objects.len() as i32 + 1;
         let [x, y, z] = position;
         self.objects.push(MapObject {
@@ -137,6 +142,33 @@ impl Generator<'_> {
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z],
             ..MapObject::default()
         });
+    }
+
+    fn add_stack(&mut self, odf: &str, point: Point, half_spacing: f32) {
+        if self.legacy {
+            self.add(odf, point);
+            return;
+        }
+        let [x, _, z] = point;
+        let spacing = 2.0 * half_spacing;
+        if !spacing.is_finite() || spacing <= 0.0 {
+            return;
+        }
+        let mut y = MAP_HEIGHT * 0.5 - half_spacing;
+        for _ in 0..(MAP_HEIGHT / spacing) as u32 {
+            self.add(odf, [x, y, z]);
+            y -= spacing;
+        }
+    }
+
+    fn footprint_clear(&self, [x, _, z]: Point, radius: f32) -> bool {
+        let lo = FOOTPRINT_MARGIN + radius;
+        let hi = self.extent - FOOTPRINT_MARGIN - radius;
+        lo < x && x < hi && lo < z && z < hi
+            && !self.occupied.iter().any(|&([ox, _, oz], other, blocks)| {
+                let gap = radius + other;
+                blocks && (x - ox).abs() < gap && (z - oz).abs() < gap
+            })
     }
 
     fn place(&mut self, odf: &str, clearance: f32) -> Option<Point> {
@@ -152,7 +184,10 @@ impl Generator<'_> {
             // The original makes one more draw after the last test.
             if attempt == PLACE_TRIES { break; }
             let pos = [x, y, z];
-            if self.occupied.iter().any(|&(other, other_radius)| {
+            if !self.legacy && !self.footprint_clear(pos, radius) {
+                continue;
+            }
+            if self.occupied.iter().any(|&(other, other_radius, _)| {
                 let distance = distance_squared(other, pos).sqrt() as f32;
                 f64::from(distance) < object_gap + f64::from(other_radius)
             }) {
@@ -209,7 +244,10 @@ impl Generator<'_> {
                 continue;
             }
             let Some(first) = self.place(WORMHOLE, 300.0) else { continue; };
-            for _ in 0..PAIR_TRIES {
+            let mut attempts = 0;
+            loop {
+                if self.legacy && attempts == PAIR_TRIES { break; }
+                attempts += 1;
                 let Some(second) = self.place(WORMHOLE, 300.0) else { break; };
                 if distance_squared(first, second) < 250_000.0 { continue; }
                 let at = self.objects.len();
@@ -232,13 +270,15 @@ impl Generator<'_> {
             let count = self.random.count((6, 10));
             let direction = if point[long] < self.extent * 0.5 { 1.0 } else { -1.0 };
             let mut points = Vec::with_capacity(count as usize);
-            self.add(ASTEROID_FIELD, point);
+            let spacing = if self.legacy { 0.0 } else { self.classes.asteroid_field_radius(ASTEROID_FIELD) * 0.65 };
+            self.add_stack(ASTEROID_FIELD, point, spacing);
             for _ in 0..count {
                 points.push(point);
                 point[long] = add(point[long], f64::from(self.random.below(300)) * direction);
                 point[across] = add(point[across], self.random.normal() * 300.0);
-                self.add(ASTEROID_FIELD, point);
+                self.add_stack(ASTEROID_FIELD, point, spacing);
             }
+            if !self.legacy { points.reverse(); }
             self.paths.push(MapPath { label: format!("Asteroid {i}"), points, path_type: 3, ..MapPath::default() });
         }
     }
@@ -250,10 +290,12 @@ impl Generator<'_> {
             let odf = format!("mnebula{kind}");
             let Some(origin) = self.place(&odf, radius) else { continue; };
             let [x, y, z] = origin;
-            let points = vec![[x + radius, y, z], [x, y, z + radius], [x - radius, y, z], [x, y, z - radius]];
+            let mut points = vec![[x + radius, y, z], [x, y, z + radius], [x - radius, y, z], [x, y, z - radius]];
             let (left, right, top, bottom) = (points[2][0], points[0][0], points[3][2], points[1][2]);
+            if !self.legacy { points.reverse(); }
             self.paths.push(MapPath { label: format!("Nebula {i}"), points, path_type: 4, nebula_type: kind as i32, ..MapPath::default() });
-            let spacing = if self.classes.large_nebula(&odf) { 500.0 } else { 160.0 };
+            let large = self.classes.large_nebula(&odf);
+            let spacing = if large { 500.0 } else { 160.0 };
             let jitter = (f64::from(spacing) * f64::from(1.0_f32 / 3.0)) as f32;
             let centre = f64::from(jitter * 0.5);
             let rows = ((f64::from(bottom) - f64::from(top)) / f64::from(spacing)) as usize;
@@ -273,19 +315,28 @@ impl Generator<'_> {
                 column_at = left;
                 row_at += spacing;
             }
-            self.add(&odf, origin);
+            self.add_stack(&odf, origin, if large { 249.0 } else { 80.0 });
         }
     }
 }
 
 /// Generate stock geometry from the original game's independent random streams.
 pub fn generate(seed: u32, players: u8, classes: &mut dyn Classes, gaussian: &Gaussian) -> Map {
+    generate_map(seed, players, classes, gaussian, false)
+}
+
+/// Re-create seed maps saved by earlier clients with the first stock generator.
+pub fn generate_legacy(seed: u32, players: u8, classes: &mut dyn Classes, gaussian: &Gaussian) -> Map {
+    generate_map(seed, players, classes, gaussian, true)
+}
+
+fn generate_map(seed: u32, players: u8, classes: &mut dyn Classes, gaussian: &Gaussian, legacy: bool) -> Map {
     let required = u32::from(players.clamp(1, 8));
     let mut random = Random::new(seed, gaussian);
     let extent = (random.scaled(5000.0) + 10_000.0) as f32;
     let count = random.count((required, 8));
     let starts = starts(extent, count as usize, &mut random);
-    let mut generator = Generator { random, classes, extent, starts, occupied: Vec::new(), objects: Vec::new(), paths: Vec::new() };
+    let mut generator = Generator { random, classes, extent, starts, occupied: Vec::new(), objects: Vec::new(), paths: Vec::new(), legacy };
     generator.start_objects();
     generator.resources();
     generator.anomalies();
@@ -346,5 +397,48 @@ mod tests {
         assert_eq!(restored.size, map.size);
         assert_eq!(restored.start_locs, map.start_locs);
         assert_eq!(restored.paths, map.paths);
+    }
+
+    #[test]
+    fn stock_belts_store_the_path_in_front_insert_order_and_stack_each_point() {
+        let table = Gaussian([0.5; 256]);
+        let generate = |legacy| {
+            let mut sizes = super::super::StockSizes;
+            let mut generator = Generator {
+                random: Random::new(4, &table), classes: &mut sizes, extent: 12_000.0,
+                starts: Vec::new(), occupied: Vec::new(), objects: Vec::new(), paths: Vec::new(), legacy,
+            };
+            generator.belts();
+            (generator.objects, generator.paths)
+        };
+        let (older_objects, older_paths) = generate(true);
+        let (objects, paths) = generate(false);
+        let stack = &objects[..9];
+        let older_first = older_objects[0].initial_position.unwrap();
+        assert_eq!(stack.iter().map(|o| o.initial_position.unwrap()[1]).collect::<Vec<_>>(),
+            [1120.0, 860.0, 600.0, 340.0, 80.0, -180.0, -440.0, -700.0, -960.0]);
+        assert!(stack.iter().all(|o| {
+            let now = o.initial_position.unwrap();
+            now[0] == older_first[0] && now[2] == older_first[2]
+        }));
+        assert_eq!(paths[0].points.iter().copied().rev().collect::<Vec<_>>(), older_paths[0].points);
+    }
+
+    #[test]
+    fn stock_placement_rejects_overlapping_footprints_and_honours_the_map_edge() {
+        let table = Gaussian([0.5; 256]);
+        let mut sizes = super::super::StockSizes;
+        let mut generator = Generator {
+            random: Random::new(4, &table), classes: &mut sizes, extent: 12_000.0,
+            starts: Vec::new(), occupied: Vec::new(), objects: Vec::new(), paths: Vec::new(), legacy: false,
+        };
+        let origin = [6000.0, 0.0, 6000.0];
+        let diagonal = [6900.0, 0.0, 6900.0];
+        generator.occupied.push((origin, 500.0, true));
+        assert!(!generator.footprint_clear(diagonal, 500.0));
+        generator.occupied[0].2 = false;
+        assert!(generator.footprint_clear(diagonal, 500.0));
+        assert!(!generator.footprint_clear([600.0, 0.0, 5000.0], 500.0));
+        assert!(generator.footprint_clear([601.0, 0.0, 5000.0], 500.0));
     }
 }

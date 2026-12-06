@@ -266,6 +266,7 @@ fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
     draft.set_map(&screens, row);
     let mut setup = draft.to_setup(&screens).unwrap();
     let name = setup.map.name.clone();
+    assert!(name.starts_with("sta64_random_v3_"), "{name}");
     assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());
     setup.content = crate::map::with_map_tech_tree(setup.content, &mount, "tech1.tt", &name, false);
 

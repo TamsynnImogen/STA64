@@ -5,29 +5,43 @@ use sta_content::{ContentDb, MapDef, OdfIndex};
 use sta_vfs::Vfs;
 
 const PREFIX: &str = "sta64_random_";
-const STOCK_PREFIX: &str = "sta64_random_v2_";
+const EARLIER_STOCK_PREFIX: &str = "sta64_random_v2_";
+const STOCK_PREFIX: &str = "sta64_random_v3_";
+
+#[derive(Clone, Copy)]
+enum Generation {
+    Table,
+    EarlierStock,
+    Stock,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Seed {
     value: u32,
-    stock: bool,
+    generation: Generation,
 }
 
 impl Seed {
     fn name(self) -> String {
-        let prefix = if self.stock { STOCK_PREFIX } else { PREFIX };
+        let prefix = match self.generation {
+            Generation::Table => PREFIX,
+            Generation::EarlierStock => EARLIER_STOCK_PREFIX,
+            Generation::Stock => STOCK_PREFIX,
+        };
         format!("{prefix}{:08x}", self.value)
     }
 }
 
 pub(crate) fn seed(name: &str) -> Option<Seed> {
-    let (value, stock) = if let Some(value) = name.strip_prefix(STOCK_PREFIX) {
-        (value, true)
+    let (value, generation) = if let Some(value) = name.strip_prefix(STOCK_PREFIX) {
+        (value, Generation::Stock)
+    } else if let Some(value) = name.strip_prefix(EARLIER_STOCK_PREFIX) {
+        (value, Generation::EarlierStock)
     } else {
-        (name.strip_prefix(PREFIX)?, false)
+        (name.strip_prefix(PREFIX)?, Generation::Table)
     };
     if value.len() != 8 { return None; }
-    Some(Seed { value: u32::from_str_radix(value, 16).ok()?, stock })
+    Some(Seed { value: u32::from_str_radix(value, 16).ok()?, generation })
 }
 
 fn stock_samples(vfs: &Vfs) -> Option<random_map::stock::Gaussian> {
@@ -47,6 +61,9 @@ fn build(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, seed: Seed, table: &Table,
     };
     let mut classes = ContentClasses { db, odfs: &mut odfs };
     let mut map = match stock {
+        Some(gaussian) if matches!(seed.generation, Generation::EarlierStock) => {
+            random_map::stock::generate_legacy(seed.value, 2, &mut classes, gaussian)
+        }
         Some(gaussian) => random_map::stock::generate(seed.value, 2, &mut classes, gaussian),
         None => random_map::generate_with(seed.value, 2, table, None, &mut classes),
     };
@@ -55,7 +72,7 @@ fn build(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, seed: Seed, table: &Table,
 }
 
 pub(crate) fn generate(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, seed: Seed) -> Result<sta_bzn::Map, String> {
-    let stock = if seed.stock {
+    let stock = if !matches!(seed.generation, Generation::Table) {
         Some(stock_samples(vfs).ok_or("the installed Armada II executable lacks the stock random-map table")?)
     } else { None };
     Ok(build(vfs, index, db, seed, &mounted_table(vfs), stock.as_ref()))
@@ -64,7 +81,8 @@ pub(crate) fn generate(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, seed: Seed) 
 pub(crate) fn preview(vfs: &Vfs, index: &OdfIndex, db: &ContentDb, value: u32) -> MapDef {
     let table = mounted_table(vfs);
     let gaussian = (table == Table::stock()).then(|| stock_samples(vfs)).flatten();
-    let seed = Seed { value, stock: gaussian.is_some() };
+    let generation = if gaussian.is_some() { Generation::Stock } else { Generation::Table };
+    let seed = Seed { value, generation };
     let bzn = build(vfs, index, db, seed, &table, gaussian.as_ref());
     let mut map = MapDef::convert_bzn_named_in(&bzn, &seed.name(), db, vfs, index).map;
     map.label = Some(crate::ui::i18n::tr("Random Map"));
