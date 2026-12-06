@@ -311,7 +311,7 @@ fn untaken_name(r: &sta_ai::AiRequest) -> &'static str {
 impl MissionRuntime {
     /// The player skipped the running cineractive (the skip key, Space): `isCineractiveCancel`
     /// reads 1 from the next tick, and an MMM mission that made it skippable has it ended with
-    /// `cineractiveFinish(true)`. Host-side, outside the command stream (SIM-61).
+    /// `cineractiveFinish(true)`.
     pub fn skip_cineractive(&self) {
         let mut c = self.inner.ctx.borrow_mut();
         c.cine.skip();
@@ -322,12 +322,25 @@ impl MissionRuntime {
 
     /// End the running cineractive for the script (a host's cap, a fault, the mission's end):
     /// the cancel it may wait on is written (an A2 step held by `CineractiveStart` is let go) and
-    /// `Cineractive.active` is set off. Host-side, outside the command stream (SIM-61).
+    /// `Cineractive.active` is set off.
     pub fn release_cineractive(&self) {
         self.skip_cineractive();
         self.inner.ctx.borrow_mut().cine.skip_pending = false;
         if let Err(e) = api::set_cineractive_active(&self.inner.lua, false) {
             self.inner.ctx.borrow_mut().log.push(format!("cineractive release: {e}"));
+        }
+    }
+
+    fn report_presentation(&self, reply: sta_sim::present::MissionReply) -> mlua::Result<()> {
+        use sta_sim::present::MissionReply;
+        const MOVIE: &str = "for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'MovieDone') if f then pcall(f) end end end";
+        const AUDIO: &str = "local id = ... for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'AudioMessageDone') if f then pcall(f, id) end end end";
+        match reply {
+            MissionReply::MovieDone => self.eval::<()>(MOVIE),
+            MissionReply::MessageDismissed(id) | MissionReply::SoundDone(id) => self.eval_with::<(), _>(AUDIO, id),
+            MissionReply::EnterKeyDone(id) => self.eval_with::<(), _>("A2.EnterKeyDone(...)", id),
+            MissionReply::CineractiveSkipped => { self.skip_cineractive(); Ok(()) }
+            MissionReply::CineractiveReleased => { self.release_cineractive(); Ok(()) }
         }
     }
 
@@ -764,7 +777,8 @@ mod object_tests;
 
 impl Controller for MissionRuntime {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
-        let mut failures;
+        let mut failures = Vec::new();
+        let local_seat;
         {
             let mut c = self.inner.ctx.borrow_mut();
             c.view = view.clone();
@@ -784,8 +798,19 @@ impl Controller for MissionRuntime {
                     c.last_fired.insert(*shooter, clock);
                 }
             }
+            local_seat = c.seat;
+        }
+        for event in events {
+            if let SimEvent::MissionReply { player, reply, .. } = *event && player == local_seat
+                && let Err(error) = self.report_presentation(reply)
+            {
+                failures.push(format!("mission reply {reply:?}: {error}"));
+            }
+        }
+        {
+            let mut c = self.inner.ctx.borrow_mut();
             c.flush_delayed();
-            failures = api::process_edit_feedback(&mut c);
+            failures.extend(api::process_edit_feedback(&mut c));
             api::process_spawns(&mut c);
         }
         crate::sandbox::refill(&self.inner.lua);

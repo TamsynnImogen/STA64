@@ -21,17 +21,10 @@
 //! events: the sim link already sends them as [`SimMsg`] to UI-30's consumers (titles, fades,
 //! camera, movies).
 //!
-//! **Not replay-safe: the answers to the script.** There is no command kind that carries "movie
-//! done", "message dismissed" or "cineractive skipped" into the command stream (SIM-61 adds it).
-//! Until then [`deliver_reply_host_side`] is the one function that calls the script for them,
-//! outside the command stream: a replay of a game in which the player answered does not carry the
-//! answer, and the script it drives does not run again at all (D3), so only a *live* game depends
-//! on them. The same function reports an audio message finished when the audio layer has played
-//! its clip to the end ([`ScriptReply::SoundDone`]; at once when nothing plays it), so a script
-//! that waits for its message (A1 `IsAudioMessageDone`, A2 `ScriptWaits`) waits for the voice line.
-//! Grade: STA64 behaviour for the A1 opening, checked headless (without the wait the opening
-//! ended during its voice line). The same wait applies to A2 and Fleet Ops messages, which is
-//! *not measured* against the original games.
+//! Movie, audio, message, cineractive and Enter replies are stamped as player commands.
+//! The mission controller receives each reply as a simulation event before running that
+//! tick's callbacks. The audio layer reports `SoundDone` at the end of the clip, or
+//! immediately when the clip cannot play.
 //!
 //! # AI seats and the plans scripts load (AI-06)
 //!
@@ -53,10 +46,7 @@
 //! (LUA-20) reach the seat through the hub, outside the command stream, and are not in a snapshot:
 //! a save taken after a load or a switch loses them (SIM-61's row). A replay never runs the AI at
 //! all (D3), only the commands it recorded. The seats' commands are deterministic for a given game
-//! (same view, same events, same order each run) except for requests the host raises outside the
-//! script's own think (`deliver_reply_host_side`): they wait for the next tick, are applied before
-//! that tick's own requests, and which tick that is depends on the frame the player's answer was
-//! handled in.
+//! for the same view, events, and request order.
 //!
 //! # The mission's end
 //!
@@ -284,36 +274,6 @@ pub fn is_fault(error: &str) -> bool {
     !error.contains("simulation rejected")
 }
 
-/// The answers to the script, from the client, and the audio acknowledgement.
-///
-/// **The one place a script is answered outside the command stream** (see the module docs and
-/// SIM-61): a replay does not carry these calls. `A1.` / `A2.MovieDone()` and
-/// `AudioMessageDone(id)` are the report calls of the Armada bindings; a cineractive skip is the
-/// runtime's cancel (`MissionRuntime::skip_cineractive`), a release also sets `Cineractive.active` off.
-pub fn deliver_reply_host_side(rt: &MissionRuntime, reply: &ScriptReply) {
-    let result = match reply {
-        ScriptReply::MovieDone { .. } => rt.eval::<()>(REPORT_MOVIE),
-        ScriptReply::MessageDismissed { id } | ScriptReply::SoundDone { id } => rt.eval_with::<(), _>(REPORT_AUDIO, *id),
-        // The skip key: the script reads `isCineractiveCancel` and ends the cineractive (UI-36).
-        ScriptReply::CineractiveSkipped => {
-            rt.skip_cineractive();
-            Ok(())
-        }
-        // A forced end: the cancel the script may wait on, and the mode off whatever it does.
-        ScriptReply::CineractiveReleased => {
-            rt.release_cineractive();
-            Ok(())
-        }
-        // The enum is non-exhaustive outside this crate; a kind added later gets its arm here.
-    };
-    if let Err(e) = result {
-        warn!("mission: reply {reply:?} not delivered: {e}");
-    }
-}
-
-const REPORT_MOVIE: &str = "for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'MovieDone') if f then pcall(f) end end end";
-const REPORT_AUDIO: &str = "local id = ... for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'AudioMessageDone') if f then pcall(f, id) end end end";
-
 // ---------------------------------------------------------------------------
 // Systems
 // ---------------------------------------------------------------------------
@@ -463,7 +423,7 @@ fn open_objectives_panel(
 #[allow(clippy::too_many_arguments)]
 fn run_mission(
     handle: Res<MissionHandle>,
-    link: Res<SimLink>,
+    mut link: ResMut<SimLink>,
     mut run: ResMut<MissionRun>,
     mut replies: ParamSet<(MessageReader<ScriptReply>, MessageWriter<ScriptReply>)>,
     mut view: Option<ResMut<ObjectivesView>>,
@@ -505,7 +465,7 @@ fn run_mission(
         replies.p1().write(ScriptReply::CineractiveReleased);
     }
     for r in replies.p0().read() {
-        handle.with(|rt| deliver_reply_host_side(rt, r));
+        link.submit_mission_reply(r.mission_reply());
     }
     if let Some(v) = view.as_mut() {
         let mut want = (**v).clone();

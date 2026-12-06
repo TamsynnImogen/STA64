@@ -117,6 +117,8 @@ pub enum SimEvent {
     SpyPlanted { observer: PlayerId, at: Vec3 },
     /// Artillery arrived at its fixed destination.
     GroundImpact { weapon: ContentKey, at: Vec3 },
+    /// A recorded answer delivered to the mission controller in command order.
+    MissionReply { player: PlayerId, seq: u32, reply: crate::present::MissionReply },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

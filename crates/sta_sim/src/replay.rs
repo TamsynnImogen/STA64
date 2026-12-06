@@ -66,7 +66,8 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 16 (#1576) may log `Edit::ScriptPause` (an appended edit tag): earlier formats are
 /// refused, not migrated.
 /// Format 17 adds Stand Down and the alpha stock and Fleet Ops 4 combat rules.
-pub const FORMAT_VERSION: u16 = 17;
+/// Format 18 records the player's answers to mission presentation.
+pub const FORMAT_VERSION: u16 = 18;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -292,7 +293,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if found != FORMAT_VERSION {
+        if !matches!(found, 17 | FORMAT_VERSION) {
             return Err(ReplayError::FormatVersion { found });
         }
         // Revision is the first postcard field. Reject it before decoding a

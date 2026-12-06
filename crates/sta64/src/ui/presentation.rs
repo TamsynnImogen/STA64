@@ -15,18 +15,15 @@
 //! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
 //! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame with the cutscene or the `PlayBridgeMovie` clip in its opening is drawn by [`super::bridge_scene`] (the animated layers are not) | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
-//! | `Music`, `StopMusic`, `Effect`, `WaitForKey`, other `Call`s | **not shown** (audio and effects lanes); each kind is listed once in [`Unhandled`] | |
+//! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
+//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
 //! [`PresentationLog`] (opt in by inserting it) records every presentation request with the sim tick it was consumed on, for tests and mission timeline tools.
 //!
-//! **Answers.** The script learns that a movie ended, a message was dismissed or a
-//! cineractive skipped through [`ScriptReply`] messages. There is no command kind to
-//! carry them through the shared command stream (the "presentation done" command the
-//! `WaitForKey` doc names was never added), so the host that runs the mission reads
-//! them and calls the script (A1 `MovieDone()`, `AudioMessageDone(id)`); those calls
-//! are not replay-safe until a seam PR adds the command. Reported in the UI-30 PR.
+//! The mission host stamps [`ScriptReply`] messages as player commands, so a
+//! mission replay can deliver each reply at the recorded tick.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -183,6 +180,22 @@ pub enum ScriptReply {
     /// (the clip's length, from the audio layer) or could not be played: the script's
     /// `IsAudioMessageDone(id)` reads true from here on.
     SoundDone { id: u32 },
+    /// The player pressed Enter for a script waiting on this id.
+    EnterKeyDone { id: u32 },
+}
+
+impl ScriptReply {
+    pub(crate) fn mission_reply(&self) -> sta_sim::present::MissionReply {
+        use sta_sim::present::MissionReply;
+        match *self {
+            Self::MovieDone { .. } => MissionReply::MovieDone,
+            Self::MessageDismissed { id } => MissionReply::MessageDismissed(id),
+            Self::SoundDone { id } => MissionReply::SoundDone(id),
+            Self::CineractiveSkipped => MissionReply::CineractiveSkipped,
+            Self::CineractiveReleased => MissionReply::CineractiveReleased,
+            Self::EnterKeyDone { id } => MissionReply::EnterKeyDone(id),
+        }
+    }
 }
 
 /// The mission messages (`Presentation::Sound`) that have not ended yet, oldest first. A message
@@ -465,6 +478,10 @@ impl ObjectivesView {
 #[derive(Resource, Default)]
 struct MessageQueue(VecDeque<MessageBox>);
 
+/// The mission may queue more than one Enter wait.
+#[derive(Resource, Default)]
+struct EnterWaits(VecDeque<u32>);
+
 fn text_of(strings: Option<&Strings>, text: &str) -> String {
     // A string id resolves in the mounted table; anything else is shown as given.
     strings.map_or(text, |s| s.game_text(text)).to_owned()
@@ -488,6 +505,7 @@ fn num(a: &Arg) -> Option<f32> {
 pub(crate) struct MissionSettings<'w> {
     mute: ResMut<'w, crate::audio::SoundMute>,
     view: ResMut<'w, crate::render::cull::ScriptView>,
+    enter: ResMut<'w, EnterWaits>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -509,7 +527,7 @@ pub(crate) fn consume(
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
 ) {
-    let MissionSettings { mute, view } = &mut settings;
+    let MissionSettings { mute, view, enter } = &mut settings;
     for SimMsg(e) in events.read() {
         let SimEvent::Present(p) = e else { continue };
         if let Some(log) = log.as_mut() {
@@ -689,9 +707,7 @@ pub(crate) fn consume(
             Presentation::Effect { kind, .. } => {
                 unhandled.note(&format!("Effect {kind}"));
             }
-            Presentation::WaitForKey { .. } => {
-                unhandled.note("WaitForKey");
-            }
+            Presentation::WaitForKey { id } => enter.0.push_back(*id),
             _ => {
                 unhandled.note("(a request kind newer than this client)");
             }
@@ -1296,12 +1312,19 @@ fn ok_pressed(
     keys: Res<ButtonInput<KeyCode>>,
     mut view: ResMut<ObjectivesView>,
     mut queue: ResMut<MessageQueue>,
+    mut enter: ResMut<EnterWaits>,
     mut out: MessageWriter<ScriptReply>,
 ) {
     let clicked = clicks.read().any(|c| buttons.contains(c.0));
-    // Enter closes it too (Refit's `ui/HUD.md`).
+    let pressed_enter = keys.just_pressed(KeyCode::Enter);
     let open = !queue.0.is_empty() || view.visible;
-    if !(open && (clicked || keys.just_pressed(KeyCode::Enter))) {
+    if !open {
+        if pressed_enter && let Some(id) = enter.0.pop_front() {
+            out.write(ScriptReply::EnterKeyDone { id });
+        }
+        return;
+    }
+    if !clicked && !pressed_enter {
         return;
     }
     if let Some(m) = queue.0.pop_front() {
@@ -1327,6 +1350,7 @@ fn reset_presentation(
     mut movies: ResMut<PendingMovies>,
     mut view: ResMut<ObjectivesView>,
     mut queue: ResMut<MessageQueue>,
+    mut enter: ResMut<EnterWaits>,
     mut sounds: ResMut<ScriptSounds>,
     mut stop: MessageWriter<StopScriptSound>,
     mut mute: ResMut<crate::audio::SoundMute>,
@@ -1345,6 +1369,7 @@ fn reset_presentation(
     *cine = default();
     movies.0.clear();
     *view = default();
+    enter.0.clear();
     queue.0.clear();
 }
 
@@ -1365,6 +1390,7 @@ impl Plugin for PresentationPlugin {
             .init_resource::<ObjectivesView>()
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
+            .init_resource::<EnterWaits>()
             .add_systems(OnEnter(AppState::FrontEnd), (reset_presentation, reset_bridge))
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
@@ -2014,6 +2040,25 @@ mod tests {
         app.update();
         assert_eq!(replies(&mut app), [ScriptReply::MessageDismissed { id: 4 }]);
         assert!(app.world().resource::<MessageQueue>().0.is_empty());
+    }
+
+    #[test]
+    fn enter_replies_to_one_wait_at_a_time_after_dismissing_a_message() {
+        let mut app = app();
+        app.world_mut().write_message(MessageBox { id: 4, title: "Orders".into(), text: "Hold.".into() });
+        send(&mut app, Presentation::WaitForKey { id: 7 });
+        send(&mut app, Presentation::WaitForKey { id: 8 });
+        let mut press_enter = || {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset(KeyCode::Enter);
+            keys.press(KeyCode::Enter);
+            app.update();
+            replies(&mut app)
+        };
+        assert_eq!(press_enter(), [ScriptReply::MessageDismissed { id: 4 }]);
+        assert_eq!(press_enter(), [ScriptReply::EnterKeyDone { id: 7 }]);
+        assert_eq!(press_enter(), [ScriptReply::EnterKeyDone { id: 8 }]);
+        assert!(press_enter().is_empty());
     }
 
     #[test]

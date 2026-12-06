@@ -434,6 +434,13 @@ impl Sim {
                 });
                 return true;
             }
+            CommandKind::MissionReply(reply) => {
+                if !c.player.is_player() || !self.players.iter().any(|(player, _)| *player == c.player) {
+                    return false;
+                }
+                self.events.push(SimEvent::MissionReply { player: c.player, seq: c.seq, reply: *reply });
+                return true;
+            }
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,

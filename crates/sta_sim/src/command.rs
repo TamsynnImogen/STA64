@@ -39,6 +39,8 @@ pub enum CommandKind {
     /// UTF-8, at most [`MAX_MISSION_TEXT_BYTES`] bytes; empty text is allowed.
     /// Appended to preserve existing postcard command tags.
     MissionText { text: String },
+    /// The local mission player's presentation response.
+    MissionReply(crate::present::MissionReply),
 }
 
 /// Maximum UTF-8 byte length of a single mission-text command.

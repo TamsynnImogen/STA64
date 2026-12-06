@@ -327,6 +327,16 @@ impl SimLink {
         if self.observer || self.mcp_controls(self.player) {
             return;
         }
+        self.submit_local(kind);
+    }
+
+    pub(crate) fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {
+        if !self.observer {
+            self.submit_local(CommandKind::MissionReply(reply));
+        }
+    }
+
+    fn submit_local(&mut self, kind: CommandKind) {
         let cmd = Command { player: self.player, seq: self.seq, kind };
         self.seq += 1;
         self.in_flight.push(cmd.clone());
