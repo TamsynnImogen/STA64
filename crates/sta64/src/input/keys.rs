@@ -515,8 +515,8 @@ mod tests {
         let mut b = KeyBindings::default();
         assert_eq!(b.keys(Action::PointDefence), [KeyCode::KeyO]);
         assert_eq!(KeyBindings::from_text("stop = KeyS\n").keys(Action::PointDefence), [KeyCode::KeyO]);
-        b.rebind(Action::PointDefence, KeyCode::PageDown);
-        assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::PointDefence), [KeyCode::PageDown]);
+        b.rebind(Action::PointDefence, KeyCode::KeyJ);
+        assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::PointDefence), [KeyCode::KeyJ]);
     }
 
     #[test]

@@ -611,7 +611,7 @@ mod tests {
         let mut a = app(&file, false, false);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::PageDown);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyJ);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(75);
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::PageDown]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyJ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyI]);
         assert_eq!(b.world().resource::<MaxSelection>().get(), 75);
         assert!(b.world().resource::<UiPreference>().lcars);
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn the_text_round_trips() {
         let mut s = Stored::default();
-        s.bindings.rebind(Action::Stop, KeyCode::PageDown);
+        s.bindings.rebind(Action::Stop, KeyCode::KeyJ);
         s.max_selection = MaxSelection::new(120);
         s.lcars = true;
         s.settings.fullscreen = true;
