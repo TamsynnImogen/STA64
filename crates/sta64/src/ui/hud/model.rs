@@ -630,6 +630,49 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
         .collect()
 }
 
+/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit.
+/// A label naming any other key gives none (read from data: the class's `hotkeyLabel` key).
+pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyCode> {
+    use bevy::input::keyboard::KeyCode::*;
+    let name = label.trim().strip_prefix("HOTKEY_")?;
+    const FUNCTION: [bevy::input::keyboard::KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    const LETTERS: [bevy::input::keyboard::KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
+        KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
+    const DIGITS: [bevy::input::keyboard::KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
+        return n.checked_sub(1).and_then(|i| FUNCTION.get(i)).copied();
+    }
+    let mut chars = name.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+    match c {
+        'A'..='Z' => Some(LETTERS[c as usize - 'A' as usize]),
+        '0'..='9' => Some(DIGITS[c as usize - '0' as usize]),
+        _ => None,
+    }
+}
+
+/// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.
+pub(super) fn build_item_for_key<'a>(
+    items: impl IntoIterator<Item = (Look, Option<&'a str>)>,
+    pressed: impl Fn(bevy::input::keyboard::KeyCode) -> bool,
+) -> Option<usize> {
+    items.into_iter().position(|(look, label)| look != Look::Locked && label.and_then(hotkey_of_label).is_some_and(&pressed))
+}
+
+/// The build item of `builder` that the hotkey press selects: the same [`Act::Build`] a click on its button gives.
+pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: impl Fn(bevy::input::keyboard::KeyCode) -> bool) -> Option<Act> {
+    let buttons = build_item_buttons(feed, builder);
+    let db = feed.content.as_deref()?;
+    let labels = buttons.iter().map(|(_, b)| {
+        let label = match &b.act {
+            Act::Build { what, .. } => db.unit(*what).and_then(|d| d.raw.str("hotkeyLabel")),
+            _ => None,
+        };
+        (b.look, label)
+    });
+    build_item_for_key(labels, pressed).map(|i| buttons[i].1.act.clone())
+}
+
 /// What the Armada II stock tooltip of a build item is made of: the class's `tooltip`, `verboseTooltip`
 /// (else `verbose`) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
@@ -1937,6 +1980,29 @@ mod tests {
             "the shared command needs every owned unit"
         );
         assert_eq!(command(&f, &Act::Stop), None);
+    }
+
+    #[test]
+    fn a_hotkey_label_names_a_function_key_letter_or_digit() {
+        use bevy::input::keyboard::KeyCode::*;
+        assert_eq!(hotkey_of_label("HOTKEY_F1"), Some(F1));
+        assert_eq!(hotkey_of_label("HOTKEY_F12"), Some(F12));
+        assert_eq!(hotkey_of_label("HOTKEY_U"), Some(KeyU));
+        assert_eq!(hotkey_of_label("HOTKEY_7"), Some(Digit7));
+        assert_eq!(hotkey_of_label("HOTKEY_F13"), None);
+        assert_eq!(hotkey_of_label("HOTKEY_F0"), None);
+        assert_eq!(hotkey_of_label("HOTKEY_~"), None);
+        assert_eq!(hotkey_of_label("F1"), None);
+    }
+
+    #[test]
+    fn a_build_hotkey_picks_the_ready_item_it_is_labelled_for() {
+        use bevy::input::keyboard::KeyCode::*;
+        let items = [(Look::Ready, Some("HOTKEY_F1")), (Look::Locked, Some("HOTKEY_F2")), (Look::Ready, None), (Look::Poor, Some("HOTKEY_F3"))];
+        assert_eq!(build_item_for_key(items, |k| k == F1), Some(0));
+        assert_eq!(build_item_for_key(items, |k| k == F2), None, "a locked item takes no key");
+        assert_eq!(build_item_for_key(items, |k| k == F3), Some(3));
+        assert_eq!(build_item_for_key(items, |k| k == F4), None);
     }
 
     #[test]
