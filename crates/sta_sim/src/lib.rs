@@ -636,6 +636,7 @@ impl Sim {
             | Order::Scout { .. }
             | Order::AttackAny { .. }
             | Order::AttackPoint { .. }
+            | Order::TacticalAttackPoint { .. }
             | Order::MoveWarp { .. }
             | Order::Guard { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
@@ -744,7 +745,7 @@ impl Sim {
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
-            held.extend(self.scripted.holding_fire());
+            held.extend(self.scripted.holding_fire(db.profile() == sta_content::Profile::Sta1Classic));
             held.extend(self.beam_colony_orders(&db));
             if self.stock_a2_wormholes() {
                 held.extend(self.wormhole_transit.transits.keys().copied());

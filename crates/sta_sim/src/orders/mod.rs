@@ -46,6 +46,10 @@
 //!   within range). A
 //!   craft that cannot attack drops the order. Artillery fire at the point is not
 //!   modelled.
+//! - **Armada I point attacks.** Both orders can fire on enemies within range
+//!   during approach. The direct order stops at regular weapon range, less an
+//!   approach buffer measured from the craft's surface. The AI order can use
+//!   special weapon range and searches for enemies at arrival (static).
 //! - **Warp move.** `GO_WARP` asks for warp when the goal is more than 800
 //!   (`cfgTOO_CLOSE_TO_WARP`) away and then is a plain move; STA64 warps like an
 //!   attack approach does (aligned, above 0.9 of impulse speed, out at the
@@ -92,6 +96,21 @@ fn too_close_to_warp(sim: &Sim) -> Fixed {
     sim.content.as_deref().map_or(sta_content::ApproachRules::DEFAULT_TOO_CLOSE_TO_WARP, |db| db.rules().approach().too_close_to_warp)
 }
 
+/// Armada I uses three-dimensional surface distance for both point attacks
+/// and considers the special group only for an AI attack (static executable).
+fn a1_attack_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3, tactical: bool) -> bool {
+    let Some(def) = db.unit(unit.def) else { return true };
+    let mut range = approach::attack_range(db, def).unwrap_or(Fixed::ZERO);
+    if tactical {
+        let special_range = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+            .filter(|weapon| weapon.base.special == Some(true) || crate::specials::is_special(weapon))
+            .map(|weapon| weapon.range).max().unwrap_or(Fixed::ZERO);
+        range = range.max(special_range);
+    }
+    let (x, y, z) = (at.x - unit.pos.x, at.y - unit.pos.y, at.z - unit.pos.z);
+    (x * x + y * y + z * z).sqrt() - def.radius <= range - Fixed::from_int(50)
+}
+
 /// Scout cells and radius step.
 const CELL: i32 = 500;
 
@@ -110,6 +129,7 @@ pub enum Job {
     Guard { ward: EntityId },
     /// Armada I Stand Down, until another task replaces it.
     StandDown,
+    TacticalAttackPoint { at: Vec3 },
 }
 
 /// Every craft's scripted order, ascending id.
@@ -145,8 +165,12 @@ impl Scripted {
         self.rows.insert(id, Job::StandDown);
     }
     /// Craft whose current task suppresses autonomous fire.
-    pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
-        self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. } | Job::StandDown)).map(|(id, _)| id).collect()
+    pub(crate) fn holding_fire(&self, armada_one: bool) -> Vec<EntityId> {
+        self.rows.iter().filter_map(|(id, job)| match job {
+            Job::Scout { .. } | Job::StandDown => Some(id),
+            Job::AttackPoint { .. } if !armada_one => Some(id),
+            _ => None,
+        }).collect()
     }
     /// Every guard with its ward, ascending guard id.
     pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
@@ -213,6 +237,10 @@ impl Scripted {
                     h.u64(5);
                     v3(h, at);
                 }
+                Job::TacticalAttackPoint { at } => {
+                    h.u64(9);
+                    v3(h, at);
+                }
                 Job::Warp => h.u64(6),
                 Job::StandDown => h.u64(8),
                 Job::Guard { ward } => {
@@ -272,6 +300,7 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Guard { units, .. } => units,
             _ => return false,
@@ -281,7 +310,7 @@ impl Sim {
             Order::Guard { ward, .. } => self.guard_takers(player, ids, *ward),
             // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
             // what it was doing.
-            Order::AttackPoint { .. } => match self.content.clone() {
+            Order::AttackPoint { .. } | Order::TacticalAttackPoint { .. } => match self.content.clone() {
                 Some(db) => ids.into_iter().filter(|&id| crate::combat::weapons::takes_attack_order(&db, &self.units, player, id)).collect(),
                 None => ids,
             },
@@ -345,10 +374,15 @@ impl Sim {
                     self.scripted.rows.insert(id, Job::AttackAny);
                 }
             }
-            Order::AttackPoint { at, .. } => {
+            Order::AttackPoint { at, .. } | Order::TacticalAttackPoint { at, .. } => {
+                let job = if matches!(order, Order::TacticalAttackPoint { .. }) {
+                    Job::TacticalAttackPoint { at: *at }
+                } else {
+                    Job::AttackPoint { at: *at }
+                };
                 for &id in &ids {
                     self.set_target(id, Some(*at));
-                    self.scripted.rows.insert(id, Job::AttackPoint { at: *at });
+                    self.scripted.rows.insert(id, job.clone());
                 }
             }
             // Not queued (the queued one was appended above): the course is replaced.
@@ -495,6 +529,7 @@ impl Sim {
         let ids: Vec<EntityId> = self.scripted.rows.iter().filter_map(|(id, job)| (!matches!(job, Job::StandDown)).then_some(id)).collect();
         if ids.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
+        let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
@@ -530,14 +565,20 @@ impl Sim {
                         self.approach_warp.end(id);
                     }
                 }
+                Job::TacticalAttackPoint { at } if has_target && !a1_attack_point_reached(&db, u, at, true) => {}
                 Job::AttackPoint { at } => {
-                    let reach = db.unit(u.def).and_then(|d| approach::attack_range(&db, d)).unwrap_or(Fixed::ZERO);
-                    if flat(pos, at) <= (reach - Fixed::from_int(50)).max(Fixed::ZERO) || !has_target {
+                    let reached = if armada_one {
+                        a1_attack_point_reached(&db, u, at, false)
+                    } else {
+                        let reach = db.unit(u.def).and_then(|d| approach::attack_range(&db, d)).unwrap_or(Fixed::ZERO);
+                        flat(pos, at) <= (reach - Fixed::from_int(50)).max(Fixed::ZERO)
+                    };
+                    if reached || !has_target {
                         self.set_target(id, None);
                         self.scripted.remove(id);
                     }
                 }
-                Job::SearchAndDestroy | Job::AttackAny => {
+                Job::SearchAndDestroy | Job::AttackAny | Job::TacticalAttackPoint { .. } => {
                     let Some(def) = db.unit(u.def) else { continue };
                     let reach = def.sensor.max(approach::attack_range(&db, def).unwrap_or(Fixed::ZERO));
                     if !dip.is_seat(owner) {
@@ -549,10 +590,15 @@ impl Sim {
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
                     let pick = current.or_else(|| targeting::best(&db, u, reach, self.units.iter().filter(|t| ok(t))).map(|t| t.id));
                     match pick {
-                        Some(t) => self.weapons.set_attack(id, t),
+                        Some(t) => {
+                            if matches!(job, Job::TacticalAttackPoint { .. }) {
+                                self.scripted.rows.insert(id, Job::AttackAny);
+                            }
+                            self.weapons.set_attack(id, t);
+                        }
                         None => {
                             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
-                            if matches!(job, Job::AttackAny) {
+                            if !matches!(job, Job::SearchAndDestroy) {
                                 self.set_target(id, None);
                                 self.scripted.remove(id);
                             } else if !has_target && let Some(p) = self.random_map_point(pos.y) {

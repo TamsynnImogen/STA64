@@ -587,6 +587,7 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::Guard { units, .. } => (units, false),
             Order::Build { builder, .. } => (std::slice::from_ref(builder), false),
             _ => return,

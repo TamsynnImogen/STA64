@@ -520,10 +520,18 @@ fn the_main_enemy_base_is_the_grid_cell_with_the_most_enemy_stations() {
     let mut rt = MissionRuntime::from_source_with("base.lua", "", 3, cfg);
     let point: (f64, f64, f64) = rt.eval("local p = A2.GetMainEnemyBaseLocation(0); return p.x, p.y, p.z").unwrap();
     assert_eq!(point, (400.0, 0.0, 400.0));
-    rt.eval::<()>(&format!("A1.AttackMainEnemyBase({}, true); A2.AttackMainEnemyBase({}, true)", s.ids[0].0, s.ids[0].0)).unwrap();
-    assert_eq!(orders(&rt.take_commands()), [Vec3::from_f32([600.0, 0.0, 600.0]), Vec3::from_f32([400.0, 0.0, 400.0])].map(|at| (
-        PlayerId(0), Order::AttackPoint { units: vec![s.ids[0]], at },
-    )));
+    let id = s.ids[0];
+    rt.eval::<()>(&format!(
+        "A1.AttackMainEnemyBase({0}, false); A1.AttackMainEnemyBase({0}, true); A2.AttackMainEnemyBase({0}, true)",
+        id.0,
+    )).unwrap();
+    let a1_point = Vec3::from_f32([600.0, 0.0, 600.0]);
+    let a2_point = Vec3::from_f32([400.0, 0.0, 400.0]);
+    assert_eq!(orders(&rt.take_commands()), [
+        (PlayerId(0), Order::AttackPoint { units: vec![id], at: a1_point }),
+        (PlayerId(0), Order::TacticalAttackPoint { units: vec![id], at: a1_point }),
+        (PlayerId(0), Order::AttackPoint { units: vec![id], at: a2_point }),
+    ]);
     assert!(rt.unsupported().is_empty());
 
     let (rt, err) = fails(&s, "A2.Scout()");

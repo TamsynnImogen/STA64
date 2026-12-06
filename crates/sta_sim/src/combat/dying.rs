@@ -177,6 +177,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Scout { units }
         | AttackAny { units }
         | AttackPoint { units, .. }
+        | TacticalAttackPoint { units, .. }
         | MoveWarp { units, .. }
         | Repair { units, .. }
         | PriorityRepair { units, .. }

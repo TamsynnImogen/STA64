@@ -115,11 +115,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
     table.set("Special_Attack", super::alias(lua, env, a2, "Special_Attack")?)?;
     table.set("SetSpecialWeaponAttackInterval", gap_write(lua, env, "SetSpecialWeaponAttackInterval", &["if"], "no special-weapon interval seam in the sim")?)?;
-    // AI team orders.
-    // `AI_Attack(unit, target | point)` / `AI_Attack(unit)`: the A2 order of the same name (SIM-56).
-    // The first argument is a unit handle, not a team: the stock missions pass one (Federation 1:
-    // `AI_Attack(Dom2, GetNearestEnemy(Dom2, 450))`; read from data, LUA-17).
-    table.set("AI_Attack", super::alias(lua, env, a2, "AI_Attack")?)?;
     // Damage and shields.
     // SIM-55: a fraction of the maximum, and the new maximum.
     table.set("SetShieldPercent", def(lua, env, "SetShieldPercent", &["hf"], |_, e, _, a| {

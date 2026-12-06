@@ -206,6 +206,18 @@ fn attack_at_a_point_is_an_attack_point_order_from_the_owner() {
 }
 
 #[test]
+fn ai_attack_at_a_point_uses_the_tactical_order() {
+    let mut s = scene();
+    s.rt.eval::<()>("A1.AI_Attack(a, Vector(1, 2, 3))").unwrap();
+    let commands = s.rt.take_commands();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].player, PlayerId(0));
+    assert_eq!(commands[0].kind, CommandKind::Order(Order::TacticalAttackPoint {
+        units: vec![s.ids[0]], at: Vec3::from_f32([1.0, 2.0, 3.0]),
+    }));
+}
+
+#[test]
 fn replace_object_removes_and_builds_at_the_same_place() {
     let mut s = scene();
     let token: i64 = s.rt.eval("return A1.ReplaceObject(b, 't_other')").unwrap();

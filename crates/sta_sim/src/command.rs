@@ -150,6 +150,8 @@ pub enum Order {
     GiftUnits { units: Vec<EntityId>, to: PlayerId },
     /// Fleet Operations communications. Slots 0–3 are stock and 4 is crew.
     GiftResource { to: PlayerId, slot: u8, amount: Fixed },
+    /// Armada I AI attack: approach the point, then engage nearby enemies.
+    TacticalAttackPoint { units: Vec<EntityId>, at: Vec3 },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -925,13 +927,14 @@ mod tests {
     }
 
     #[test]
-    fn command_parity_orders_append_tags_26_through_28() {
+    fn appended_orders_keep_their_wire_tags() {
         let units = vec![EntityId(7)];
         for (tag, order) in [
             (26, Order::PriorityRepair { units: units.clone(), yard: None }),
             (27, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
             (28, Order::RecycleResources { units: units.clone(), from: TradeResource::Metal }),
-            (29, Order::StandDown { units }),
+            (29, Order::StandDown { units: units.clone() }),
+            (32, Order::TacticalAttackPoint { units, at: Vec3::ZERO }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], tag);
