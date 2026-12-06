@@ -25,6 +25,18 @@ pub(crate) fn dot(a: Vec3, b: Vec3) -> Fixed {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
+pub(super) fn sphere_blocks_segment(start: Vec3, end: Vec3, centre: Vec3, radius: Fixed) -> bool {
+    let toward = difference(end, start);
+    let span = length(toward);
+    let centre = difference(centre, start);
+    if span == Fixed::ZERO {
+        return length(centre) < radius;
+    }
+    let ray = direction(toward, span);
+    let nearest = travel(ray, dot(ray, centre).clamp(Fixed::ZERO, span));
+    length(difference(centre, nearest)) < radius
+}
+
 /// Apply the steering limit to the total angle toward the aim in three dimensions.
 pub(crate) fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
     let (cos, sin) = crate::kinematics::rotate_by((Fixed::ONE, Fixed::ZERO), limit);

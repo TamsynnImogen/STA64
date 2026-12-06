@@ -47,8 +47,7 @@
 //!
 //! Order each tick: shots in flight move (ascending shot id), then shooters
 //! fire (ascending entity id, hardpoints in definition order).
-//! Not yet: bursts (no field in `WeaponDef`), mount positions (shots leave
-//! the entity's centre), entity radii.
+//! Bursts, per-beam hardpoint geometry and some ordnance contact shapes are still open.
 
 use std::collections::BTreeMap;
 
@@ -277,12 +276,8 @@ pub fn lands_at_end(features: &sta_content::Features, w: &sta_content::WeaponDef
 ///   #1100; a shooter that dies during the life: measured, repeated). A dying target still
 ///   takes the hit (measured, repeated).
 /// - The target is farther than [`BEAM_BREAK_RANGE_FACTOR`] times the weapon's range.
-///   The factor is measured; the points are INTERIM: the distance is taken centre to
-///   centre and flat, as `pick` takes a range today. In
-///   the original the distance runs to the target's centre from a point ahead of the
-///   shooter's centre (measured, in more than one geometry); that the point is the firing
-///   hardpoint is an inference. The sim has no hardpoint positions (a hardpoint is a model
-///   node name, resolved by the client), so the centre stands in until it has.
+///   Armada II checks distance in three dimensions (read from the executable, static).
+///   The sim uses unit centres pending beam hardpoint selection.
 /// - The target is phased (`Specials::phased`, the state in which `damage` applies no
 ///   hit): a target that phases during the beam's life and comes back before its end
 ///   takes nothing.
@@ -292,12 +287,17 @@ pub fn lands_at_end(features: &sta_content::Features, w: &sta_content::WeaponDef
 /// cloaking (a phase cloak is the case above) or changing side. INTERIM, not staged: a
 /// new attack target for the shooter, an upgrade or a difficulty factor that completes
 /// during the life, a target replaced by an upgrade (STA64 follows the replacement).
-/// INTERIM, because STA64 has no such state at this place: a target hidden from its
-/// shooter. Not modelled: a body between the two.
+/// Armada II cancels a beam when a hiding nebula screens the target or a planet
+/// overlaps the beam segment.
 fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &Beam) -> Option<(&'a Entity, &'a Entity)> {
     let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
     let (s, t) = (alive(b.shooter).filter(|s| !s.flags.contains(UnitFlags::DYING))?, alive(b.target)?);
-    (flat(s.pos, t.pos).1 <= b.range * Fixed::from_int(BEAM_BREAK_RANGE_FACTOR) && !specials.phased(db, t)).then_some((s, t))
+    let distance = if db.profile() == sta_content::Profile::Sta2Classic {
+        super::ordnance_motion::length(super::ordnance_motion::difference(t.pos, s.pos))
+    } else {
+        flat(s.pos, t.pos).1
+    };
+    (distance <= b.range * Fixed::from_int(BEAM_BREAK_RANGE_FACTOR) && !specials.phased(db, t)).then_some((s, t))
 }
 
 /// One hardpoint's firing state: the first tick its weapon may fire again.
@@ -1003,9 +1003,24 @@ impl Weapons {
 
         // Beams in flight, in the order they fired: one that no longer holds is dropped
         // (it never lands, even if its target comes back); one whose life ends lands now.
+        let stock_beams = db.profile() == sta_content::Profile::Sta2Classic;
+        let planets: Vec<_> = if stock_beams && !self.beams.is_empty() {
+            units.iter().filter_map(|unit| {
+                let def = db.unit(unit.def)?;
+                (def.planet_role == Some(sta_content::PlanetRole::Producer) && def.radius > Fixed::ZERO)
+                    .then_some((unit.id, unit.pos, def.radius))
+            }).collect()
+        } else {
+            Vec::new()
+        };
         let mut lasting = Vec::with_capacity(self.beams.len());
         for b in std::mem::take(&mut self.beams) {
             let Some((s, t)) = beam_holds(db, units, specials, &b) else { continue };
+            if stock_beams && (self.screened(s.id, t.id) || planets.iter().any(|&(id, centre, radius)| {
+                id != t.id && super::ordnance_motion::sphere_blocks_segment(s.pos, t.pos, centre, radius)
+            })) {
+                continue;
+            }
             if b.ends > tick {
                 lasting.push(b);
                 continue;
