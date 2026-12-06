@@ -69,8 +69,22 @@ fn title_size(name: &str, scale: f32) -> f32 {
 /// Width over height of the Roots main-menu picture. Read from data.
 const ROOTS_PICTURE_ASPECT: f32 = 4.0 / 3.0;
 /// The picture's own button panel, as fractions of the picture: left, top, width, height.
-/// Measured from a frame of the stock Roots main-menu picture (evidence: measured).
-const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.364, 0.25, 0.397];
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.3625, 0.25, 0.3995];
+/// Button column left and right edges, fractions of the picture width.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_BUTTON_X: [f32; 2] = [0.401, 0.602];
+/// First button top, button height and top-to-top pitch, fractions of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_BUTTON_Y: [f32; 3] = [0.3875, 0.032, 0.0466];
+/// Vertical centre of the version string, fraction of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_VERSION_CENTRE_Y: f32 = 0.731;
+/// Label cap height, fraction of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_LABEL_CAP: f32 = 0.021;
+/// Cap height over font size of the sprite faces. Arranged.
+const CAP_PER_EM: f32 = 0.7;
 
 /// Whether the front page is laid out on the Roots picture: the picture carries the title and
 /// the panel, so no title or divider is drawn and the buttons sit in the panel. Interim: decided
@@ -93,15 +107,22 @@ fn picture_panel(b: Vec2) -> Rect {
     Rect::from_corners(min, min + Vec2::new(w, h) * pic.size())
 }
 
-/// `rows` button rectangles stacked inside `panel`, with a margin, equal pitch.
-fn panel_rows(panel: Rect, rows: usize) -> Vec<Rect> {
-    let (pad_x, pad_y) = (panel.width() * 0.032, panel.height() * 0.05);
-    let pitch = (panel.height() - 2.0 * pad_y) / rows.max(1) as f32;
-    let height = pitch * 0.82;
+/// `rows` button rectangles of the Roots look inside the picture `pic`: fixed first top and pitch.
+fn panel_rows(pic: Rect, rows: usize) -> Vec<Rect> {
+    let [x0, x1] = ROOTS_BUTTON_X;
+    let [first, height, pitch] = ROOTS_BUTTON_Y;
     (0..rows).map(|i| {
-        let top = panel.min.y + pad_y + pitch * i as f32 + (pitch - height) / 2.0;
-        Rect::new(panel.min.x + pad_x, top, panel.max.x - pad_x, top + height)
+        let top = pic.min.y + (first + pitch * i as f32) * pic.height();
+        Rect::new(
+            pic.min.x + x0 * pic.width(), top,
+            pic.min.x + x1 * pic.width(), top + height * pic.height(),
+        )
     }).collect()
+}
+
+/// The Roots picture lists Map Editor (fifth in the stock order) before Options (fourth).
+fn roots_order<T>(rows: &mut [T]) {
+    rows.swap(3, 4);
 }
 
 /// The mod's version for the corner of the picture: the active mod's manifest version.
@@ -113,8 +134,7 @@ fn version<'a>(ctx: &'a Ctx<'_>) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-fn button(p: &mut Box_<'_>, b: Vec2, slot: Slot, r: Rect, text: String, act: Option<Act>) {
-    let size = 26.0 * b.y / 1080.0;
+fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>) {
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let ink = if act.is_some() { WHITE } else { DIM };
     let mut entity = p.spawn((
@@ -167,35 +187,42 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     }
 
     // Stock profiles have no Mod manager here; it sits under Options.
+    let map_editor = if picture { "Map Editor" } else { "Map editor" };
     let mut rows = vec![
         (Slot::MainSinglePlayer, label(ctx, cap(ctx, "single_player", "Single player")), Some(Act::Goto(Screen::SinglePlayer))),
         (Slot::MainInstantAction, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup))),
         (Slot::MainMultiplayer, label(ctx, cap(ctx, "multiplayer", "Multiplayer")), Some(Act::Goto(Screen::Multiplayer))),
         (Slot::MainOptions, label(ctx, cap(ctx, "options", "Options")), Some(Act::Goto(Screen::Settings))),
-        (Slot::MainMapEditor, label(ctx, cap(ctx, "map_editor", "Map editor")), Some(Act::PickEditorMap)),
+        (Slot::MainMapEditor, label(ctx, cap(ctx, "map_editor", map_editor)), Some(Act::PickEditorMap)),
         (Slot::MainCredits, label(ctx, cap(ctx, "credits", "Credits")), None),
         (Slot::MainExit, label(ctx, crate::ui::i18n::tr("Exit")), Some(Act::Exit)),
     ];
+    if picture {
+        roots_order(&mut rows);
+    }
     if !ctx.stock_look() {
         rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
     }
-    let stacked = panel_rows(picture_panel(b), rows.len());
+    let pic = picture_rect(b);
+    let stacked = panel_rows(pic, rows.len());
+    let size = if picture { ROOTS_LABEL_CAP * pic.height() / CAP_PER_EM } else { 26.0 * scale };
     for (i, (slot, text, act)) in rows.into_iter().enumerate() {
         let r = if picture { stacked[i] } else { region(slot).px(b) };
-        button(p, b, slot, r, text, act);
+        button(p, size, slot, r, text, act);
     }
 
     if picture && let Some(version) = version(ctx) {
-        let pic = picture_rect(b);
         let size = 20.0 * scale;
+        let panel = picture_panel(b);
+        let centre = pic.min.y + ROOTS_VERSION_CENTRE_Y * pic.height();
         p.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(pic.min.x),
-                top: Val::Px(pic.max.y - size * 2.0),
-                width: Val::Px(pic.width() - size),
+                left: Val::Px(panel.min.x),
+                top: Val::Px(centre - size * 0.75),
+                width: Val::Px(panel.width()),
                 height: Val::Px(size * 1.5),
-                justify_content: JustifyContent::End,
+                justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 ..default()
             },
@@ -242,23 +269,29 @@ mod tests {
     #[test]
     fn rows_stay_inside_the_pictures_panel_at_every_window_shape() {
         for window in [Vec2::new(1440.0, 1080.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
-            for n in [6, 7] {
-                let rows = panel_rows(picture_panel(fit_box(window)), n);
-                assert_eq!(rows.len(), n);
-                let panel = picture_panel(fit_box(window));
-                assert!(rows.iter().all(|r| r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y), "{window:?} {n}");
-            }
             let b = fit_box(window);
             let pic = picture_rect(b);
             let panel = picture_panel(b);
             assert!(panel.min.x >= pic.min.x && panel.max.x <= pic.max.x && panel.min.y >= pic.min.y && panel.max.y <= pic.max.y, "{window:?}");
-            let rows = panel_rows(panel, 7);
-            assert_eq!(rows.len(), 7);
-            for r in &rows {
-                assert!(r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y, "{window:?} {r:?}");
+            for n in [6, 7] {
+                let rows = panel_rows(pic, n);
+                assert_eq!(rows.len(), n);
+                for r in &rows {
+                    assert!(r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y, "{window:?} {n} {r:?}");
+                }
+                assert!(rows.windows(2).all(|w| w[0].max.y <= w[1].min.y), "{window:?}");
+                // Fewer buttons keep the same first top and pitch.
+                assert!((rows[0].min.y - panel_rows(pic, 7)[0].min.y).abs() < 1e-3);
+                assert!(((rows[1].min.y - rows[0].min.y) / pic.height() - ROOTS_BUTTON_Y[2]).abs() < 1e-4);
             }
-            assert!(rows.windows(2).all(|w| w[0].max.y <= w[1].min.y), "{window:?}");
         }
+    }
+
+    #[test]
+    fn roots_lists_map_editor_before_options() {
+        let mut order = ["single", "instant", "multi", "options", "editor", "credits", "exit"];
+        roots_order(&mut order);
+        assert_eq!(order, ["single", "instant", "multi", "editor", "options", "credits", "exit"]);
     }
 
     #[test]
