@@ -12,6 +12,8 @@ mod a2_opening;
 mod a1_opening;
 #[path = "mission_cheat_tests.rs"]
 mod cheat_integration;
+#[path = "mission_save_tests.rs"]
+mod save;
 
 use std::path::Path;
 use std::time::Duration;

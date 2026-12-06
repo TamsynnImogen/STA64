@@ -60,6 +60,7 @@ pub struct SimLink {
     seq: u32,
     /// Computer players of this game (`sta_ai`), thinking after every tick.
     controllers: SyncCell<Vec<Box<dyn Controller>>>,
+    mission_journal: bool,
     /// Commands the controllers have sent, for the log.
     controller_commands: u64,
     /// The game so far as a replay, when something asked for one (the playtest
@@ -103,7 +104,7 @@ impl SimLink {
         let nodes = source.node_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
-        SimLink { source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
     }
 
     /// Commands submitted and not yet taken by a tick, in submission order (UI-55: a save keeps them).
@@ -190,8 +191,7 @@ impl SimLink {
         self.refresh_lifted();
     }
 
-    /// Log every tick into `replay` (a [`Replay::new`] header of the game's
-    /// setup; the link adds tick 0's digest and the rest as it steps).
+    /// Write the initial digest into a new replay and journal future orders and digests.
     pub fn with_replay(mut self, mut replay: Replay) -> SimLink {
         replay.digests.push((self.curr.tick, self.curr.digest));
         replay.end_tick = self.curr.tick;
@@ -214,6 +214,11 @@ impl SimLink {
     /// (D3: controllers run on the host and are never rerun by replays).
     pub fn with_controllers(mut self, controllers: Vec<Box<dyn Controller>>) -> SimLink {
         self.controllers = SyncCell::new(controllers);
+        self
+    }
+
+    pub(crate) fn with_mission_journal(mut self, mission: bool) -> Self {
+        self.mission_journal = mission;
         self
     }
 
@@ -412,7 +417,8 @@ impl SimLink {
         self.systems = self.source.get().system_view();
         self.impulse_caps = self.source.get().impulse_caps();
         if let Some(log) = &mut self.log {
-            log.log_step(before, &batch, out.view.tick, out.view.digest, DEFAULT_DIGEST_EVERY);
+            let interval = if self.mission_journal { 1 } else { DEFAULT_DIGEST_EVERY };
+            log.log_step(before, &batch, out.view.tick, out.view.digest, interval);
         }
         // While lifted, the new shown `prev` is the old shown `curr`: no second copy.
         let old_shown = self.lifted.take().map(|l| l.1);

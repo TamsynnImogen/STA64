@@ -13,6 +13,8 @@ sta_core.workspace = true
 sta_content.workspace = true
 sta_odf.workspace = true
 sta_ai.workspace = true
+serde.workspace = true
+postcard.workspace = true
 mlua = { version = "0.12.2", features = ["lua53", "vendored", "error-send"] }
 libm = "=0.2.16"
 

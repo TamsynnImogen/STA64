@@ -92,13 +92,11 @@
 //! memory of the past. Files are found by name only: two files of one name in
 //! different folders collapse to the later one in listing order.
 //!
-//! **Save/restore gap (read from the executable, static):** the original saves
-//! the two flags and the strategy cycle with its saved game. Here they are host
-//! state beside the plan: not in a sim snapshot, not in the command stream, and
-//! there is no mid-mission save yet (WORKPLAN SIM-61 names the plan). No format
-//! number: replays record the AI's commands and never run an AI, and network
-//! peers never run the AI or the script (D3). A future mission save must carry
-//! per seat `ai`, `enabled` and the plan; to be decided with SIM-61.
+//! The original saves the flags and the strategy cycle with its saved game
+//! (read from the executable, static). STA64 mission saves recreate that host
+//! state by replaying the mission's orders and checking the script's AI requests
+//! and the AI's emitted commands on every tick. Ordinary replays still use the
+//! recorded commands alone. Network peers run neither the AI nor the script.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -175,7 +173,7 @@ impl AipLibrary {
 }
 
 /// What a mission script asked of the AI, in call order (`take_ai_requests` of the runtime).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AiRequest {
     /// `AI_Team_Load_AIP`, `Player:loadAIP`: overlay the file on the seat's plan and enable it.
     Load(PlayerId, String),

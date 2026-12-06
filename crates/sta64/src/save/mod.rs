@@ -39,6 +39,7 @@ use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
 use crate::app::{AppState, GameSet};
 use crate::frontend::screens::{ScreenData, StartGame};
 use crate::game::flow::{ActiveMatch, LeaveMatch};
+use crate::game::mission_host::{MissionHandle, MissionLaunch, MissionRun};
 use crate::map::MainCamera;
 use crate::render::fog::FogMemory;
 use crate::sim_link::{CommandQueue, Restored, Selection, SimLink};
@@ -71,6 +72,8 @@ pub enum SaveBlock {
     /// A replay playback, a bench or a link that keeps no journal.
     NoJournal,
     Mission,
+    MissionDisabled,
+    MissionWait,
     Cutscene,
     Movie,
     /// A computer player that cannot be saved (yet); the seat is named.
@@ -89,7 +92,9 @@ impl std::fmt::Display for SaveBlock {
             SaveBlock::Networked => write!(f, "A networked game cannot be saved"),
             SaveBlock::Observer => write!(f, "A game watched as an observer cannot be saved"),
             SaveBlock::NoJournal => write!(f, "This game keeps no record of its orders (a replay or test session) and cannot be saved"),
-            SaveBlock::Mission => write!(f, "Missions cannot be saved yet"),
+            SaveBlock::Mission => write!(f, "The mission cannot be saved at this point"),
+            SaveBlock::MissionDisabled => write!(f, "The mission script has disabled saving"),
+            SaveBlock::MissionWait => write!(f, "Finish the mission's current message or input prompt before saving"),
             SaveBlock::Cutscene => write!(f, "A game cannot be saved while a cutscene plays"),
             SaveBlock::Movie => write!(f, "A game cannot be saved while a movie plays"),
             SaveBlock::Controller(seat) => write!(f, "The computer player of seat {} cannot be saved yet", seat.0),
@@ -190,7 +195,10 @@ fn pair_controllers(seats: &[SeatRec], controllers: usize) -> Vec<(PlayerId, Opt
 pub(crate) struct Env<'w> {
     active: Option<Res<'w, ActiveMatch>>,
     net: Option<Res<'w, crate::game::net_match::NetGame>>,
-    mission: Option<Res<'w, crate::game::mission_host::MissionRun>>,
+    mission: Option<Res<'w, MissionRun>>,
+    mission_launch: Option<Res<'w, MissionLaunch>>,
+    mission_handle: Option<Res<'w, MissionHandle>>,
+    campaigns: Option<Res<'w, crate::frontend::campaign::Campaigns>>,
     editing: Option<Res<'w, crate::editor::Editing>>,
     authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
     cine: Option<Res<'w, crate::ui::presentation::CineractiveState>>,
@@ -210,7 +218,12 @@ impl Env<'_> {
         if let Some(e) = header.refusal(None) {
             return Some(e.to_string());
         }
-        let facts = cache.entry(header.map.path.clone()).or_insert_with(|| map_facts(self, screen, header).map(Arc::new));
+        if header.kind == GameKind::Mission
+            && !self.campaigns.as_deref().is_some_and(|c| c.book.digest() == header.mission.campaign_digest)
+        {
+            return Some("the installed campaign list changed".into());
+        }
+        let facts = cache.entry((header.kind, header.map.path.clone())).or_insert_with(|| map_facts(self, screen, header).map(Arc::new));
         match facts {
             Ok(f) => header_check(f, header).err(),
             Err(why) => Some(why.clone()),
@@ -255,9 +268,6 @@ impl Env<'_> {
         if self.net.is_some() {
             return Some(SaveBlock::Networked);
         }
-        if self.mission.is_some() {
-            return Some(SaveBlock::Mission);
-        }
         if link.is_observer() || active.local.is_none() {
             return Some(SaveBlock::Observer);
         }
@@ -272,6 +282,19 @@ impl Env<'_> {
         }
         if self.movies.as_deref().is_some_and(|m| m.fullscreen_busy()) {
             return Some(SaveBlock::Movie);
+        }
+        if let Some(mission) = self.mission.as_deref() {
+            let Some(handle) = self.mission_handle.as_deref().filter(|_| self.mission_launch.is_some()) else {
+                return Some(SaveBlock::Mission);
+            };
+            if mission.outcome.is_some() { return Some(SaveBlock::Mission); }
+            if let Some(reason) = handle.with(|rt| {
+                if !rt.save_enabled() { Some(SaveBlock::MissionDisabled) }
+                else if rt.waiting_for_presentation() { Some(SaveBlock::MissionWait) }
+                else { None }
+            }) {
+                return Some(reason);
+            }
         }
         let Some(facts) = self.facts.as_deref() else { return Some(SaveBlock::NotInMatch) };
         if let Some(seat) = facts.controller {
@@ -300,10 +323,14 @@ fn cache_facts(mut commands: Commands, env: Env<'_>, link: Option<ResMut<SimLink
     }
     let seats = link.replay().map(|r| r.players.clone()).unwrap_or_default();
     let refs = link.controller_refs();
-    let controller = pair_controllers(&seats, refs.len())
-        .into_iter()
-        .find(|(_, i)| !i.and_then(|i| refs.get(i)).is_some_and(|c| c.save_state().is_some()))
-        .map(|(seat, _)| seat);
+    let controller = if env.mission_launch.is_some() {
+        (refs.len() != 1).then_some(PlayerId::SCRIPT)
+    } else {
+        pair_controllers(&seats, refs.len())
+            .into_iter()
+            .find(|(_, i)| !i.and_then(|i| refs.get(i)).is_some_and(|c| c.save_state().is_some()))
+            .map(|(seat, _)| seat)
+    };
     commands.insert_resource(MatchFacts { map: env.find_map(&active.setup.map.name, &active.setup.content), controller });
 }
 
@@ -332,6 +359,7 @@ fn save_match(
     link: Option<ResMut<SimLink>>,
     queue: Option<ResMut<CommandQueue>>,
     env: Env<'_>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     camera: Query<&Orbit, MainCamera>,
     fog: Option<Res<FogMemory>>,
     mut out: MessageWriter<SaveOutcome>,
@@ -354,7 +382,8 @@ fn save_match(
         out.write(SaveOutcome::Refused(SaveError::Invalid("this world cannot make a snapshot".into())));
         return;
     };
-    let sim = match sta_sim::Sim::from_snapshot(&snapshot, Some(active.setup.content.clone())) {
+    let content = content.as_deref().map_or_else(|| active.setup.content.clone(), |content| content.0.clone());
+    let sim = match sta_sim::Sim::from_snapshot(&snapshot, Some(content)) {
         Ok(s) => s,
         Err(e) => {
             out.write(SaveOutcome::Refused(SaveError::Invalid(e.to_string())));
@@ -364,12 +393,14 @@ fn save_match(
     let Some(replay) = link.replay().cloned() else { return };
     let (install_key, mod_key) = install_id(&env);
     let tick = sim.tick;
+    let mission = env.mission_launch.as_deref().zip(env.mission_handle.as_deref());
     let info = SaveInfo {
         build_id: crate::capture::build_info().version,
         install_key,
         mod_key,
         map: Some(MapId { path, hash }),
-        kind: GameKind::Skirmish,
+        kind: if mission.is_some() { GameKind::Mission } else { GameKind::Skirmish },
+        mission: mission.map_or_else(Default::default, |(launch, handle)| launch.identity(handle)),
         local_seat: active.local,
         play_time_secs: tick / sta_sim::TICK_HZ as u64,
         made_at: sta_bench::capture::now_unix(),
@@ -387,8 +418,11 @@ fn save_match(
     // submitted for the next one is part of the game and goes into the container, with the counter.
     let in_flight = InFlight { next_seq: link.next_seq(), commands: link.in_flight().to_vec() };
     let refs = link.controller_refs();
-    let seated: Vec<(PlayerId, &dyn Controller)> =
-        pair_controllers(&replay.players, refs.len()).into_iter().filter_map(|(seat, i)| Some((seat, refs.get(i?)?.as_ref()))).collect();
+    let seated: Vec<(PlayerId, &dyn Controller)> = if info.kind == GameKind::Mission {
+        refs.first().map(|c| (PlayerId::SCRIPT, c.as_ref())).into_iter().collect()
+    } else {
+        pair_controllers(&replay.players, refs.len()).into_iter().filter_map(|(seat, i)| Some((seat, refs.get(i?)?.as_ref()))).collect()
+    };
     let bytes = match container::save(&sim, &replay, &info, &seated, &in_flight, &client) {
         Ok(b) => b,
         Err(e) => {
@@ -415,6 +449,7 @@ struct Prepared {
     record: ClientRecord,
     left_out: Vec<String>,
     tick: u64,
+    mission: Option<MissionHandle>,
 }
 
 /// A load waiting for its match to be built; tied to the one start it wrote.
@@ -429,6 +464,7 @@ pub(crate) struct PendingLoad {
     /// The match of this start has been seen.
     seen: bool,
     prepared: Mutex<Option<Prepared>>,
+    mission: Option<MissionLaunch>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -467,7 +503,7 @@ pub(crate) struct MapFacts {
 
 /// Per list: the map files already read, by the path a header names (an error is the reason the map
 /// cannot be used).
-pub(crate) type MapCache = std::collections::HashMap<String, Result<Arc<MapFacts>, String>>;
+pub(crate) type MapCache = std::collections::HashMap<(GameKind, String), Result<Arc<MapFacts>, String>>;
 
 /// The map a header names: present in the registry and readable by the exact path, with its hash and
 /// the content it runs on. The one place both a load and the list read a map.
@@ -487,10 +523,18 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
         return Ok(MapFacts { map: Arc::new(map), hash: file_hash(&bytes), content });
     }
     let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
-    let entry = screen.maps.iter().find(|m| m.def.name == name).ok_or_else(missing)?;
     let bytes = env.read_map(&header.map.path).ok_or_else(missing)?;
     let content = match_content(env, screen, &bytes, name);
-    Ok(MapFacts { map: entry.def.clone(), hash: file_hash(&bytes), content })
+    let map = if header.kind == GameKind::Mission {
+        let mount = env.mounted.as_deref().ok_or_else(missing)?;
+        let bzn = sta_bzn::parse(&bytes).map_err(|err| format!("the mission map could not be read: {err}"))?;
+        let (index, _) = sta_content::OdfIndex::build(&mount.0);
+        let map = sta_content::MapDef::convert_bzn_named_in(&bzn, name, &content, &mount.0, &index).map;
+        Arc::new(map)
+    } else {
+        screen.maps.iter().find(|m| m.def.name == name).ok_or_else(missing)?.def.clone()
+    };
+    Ok(MapFacts { map, hash: file_hash(&bytes), content })
 }
 
 /// The checks a header allows once its map is known: the map is the one saved from, and the content
@@ -516,7 +560,7 @@ fn match_content(env: &Env<'_>, screen: &ScreenData, map_bytes: &[u8], name: &st
 
 /// Reads and checks a save completely, without touching the running match. Every refusal that can be
 /// known from the file, the content, the map and the registry is found here.
-type Ready = (Prepared, GameSetup, crate::frontend::screens::SetupFog, crate::clock::MatchSpeed);
+type Ready = (Prepared, GameSetup, crate::frontend::screens::SetupFog, crate::clock::MatchSpeed, Option<MissionLaunch>);
 
 fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraControllers>, path: &std::path::Path) -> Result<Ready, String> {
     let bytes = container::store::read_file(path).map_err(|e| e.to_string())?;
@@ -533,29 +577,47 @@ fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraContr
         Ok(ok) => ok,
         Err(why) => (ClientRecord::default(), vec![format!("the whole client record ({why})")]),
     };
-    // A computer player is built by name as at a match start, then takes its record back.
-    let registry = sta_ai::Registry::builtin();
-    let boxes = loaded
-        .restore_controllers(|seat, name, state| {
+    let (sim, controllers, mission, launch) = if header.kind == GameKind::Mission {
+        let campaigns = env.campaigns.as_deref().ok_or("the game's campaigns are not loaded")?;
+        let launch = MissionLaunch::from_save(campaigns, &header.mission, header.seed)?;
+        if launch.map != setup.map.name || Some(launch.player()) != header.local_seat {
+            return Err("the mission's map or player changed".into());
+        }
+        let initial = sta_sim::Sim::from_setup(&setup);
+        let handle = launch.attach(&setup, &initial)?;
+        let sim = handle.catch_up(initial, &loaded)?;
+        if launch.identity(&handle) != header.mission {
+            return Err("the mission's script or one of its dependencies changed".into());
+        }
+        if sim.snapshot() != loaded.sim.snapshot() {
+            return Err("the rebuilt mission does not match the saved simulation".into());
+        }
+        (sim, vec![handle.controller()], Some(handle), Some(launch))
+    } else {
+        // A skirmish controller is built by name as at a match start, then takes its record back.
+        let registry = sta_ai::Registry::builtin();
+        let boxes = loaded.restore_controllers(|seat, name, state| {
             let mut ctl = match extra.and_then(|e| (e.0)(name, seat)) {
                 Some(c) => c,
                 None => registry.create_for_seat(name, &setup, seat).map_err(|e| e.to_string())?,
             };
             ctl.restore_state(state)?;
             Ok(ctl)
-        })
-        .map_err(|e| e.to_string())?;
+        }).map_err(|e| e.to_string())?;
+        (loaded.sim, boxes.into_iter().map(|(_, c)| c).collect(), None, None)
+    };
     let (fog, speed) = (record.fog, record.speed);
     let prepared = Prepared {
-        tick: loaded.sim.tick,
-        sim: loaded.sim,
+        tick: sim.tick,
+        sim,
         replay: loaded.replay,
-        controllers: boxes.into_iter().map(|(_, c)| c).collect(),
+        controllers,
         in_flight: loaded.in_flight,
         record,
         left_out,
+        mission,
     };
-    Ok((prepared, setup, fog, speed))
+    Ok((prepared, setup, fog, speed, launch))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -566,6 +628,7 @@ fn request_load(
     screen: Option<Res<ScreenData>>,
     env: Env<'_>,
     extra: Option<Res<ExtraControllers>>,
+    mut browser: Option<ResMut<crate::map::MapBrowser>>,
     mut start: MessageWriter<StartGame>,
     mut leave: MessageWriter<LeaveMatch>,
     mut out: MessageWriter<LoadOutcome>,
@@ -582,7 +645,7 @@ fn request_load(
         _ => return refuse("a game can be loaded from the front end or from a running game".into()),
     };
     let prepared = prepare(&env, screen.as_deref(), extra.as_deref(), &req.path);
-    let (prepared, setup, fog, speed) = match prepared {
+    let (prepared, setup, fog, speed, mission) = match prepared {
         Ok(p) => p,
         Err(why) => return refuse(why),
     };
@@ -591,6 +654,9 @@ fn request_load(
     if in_match {
         leave.write(LeaveMatch);
     } else {
+        if let Some(launch) = &mission {
+            launch.activate(&mut commands, browser.as_deref_mut());
+        }
         start.write(start_game.clone());
     }
     commands.insert_resource(PendingLoad {
@@ -600,14 +666,21 @@ fn request_load(
         waiting: 0,
         seen: false,
         prepared: Mutex::new(Some(prepared)),
+        mission,
     });
 }
 
 /// Back at the front end after leaving a running match: the start is written now.
-fn begin_pending_load(pending: Option<ResMut<PendingLoad>>, mut start: MessageWriter<StartGame>) {
+fn begin_pending_load(
+    pending: Option<ResMut<PendingLoad>>, mut start: MessageWriter<StartGame>,
+    mut commands: Commands, mut browser: Option<ResMut<crate::map::MapBrowser>>,
+) {
     if let Some(mut p) = pending
         && p.stage == Stage::Leaving
     {
+        if let Some(launch) = &p.mission {
+            launch.activate(&mut commands, browser.as_deref_mut());
+        }
         start.write(p.start.clone());
         p.stage = Stage::Started;
     }
@@ -686,6 +759,10 @@ fn finish_pending_load(
     commands.remove_resource::<PendingLoad>();
     let Some(p) = pending.prepared.lock().ok().and_then(|mut g| g.take()) else { return };
     link.restore(Restored { sim: p.sim, replay: p.replay, controllers: p.controllers, in_flight: p.in_flight.commands, next_seq: p.in_flight.next_seq });
+    if let Some(handle) = p.mission {
+        commands.insert_resource(handle.removals());
+        commands.insert_resource(handle);
+    }
     // What the client derives from the sim starts as on a fresh start.
     if let Some(mut s) = r.selection {
         s.0.clear();

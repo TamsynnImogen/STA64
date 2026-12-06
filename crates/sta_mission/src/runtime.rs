@@ -54,6 +54,7 @@
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use sta_sim::command::Command;
@@ -158,7 +159,20 @@ pub enum MissionEndState {
 pub struct MissionRuntime {
     inner: Inner,
     errors: Vec<String>,
+    sources: Arc<Mutex<ScriptSources>>,
 }
+
+#[derive(Default)]
+struct ScriptSources {
+    reads: BTreeSet<(String, u64)>,
+    converter: u32,
+}
+
+fn hash_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 // SAFETY: `Lua` is not `Send` because its handles share non-atomic
 // reference counts. Everything that touches them (the state, the callback
@@ -417,10 +431,48 @@ impl MissionRuntime {
         let ctx: ApiShared = Rc::new(RefCell::new(c));
         let lua = crate::sandbox::new_lua();
         let mut errors = Vec::new();
-        if let Err(e) = Self::setup(&lua, &shared, &ctx, seed, Arc::new(Mutex::new(read)), path) {
+        let sources = Arc::new(Mutex::new(ScriptSources::default()));
+        let source_log = sources.clone();
+        let root = path.to_owned();
+        let tracked_read = move |name: &str| {
+            let data = read(name)?;
+            let mut files = source_log.lock().unwrap_or_else(|p| p.into_inner());
+            files.reads.insert((name.to_owned(), hash_bytes(HASH_START, &data)));
+            if name == root {
+                files.converter = data.split(|&c| c == b'\n').next()
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .and_then(|line| line.split_once("sta_mission_convert (converter ")?.1.split_once(')')?.0.parse().ok())
+                    .unwrap_or_default();
+            }
+            Some(data)
+        };
+        if let Err(e) = Self::setup(&lua, &shared, &ctx, seed, Arc::new(Mutex::new(tracked_read)), path) {
             errors.push(format!("{path}: {e}"));
         }
-        MissionRuntime { inner: Inner { callbacks: Vec::new(), shared, ctx, lua }, errors }
+        MissionRuntime { inner: Inner { callbacks: Vec::new(), shared, ctx, lua }, errors, sources }
+    }
+
+    /// A fingerprint of the mission's dependencies through the latest tick and
+    /// the converter version recorded in its root script.
+    pub fn source_identity(&self) -> (u64, u32) {
+        let sources = self.sources.lock().unwrap_or_else(|p| p.into_inner());
+        let mut hash = HASH_START;
+        for (path, content) in &sources.reads {
+            hash = hash_bytes(hash, &(path.len() as u64).to_le_bytes());
+            hash = hash_bytes(hash, path.as_bytes());
+            hash = hash_bytes(hash, &content.to_le_bytes());
+        }
+        (hash, sources.converter)
+    }
+
+    pub fn save_enabled(&self) -> bool {
+        self.inner.ctx.borrow().save_enabled
+    }
+
+    /// A pending response whose playback or input UI would need to resume with the mission.
+    pub fn waiting_for_presentation(&self) -> bool {
+        let ctx = self.inner.ctx.borrow();
+        ctx.playback.movie || !ctx.playback.sounds.is_empty() || api::awaits_presentation(&self.inner.lua)
     }
 
     /// Load a script given as text (tests, tools).

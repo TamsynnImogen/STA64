@@ -1872,6 +1872,7 @@ fn rebuild(
         },
         None => {
             let link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), seat_player.unwrap_or(PlayerId::BENCH)).with_controllers(controllers)
+                .with_mission_journal(is_mission)
                 .with_match_fog_lifted(instant.as_ref().is_some_and(|active| active.fog.lifted().0));
             let link = if instant.as_ref().is_some_and(|active| active.local.is_none()) { link.with_observer() } else { link };
             let authorized = instant.as_ref().and_then(|active| active.mcp_seat).or(mcp_seat.map(|cli| cli.0))

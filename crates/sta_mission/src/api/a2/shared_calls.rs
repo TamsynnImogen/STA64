@@ -137,10 +137,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         }
         Ok(())
     })?)?;
+    for (name, enabled) in [("DisableSave", false), ("EnableSave", true)] {
+        let c = ctx.clone();
+        table.set(name, lua.create_function(move |_, args: MultiValue| {
+            arity(name, &args, 0)?;
+            c.borrow_mut().save_enabled = enabled;
+            Ok(())
+        })?)?;
+    }
     for (name, sig, why) in [
         ("DisableChat", "b", "chat is not a sim feature"),
-        ("DisableSave", "", "no save lock in the mission API"),
-        ("EnableSave", "", "no save lock in the mission API"),
         ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
         ("ShowTradesTo", "i", "no trade display in the mission API"),
         ("SetTeamDistressCallRange", "in", "no AI distress range in the sim seam"),

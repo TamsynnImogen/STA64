@@ -56,6 +56,7 @@ use sta_sim::SimEvent;
 
 mod a1;
 mod a2;
+pub(crate) use a2::awaiting_player as awaits_presentation;
 mod alert;
 pub(crate) use a2::team_strength;
 mod entity;
@@ -230,6 +231,7 @@ pub(crate) struct Ctx {
     pub seat: PlayerId,
     pub player_numbering: PlayerNumbering,
     pub seed: u64,
+    pub save_enabled: bool,
     pub content: Option<Arc<ContentDb>>,
     pub labels: BTreeMap<EntityId, String>,
     /// The map's nebula labels ([`MissionConfig::region_labels`]).
@@ -362,6 +364,7 @@ impl Ctx {
             events: Vec::new(),
             commands: Vec::new(),
             seq: BTreeMap::new(),
+            save_enabled: true,
             spawns: spawn::SpawnStore::default(),
             edit_feedback: edit_feedback::Store::default(),
             camera: camera_intent::Store::default(),
