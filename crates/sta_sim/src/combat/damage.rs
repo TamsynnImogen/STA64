@@ -81,7 +81,7 @@ impl ZeroShieldHolds {
             let pools = if u.shields.directional { 4 } else { 1 };
             // The step increments its tick after damage. A one-tick hold can
             // therefore have `until == tick` in a valid end-of-step snapshot.
-            enabled && u.kind == EntityKind::Craft && row[..pools].iter().any(|&t| t >= tick && t != 0)
+            enabled && matches!(u.kind, EntityKind::Craft | EntityKind::Station) && row[..pools].iter().any(|&t| t >= tick && t != 0)
                 && row[..pools].iter().all(|&t| t == 0 || t >= tick)
                 && row[pools..].iter().all(|&t| t == 0)
         });
@@ -222,7 +222,7 @@ pub(crate) fn apply(
                 }
             };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
-            if damage > Fixed::ZERO && t.kind == EntityKind::Craft && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
+            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
                 if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold) {
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = def.transport.shield_delay.map_or(

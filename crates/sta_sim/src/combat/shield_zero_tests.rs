@@ -7,7 +7,11 @@ use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use std::sync::Arc;
 
 fn setup(profile: Profile, delay: Option<f64>) -> (Sim, EntityId) {
-    let mut def = UnitDef::new("hold_ship", "craft");
+    setup_class(profile, delay, "craft")
+}
+
+fn setup_class(profile: Profile, delay: Option<f64>, class: &str) -> (Sim, EntityId) {
+    let mut def = UnitDef::new("hold_ship", class);
     def.hull = Fixed::from_int(100);
     def.shields.max = Fixed::from_int(10);
     def.shields.recharge = Fixed::ONE;
@@ -193,4 +197,19 @@ fn an_explicit_refill_during_the_hold_can_be_saved_and_resumes_recharge() {
     WorldSource::step(&mut loaded, &[]);
     assert_eq!(shield(&loaded, id), Fixed::from_int(5));
     assert!(loaded.zero_shield_holds.is_empty());
+}
+
+#[test]
+fn a_station_keeps_its_emptied_pool_at_zero_under_continued_fire() {
+    let (mut sim, id) = setup_class(Profile::Sta2Classic, Some(2.0), "trading_station");
+    assert_eq!(sim.unit(id).unwrap().kind, crate::world::EntityKind::Station);
+    (sim.tick, sim.clock) = (10, 10);
+    hit(&mut sim, id, 10);
+    assert_eq!(sim.zero_shield_holds.until(id, 0), 70);
+    pass(&mut sim, 69);
+    assert_eq!(shield(&sim, id), Fixed::ZERO);
+    hit(&mut sim, id, 1);
+    assert_eq!(sim.zero_shield_holds.until(id, 0), 129);
+    pass(&mut sim, 129);
+    assert_eq!(shield(&sim, id), Fixed::ONE);
 }
