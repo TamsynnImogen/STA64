@@ -9,6 +9,7 @@
 //! - `ui_profile = lcars | stock` ([`UiPreference`]);
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
+//! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
@@ -81,7 +82,7 @@ impl Default for Stored {
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
-const FLAGS: [&str; 4] = ["fullscreen", "vsync", "show_fps", "cinematic_window"];
+const FLAGS: [&str; 5] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons"];
 
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -224,7 +225,7 @@ impl Stored {
         if let Some(speed) = st.keyboard_scroll_speed {
             let _ = writeln!(t, "keyboard_scroll_speed = {speed}");
         }
-        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window)] {
+        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons)] {
             let _ = writeln!(t, "{name} = {v}");
         }
         let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
@@ -271,6 +272,7 @@ fn flag_key(name: &str) -> crate::frontend::screens::SettingKey {
         "fullscreen" => K::Fullscreen,
         "vsync" => K::Vsync,
         "cinematic_window" => K::CinematicWindow,
+        "strategic_icons" => K::StrategicIcons,
         _ => K::ShowFps,
     }
 }
@@ -573,6 +575,16 @@ mod tests {
             .add_plugins(SettingsPlugin { path: Some(path.to_path_buf()), install_root: None, lcars_forced, intro_forced });
         app.world_mut().resource_mut::<SettingsStore>().delay = 0.0;
         app
+    }
+
+    #[test]
+    fn strategic_icons_default_off_and_round_trip() {
+        assert!(!Stored::default().settings.strategic_icons);
+        let (on, warnings) = Stored::parse("strategic_icons = on\n");
+        assert!(on.settings.strategic_icons && warnings.is_empty(), "{warnings:?}");
+        assert!(on.to_text().contains("strategic_icons = true"));
+        assert!(Stored::parse(&on.to_text()).0.settings.strategic_icons);
+        assert!(!Stored::parse("strategic_icons = maybe\n").0.settings.strategic_icons);
     }
 
     /// The Armada II window's switch is on by default, is read and written as `cinematic_window`, and a bad value keeps
