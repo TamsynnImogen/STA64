@@ -696,7 +696,7 @@ mod tests {
             shields: [[Fixed::ONE; 2]; 4],
             crew: None,
             energy: None, autonomy: None,
-            flags: UnitFlags::default(),
+            flags: UnitFlags::SELECTABLE,
             progress: None,
         }
     }

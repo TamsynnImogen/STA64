@@ -306,7 +306,8 @@ fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
     button(&mut app, MenuAct::Back);
     assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
     button(&mut app, MenuAct::Options);
-    assert_eq!(app.world().resource::<ControlsDraft>().text[18], "KeyQ");
+    let game_menu_row = Action::ALL.iter().position(|action| *action == Action::GameMenu).unwrap();
+    assert_eq!(app.world().resource::<ControlsDraft>().text[game_menu_row], "KeyQ");
     let reset = control_button(&mut app, ControlsAct::Reset);
     click(app.world_mut(), reset);
     settle(&mut app, 2);
@@ -563,7 +564,8 @@ fn direct_match_controls_apply_after_input_and_reset_only_keys() {
     click(app.world_mut(), reset);
     settle(&mut app, 2);
     assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
-    assert_eq!(app.world().resource::<ControlsDraft>().text[18], "Escape");
+    let game_menu_row = Action::ALL.iter().position(|action| *action == Action::GameMenu).unwrap();
+    assert_eq!(app.world().resource::<ControlsDraft>().text[game_menu_row], "Escape");
     let apply = act(&mut app, ControlsAct::Apply);
     click(app.world_mut(), apply);
     settle(&mut app, 2);
