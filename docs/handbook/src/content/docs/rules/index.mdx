@@ -1,19 +1,101 @@
 ---
 title: Game rules and units
-description: Change unit stats, costs, tech trees and AI behaviour.
+description: Quick start for changing unit stats, costs, tech trees, races and AI behaviour.
 status: works
+sources:
+  - crates/sta_content/src/odf.rs
+  - crates/sta_content/src/rules.rs
+  - crates/sta_content/src/layered.rs
+  - crates/sta_content/src/digest.rs
+  - crates/sta_content/examples/check_pack.rs
+adr:
+  - "0004 D1"
+  - "0004 D7"
+  - "0004 D9"
+  - "0004 D10"
+  - "0004 D11"
 ---
 
-What you can change here: Unit definitions (ODFs), cost and build rules, tech trees and AI settings. TODO: placeholder paragraph.
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Rules in STA64 come from the same files the original games use. There is no new
+rules format in v1 (D9). You change a unit with its ODF, the global tuning with
+the game config header, the build order with a tech tree, and the computer
+player with an AIP. STA64 reads them into typed rules once, at load time.
+
+## What you can change
+
+| You want to change | Edit | Page |
+|---|---|---|
+| Hull, shields, cost, build time, weapons of one unit | the unit's ODF | [ODF files](odf/) |
+| Global tuning (officer limits, path planner, warp, transporters, start values) | the rules config header | [Game config](game-config/) |
+| What can be built, and what it needs | a tech tree | [Tech trees](techtree/) |
+| Which races exist and who can be played | the race ODFs | [Races](races/) |
+| How the computer player builds and attacks | an AIP | [AI](ai/) |
+| Optional engine behaviours per unit | `Feature_` keys | [Native features](native-features/) |
+| Definitions written as JSON5 instead of ODF | a JSON5 content file | [JSON5 content](json5/) |
+
+Not everything in these files does something yet. STA64 reads a subset of the
+keys and ignores the rest. Each page says which.
 
 ## Your first change
 
-TODO: walkthrough of one small edit and how to see it in the game
+Make a child mod that changes one build time.
 
-## Going further
+1. Create a mod folder with an `info.ini` that names the base game or mod as its
+   parent (see [Mod layout](../start/mod-layout/)).
+2. In the mod's `odf` folder, create a file with the **same name** as the unit's
+   ODF in the layer below. You do not need to copy the original. Write:
 
-TODO: pointers to the in-depth pages below
+   ```ini title="odf/mymod_cruiser.odf"
+   #include "mymod_cruiser.odf"
+
+   buildTime = 90
+   ```
+
+   An include of the file's own name means "the same file one layer down". Only
+   the keys you write change (D11).
+3. Run the coverage report on your mod (below) and check that `buildTime` is
+   counted as read.
+4. Start a skirmish with the mod active and queue the unit. The build bar
+   should now take the new time.
+
+## Check what STA64 understands
+
+`check_pack` is the coverage report (D7). It lists, per mod, how many of its
+keys STA64 reads, which game config keys the mod changes but STA64 ignores, and
+which layer and line supplied a file or key.
+
+```sh
+cargo run -p sta_content --example check_pack -- <install root> <mod>
+cargo run -p sta_content --example check_pack -- <install root> <mod> --keys
+cargo run -p sta_content --example check_pack -- <install root> <mod> --cfg-unread
+```
+
+`--keys` lists ODF keys no loader is known to read, most used first.
+`--cfg-unread` lists config entries of the mod that no STA64 code reads, with
+file and line. `--why <file> [<key>]` shows where a value came from.
+Run it with no mod to see the full usage line.
+
+## Multiplayer: changed rules must match
+
+The simulation compares a digest of the resolved rules between peers (D10).
+Changing a unit, weapon, tech tree entry, race start loadout or a typed config
+value changes the digest. Two players who differ in any of these refuse to start
+a match, and the message names the first differing key. Art-only changes
+(textures, render-only models, sounds) are not in the digest, and neither are
+display strings.
 
 ## Troubleshooting
 
-TODO: common mistakes and how to read the coverage report
+- **My change has no effect.** The key may be one STA64 does not read. Check the
+  ODF table on the [ODF page](odf/) or the coverage report.
+- **A value from a parent mod is still there.** Check that your file is found
+  by the same name and sits in a higher layer. Includes are resolved by file
+  name across all ODF folders; a higher layer wins.
+- **Include loop.** Two files that include each other (not through their own
+  name) are an error, and the message shows the chain. A file that includes its
+  own name is not a loop.
+- **Players cannot join.** Compare the digest; see above.

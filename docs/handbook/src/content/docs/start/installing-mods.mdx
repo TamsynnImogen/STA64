@@ -1,18 +1,125 @@
 ---
 title: Installing mods
-description: Where mods live and how they are mounted.
+description: Where mods live, how STA64 stacks them, and how to pick one.
+status: works
+sidebar:
+  order: 2
 sources:
-  - crates/sta_vfs/
+  - crates/sta_vfs/src/lib.rs
+  - crates/sta_vfs/src/mods.rs
+  - crates/sta_vfs/src/order.rs
+  - crates/sta64/src/app.rs
+  - crates/sta64/src/platform.rs
+  - crates/sta64/src/frontend/screens/mod_actions.rs
+  - crates/sta_mission/src/converted.rs
+  - docs/INSTALL_ROOTS.md
+  - docs/A2_INSTALL_ROOTS.md
+  - crates/sta64/src/frontend/screens/mod_manager.rs
 adr:
+  - "0004 D4"
   - "0004 D6"
 ---
 
-TODO: intro.
+import StatusBadge from '../../../components/StatusBadge.astro';
 
-## Mod folders
+<StatusBadge status="works" />
 
-TODO: TODO: user data directory and Data/Mods
+A mod is a folder under `Data/Mods/` of your game install. STA64 lists every
+folder there that has an `info.ini`, and you choose one to play. The game files
+are never changed: the mod is stacked on top of them when the game starts.
 
-## Load order
+## Installing
 
-TODO: TODO: ParentMod, standalone
+Copy the mod's folder into `Data/Mods/` of the install root. If its `info.ini`
+says `ParentMod=...`, install that parent in the same place. The folder name is
+what `ParentMod` and `--mod` use (case does not matter).
+
+## Ways to start STA64
+
+STA64 can be started in several ways; it never needs to be installed into the game.
+It needs the **install root** (the folder that holds `Data/`), and mods are found
+in `Data/Mods/` there.
+
+- Pointed at a stock install: `sta64 --install-root <folder>`.
+- Pointed at a modded install: `sta64 --install-root <folder> --mod <name>`.
+- Copied into a stock or modded install and run from there: with no
+  `--install-root`, STA64 uses the folder of its own executable.
+
+`--mod` is the folder name under `Data/Mods/` (any case); its `ParentMod` chain is
+mounted under it. Without `--mod` the base game starts.
+
+<details>
+<summary>Rarer cases</summary>
+
+An original flat layout with no `Data/` (root `.zfs` archives, or loose `odf/` and
+`bzn/` folders) mounts as the base game only; a requested `--mod` is an error there.
+On Linux, **Create shortcut** in the Mod manager writes a launcher entry with the
+current `--install-root` and `--mod`. On Android the content lives in the app's
+private storage and STA64 installs no mods.
+</details>
+
+## Choosing the mod
+
+Use `--mod <name>`, or open the Mod manager (a main-menu button; under Options on
+the stock-looking menus), select a row and press **Launch mod**. The first row is
+the base game. A mod's own `info.ini` never selects itself.
+
+:::note[Unverified]
+I found no code that remembers the chosen mod between runs.
+:::
+
+## Where STA64 writes
+
+The install is read, not changed. Settings and progress go to the config folder
+(`$STA64_CONFIG_DIR`, else `$XDG_CONFIG_HOME/sta64`, `%APPDATA%\sta64`,
+`~/Library/Application Support/sta64` or `~/.config/sta64`). Saves, converted
+missions (under `converted/<key>/`, keyed by install and mod), editor maps and
+logs go to the data folder (`$STA64_DATA_DIR`, else `$XDG_DATA_HOME/sta64`,
+`%LOCALAPPDATA%\sta64`, `~/Library/Application Support/sta64` or
+`~/.local/share/sta64`), which the code documents as never inside an install.
+
+:::note[Unverified]
+"Never modifies the install" is the documented policy; I did not audit every file
+write.
+:::
+
+## Reference
+
+### The stack
+
+An active mod is mounted as layers, highest priority first:
+
+```
+active mod  >  its ParentMod  >  that mod's ParentMod  >  ...  >  base Data
+```
+
+- A file is served by the highest layer that has it. Lookups ignore case on
+  every platform.
+- A mod with `standalone=1` ends the chain: its `ParentMod` and the base `Data`
+  folder are not mounted under it. Use it for total conversions.
+- A mod with `ignoreParentMaps=1` hides the `bzn/` map files of every layer
+  below it.
+- A file may include its own name to mean "the same file one layer down", for
+  ODFs and, per D11, `.h` configuration and `.tt` tech trees. See
+  [Mod layout](../mod-layout/#layered-files).
+- A cycle in `ParentMod`, a missing parent, or a mod name that is not one folder
+  directly under `Data/Mods/` stops the mount with an error naming the mod.
+
+Within one layer, loose files win over entries of the layer's `.sta` archives,
+which win over `.fpq` entries, which win over `.zfs` entries. This lets you
+test a change by dropping a loose file next to your packed mod.
+
+### Load order beyond `ParentMod`
+
+The optional `manifest.toml` ([Mod layout](../mod-layout/#manifesttoml)) can name
+dependencies and `load.after` / `load.before` hints. `sta_vfs::order` turns
+these into one order, rejects missing dependencies, wrong versions, id clashes
+and loops, and for legacy mods gives exactly the `ParentMod` chain.
+
+:::note[Unverified]
+The code that launches the game mounts the `ParentMod` chain and checks a
+manifest's `engine` requirement. I found no caller of the full manifest load
+order outside tests, so `dependencies` and `load` hints may not yet affect a
+normal launch. There is no load-order editor in v1.
+:::
+

@@ -1,20 +1,115 @@
 ---
 title: Your first mod
-description: A minimal mod from empty folder to running game.
+description: A minimal mod from empty folder to running game, checked end to end.
+status: works
+sidebar:
+  order: 0
+sources:
+  - crates/sta_vfs/src/mods.rs
+  - crates/sta_vfs/src/lib.rs
+  - crates/sta64/src/app.rs
+  - crates/sta_content/examples/check_pack.rs
+  - crates/sta_content/src/coverage.rs
+  - fixtures/sta/Data/Mods/StaMod/info.ini
 adr:
+  - "0004 D6"
   - "0004 D7"
+  - "0004 D11"
 ---
 
-TODO: intro.
+import { Steps, Aside } from '@astrojs/starlight/components';
+import StatusBadge from '../../../components/StatusBadge.astro';
 
-## Create the folder
+<StatusBadge status="works" />
 
-TODO: TODO
+You will make a mod called `MyMod` that changes one value of one unit, start
+STA64 with it, and prove that the change took effect. It takes ten minutes and
+needs a game install STA64 can read. The examples use invented names; where you
+see `<unit>`, use the file name of any unit definition from your own install.
 
-## Override one file
+<Steps>
 
-TODO: TODO
+1. **Create the folder.**
 
-## Check it with the coverage tool
+   In the install root (the folder with `Data/`), create `Data/Mods/MyMod/`.
+   Make an `odf/` folder inside it.
 
-TODO: TODO
+2. **Write `info.ini`.**
+
+   ```ini title="Data/Mods/MyMod/info.ini"
+   [Mod]
+   Name=My First Mod
+   Description=Changes one value of one unit.
+   Author=Your Name
+   Version=0.1.0
+   ```
+
+   There is no `ParentMod`, so `MyMod` sits directly over the base `Data`.
+   Without an `info.ini` STA64 does not see the folder as a mod.
+
+3. **Override one value.**
+
+   Find the file name of a unit in your install (its `.odf` under `Data/odf/`).
+   In your mod, create a file of **the same name**. It includes its own name,
+   which means "the file one layer down", and then sets only what you change:
+
+   ```ini title="Data/Mods/MyMod/odf/<unit>.odf"
+   #include "<unit>.odf"
+
+   buildTime = 90
+   ```
+
+   The folder you put it in does not matter; files are found by name. Keep the
+   key names as the original files write them (not case sensitive).
+
+4. **Check it before you play.**
+
+   Run the coverage tool from a checkout of the repository, with the install
+   root:
+
+   ```sh
+   cargo run -p sta_content --example check_pack -- <install-root> MyMod
+   cargo run -p sta_content --example check_pack -- <install-root> MyMod --why <unit> buildTime
+   ```
+
+   The first should list the layers `MyMod > Data`. The second should say
+   `key buildTime = 90 from ... (layer MyMod) line 3`, and show your file as
+   `wins` over the base one as `hidden`.
+
+5. **Start the game with the mod.**
+
+   ```sh
+   sta64 --install-root <install-root> --mod MyMod
+   ```
+
+   or start STA64, open the Mod manager, select **My First Mod** and press
+   **Launch mod**. See [Installing mods](../installing-mods/) for the other ways
+   to start.
+
+6. **See it in the game.**
+
+   Start a skirmish and look at the unit's build time in the build menu, or
+   build it and time it.
+
+</Steps>
+
+<Aside type="tip">
+Edit a loose file and restart; no repacking is needed. There is no hot reload in
+v1, so restart STA64 (or relaunch from the Mod manager) after each change.
+</Aside>
+
+## Where to go next
+
+- A new unit instead of a change: start a file from an existing one with
+  `#include "<other>.odf"` and a different name ([ODF files](../../rules/odf/)).
+- Change a rule across the whole mod: [Profiles](../profiles/).
+- Ship it as one file: [Archives](../archives/).
+- Read what the report says about a real mod: [Checking your mod](../checking-your-mod/).
+- Can your changes be played online? [Multiplayer](../multiplayer/).
+
+:::note[Unverified]
+I did not run this tutorial against a game install here. The commands and the
+`why` output shape come from the tool's source. Whether a build menu shows the
+changed value depends on the unit; the `check_pack` result is the reliable
+check. Where a skirmish uses mod rules online, see the multiplayer page.
+:::

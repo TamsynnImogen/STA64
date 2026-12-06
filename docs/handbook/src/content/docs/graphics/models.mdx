@@ -1,17 +1,135 @@
 ---
 title: Models
-description: Hull models and hardpoints.
-status: partial
+description: Model formats STA64 reads, which file wins, and what a replacement model changes.
+status: works
+sidebar:
+  order: 2
 sources:
-  - crates/sta_assets/
+  - crates/sta_assets/src/lib.rs
+  - crates/sta_assets/src/gltf.rs
+  - crates/sta_assets/src/m3d.rs
+  - crates/sta_assets/src/model.rs
+  - crates/sta64/src/render/model_scene.rs
+  - docs/ARCHITECTURE.md
+  - docs/M3D_NODE_SUPPORT.md
+  - fixtures/models/README-gltf.md
+adr:
+  - "0004 D2"
+  - "0004 D10"
 ---
 
-TODO: intro.
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+STA64 draws ships, stations, planets and props from model files. It reads the
+formats of the original games and one modern format, and never converts
+them on disk. You can replace the *look* of a model freely. You cannot
+replace the *shape the simulation uses* without every player in a match
+having the same one.
 
 ## Examples
 
-TODO: mod-authored example
+### Give a ship a new look with a glTF
+
+Put the file in your mod's `SOD` folder under the same name the ODF uses for
+the model. `glb` wins over every other format of that name in the same
+layer.
+
+```text
+Data/Mods/mymod/
+  SOD/mymod_cruiser.sod      <- the shape the simulation uses (collision)
+  SOD/mymod_cruiser.glb      <- what the player sees
+```
+
+The collision shape, size and launch points come from the `.sod` of the
+profile you play (D10). If it is missing from your mod, STA64 uses the one in
+the layer below. Players on different `.glb` files, or none, can play together
+as long as the `.sod` geometry agrees.
+
+### Override a parent mod's model
+
+A file in a higher layer always wins, whatever its format. An M3D in your mod
+therefore replaces a SOD of the same name in the parent mod.
+
+```text
+Data/Mods/parentmod/SOD/hull_a.sod
+Data/Mods/mymod/SOD/hull_a.m3d     <- wins in mymod: higher layer
+```
 
 ## Reference
 
-TODO: format notes
+### Formats
+
+| Format | Extension | Read | Notes |
+|---|---|---|---|
+| SOD | `.sod` | versions 1.4 to 1.93 | the original games' model format; the only source of collision geometry |
+| M3D | `.m3d` | 1.93 to 2.06 | keeps specular, glow and normal maps that SOD cannot express. A `.m3d` that is really a SOD inside is read as a SOD |
+| glTF 2.0 | `.gltf`, `.glb` | static scenes | STA64's native format |
+
+All three load into one engine-side model, nothing is baked or converted.
+
+### Which file is used
+
+Models are found by bare name in the `SOD` folder (names are not case
+sensitive; a name with its extension still matches by stem).
+
+1. The highest mod layer that has any file of that name wins.
+2. Within one layer: GLB, then glTF, then SOD, then M3D.
+
+So an M3D in a child mod overrides a parent's SOD, but a SOD beside an M3D in
+the *same* mod wins.
+
+### Render-only models and the digest (D10)
+
+The simulation always reads size, collision ellipsoid, bounding radius and
+launch points from the profile's **SOD** (`scaleSOD` and `shieldPad` apply),
+never from a glTF or M3D. In a match, peers compare a digest of the resolved
+rules that includes this derived geometry for every unit. Textures, render-only
+models, re-exports with identical geometry and render recipes do not count; a
+SOD whose geometry differs does, and the match refuses to start naming the
+unit. If you change a ship's shape, change its SOD.
+
+### glTF limits
+
+STA64 loads **static** glTF only. A file is refused, with the reason in the
+log, when it has any of these:
+
+- animations, skins or morph targets;
+- a required extension other than `KHR_materials_unlit`; other extensions fall
+  back to their core meaning with a warning;
+- a primitive mode other than triangles;
+- a texture that asks for a UV set the mesh does not have;
+- a non-finite number, an index past the vertex count, or a buffer view that
+  runs past its buffer.
+
+Rules for what a file may reference:
+
+- Buffers and images may be embedded (GLB chunk or base64 `data:` URI) or
+  separate files next to the model, read through the layered files. A URI may
+  not be absolute, contain `\`, `?`, `#` or `:`, and may not climb out of the
+  virtual root with `..`.
+- Material images must be PNG or JPEG. KTX2 inside a glTF is not read.
+- Normal maps, vertex colours, two UV sets, sampler wrap and filter modes and
+  `KHR_materials_unlit` are carried over.
+
+### M3D
+
+M3D files of versions 1.93 to 2.06 load, with their node hierarchy. LOD control
+nodes and the light payload are kept in the model as typed nodes. The loader's
+own notes say it keeps the finest-LOD presentation and keeps authored lights as
+data without claiming light parity (`docs/M3D_NODE_SUPPORT.md`, written before
+later render work; the current state of LOD switching inside a model was not
+re-checked). Other `.m3d` files of the same family (chunk-material or database
+files) are not whole models and are not read as one.
+
+### Where model parts are named
+
+Hull appearance (faction nodes, subsystem parts, decals) hangs on node names and
+ODF keys. See [Hull customisation](../hulls/).
+
+:::note[Unverified]
+Whether a glTF replaces a SOD's hardpoint and emitter nodes (weapon mounts,
+engine glows) in the renderer was not checked here. Hardpoint *positions* for
+the simulation come from the SOD.
+:::

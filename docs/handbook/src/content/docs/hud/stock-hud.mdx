@@ -1,0 +1,159 @@
+---
+title: Stock HUD
+description: GUI layout files, sprite tables, fonts and cursors of the stock HUD.
+status: partial
+sidebar:
+  order: 2
+sources:
+  - crates/sta_content/src/gui_cfg.rs
+  - crates/sta64/src/ui/hud/stock/layout.rs
+  - crates/sta64/src/ui/gui_sprites.rs
+  - crates/sta64/src/ui/sprite_font.rs
+  - crates/sta64/src/ui/cursor.rs
+  - docs/STOCK_HUD_CFG.md
+  - docs/STOCK_HUD_CFG_AUDIT.md
+  - docs/GUI_BUTTON_SPRITES.md
+  - docs/UI_PROFILES.md
+  - docs/adr/0008-stock-hud-aspect.md
+  - docs/adr/0007-ui-text-and-icons.md
+adr:
+  - "0004 D1"
+  - "0004 D3"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+The stock HUD is drawn from the mounted game's or mod's own files, so a mod made
+for the original engine keeps its HUD. STA64 never changes how a stock HUD
+looks (ADR 0008 H1): it does not stretch, cut, redraw or fill panel art. This
+page tells you how STA64 reads the files so your changes land where you mean them.
+
+## Examples
+
+### Own lines first, then the include
+
+```text title="my GUI layout file"
+// Own lines come before includes: they win over anything included.
+resource_3 = 0 0 0 0
+#include "base_layout_name.cfg"
+```
+
+(`resource_3` is an example of the `resource_<id>` keys described below. Use
+key names from your own install.)
+
+### A race with its own sprite table
+
+The local player's race ODF selects both files, independently:
+
+```ini title="race ODF"
+interfaceConfiguration = "my_race_gui.cfg"
+interfaceSprites       = "my_race_gui.spr"
+```
+
+## Reference
+
+### Layout file syntax
+
+A GUI layout file is plain `key = value` lines.
+
+- `//` starts a comment.
+- `#include "file.cfg"` pulls in another layout file, found through the layered
+  files of the mounted mods.
+- Values are numbers, quoted names (sprites, cursors, fonts) or flags.
+  A **rectangle** is `x y w h` in the file's canvas. A **colour** is `r g b`
+  (or `r g b a`), each 0 to 1.
+- The canvas is `screenWidth` by `screenHeight`. STA64 has its own default
+  when a file states none.
+- A rectangle with zero width or height disables the element. An offset such
+  as `infoBarOffset` still uses its x and y when its size is zero.
+
+### Which value wins
+
+For one key, STA64 looks in the file's **own lines first**, then in its includes
+in the order written, depth first. The first hit wins and each file is read
+once. This is not "last assignment wins", as in ODFs. Two consequences:
+
+- Your own lines beat anything you include.
+- An earlier include beats a later one.
+
+A file that includes **its own name** reaches the copy one layer down, as
+elsewhere (D11), so you can change a few keys of a parent mod's layout and
+inherit the rest.
+
+### Panels
+
+Keys are grouped by panel name: `<name>PanelArea` (its rectangle),
+`<name>BackgroundPanel...` (background pieces), `<name>DefaultCursor`. A panel
+draws one piece per index below its `<panel>Size` (default zero), each from
+sprite `<configured name>.<n>` and layout key `<panel>_<n>`; zero does not mean
+one full-panel sprite. Info panels have three variants: 0 for no selection, 1
+for a single object or a group up to eight, 2 for a builder display or a larger
+group. Six resource ids (numbered 0 to 5,
+in the order of the game's resource list) take a rectangle `resource_<id>` unless the flag
+`no<Name>` is set. The full list of keys the HUD reads, panel by panel, is
+generated in the repository:
+[STOCK_HUD_CFG_AUDIT.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/STOCK_HUD_CFG_AUDIT.md).
+
+### Window shapes
+
+STA64 picks the layout sheet whose canvas aspect is closest to the window's
+(the earliest candidate wins a tie), scales it **uniformly** and centres it; the
+3D view fills the whole window and the margins pass clicks through. The player
+can choose a stretched fit in the settings (`hud_layout`: `centred` or
+`stretched`). A mod that wants a wide layout can ship a sheet for that aspect;
+it is a candidate like any other. This follows ADR 0008, whose status is
+*proposed* (H1 to H3 are in use). A layout file that anchors groups of panels
+(H5) is only proposed and is not read today.
+
+### Sprites
+
+The race ODF's `interfaceSprites` selects a sprite table (and its includes,
+through the layered files). STA64 searches that table first and a global
+fallback table second. It never scans other races' tables and never derives
+a file name from the race or config name. Missing art leaves a readable text
+button, not a crash. A mount or skin change invalidates cached art.
+
+Button art is looked up by a sprite id with a `b_` prefix, one per command.
+Build items try `b_` plus their model's base name, then the ODF stem; formations
+share one generic id. The ids STA64 has verified are listed in
+[GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
+Native files have one image per command, and STA64 tints it for hover, pressed
+and disabled states instead of looking for other files.
+
+### Fonts
+
+Interface text uses the mod's own bitmap fonts: sprite tables in the mod's
+`sprites` folder with one image per glyph. The format has a reference size, one
+or more `page` lines each naming a texture and a glyph height, and two
+animation strips per page: one for each glyph's top-left corner `x y`, one for
+its width. Pages continue one another, so the byte to glyph table is the strips
+themselves and differs per mod. Text is Windows-1252 and the pen advances by
+the strip width, plus one texel for the older single-reference form. Both forms
+are detected by content. Where the mod has no font, STA64's own baked font is
+the fallback.
+
+**TrueType and OpenType.** A mod cannot supply a TTF or OTF font today. ADR 0007
+plans a STA64-only key that names a font file, baked on the player's machine,
+with the mod's bitmap fonts kept for the original engines. It is not built; v1
+keeps the interface open for it. The `sta_fontbake` tool only bakes STA64's own
+font today.
+
+### Cursors
+
+Cursors are sprites in the mod's cursor sprite table (the table the original
+game uses; found through the layers). A sprite's `@origin` is the hotspot in
+texture pixels and its `@anim` names a flipbook. A cell is drawn at its texture
+size times the HUD scale, so a mod that ships a larger texture under the same
+sprite names gets a larger cursor. A race variant `<cursor>_<race name>`
+(case-insensitive) is used where the table has it. With no cursor sprites the
+operating system cursor stays. A panel can name its cursor with
+`<name>DefaultCursor`.
+
+:::note[Unverified]
+The exact set of keys the HUD does not read (accepted but ignored) is not
+published as a list; the audit above is the authority. Whether every key of
+Armada I's older layout form is honoured was not checked.
+:::
