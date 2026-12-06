@@ -1,0 +1,279 @@
+---
+title: Recipes
+description: Surface, nebula and ordnance recipe files, every key, default and unit.
+status: works
+sidebar:
+  order: 4
+sources:
+  - crates/sta_surface/src/recipe.rs
+  - crates/sta_surface/src/nebula.rs
+  - crates/sta64/src/render/surfaces.rs
+  - crates/sta64/src/render/nebula.rs
+  - crates/sta64/src/render/fx/recipe.rs
+  - crates/sta64/src/render/fx/weapons.rs
+  - crates/sta64/src/render/fx/quad.wesl
+  - crates/sta64/src/render/planet.rs
+  - crates/sta64/src/render/rock.rs
+  - crates/sta64/src/render/profile.rs
+  - docs/MODDING-IDEAS.md
+adr:
+  - "0004 D12"
+  - "0004 D10"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A recipe is a small `.ini` file that describes how something is *drawn*: the
+ground of a planet, the gas of a nebula, the look of a special weapon's beam.
+STA64 turns the numbers into pictures with its own shaders, so you tune a look
+without painting a texture or writing a shader. There are three kinds, each in
+its own folder of your mod. A recipe never changes gameplay: peers with
+different recipes can play together (D10).
+
+| Kind | File in your mod | Named after | What it draws |
+|---|---|---|---|
+| Surface | `surfaces/<texture>.ini` | the texture name the planet or rock uses | planet ground and atmosphere, moon and asteroid rock |
+| Nebula | `nebulae/<odf>.ini` | the nebula class ODF name | a nebula as a volume of gas |
+| Ordnance | `ordnance/ordnance.ini` | one `[Ordnance.<name>]` section per weapon | beams, bolts and cones of special weapons |
+
+A recipe in a higher layer replaces the one of the same name below it, as for
+every other file (D11). STA64 also ships a few recipes of its own for some
+stock names; a file of the same name in your mod wins over them.
+
+:::caution[Recipes belong to the Remaster look]
+Recipes are read by the Refit-derived effects. The **Stock** look, the default
+for the original games' content, draws planets, rocks and shots the way the
+original engine does and ignores surface recipes (the code says so for planets
+and rocks). For native content the Remaster look is the default. To try a
+recipe on legacy content, start with `STA64_RENDER_PROFILE=refit` (the F7
+developer key flips the look in a running game). The Remaster look is a
+stand-in that will become a mod of its own after the alpha, so treat the
+recipe formats as stable but the look switch as moving.
+:::
+
+## Examples
+
+### A gas giant
+
+A surface recipe is one `[Surface]` section. Colours are 0 to 255. A ramp stop
+is `height r g b`; for a gas giant the heights run 0 to 1 across one band.
+
+```ini title="surfaces/mymod_gasworld.ini"
+; Name the file after the texture the planet's ODF points at
+; (groundTextureName / atmosphereTextureName).
+[Surface]
+Kind=gas
+Seed=7
+Bands=10 1.2 0.3 4
+Ramp1=0.0  180 140 90
+Ramp2=0.5  210 170 120
+Ramp3=1.0  120 80 60
+Deep=60 50 70
+Storm=40 -20 10 1        ; yaw, pitch (degrees), size (degrees), strength
+StormColour=230 200 150
+```
+
+### A rocky world with sea and clouds
+
+```ini title="surfaces/mymod_green.ini"
+[Surface]
+Kind=rock
+Seed=12
+Scale=2.2
+Detail=0.6
+Sea=0.0
+Shore=1.5
+Deep=10 30 70
+Shallow=40 110 130
+Ramp1=-4  60 80 50
+Ramp2= 0  90 120 70
+Ramp3= 3  150 140 110
+Ramp4= 5  240 240 245
+Clouds=3 0.8 1 0.6      ; scale, coverage, softness, warp
+CloudOpacity=0.85
+CloudDrift=0.4          ; degrees a second
+Face=1024
+```
+
+### A nebula
+
+```ini title="nebulae/mymod_haze.ini"
+[Nebula]
+Seed=5
+Tile=700
+Coverage=0.5
+Softness=3
+GasA=60 20 120
+GasB=200 80 160
+Glow=255 150 220
+Brightness=0.8
+Filaments=0.6
+Lightning=4
+LightningColour=200 220 255
+```
+
+### A beam, a bolt and a cone
+
+```ini title="ordnance/ordnance.ini"
+[Ordnance.mymod_lance]
+Kind=beam
+Colour=255,120,40
+CoreColour=255,240,200
+Width=8
+Flow=0.5,0.3,10
+Crackle=0.3
+
+[Ordnance.mymod_plasma]
+Kind=bolt
+Colour=120,255,160
+Size=6
+Tail=5
+Rays=0.4
+
+[Ordnance.mymod_tractor]
+Kind=cone
+Colour=120,200,255
+Width=3
+Fans=4,0.45,1.1
+Vapour=0.7,1.2,0.5
+```
+
+## Reference
+
+### File rules
+
+- Keys are not case sensitive. Surface and nebula files read only their own
+  section (`[Surface]` or `[Nebula]`); other sections are ignored.
+- **Surface and nebula files:** `;` starts a comment, anywhere on a line. A value
+  with several numbers separates them by commas, spaces or tabs. A key with
+  fewer numbers than it needs is ignored and its default stays.
+- **Ordnance file:** a line starting with `;` is a comment (no trailing
+  comments). Numbers are separated by commas.
+- A key the parser does not know is skipped without a message. Keys of the
+  original plugins that STA64 does not read (for example a nebula's `HueCycle`)
+  therefore load but do nothing.
+- A texture or class name is matched without case and without extension.
+
+### Surface recipes
+
+`surfaces/<texture>.ini`, section `[Surface]`. The file is looked up by the
+texture name a model or ODF uses: planets by their `groundTextureName` (the
+two hemisphere textures `<name>1` and `<name>2` share one recipe) and
+`atmosphereTextureName`; a mesh part whose diffuse texture has a recipe
+becomes a rock. A name without a recipe keeps its texture. The recipe is baked
+once on a background thread into three cube maps (colour, relief, clouds) and
+cached on disk keyed by the recipe text, so editing the file re-bakes it at the
+next start; the mount is read when a body first appears.
+
+Heights are in field units (about -4 to 5). Directions are yaw about the body's
+vertical axis and pitch up from its equator, in degrees.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Kind` | rock | `gas` for a gas giant; anything else is rock |
+| `Seed` | 1 | noise offset; any number |
+| `Scale`, `Warp`, `Detail` | 2.5, 0.4, 0.5 | size of the features, how far they are twisted, finer layers; a high `Warp` makes wormy ground |
+| `Ridges` | 0 | mountain chains on land |
+| `Continents` | 0 | a slow field that lifts and sinks whole regions |
+| `Sea` | none (-99) | sea level; leave it out for a dry world |
+| `Shore` | 1 | how deep the water must be to reach `Deep` (minimum 0.01) |
+| `Relief` | 0.02 | height scale against the radius per field unit; tilts the normals |
+| `Craters` | 0, 12, 1, 0.3 | share of cells with a crater, cells across, depth, rim |
+| `Fissures` | 0, 0.05, 1, 1 | cells across (0: none), trench width, depth, glow |
+| `FissureShape` | 2.5, 0.33 | warp of the net, share of its borders kept |
+| `Branches` | 0.6 | strength of the finer net |
+| `Cut` | 0 | glow above which an alpha-tested model is cut through (cracks become holes) |
+| `Cavity` | 0.25, 0.15 | hollows darkened, crests lightened |
+| `Ramp1` to `Ramp6` | grey | colour stops `height r g b`; missing stops repeat the one before; heights are forced to rise |
+| `Alt1` to `Alt6` | the ramp | a second ramp mixed in by region; with no `Alt` line it equals `Ramp` |
+| `Region` | 1.5, 0, 0.15, 12 | region scale, share of the second ramp, colour noise, its scale |
+| `Deep`, `Shallow` | 10 30 60, 30 90 110 | sea colours; a gas giant's poles use `Deep` |
+| `Ice`, `IceColour` | 0.8, 0.1, 0.15, 0; 235 240 245 | latitude where ice starts (0 to 1), softness, ragged edge, amount; colour |
+| `Clouds` | none | scale, coverage (higher is clearer), softness, warp. The key being present switches clouds on |
+| `CloudShape` | 2, 0.55, 0.5, 0 | stretch along longitude, detail, latitude belts, pattern seed |
+| `CloudColour`, `CloudOpacity` | 255 255 255; 0.9 | colour and opacity (opacity only counts with `Clouds`) |
+| `CloudDrift` | 0.4 | degrees a second |
+| `CloudShadow` | 0.5, 0.012 | strength and reach of the shadow on the ground |
+| `Bands` | 8, 1.5, 0.3, 4 | gas giants: bands, band warp, turbulence, stretch |
+| `Storm`, `StormColour` | 0, -20, 8, 0; 200 120 90 | gas giants: yaw, pitch, size (degrees), strength; colour |
+| `Glow`, `GlowDay` | 0 0 0; 0.3 | colour of the fissures' light and how much shows by day |
+| `Depth` | 1 | relief strength in the light, applied at draw time |
+| `Gloss` | 1 | model highlight, times the hull's (minimum 0) |
+| `Mapping` | radial | for a model: `radial` (direction from the mesh centre) or `triplanar` (each axis across the extents; use it for lumpy rocks) |
+| `Face` | the game's | cube edge in texels, 64 to 4096. It can only **lower** the bake: planets bake at most 512, rocks at most 256 |
+
+### Nebula recipes
+
+`nebulae/<odf>.ini`, section `[Nebula]`, named after the nebula class's ODF.
+A class with a recipe is drawn as one volume of gas per map (an envelope over
+the map plane built from where the class's nebulae sit, and a ray march
+through it); its stock billboards are then not drawn. A class without a recipe
+keeps its billboards. Colours are 0 to 255; a colour key with fewer than three
+numbers is black.
+
+| Group | Key (default) | Meaning |
+|---|---|---|
+| Shape | `Radius` (0), `Extent` (1.3), `Height` (3), `Lumps` (0.35), `EdgeWarp` (0.35) | `Radius` overrides the ODF's `effectRadius` (0: use the ODF); extent of the envelope past the nebulae, its height, lumpiness and edge distortion |
+| Noise | `Seed` (1), `Tile` (900), `Warp` (0.35), `WarpScale` (0.45), `Detail` (0.3), `FineDetail` (0.35), `Coverage` (0), `Softness` (2.5), `Gamma` (1), `Ridge` (0) | `Tile` is the world size of one noise repeat; `Coverage` and `Softness` set how much of the volume is gas and how soft its edge is |
+| Colour | `GasA`, `GasB`, `Glow` (black), `Brightness` (1), `HueScale` (2), `HueMix` (0.4) | two gas colours mixed by noise, the self-light colour, overall brightness |
+| Light | `Light` (30, 60), `ShadeStep` (60), `Shading` (1), `Knots` (1.5), `KnotScale` (0.35), `Lanes` (0.5), `LaneScale` (1.7) | direction of the gas's own shading light (yaw, pitch in degrees), how far it steps, and the dense knots and dark lanes |
+| Motion | `Flow` (60), `FlowScale` (2), `FlowSpeed` (0.03), `Swirl` (0), `SwirlScale` (1), `SwirlPeriod` (40) | churning distance in world units, its scale and speed; swirl is a looping wander (period in seconds) |
+| Edges | `Fringe` (0), `FringeScale` (0.5), `FringeReach` (1.6), `Fuzz` (0) | ragged edge streamers |
+| Filaments | `Filaments` (0), `FilamentScale` (0.6), `FilamentSharpness` (3), `FilamentReach` (1.8) | thin bright threads |
+| Viewing | `Opacity` (0), `EdgeOnDim` (0.5), `KeyShare` (-1: built-in 0.8), `Scatter` (-1: built-in 0.2, at most 0.8), `NearFade` (60) | how much the key light and forward scatter count in shadows; dimming seen edge-on; fade near the camera |
+| Core | `Core` (0), `CoreSharpness` (4), `Pulse` (0), `PulseSpeed` (0.5), `PulseWander` (0.5) | a bright centre, and how far it brightens and dims (speed in cycles a second) |
+| Ring | `Ring` (0), `RingAt` (0.4), `RingWidth` (0.3), `RingScale` (0.35), `RingPatch` (0.5), `RingSoftness` (0.15), `RingSpread` (0.5), `RingCycle` (6), `RingA` to `RingD` | a ring of cycling colours about the core; `RingCycle` is the seconds for the four colours to go round |
+| Lightning | `Lightning` (0), `LightningSize` (0.3), `LightningBrightness` (1), `LightningColour` (warm white) | flashes a minute per nebula (0: none), flash size as a share of the reach |
+
+The pulse, ring and swirl are functions of game time alone, so a replay shows
+the same picture however the frames fell.
+
+### Ordnance recipes
+
+`ordnance/ordnance.ini` in any mounted layer. One section per weapon:
+`[Ordnance.<name>]`, where `<name>` is the weapon's ODF name; a weapon with no
+section of its own falls back to a section named after its ordnance class (one
+recipe for every weapon of the class), then to the defaults of its kind in a
+colour taken from its class or its ODF `lightColor`. A section replaces the
+section of the same name from a lower layer whole: it is not merged key by key.
+Sections your files do not name keep STA64's bundled recipes.
+
+Colours are `r,g,b` in 0 to 255. Widths and sizes are world units.
+
+| Key | Default | Used by | Meaning |
+|---|---|---|---|
+| `Kind` | beam | all | `beam`, `bolt` or `cone` (by its first letters) |
+| `Colour` | 120,200,255 | all | main colour |
+| `CoreColour` | 235,245,255 | beam, bolt | colour of the bright core |
+| `Brightness` | 1 | all | overall strength |
+| `Flicker` | 0 | all | 0 to 1: how far the brightness dips |
+| `FlickerRate` | 20 | all | flicker speed |
+| `FadeIn` | 0.15 | all | seconds to full brightness (minimum 0.001) |
+| `Width` | 6 | beam, cone | beam width, or the cone's narrow end (minimum 0.01) |
+| `CoreWidth` | 0.25 | beam | core width (minimum 0.01) |
+| `Flow` | 0, 0.15, 8 | beam | pulses along the beam: share, frequency, speed |
+| `Helix` | 0, 0.12, 6 | beam | twisting strands: amplitude, frequency, speed |
+| `Crackle` | 0 | beam | crackle thrown off the beam |
+| `Emitter`, `Impact` | 2.5, 4 | beam | half width of the flare at the firing end and at the impact |
+| `Star` | 0.4 | flares | share of star rays in a flare |
+| `Size` | 5 | bolt | bolt radius (minimum 0.01) |
+| `Tail` | 4 | bolt | tail length in radii |
+| `Rays` | 0.3 | bolt | share of rays |
+| `Spin` | 3 | bolt | ray spin |
+| `Pulse`, `PulseRate` | 0, 8 | bolt | pulsing size |
+| `Spread` | 0.8 | cone | wide end in target radii (minimum 0.01) |
+| `Fans` | 3, 0.3, 0.7 | cone | light fans: count (0 to 4 at draw), light between edges (0 to 1), rate |
+| `Vapour` | 0.5, 1.2, 0.5 | cone | drifting vapour: depth (0 to 1 at draw), blobs per half width, speed |
+| `Fall` | 0.25 | cone | brightness at the target (minimum 0) |
+
+Keys the bundled files use but the parser does not read (`MinPixels`, `Light`,
+`Beyond`) are accepted and ignored. Under the Stock look, a shot class that the
+original engine has a drawing for is drawn that way instead of by recipe.
+
+:::note[Unverified]
+How `Pulse` and `Spin` read on screen was not checked against the shader. The
+meaning given for `Star`, `Pulse` and `Spin` follows the key names and the
+shader's layout comments.
+:::

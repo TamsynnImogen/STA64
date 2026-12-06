@@ -1,0 +1,63 @@
+---
+title: Multiplayer and mods
+description: What two players must have in common to play together, and what may differ.
+status: partial
+sidebar:
+  order: 7
+sources:
+  - crates/sta_content/src/digest.rs
+  - docs/NET.md
+adr:
+  - "0004 D10"
+  - "0005"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Multiplayer in STA64 is deterministic lockstep: every peer runs the same
+simulation. So peers must agree on the **resolved rules**, not on the folders
+on disk. Two players with different mod layouts can play together if the rules
+that come out are identical.
+
+## What must match
+
+On joining, peers compare one digest of the resolved, simulation-visible rules:
+
+- the typed `RTS_CFG.h` rules;
+- every unit and weapon definition (the keys, by lower-case ODF name, and every
+  sim-visible value, tech tree entry included);
+- the tech tree and capacity lists, races, the resource model;
+- the active profile and feature switches;
+- the **collision geometry** of every unit (ellipsoid axes, bounding radius,
+  centre offset, computed from the profile's model with `scaleSOD` and
+  `shieldPad`). Physics always reads geometry from the profile's model, never
+  from a render-only replacement.
+
+Names matter: two databases with the same values under different unit names do
+not match.
+
+## What may differ
+
+Textures, render-only models, geometry-identical re-exports, render recipes,
+display strings (tooltips, slot names), sounds, effects and node names. Peers
+that differ only in these play together. The list of packs is shown in the
+lobby and recorded in replays, but it is informational.
+
+## When it does not match
+
+The host refuses the joiner and names the first differing key and both
+values, for example the `RTS_CFG.h` entry and its value on each side. For
+geometry the refusal names the unit and the differing value. Replays record the
+lineage and pack names.
+
+Collision geometry is part of the digest (one `geometry:<unit>` key per unit),
+and the refusal names the first differing key. The archive `content_hash` is not
+part of the handshake.
+
+## Advice for mod authors
+
+Keep rules changes in ODFs, tech trees and config files so they are covered;
+ship art as separate folders or archives, so players can keep rules in step
+and still choose their own looks.

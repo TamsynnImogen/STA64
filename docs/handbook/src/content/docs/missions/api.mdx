@@ -1,0 +1,97 @@
+---
+title: Lua API
+description: The mission Lua API surface by area, where it lives in the code and the full name inventory.
+status: partial
+sidebar:
+  order: 2
+sources:
+  - crates/sta_mission/src/api/mod.rs
+  - crates/sta_mission/src/runtime.rs
+  - crates/sta_mission/src/sandbox.rs
+  - docs/MMM_API.md
+  - tools/mmm_inventory.py
+adr:
+  - "0004 D13"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+The mission host binds the names of the MMM Lua API. This page is a map of the
+surface grouped by area. For the full name list see
+[MMM_API.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/MMM_API.md),
+generated from the framework's registrations by `tools/mmm_inventory.py`. It
+records names, not argument lists: the signatures here were inferred from
+those names and from scripts, so check each call you rely on.
+
+STA64 copies none of MMM's code (it has no licence); the API is reimplemented
+from the recorded names.
+
+## Examples
+
+```lua
+-- Find ships, change a relation, queue an order. Argument shapes are inferred
+-- from the inventory: test them in your own mission.
+MMM.register(function()
+  local finder = EntityFinder()
+  local ships = finder:find({ label = "mymod_patrol" })
+  local p1, p2 = Player(1), Player(2)
+  p1:setRelation(p2, Relation.Enemy)
+end)
+```
+
+## Reference
+
+### Areas bound by the host
+
+| Area | Names (inferred signatures) |
+|---|---|
+| Vectors | `Vector(x, y, z)` with `+ - *`, `length`, `distance` |
+| Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
+| Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `remove`, `canPlayerSee` |
+| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id |
+| Spawning | `Entity.add(odf, player, Vector)` returns a queued handle |
+| Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
+| Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count` |
+| Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors |
+| Timers | named, tick-based `Timer` |
+| Text input | `TextInput:hook(id, receiver, callback, argument, pattern)` for mission seats |
+| Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`; `Mission.finish`; `print` |
+| Registration | `MMM.register(fn)`, `State`, `include(name)` |
+
+World changes a script makes (removing a unit, setting hull, changing a
+player's resources, changing ownership) become commands from a script
+player, applied by the simulation. Orders are sent as the unit's owner, as a
+player's input would. This keeps scripts deterministic in lockstep.
+
+### Other areas the host implements
+
+The source tree has bindings for cameras and cineractive sequences, alerts,
+race and map labels, special forces, AI switching, objective files and
+campaign progress and the Armada I and Armada II mission interfaces. They are
+used by converted missions and are not specified here.
+
+### Names without a binding
+
+A name the host does not bind falls back to a permissive stub: the call does
+nothing and returns a stand-in, so a script still loads.
+
+### Player numbering
+
+A host setting selects how Lua player numbers map to slots: by default Lua 0-7
+are core slots 0-7; converted Armada missions use team numbers where Lua 1-8
+map to slots 0-7 and Lua 0 is the neutral owner. Whether a mod's own script can choose the other numbering was not checked.
+
+### A generated table
+
+The full table of names is large and changes whenever the binding grows. A
+generated table of areas and names with their implemented/stubbed state is
+possible from `tools/mmm_inventory.py` and the host's registration list but is
+not built yet; this page is hand-written until it is.
+
+:::note[Unverified]
+Which of the "other areas" are reachable from a plain third-party script (rather
+than only from converted missions) was not checked. The hook kinds a `Monitor`
+takes are listed in `crates/sta_mission/src/api/monitor.rs`.
+:::

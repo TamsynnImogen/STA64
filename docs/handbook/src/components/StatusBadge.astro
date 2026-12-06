@@ -1,0 +1,27 @@
+---
+// works / partial / planned / not-in-v1
+interface Props {
+  status: 'works' | 'partial' | 'planned' | 'not-in-v1';
+}
+const { status } = Astro.props;
+const labels = { works: 'Works', partial: 'Partial', planned: 'Planned', 'not-in-v1': 'Not in v1' };
+---
+
+<span class={`status-badge status-${status}`}>{labels[status]}</span>
+
+<style>
+  .status-badge {
+    display: inline-block;
+    padding: 0.05rem 0.55rem;
+    border-radius: 999px;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    border: 1px solid currentColor;
+    vertical-align: middle;
+  }
+  .status-works { color: var(--hb-ok); }
+  .status-partial { color: var(--hb-gold); }
+  .status-planned { color: var(--hb-teal); }
+  .status-not-in-v1 { color: var(--sl-color-gray-3); }
+</style>

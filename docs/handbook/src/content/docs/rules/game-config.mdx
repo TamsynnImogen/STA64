@@ -1,0 +1,105 @@
+---
+title: Game config headers
+description: Change global tuning in RTS_CFG.h and art settings in ART_CFG.h, with include inheritance.
+status: partial
+sources:
+  - crates/sta_content/src/rules.rs
+  - crates/sta_content/src/layered.rs
+  - crates/sta_assets/src/cfg_h.rs
+  - crates/sta_content/src/digest.rs
+  - crates/sta_content/examples/check_pack.rs
+  - crates/sta64/src/render/space.rs
+adr:
+  - "0004 D9"
+  - "0004 D10"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Two C-style header files hold global settings that no single unit owns.
+`RTS_CFG.h` is the rules file: officer limits, the path planner, warp, start
+values and similar. `ART_CFG.h` is the art file: star fields and a few render
+declarations. Mods already change these files, and STA64 reads the same
+syntax: `#define NAME value` and one-line `type NAME = value;` assignments,
+with `//` and `/* */` comments. There is no new rules file in v1 (D9).
+
+STA64 reads **only some** keys. A key the mod sets that no STA64 code reads is
+accepted and has no effect. The rules it does read are typed once at load time
+and enter the content digest (D10), so peers in a match must agree on them.
+
+## Examples
+
+### Change one value of the file below
+
+A header may include **its own name** to mean "the copy of this file in the
+layer below" (D11). Write only what you change:
+
+```c title="mymod/RTS_CFG.h"
+#include "RTS_CFG.h"
+
+#define TRANSPORTER_RANGE 600
+```
+
+Each self-include takes the next copy down; if no copy is left the include is
+dropped. An include of another file name takes that file's top copy. A loop
+between different files is an error and is reported with the file chain.
+
+### See which of your keys are ignored
+
+```sh
+cargo run -p sta_content --example check_pack -- <install root> <mod> --cfg-unread
+```
+
+prints one line per entry of your mod that no STA64 code reads: file, line,
+key and value. `--why RTS_CFG.h <key>` shows which layer and line supplied a
+value.
+
+## Reference
+
+Keys STA64 reads from the rules header, by group. This list was taken from the
+reader; the authoritative list for your install is `--cfg-unread`, which names
+everything not on it.
+
+| Group | Keys |
+|---|---|
+| Officers and crew | `MP_OFFICER_LIMIT`, `MP_OFFICER_LIST_SIZE`, `SINGLE_PLAYER_OFFICER_LIMIT`, `STARTING_CREW_CAPACITY`, `BASE_CREW_PER_SEC`, `cfgStartingCrew`, `cfgMaxOfficers` |
+| Start values | `cfgStartingDilithium`, `cfgMaxDilithium` |
+| Path planner | `USE_PATH_PLANNING`, `DEFAULT_TERRAIN_VALUE`, `IMPASSABLE_TERRAIN`, `OFF_MAP_PATHING_COST`, `NEBULAE_PATHING_COST`, `NEBULAE_PATHING_SAFETY_COEFFICIENT`, `HIGHEST_QUADTREE_GRID_RESOLUTION` |
+| Formations | `FORMATION_SPACING`, `FORMATION_LEADER_SLOWDOWN`, `cfgDEFAULT_TO_FORMATION_MOVE`, `DEFAULT_TO_FORMATION_MOVE`, `FORMATIONS_RELATIVE_TO_SHIP` |
+| Warp | `GAME_OPTIONS_WARP`, `cfg_MIN_MOVE_WARP_DISTANCE`, `cfgTOO_CLOSE_TO_WARP`, `cfg_WARP_INHIBITION_BUFFER`, `cfg_WARP_INHIBITION_COST`, `cfgPLANET_DEWARP_RADIUS_MULTIPLIER`, `cfgBLACKHOLE_DEWARP_RADIUS_MULTIPLIER` |
+| Craft autonomy | `CRAFT_DEFAULT_MOVEMENT_AUTONOMY`, `CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY` |
+| Transporters | `TRANSPORTER_RANGE`, `TRANSPORTER_DELAY`, `TRANSPORTER_ACTION_DELAY`, `TRANSPORTER_MAX` |
+| Combat and repair | `SHIELD_DAMAGE_PROTECTION`, `REPAIR_SHIP_DISTANCE`, `HARD_AI_COST_HANDICAP`, `HARD_AI_SPEED_HANDICAP`, `DECONSTRUCT_PERCENT_TIME`, `cfgFACING_WEIGHT`, `cfgFACING_CONSTANT` |
+| Economy | `cfgFREIGHTERS_PER_NEBULA`, `cfgBIOMATTER_RECYCLE_FRACTION`, `upgradePodMaximumTier` |
+| Planets | `cfgPOP_SPARSE`, `cfgPOP_LIGHT`, `cfgPOP_MEDIUM`, `cfgPOP_HEAVY`, `cfgPLANET_CIVILIAN_RATE_MODIFIER` |
+| Armada I combat space | `ANCHOR_PURSUIT_POINT_ANGLE`, `ANCHOR_RADIUS`, `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` |
+| Shots (render only, not in the digest) | `BEAM_MISS_LIFETIME`, `NORMAL_WEAPON_TEAM_COLOR` |
+
+{/* TODO: generate this table from rules::TYPED_CFG_KEYS (the list above was copied by hand). */}
+
+Rules for values:
+
+- A value that is not a number where a number is needed produces a warning
+  naming the key, and the key is treated as not set. What that means depends
+  on the key (a default value, or the whole group inactive); the warning says
+  which.
+- Several keys take a literal number only. One Armada I key also accepts a
+  simple quotient such as a constant divided by a constant.
+- A race ODF may carry per-race values (repair, boarding, mining rate, trade,
+  crew) that are also typed rules; see [Races](../races/).
+
+### ART_CFG.h
+
+STA64 reads the same layered copy of this file for star size and distance, and
+for the declarations of specular and emissive maps. It is a render input, so it
+is not in the rules digest. Other keys are ignored.
+
+:::note[Unverified]
+The exact `ART_CFG.h` keys STA64 reads (as opposed to the file's use in
+`crates/sta64/src/render/space.rs` and the texture code) were not enumerated for
+this page. The `--cfg-unread` report lists the keys of your copy that STA64 does
+not read.
+:::

@@ -1,0 +1,34 @@
+---
+import StatusBadge from './StatusBadge.astro';
+interface Props {
+  title: string;
+  href: string;
+  status: 'works' | 'partial' | 'planned' | 'not-in-v1';
+}
+const { title, href, status } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<a class="subsystem-card" href={`${base}${href}`}>
+  <span class="head"><strong>{title}</strong><StatusBadge status={status} /></span>
+  <span class="body"><slot /></span>
+</a>
+
+<style>
+  .subsystem-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.5rem;
+    background: var(--sl-color-bg-nav);
+    color: var(--sl-color-text);
+    text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .subsystem-card:hover { border-color: var(--sl-color-accent); }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+  .head strong { font-family: var(--sl-font-heading); font-size: var(--sl-text-lg); }
+  .body { color: var(--sl-color-gray-2); font-size: var(--sl-text-sm); }
+</style>

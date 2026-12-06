@@ -1,0 +1,116 @@
+---
+title: Audio
+description: Quick start for replacing sounds, voices and movies, and the formats STA64 plays.
+status: partial
+sources:
+  - crates/sta_assets/src/audio.rs
+  - crates/sta64/src/audio/sfx.rs
+  - crates/sta64/src/audio/voices.rs
+  - crates/sta64/src/audio/music.rs
+  - crates/sta64/src/media/locate.rs
+  - crates/sta_media/src/lib.rs
+adr:
+  - "0004 D1"
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Sound lookup works by name. A unit, weapon or event names a sound, and STA64
+finds the best file for that name in the mounted layers. You change a sound by
+putting a file with the same name in a higher layer, and you add a sound by
+giving a new name and pointing a key at it.
+
+## What you can change
+
+| You want to | Do this |
+|---|---|
+| Replace a sound effect or voice line | add a file with the same name in your mod |
+| Use Ogg or MP3 instead of WAV | add a file with the same name and another extension |
+| Give a weapon another firing sound | set `fireSound` in the weapon ODF |
+| Change what a unit says when selected or ordered | `eventSelect`, `eventAcknowledge` in the unit ODF (event names) |
+| Change a race's music | see [Music](music/) |
+| Replace an intro or mission movie | add a movie file with the same name, `.bik` or `.mp4` |
+
+## Your first change
+
+Replace one firing sound.
+
+1. Make a short sound in WAV, Ogg Vorbis or MP3, for example
+   `mymod_zap.ogg`.
+2. Put it in your mod's sound effects folder.
+3. In your weapon ODF, set the key to the name:
+
+   ```ini title="odf/mymod_beam.odf"
+   #include "mymod_beam.odf"
+
+   fireSound = "mymod_zap"
+   ```
+
+4. Start a skirmish and fire the weapon. The sound is played at the shooter
+   and is only heard if the shooter is visible to you.
+
+### How a name becomes a file
+
+A name may carry any extension, or none, and a folder; only the stem counts.
+So `"zap.wav"` can be served by `zap.ogg`.
+
+- A file in a **higher layer** (your mod) always beats a file in a lower one.
+- Within one layer, the newest format wins: Ogg, then WAV, then MP3.
+- A name that is an event name in the sound event table plays that event's sound
+  for the player's race; any other name is a file stem.
+- Sound files live in the sound folders of the layer (effects, voice-over and
+  music). Armada I content may also keep them in its own flat sound folder.
+
+### Formats
+
+| Format | Notes |
+|---|---|
+| WAV | 8, 16, 24 and 32 bit PCM and 32 bit float; truncated data sizes written by old tools are tolerated |
+| Ogg Vorbis | decoded in pure Rust |
+| MP3 (also MP1 and MP2) | tags skipped, encoder delay trimmed |
+
+Everything is decoded to stereo at the file's own sample rate.
+
+## Going further
+
+- [Music](music/): playlists per race and the front-end music.
+- **Movies.** STA64 plays Bink and MP4 video. For a movie named by game data it
+  tries a same-name `.mp4` first, then the named file, then a `.bik`; a movie
+  that cannot be opened falls through to the next. A `.wav` beside a movie
+  that has no sound of its own is used as its soundtrack.
+- **Sound events.** A sound event table maps event names to per-race lists of
+  files, with a priority, an on-screen text and a minimum interval between
+  plays. Names are not case sensitive; the first entry wins on a duplicate.
+- **3D sound.** A small ODF sets the distance factor, roll-off, and minimum and
+  maximum distances. Defaults apply when no layer has one.
+
+:::note[Unverified]
+How well a replacement events table in a mod layer is handled for each profile,
+and which event-valued keys beyond `eventSelect`, `eventAcknowledge`
+and `eventAttack` are played, was not checked. Other order sounds (stop, build,
+repair) are not played today.
+:::
+
+## What is not finished
+
+- Weapon hit sounds use shield-hit and hull-hit names chosen by the engine. The
+  code's own notes say a weapon ODF key for them is not read yet; this was not
+  rechecked.
+- Voice lines for orders other than move and attack are silent.
+- Positional sound is cut off beyond a maximum distance, and the number of
+  voices started per sound and overall is capped, so very large battles do not
+  play every shot.
+
+## Troubleshooting
+
+- **No sound after replacing a file.** Check the file name stem matches and
+  that your mod is above the one you are replacing. A file that fails to decode
+  is logged and skipped.
+- **Wrong format picked.** A same-layer Ogg beats a WAV of the same name.
+- **A sound is silent in battle.** The voice limiter dropped it; nearest to the
+  camera plays first.
+- **Original mods sound different.** STA64 plays only what the data names; it
+  adds no calm or battle music change from data (see [Music](music/)).
