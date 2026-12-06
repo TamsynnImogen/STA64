@@ -302,6 +302,11 @@ pub fn sync_units(
     for id in link.production().iter().filter_map(|row| row.research.as_ref()?.replacing) {
         want.remove(&id);
     }
+    // A unit whose class sets `hidden` (a helper object a script places) has no drawing at all: without a
+    // root it has no model, health bar, hover frame or pick body.
+    if let Some(content) = &content {
+        want.retain(|_, u| content.0.unit(u.def).is_none_or(|d| !d.hidden));
+    }
 
     // Gone: not in the view, or neither visible to the local player nor neutral scenery.
     let gone: Vec<EntityId> = map.0.keys().filter(|id| !want.contains_key(id)).copied().collect();
@@ -1521,6 +1526,29 @@ mod view_tests {
             }
             assert_eq!(got, r, "object {id} seen again");
         }
+    }
+
+    #[test]
+    fn a_unit_whose_class_is_hidden_gets_no_root() {
+        let mut marker = sta_content::UnitDef::new("marker_test", "frigate");
+        marker.hidden = true;
+        let ship = sta_content::UnitDef::new("ship_test", "frigate");
+        let db = Arc::new(sta_content::ContentDb::builder().unit(marker).unit(ship).build().unwrap());
+        let all = vec![on(&db, 1, "marker_test"), on(&db, 2, "ship_test")];
+        let seen = vec![(PlayerId(1), vec![EntityId(1), EntityId(2)])];
+        let mut app = app_with(Box::new(Views(vec![view(0, all, seen)], 0)), Some(PlayerId(1)));
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<TextureCache>()
+            .init_resource::<PartCache>()
+            .insert_resource(SpriteTables(Arc::new(Default::default())))
+            .insert_resource(Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(ContentRes(db.clone()));
+        run_to(&mut app, 0);
+        assert!(radius(&mut app, 1).is_none(), "the hidden unit has no root");
+        assert!(radius(&mut app, 2).is_some());
     }
 
     /// A radius an entity already has (the model's, given by `attach_models` first) is kept.
