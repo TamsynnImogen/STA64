@@ -60,6 +60,17 @@ const TOOLTIP_GAME_KEYS: &[(&str, &str)] = &[
     ("Show additional buttons, including Help, Palette, and Menu.", "GUI_BP_MORE_VTOOLTIP"),
 ];
 
+/// Plain-language text for stock command-panel tooltip keys, shown only when neither the
+/// install nor the STA64 language table defines the key (STA64's own wording).
+const TOOLTIP_FALLBACK_TEXT: &[(&str, &str)] = &[
+    ("GUI_CP_SET_FORMATION_TOOLTIP", "Formations"),
+    ("GUI_CP_SET_FORMATION_VTOOLTIP", "Choose a formation for the selected ships."),
+    ("GUI_CP_BUILD_TOOLTIP", "Build"),
+    ("GUI_CP_BUILD_VTOOLTIP", "Open the build menu."),
+    ("GUI_CP_BACK_TOOLTIP", "Back"),
+    ("GUI_CP_BACK_VTOOLTIP", "Return to the previous menu."),
+];
+
 /// The active UI language, as the lower-case name its files use (`english`).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct Language(pub String);
@@ -159,6 +170,7 @@ impl Strings {
             .or_else(|| GAME_KEYS.iter().chain(TOOLTIP_GAME_KEYS.iter()).find(|(source, _)| *source == key)
                 .and_then(|(_, native)| self.game.get(native)))
             .or_else(|| self.map.get(key).map(String::as_str))
+            .or_else(|| TOOLTIP_FALLBACK_TEXT.iter().find(|(k, _)| *k == key).map(|(_, text)| *text))
             .unwrap_or(key)
     }
 
@@ -365,6 +377,15 @@ mod tests {
         assert_eq!(strings.tooltip_text(GAME_KEYS[0].0), "Native strategic tip");
         // The tooltip priority does not change generic UI translation policy.
         assert_eq!(strings.map.get(GAME_KEYS[0].0).map(String::as_str), Some("STA64 strategic tip"));
+    }
+
+    #[test]
+    fn command_panel_tooltips_fall_back_to_plain_text_not_the_key() {
+        let strings = Strings::from_game("english", "\"GUI_CP_BACK_TOOLTIP\", \"Native back\"");
+        assert_eq!(strings.tooltip_text("GUI_CP_BACK_TOOLTIP"), "Native back");
+        for key in ["GUI_CP_SET_FORMATION_TOOLTIP", "GUI_CP_SET_FORMATION_VTOOLTIP", "GUI_CP_BUILD_TOOLTIP", "GUI_CP_BUILD_VTOOLTIP", "GUI_CP_BACK_VTOOLTIP"] {
+            assert_ne!(strings.tooltip_text(key), key);
+        }
     }
 
     #[test]

@@ -215,7 +215,7 @@ pub(super) fn track(
     let mut have: BTreeSet<EntityId> = BTreeSet::new();
     for (e, s) in &mut live {
         match link.curr().unit(s.unit) {
-            Some(u) if stock && (any_pool_down(&u.shields) || disabled.contains(&s.unit)) => {
+            Some(u) if stock && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && (any_pool_down(&u.shields) || disabled.contains(&s.unit)) => {
                 have.insert(s.unit);
             }
             _ => cmds.entity(e).try_despawn(),
@@ -227,6 +227,10 @@ pub(super) fn track(
             continue;
         }
         let Some(unit) = link.curr().unit(*id) else { continue };
+        // A craft that is dying shows no shield drawing (the explosion plays on the bare hull).
+        if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
+            continue;
+        }
         let Some(def) = content.0.unit(unit.def) else { continue };
         if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
             continue;
@@ -242,7 +246,7 @@ pub(super) fn track(
         return;
     }
     for id in disabled {
-        if link.curr().unit(id).is_some() && have.insert(id) {
+        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)) && have.insert(id) {
             cmds.spawn((ShieldsDown { unit: id, shown: true }, Transform::IDENTITY, Visibility::Hidden));
         }
     }

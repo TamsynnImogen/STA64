@@ -293,6 +293,10 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     if !matches!(page, Page::Native(_)) {
         for id in groups {
             if let Some(name) = native.menu_name(id) {
+                // The install's own formations menu is the one entry; the shared opener would add a second.
+                if name.eq_ignore_ascii_case("formations") {
+                    buttons.retain(|b| b.act != Act::OpenFormations);
+                }
                 buttons.push(menu_button(id, name));
             }
         }
