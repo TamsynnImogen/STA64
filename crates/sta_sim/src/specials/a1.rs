@@ -84,6 +84,9 @@ pub struct SpecialView {
     pub scrambled: Vec<(PlayerId, Tick)>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
+    /// Active transwarp gate exits, indexed by the station that opened them.
+    #[serde(default)]
+    pub transwarp_exits: Vec<(EntityId, EntityId)>,
     /// What the Armada I specials hold on each unit, for drawing (view only: derived from the holds, not saved or
     /// digested), by unit then kind.
     #[serde(default)]
@@ -533,6 +536,7 @@ impl State {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
             romulan_spies: Vec::new(),
+            transwarp_exits: Vec::new(),
             statuses: self
                 .holds
                 .iter()

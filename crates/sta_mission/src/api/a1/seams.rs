@@ -236,8 +236,17 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Boolean(e.ctx.borrow().view.a1_specials.romulan_spies.binary_search(&unit.id).is_ok()))
     })?)?;
 
-    // Queries with no data behind them.
-    table.set("GetTranswarpExitWormhole", no_data(lua, env, "GetTranswarpExitWormhole", &["h"], "the world view carries no transwarp links")?)?;
+    // The sensor's active transwarp exit, or 0 without one (read from the executable, static).
+    table.set("GetTranswarpExitWormhole", def(lua, env, "GetTranswarpExitWormhole", &["h"], |_, e, _, a| {
+        let id = a[0].id();
+        let Some(unit) = e.ordered("GetTranswarpExitWormhole", id)? else { return Ok(Value::Integer(0)); };
+        let ctx = e.ctx.borrow();
+        if !ctx.def(&unit).is_some_and(|def| def.class.0 == "sensor") { return Ok(Value::Integer(0)); }
+        let exits = &ctx.view.a1_specials.transwarp_exits;
+        let exit = exits.binary_search_by_key(&id, |row| row.0).ok()
+            .and_then(|i| ctx.alive(exits[i].1)).map_or(0, |exit| i64::from(exit.id.0));
+        Ok(Value::Integer(exit))
+    })?)?;
     table.set("GetNearestTranswarpGate", no_data(lua, env, "GetNearestTranswarpGate", &["h"], "no transwarp gate classification in the world view")?)?;
 
     // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,

@@ -315,7 +315,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsGreenAlert", "assert(A1.IsGreenAlert(a) == false)", Fine),
     ("IsDerelict", "assert(A1.IsDerelict(a) == false and A1.IsDerelict(0) == true)", Fine),
     ("IsThereARomulanSpyOnShip", "assert(not A1.IsThereARomulanSpyOnShip(a))", Fine),
-    ("GetTranswarpExitWormhole", "A1.GetTranswarpExitWormhole(a)", Fail),
+    ("GetTranswarpExitWormhole", "assert(A1.GetTranswarpExitWormhole(a) == 0)", Fine),
     ("AddTransporterEffect", "A1.AddTransporterEffect(a)", Fine),
     ("ClearRestrictions", "A1.ClearRestrictions(f)", Fine),
     ("EnableWormholeTravel", "A1.EnableWormholeTravel(1, true)", Fine),
@@ -330,6 +330,27 @@ fn obstacle_avoidence_is_not_a_gap() {
     rt.eval::<()>("A1.ObstacleAvoidence(false); A1.ObstacleAvoidence(true)").unwrap();
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
     assert!(rt.eval::<()>("A1.ObstacleAvoidence(0)").is_err(), "the argument is still checked");
+}
+
+#[test]
+fn transwarp_exit_returns_the_sensor_gates_active_exit() {
+    use sta_content::{ContentDb, Profile, UnitDef};
+
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(UnitDef::new("sensor_station", "sensor"))
+        .unit(UnitDef::new("exit_gate", "wormhole_obj")).build().unwrap());
+    let mut view = WorldView::default();
+    let make = |name, id| {
+        let def = db.unit(db.key(name).unwrap()).unwrap();
+        let mut unit = sta_sim::world::Entity::from_def(def, db.features(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO));
+        unit.id = EntityId(id);
+        unit.view()
+    };
+    view.units = vec![make("sensor_station", 1), make("exit_gate", 2)];
+    view.a1_specials.transwarp_exits = vec![(EntityId(1), EntityId(2))];
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("exit.lua", "", 1, cfg);
+    rt.eval::<()>("assert(A1.GetTranswarpExitWormhole(1) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
 }
 
 #[test]
