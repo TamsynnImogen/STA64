@@ -4,6 +4,13 @@ use sta_core::{Fixed, Vec3};
 
 use crate::{Warning, odf::Reader};
 
+// Native FireArcs uses these tolerances for angular comparisons and rejects
+// target vectors shorter than 0.001 world units.
+const ANGLE_TOLERANCE: f64 = 0.0001;
+const DOT_TOLERANCE: Fixed = Fixed::from_bits(4295);
+const MIN_DISTANCE: Fixed = Fixed::from_bits(4_294_968);
+const MIN_DISTANCE_SQUARED_BITS: i128 = (1i128 << 64) / 1_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CustomArc {
     pub yaw: Fixed,
@@ -25,19 +32,27 @@ impl CustomArc {
         let (right, forward) = yaw.to_radians().sin_cos();
         let (up, level) = if cone { pitch.to_radians().sin_cos() } else { (0.0, 1.0) };
         let sine = |degrees: f64| Fixed::from_f64(degrees.clamp(-90.0, 90.0).to_radians().sin());
+        let boundary = if cone { yaw_width / 2.0 } else { (yaw_width / 2.0 + ANGLE_TOLERANCE).min(180.0) };
+        let pitch_half = pitch_width / 2.0 + ANGLE_TOLERANCE;
         Self {
             yaw: Fixed::from_f64(yaw), pitch: Fixed::from_f64(pitch),
             widths: [Fixed::from_f64(yaw_width), Fixed::from_f64(pitch_width)], cone,
             axis: Vec3 { x: Fixed::from_f64(right * level), y: Fixed::from_f64(up), z: Fixed::from_f64(forward * level) },
-            boundary: Fixed::from_f64((yaw_width / 2.0).to_radians().cos()),
-            pitch_sines: [sine(pitch - pitch_width / 2.0), sine(pitch + pitch_width / 2.0)],
+            boundary: Fixed::from_f64(boundary.to_radians().cos()),
+            pitch_sines: [sine(pitch - pitch_half), sine(pitch + pitch_half)],
         }
     }
 
     pub fn allows(self, heading: (Fixed, Fixed), from: Vec3, to: Vec3) -> bool {
         let delta = Vec3 { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
         let scale = delta.x.abs().max(delta.y.abs()).max(delta.z.abs());
-        if scale == Fixed::ZERO { return true; }
+        if scale <= MIN_DISTANCE {
+            let distance_squared: i128 = [delta.x, delta.y, delta.z].into_iter()
+                .map(|coord| i128::from(coord.to_bits()).pow(2)).sum();
+            if distance_squared <= MIN_DISTANCE_SQUARED_BITS {
+                return false;
+            }
+        }
         let (x, y, z) = (delta.x / scale, delta.y / scale, delta.z / scale);
         let right = x * heading.1 - z * heading.0;
         let forward = x * heading.0 + z * heading.1;
@@ -47,10 +62,11 @@ impl CustomArc {
         let tolerance = Fixed::from_bits(16);
         if self.cone {
             let dot = right * self.axis.x + y * self.axis.y + forward * self.axis.z;
-            return dot + tolerance >= self.boundary * length;
+            return dot + tolerance + DOT_TOLERANCE * length >= self.boundary * length;
         }
-        let yaw_ok = plane_sq == Fixed::ZERO
-            || right * self.axis.x + forward * self.axis.z + tolerance >= self.boundary * plane_sq.sqrt();
+        let horizontal = plane_sq.sqrt();
+        let yaw_ok = horizontal <= length * DOT_TOLERANCE
+            || right * self.axis.x + forward * self.axis.z + tolerance >= self.boundary * horizontal;
         yaw_ok && y + tolerance >= length * self.pitch_sines[0] && y - tolerance <= length * self.pitch_sines[1]
     }
 
@@ -106,5 +122,22 @@ mod tests {
         assert!(northern.allows(right, Vec3::ZERO, up));
         assert!(northern.allows(ahead, Vec3::ZERO, level));
         assert!(!northern.allows(ahead, Vec3::ZERO, Vec3::from_f32([0.0, -1.0, 1.0])));
+    }
+
+    #[test]
+    fn custom_arcs_reject_degenerate_directions_and_keep_native_boundary_tolerance() {
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let target = |degrees: f64| {
+            let (right, forward) = degrees.to_radians().sin_cos();
+            Vec3 { x: Fixed::from_f64(right), y: Fixed::ZERO, z: Fixed::from_f64(forward) }
+        };
+        for cone in [false, true] {
+            let arc = CustomArc::new(0.0, 0.0, 90.0, 90.0, cone);
+            assert!(!arc.allows(ahead, Vec3::ZERO, Vec3::ZERO));
+            assert!(!arc.allows(ahead, Vec3::ZERO, Vec3::from_f32([0.0, 0.0, 0.0009])));
+            assert!(arc.allows(ahead, Vec3::ZERO, Vec3::from_f32([0.0, 0.0, 0.0011])));
+            assert!(arc.allows(ahead, Vec3::ZERO, target(45.00005)));
+            assert!(!arc.allows(ahead, Vec3::ZERO, target(45.0002)));
+        }
     }
 }
