@@ -38,6 +38,9 @@ struct RailUnit {
     /// Full hull; the view shows `[hull, hull]`.
     #[serde(default)]
     hull: Fixed,
+    /// Optional current hull for fixture views of a damaged unit; the maximum stays `hull`.
+    #[serde(default)]
+    hull_now: Option<Fixed>,
     /// Optional `[current, maximum]` crew for fixture views.
     #[serde(default)]
     crew: Option<[Fixed; 2]>,
@@ -74,6 +77,7 @@ struct Rail {
     def: ContentKey,
     owner: PlayerId,
     hull: Fixed,
+    hull_now: Fixed,
     crew: Option<[Fixed; 2]>,
     energy: Option<[Fixed; 2]>,
     points: Vec<RailPoint>,
@@ -124,7 +128,7 @@ impl ScriptedSource {
             if u.rails.windows(2).any(|w| w[0].at >= w[1].at) {
                 return Err(format!("unit {}: rail points must have ascending `at`", u.id.0));
             }
-            rails.push(Rail { id: u.id, def, owner: u.owner, hull: u.hull, crew: u.crew, energy: u.energy, points: u.rails, until: u.until });
+            rails.push(Rail { id: u.id, def, owner: u.owner, hull: u.hull, hull_now: u.hull_now.unwrap_or(u.hull), crew: u.crew, energy: u.energy, points: u.rails, until: u.until });
         }
         rails.sort_by_key(|r| r.id);
         if rails.windows(2).any(|w| w[0].id == w[1].id) {
@@ -178,7 +182,7 @@ impl Rail {
             None => (p0.pos, None, Fixed::ZERO),
         };
         let heading = p0.heading.or(travel).unwrap_or((Fixed::ZERO, Fixed::ONE));
-        let hull = [self.hull, self.hull];
+        let hull = [self.hull_now, self.hull];
         Some(UnitView {
             id: self.id,
             def: self.def,
