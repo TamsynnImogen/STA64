@@ -1054,6 +1054,12 @@ impl Sim {
             }
             unit.stats.warp_speed = v;
         }
+        let can_store_craft_state = |unit: &Entity| {
+            matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+                || content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                    .and_then(|db| db.unit(unit.def))
+                    .is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer))
+        };
         if crew_rows.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
             return Err(corrupt("unit crew rows"));
         }
@@ -1064,9 +1070,7 @@ impl Sim {
                 return Err(SnapshotError::Corrupt("invalid unit crew pool".into()));
             }
             let unit = units.get_mut(id).ok_or_else(|| SnapshotError::Corrupt("unknown unit crew entity".into()))?;
-            let producer_planet = content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
-                .and_then(|db| db.unit(unit.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
-            if !producer_planet && !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+            if !can_store_craft_state(unit) {
                 return Err(SnapshotError::Corrupt("unit crew entity is not a craft or station".into()));
             }
             unit.crew = Some([Fixed::from_bits(now), Fixed::from_bits(max)]);
@@ -1108,7 +1112,7 @@ impl Sim {
         };
         {
             let v = attrs.view();
-            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))) {
+            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
                 return Err(SnapshotError::Corrupt("attribute entity is not a craft or station".into()));
             }
             if v.player_races.iter().any(|(p, _)| !b.players.iter().any(|(id, _)| id == p)) {
