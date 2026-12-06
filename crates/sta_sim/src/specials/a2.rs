@@ -205,7 +205,7 @@ fn valid_def(w: &WeaponDef, def: &UnitDef) -> bool {
         || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor)))
 }
 
-fn target_ok(
+pub(super) fn target_ok(
     db: &ContentDb,
     w: &WeaponDef,
     rule: A2SpecialDef,
@@ -599,6 +599,26 @@ impl Specials {
 }
 
 impl Sim {
+    fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+        let id = caster.id;
+        let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
+        (bypass || !caster.flags.contains(UnitFlags::WEAPONS_OFF) && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
+            && (!caster.flags.contains(UnitFlags::CLOAKED) || weapon.base.cloak_enable == Some(true))
+            && !self.specials.stasis(id, self.clock)
+            && !self.specials.is_gemini(id)
+            && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+            && (self.specials.assimilated(id).any(|key| key == weapon.key)
+                || a1::researched_in_world(db, &self.units, dip, caster, weapon))
+            && self.specials.energy_of(id).unwrap_or(def.special_energy_max) >= weapon.energy_cost
+    }
+
+    pub(super) fn ready_automatic_a2(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, slot: u8) -> bool {
+        let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |entry| (entry.0, entry.1));
+        !self.specials.a2.channels.iter().any(|channel| channel.source == caster.id && channel.slot == slot)
+            && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
+            && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+    }
+
     pub(crate) fn order_a2_special(
         &mut self,
         db: &ContentDb,
@@ -686,21 +706,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        let bypass = w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only;
-        if !bypass && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                || self.specials.a2_held(id, Subsystem::Weapons, self.clock))
-            || caster.flags.contains(UnitFlags::CLOAKED) && w.base.cloak_enable != Some(true)
-            || self.specials.stasis(id, self.clock)
-            || self.specials.is_gemini(id)
-            || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
-            || !self.specials.assimilated(id).any(|key| key == w.key)
-                && !a1::researched_in_world(db, &self.units, dip, &caster, w)
-            || self
-                .specials
-                .energy_of(id)
-                .unwrap_or(def.special_energy_max)
-                < w.energy_cost
-        {
+        if !self.ready_a2_cast(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {

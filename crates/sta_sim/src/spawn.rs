@@ -50,6 +50,7 @@ impl Sim {
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
+        sim.automatic_specials = crate::specials::automatic::Teams::from_setup(s);
         if s.content.profile() == sta_content::Profile::Sta2Classic
             && let sta_content::MapObjective::CollectLatinum { goal } = s.map.objective
         {
@@ -200,7 +201,15 @@ impl Sim {
     pub(crate) fn default_autonomy(&mut self, id: EntityId) {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
-        self.autonomy.spawned(&self.units, id, [a.movement, a.special_weapon]);
+        // Stock Armada II initializes computer craft to high special autonomy
+        // with the default auto-special setup. Store it for craft with a special.
+        let computer_craft = db.profile() == sta_content::Profile::Sta2Classic
+            && self.units.get(id).is_some_and(|unit| {
+                unit.kind == EntityKind::Craft && self.computer_seat(unit.owner)
+                    && db.unit(unit.def).is_some_and(|def| crate::specials::specials_of(db, def).next().is_some())
+            });
+        let special = if computer_craft { 2 } else { a.special_weapon };
+        self.autonomy.spawned(&self.units, id, [a.movement, special]);
     }
 
     /// Take an entity out of the world, with everything kept about it.
@@ -303,6 +312,7 @@ impl Sim {
             return false;
         }
         self.weapons.forget_unit(id);
+        self.automatic_specials.forget(id);
         self.ranks.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
@@ -403,6 +413,7 @@ impl Sim {
                 }
                 true
             }
+            Edit::SpecialWeaponPolicy(team, policy) => self.edit_special_weapon_policy(team, policy),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

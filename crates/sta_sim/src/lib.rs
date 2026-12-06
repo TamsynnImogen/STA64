@@ -220,6 +220,7 @@ pub struct Sim {
     disabled_map_lights: std::collections::BTreeSet<String>,
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
     specials: specials::Specials,
+    automatic_specials: specials::automatic::Teams,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
     attack_modes: world::Table<command::AttackMode>,
@@ -325,6 +326,7 @@ impl Sim {
             assault: None,
             disabled_map_lights: Default::default(),
             specials: Default::default(),
+            automatic_specials: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
             ferengi: Default::default(),
@@ -744,6 +746,7 @@ impl Sim {
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
+            self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire(db.profile() == sta_content::Profile::Sta1Classic));
             held.extend(self.beam_colony_orders(&db));
@@ -1075,6 +1078,7 @@ impl Sim {
         if !self.specials.is_empty() {
             self.specials.hash_into(&mut h);
         }
+        self.automatic_specials.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

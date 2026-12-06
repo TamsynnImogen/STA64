@@ -525,6 +525,15 @@ pub enum Edit {
     A1ReplaceRequest { request: u64, old: EntityId, odf: ContentKey },
     /// Set whether a labelled stock Armada I map light contributes to lighting.
     A1MapLight { label: String, enabled: bool },
+    /// Change when a stock team's craft may automatically fire specials.
+    SpecialWeaponPolicy(PlayerId, SpecialWeaponPolicy),
+}
+
+/// Mission-controlled automatic special weapon rules, per seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpecialWeaponPolicy {
+    Interval(Fixed),
+    AllowMultiple(bool),
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in

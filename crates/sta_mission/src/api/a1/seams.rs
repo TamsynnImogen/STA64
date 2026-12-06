@@ -12,24 +12,6 @@ use sta_sim::TICK_HZ;
 use super::{Env, args_of, def};
 use crate::api::special_forces;
 
-fn gap_write(
-    lua: &Lua,
-    env: &Env,
-    name: &'static str,
-    specs: &'static [&'static str],
-    why: &'static str,
-) -> mlua::Result<Function> {
-    def(lua, env, name, specs, move |_, e, _, a| {
-        for value in a {
-            if let super::A::Handle(id) = value {
-                e.unit(name, *id)?;
-            }
-        }
-        e.gap(name, why, args_of(a))?;
-        Ok(Value::Nil)
-    })
-}
-
 fn no_data(lua: &Lua, env: &Env, name: &'static str, spec: &'static [&'static str], why: &'static str) -> mlua::Result<Function> {
     def(lua, env, name, spec, move |_, e, _, a| {
         for value in a {
@@ -114,7 +96,13 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("Special_Attack", super::alias(lua, env, a2, "Special_Attack")?)?;
-    table.set("SetSpecialWeaponAttackInterval", gap_write(lua, env, "SetSpecialWeaponAttackInterval", &["if"], "no special-weapon interval seam in the sim")?)?;
+    table.set("SetSpecialWeaponAttackInterval", def(lua, env, "SetSpecialWeaponAttackInterval", &["if"], |_, e, _, a| {
+        use sta_sim::command::{Edit, SpecialWeaponPolicy};
+        let name = "SetSpecialWeaponAttackInterval";
+        let team = e.team(name, a[0].int())?;
+        e.edit(name, Edit::SpecialWeaponPolicy(team, SpecialWeaponPolicy::Interval(sta_core::Fixed::from_f64(a[1].num()))))?;
+        Ok(Value::Nil)
+    })?)?;
     // Damage and shields.
     // SIM-55: a fraction of the maximum, and the new maximum.
     table.set("SetShieldPercent", def(lua, env, "SetShieldPercent", &["hf"], |_, e, _, a| {
@@ -131,7 +119,13 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
         Ok(Value::Nil)
     })?)?;
-    table.set("AllowMultipleSpecialWeaponFire", gap_write(lua, env, "AllowMultipleSpecialWeaponFire", &["ib"], "no special-weapon rule seam in the sim")?)?;
+    table.set("AllowMultipleSpecialWeaponFire", def(lua, env, "AllowMultipleSpecialWeaponFire", &["ib"], |_, e, _, a| {
+        use sta_sim::command::{Edit, SpecialWeaponPolicy};
+        let name = "AllowMultipleSpecialWeaponFire";
+        let team = e.team(name, a[0].int())?;
+        e.edit(name, Edit::SpecialWeaponPolicy(team, SpecialWeaponPolicy::AllowMultiple(a[1].boolean())))?;
+        Ok(Value::Nil)
+    })?)?;
     // Objects and flags (the wormhole calls are in `wormholes`).
     // `SetSpecialForcesFlag(craft, on)` (LUA-28): the flag is the sim's `Switches.special_forces`.
     // Read from the Armada I executable, static: a live craft takes the flag, anything else is left

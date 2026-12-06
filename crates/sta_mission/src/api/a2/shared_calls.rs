@@ -112,6 +112,29 @@ fn team_arg(c: &crate::api::Ctx, a: &[Arg]) -> Option<sta_core::PlayerId> {
     }
 }
 
+fn special_weapon_policy(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
+    use sta_sim::command::{Edit, SpecialWeaponPolicy};
+    for (name, kind) in [("SetSpecialWeaponAttackInterval", 'n'), ("AllowMultipleSpecialWeaponFire", 'b')] {
+        let c = ctx.clone();
+        table.set(name, lua.create_function(move |_, args: MultiValue| {
+            arity(name, &args, 2)?;
+            let seat = arg(name, 'i', &args[0])?;
+            let policy = match arg(name, kind, &args[1])? {
+                Arg::Num(value) => SpecialWeaponPolicy::Interval(value),
+                Arg::Bool(value) => SpecialWeaponPolicy::AllowMultiple(value),
+                _ => unreachable!("validated policy"),
+            };
+            let mut context = c.borrow_mut();
+            if let Some(seat) = team_arg(&context, &[seat]) {
+                let label = if kind == 'n' { "A2.SetSpecialWeaponAttackInterval" } else { "A2.AllowMultipleSpecialWeaponFire" };
+                crate::api::edit_feedback::queue(&mut context, label, Edit::SpecialWeaponPolicy(seat, policy))?;
+            }
+            Ok(())
+        })?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     call(lua, ctx, table, "MuteSounds", "n", None)?;
     call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s", None)?;
@@ -123,6 +146,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // `PathPlanning`, `CollisionPrevention` and `AllowWarp` are sim edits now (`switch_calls`, LUA-41).
     ferengi_switches(lua, ctx, table)?;
     ai_switches(lua, ctx, table)?;
+    special_weapon_policy(lua, ctx, table)?;
     call(lua, ctx, table, "SetClippingDistance", "n", None)?;
     call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s", None)?;
     call(lua, ctx, table, "ClearShroud", "", None)?;
@@ -148,12 +172,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             Ok(())
         })?)?;
     }
-    for (name, sig, why) in [
-        ("DisableChat", "b", "chat is not a sim feature"),
-        ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
-    ] {
-        call(lua, ctx, table, name, sig, Some(why))?;
-    }
+    call(lua, ctx, table, "DisableChat", "b", Some("chat is not a sim feature"))?;
     let c = ctx.clone();
     table.set(
         "ShowTradesTo",

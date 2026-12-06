@@ -136,7 +136,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 86 appends flags and recovery positions for Capture the Flag.
 /// Format 90 appends cargo trade totals, the stock Armada II trade panel and Armada I light state.
 /// Format 91 adds the Armada I tactical point attack job.
-pub const FORMAT_VERSION: u16 = 91;
+/// Format 92 appends automatic special weapon scheduling and team policy.
+pub const FORMAT_VERSION: u16 = 92;
+const PRE_AUTOMATIC_SPECIALS_FORMAT: u16 = 91;
 const PRE_TACTICAL_ATTACK_FORMAT: u16 = 90;
 const PRE_TRADE_DISPLAY_FORMAT: u16 = 89;
 const PRE_ASSAULT_FORMAT: u16 = 88;
@@ -261,7 +263,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -751,6 +753,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.assault).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.trade_display_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.disabled_map_lights).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.automatic_specials.to_record()).expect("snapshot serialises"));
         out
     }
 
@@ -1088,6 +1091,13 @@ impl Sim {
             return Err(corrupt("invalid Armada I map light state"));
         }
         let disabled_map_lights = lights.into_iter().collect();
+        let (special_policy, rest): (crate::specials::automatic::Record, _) = if format > PRE_AUTOMATIC_SPECIALS_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let automatic_specials = crate::specials::automatic::Teams::from_record(special_policy, content.as_deref())
+            .ok_or_else(|| corrupt("invalid automatic special weapon policy"))?;
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1362,6 +1372,7 @@ impl Sim {
             defended_planets,
             assault,
             disabled_map_lights,
+            automatic_specials,
             specials,
             autonomy,
             approach_warp,

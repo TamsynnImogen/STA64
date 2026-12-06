@@ -172,7 +172,7 @@ impl Pick {
     }
 }
 
-fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
+pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
     match (kind, relation, craft) {
         (Kind::Gemini, Relation::Ally, true) => w.base.targets.allied_craft.unwrap_or(true),
         (Kind::EngineeringTeam, Relation::Ally, true) => {
@@ -654,6 +654,24 @@ impl Specials {
 }
 
 impl Sim {
+    fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        let id = caster.id;
+        !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+            && !self.specials.stasis(id, self.clock)
+            && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
+            && !self.specials.is_gemini(id)
+            && !self.specials.a1.cooling(id, slot, self.clock)
+            && (self.specials.assimilated(id).any(|key| key == weapon.key)
+                || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon))
+            && active_enough(weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+    }
+
+    pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        !self.specials.a1.holds.get(caster.id).is_some_and(|hold| hold.reflector.is_some_and(|(active, _)| active == slot))
+            && self.ready_a1_cast(db, caster, def, weapon, data, slot)
+            && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+    }
+
     pub(crate) fn order_a1_special(
         &mut self,
         db: &ContentDb,
@@ -684,27 +702,7 @@ impl Sim {
             return Some(true);
         }
         let pd_on = data.kind == Kind::PointDefense && self.weapons.pd_is_on(id, mount);
-        if !pd_on
-            && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                || self.specials.stasis(id, self.clock)
-                || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
-                || self.specials.is_gemini(id)
-                || self.specials.a1.cooling(id, slot, self.clock)
-                || !self.specials.assimilated(id).any(|key| key == w.key) && !researched_in_world(
-                    db,
-                    &self.units,
-                    Diplomacy::new(&self.players, &self.relations),
-                    &caster,
-                    w,
-                ))
-        {
-            return Some(false);
-        }
-        let now = self
-            .specials
-            .energy_of(id)
-            .unwrap_or(def.special_energy_max);
-        if !pd_on && !active_enough(w, data, now) {
+        if !pd_on && !self.ready_a1_cast(db, &caster, def, w, data, slot) {
             return Some(false);
         }
         if data.kind == Kind::PointDefense {

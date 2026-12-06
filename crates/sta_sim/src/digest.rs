@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
 
@@ -233,6 +233,7 @@ impl Sim {
         if !self.specials.is_empty() {
             self.specials.hash_into(&mut h);
         }
+        self.automatic_specials.hash_into(&mut h);
         // SIM-36: recent hits and shots decide assists.
         if !self.engagement.is_empty() {
             self.engagement.hash_into(&mut h);
@@ -461,6 +462,9 @@ impl Sim {
                 }
                 if !self.specials.is_empty() {
                     row(None, "specials and cloaks (hash)", block("specials", &|h| self.specials.hash_into(h)));
+                }
+                if !self.automatic_specials.is_empty() {
+                    row(None, "automatic special weapon schedule (hash)", block("automatic specials", &|h| self.automatic_specials.hash_into(h)));
                 }
                 if !self.autonomy.is_empty() {
                     row(None, "autonomy levels (hash)", block("autonomy", &|h| self.autonomy.hash_into(h)));

@@ -105,7 +105,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 62 adds recorded mission presentation replies and queued wormhole exits.
 /// 63 adds Armada I scripted destruction, replacement and lights and Armada II cargo commands and trade display.
 /// 64 adds the Armada I tactical point attack.
-pub const PROTOCOL_VERSION: u16 = 64;
+/// 65 adds stock team automatic special weapon policy and its snapshot state.
+pub const PROTOCOL_VERSION: u16 = 65;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1951,6 +1952,14 @@ mod tests {
                 wormhole_sample(8),
                 region_sample(9),
                 script_pause_sample(10),
+                Command {
+                    player: PlayerId::SCRIPT,
+                    seq: 11,
+                    kind: CommandKind::Edit(Edit::SpecialWeaponPolicy(
+                        PlayerId(2),
+                        sta_sim::command::SpecialWeaponPolicy::Interval(sta_core::Fixed::from_int(3)),
+                    )),
+                },
             ],
             schedule: vec![
                 Scheduled {
@@ -2260,7 +2269,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 64);
+        assert_eq!(PROTOCOL_VERSION, 65);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2270,7 +2279,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x7a3a_7b84_29b0_07da;
+    const GOLDEN: u64 = 0x37b2_dc95_866b_96a6;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
