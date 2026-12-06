@@ -68,9 +68,9 @@ fn title_size(name: &str, scale: f32) -> f32 {
 
 /// Width over height of the Roots main-menu picture. Read from data.
 const ROOTS_PICTURE_ASPECT: f32 = 4.0 / 3.0;
-/// The picture's own panel for the buttons, as fractions of the picture: left, top, width,
-/// height. Arranged (ours, rounded from a look at the picture, not a measured frame).
-const ROOTS_PICTURE_PANEL: [f32; 4] = [0.335, 0.347, 0.332, 0.422];
+/// The picture's own button panel, as fractions of the picture: left, top, width, height.
+/// Measured from a frame of the stock Roots main-menu picture (evidence: measured).
+const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.364, 0.25, 0.397];
 
 /// Whether the front page is laid out on the Roots picture: the picture carries the title and
 /// the panel, so no title or divider is drawn and the buttons sit in the panel. Interim: decided
@@ -95,7 +95,7 @@ fn picture_panel(b: Vec2) -> Rect {
 
 /// `rows` button rectangles stacked inside `panel`, with a margin, equal pitch.
 fn panel_rows(panel: Rect, rows: usize) -> Vec<Rect> {
-    let (pad_x, pad_y) = (panel.width() * 0.08, panel.height() * 0.05);
+    let (pad_x, pad_y) = (panel.width() * 0.032, panel.height() * 0.05);
     let pitch = (panel.height() - 2.0 * pad_y) / rows.max(1) as f32;
     let height = pitch * 0.82;
     (0..rows).map(|i| {
@@ -242,6 +242,12 @@ mod tests {
     #[test]
     fn rows_stay_inside_the_pictures_panel_at_every_window_shape() {
         for window in [Vec2::new(1440.0, 1080.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
+            for n in [6, 7] {
+                let rows = panel_rows(picture_panel(fit_box(window)), n);
+                assert_eq!(rows.len(), n);
+                let panel = picture_panel(fit_box(window));
+                assert!(rows.iter().all(|r| r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y), "{window:?} {n}");
+            }
             let b = fit_box(window);
             let pic = picture_rect(b);
             let panel = picture_panel(b);
