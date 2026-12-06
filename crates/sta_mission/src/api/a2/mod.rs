@@ -99,6 +99,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     super::taint::wrap(lua, ctx, &a2)?;
     // Keep last: wraps every function above (pending BuildObject handles).
     dll_objects::finish(lua, &a2)?;
+    // Converted DLLs pass the engine's ScriptInterface object to their
+    // setup callback. Both names refer to this runtime's bound interface.
+    lua.globals().raw_set("SI", a2.clone())?;
     lua.globals().raw_set("A2", a2)?;
     Ok(())
 }

@@ -80,14 +80,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     let c = ctx.clone();
     table.set(
         "IsOdf",
-        lua.create_function(move |_, args: MultiValue| {
+        lua.create_function(move |lua, args: MultiValue| {
             let id = handle("IsOdf", &args, 2)?;
             let Value::String(odf) = &args[1] else {
                 return Err(mlua::Error::runtime("A2.IsOdf requires an ODF string"));
             };
             let odf = odf.to_str()?;
             let c = c.borrow();
-            let Some(unit) = c.alive(id) else { return Ok(false) };
+            let pending = super::dll_objects::pending_spawn(lua, id.0);
+            let Some(unit) = c.alive(id).or_else(|| pending.as_ref().map(|handle| &handle.hint)) else { return Ok(false) };
             if c.def(unit).is_none() {
                 return Err(mlua::Error::runtime(format!(
                     "A2.IsOdf: object {} has no unit definition",

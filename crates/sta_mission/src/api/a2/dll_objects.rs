@@ -25,9 +25,9 @@
 //! setter named in `DEFERRED_ON_PENDING` that is given a still-pending handle
 //! is held and replayed when the host delivers the receipt and the handle
 //! resolves (at most one tick later than the original); a failed spawn drops
-//! it (the original's handle is 0 then, a no-op). Anything that needs the
-//! object itself (queries, `Exists`) still raises and is counted until the
-//! receipt is in.
+//! it (the original's handle is 0 then, a no-op). Queries that need the
+//! installed object still wait for the receipt. Its queued definition already
+//! supplies type, initial hull and impulse speed.
 //!
 //! # Evidence grades
 //!
@@ -206,18 +206,21 @@ pub(super) fn token_problem(lua: &Lua, raw: u32) -> Option<&'static str> {
     }
 }
 
-/// The hull a `BuildObject` token's object is built with, while its spawn is still pending:
-/// `(current, max)` as the sim will spawn it (the definition's initial hull and maximum). The
-/// original's object exists from the call on (module docs, "Same-tick use"), so its health can be
-/// read at once (#1445). `None` for anything else.
-pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+/// The requested object data while its spawn receipt is outstanding.
+pub(super) fn pending_spawn(lua: &Lua, raw: u32) -> Option<Rc<SpawnHandle>> {
     if raw < TOKEN_BASE {
         return None;
     }
     let st = lua.app_data_ref::<St>()?;
-    let st = st.borrow();
-    let handle = st.pending.get(&raw)?;
-    matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)).then(|| (handle.hint.hull[0], handle.hint.hull[1]))
+    st.borrow().pending.get(&raw)
+        .filter(|handle| matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)))
+        .cloned()
+}
+
+/// Both hull pools are known as soon as `BuildObject` accepts its definition.
+pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+    let handle = pending_spawn(lua, raw)?;
+    Some((handle.hint.hull[0], handle.hint.hull[1]))
 }
 
 fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {

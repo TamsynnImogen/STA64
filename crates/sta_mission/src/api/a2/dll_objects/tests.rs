@@ -154,6 +154,40 @@ fn a_pending_build_token_keeps_raising_in_the_dead_handle_calls_and_blocks_an_en
 /// #1445: the health of a `BuildObject` token whose object is not spawned yet is the hull the
 /// object is built with; the read is no gap, so a later end stands.
 #[test]
+fn same_step_type_and_speed_queries_can_order_a_newly_built_ship() {
+    let db = Arc::new(fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let src = "
+        assert(SI == A2)
+        A2.paths.Q = {{x=400,y=0,z=0}, {x=600,y=0,z=0}}
+        h = A2.BuildObject('fx_cruiser', 1, 'Q', 0)
+        assert(A2.IsOdf(h, 'FX_CRUISER.ODF'))
+        assert(not A2.IsOdf(h, 'fx_frigate'))
+        A2.SetSpecialForcesFlag(h, true)
+        A2.Patrol(h, 'Q')
+        A2.SetImpulseSpeed(h, A2.GetImpulseSpeed(h) / 2)
+    ";
+    let mut rt = MissionRuntime::from_source_with("same_step.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let id = out.events.iter().find_map(|event| match event {
+        SimEvent::ScriptSpawned { id, .. } => Some(*id),
+        _ => None,
+    }).expect("the ship spawned");
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    sim.step(&resumed);
+    let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+    let expected = def.movement.max_speed / Fixed::from_int(2);
+    assert!(expected > Fixed::ZERO);
+    assert_eq!(sim.unit(id).unwrap().stats.max_speed, expected, "{resumed:?}, {:?}", rt.unsupported());
+    assert_ne!(sim.unit(id).unwrap().target, None);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
 fn a_pending_build_token_answers_its_health_from_its_definition() {
     let s = scene();
     let sim = Sim::from_setup(&game(&s.db));
@@ -639,7 +673,7 @@ fn orders_to_a_pending_or_failed_token_raise_and_are_counted() {
         cfg,
     );
     // Calls that need the object itself raise; void orders and setters are held (see the next test).
-    let err = rt.eval::<()>("A2.GetImpulseSpeed(h)").expect_err("query").to_string();
+    let err = rt.eval::<()>("A2.GetAttackLocation(h, 0)").expect_err("query").to_string();
     assert!(err.contains("still being built"), "{err}");
     assert!(unsupported(&rt, "still being built") >= 1);
     for call in ["A2.Goto(h, 'Q', false, 0)", "A2.Stop(h, 0)", "A2.SetImpulseSpeed(h, 1.0)", "A2.SetRedAlert(h)"] {

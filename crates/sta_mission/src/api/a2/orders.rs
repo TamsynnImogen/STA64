@@ -316,6 +316,9 @@ pub(super) fn def(
             if let P::Handle(id) = v
                 && let Some(why) = dll_objects::token_problem(lua, id.0)
             {
+                if name == "GetImpulseSpeed" && dll_objects::pending_spawn(lua, id.0).is_some() {
+                    continue;
+                }
                 env.ctx.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
                 return Err(mlua::Error::runtime(format!("A2.{name}: {why} (handle {})", id.0)));
             }
@@ -680,8 +683,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // The unit's current impulse speed: what a call queued this tick set (or a team change or
     // cineractive end queued after it reset), else the view's override, else the class value;
     // 0 when the unit is not a live craft, as the engine answers.
-    table.set("GetImpulseSpeed", def(lua, &env, "GetImpulseSpeed", &["h"], |_, e, _, a| {
-        let Some(unit) = e.alive_craft(a[0].id()) else { return Ok(Value::Number(0.0)) };
+    table.set("GetImpulseSpeed", def(lua, &env, "GetImpulseSpeed", &["h"], |lua, e, _, a| {
+        let id = a[0].id();
+        let Some(unit) = e.alive_craft(id) else {
+            let pending = super::dll_objects::pending_spawn(lua, id.0);
+            let c = e.ctx.borrow();
+            let speed = pending.as_ref().and_then(|handle| c.def(&handle.hint))
+                .filter(|def| sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Craft)
+                .map_or(Fixed::ZERO, |def| def.movement.max_speed);
+            return Ok(Value::Number(f64::from(speed.to_f32())));
+        };
         let c = e.ctx.borrow();
         let Some(class) = c.def(&unit).map(|d| d.movement.max_speed) else {
             return Err(e.gap("GetImpulseSpeed", "the unit has no content definition"));
