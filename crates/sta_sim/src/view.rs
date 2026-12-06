@@ -51,6 +51,12 @@ pub struct WorldView {
     /// The Assault deadline and the result if the defenders held.
     #[serde(default)]
     pub assault: Option<crate::victory::Assault>,
+    /// Visible while a stock Armada II mission asks for the cargo trade panel.
+    #[serde(default)]
+    pub trade_display: Option<TradeDisplay>,
+    /// Labels of authored map lights disabled by an Armada I mission.
+    #[serde(default)]
+    pub disabled_map_lights: Vec<String>,
     /// Construction counts for XML technology limits, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,
@@ -122,6 +128,13 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeDisplay {
+    pub to: PlayerId,
+    /// Dilithium, latinum and metal delivered to `to`, indexed by the sender's seat.
+    pub sent: [[Fixed; 3]; PlayerId::MAX_PLAYERS as usize],
 }
 
 /// Cargo and command state used by the stock mission queries, in entity order.

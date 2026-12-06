@@ -504,3 +504,43 @@ fn stock_a2_cannot_die_protects_engines_and_keeps_the_native_hull_floor() {
     hit(&mut s, &d, id, 60_000.0);
     assert_eq!(hull(&s, id), 10_000.0);
 }
+
+#[test]
+fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
+    use crate::command::{Command, CommandKind, Edit, Subsystem};
+
+    let db = db(&Cfg {
+        profile: Profile::Sta1Classic,
+        hp: 70.0,
+        crew_loss: [0.0, 10.0, 0.0, 0.0, 0.0],
+        ..Cfg::default()
+    });
+    let (mut sim, id) = sim(&db, 3);
+    let hit = |seq, system| Command {
+        player: PlayerId::SCRIPT, seq,
+        kind: CommandKind::Edit(Edit::A1Destroy { id, system }),
+    };
+    let immortal = |seq, on| Command {
+        player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::Immortal(id, on)),
+    };
+
+    sim.step(&[immortal(0, true), hit(1, None), hit(2, Some(Subsystem::Engines))]);
+    assert_eq!(sim.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)));
+    assert!(sim.dying_ends(id).is_none());
+
+    let health = sim.view().unit(id).unwrap().hull;
+    sim.step(&[hit(3, Some(Subsystem::Weapons))]);
+    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons), Some((false, fx(70.0))));
+    assert_eq!(crew(&sim, id), 224.0);
+    assert_eq!(sim.view().unit(id).unwrap().hull, health);
+    sim.step(&[hit(4, Some(Subsystem::Sensors))]);
+    let view = sim.view();
+    assert_eq!(view.sensor_range_overrides, [(id, Fixed::ZERO)]);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let order = [immortal(5, false), hit(6, None)];
+    let live = sim.step(&order);
+    let back = restored.step(&order);
+    assert_eq!(live.view.digest, back.view.digest);
+    assert_eq!(live.events, back.events);
+    assert!(live.events.iter().any(|e| matches!(e, SimEvent::Dying { id: victim, .. } | SimEvent::Destroyed { id: victim, .. } if *victim == id)));
+}

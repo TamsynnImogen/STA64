@@ -5746,6 +5746,7 @@ dependencies = [
 name = "sta_ai"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde",
  "sta_content",
  "sta_core",

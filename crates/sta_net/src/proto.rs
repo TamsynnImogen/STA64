@@ -103,7 +103,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 60 adds Armada II wormhole deletion and mission cleanup edits.
 /// 61 adds Armada II scripted cargo loading and wormhole expiry.
 /// 62 adds recorded mission presentation replies and queued wormhole exits.
-pub const PROTOCOL_VERSION: u16 = 62;
+/// 63 adds Armada I scripted destruction, replacement and lights and Armada II cargo commands and trade display.
+pub const PROTOCOL_VERSION: u16 = 63;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2258,7 +2259,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 62);
+        assert_eq!(PROTOCOL_VERSION, 63);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2268,7 +2269,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xf86b_e0e4_74b7_7c26;
+    const GOLDEN: u64 = 0x578c_9268_6fe8_4c3a;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

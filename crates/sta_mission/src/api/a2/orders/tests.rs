@@ -156,6 +156,33 @@ fn named_special_attack_queues_the_mounted_slot_for_both_apis() {
 }
 
 #[test]
+fn the_script_cargo_commands_use_the_named_station_and_native_resource_number() {
+    use sta_content::TradeStationDef;
+    use sta_sim::command::{TradeAction, TradeResource};
+
+    let mut station = UnitDef::new("market", "trading_station");
+    station.hull = Fixed::from_int(100);
+    station.trade_station = Some(TradeStationDef {
+        transfer_rate: Fixed::ONE,
+        profit_share: Fixed::ZERO,
+        goods: Vec::new(),
+    });
+    let mut cargo = UnitDef::new("merchant", "cargo_ship");
+    cargo.hull = Fixed::from_int(100);
+    cargo.trade_cargo_capacity = Some(Fixed::from_int(40));
+    let db = Arc::new(ContentDb::builder().unit(station).unit(cargo).build().unwrap());
+    let s = scene_with(db, ["merchant", "market", "market", "merchant"],
+        [[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [700.0, 0.0, 0.0], [1000.0, 0.0, 0.0]]);
+    let (rt, commands) = run(&s, "A2.SetCommandWhatWhoParamVO(a, 37, b, 4, false); A2.SetCommandWhatWhoVO(a, 35, s, false); A2.SetCommandWhatWhoVO(a, 35, far, false)");
+    let action = |action| (PlayerId(0), Order::Trade { units: vec![s.ids[0]], action });
+    assert_eq!(orders(&commands), [
+        action(TradeAction::LoadAt { station: s.ids[1], resource: TradeResource::Metal }),
+        action(TradeAction::Destination(s.ids[2])),
+    ]);
+    assert!(rt.unsupported().is_empty());
+}
+
+#[test]
 fn goto_a_path_moves_through_its_points_in_order_as_the_owner() {
     let s = scene();
     let (_, commands) = run(&s, "A2.Goto(a, 'P', false, 1)");
@@ -480,19 +507,26 @@ fn impulse_speed_calls_on_a_station_or_an_absent_unit_do_nothing() {
 }
 
 #[test]
-fn calls_with_no_seam_validate_then_raise_and_are_counted() {
-    let s = scene();
-    for (script, key) in [
-        ("A2.GetMainEnemyBaseLocation(1)", "A2.GetMainEnemyBaseLocation"),
-        ("A2.AttackMainEnemyBase(a, true)", "A2.AttackMainEnemyBase"),
-    ] {
-        let (rt, err) = fails(&s, script);
-        assert!(err.contains("is not available"), "{script}: {err}");
-        assert!(counted(&rt, key), "{script}: {:?}", rt.unsupported());
-    }
-    // A malformed call is an argument error, not a gap.
+fn the_main_enemy_base_is_the_grid_cell_with_the_most_enemy_stations() {
+    let s = scene_with(
+        Arc::new(fake::db()),
+        ["fx_cruiser", "fx_station", "fx_station", "fx_station"],
+        [[0.0, 0.0, 0.0], [550.0, 0.0, 500.0], [-750.0, 0.0, 500.0], [600.0, 0.0, 510.0]],
+    );
+    let cfg = MissionConfig {
+        map_bounds: Some((Vec3::from_f32([-800.0, -500.0, -800.0]), Vec3::from_f32([800.0, 500.0, 800.0]))),
+        ..config(&s)
+    };
+    let mut rt = MissionRuntime::from_source_with("base.lua", "", 3, cfg);
+    let point: (f64, f64, f64) = rt.eval("local p = A2.GetMainEnemyBaseLocation(0); return p.x, p.y, p.z").unwrap();
+    assert_eq!(point, (400.0, 0.0, 400.0));
+    rt.eval::<()>(&format!("A1.AttackMainEnemyBase({}, true); A2.AttackMainEnemyBase({}, true)", s.ids[0].0, s.ids[0].0)).unwrap();
+    assert_eq!(orders(&rt.take_commands()), [Vec3::from_f32([600.0, 0.0, 600.0]), Vec3::from_f32([400.0, 0.0, 400.0])].map(|at| (
+        PlayerId(0), Order::AttackPoint { units: vec![s.ids[0]], at },
+    )));
+    assert!(rt.unsupported().is_empty());
+
     let (rt, err) = fails(&s, "A2.Scout()");
-    let _ = &rt;
     assert!(err.contains("exactly 1"), "{err}");
     assert!(rt.unsupported().is_empty());
 }
@@ -601,10 +635,10 @@ fn command_calls_map_the_supported_commands_to_orders() {
     let (rt, commands) = run(&s, "A2.SetCommandWhatWhoVO(a, 46, 0, false); A2.SetCommandWhatWhoParamVO(a, 37, 0, 4, false)");
     assert!(commands.is_empty() && rt.unsupported().is_empty());
     // Other commands have no order.
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoVO(a, 35, b, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoVO: command 35"));
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoParamVO(a, 37, b, 4, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoParamVO: command 37"));
+    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoVO(a, 46, b, false)");
+    assert!(counted(&rt, "A2.SetCommandWhatWhoVO: command 46"));
+    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoParamVO(a, 46, b, 4, false)");
+    assert!(counted(&rt, "A2.SetCommandWhatWhoParamVO: command 46"));
     let (rt, _) = fails(&s, "A2.SetCommandWhatWhoWhereVO(a, 4, 'fx_station', {x=1,y=0,z=1}, false)");
     assert!(counted(&rt, "A2.SetCommandWhatWhoWhereVO: GO at a position"));
     let (_, err) = fails(&s, "A2.SetCommandWhatWhoVO(a, 57, b, false)");

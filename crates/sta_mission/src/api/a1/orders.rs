@@ -59,6 +59,19 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Stop", a[0].id(), |units| Order::Stop { units })?;
         Ok(Value::Nil)
     })?)?;
+    table.set("AttackMainEnemyBase", def(lua, env, "AttackMainEnemyBase", &["Hb"], |_, e, _, a| {
+        let id = a[0].id();
+        let at = {
+            let c = e.ctx.borrow();
+            let Some(actor) = c.alive(id).filter(|unit| crate::api::special_forces::is_craft(&c, unit)) else { return Ok(Value::Nil) };
+            crate::api::strategic_base::main_enemy_base(&c, actor.owner, true)
+        };
+        if let Some(at) = at {
+            // The direct and AI attack opcodes both use the current point-order seam.
+            send(e, "AttackMainEnemyBase", id, |units| Order::AttackPoint { units, at })?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A unit or a target
     // that is gone or dying: the call does nothing (measured on the original).
     table.set("Attack", def(lua, env, "Attack", &["hhi", "hv"], |_, e, ov, a| {

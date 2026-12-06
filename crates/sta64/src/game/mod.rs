@@ -391,6 +391,59 @@ pub(crate) fn outcome(
 #[derive(Component)]
 struct AssaultClock;
 
+#[derive(Component)]
+struct TradePanel;
+
+#[derive(Component)]
+struct TradeAmounts;
+
+fn trade_panel(
+    mut commands: Commands,
+    link: Option<Res<SimLink>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
+    teams: Option<Res<crate::viewer::TeamColours>>,
+    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    mut panels: Query<(Entity, &mut Text, &mut TextColor), With<TradePanel>>,
+    mut amounts: Query<&mut TextSpan, With<TradeAmounts>>,
+) {
+    let panel = link.as_ref().and_then(|link| {
+        let trade = link.curr().trade_display.as_ref()?;
+        let totals = trade.sent.get(usize::from(link.player().0))?;
+        let label = |key, fallback, value: i64| {
+            strings.as_ref().and_then(|s| s.native_text(key)).unwrap_or(fallback)
+                .replacen("%d", &value.to_string(), 1)
+        };
+        let round = |amount: sta_core::Fixed| ((i128::from(amount.to_bits()) + (1 << 31)) >> 32) as i64;
+        let heading = label("TRADE_SENT_TO_TEAM", "Sent to Team %d", i64::from(trade.to.0) + 1);
+        let rows = [
+            label("TRADE_DILITHIUM_AMOUNT", "Dilithium: %d", round(totals[0])),
+            label("TRADE_LATINUM_AMOUNT", "Latinum: %d", round(totals[1])),
+            label("TRADE_METAL_AMOUNT", "Metal: %d", round(totals[2])),
+        ];
+        let colour = crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), trade.to)
+            .unwrap_or(Color::WHITE);
+        Some((heading, format!("\n{}", rows.join("\n")), colour))
+    });
+    match (panel, panels.single_mut().ok()) {
+        (Some((heading, totals, colour)), Some((_, mut text, mut tint))) => {
+            if text.0 != heading { text.0 = heading; }
+            if tint.0 != colour { tint.0 = colour; }
+            if let Ok(mut span) = amounts.single_mut() {
+                if span.0 != totals { span.0 = totals; }
+            }
+        }
+        (Some((heading, totals, colour)), None) => {
+            commands.spawn((
+                TradePanel, crate::map::MatchEntity, Text::new(heading), TextFont::from_font_size(15.0), TextColor(colour),
+                Node { position_type: PositionType::Absolute, top: Val::Percent(8.0), right: Val::Percent(3.0), ..default() },
+                GlobalZIndex(49), bevy::picking::Pickable::IGNORE,
+            )).with_child((TradeAmounts, TextSpan::new(totals), TextColor(Color::WHITE)));
+        }
+        (None, Some((id, _, _))) => { commands.entity(id).despawn(); }
+        (None, None) => {}
+    }
+}
+
 fn assault_clock(
     mut commands: Commands,
     link: Option<Res<SimLink>>,
@@ -443,7 +496,7 @@ impl Plugin for GamePlugin {
         // Headless frame runs have no notice plugin; the match still posts its notices.
         app.add_message::<Notice>()
             .add_plugins((mission_convert::MissionConvertPlugin, convert_frontend::ConvertFrontendPlugin))
-            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome, assault_clock).in_set(crate::app::GameSet::Ui));
+            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome, assault_clock, trade_panel).in_set(crate::app::GameSet::Ui));
     }
 }
 

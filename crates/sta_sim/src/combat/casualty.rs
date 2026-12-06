@@ -189,6 +189,58 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
     if r < cum { Spot::Crew } else { Spot::Hull }
 }
 
+/// A whole-point Armada I system hit. When it destroys the subsystem,
+/// the system is disabled and its authored crew casualties apply.
+fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, n: usize, damage: Fixed) -> bool {
+    let h = Fixed::from_int((damage.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
+    let hp = def.system_hit_points[n];
+    let old = ctx.subsystems.get(t.id).unwrap_or_default();
+    let next = (Fixed::from_bits(old.damage[n]) + h).min(hp);
+    if h > Fixed::ZERO {
+        ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
+    }
+    if next >= hp {
+        set_off(t, ctx, n);
+        let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
+        kill_crew(t, ctx, percent_of(def.casualty.system_crew_loss[n], crew) + Fixed::ONE)
+    } else {
+        false
+    }
+}
+
+impl crate::Sim {
+    /// Armada I DLL mission calls hit a specified location for 100,000
+    /// damage with the shield-bypass flag. Critical hits and engine damage
+    /// honor CraftCannotDie (read from the executable, static).
+    pub(crate) fn a1_script_destroy(&mut self, id: sta_core::EntityId, system: Option<crate::command::Subsystem>) -> bool {
+        use crate::command::Subsystem;
+        let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return false };
+        let Some(unit) = self.units.get_mut(id).filter(|unit| {
+            matches!(unit.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
+                && !unit.flags.contains(UnitFlags::DYING)
+        }) else { return true };
+        if unit.flags.contains(UnitFlags::IMMORTAL) && matches!(system, None | Some(Subsystem::Engines)) {
+            return true;
+        }
+        let Some(system) = system else {
+            return self.kill_by_damage(id);
+        };
+        let Some(def) = db.unit(unit.def) else { return false };
+        let latched = armada_one_system_hit(unit, def, &mut Ctx {
+            upgrades: &Default::default(),
+            subsystems: &mut self.subsystems,
+            rng: &mut self.rng,
+            switches: &self.switches,
+            colonies: &mut self.colonies,
+        }, super::damage::system(system), Fixed::from_int(100_000));
+        if latched {
+            a1_empty_health(unit);
+            self.a1_drop_attacks_on(id);
+        }
+        true
+    }
+}
+
 /// `KillCrew`: ignored on a derelict and on a unit with no crew capacity;
 /// then the derelict check.
 /// True when this loss latched the unit derelict.
@@ -337,20 +389,7 @@ fn armada_one_hit(
             Spot::Hull | Spot::Crew => {
                 kill_crew(t, ctx, percent_of(mul(law.hull, crew), residual) + residual.min(Fixed::ONE))
             }
-            Spot::System(n) => {
-                let h = Fixed::from_int((residual.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
-                let hp = def.system_hit_points[n];
-                let next = (Fixed::from_bits(row.damage[n]) + h).min(hp);
-                if h > Fixed::ZERO {
-                    ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
-                }
-                if next >= hp {
-                    set_off(t, ctx, n);
-                    kill_crew(t, ctx, percent_of(def.casualty.system_crew_loss[n], crew) + Fixed::ONE)
-                } else {
-                    false
-                }
-            }
+            Spot::System(n) => armada_one_system_hit(t, def, ctx, n, residual),
         };
         if latched && spill == Fixed::ZERO {
             a1_empty_health(t);

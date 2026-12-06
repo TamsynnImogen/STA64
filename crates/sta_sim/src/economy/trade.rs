@@ -10,7 +10,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use super::{Economy, dist, dock, per_tick, set_target};
 use crate::attrs::Attrs;
 use crate::command::{TradeAction, TradeResource};
-use crate::view::{MissionCargoView, UnitFlags};
+use crate::view::{MissionCargoView, TradeDisplay, UnitFlags};
 use crate::world::{Entities, Entity, Fnv, Table};
 use crate::{Rng, Sim};
 
@@ -73,6 +73,16 @@ pub(crate) type TradeRec = Vec<(EntityId, Merchant)>;
 pub(crate) struct LatinumTradedRec {
     pub version: u8,
     pub rows: Vec<(u8, u8, i64)>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct TradeDisplayRec {
+    to: Option<PlayerId>,
+    other: Vec<((PlayerId, PlayerId), [Fixed; 2])>,
+}
+
+fn can_show_trade_to(to: PlayerId) -> bool {
+    to.is_player() && to != PlayerId(0)
 }
 
 fn operational(unit: &Entity) -> bool {
@@ -318,7 +328,8 @@ impl Sim {
             );
         }
         let endpoint = match action {
-            TradeAction::Source(id) | TradeAction::Destination(id) | TradeAction::Auto(id) => {
+            TradeAction::Source(id) | TradeAction::Destination(id) | TradeAction::Auto(id)
+            | TradeAction::LoadAt { station: id, .. } => {
                 let Some(station) = self.units.get(id).filter(|u| rules.station(u).is_some())
                 else {
                     return false;
@@ -389,6 +400,19 @@ impl Sim {
                         _ => {}
                     }
                     trader.source(source.id);
+                    trader.destination = None;
+                    trader.route = Some(Route::Loading(resource));
+                }
+                TradeAction::LoadAt { station, resource } => {
+                    // CargoShipProcess ignores a second load command until it
+                    // finishes the active resource trip. A fresh command clears
+                    // the previous cargo and uses the station supplied by the script.
+                    if matches!(trader.route, Some(Route::Loading(_) | Route::Shipping(_))) {
+                        accepted = true;
+                        continue;
+                    }
+                    trader.hold = None;
+                    trader.source(station);
                     trader.destination = None;
                     trader.route = Some(Route::Loading(resource));
                 }
@@ -704,6 +728,8 @@ impl Economy {
                             self.unload_resource(owner, resource, amount);
                             if resource == TradeResource::Latinum {
                                 self.register_latinum_trade(ship_owner, owner, amount);
+                            } else if db.profile() == sta_content::Profile::Sta2Classic {
+                                self.register_other_trade(ship_owner, owner, resource, amount);
                             }
                         }
                         _ => {}
@@ -882,6 +908,68 @@ impl Economy {
         }
     }
 
+    /// CargoShip::UnloadCargo also credits dilithium and metal. Crew and profits
+    /// from selling goods are outside the three rows drawn by the stock trade panel.
+    fn register_other_trade(&mut self, from: PlayerId, to: PlayerId, resource: TradeResource, amount: Fixed) {
+        let slot = match resource {
+            TradeResource::Dilithium => 0,
+            TradeResource::Metal => 1,
+            _ => return,
+        };
+        if !from.is_player() || !to.is_player() || amount <= Fixed::ZERO {
+            return;
+        }
+        let key = (from, to);
+        match self.other_traded.binary_search_by_key(&key, |r| r.0) {
+            Ok(i) => {
+                let total = &mut self.other_traded[i].1[slot];
+                *total = sum(*total, amount);
+            }
+            Err(i) => {
+                let mut totals = [Fixed::ZERO; 2];
+                totals[slot] = amount;
+                self.other_traded.insert(i, (key, totals));
+            }
+        }
+    }
+
+    pub(crate) fn show_trades_to(&mut self, to: Option<PlayerId>) {
+        self.trade_display_to = to.filter(|&to| can_show_trade_to(to));
+    }
+
+    pub(crate) fn trade_display(&self) -> Option<TradeDisplay> {
+        let to = self.trade_display_to?;
+        let sent = std::array::from_fn(|i| {
+            let key = (PlayerId(i as u8), to);
+            let [dilithium, metal] = self.other_traded.binary_search_by_key(&key, |r| r.0)
+                .map_or([Fixed::ZERO; 2], |i| self.other_traded[i].1);
+            let latinum = self.latinum_traded.binary_search_by_key(&key, |r| r.0)
+                .map_or(Fixed::ZERO, |i| self.latinum_traded[i].1);
+            [dilithium, latinum, metal]
+        });
+        Some(TradeDisplay { to, sent })
+    }
+
+    pub(crate) fn trade_display_rec(&self) -> TradeDisplayRec {
+        TradeDisplayRec { to: self.trade_display_to, other: self.other_traded.clone() }
+    }
+
+    pub(crate) fn restore_trade_display(&mut self, rec: TradeDisplayRec, stock_a2: bool) -> Option<()> {
+        if !stock_a2 && (rec.to.is_some() || !rec.other.is_empty())
+            || rec.to.is_some_and(|to| !can_show_trade_to(to))
+            || rec.other.windows(2).any(|w| w[0].0 >= w[1].0)
+            || rec.other.iter().any(|&((from, to), totals)| {
+                !from.is_player() || !to.is_player() || totals == [Fixed::ZERO; 2]
+                    || totals.iter().any(|&v| v < Fixed::ZERO)
+            })
+        {
+            return None;
+        }
+        self.trade_display_to = rec.to;
+        self.other_traded = rec.other;
+        Some(())
+    }
+
     /// The latinum tally, `(from, to, amount)` ascending (#1445).
     pub(crate) fn latinum_traded_rows(&self) -> Vec<(PlayerId, PlayerId, Fixed)> {
         self.latinum_traded.iter().map(|&((f, t), a)| (f, t, a)).collect()
@@ -906,6 +994,17 @@ impl Economy {
     }
 
     pub(super) fn hash_trade(&self, hash: &mut Fnv) {
+        if !self.other_traded.is_empty() || self.trade_display_to.is_some() {
+            hash.u64(0x7472_6164_655f_6875);
+            hash.u64(self.trade_display_to.map_or(0, |to| u64::from(to.0) + 1));
+            hash.u64(self.other_traded.len() as u64);
+            for &((from, to), [dilithium, metal]) in &self.other_traded {
+                hash.u64(u64::from(from.0));
+                hash.u64(u64::from(to.0));
+                hash.fixed(dilithium);
+                hash.fixed(metal);
+            }
+        }
         if !self.latinum_traded.is_empty() {
             hash.u64(0x6c61_745f_7472_6164);
             hash.u64(self.latinum_traded.len() as u64);

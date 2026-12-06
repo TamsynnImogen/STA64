@@ -631,9 +631,16 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   path the map lacks and clamps the point index. `SetCommandWhatWhoVO` toward a GUARD (23) or
   with a parameter still has no order in the sim.
 
+`GetMainEnemyBaseLocation(team)` returns the centre of the strategic grid cell
+with the most enemy stations. `AttackMainEnemyBase(craft, bool)` sends a point
+attack there from a craft with the special-forces flag.
+`ShowTradesTo(team)` shows the local seat's cumulative cargo deliveries of
+dilithium, latinum, and metal to that team. The destination and totals survive loading.
+The cargo variants of `SetCommandWhatWhoVO` select the route's source or destination.
+The loading variant of `SetCommandWhatWhoParamVO` takes the named station and the native resource number.
+
 Raising and counted (no seam): `Colonize
-Special_Attack PointAt SetCrew SetRace
-GetMainEnemyBaseLocation AttackMainEnemyBase GetAllyStationAttacks`.
+Special_Attack PointAt SetCrew SetRace GetAllyStationAttacks`.
 `AI_Team_Load_AIP` is accepted like `Player:loadAIP`: the request is queued
 and the host gives it to the seat's AI (`MissionRuntime::take_ai_requests`,
 `sta_ai::MissionAiHub`; AI-06), and so are the AI switches `DisableAllAITeams`, `EnableAllAITeams`,

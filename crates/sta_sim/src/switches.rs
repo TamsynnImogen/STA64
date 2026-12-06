@@ -161,7 +161,17 @@ impl Sim {
                 });
                 true
             }
-            Edit::CraftCanRepair(id, on) => self.craft_switch(*id, |s| s.no_repair = !on),
+            Edit::CraftCanRepair(id, on) => {
+                // The stock Armada II repair flag belongs to Craft, including stations.
+                let a2_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                    && self.units.get(*id).is_some_and(|u| u.kind == crate::world::EntityKind::Station);
+                if a2_station && live(self, *id) {
+                    self.switches.edit(*id, |s| s.no_repair = !on);
+                    true
+                } else {
+                    self.craft_switch(*id, |s| s.no_repair = !on)
+                }
+            }
             Edit::DerelictAllowed(id, on) => {
                 // A2's producers and research stations inherit the native Craft flag.
                 let a2_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)

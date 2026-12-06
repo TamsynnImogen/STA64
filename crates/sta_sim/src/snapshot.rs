@@ -134,7 +134,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 84 appends the Ferengi mission switches and the remaining marauder pool.
 /// Format 85 appends the map's Collect Latinum rules and latched result.
 /// Format 86 appends flags and recovery positions for Capture the Flag.
-pub const FORMAT_VERSION: u16 = 89;
+/// Format 90 appends cargo trade totals, the stock Armada II trade panel and Armada I light state.
+pub const FORMAT_VERSION: u16 = 90;
+const PRE_TRADE_DISPLAY_FORMAT: u16 = 89;
 const PRE_ASSAULT_FORMAT: u16 = 88;
 const PRE_DEFEND_PLANET_FORMAT: u16 = 87;
 const PRE_PLANET_MAJORITY_FORMAT: u16 = 86;
@@ -257,7 +259,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -745,6 +747,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.planet_majority).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.defended_planets).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.assault).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.trade_display_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.disabled_map_lights).expect("snapshot serialises"));
         out
     }
 
@@ -1062,6 +1066,23 @@ impl Sim {
         } else {
             (None, rest)
         };
+        let (trade_display, rest) = if format > PRE_TRADE_DISPLAY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let (lights, rest): (Vec<String>, _) = if format > PRE_TRADE_DISPLAY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if lights.windows(2).any(|w| w[0] >= w[1])
+            || lights.iter().any(|label| !crate::valid_map_light_label(label))
+            || !lights.is_empty() && !content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        {
+            return Err(corrupt("invalid Armada I map light state"));
+        }
+        let disabled_map_lights = lights.into_iter().collect();
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1288,6 +1309,8 @@ impl Sim {
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic))
+            .ok_or_else(|| corrupt("invalid trade display state"))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -1333,6 +1356,7 @@ impl Sim {
             planet_majority,
             defended_planets,
             assault,
+            disabled_map_lights,
             specials,
             autonomy,
             approach_warp,

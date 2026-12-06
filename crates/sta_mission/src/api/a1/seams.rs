@@ -51,7 +51,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("SetPosition", def(lua, env, "SetPosition", &["hs"], |lua, e, _, a| {
         let id = a[0].id();
         if let Some(region) = super::regions::index(id) {
-            if super::regions::present(&e.ctx.borrow(), id) == Some(true) {
+            if super::regions::editable(&e.ctx.borrow(), id, region) {
                 let to = e.path_point(lua, "SetPosition", a[1].text(), 0)?;
                 e.edit("SetPosition", sta_sim::command::Edit::Region(sta_sim::command::RegionEdit::Move(region, to)))?;
             }
@@ -120,7 +120,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // The first argument is a unit handle, not a team: the stock missions pass one (Federation 1:
     // `AI_Attack(Dom2, GetNearestEnemy(Dom2, 450))`; read from data, LUA-17).
     table.set("AI_Attack", super::alias(lua, env, a2, "AI_Attack")?)?;
-    table.set("AttackMainEnemyBase", gap_write(lua, env, "AttackMainEnemyBase", &["ib"], "no AI team attack seam in the sim")?)?;
     // Damage and shields.
     // SIM-55: a fraction of the maximum, and the new maximum.
     table.set("SetShieldPercent", def(lua, env, "SetShieldPercent", &["hf"], |_, e, _, a| {
@@ -137,13 +136,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
         Ok(Value::Nil)
     })?)?;
-    table.set("DestroyCritical", gap_write(lua, env, "DestroyCritical", &["h"], "no critical-system damage in the sim seam")?)?;
-    table.set("DestroyShieldGenerator", gap_write(lua, env, "DestroyShieldGenerator", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyLifeSupport", gap_write(lua, env, "DestroyLifeSupport", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyWeapons", gap_write(lua, env, "DestroyWeapons", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyEngines", gap_write(lua, env, "DestroyEngines", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroySensors", gap_write(lua, env, "DestroySensors", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("AllowMultipleSpecialWeaponFire", gap_write(lua, env, "AllowMultipleSpecialWeaponFire", &["hb"], "no special-weapon rule seam in the sim")?)?;
+    table.set("AllowMultipleSpecialWeaponFire", gap_write(lua, env, "AllowMultipleSpecialWeaponFire", &["ib"], "no special-weapon rule seam in the sim")?)?;
     // Objects and flags (the wormhole calls are in `wormholes`).
     // `SetSpecialForcesFlag(craft, on)` (LUA-28): the flag is the sim's `Switches.special_forces`.
     // Read from the Armada I executable, static: a live craft takes the flag, anything else is left
@@ -175,15 +168,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             Ok(Value::Nil)
         })?)?;
     }
-    table.set("EnableLight", gap_write(lua, env, "EnableLight", &["hb"], "no light switch in the sim seam")?)?;
-
-    // `ReplaceObject(object, odf)` and `RecruitSpecialForces(name, team, out)`
-    // return a handle / success: with no seam they return 0 / false.
-    table.set("ReplaceObject", def(lua, env, "ReplaceObject", &["hs"], |_, e, _, a| {
-        e.unit("ReplaceObject", a[0].id())?;
-        e.gap("ReplaceObject", "no object replacement in the sim seam", args_of(a))?;
-        Ok(Value::Integer(0))
+    table.set("EnableLight", def(lua, env, "EnableLight", &["Hb"], |_, e, _, a| {
+        let light = e.ctx.borrow().label_gaps.scenery_light(a[0].id()).map(str::to_owned);
+        if let Some(label) = light {
+            e.edit("EnableLight", sta_sim::command::Edit::A1MapLight { label, enabled: a[1].boolean() })?;
+        }
+        Ok(Value::Nil)
     })?)?;
+
     // `RecruitSpecialForces(name, team, out)` (LUA-28), read from the Armada I executable, static:
     // `out` becomes 0, then the first craft of that team and class that is not in production and
     // not yet flagged takes the flag and its handle goes to `out`; false when none qualifies.

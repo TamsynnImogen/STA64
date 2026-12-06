@@ -1058,6 +1058,7 @@ pub fn launch_runtime_with_start(
         content: Some(setup.content.clone()),
         labels: sim.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
         region_labels: setup.map.region_labels.clone(),
+        regions: setup.map.regions.clone(),
         paths,
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),

@@ -630,6 +630,59 @@ struct FpsText;
 #[derive(Component)]
 struct MapLight(usize);
 
+struct AuthoredLight {
+    label: String,
+    direction: Vec3,
+    colour: Color,
+}
+
+#[derive(Resource)]
+struct ArmadaOneLights(Vec<AuthoredLight>);
+
+type MapLightQuery<'w, 's> = Query<'w, 's, (&'static MapLight, &'static mut MapLightSource, &'static mut Transform, &'static mut DirectionalLight), Without<Orbit>>;
+
+fn aim_map_light(
+    slot: usize,
+    map_has_lights: bool,
+    authored: Option<&AuthoredLight>,
+    source: &mut MapLightSource,
+    transform: &mut Transform,
+    light: &mut DirectionalLight,
+) {
+    let dark = map_has_lights && authored.is_none();
+    source.0 = map_has_lights;
+    light.illuminance = if dark { 0.0 } else if slot == 0 { 6000.0 } else { 1500.0 };
+    if let Some(authored) = authored {
+        let direction = authored.direction;
+        let up = if direction.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        *transform = Transform::IDENTITY.looking_to(direction, up);
+        light.color = authored.colour;
+    } else {
+        let from = if slot == 0 { Vec3::new(3.0, 5.0, 4.0) } else { Vec3::new(-4.0, -2.0, -3.0) };
+        *transform = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+        light.color = if dark { Color::BLACK } else { Color::WHITE };
+    }
+}
+
+fn follow_map_lights(
+    authored: Option<Res<ArmadaOneLights>>,
+    sim: Option<Res<crate::sim_link::SimLink>>,
+    mut lights: MapLightQuery,
+    mut last: Local<Vec<String>>,
+) {
+    let Some(authored) = authored else { last.clear(); return; };
+    let disabled = sim.as_ref().map_or(&[][..], |link| link.curr().disabled_map_lights.as_slice());
+    if !authored.is_changed() && disabled == last.as_slice() {
+        return;
+    }
+    last.clear();
+    last.extend_from_slice(disabled);
+    let enabled = authored.0.iter().filter(|light| disabled.binary_search(&light.label).is_err());
+    for (slot, mut source, mut transform, mut light) in &mut lights {
+        aim_map_light(slot.0, !authored.0.is_empty(), enabled.clone().nth(slot.0), &mut source, &mut transform, &mut light);
+    }
+}
+
 /// An asteroid field's root (its rocks are its descendants); the performance run hides it.
 #[derive(Component)]
 pub(crate) struct AsteroidField;
@@ -685,7 +738,7 @@ type MapState<'w> = (
 type Lighting<'w, 's> = (
     ResMut<'w, crate::render::strategic::Silhouettes>,
     ResMut<'w, GlobalAmbientLight>,
-    Query<'w, 's, (&'static MapLight, &'static mut MapLightSource, &'static mut Transform, &'static mut DirectionalLight), Without<Orbit>>,
+    MapLightQuery<'w, 's>,
 );
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -735,6 +788,7 @@ impl Plugin for MapPlugin {
             app.add_systems(Startup, setup);
         }
         app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
+        app.add_systems(Update, follow_map_lights.after(MapRebuild).after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
         app.add_systems(
                 Update,
                 (
@@ -806,6 +860,7 @@ pub(crate) fn clear_match(
     entities.0.clear();
     commands.remove_resource::<crate::render::fog::FogState>();
     commands.remove_resource::<crate::render::fog_objects::FogRegions>();
+    commands.remove_resource::<ArmadaOneLights>();
     commands.insert_resource(crate::input::camera_tactical::TacticalView::default());
     commands.remove_resource::<crate::ui::hud::instance_names::InstanceNames>();
     // The playtest capture's record of how the match began (a networked match does not write one).
@@ -1402,7 +1457,7 @@ fn rebuild(
         Transform::IDENTITY, Visibility::default())).id();
     let (mut drawn, mut no_model, mut no_odf, mut tris, mut planets, mut rocks) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut missing: Vec<String> = Vec::new();
-    let mut map_lights: Vec<(Vec3, Option<[f32; 3]>)> = Vec::new();
+    let mut map_lights = Vec::new();
     let mut nebulae = 0usize;
     let mut units = 0usize;
     // Cache each class's recipe lookup, including misses, together with its radius and centres.
@@ -1429,7 +1484,12 @@ fn rebuild(
         if odf.i64("hidden").unwrap_or(0) != 0 {
             if o.odf.to_ascii_lowercase().contains("light") {
                 let f = [o.transform[6], o.transform[7], -o.transform[8]];
-                map_lights.push((Vec3::from(f).normalize_or(Vec3::NEG_Y), o.light_colour));
+                let colour = o.light_colour.map(|[r, g, b]| Color::srgb(r, g, b)).unwrap_or(Color::WHITE);
+                map_lights.push(AuthoredLight {
+                    label: o.label.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_owned(),
+                    direction: Vec3::from(f).normalize_or(Vec3::NEG_Y),
+                    colour,
+                });
             }
             hidden += 1;
             continue;
@@ -1776,18 +1836,14 @@ fn rebuild(
 
     // Lights: the map's dlights if it has them, else the defaults.
     for (ml, mut source, mut tf, mut light) in &mut lights {
-        source.0 = map_lights.get(ml.0).is_some();
-        match map_lights.get(ml.0) {
-            Some((dir, colour)) => {
-                *tf = Transform::IDENTITY.looking_to(*dir, if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
-                light.color = colour.map(|c| Color::srgb(c[0], c[1], c[2])).unwrap_or(Color::WHITE);
-            }
-            None => {
-                let from = if ml.0 == 0 { Vec3::new(3.0, 5.0, 4.0) } else { Vec3::new(-4.0, -2.0, -3.0) };
-                *tf = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
-                light.color = Color::WHITE;
-            }
-        }
+        let authored = map_lights.get(ml.0);
+        aim_map_light(ml.0, authored.is_some(), authored, &mut source, &mut tf, &mut light);
+    }
+    let map_light_count = map_lights.len();
+    if content.profile() == sta_content::Profile::Sta1Classic {
+        commands.insert_resource(ArmadaOneLights(map_lights));
+    } else {
+        commands.remove_resource::<ArmadaOneLights>();
     }
 
     // Frame the playable area (SOD space: mirror Z).
@@ -1910,7 +1966,7 @@ fn rebuild(
         nebulae,
         classes,
         hidden,
-        map_lights.len(),
+        map_light_count,
         no_model,
         no_odf,
         tris

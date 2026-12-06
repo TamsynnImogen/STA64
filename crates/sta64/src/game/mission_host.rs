@@ -652,15 +652,14 @@ impl MissionHost for ClientHost {
         read_map_paths(&self.vfs, &mission.bzn)
     }
 
-    /// Armada I scenery props only: its scripts aim the camera at them (the suns of an opening).
-    /// The other unlabelled kinds are not recorded by the client.
+    /// The scenery handles Armada I scripts use for camera shots and lighting.
     fn map_label_gaps(&self, _: &Campaign, mission: &CampaignMission, carried: &std::collections::BTreeSet<String>) -> Vec<LabelGap> {
         if sta_content::Profile::detect(&self.vfs) != sta_content::Profile::Sta1Classic {
             return Vec::new();
         }
         let (index, _) = sta_content::OdfIndex::build(&self.vfs);
         let mut gaps = read_map_label_gaps(&self.vfs, &index, &mission.bzn, carried);
-        gaps.retain(|g| g.kind == LabelKind::Prop);
+        gaps.retain(|g| matches!(g.kind, LabelKind::Prop | LabelKind::Light));
         gaps
     }
 

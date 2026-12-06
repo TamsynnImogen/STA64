@@ -26,6 +26,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 87: Colonize Planets state
     0,          // 88: Defend Planet state
     0,          // 89: Assault deadline and results
+    0, 0, 0,    // 90: cargo trade display, trade totals and disabled map lights
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

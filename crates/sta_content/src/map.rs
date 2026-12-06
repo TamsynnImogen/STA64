@@ -61,8 +61,8 @@ pub struct MapDef {
     /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
     #[serde(default)]
     pub wormhole_links: Vec<WormholeLink>,
-    /// The map labels of its nebulae (#1485): one entry per labelled nebula, in map order. A mission
-    /// finds a nebula by its label and may move or remove it.
+    /// The labels of mission-addressable regions, in map order. Armada I
+    /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
     pub region_labels: Vec<RegionLabel>,
     /// The Armada I asteroid-belt paths its moving asteroid fields follow (#1482), shared by the fields of
@@ -608,6 +608,11 @@ impl MapDef {
                     let radius = field_radius(&odf);
                     if let Some(b) = belt_of(m, index, pos, &mut belt_paths, map.regions.len()) {
                         map.belts.push(b);
+                    }
+                    if db.profile() == crate::Profile::Sta1Classic
+                        && let (Some(label), Ok(region)) = (text(&o.label), u32::try_from(map.regions.len()))
+                    {
+                        map.region_labels.push(RegionLabel { region, label });
                     }
                     map.regions.push(Region { kind: RegionKind::AsteroidField, odf: o.odf.clone(), shape: RegionShape::Sphere { centre: pos, radius: fx(radius) } });
                     counts.regions += 1;

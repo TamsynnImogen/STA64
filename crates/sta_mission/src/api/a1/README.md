@@ -105,11 +105,11 @@ executables), and the delay of `FailMission` /
 
 ## LUA-30 (sim-backed)
 
-`DestroyCritical` and the five `Destroy<System>` calls (a typed hit of 100000 on a live Craft or Station (read from data: stock shipyard use); for a system also
-the switch-off), `Attack(unit, Vector)` (`Order::AttackPoint`, the A2 point rule), `GetAttackLocation` (the A2
-geometry) and `ReplaceObject` (kill, then a spawn at the same place and owner; pending handle, no heading or
-label carried). Evidence: read from the executable, static; effects in play not measured. See `subsystems.rs`
-and `replace_object.rs`.
+`DestroyCritical` and the five `Destroy<System>` calls apply shield-bypassing hits on live craft and stations.
+Critical hits enter the dying phase. System hits use the stock subsystem and crew damage rules.
+`Attack(unit, Vector)` and `GetAttackLocation` use the same point rules as A2.
+`ReplaceObject` retains the owner's placement and heading, and returns a pending handle for the new object.
+The damage and replacement rules come from static executable evidence.
 
 ## Warp speed (LUA-31)
 
@@ -126,9 +126,15 @@ class value; it does not see an edit the host has taken but the sim has not appl
 steering step that stock Armada I's `RTS_CFG.h` leaves off (`OBSTACLE_AVOIDANCE`; read from the
 executable, static, and from data; measured on the original).
 
-`GetHandle` on a scenery prop's label (a sun) returns a handle that names its place:
-`CineractiveShot` looks at it; no other call finds a unit behind it. A scenery light's label
-answers 0 and is no gap.
+`GetHandle` on a scenery prop's label returns a handle that names its place for
+`CineractiveShot`. A scenery light's handle lets `EnableLight` change the lighting.
+The switch survives a save and reload.
+Labelled asteroid fields also supply their current belt position to
+`GetLocation` and `GetDistance`.
+
+`AttackMainEnemyBase(craft, aiAttack)` uses the strategic map cell with the most
+enemy stations and requires the special-forces flag. It currently routes both
+attack modes through the point-attack order.
 
 `LinkWormHoles(a, b)`, `SetWormholeTeam(gate, team)` and `EnableWormholeTravel(team, on)` are not
 gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_sim::wormholes::links`).
@@ -140,9 +146,8 @@ Writes are retained as `Call A1.<Name>` and counted in `unsupported()` (also `Lo
 gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view of b only). The gaps:
 `SetPosition PointAt
 Special_Attack SetSpecialWeaponAttackInterval
-AttackMainEnemyBase
 AllowMultipleSpecialWeaponFire SetSpecialForcesFlag TransferFlag
-EnableLight RecruitSpecialForces SetRace
+RecruitSpecialForces SetRace
 SetOfficers AddOfficers SetTeamCrew AddCrew SetCrew`.
 
 The AI switches `DisableAllAITeams EnableAllAITeams DisableTeam EnableTeam SetIsAITeam` are not

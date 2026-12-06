@@ -5,7 +5,7 @@
 //! The `bool` of `CountVisibleUnits` is documented as unmeasured in README.md.
 
 use mlua::{Lua, Table, Value};
-use sta_core::{EntityId, Fixed};
+use sta_core::{EntityId, Fixed, Vec3};
 use sta_sim::command::{AlertState, Edit, RegionEdit, Subsystem};
 use sta_sim::present::Presentation;
 use sta_sim::view::UnitView;
@@ -36,6 +36,10 @@ fn shield_fraction(unit: &UnitView) -> f64 {
     if max > 0.0 { now / max } else { 0.0 }
 }
 
+fn object_location(c: &crate::api::Ctx, id: EntityId) -> Option<Vec3> {
+    c.alive(id).map(|unit| unit.pos).or_else(|| regions::location(c, id))
+}
+
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     // The original removes silently (see `replace_object`): the call is listed as a scripted removal.
     // A handle naming nothing live is a no-op (read from the executable, static; measured on the
@@ -43,7 +47,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("RemoveObject", def(lua, env, "RemoveObject", &["h"], |_, e, _, a| {
         let id = a[0].id();
         if let Some(region) = regions::index(id) {
-            if regions::present(&e.ctx.borrow(), id) == Some(true) {
+            if regions::editable(&e.ctx.borrow(), id, region) {
                 e.edit("RemoveObject", Edit::Region(RegionEdit::Remove(region)))?;
             }
             return Ok(Value::Nil);
@@ -132,8 +136,8 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let p = if ov == 0 {
             // A handle naming nothing live: the engine's constant zero vector (LUA-21).
             let c = e.ctx.borrow();
-            match c.alive(a[0].id()) {
-                Some(u) => u.pos,
+            match object_location(&c, a[0].id()) {
+                Some(p) => p,
                 None => {
                     c.dead_handle("A1", "GetLocation", a[0].id())?;
                     return Ok(Value::Table(vector(lua, ABSENT_PATH_LOCATION)?));
@@ -154,10 +158,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         // An object naming nothing live, on either side: the engine answers 1e30 (LUA-21).
         // Both handles are judged, first then second, before answering: a pending token or a
         // tainted handle in either slot is raised on or noted.
-        let from = e.ctx.borrow().alive(a[0].id()).map(|u| pos_f64(u.pos));
+        let from = object_location(&e.ctx.borrow(), a[0].id()).map(pos_f64);
         let to = if ov == 0 {
-            let to = e.ctx.borrow().alive(a[1].id()).map(|u| pos_f64(u.pos));
             let c = e.ctx.borrow();
+            let to = object_location(&c, a[1].id()).map(pos_f64);
             if from.is_none() {
                 c.dead_handle("A1", "GetDistance", a[0].id())?;
             }

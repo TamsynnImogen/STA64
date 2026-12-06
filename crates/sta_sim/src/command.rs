@@ -222,6 +222,8 @@ pub enum TradeAction {
     Sell(TradeResource),
     /// Set the appropriate endpoint from a right-click.
     Auto(EntityId),
+    /// Start loading a resource at a specific station (Armada II command 37).
+    LoadAt { station: EntityId, resource: TradeResource },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +515,14 @@ pub enum Edit {
     RemoveAllCraft { include_starbases: bool, owner: Option<PlayerId> },
     /// Fill a cargo ship to capacity at the direction of an Armada II mission.
     LoadTradeCargo(EntityId, TradeResource),
+    /// An Armada I script hits a specific subsystem, or the critical location, through shields.
+    A1Destroy { id: EntityId, system: Option<Subsystem> },
+    /// Armada II's campaign cargo trade panel, cleared when no destination is supplied.
+    ShowTradesTo(Option<PlayerId>),
+    /// Replace a stock Armada I object and return the new ID via a script spawn receipt.
+    A1ReplaceRequest { request: u64, old: EntityId, odf: ContentKey },
+    /// Set whether a labelled stock Armada I map light contributes to lighting.
+    A1MapLight { label: String, enabled: bool },
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in

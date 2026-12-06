@@ -12,6 +12,7 @@ sta_core.workspace = true
 sta_sim.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+postcard.workspace = true
 
 [dev-dependencies]
 # A host and a joiner built as the multiplayer start builds them

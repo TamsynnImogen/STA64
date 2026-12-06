@@ -151,10 +151,21 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     for (name, sig, why) in [
         ("DisableChat", "b", "chat is not a sim feature"),
         ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
-        ("ShowTradesTo", "i", "no trade display in the mission API"),
     ] {
         call(lua, ctx, table, name, sig, Some(why))?;
     }
+    let c = ctx.clone();
+    table.set(
+        "ShowTradesTo",
+        lua.create_function(move |_, args: MultiValue| {
+            const NAME: &str = "ShowTradesTo";
+            arity(NAME, &args, 1)?;
+            let Arg::Int(team) = arg(NAME, 'i', &args[0])? else { unreachable!() };
+            // Native teams 2 through 8 have a panel. Any other number hides it.
+            let to = (2..=8).contains(&team).then(|| sta_core::PlayerId((team - 1) as u8));
+            crate::api::edit_feedback::queue(&mut c.borrow_mut(), "A2.ShowTradesTo", sta_sim::command::Edit::ShowTradesTo(to))
+        })?,
+    )?;
     let c = ctx.clone();
     table.set(
         "StopMovie",
@@ -216,11 +227,15 @@ mod tests {
         assert_eq!(rt.take_commands().len(), 4, "every valid call retains its request");
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
         assert!(!counted.iter().any(|k| k.contains("ObstacleAvoidance")), "its flag is never read: not a gap (LUA-36)");
-        rt.eval::<()>("A2.ClearShroud(); A2.ShowTradesTo(2)").unwrap();
-        assert_eq!(rt.take_commands().len(), 2);
+        rt.eval::<()>("A2.ClearShroud(); A2.ShowTradesTo(2); A2.ShowTradesTo(-1)").unwrap();
+        let commands = rt.take_commands();
+        assert_eq!(commands.len(), 3);
+        use sta_sim::command::{CommandKind, Edit};
+        assert_eq!(commands[1].kind, CommandKind::Edit(Edit::ShowTradesTo(Some(sta_core::PlayerId(1)))));
+        assert_eq!(commands[2].kind, CommandKind::Edit(Edit::ShowTradesTo(None)));
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
         assert!(!counted.iter().any(|k| k.contains("A2.ClearShroud")));
-        assert!(counted.iter().any(|k| k.contains("A2.ShowTradesTo")));
+        assert!(!counted.iter().any(|k| k.contains("A2.ShowTradesTo")));
         assert!(!counted.iter().any(|k| k.contains("SetRelation")), "SetRelation is a sim edit now");
         assert!(!counted.iter().any(|k| k.contains("MuteSounds")), "a presentation hint is not a gap");
     }

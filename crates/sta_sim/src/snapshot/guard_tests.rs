@@ -20,12 +20,34 @@ fn guarded() -> Sim {
 }
 
 #[test]
+fn armada_one_map_light_switches_round_trip_and_can_be_cleared() {
+    use crate::command::Edit;
+    use crate::WorldSource;
+
+    let db = approach_tests::db(sta_content::Profile::Sta1Classic, None);
+    let mut sim = approach_tests::sim(db);
+    let lamp = "test_lamp";
+    let edit = |enabled| Command {
+        player: PlayerId::SCRIPT,
+        seq: 0,
+        kind: CommandKind::Edit(Edit::A1MapLight { label: lamp.into(), enabled }),
+    };
+    sim.step(&[edit(false)]);
+    assert_eq!(sim.view().disabled_map_lights, [lamp]);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(restored.view().disabled_map_lights, [lamp]);
+    assert_eq!(restored.digest(), sim.digest());
+    restored.step(&[edit(true)]);
+    assert!(restored.view().disabled_map_lights.is_empty());
+}
+
+#[test]
 fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused() {
     // Format 33 added the guard rows; LUA-41 followed with 34, SIM-46's transport attacks with 35,
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 89);
+    assert_eq!(FORMAT_VERSION, 90);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -42,6 +64,8 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
+    let before_trade_display = chain::legacy(&bytes, chain::TRADE_DISPLAY, PRE_TRADE_DISPLAY_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_trade_display, sim.content.clone()).unwrap().snapshot(), bytes);
     let before_assault = chain::legacy(&bytes, chain::ASSAULT, PRE_ASSAULT_FORMAT);
     assert_eq!(Sim::from_snapshot(&before_assault, sim.content.clone()).unwrap().snapshot(), bytes);
     let before_defend_planet = chain::legacy(&bytes, chain::DEFEND_PLANET, PRE_DEFEND_PLANET_FORMAT);

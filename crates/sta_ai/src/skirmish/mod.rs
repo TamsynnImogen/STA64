@@ -77,7 +77,7 @@ use sta_content::{Aip, Availability, ContentDb, Owned, Profile, TechState, Unmet
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::command::{Command, CommandKind, Order};
-use sta_sim::setup::{Controller, GameSetup};
+use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
 
@@ -297,7 +297,7 @@ fn finished(u: &UnitView) -> bool {
 }
 
 /// Orders a unit may already be following, to avoid sending the same again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum OrderKey {
     Move(i64, i64),
     Attack(EntityId),
@@ -305,7 +305,7 @@ enum OrderKey {
 }
 
 /// An order sent and not yet known to have been accepted.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Sent {
     tick: Tick,
     units: Vec<EntityId>,
@@ -313,7 +313,7 @@ struct Sent {
     builder: Option<EntityId>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Wave {
     members: BTreeSet<EntityId>,
     /// Index into the enemy starts of the place to look next.
@@ -1105,11 +1105,7 @@ impl SkirmishController {
     }
 }
 
-impl Controller for SkirmishController {
-    fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
-        self.think_as(view, events, out, Think::Full);
-    }
-}
+mod save;
 
 /// What a [`SkirmishController`] does on a call (LUA-20: a mission script can switch a seat's
 /// strategic AI off and ask for a prompt replan).

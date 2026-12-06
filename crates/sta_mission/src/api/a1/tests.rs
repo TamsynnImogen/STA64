@@ -197,7 +197,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("UnderAttack", "assert(A1.UnderAttack(a, 5.0) == false)", Fine),
     ("GetAllyShipAttacks", "assert(A1.GetAllyShipAttacks(4, 1) == 0)", Fine),
     ("GetAllyStationAttacks", "assert(A1.GetAllyStationAttacks(4, 1) == 0)", Fine),
-    ("AttackMainEnemyBase", "A1.AttackMainEnemyBase(1, true)", Fine),
+    ("AttackMainEnemyBase", "A1.AttackMainEnemyBase(a, true)", Fine),
     ("InQueue", "assert(A1.InQueue(a) == false)", Fine),
     ("SearchAndDestroy", "A1.SearchAndDestroy(a)", Fine),
     // Resources and crew.
@@ -284,7 +284,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("RestrictSpecialFlag", "A1.RestrictSpecialFlag(f, 2, 0)", Fine),
     ("GetNearestObjectNearPosition", "assert(A1.GetNearestObjectNearPosition(Vector(95, 0, 0), 20, 1, nil, -1, false, 0) == b)", Fine),
     ("GetNearestTranswarpGate", "assert(A1.GetNearestTranswarpGate(a) == 0)", Fine),
-    ("AllowMultipleSpecialWeaponFire", "A1.AllowMultipleSpecialWeaponFire(a, true)", Fine),
+    ("AllowMultipleSpecialWeaponFire", "A1.AllowMultipleSpecialWeaponFire(2, true)", Fine),
     ("DestroySensors", "A1.DestroySensors(a)", Fine),
     ("RemoveBillboardEffect", "A1.RemoveBillboardEffect(1)", Fine),
     // Other.
@@ -862,15 +862,11 @@ fn set_relation_sends_a_one_directional_edit_with_the_engines_codes() {
 }
 
 #[test]
-fn seam_gap_writes_are_retained_and_counted_without_other_effect() {
+fn enabling_a_light_ignores_handles_to_other_objects() {
     let s = scene();
-    // (`DestroyCritical` is bound since LUA-30; `EnableLight` is still a gap.)
-    let (rt, commands) = run(&s, "A1.EnableLight(a, true)");
-    assert_eq!(presented(&commands), vec![call("EnableLight", vec![Arg::Entity(s.ids[0]), Arg::Bool(true)])]);
-    let unsupported: BTreeSet<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
-    assert!(unsupported.iter().any(|k| k.starts_with("A1.EnableLight")));
-    // A dead target is an error, not a silent request.
-    fails(&s, "A1.SetShieldPercent(999999, 0.5)");
+    let (rt, commands) = run(&s, "A1.EnableLight(a, true); A1.EnableLight(0, false)");
+    assert!(commands.is_empty());
+    assert!(rt.unsupported().is_empty());
 }
 
 #[test]
@@ -1326,6 +1322,35 @@ fn region_edits(commands: &[Command]) -> Vec<sta_sim::command::RegionEdit> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn distance_to_a_labelled_asteroid_field_tracks_its_belt() {
+    use sta_content::{Region, RegionKind, RegionLabel, RegionShape};
+    use sta_sim::setup::Controller;
+
+    let s = scene();
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some(s.view.clone()),
+        region_labels: vec![RegionLabel { region: 0, label: "RockBelt".into() }],
+        regions: vec![Region {
+            kind: RegionKind::AsteroidField, odf: "fixture".into(),
+            shape: RegionShape::Sphere { centre: Vec3::from_f32([700.0, 0.0, 0.0]), radius: Fixed::from_int(50) },
+        }],
+        ..MissionConfig::default()
+    };
+    let mut rt = MissionRuntime::from_source_with("a1.lua", "", 3, cfg);
+    rt.eval::<()>("A1.paths.Q = {{x=500,y=0,z=0}}; belt = A1.GetHandle('RockBelt'); assert(A1.Exists(belt))").unwrap();
+    let measure = "return A1.GetDistance(belt, 'Q', 0)";
+    assert_eq!(rt.eval::<f64>(measure).unwrap(), 200.0);
+    let mut view = s.view.clone();
+    view.tick += 1;
+    view.field_centres = vec![(0, Vec3::from_f32([530.0, 0.0, 40.0]))];
+    rt.think(&view, &[], &mut Vec::new());
+    assert_eq!(rt.eval::<f64>(measure).unwrap(), 50.0);
+    let position: (f64, f64, f64) = rt.eval("local p = A1.GetLocation(belt); return p.x, p.y, p.z").unwrap();
+    assert_eq!(position, (530.0, 0.0, 40.0));
 }
 
 /// #1485: a labelled nebula is found by its exact label after the units; `RemoveObject` and

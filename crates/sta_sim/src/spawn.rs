@@ -385,7 +385,37 @@ impl Sim {
                 self.events.push(SimEvent::ScriptSpawned { request, id });
                 true
             }
+            Edit::A1ReplaceRequest { request, old, odf } => {
+                if from != PlayerId::SCRIPT {
+                    return false;
+                }
+                let Some(unit) = self.units.get(old).filter(|u| !u.flags.contains(UnitFlags::DYING)) else { return false };
+                let Some(id) = self.spawn_def(odf, unit.owner, unit.pos, unit.heading) else { return false };
+                self.despawn_removed(old);
+                self.events.push(SimEvent::ScriptSpawned { request, id });
+                true
+            }
             Edit::Kill(id) => self.despawn(id, None),
+            Edit::A1Destroy { id, system } => self.a1_script_destroy(id, system),
+            Edit::ShowTradesTo(to) => {
+                if self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {
+                    self.economy.show_trades_to(to);
+                }
+                true
+            }
+            Edit::A1MapLight { ref label, enabled } => {
+                if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+                    || !crate::valid_map_light_label(label)
+                {
+                    return false;
+                }
+                if enabled {
+                    self.disabled_map_lights.remove(label);
+                } else {
+                    self.disabled_map_lights.insert(label.clone());
+                }
+                true
+            }
             Edit::Remove(id) => self.despawn_removed(id),
             Edit::RemoveAllObjects => self.remove_all_objects(),
             Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_craft(include_starbases, owner),

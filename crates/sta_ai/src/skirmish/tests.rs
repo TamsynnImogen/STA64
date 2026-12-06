@@ -74,6 +74,44 @@ fn start(sim: &mut Sim, setup: &GameSetup) {
     sim.step(&batch);
 }
 
+#[test]
+fn saved_skirmish_planners_continue_issuing_the_same_orders() {
+    let registry = Registry::builtin();
+    for name in [SKIRMISH_EASY, SKIRMISH, SKIRMISH_HARD] {
+        let setup = setup(7, sta_content::fake::db());
+        let mut live = registry.create_for_seat(name, &setup, P0).unwrap();
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let mut events = Vec::new();
+        for _ in 0..900 {
+            let mut commands = Vec::new();
+            live.think(&sim.view(), &events, &mut commands);
+            events = sim.step(&commands).events;
+        }
+        let saved = live.save_state().unwrap();
+        let mut restored = registry.create_for_seat(name, &setup, P0).unwrap();
+        assert_ne!(restored.save_state().unwrap(), saved, "{name} never advanced");
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(restored.save_state().unwrap(), saved);
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(setup.content.clone())).unwrap();
+        let mut restored_events = events.clone();
+        let mut sent = 0;
+        for _ in 0..900 {
+            let mut expected = Vec::new();
+            let mut actual = Vec::new();
+            live.think(&sim.view(), &events, &mut expected);
+            restored.think(&loaded.view(), &restored_events, &mut actual);
+            assert_eq!(actual, expected, "{name}, tick {}", sim.tick);
+            sent += actual.len();
+            events = sim.step(&expected).events;
+            restored_events = loaded.step(&actual).events;
+            assert_eq!(events, restored_events);
+            assert_eq!(sim.digest(), loaded.digest());
+        }
+        assert!(sent > 0, "{name} issued no orders after loading");
+    }
+}
+
 struct Run {
     /// Tick the game was over at, if it was.
     won_at: Option<Tick>,

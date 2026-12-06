@@ -14,7 +14,7 @@ use sta_sim::view::{Relation, UnitFlags, UnitView};
 const CELL_SIZE: i64 = 1000;
 const COOLDOWN: Tick = 10 * TICK_HZ as Tick;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Distress {
     range: Fixed,
     bounds: (Vec3, Vec3),

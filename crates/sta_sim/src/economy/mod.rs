@@ -282,6 +282,9 @@ pub struct Economy {
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
     /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
     latinum_traded: Vec<((PlayerId, PlayerId), Fixed)>,
+    /// Dilithium and metal shipped in stock Armada II. Latinum has its own legacy record.
+    other_traded: Vec<((PlayerId, PlayerId), [Fixed; 2])>,
+    trade_display_to: Option<PlayerId>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -324,7 +327,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none()
     }
 
     /// A player's stock per resource id; empty until they have any.
