@@ -29,8 +29,8 @@
 //! - Left out, logged as open: the co-player blink, the warp stretch, team 0's colour in a real game.
 //!
 //! Active under the Armada II look ([`super::armada2_look`], the one gate shared with the hover
-//! readout) only. Armada I keeps its marker ([`super::marker`]); Fleet Operations 4 (Roots) and
-//! the Remaster look keep the team annulus. Fleet Operations 3.x runs under the Armada II UI
+//! readout) only. Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`]); the
+//! Remaster look keeps the team annulus. Fleet Operations 3.x runs under the Armada II UI
 //! profile, so it takes the bubble and loses the annulus: not measured there.
 //!
 //! Depth in Bevy: the material draws in the transparent phase, sorted back to front by the mesh
