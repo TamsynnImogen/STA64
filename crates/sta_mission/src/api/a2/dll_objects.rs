@@ -44,14 +44,14 @@ use std::rc::Rc;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, Vec3};
-use sta_sim::command::{Edit, Subsystem, WormholeEdit};
+use sta_sim::command::{Edit, Subsystem, TradeResource, WormholeEdit};
 use sta_sim::view::UnitFlags;
 
 use super::objects::{handle, integer, live, live_craft};
 use super::queries::craft_family;
 use crate::api::PENDING_TOKEN_BASE;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
-use crate::api::search::{stem, unfinished_named};
+use crate::api::search::{Query, Seen, near, stem, unfinished_named};
 use crate::api::{Ctx, Shared, edit_feedback, pos_f64, spawn, special_forces, to_vec3, vector};
 
 /// Handles at or above this are pending spawns (same range as `A1`).
@@ -92,6 +92,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "HideObject",
     "ImmediateCloak",
     "LinkWormholes",
+    "LoadCargoShip",
     "Mine",
     "Patrol",
     "PointAt",
@@ -114,6 +115,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "SetName",
     "SetRace",
     "SetWormholeDeleteOnTransport",
+    "SetWormholeExpireOnClose",
     "SetWormholeTeam",
     "SetPerceivedTeam",
     "SetPosition",
@@ -878,8 +880,51 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
         }
         Ok(Value::Nil)
     })?)?;
-    table.set("LoadCargoShip", no_data_fn(lua, ctx, "LoadCargoShip", "the world view carries no cargo state")?)?;
-    table.set("GetNearestShipyard", no_data_fn(lua, ctx, "GetNearestShipyard", "the search's team-bit test and shipyard list are not measured")?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeExpireOnClose", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeExpireOnClose";
+        let gate = handle(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeExpireOnClose", Edit::Wormhole(WormholeEdit::ExpireOnClose(gate)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("LoadCargoShip", lua.create_function(move |_, args: MultiValue| {
+        let name = "LoadCargoShip";
+        let ship = handle(name, &args, 2)?;
+        let resource = i32::try_from(signed(name, &args, 1)?).ok().and_then(TradeResource::from_native);
+        let mut ctx = c.borrow_mut();
+        if let Some(resource) = resource
+            && ctx.alive(ship).and_then(|unit| ctx.def(unit)).is_some_and(|def| {
+                def.class.0 == "cargo_ship" && def.trade_cargo_capacity.is_some_and(|amount| amount > Fixed::ZERO)
+            })
+        {
+            edit_feedback::queue(&mut ctx, "A2.LoadCargoShip", Edit::LoadTradeCargo(ship, resource))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("GetNearestShipyard", lua.create_function(move |_, args: MultiValue| {
+        let name = "GetNearestShipyard";
+        let origin = handle(name, &args, 3)?;
+        let team = signed(name, &args, 1)?;
+        let include_derelict = boolean(name, &args, 2)?;
+        let ctx = c.borrow();
+        ctx.note_query(origin, name);
+        let Some(origin) = ctx.alive(origin) else { return Ok(0) };
+        let Some(owner) = u8::try_from(team).ok().and_then(|team| ctx.player_numbering.decode(team)).filter(|id| id.is_player()) else { return Ok(0) };
+        let query = Query {
+            center: pos_f64(origin.pos), radius: 1e15, owner: Some(owner), odf: None,
+            exclude: EntityId::NONE, seen_by: Some(Seen::OwnScan(owner)), unfinished_named: false,
+        };
+        let yard = near(&ctx, &query).into_iter().find(|unit| {
+            ctx.def(unit).is_some_and(|def| matches!(def.class.0.as_str(), "shipyard" | "buildyard"))
+                && (include_derelict || !super::conditions::derelict::latched(unit))
+        });
+        Ok(yard.map_or(0, |yard| yard.id.0))
+    })?)?;
     Ok(())
 }
 

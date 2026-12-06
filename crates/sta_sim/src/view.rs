@@ -33,6 +33,8 @@ pub struct WorldView {
     pub units: Vec<UnitView>,
     #[serde(default)]
     pub ammunition: AmmunitionView,
+    #[serde(default)]
+    pub mission_cargo: MissionCargoView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
     /// Construction counts for XML technology limits, sorted by player and definition.
@@ -106,6 +108,20 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+}
+
+/// Cargo and command state used by the stock mission queries, in entity order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MissionCargoView {
+    pub holds: Vec<crate::economy::view::CargoView>,
+    pub stopped_cargo_ships: Vec<EntityId>,
+    pub full_resource_holds: Vec<EntityId>,
+}
+
+impl MissionCargoView {
+    pub fn hold(&self, id: EntityId) -> Option<&crate::economy::view::CargoView> {
+        self.holds.binary_search_by_key(&id, |hold| hold.entity).ok().map(|i| &self.holds[i])
+    }
 }
 
 /// Ammunition is sparse. Units with no authored stores have no row.

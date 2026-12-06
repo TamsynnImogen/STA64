@@ -162,8 +162,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("GetDilithiumOnFreighter", def(lua, env, "GetDilithiumOnFreighter", &["h"], |_, e, _, a| {
-        e.unit("GetDilithiumOnFreighter", a[0].id())?;
-        Err(e.no_data("GetDilithiumOnFreighter", "the world view carries no cargo contents"))
+        let id = a[0].id();
+        let ctx = e.ctx.borrow();
+        if !ctx.alive(id).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "freighter") {
+            return Ok(Value::Number(-1.0));
+        }
+        let amount = ctx.view.mission_cargo.hold(id).filter(|hold| hold.resource == Some(0))
+            .map_or(0.0, |hold| f64::from(hold.amount.to_f32()));
+        Ok(Value::Number(amount))
     })?)?;
     Ok(())
 }

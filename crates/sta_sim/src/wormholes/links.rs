@@ -47,6 +47,7 @@ pub(crate) struct WormholeLinks {
     waiting: Option<EntityId>,
     travel: BTreeMap<PlayerId, bool>,
     deletes: BTreeSet<EntityId>,
+    expires: BTreeSet<EntityId>,
 }
 
 /// The snapshot record (format 64).
@@ -62,7 +63,7 @@ pub(crate) struct WormholeLinksRec {
 
 impl WormholeLinks {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty() && self.deletes.is_empty()
+        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty() && self.deletes.is_empty() && self.expires.is_empty()
     }
 
     /// A new gate: it pairs with the waiting gate, or waits.
@@ -147,9 +148,22 @@ impl WormholeLinks {
         self.deletes.iter().copied()
     }
 
+    pub(crate) fn set_expire_on_close(&mut self, gate: EntityId) {
+        self.expires.insert(gate);
+    }
+
+    pub(crate) fn expires_on_close(&self, gate: EntityId) -> bool {
+        self.expires.contains(&gate)
+    }
+
+    pub(crate) fn expiring_gates(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.expires.iter().copied()
+    }
+
     /// An entity left the world.
     pub(crate) fn removed(&mut self, id: EntityId, a1: bool) {
         self.deletes.remove(&id);
+        self.expires.remove(&id);
         let Some(gone) = self.gates.remove(&id) else { return };
         if self.waiting == Some(id) {
             self.waiting = None;
@@ -207,6 +221,10 @@ impl WormholeLinks {
             h.str("wormhole-delete-on-transport");
             for id in self.delete_gates() { h.u64(u64::from(id.0)); }
         }
+        if !self.expires.is_empty() {
+            h.str("wormhole-expire-on-close");
+            for id in self.expiring_gates() { h.u64(u64::from(id.0)); }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> WormholeLinksRec {
@@ -232,6 +250,6 @@ impl WormholeLinks {
         if !gates.keys().all(|&g| is_unit(g)) || !gates.values().filter_map(|g| g.partner).all(known) || !rec.waiting.is_none_or(known) {
             return Err("wormhole links name an unknown gate");
         }
-        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect(), deletes: BTreeSet::new() })
+        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect(), ..Default::default() })
     }
 }

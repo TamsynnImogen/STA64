@@ -136,6 +136,11 @@ impl Sim {
                 self.wormhole_links.set_delete_on_transport(gate, on);
                 true
             }
+            WormholeEdit::ExpireOnClose(gate) => {
+                if !self.is_live_a2_gate(gate) { return false; }
+                self.wormhole_links.set_expire_on_close(gate);
+                true
+            }
         }
     }
 
@@ -275,10 +280,14 @@ impl Sim {
             self.step_gates();
             return;
         }
-        if self.stock_a2_wormholes() {
+        let stock_a2 = self.stock_a2_wormholes();
+        let expiring: BTreeSet<_> = self.wormhole_links.expiring_gates().collect();
+        if stock_a2 || !expiring.is_empty() {
             if pairs.is_empty() && self.wormhole_transit.is_empty() { return; }
             let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
-            let normal = |gate: EntityId| !temporary.contains(&gate);
+            let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| expiring.contains(gate) || expiring.contains(partner))
+                .flat_map(|&(gate, partner)| [gate, partner]).collect();
+            let normal = |gate: EntityId| (stock_a2 && !temporary.contains(&gate)) || scripted.contains(&gate);
             let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
             self.join_wormholes(&stock, true);
             self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
@@ -310,6 +319,11 @@ impl Sim {
                 u.omega = Fixed::ZERO;
             }
             self.movement.clear_waypoints(id);
+            if let Some(post) = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post)
+                && let Some(owner) = self.units.get(id).map(|ship| ship.owner)
+            {
+                self.resume_wormhole_order(id, owner, post);
+            }
         }
     }
 
@@ -449,17 +463,22 @@ impl Sim {
             if let Some(Some(post)) = done
                 && idle
             {
-                let order = match post {
-                    Post::Follow(ward) => crate::command::Order::Guard { units: vec![id], ward },
-                    Post::Attack(target) => crate::command::Order::Attack { units: vec![id], target },
-                    Post::Move(to) => crate::command::Order::Move { units: vec![id], to, queue: false, mode: None },
-                };
-                self.apply_command(&crate::command::Command { player: owner, seq: 0, kind: crate::command::CommandKind::Order(order) });
+                self.resume_wormhole_order(id, owner, post);
             }
         }
         for (craft, gate, partner) in carried {
             self.chase_through(craft, gate, partner);
         }
+    }
+
+    fn resume_wormhole_order(&mut self, ship: EntityId, owner: sta_core::PlayerId, post: Post) {
+        use crate::command::{Command, CommandKind, Order};
+        let order = match post {
+            Post::Follow(ward) => Order::Guard { units: vec![ship], ward },
+            Post::Attack(target) => Order::Attack { units: vec![ship], target },
+            Post::Move(to) => Order::move_to(vec![ship], to, false),
+        };
+        self.apply_command(&Command { player: owner, seq: 0, kind: CommandKind::Order(order) });
     }
 
     /// Armada I: open a closed gate whose entry queue has a craft, close an open one when both
@@ -529,26 +548,33 @@ impl Sim {
     }
 
     fn advance_gate_scales(&mut self, gates: impl IntoIterator<Item = (EntityId, GateParams)>) {
+        let mut expired = Vec::new();
         for (gate, p) in gates {
             let Some(a) = self.wormhole_transit.gates.get_mut(&gate) else { continue };
             // Rounded up so the scale arrives within AnimationTime.
-            let step = (p.open - p.closed).abs() / p.animation_ticks + Fixed::from_bits(1);
-            let toward = |from: Fixed, to: Fixed| if from < to { (from + step).min(to) } else { (from - step).max(to) };
+            let step = |closed| (p.open - closed).abs() / p.animation_ticks + Fixed::from_bits(1);
+            let toward = |from: Fixed, to: Fixed, by: Fixed| if from < to { (from + by).min(to) } else { (from - by).max(to) };
             match a.state {
                 GateState::Opening => {
-                    a.scale = toward(a.scale, p.open);
+                    a.scale = toward(a.scale, p.open, step(p.closed));
                     if a.scale == p.open {
                         a.state = GateState::Open;
                     }
                 }
                 GateState::Closing => {
-                    a.scale = toward(a.scale, p.closed);
-                    if a.scale == p.closed {
+                    let expires = self.wormhole_links.expires_on_close(gate);
+                    let closed = if expires { Fixed::ZERO } else { p.closed };
+                    a.scale = toward(a.scale, closed, step(closed));
+                    if a.scale == closed {
                         a.state = GateState::Closed;
+                        if expires { expired.push(gate); }
                     }
                 }
                 GateState::Open | GateState::Closed => {}
             }
+        }
+        for gate in expired {
+            self.despawn_removed(gate);
         }
     }
 
@@ -601,11 +627,11 @@ impl Sim {
 
     /// The pair `(gate, partner)` whose way from `from` to `to` (hop costing nothing) is the
     /// shortest, when shorter than the straight line.
-    fn shorter_through(&self, from: Vec3, to: Vec3) -> Option<(EntityId, EntityId)> {
+    fn shorter_through(&self, from: Vec3, to: Vec3, permits_entry: impl Fn(EntityId) -> bool) -> Option<(EntityId, EntityId)> {
         let straight = flat_distance(from, to);
         self.gate_pairs()
             .into_iter()
-            .filter(|&(g, p)| g != p)
+            .filter(|&(g, p)| g != p && permits_entry(g))
             .filter_map(|(g, p)| Some(((g, p), flat_distance(from, self.units.get(g)?.pos) + flat_distance(self.units.get(p)?.pos, to))))
             .filter(|&(_, via)| via < straight)
             .min_by_key(|&(pair, via)| (via, pair))
@@ -629,14 +655,14 @@ impl Sim {
             if !self.may_route_through(a.owner) || self.wormhole_transit.in_transit(id) || flat_distance(a.pos, target) <= Fixed::from_int(CHASE_FAR) {
                 continue;
             }
-            if self.shorter_through(a.pos, target).is_some_and(|pair| pair == (gate, partner)) {
+            if self.shorter_through(a.pos, target, |_| true).is_some_and(|pair| pair == (gate, partner)) {
                 self.go_through(id, gate, Post::Attack(craft));
             }
         }
     }
 
     /// After an accepted order: the ordered craft drop the order they carried through a gate;
-    /// on Armada I a plain move of a team that may route through gates goes through a pair when
+    /// a plain move of a team that may route through gates goes through a pair when
     /// that way is shorter.
     pub(crate) fn wormholes_after_order(&mut self, player: sta_core::PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
@@ -669,7 +695,9 @@ impl Sim {
             self.wormhole_transit.drop_post(id);
         }
         let Order::Move { to, queue: false, .. } = order else { return };
-        if !self.content.as_deref().is_some_and(|db| db.features().a1_compat) || self.is_gate_destination(*to) {
+        let Some(db) = self.content.as_deref() else { return };
+        let a1 = db.features().a1_compat;
+        if (!a1 && !db.profile().is_armada2()) || self.is_gate_destination(*to) {
             return;
         }
         for id in ordered {
@@ -677,7 +705,8 @@ impl Sim {
             if !self.may_route_through(u.owner) || self.wormhole_transit.in_transit(id) {
                 continue;
             }
-            if let Some((gate, _)) = self.shorter_through(u.pos, *to) {
+            let can_enter = |gate| a1 || (u.mobile() && self.wormhole_links.owner_allows(gate, u.owner));
+            if let Some((gate, _)) = self.shorter_through(u.pos, *to, can_enter) {
                 self.go_through(id, gate, Post::Move(*to));
             }
         }

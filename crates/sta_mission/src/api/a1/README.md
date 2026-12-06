@@ -155,13 +155,16 @@ Armada I.
 
 Queries raise an error naming the missing data (also `strength_team_1`, `strength_team_2`, `hot_float_value`): `InStopMode InAttackMode
 OutOfSpecialAttackMode InQueue UnderAttack
-GetAllyShipAttacks GetAllyStationAttacks GetDilithiumOnFreighter
+GetAllyShipAttacks GetAllyStationAttacks
 IsThereARomulanSpyOnShip`.
 
 `GetTranswarpExitWormhole` returns the sensor station's active exit handle. It
 returns zero when the station has no active exit. `GetNearestTranswarpGate`
 finds the closest live sensor array marked `isTranswarpGate` in the map plane,
 excluding the object used as the search origin.
+
+`GetDilithiumOnFreighter` reads the carried dilithium and returns `-1` if
+the handle names no live freighter.
 
 `AI_Team_Load_AIP` queues the file like `Player:loadAIP` for the host's AI seats (AI-06).
 `CineractiveStart/End` set the shared `Cineractive.active` singleton.

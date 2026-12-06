@@ -509,6 +509,8 @@ pub enum Edit {
     RemoveAllObjects,
     /// Armada II mission cleanup of craft, including optional starbases and planet neutralization.
     RemoveAllCraft { include_starbases: bool, owner: Option<PlayerId> },
+    /// Fill a cargo ship to capacity at the direction of an Armada II mission.
+    LoadTradeCargo(EntityId, TradeResource),
 }
 
 /// What an [`Edit::Region`] does to the map region it names by its index in
@@ -532,6 +534,8 @@ pub enum WormholeEdit {
     Travel(PlayerId, bool),
     /// Armada II `SetWormholeDeleteOnTransport(gate, on)`.
     DeleteOnTransport(EntityId, bool),
+    /// Armada II `SetWormholeExpireOnClose(gate)`.
+    ExpireOnClose(EntityId),
 }
 
 /// Which switch an [`Edit::MissionSwitch`] sets (appended variants only).
@@ -804,6 +808,7 @@ mod tests {
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), Some(PlayerId(2)))), vec![49, 1, 1, 1, 2]),
             (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
             (Edit::Wormhole(WormholeEdit::DeleteOnTransport(EntityId(4), true)), vec![49, 3, 4, 1]),
+            (Edit::Wormhole(WormholeEdit::ExpireOnClose(EntityId(4))), vec![49, 4, 4]),
         ];
         for (edit, bytes) in edits {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");

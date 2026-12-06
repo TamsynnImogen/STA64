@@ -128,7 +128,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 78 appends Fleet Operations cease-fire timing, retained footprints and refit log rows.
 /// Format 79 appends spent ammunition and current resupply weapon targets.
 /// Format 80 appends Armada II gates set to delete entering craft.
-pub const FORMAT_VERSION: u16 = 80;
+/// Format 81 appends the gates that expire after closing.
+pub const FORMAT_VERSION: u16 = 81;
+const PRE_WORMHOLE_EXPIRY_FORMAT: u16 = 80;
 const PRE_WORMHOLE_DELETE_FORMAT: u16 = 79;
 const PRE_AMMUNITION_FORMAT: u16 = 78;
 const PRE_FLEET_MATCH_FORMAT: u16 = 77;
@@ -242,7 +244,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -720,6 +722,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.weapons.ammunition.record()).expect("snapshot serialises"));
         let delete_gates: Vec<EntityId> = self.wormhole_links.delete_gates().collect();
         out.extend(postcard::to_allocvec(&delete_gates).expect("snapshot serialises"));
+        let expiring_gates: Vec<EntityId> = self.wormhole_links.expiring_gates().collect();
+        out.extend(postcard::to_allocvec(&expiring_gates).expect("snapshot serialises"));
         out
     }
 
@@ -986,6 +990,11 @@ impl Sim {
             (Default::default(), rest)
         };
         let (delete_gates, rest): (Vec<EntityId>, _) = if format > PRE_WORMHOLE_DELETE_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (expiring_gates, rest): (Vec<EntityId>, _) = if format > PRE_WORMHOLE_EXPIRY_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
@@ -1306,6 +1315,12 @@ impl Sim {
         }
         for gate in delete_gates {
             sim.wormhole_links.set_delete_on_transport(gate, true);
+        }
+        if !expiring_gates.windows(2).all(|pair| pair[0] < pair[1]) || !expiring_gates.iter().all(|&gate| sim.is_a2_gate(gate)) {
+            return Err(corrupt("wormhole expiry gates"));
+        }
+        for gate in expiring_gates {
+            sim.wormhole_links.set_expire_on_close(gate);
         }
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));

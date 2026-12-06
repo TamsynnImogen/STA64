@@ -512,9 +512,10 @@ hit tick per object). `IsAudioMessageDone` / `IsMoviePlaying` follow
 `Media:playSound` / `playMovie` and the client's reports
 (`A2.AudioMessageDone(id)`, `A2.MovieDone()`).
 
-Bound but raising (counted in `unsupported()` as `A2.<Name>: <why>`, never a
-guessed value): `IsCargoShipReadyToLoad`, `IsCargoShipFullAndReadyToSend`,
-`GetLatinumTraded` (no cargo or trade state in the world view).
+`IsCargoShipReadyToLoad` checks for a stopped cargo ship with an empty hold.
+`IsCargoShipFullAndReadyToSend` checks for a stopped ship with a full resource
+hold. `LoadCargoShip` fills a hold with crew, dilithium, latinum or metal
+without a charge to the team's stock.
 
 `IsShipAliveAndOffMap(object)` is true for a live craft whose x or z lies
 outside the map's bounds (read from the executable, static), with the bounds

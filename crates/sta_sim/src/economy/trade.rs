@@ -10,7 +10,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use super::{Economy, dist, dock, per_tick, set_target};
 use crate::attrs::Attrs;
 use crate::command::{TradeAction, TradeResource};
-use crate::view::UnitFlags;
+use crate::view::{MissionCargoView, UnitFlags};
 use crate::world::{Entities, Entity, Fnv, Table};
 use crate::{Rng, Sim};
 
@@ -200,6 +200,53 @@ impl Merchant {
 }
 
 impl Sim {
+    /// `LoadCargoShip` fills the hold directly without debiting the team or issuing a move.
+    pub(crate) fn load_script_trade_cargo(&mut self, id: EntityId, resource: TradeResource) -> bool {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+        let Some(ship) = self.units.get(id).filter(|ship| operational(ship)
+            && db.unit(ship.def).is_some_and(|def| def.class.0 == "cargo_ship")) else { return false };
+        let Some(amount) = capacity(db, ship).filter(|&amount| amount > Fixed::ZERO) else { return false };
+        let mut trade = self.economy.traders.get(id).copied().unwrap_or_default();
+        trade.hold = Some(Hold { cargo: Cargo::Resource(resource), amount });
+        match trade.route {
+            Some(Route::Loading(_)) => trade.route = Some(Route::Loading(resource)),
+            Some(Route::Shipping(_)) => trade.route = Some(Route::Shipping(resource)),
+            Some(Route::Goods | Route::Visiting) => {
+                trade.route = trade.destination.map(|_| Route::Shipping(resource));
+                trade.dock = None;
+            }
+            None => {}
+        }
+        self.economy.traders.insert(id, trade);
+        true
+    }
+
+    pub(crate) fn mission_cargo_view(&self) -> MissionCargoView {
+        let Some(db) = self.content.as_deref() else { return MissionCargoView::default() };
+        let a2 = db.profile().is_armada2();
+        if !a2 && !db.features().a1_compat { return MissionCargoView::default(); }
+        let mut view = MissionCargoView { holds: self.cargo_view(), ..Default::default() };
+        if a2 {
+            for row in &view.holds {
+                let id = row.entity;
+                let Some(unit) = self.units.get(id).filter(|unit| operational(unit)
+                    && db.unit(unit.def).is_some_and(|def| def.class.0 == "cargo_ship")) else { continue };
+                if unit.target.is_none() && self.scripted.job(id).is_none() && self.weapons.attack_of(id).is_none()
+                    && !self.economy.trading(id) && self.repairs.yard_of(id).is_none()
+                    && self.recycles.job_of(id).is_none() && !self.wormhole_transit.in_transit(id)
+                {
+                    view.stopped_cargo_ships.push(id);
+                }
+                if row.capacity > Fixed::ZERO && row.amount == row.capacity
+                    && self.economy.traders.get(id).and_then(|trade| trade.hold).is_some_and(|hold| matches!(hold.cargo, Cargo::Resource(_)))
+                {
+                    view.full_resource_holds.push(id);
+                }
+            }
+        }
+        view
+    }
+
     /// Armada II credits one lot and charges that lot divided by the yard's
     /// authored exchange rate (read from the executable, static).
     pub(crate) fn recycle_resources(&mut self, player: PlayerId, ids: &[EntityId], from: TradeResource) -> bool {

@@ -485,7 +485,6 @@ fn seam_gaps_raise_with_a_reason_and_are_counted() {
     let mut rt = runtime(&s);
     let names = [
         "StuffIntoWormhole",
-        "LoadCargoShip", "GetNearestShipyard",
     ];
     for name in names {
         let err = rt.eval::<()>(&format!("A2.{name}(a, 1)")).expect_err(name).to_string();
@@ -493,6 +492,74 @@ fn seam_gaps_raise_with_a_reason_and_are_counted() {
         assert_eq!(unsupported(&rt, &format!("A2.{name}:")), 1, "{name}");
     }
     assert!(rt.take_commands().is_empty());
+}
+
+#[test]
+fn closest_shipyard_obeys_ownership_scan_and_derelict_filter() {
+    use sta_content::{Profile, UnitDef};
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.crew = Fixed::from_int(25);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(yard).unit(UnitDef::new("station", "starbase")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let mut spawn = |odf, team, pos| sim.spawn_def(db.key(odf).unwrap(), PlayerId(team), Vec3::from_f32(pos), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let origin = spawn("station", 0, [0.0, 0.0, 0.0]);
+    let rival = spawn("yard", 0, [5.0, 0.0, 0.0]);
+    let out_of_scan = spawn("yard", 1, [10.0, 0.0, 0.0]);
+    let elevated = spawn("yard", 1, [20.0, 200.0, 0.0]);
+    let derelict = spawn("yard", 1, [30.0, 0.0, 0.0]);
+    let nearest = spawn("yard", 1, [40.0, 0.0, 0.0]);
+    let mut view = (*sim.view()).clone();
+    view.units.iter_mut().find(|u| u.id == derelict).unwrap().crew = Some([Fixed::ZERO, Fixed::from_int(25)]);
+    view.scanned = vec![(PlayerId(1), vec![origin, rival, elevated, derelict, nearest])];
+    assert!(!view.scanned[0].1.contains(&out_of_scan));
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("yard.lua", "", 3, cfg);
+    assert_eq!(rt.eval::<u32>(&format!("return A2.GetNearestShipyard({}, 1, false)", origin.0)).unwrap(), nearest.0);
+    assert_eq!(rt.eval::<u32>(&format!("return A2.GetNearestShipyard({}, 1, true)", origin.0)).unwrap(), derelict.0);
+    assert_eq!(rt.eval::<u32>("return A2.GetNearestShipyard(0, 1, true)").unwrap(), 0);
+}
+
+#[test]
+fn scripted_armada_two_cargo_fills_without_spending_stock_and_waits_for_stop() {
+    use sta_content::{MoveStats, Profile, UnitDef};
+    let mut cargo = UnitDef::new("merchant", "cargo_ship");
+    cargo.hull = Fixed::from_int(100);
+    cargo.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+    cargo.trade_cargo_capacity = Some(Fixed::from_int(40));
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cargo).unit(UnitDef::new("other", "craft")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawn = |sim: &mut Sim, odf, pos| sim.spawn_def(db.key(odf).unwrap(), PlayerId(1), pos, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let id = spawn(&mut sim, "merchant", Vec3::ZERO);
+    let other = spawn(&mut sim, "other", Vec3::from_f32([-200.0, 0.0, 0.0]));
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("cargo.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("ship = {}; other = {}", id.0, other.0)).unwrap();
+    let vacant = "return A2.IsCargoShipReadyToLoad(ship), A2.IsCargoShipFullAndReadyToSend(ship)";
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (true, false));
+    assert!(!rt.eval::<bool>("return A2.IsCargoShipReadyToLoad(other) or A2.IsCargoShipFullAndReadyToSend(0)").unwrap());
+    assert!(rt.eval::<()>("A2.LoadCargoShip(ship, 'latinum')").is_err());
+    rt.eval::<()>("A2.LoadCargoShip(other, 3); A2.LoadCargoShip(ship, 3)").unwrap();
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, true));
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 1);
+    let stock_before = sim.view().player(PlayerId(1)).unwrap().resources.clone();
+    let loaded = sim.step(&commands);
+    assert_eq!(loaded.view.player(PlayerId(1)).unwrap().resources, stock_before);
+    let cargo = loaded.view.mission_cargo.hold(id).unwrap();
+    assert_eq!((cargo.amount, cargo.resource), (Fixed::from_int(40), Some(1)));
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.view().mission_cargo, loaded.view.mission_cargo);
+    let player = PlayerId(1);
+    let heading = Order::move_to(vec![id], Vec3::from_f32([900.0, 0.0, 0.0]), false);
+    let moving = sim.step(&[Command { player, seq: 1, kind: CommandKind::Order(heading) }]);
+    rt.think(&moving.view, &moving.events, &mut Vec::new());
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, false));
+    let stopped = sim.step(&[Command { player, seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![id] }) }]);
+    rt.think(&stopped.view, &stopped.events, &mut Vec::new());
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, true));
 }
 
 #[test]
@@ -508,12 +575,16 @@ fn armada_two_wormhole_link_requires_two_gates() {
     let second = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
     let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("link.lua", "", 3, cfg);
-    let calls = format!("A2.LinkWormholes({0}, 0); A2.LinkWormholes({0}, {1}); A2.SetWormholeDeleteOnTransport(0, true); A2.SetWormholeDeleteOnTransport({0}, true); A2.SetWormholeTeam({0}, 1)", first.0, second.0);
+    let calls = format!("A2.LinkWormholes({0}, 0); A2.LinkWormholes({0}, {1}); A2.SetWormholeDeleteOnTransport(0, true); \
+        A2.SetWormholeDeleteOnTransport({0}, true); A2.SetWormholeTeam({0}, 1); A2.SetWormholeExpireOnClose({1}); \
+        A2.EnableWormholeTravel(1, true)", first.0, second.0);
     rt.eval::<()>(&calls).unwrap();
     assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second))),
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::DeleteOnTransport(first, true))),
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::Team(first, Some(PlayerId(1))))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::ExpireOnClose(second))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Travel(PlayerId(1), true))),
     ]);
 }
 

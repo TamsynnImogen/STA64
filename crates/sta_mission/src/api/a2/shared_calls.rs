@@ -123,11 +123,24 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     ai_switches(lua, ctx, table)?;
     call(lua, ctx, table, "SetClippingDistance", "n", None)?;
     call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s", None)?;
+    let c = ctx.clone();
+    table.set("EnableWormholeTravel", lua.create_function(move |_, args: MultiValue| {
+        use sta_sim::command::{Edit, WormholeEdit};
+        let name = "EnableWormholeTravel";
+        arity(name, &args, 2)?;
+        let team = arg(name, 'i', &args[0])?;
+        let on = matches!(boolean(name, &args[1])?, Arg::Bool(true));
+        let mut context = c.borrow_mut();
+        if let Some(team) = team_arg(&context, &[team]) {
+            let edit = Edit::Wormhole(WormholeEdit::Travel(team, on));
+            crate::api::edit_feedback::queue(&mut context, "A2.EnableWormholeTravel", edit)?;
+        }
+        Ok(())
+    })?)?;
     for (name, sig, why) in [
         ("DisableChat", "b", "chat is not a sim feature"),
         ("DisableSave", "", "no save lock in the mission API"),
         ("EnableSave", "", "no save lock in the mission API"),
-        ("EnableWormholeTravel", "ib", "no wormhole travel switch in the sim seam"),
         ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
         ("ShowTradesTo", "i", "no trade display in the mission API"),
         ("SetTeamDistressCallRange", "in", "no AI distress range in the sim seam"),

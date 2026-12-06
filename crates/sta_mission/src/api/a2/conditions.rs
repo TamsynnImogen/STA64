@@ -17,7 +17,7 @@
 //! seconds) and `HasTimeElapsed` (mission time at or past N) are not measured.
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
-use sta_core::{EntityId, PlayerId, TICK_HZ};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 use sta_sim::world::EntityKind;
 use sta_sim::view::UnitFlags;
 
@@ -356,8 +356,25 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let has_bounds = c.borrow().map_bounds.is_some();
         if has_bounds { known.call::<Value>(args) } else { unknown.call::<Value>(args) }
     })?)?;
-    table.set("IsCargoShipReadyToLoad", no_data_fn(lua, ctx, "IsCargoShipReadyToLoad", "the world view carries no cargo state")?)?;
-    table.set("IsCargoShipFullAndReadyToSend", no_data_fn(lua, ctx, "IsCargoShipFullAndReadyToSend", "the world view carries no cargo state")?)?;
+    for (name, full) in [("IsCargoShipReadyToLoad", false), ("IsCargoShipFullAndReadyToSend", true)] {
+        table.set(name, query(lua, ctx, name, 1, move |c, a| {
+            use sta_sim::command::{CommandKind, Edit};
+            let ship = handle(name, a, 0)?;
+            c.note_query(ship, name);
+            let cargo = &c.view.mission_cargo;
+            if c.alive(ship).is_none() || cargo.stopped_cargo_ships.binary_search(&ship).is_err() {
+                return Ok(false);
+            }
+            let scripted_fill = c.commands.iter().any(|command| {
+                matches!(command.kind, CommandKind::Edit(Edit::LoadTradeCargo(id, _)) if id == ship)
+            });
+            Ok(if full {
+                scripted_fill || cargo.full_resource_holds.binary_search(&ship).is_ok()
+            } else {
+                !scripted_fill && cargo.hold(ship).is_some_and(|hold| hold.amount == Fixed::ZERO)
+            })
+        })?)?;
+    }
 
     // Team stock and trade.
     table.set("GetDilithium", resource(lua, ctx, "GetDilithium", DILITHIUM)?)?;

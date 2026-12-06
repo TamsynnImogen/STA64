@@ -210,7 +210,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("AddCrew", "assert(A1.AddCrew(0, 5.0) <= 5.0)", Fine),
     ("GetCrew", "A1.GetCrew(a)", Either),
     ("SetCrew", "A1.SetCrew(a, 5.0)", Fine),
-    ("GetDilithiumOnFreighter", "A1.GetDilithiumOnFreighter(a)", Fail),
+    ("GetDilithiumOnFreighter", "assert(A1.GetDilithiumOnFreighter(a) == -1)", Fine),
     ("StartCredits", "A1.StartCredits()", Fine),
     ("EndCredits", "A1.EndCredits()", Fine),
     // Teams, players and relations.
@@ -356,6 +356,24 @@ fn transwarp_queries_find_the_marked_sensor_and_its_active_exit() {
     rt.eval::<()>("assert(A1.GetNearestTranswarpGate(1) == 3); assert(A1.GetNearestTranswarpGate(3) == 4); \
         assert(A1.GetTranswarpExitWormhole(3) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); \
         assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
+}
+
+#[test]
+fn freighter_query_reads_dilithium_and_returns_the_native_absent_value() {
+    let db = Arc::new(sta_content::fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let miner = sim.spawn_def(db.key("fx_miner").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let other = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let view = (*sim.view()).clone();
+    for (resource, expected) in [(0, 22), (2, 0)] {
+        let mut view = view.clone();
+        view.mission_cargo.holds = vec![sta_sim::economy::view::CargoView {
+            entity: miner, amount: Fixed::from_int(22), capacity: Fixed::from_int(70), resource: Some(resource),
+        }];
+        let cfg = MissionConfig { content: Some(db.clone()), view: Some(view), ..MissionConfig::default() };
+        let rt = MissionRuntime::from_source_with("freighter.lua", "", 3, cfg);
+        rt.eval::<()>(&format!("assert(A1.GetDilithiumOnFreighter({}) == {expected}); assert(A1.GetDilithiumOnFreighter({}) == -1)", miner.0, other.0)).unwrap();
+    }
 }
 
 #[test]

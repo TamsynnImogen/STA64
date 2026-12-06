@@ -372,6 +372,7 @@ impl Sim {
             Edit::Remove(id) => self.despawn_removed(id),
             Edit::RemoveAllObjects => self.remove_all_a2_objects(),
             Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_a2_craft(include_starbases, owner),
+            Edit::LoadTradeCargo(id, resource) => self.load_script_trade_cargo(id, resource),
             Edit::ScriptPause(on) => {
                 self.script_paused = on;
                 true
