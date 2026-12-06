@@ -25,7 +25,7 @@ use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv};
 use serde::{Deserialize, Serialize};
 use crate::relations::Diplomacy;
-use sta_core::{EntityId, Fixed, PlayerId, TeamId};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId};
 
 /// The set of planets the match started with and its first majority result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +55,35 @@ impl PlanetMajority {
         for planet in &self.planets {
             h.u64(u64::from(planet.0));
         }
+        let winners = self.winners.as_deref().unwrap_or_default();
+        h.u64(winners.len() as u64);
+        for winner in winners {
+            h.u64(u64::from(winner.0));
+        }
+    }
+}
+
+/// Armada II Assault. Team 0 survives the deadline or wins through elimination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assault {
+    pub duration: Fixed,
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl Assault {
+    pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
+        self.duration >= Fixed::ZERO
+            && sim.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            && self.winners.as_ref().is_none_or(|winners| {
+                self.duration > Fixed::ZERO && !winners.is_empty()
+                    && winners.windows(2).all(|pair| pair[0] < pair[1])
+                    && winners.iter().all(|p| sim.players.contains(&(*p, TeamId(0))))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("assault");
+        h.u64(self.duration.to_bits() as u64);
         let winners = self.winners.as_deref().unwrap_or_default();
         h.u64(winners.len() as u64);
         for winner in winners {
@@ -214,7 +243,25 @@ impl crate::Sim {
         if let Some(winners) = self.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()) {
             return Some(winners.clone());
         }
+        if let Some(winners) = self.assault.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
+    }
+
+    pub(crate) fn check_assault(&mut self) {
+        let Some(mode) = self.assault.as_mut().filter(|mode| mode.winners.is_none() && mode.duration > Fixed::ZERO) else { return };
+        let elapsed = i128::from(self.clock.saturating_add(1)) * i128::from(Fixed::ONE.to_bits());
+        let deadline = i128::from(mode.duration.to_bits()) * i128::from(TICK_HZ);
+        if elapsed <= deadline || self.victory.winners(Diplomacy::new(&self.players, &self.relations)).is_some() {
+            return;
+        }
+        let winners: Vec<_> = self.players.iter().filter_map(|&(p, team)| {
+            (team == TeamId(0) && !self.victory.is_eliminated(p) && self.idle_seats.binary_search(&p).is_err()).then_some(p)
+        }).collect();
+        if !winners.is_empty() {
+            mode.winners = Some(winners);
+        }
     }
 
     pub(crate) fn eliminate_objective_fleet(&mut self, player: PlayerId) {

@@ -77,7 +77,7 @@ pub struct MapDef {
     pub objective: MapObjective,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MapObjective {
     #[default]
     ToTheDeath,
@@ -85,6 +85,15 @@ pub enum MapObjective {
     CaptureTheFlag,
     ColonizePlanets,
     DefendPlanet,
+    /// Team 0 wins by surviving the authored duration. Start locks use BZN slots.
+    Assault { duration: Fixed, starts: Vec<AssaultStart> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssaultStart {
+    pub slot: u8,
+    pub team: Option<u8>,
+    pub race: Option<String>,
 }
 
 /// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
@@ -454,6 +463,14 @@ impl MapDef {
         {
             converted.map.objective = MapObjective::CollectLatinum { goal: Fixed::from_f64(f64::from(goal)) };
         }
+        if let MapObjective::Assault { duration, .. } = &mut converted.map.objective
+            && !m.defend_time.is_some_and(|v| v.is_finite() && v >= 0.0)
+            && let Some(seconds) = crate::layered::cfg_h(vfs, "RTS_CFG.h")
+                .and_then(|cfg| cfg.f32("cfgDEFEND_TIME"))
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        {
+            *duration = Fixed::from_f64(f64::from(seconds));
+        }
         if let (Some(a1), Some(name)) = (&m.a1, selected_stem) {
             // Camera paths alone do not make a campaign map a multiplayer map.
             converted.map.starts.clear();
@@ -526,6 +543,15 @@ impl MapDef {
                 map.objective = MapObjective::ColonizePlanets;
             } else if kind.eq_ignore_ascii_case("mp-defend_planet") {
                 map.objective = MapObjective::DefendPlanet;
+            } else if kind.eq_ignore_ascii_case("mp-assault") {
+                let duration = m.defend_time.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(3600.0);
+                let starts = m.start_locs.iter().skip(1).take(m.start_count.clamp(0, 8) as usize)
+                    .enumerate().map(|(slot, start)| AssaultStart {
+                        slot: slot as u8,
+                        team: u8::try_from(start.team).ok().filter(|&team| team < 8),
+                        race: text(&start.race).filter(|race| !race.eq_ignore_ascii_case("race-unspecified")),
+                    }).collect();
+                map.objective = MapObjective::Assault { duration: Fixed::from_f64(f64::from(duration)), starts };
             }
         }
 
@@ -648,6 +674,11 @@ impl MapDef {
             warnings.push(Warning::new(&map.name, format!("{} start location(s) announced, {} found", m.start_count, map.starts.len())));
         }
         Conversion { map, warnings, counts }
+    }
+
+    pub fn assault_start(&self, slot: u8) -> Option<&AssaultStart> {
+        let MapObjective::Assault { starts, .. } = &self.objective else { return None };
+        starts.iter().find(|start| start.slot == slot)
     }
 
     /// The start position of seat `slot`, if the map has one.

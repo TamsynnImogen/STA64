@@ -110,6 +110,8 @@ pub struct Map {
     pub race: String,
     /// Armada II `MPDLatCollect`: the stock to hold for a Collect Latinum win.
     pub latinum_goal: Option<f32>,
+    /// Seconds the defenders must survive in Assault (MPDDefTime).
+    pub defend_time: Option<f32>,
     /// `MPDStLoc`: how many start locations a multiplayer map offers.
     pub start_count: i32,
     /// Every start location record, in file order. Entry 0 is the neutral
@@ -284,6 +286,7 @@ fn parse_binary(recs: &[Rec]) -> Map {
                     (1, 1), (1, 1), (1, 1), (5, 4), (5, 4), (4, 4), (4, 4),
                 ])
             {
+                m.defend_time = Some(f32::from_le_bytes(metadata[3].data.try_into().unwrap()));
                 m.latinum_goal = Some(f32::from_le_bytes(metadata[4].data.try_into().unwrap()));
             }
             while let Some((loc, next)) = start_loc(recs, k) {
@@ -640,6 +643,7 @@ fn parse_text(text: &str) -> Map {
     m.scripts = [string("MPDScriptFile"), string("MPDRuleFile")].into_iter().filter(|s| !s.is_empty()).collect();
     m.min_extent = after("MPDMinExtent");
     m.size = after("MPDSize");
+    m.defend_time = first("MPDDefTime").and_then(|value| value.parse().ok());
     m.latinum_goal = first("MPDLatCollect").and_then(|value| value.parse().ok());
     let lines: Vec<&str> = text.lines().map(|l| l.trim()).collect();
     m.start_count = lines

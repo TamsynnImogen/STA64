@@ -206,12 +206,12 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
     r.vec3(map.size);
 
     if !map.start_locs.is_empty() {
-        if let Some(goal) = map.latinum_goal {
+        if map.latinum_goal.is_some() || map.defend_time.is_some() {
             for _ in 0..3 {
                 r.rec(1, &[0]);
             }
-            r.f32(0.0);
-            r.f32(goal);
+            r.f32(map.defend_time.unwrap_or_default());
+            r.f32(map.latinum_goal.unwrap_or_default());
             r.i32(0);
         }
         r.i32(map.start_count);
@@ -376,6 +376,9 @@ fn text(map: &Map) -> Result<String, WriteError> {
     }
     text_vec3(&mut out, "MPDMinExtent", map.min_extent);
     text_vec3(&mut out, "MPDSize", map.size);
+    if let Some(seconds) = map.defend_time {
+        out.push_str(&format!("MPDDefTime [1] =\r\n{seconds}\r\n"));
+    }
     if let Some(goal) = map.latinum_goal {
         out.push_str(&format!("MPDLatCollect [1] =\r\n{goal}\r\n"));
     }
@@ -526,6 +529,7 @@ mod tests {
             tech_tree_file: "borg.tt".into(),
             race: "borg".into(),
             latinum_goal: None,
+            defend_time: None,
             start_count: 2,
             team_colours: Vec::new(),
             start_locs: vec![
@@ -577,13 +581,15 @@ mod tests {
     }
 
     #[test]
-    fn the_latinum_goal_survives_binary_and_text_round_trips() {
+    fn the_objective_parameters_survive_binary_and_text_round_trips() {
         for binary in [true, false] {
             let mut original = sample(binary);
             original.mission_type = "mp-collect_latinum".into();
             original.latinum_goal = Some(12_345.5);
+            original.defend_time = Some(1_230.25);
             let parsed = crate::parse(&write(&original).unwrap()).unwrap();
             assert_eq!(parsed.latinum_goal, original.latinum_goal);
+            assert_eq!(parsed.defend_time, original.defend_time);
             assert_eq!(parsed.start_locs, original.start_locs);
         }
     }
@@ -748,6 +754,7 @@ mod tests {
             tech_tree_file,
             race,
             latinum_goal,
+            defend_time,
             start_count,
             start_locs,
             a1

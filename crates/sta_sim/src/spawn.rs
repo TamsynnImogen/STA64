@@ -55,6 +55,11 @@ impl Sim {
         {
             sim.collect_latinum = crate::victory::CollectLatinum::new(goal);
         }
+        if s.content.profile() == sta_content::Profile::Sta2Classic
+            && let sta_content::MapObjective::Assault { duration, .. } = s.map.objective
+        {
+            sim.assault = Some(crate::victory::Assault { duration, winners: None });
+        }
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
         sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);

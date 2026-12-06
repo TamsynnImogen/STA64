@@ -83,10 +83,12 @@ pub fn seats(map: &MapDef, cfg: &SkirmishCfg, races: &Races, db: &ContentDb) -> 
     if !slots.contains(&cfg.seat) {
         return Err(format!("seat {} has no start position on {}; its start slots are {slots:?}", cfg.seat, map.name));
     }
-    let opponent_slot = *slots.iter().find(|&&s| s != cfg.seat).expect("two slots");
+    let team = |slot| map.assault_start(slot).and_then(|start| start.team).unwrap_or(slot);
+    let opponent_slot = *slots.iter().find(|&&slot| slot != cfg.seat && team(slot) != team(cfg.seat))
+        .ok_or_else(|| format!("{} has no opposing start for seat {}", map.name, cfg.seat))?;
 
     let mut available = sta_content::race::skirmish_races(races, db);
-    available.retain(|name| races.can_play_objective(name, map.objective));
+    available.retain(|name| races.can_play_objective(name, &map.objective));
     if available.is_empty() {
         return Err("this install has no playable races declared for Instant Action".into());
     }
@@ -98,17 +100,18 @@ pub fn seats(map: &MapDef, cfg: &SkirmishCfg, races: &Races, db: &ContentDb) -> 
             }
             match races.get(w) {
                 Some(r) if playable.iter().any(|p| p.stem == r.stem)
-                    && races.can_play_objective(&r.name, map.objective) => return r.name.clone(),
+                    && races.can_play_objective(&r.name, &map.objective) => return r.name.clone(),
                 _ => warn!("race {w:?} is not playable in this install ({})", available.join(", ")),
             }
         }
         let others: Vec<&String> = available.iter().filter(|r| Some(r.as_str()) != taken).collect();
         others.get(skip % others.len().max(1)).map(|r| (*r).clone()).or_else(|| available.first().cloned()).unwrap_or_default()
     };
-    let mine = pick(&cfg.race, None, 0);
-    let theirs = pick(&cfg.opponent_race, Some(&mine), 0);
+    let lock = |slot| map.assault_start(slot).and_then(|start| start.race.clone());
+    let mine = pick(&lock(cfg.seat).or_else(|| cfg.race.clone()), None, 0);
+    let theirs = pick(&lock(opponent_slot).or_else(|| cfg.opponent_race.clone()), Some(&mine), 0);
 
-    let player = |slot: u8, race: &str, control: Control| PlayerSetup { id: PlayerId(slot), team: TeamId(slot), race: race.to_owned(), control };
+    let player = |slot: u8, race: &str, control: Control| PlayerSetup { id: PlayerId(slot), team: TeamId(team(slot)), race: race.to_owned(), control };
     let ai = match cfg.opponent {
         Opponent::Skirmish => Control::Ai(sta_ai::SKIRMISH.into()),
         Opponent::Idle => Control::Idle,
@@ -293,7 +296,8 @@ pub enum Verdict {
 pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
     let mine = view.players.iter().find(|p| p.id == me)?;
     let objective_winners = view.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref())
-        .or_else(|| view.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()));
+        .or_else(|| view.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()))
+        .or_else(|| view.assault.as_ref().and_then(|mode| mode.winners.as_ref()));
     if let Some(winners) = objective_winners {
         return Some(if winners.contains(&me) { Verdict::Victory } else { Verdict::Defeat });
     }
@@ -342,13 +346,16 @@ pub(crate) fn outcome(
     let Some(v) = now else { return };
     let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
     let colonized = link.curr().planet_majority.as_ref().is_some_and(|mode| mode.winners.is_some());
-    let line = match (v, collected, colonized) {
-        (Verdict::Victory, true, _) => "Your team reached the Latinum goal.",
-        (Verdict::Defeat, true, _) => "The opposing team reached the Latinum goal.",
-        (Verdict::Victory, _, true) => "Your team colonized most of the planets.",
-        (Verdict::Defeat, _, true) => "The opposing team colonized most of the planets.",
-        (Verdict::Victory, _, _) => "All enemy forces are destroyed.",
-        (Verdict::Defeat, _, _) => "Your forces are destroyed.",
+    let defended = link.curr().assault.as_ref().is_some_and(|mode| mode.winners.is_some());
+    let line = match (v, collected, colonized, defended) {
+        (Verdict::Victory, _, _, true) => "Your team held until time ran out.",
+        (Verdict::Defeat, _, _, true) => "The defenders held until time ran out.",
+        (Verdict::Victory, true, _, _) => "Your team reached the Latinum goal.",
+        (Verdict::Defeat, true, _, _) => "The opposing team reached the Latinum goal.",
+        (Verdict::Victory, _, true, _) => "Your team colonized most of the planets.",
+        (Verdict::Defeat, _, true, _) => "The opposing team colonized most of the planets.",
+        (Verdict::Victory, _, _, _) => "All enemy forces are destroyed.",
+        (Verdict::Defeat, _, _, _) => "Your forces are destroyed.",
     };
     let (title, severity) = match v {
         Verdict::Victory => ("VICTORY", Severity::Good),
@@ -381,6 +388,54 @@ pub(crate) fn outcome(
         });
 }
 
+#[derive(Component)]
+struct AssaultClock;
+
+fn assault_clock(
+    mut commands: Commands,
+    link: Option<Res<SimLink>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
+    mut labels: Query<(Entity, &mut Text), With<AssaultClock>>,
+) {
+    let clock = link.as_ref().and_then(|link| {
+        let view = link.curr();
+        let mode = view.assault.as_ref()?;
+        if mode.duration <= sta_core::Fixed::ZERO || verdict(view, link.player()).is_some() || mode.winners.is_some() {
+            return None;
+        }
+        let remaining = (f64::from(mode.duration.to_f32()) - view.clock as f64 / f64::from(sta_core::TICK_HZ)).ceil();
+        let (key, fallback) = match view.player(link.player()).map(|p| p.team) {
+            Some(TeamId(0)) => ("GT_Defender_Time_Remaining_Left", "You must hold out for "),
+            Some(_) => ("GT_Attacker_Time_To_Kill_Left", "Time to eliminate the defenders "),
+            None => ("GT_Observer_Time_Remaining_Left", "Time remaining "),
+        };
+        let prefix = strings.as_ref().map(|s| s.game_text(key)).filter(|value| *value != key).unwrap_or(fallback);
+        Some(format!("{prefix}{}", crate::ui::save_menu::clock(remaining.max(0.0) as u64)))
+    });
+    match (clock, labels.single_mut().ok()) {
+        (Some(clock), Some((_, mut label))) => {
+            if label.0 != clock { label.0 = clock; }
+        }
+        (Some(clock), None) => {
+            commands.spawn((
+                AssaultClock, Text::new(clock), TextFont::from_font_size(17.0), TextColor(Color::WHITE),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(22.0),
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    justify_self: JustifySelf::Center,
+                    ..default()
+                },
+                GlobalZIndex(49),
+                bevy::picking::Pickable::IGNORE,
+            ));
+        }
+        (None, Some((id, _))) => { commands.entity(id).despawn(); }
+        (None, None) => {}
+    }
+}
+
 pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
@@ -388,7 +443,7 @@ impl Plugin for GamePlugin {
         // Headless frame runs have no notice plugin; the match still posts its notices.
         app.add_message::<Notice>()
             .add_plugins((mission_convert::MissionConvertPlugin, convert_frontend::ConvertFrontendPlugin))
-            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome).in_set(crate::app::GameSet::Ui));
+            .add_systems(Update, (apply_race.before(crate::ui::radar::RadarUi).before(crate::ui::gui_sprites::paint), outcome, assault_clock).in_set(crate::app::GameSet::Ui));
     }
 }
 

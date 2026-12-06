@@ -617,9 +617,9 @@ impl Races {
     }
 
     /// The game modes that limit the playable races in the installed race data.
-    pub fn can_play_objective(&self, name: &str, objective: crate::MapObjective) -> bool {
+    pub fn can_play_objective(&self, name: &str, objective: &crate::MapObjective) -> bool {
         match objective {
-            crate::MapObjective::ToTheDeath => true,
+            crate::MapObjective::ToTheDeath | crate::MapObjective::Assault { .. } => true,
             crate::MapObjective::CollectLatinum { .. } => self.can_play_collect_latinum(name),
             crate::MapObjective::CaptureTheFlag => !self.ctf_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
             crate::MapObjective::ColonizePlanets | crate::MapObjective::DefendPlanet => !self.colonize_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),

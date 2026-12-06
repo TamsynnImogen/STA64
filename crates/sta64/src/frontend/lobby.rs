@@ -711,6 +711,13 @@ impl Session {
                 .enumerate()
                 .map(|(i, p)| {
                     let g = self.guests[i].as_ref();
+                    let lock = info.and_then(|map| map.def.assault_start(i as u8));
+                    let race = lock.and_then(|row| row.race.as_ref()).cloned().unwrap_or_else(|| {
+                        if p.kind == Kind::Human { g.map_or_else(|| self.host_race.clone(), |g| g.race.clone()) } else { p.race.clone() }
+                    });
+                    let team = lock.and_then(|row| row.team).unwrap_or_else(|| {
+                        if p.kind == Kind::Human { g.map_or(self.host_team, |g| g.team) } else { p.team }
+                    });
                     SeatView {
                         slot: i as u8,
                         kind: p.kind,
@@ -720,8 +727,8 @@ impl Session {
                             Kind::Computer => "Computer".into(),
                             _ => String::new(),
                         },
-                        race: if p.kind == Kind::Human { g.map_or_else(|| self.host_race.clone(), |g| g.race.clone()) } else { p.race.clone() },
-                        team: if p.kind == Kind::Human { g.map_or(self.host_team, |g| g.team) } else { p.team },
+                        race,
+                        team,
                         ready: match p.kind {
                             Kind::Human => i == 0 || g.is_some_and(|g| g.ready),
                             Kind::Computer => true,
@@ -1250,8 +1257,10 @@ impl Session {
         let i = usize::from(from.0);
         let slots = self.slots();
         let Some(race) = self.races().iter().find(|r| r.eq_ignore_ascii_case(&c.race)).cloned() else { return };
+        let lock = self.cfg.maps.get(self.map).and_then(|map| map.def.assault_start(from.0));
+        let race = lock.and_then(|row| row.race.as_ref()).cloned().unwrap_or(race);
+        let team = lock.and_then(|row| row.team).unwrap_or_else(|| c.team.0.min(slots as u8 - 1));
         let Some(g) = self.guests[i].as_mut() else { return };
-        let team = c.team.0.min(slots as u8 - 1);
         let before = (g.race.clone(), g.team, g.ready);
         g.race = race;
         g.team = team;

@@ -530,6 +530,7 @@ fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects:
         tech_tree_file: "tech1.tt".into(),
         race: "federation".into(),
         latinum_goal: None,
+        defend_time: None,
         start_count: starts.len() as i32,
         start_locs,
         team_colours: Vec::new(),

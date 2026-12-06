@@ -16,7 +16,7 @@ fn stock_flags_can_be_towed_to_a_starbase_and_eliminate_the_opponent() {
     let (db, _) = ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).unwrap();
     let db = Arc::new(db);
     let races = Races::load(&vfs, &index).0;
-    assert!(!races.can_play_objective("species8472", MapObjective::CaptureTheFlag));
+    assert!(!races.can_play_objective("species8472", &MapObjective::CaptureTheFlag));
     for (stem, starts) in [("mp04ctf", 4), ("mp08ctf", 8)] {
         let bytes = vfs.read(&format!("bzn/{stem}.bzn")).unwrap().unwrap();
         let source = sta_bzn::parse(&bytes).unwrap();

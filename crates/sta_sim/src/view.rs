@@ -48,6 +48,9 @@ pub struct WorldView {
     /// Defend Planet objectives, in ascending seat order. A start may have no suitable planet.
     #[serde(default)]
     pub defended_planets: Vec<(PlayerId, Option<EntityId>)>,
+    /// The Assault deadline and the result if the defenders held.
+    #[serde(default)]
+    pub assault: Option<crate::victory::Assault>,
     /// Construction counts for XML technology limits, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,

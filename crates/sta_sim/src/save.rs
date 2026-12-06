@@ -384,6 +384,14 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if map.objective != sta_content::MapObjective::DefendPlanet && !sim.defended_planets.is_empty() {
         return bad("the map has no Defend Planet rule");
     }
+    let duration = match map.objective {
+        sta_content::MapObjective::Assault { duration, .. }
+            if sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(duration),
+        _ => None,
+    };
+    if duration != sim.assault.as_ref().map(|mode| mode.duration) {
+        return bad("the map's Assault deadline differs");
+    }
     Ok(())
 }
 

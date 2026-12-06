@@ -25,6 +25,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 86: Capture the Flag state
     0,          // 87: Colonize Planets state
     0,          // 88: Defend Planet state
+    0,          // 89: Assault deadline and results
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

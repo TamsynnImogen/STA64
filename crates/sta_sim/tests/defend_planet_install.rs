@@ -16,7 +16,7 @@ fn stock_defenders_start_with_the_nearest_colony_and_lose_their_fleet_when_it_fa
     let (db, _) = ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).unwrap();
     let db = Arc::new(db);
     let races = Races::load(&vfs, &index).0;
-    assert!(!races.can_play_objective("species8472", MapObjective::DefendPlanet));
+    assert!(!races.can_play_objective("species8472", &MapObjective::DefendPlanet));
     for (stem, seats) in [("mp04defplan", 4), ("mp08defplan", 8)] {
         let bytes = vfs.read(&format!("bzn/{stem}.bzn")).unwrap().unwrap();
         let source = sta_bzn::parse(&bytes).unwrap();
