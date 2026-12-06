@@ -2,6 +2,7 @@
 //! rules, entity state, save formats or command/view serialization.
 
 use sta_content::UnitDef;
+use sta_content::strings::StringTable;
 use sta_sim::EntityId;
 
 pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
@@ -9,6 +10,13 @@ pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
         .str("unitName")
         .map(str::trim)
         .filter(|name| !name.is_empty())
+}
+
+/// A definition's type caption in the installed language: its `unitName` value looked up in the game's
+/// string table (a value that is no key shows as written), or `fallback` when it authors none. The one
+/// route every HUD site that names a unit takes, as the tooltips do.
+pub(crate) fn localized<'a>(def: &'a UnitDef, table: &'a StringTable, fallback: &'a str) -> &'a str {
+    unit_name(def).map_or(fallback, |name| table.get_or_key(name))
 }
 
 /// The craft name a unit's definition gives it from `possibleCraftNames` (the stable choice
@@ -19,8 +27,8 @@ pub(crate) fn pool_name(def: &UnitDef, id: EntityId) -> Option<String> {
     has_pool.then(|| identity(def, id).name)
 }
 
-pub(super) fn instance(def: &UnitDef, id: EntityId) -> String {
-    identity(def, id).name
+pub(super) fn instance(def: &UnitDef, id: EntityId, table: &StringTable) -> String {
+    identity_in(def, id, table).name
 }
 
 pub(crate) struct Identity {
@@ -31,6 +39,11 @@ pub(crate) struct Identity {
 }
 
 pub(crate) fn identity(def: &UnitDef, id: EntityId) -> Identity {
+    identity_in(def, id, &StringTable::default())
+}
+
+/// [`identity`], with the type caption it falls back to read through the game's string table.
+pub(crate) fn identity_in(def: &UnitDef, id: EntityId, table: &StringTable) -> Identity {
     // Keep source row indices even though blank craft names are not selectable.
     let names = rows(def.raw.raw("possibleCraftNames").unwrap_or_default());
     let selected = names
@@ -41,7 +54,7 @@ pub(crate) fn identity(def: &UnitDef, id: EntityId) -> Identity {
         .collect::<Vec<_>>();
     let Some((row, name)) = choose(def, id, &selected) else {
         return Identity {
-            name: unit_name(def).unwrap_or(&def.odf).to_owned(),
+            name: localized(def, table, &def.odf).to_owned(),
             captain: None,
             registry: None,
             logo: None,
@@ -123,6 +136,11 @@ mod tests {
 
     use super::*;
 
+    /// The craft name with no string table loaded (type captions as written).
+    fn instance(def: &UnitDef, id: EntityId) -> String {
+        super::instance(def, id, &StringTable::default())
+    }
+
     fn def(text: &str) -> UnitDef {
         let mut unit = UnitDef::new("fx_constructor", "constructionrig");
         unit.raw = Arc::new(sta_odf::resolve("unit", &mut |_| Some(text.to_owned())).unwrap());
@@ -148,6 +166,22 @@ mod tests {
             instance(&def("unitName = \"\""), EntityId(42)),
             "fx_constructor"
         );
+    }
+
+    /// A type caption that is a string-table key shows as the installed language's text at every site
+    /// that names a unit; a caption that is no key shows as written (#1590). Invented strings only.
+    #[test]
+    fn a_type_caption_that_is_a_key_is_localized_and_one_that_is_not_stays() {
+        let table = StringTable::parse("\"CAPTION_KEY\", \"Beispielschiff\"");
+        let keyed = def("unitName = \"CAPTION_KEY\"\n");
+        assert_eq!(localized(&keyed, &table, "fallback"), "Beispielschiff");
+        assert_eq!(identity_in(&keyed, EntityId(1), &table).name, "Beispielschiff");
+        assert_eq!(super::instance(&keyed, EntityId(1), &table), "Beispielschiff");
+        let plain = def("unitName = \"Plain Caption\"\n");
+        assert_eq!(localized(&plain, &table, "fallback"), "Plain Caption");
+        assert_eq!(localized(&def(""), &table, "fallback"), "fallback");
+        // Without a table the raw value shows, as before.
+        assert_eq!(localized(&keyed, &StringTable::default(), "fallback"), "CAPTION_KEY");
     }
 
     #[test]

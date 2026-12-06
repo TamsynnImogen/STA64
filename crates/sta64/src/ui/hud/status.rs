@@ -193,9 +193,7 @@ pub(crate) fn selected(feed: &HudFeed, source: &StatusFeed) -> SelectedStatus {
                     name: def.map_or_else(
                         || format!("#{}", job.def.0),
                         |d| {
-                            super::model::craft_names::unit_name(d)
-                                .unwrap_or(&d.odf)
-                                .to_owned()
+                            super::model::craft_names::localized(d, &feed.texts, &d.odf).to_owned()
                         },
                     ),
                     state: if active {
@@ -266,6 +264,7 @@ mod tests {
             content: Some(Arc::new(ContentDb::builder().build().unwrap())),
             production: Vec::new(),
             names: Default::default(),
+            texts: Default::default(),
         }
     }
 

@@ -39,11 +39,14 @@ pub struct HudFeed {
     pub production: Vec<ProductionView>,
     /// The names the map gave its objects (host-only, see [`super::instance_names`]).
     pub names: super::instance_names::InstanceNames,
+    /// The game's string table in the installed language, for the unit names the HUD shows (empty: names
+    /// show as the definition writes them).
+    pub texts: Arc<sta_content::strings::StringTable>,
 }
 
 impl Default for HudFeed {
     fn default() -> Self {
-        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), names: Default::default() }
+        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), names: Default::default(), texts: Arc::default() }
     }
 }
 
@@ -107,7 +110,7 @@ impl HudFeed {
         if let Some(n) = self.given_name(u) {
             return n.to_owned();
         }
-        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, u.id))
+        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, u.id, &self.texts))
     }
 
     /// The mouseover strip's name: the unit's given name (script-set, else the map's) when it has
@@ -118,7 +121,7 @@ impl HudFeed {
             return n.to_owned();
         }
         self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| {
-            craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()
+            craft_names::localized(d, &self.texts, &d.class.0).to_owned()
         })
     }
 
@@ -212,7 +215,7 @@ pub fn info(feed: &HudFeed) -> Info {
             let (name, captain, registry) = def.map_or_else(
                 || (format!("#{}", u.id.0), None, None),
                 |d| {
-                    let identity = craft_names::identity(d, u.id);
+                    let identity = craft_names::identity_in(d, u.id, &feed.texts);
                     (identity.name, identity.captain, identity.registry)
                 },
             );
@@ -227,7 +230,7 @@ pub fn info(feed: &HudFeed) -> Info {
                 name: feed.given_name(u).map_or(name, str::to_owned),
                 captain,
                 registry,
-                class: def.map_or_else(String::new, |d| craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()),
+                class: def.map_or_else(String::new, |d| craft_names::localized(d, &feed.texts, &d.class.0).to_owned()),
                 own: u.owner == feed.player,
                 hull: frac(u.hull),
                 hull_now: u.hull[0].to_f32().round() as i32,
@@ -522,7 +525,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             Some(Availability::NotListed) => (Look::Locked, Some("not in the tech tree".into())),
         };
         let requirements = match avail {
-            Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, u)).collect(),
+            Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, &feed.texts, u)).collect(),
             _ => Vec::new(),
         };
         if let Some(block) = research.and_then(|r| r.unavailable.iter().find(|(what, _)| *what == key).map(|(_, block)| block)) {
@@ -668,10 +671,10 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
     })
 }
 
-fn name_requirement(db: &ContentDb, mut requirement: Unmet) -> Unmet {
+fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, mut requirement: Unmet) -> Unmet {
     if let Unmet::Missing(odf) | Unmet::Unobtainable(odf) | Unmet::Forbidden(odf) = &mut requirement
         && let Some(caption) = db.key(odf).and_then(|key| db.unit(key))
-            .and_then(|def| craft_names::unit_name(def).or_else(|| def.raw.str("tooltip")))
+            .and_then(|def| craft_names::unit_name(def).map(|name| texts.get_or_key(name)).or_else(|| def.raw.str("tooltip")))
             .map(str::trim).filter(|caption| !caption.is_empty())
     {
         *odf = caption.to_owned();
@@ -1554,6 +1557,25 @@ mod tests {
         f.view = restored.view();
         let Info::Single(after_tick) = info(&f) else { panic!("selection after tick") };
         assert_eq!(after_tick.name, before.name);
+    }
+
+    /// The info card's name and class and the mouseover strip's label read the type caption through the
+    /// game's string table, as the tooltips do (#1590). Invented strings only.
+    #[test]
+    fn unit_names_the_hud_shows_are_localized() {
+        let odf = sta_odf::resolve("ship", &mut |_| Some("classLabel = \"craft\"\nunitName = \"CAPTION_KEY\"\nmaxHealth = 100".to_owned())).unwrap();
+        let def = sta_content::unit::unit_def("fx_keyed", &odf, None, &mut Vec::new());
+        let db = ContentDb::builder().unit(def).build().unwrap();
+        let unit = unit(&db, 1, "fx_keyed", 1, 80.0, None);
+        let mut f = feed(db, vec![unit], &[1]);
+        let Info::Single(raw) = info(&f) else { panic!("single selection") };
+        assert_eq!((raw.name.as_str(), raw.class.as_str()), ("CAPTION_KEY", "CAPTION_KEY"));
+        f.texts = Arc::new(sta_content::strings::StringTable::parse("\"CAPTION_KEY\", \"Beispielschiff\""));
+        let Info::Single(card) = info(&f) else { panic!("single selection") };
+        assert_eq!((card.name.as_str(), card.class.as_str()), ("Beispielschiff", "Beispielschiff"));
+        let shown = f.view.unit(EntityId(1)).unwrap();
+        assert_eq!(f.unit_label(shown), "Beispielschiff");
+        assert_eq!(f.name(shown), "Beispielschiff");
     }
 
     /// A name the map gave a unit shows on the selection card and the hover/tile name; a name a

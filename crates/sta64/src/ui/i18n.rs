@@ -75,7 +75,7 @@ impl Default for Language {
 pub struct Strings {
     pub language: String,
     map: HashMap<String, String>,
-    game: StringTable,
+    game: std::sync::Arc<StringTable>,
     labels: LabelMap,
 }
 
@@ -92,7 +92,7 @@ impl Strings {
                 .and_then(Result::ok)
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
         };
-        let game = StringTable::load(vfs);
+        let game = std::sync::Arc::new(StringTable::load(vfs));
         let mut map = HashMap::new();
         for (key, game_key) in GAME_KEYS {
             if let Some(text) = game.get(game_key) {
@@ -118,7 +118,7 @@ impl Strings {
     #[cfg(test)]
     /// A game string table parsed from header text (tests).
     pub fn from_game(language: &str, header: &str) -> Strings {
-        Strings { game: StringTable::parse(header), ..Strings::from_pairs(language, &[]) }
+        Strings { game: std::sync::Arc::new(StringTable::parse(header)), ..Strings::from_pairs(language, &[]) }
     }
 
     #[cfg(test)]
@@ -130,7 +130,7 @@ impl Strings {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            game: StringTable::default(),
+            game: Default::default(),
             labels: LabelMap::default(),
         }
     }
@@ -146,6 +146,12 @@ impl Strings {
     /// An absent key is displayed literally, as in the game's string table.
     pub fn game_text<'a>(&'a self, key: &'a str) -> &'a str {
         self.game.get_or_key(key)
+    }
+
+    /// The game's string table, shared (cheap to clone), for the HUD feed, which resolves unit
+    /// names through it.
+    pub fn game_table(&self) -> std::sync::Arc<StringTable> {
+        self.game.clone()
     }
 
     pub(crate) fn native_text(&self, key: &str) -> Option<&str> {
