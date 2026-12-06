@@ -31,8 +31,9 @@
 //!    build rows, they can also supply a direct miner or armed-fleet prerequisite.
 //! 3. **Defence.** [`Params::defence`] warships stay at the base; enemies
 //!    near a station bring them and the waiting reinforcements out.
-//! 4. **Attack waves.** When enough warships wait at the rally point they go
-//!    out as a wave, to the nearest visible enemy, else to the enemy starts
+//! 4. **Attack waves.** When enough warships wait at the rally point (within
+//!    `RALLY_GATHERED` of it; ships still on their way do not count) they go
+//!    out together as a wave, to the nearest visible enemy, else to the enemy starts
 //!    in turn. The ceiling on a wave grows by one with each wave up to the
 //!    AIP's maximum, and each wave's size is drawn from the seeded stream
 //!    between the AIP's minimum and that ceiling (the first is the minimum).
@@ -107,6 +108,10 @@ const SENT_KEEP: Tick = 300;
 /// Distance from the base at which the garrison, then the rally point, sit.
 const GUARD_DISTANCE: i32 = 400;
 const RALLY_DISTANCE: i32 = 900;
+/// A spare warship counts toward the next wave only once it is within this of
+/// the rally point, so a wave leaves together instead of one ship per yard
+/// (#1634; STA64's own value, not measured against the original).
+const RALLY_GATHERED: i32 = 800;
 /// A wave is within this of a goal when it has reached it.
 const GOAL_REACHED: i32 = 600;
 /// Engage range when a ship has no real weapon to measure.
@@ -1021,8 +1026,13 @@ impl SkirmishController {
                 self.go(tick, out, s.id, rally_at);
             }
             let size = self.next_wave.min(self.cfg.params.max_attack).max(1);
-            if spare.len() >= size && !starts.is_empty() {
-                let members: BTreeSet<EntityId> = spare.iter().take(size).map(|s| s.id).collect();
+            // Only ships that have reached the rally point count: one just out of a far
+            // yard would otherwise join the wave from where it stands and reach the
+            // enemy alone, long after the others.
+            let gathered = Fixed::from_int(RALLY_GATHERED);
+            let ready: Vec<&Own> = spare.iter().filter(|s| dist(s.pos, rally_at) <= gathered).collect();
+            if ready.len() >= size && !starts.is_empty() {
+                let members: BTreeSet<EntityId> = ready.iter().take(size).map(|s| s.id).collect();
                 self.waves.push(Wave { members, goal: 0 });
                 // The ceiling grows by one a wave up to the AIP's
                 // `max_attack_force`; each wave is anything from the AIP's
