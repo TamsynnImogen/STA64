@@ -1,5 +1,7 @@
 # Armada 1 BZN support
 
+Status: implemented for A1 binary map bodies (`crates/sta_bzn/src/a1.rs`, `a1/body.rs`, `a1/write.rs`, `a1/starts.rs`: CON-25, CON-26, CON-28, CON-38, CON-41, CON-42). Open: A1 text bodies, saved-game state, native class payloads between placements, runtime/graphical acceptance. The sections after "Current scope" are the stage history.
+
 ## Current scope
 
 CON-26 adds the known binary map body to the shared `Map` reader: metadata,
@@ -11,14 +13,14 @@ pending. Named paths and AOIs are retained data, not enabled gameplay.
 CON-27 lets the client mount the original flat A1 install directly with
 `--install-root`, using the existing shared VFS. Data-based installs keep
 priority, and an explicit mod is never discarded to select a flat root.
-The built client mission report enumerated all 49 original A1 maps; this
+The built client mission report enumerated the original A1 maps; this
 early-exit check does not start the window/audio/input pipeline. Follow the
 [install-root rules and manual checks](INSTALL_ROOTS.md). Original files need
 not move. Graphical/gameplay acceptance remains pending.
 
 CON-28 adds pure helpers for a checked canonical MDF start count and precise
 first `Camera_i` points ([contract and limits](A1_START_LOCATIONS.md)). The
-original 28 companion pairs resolve 113 starts without preview-grid inversion.
+original companion pairs resolve their starts without preview-grid inversion.
 The additive [selected-map conversion seam](SELECTED_MAP_CONVERSION.md) uses
 them for both client map discovery and map/skirmish setup, loading the MDF by
 the selected VFS stem rather than the internal BZN filename. Existing unnamed
@@ -30,21 +32,20 @@ handling and configuration-backed missing-path fallback are not implemented.
 ## Confirmed behaviour before CON-25
 
 STA64's BZN parser recognizes A2 `BinaryMode`, but not A1 `binarySave`.
-A read-only probe of the installed original GOG A1 maps found 49 successful
+A read-only probe of the installed original GOG A1 maps found only
 text-fallback results with zero objects and starts. These are not successful
-map imports. A2 controls yielded 72 binary maps, 34,695 objects and 648 starts.
+map imports. A2 controls parsed as binary maps with objects and starts.
 
 The user-requested [OpenSourced-Space-RTS reference](https://github.com/TamsynnImogen/OpenSourced-Space-RTS/blob/d01118d86b15f0f252b56278d9606312f38cb428/src/bzn.rs)
-recognizes A1 front matter. Its fixed 145-byte post-header skip is not an
-established body boundary: in the installed `2blue.bzn`, the textual header
-ends at 318, the first three metadata records end at 459, and 318 + 145 points
-four bytes into the next record. A record walk can appear successful even
+recognizes A1 front matter. Its fixed post-header skip is not an
+established body boundary: in an installed map, the skip lands a few bytes
+into the next record. A record walk can appear successful even
 from that position; framing alone does not prove field semantics.
 
 The existing A2FOExtensions Rust `a1_maps` module instead parses the textual
 header and examines typed records at its exact end. A separate read-only
-experiment found its filename/bool/100-byte-text/six-float bounds sequence
-in all 49 A1 maps, with positive extents in all three dimensions. This is a
+experiment found its filename/bool/fixed-text/six-float bounds sequence
+in every A1 map, with positive extents in all three dimensions. This is a
 useful lead for a subsequent importer, not full A1 gameplay validation.
 
 ## CON-25 contract, recorded before implementation
@@ -97,10 +98,10 @@ the separate `a1::HeaderError` type. The existing map browser displays parser
 errors through its current error path; skirmish map discovery skips unsupported
 maps. No GUI/runtime acceptance is claimed.
 
-Thirteen BZN tests passed with the opt-in corpus test enabled. They include
-all 49 original A1 headers receiving explicit unsupported-import errors, all
-72 original A2 maps parsing 34,695 objects, and zero A2 declared-object-count
-mismatches. All 121 original input hashes remained unchanged. The corpus test
+The BZN tests passed with the opt-in corpus test enabled. They include
+every original A1 header receiving an explicit unsupported-import error, every
+original A2 map parsing, and zero A2 declared-object-count
+mismatches. The original input hashes remained unchanged. The corpus test
 can be repeated with `STA64_TEST_A1_BZN_DIR` set to the A1 `bzn` directory and
 `STA64_TEST_BZN_DIRS` set to the A2 control directory:
 
@@ -108,7 +109,7 @@ can be repeated with `STA64_TEST_A1_BZN_DIR` set to the A1 `bzn` directory and
 cargo test -p sta_bzn -- --include-ignored --nocapture
 ```
 
-The content consumer suite reported 90 passes. Strict sta_bzn Clippy,
+The content consumer suite passed. Strict sta_bzn Clippy,
 workspace all-targets checking and Android ARM64 library checking passed.
 The Android result does not prove an executable, APK or device run. An
 independent source review found a similar-field-name detection collision;

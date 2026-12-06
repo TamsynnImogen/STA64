@@ -3,8 +3,10 @@
 Binary `odf_fmt` of the `sta_tools` crate (`crates/sta_tools/src/bin/odf_fmt.rs`,
 logic in `crates/sta_tools/src/odf_fmt.rs`); it formats through the lossless
 syntax tree in `sta_odf` (`crates/sta_odf/src/cst.rs`, grouped layout in
-`cst/layout.rs`). `sta_tools` is a light crate (no Bevy); the windowed tool shell
-of EDT-01 is not in it yet.
+`cst/layout.rs`). `sta_tools` is a light crate (no Bevy) unless built with the `shell`
+feature, which adds the windowed tool shell of EDT-01 (`bin/tool_shell`).
+
+Status: implemented (EDT-06). The command line below is the current one.
 
 ```sh
 tools/agent-cargo --light run -p sta_tools --bin odf_fmt -- [--grouped] [--groups FILE] [--write | --check] [--report FILE] PATH...
@@ -38,7 +40,7 @@ or a check failed, 2 usage or I/O error.
   file is the file header and stays on top. Entries never cross a `#` directive or a
   `[section]` row. Keys the table does not name form the last group, in file
   order. A file where a key occurs twice (any case), or with a line that is not
-  UTF-8, starting with a byte-order mark or holding a bare CR is only whitespace-formatted, because order decides which duplicate wins: stock Armada II keeps the first assignment in one file; STA64's Fleet Operations and generic exact paths currently keep the last.
+  UTF-8, starting with a byte-order mark or holding a bare CR is only whitespace-formatted, because order decides which duplicate wins: the original Armada II keeps the first assignment in one file; STA64's Fleet Operations and generic exact paths currently keep the last.
 
 ## The group table
 

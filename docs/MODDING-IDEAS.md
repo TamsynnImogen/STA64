@@ -4,9 +4,10 @@
 > [ADR 0004](adr/0004-modding-v1.md). Where this file disagrees with
 > it (including the "ADOPTED PLAN" section below), the decisions file wins.
 
-Status: brainstorm, not a decision. Written to be resumed later. The
-investigation findings are kept outside the repository (see AGENTS.md); the RFC
-(`docs/MODDING.md`) is drafted from both.
+Status: brainstorm, not a decision, and largely overtaken: the RFC became
+[ADR 0004](adr/0004-modding-v1.md) (there is no `docs/MODDING.md`), and most v1
+pieces are implemented (see "Implementation status" below). The investigation
+findings are kept outside the repository (see AGENTS.md).
 
 ## ADOPTED PLAN (owner, 2026-11-11): follow the Fable review
 
@@ -69,6 +70,35 @@ recipe format ever diverges from STA64's.
 
 **Next:** claim packages per AGENTS.md (new IDs via a WORKPLAN PR, next free
 number in the lane; check `origin/main` first), starting with piece 1 and 6.
+
+## Implementation status (2026-12-06)
+
+Of the v1 pieces above, as found in the code:
+
+1. **Mount fix:** done. `standalone` and `ignoreParentMaps` are honoured
+   (`crates/sta_vfs/src/convert.rs`, `mods.rs`); lineage comes from the
+   manifest `profile`, then `info.ini` `AssetVersion`, then heuristics
+   (`crates/sta_content/src/profile.rs`, with six profiles).
+2. **Coverage report and `why`:** done as an example, not a `sta64` subcommand:
+   `cargo run -p sta_content --example check_pack`
+   (`crates/sta_content/examples/check_pack.rs`, `src/coverage.rs`; CON-34).
+3. **Rules and digest:** done. The typed `Rules` and the keyed content digest
+   are in `crates/sta_content/src/digest.rs` (CON-35, D9/D10; collision geometry
+   is part of it); [NET.md](NET.md) section 5 describes the refusal.
+4. **Self-include inheritance** for `.h` and `.tt`: see
+   `sta_content`'s include handling (CON-33 area; not re-verified here).
+5. **Render:** recipes are VFS-first (D12): `surfaces/<texture>.ini`
+   (`crates/sta64/src/render/surfaces.rs`), `nebulae/<odf>.ini`
+   (`render/nebula.rs`) and ordnance recipes; dev-only `.wesl` shadowing sits
+   behind `STA64_DEV_SHADER_SHADOW=1` (`render/shader_shadow.rs`).
+6. **Lua restriction:** done (D13). `crates/sta_mission/src/sandbox.rs` opens an
+   explicit standard-library set with memory and instruction limits.
+
+Also done: `.sta` archives (`crates/sta_vfs/src/sta.rs`, `sta_write.rs`,
+`sta_sign.rs`; see [STA_ARCHIVE.md](STA_ARCHIVE.md)) and the `UiProfile=` key in
+`info.ini` ([UI_PROFILES.md](UI_PROFILES.md)). Still brainstorm only: the
+triggers/timeline DSL, `sta64 new-effect`, render slots with a versioned
+contract, hot reload and a pack UI.
 
 ---
 
@@ -222,11 +252,11 @@ Amendments to the slot idea:
   second manifest. But ~50 call sites use `Vfs::mount_install`, and mod
   identity is not wired into `ContentDb::hash`.
 - Profiles are close to the design (defaults < mod `[Features]` < per-ODF
-  `Feature_*`), but `Profile` is a closed 4-variant enum, `Features` a struct
-  of 22 bools, and sim/content `match profile` in several places. Making
+  `Feature_*`), but `Profile` is a closed enum (now 6 variants), `Features` a struct
+  of bools, and sim/content `match profile` in several places. Making
   profiles data (keyed typed quirk table) is a seam PR (proposed MOD-03).
   Quirk values must obey determinism rules (`Fixed`, no `HashMap`, hashed).
-- No exe fingerprint detection yet; `Manifest::profile` is parsed but unused.
+- (At the time) no exe fingerprint detection and `Manifest::profile` unused; the manifest profile is now read by `sta_content::profile`.
 - Ready pieces: `NotListed` tech rule as first named quirk; ODF FO
   self-includes as key-level inheritance; data-driven menu scene
   (`assets/menu/map.ini`); Lua/MMM runtime (`sta_mission`) as tier-3 script;
@@ -274,14 +304,12 @@ tiers above apply to third-party mods only). Implications:
 Formats differ by lineage, not only interpretation, so a profile also owns a
 *format resolution table* (the codec axis is per-profile, not global):
 - Tech trees: `.tt` pre-FO4; `.xml` for FO4/Roots engine, which also accepts
-  `.tt`. Roots install has 55 `.tt` and 29 `.xml`, often same-named pairs
-  (`devtech.tt` + `devtech.xml`); FO plain has 3 `.tt`, 0 xml. Changelog
+  `.tt`. The Roots install has both, often as same-named pairs; FO plain has only `.tt`. Changelog
   mentions "caplists in xml techtrees". Need a precedence rule when both exist
   (open: which wins in the Roots engine?).
-- Textures: `.tga` pre-FO4; `.dds` for most of FO4 (Roots: 1064 dds vs 4205
-  tga; bump maps accept both per changelog; FO plain: 0 dds).
+- Textures: `.tga` pre-FO4; `.dds` for most of FO4 (Roots mixes both; bump maps accept both per changelog; FO plain has no dds).
 - Menus: `.bmp` or `.png`; mostly no alpha, a *colour mask/key* is used for
-  transparency (png count 342 in FO plain -> 1642 in Roots).
+  transparency (Roots uses far more png than FO plain).
 Design: per-profile ordered extension search (`texture: [dds, tga]`,
 `techtree: [xml, tt]`, `menu_image: [png, bmp]` + colour-key rule), with
 packs able to override the order. Codecs stay game-independent; the profile
@@ -300,9 +328,7 @@ as caplist tooltips, so the canonical form needs those fields optional).
 | `.aip` | AI files |
 | `.tt` / `.xml` | tech trees (see dialects above) |
 
-**ODF folder layout.** `odf/` has subfolders `commands`, `other`, `ships`,
-`special_weapons`, `stations`, `system`, `weapons` (with nested `Phasers`,
-`Photons`, `Pulse` in the Classic Enhanced mod). Consequence for packs: a
+**ODF folder layout.** `odf/` is split into subfolders by kind, with deeper nesting in some mods. Consequence for packs: a
 pack's ODF may sit in a different subfolder than the base file it overrides,
 so ODF identity should be the *name*, resolved recursively across subfolders,
 not the path. Check how the engine resolves (unverified); matters for
@@ -314,7 +340,7 @@ observed by grep across installs (meaning of each not yet checked):
 `interface`, `additive`, `default`, `alphathreshold`, `add_nomipf`,
 `wormhole` (A1 only; the Opus review found it absent in A2 stock sprites); `font` (A2+); `alpha` (FO/Roots, absent in A1).
 Other directives seen: `@referencewidth`/`@referenceheight` (non-square
-atlases, up to 2048 in FO/Roots), `@auto=square|column|row|scalar`,
+atlases in FO/Roots), `@auto=square|column|row|scalar`,
 `@skip=off|(r,g,b)`. `@tmaterial` is a prime *profile-keyed enum*: the
 canonical form is a named blend mode, each profile maps its accepted
 spellings, and FO/Roots-only values must be rejected or mapped on A1.
@@ -337,9 +363,9 @@ good stress test for the pack/profile/slot model:
   by (profile feature, "model has bump map", cloak state), not by profile
   alone.
 - **Roots-engine-only tunables** (ART_CFG.h; not in stock A2/FO):
-  `cfgTy2Lit_R/G/B` (type 2 colour, default 0.0/0.5/1.0),
+  `cfgTy2Lit_R/G/B` (type 2 colour),
   `USE_ROACOMBI_LIGHT` (0 = engine mixes, 1 = force custom),
-  `cfgCombiLit_R/G/B` (type 1+2 combined, default 1.0/0.25/0.0). Originally
+  `cfgCombiLit_R/G/B` (type 1+2 combined). Originally
   types 2/3 ignored colour and any combination went white. These are
   `cfg.*` tunables owned by a Roots-lineage profile; stock profiles must not
   honour them.
@@ -380,5 +406,5 @@ so reconcile as "contracts marked `unstable`, ship recipes-via-VFS first".
 
 ## Next
 
-Draft `docs/MODDING.md` from this doc and the three reports; then claim MOD-01
-(RFC) per AGENTS.md if wanted.
+Superseded: the decisions are [ADR 0004](adr/0004-modding-v1.md); no separate
+`docs/MODDING.md` is planned.

@@ -1,6 +1,8 @@
 # Initial hull and shields
 
-Pre-implementation contract for the user-confirmed Armada II pool rules.
+Status: implemented (`UnitDef::initial_hull`/`initial_shields` in `crates/sta_content/src/def.rs`, applied by `Entity::from_def`).
+
+Contract for the user-confirmed Armada II pool rules.
 Implements modding decisions D1/D2/D5/D9/D10/D11. Original game data remains
 read-only; no executable or hook is loaded.
 
@@ -45,11 +47,10 @@ the priority; this is one shared implementation across platforms.
 ## Implementation evidence
 
 Seven synthetic content tests and four simulation/installed-data tests pass.
-The read-only installed Classic constructor now exposes live hull 150/150 and
-shields 150/150. Partial/zero/directional pools, effective hashes, resolved
+The read-only installed Classic constructor exposes live hull and shields at their maxima. Partial/zero/directional pools, effective hashes, resolved
 inheritance, yard completion and save continuation are covered. Content and
-simulation all-target suites, bench/mission/AI library suites and all 460
-client library tests pass (one existing client test ignored). Strict
+simulation all-target suites, bench/mission/AI library suites and the
+client library tests pass. Strict
 content/simulation/client Clippy, workspace/all-target and NDK29/API26 ARM64
 client-library checks pass. This does not establish a new APK/device run.
 The PR and private initial-pools artifact receipt track installed GPU captures,

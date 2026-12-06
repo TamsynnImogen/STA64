@@ -1,5 +1,7 @@
 # UI profiles and the A2/FO stock HUD
 
+Status: implemented (UI-17 and UI-18, `crates/sta64/src/ui`); current HUD behaviour is in [STOCK_HUD_CFG.md](STOCK_HUD_CFG.md). Sections below are the original contract and verification.
+
 UI-17 (#369) is the shared presentation seam; UI-18 renders stock A2/FO HUD
 structure using the existing resolved `misc/gui_*.cfg` and SPR data. The LCARS
 renderer stays available. No profile choice changes simulation/content rules,

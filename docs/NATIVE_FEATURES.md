@@ -11,7 +11,11 @@ Sources:
 - **Refit**: Armada II Refit (cedrichaase/armada2-refit, MIT). Assessment:
   `~/armada2-refit-assessment/REPORT.md`.
 
-Status: `todo` / `wip` / `done`. Profile shows which rule sets enable the
+Status: `todo` / `wip` / `done` / `partial`. Checked against the code on
+2026-12-06. `partial` means the code implements part of the row or the rule
+switch exists in `crates/sta_content/src/features.rs` but nothing reads it
+(a switch that no code reads is called "switch only"). Rows give the code
+path; rows without one are not implemented. Profile shows which rule sets enable the
 feature by default. ODF/JSON5 keys switch features per unit, so they are not
 hard-coded.
 
@@ -19,94 +23,94 @@ hard-coded.
 
 | Feature | Source | STA64 system | Profile | Status |
 |---|---|---|---|---|
-| Mod chain (`info.ini` `[Mod]`, ParentMod, standalone) | FOH | `sta_vfs` | all | wip |
-| 28 virtual directories, AppData/install/FPQ precedence | FOH | `sta_vfs` | all | todo |
+| Mod chain (`info.ini` `[Mod]`, ParentMod, standalone) | FOH | `sta_vfs` (`mod_chain`, `Vfs::mount_install`) | all | done |
+| 28 virtual directories, AppData/install/FPQ precedence | FOH | `sta_vfs` | all | partial: install, mod and user-data layers mount in order; the full list of virtual directories is not reproduced |
 | FPQ v2 archives (raw + LZO, 3 filename hashes) | FOH | `sta_fpq` | all | done |
-| Recursive ODF folders | A2X `odf_variants`, `info_ini` | `sta_vfs` ODF index | all | todo |
-| ODF variants | A2X `odf_variants` | content DB | all | todo |
+| Recursive ODF folders | A2X `odf_variants`, `info_ini` | `sta_vfs` ODF index (`sta_content/src/index.rs`) | all | done |
+| ODF variants | A2X `odf_variants` | content DB (`sta_content/src/odf.rs`, per-unit and per-weapon feature overrides) | all | partial |
 | Large memory and object limits | FOH (RAM patches) | native 64-bit, no fixed pools | all | by design |
-| Widescreen, any resolution, HUD scaling | Refit `HUD`/`UI`/`Menus`, STA2WidescreenPatch | Bevy UI, resolution-independent | all | todo |
-| Startup modules, startup policy | A2X `startup_modules`, `startup_policy` | plugin registry + profile config | all | todo |
-| Log mailer, radar diagnostics | A2X | `tracing` + debug overlay | dev | todo |
+| Widescreen, any resolution, HUD scaling | Refit `HUD`/`UI`/`Menus`, STA2WidescreenPatch | Bevy UI, resolution-independent (`sta64/src/ui`) | all | partial |
+| Startup modules, startup policy | A2X `startup_modules`, `startup_policy` | plugin registry (`sta64/src/plugins.rs`) + profile config | all | partial |
+| Log mailer, radar diagnostics | A2X | `tracing` + `sta64/src/diagnostics.rs` | dev | partial |
 
 ## Rendering
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| SOD loading, node hierarchy, animation timing | stock, Refit `a2fmt` | `a2fmt` + `sod_scene` → Bevy | wip |
-| Team colours, Borg `_b` textures, animated `_1.._9` | A2X `texture_variants`, `rgb_textures`, Refit | material system | todo |
-| DOT3 bump maps | A2X `amd_dot3_compat` | PBR normal maps | todo |
-| Texture variants and legacy texture paths | A2X `texture_variants`, A1 legacy textures | `sta_tex` | todo |
+| SOD loading, node hierarchy, animation timing | stock, Refit `a2fmt` | `a2fmt` + `sta64/src/render/model_scene` → Bevy | done |
+| Team colours, race-specific texture variants, animated texture frames | A2X `texture_variants`, `rgb_textures`, Refit | `sta64/src/render/textures`, `render/appearance` | partial |
+| DOT3 bump maps | A2X `amd_dot3_compat` | PBR normal maps (`sta_assets/src/model/pbr.rs`, `render/textures/pbr.rs`) | partial |
+| Texture variants and legacy texture paths | A2X `texture_variants`, A1 legacy textures | `sta64/src/render/textures` | partial |
 | Ownership-aware faction hull textures and faction-named model subtrees | A2X `texture_variants` | RND-33 `render::appearance` ([contract](HULL_CUSTOMIZATION.md)); live owning-seat metadata | wip: runtime verified; RND-35 adds mission unit/seat race overrides; native visual acceptance pending; existing Borg policy separate |
 | Authored subsystem destruction and reconstruction visuals | A2X `texture_variants` | RND-33; actual subsystem HP, no new combat damage/repair law | wip: runtime verified; native visual acceptance pending |
 | Surface-projected damage decals, selected-name registry images and optional registry lettering | A2X `nebula_renderer` keys; projection redesign requested by Tammy | RND-33 `render::decals`; authored hardpoint volumes, shared identity row | wip: runtime verified; native visual acceptance pending |
-| Nebula renderer | A2X `nebula_renderer` | volumetric nebula pass | todo |
-| Muzzle flashes, animated hardpoints | A2X | VFX + hardpoint animation | todo |
-| Shell display | A2X `shell_display` | shield-hit VFX | todo |
-| View distance | A2X `view_distance` | camera far plane, LOD | todo |
-| Sprite/emitter interpretation | Refit `render3d` | `sta_spr` + particles | todo |
-| Selection, fog of war rendering | Refit `render3d` | render passes | todo |
-| Modern post FX (opt-in) | Refit `postfx` | Bevy post-processing | todo |
+| Nebula renderer | A2X `nebula_renderer` | `sta64/src/render/nebula.rs`, `nebula.wesl` | done |
+| Muzzle flashes, animated hardpoints | A2X | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
+| Shell display | A2X `shell_display` | `render/fx/shield.rs`, `stock_shield_hits.rs`, `persistent_shields.rs` | done |
+| View distance | A2X `view_distance` | `render/lod_switch.rs`, `render/quality.rs` | partial |
+| Sprite/emitter interpretation | Refit `render3d` | `sta_assets/src/spr_anim.rs`, `render/sprites`, `render/particles.rs` | partial |
+| Selection, fog of war rendering | Refit `render3d` | `render/fog.rs`, `fog_gpu.rs`, `input/select.rs` | done |
+| Modern post FX (opt-in) | Refit `postfx` | `render/post.rs` | partial |
 
 ## UI and controls
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| **Front end = Refit's 3D menu scene**: a live map behind every menu (main view, per-campaign views with camera blends, Klingon group decloaking on its view, warp departure into the loading screen) | Refit `render3d/src/menu`, `menus/map.ini`, `ui/src/menus` | Bevy menu scene + UI panels over it; scene recipe in data | todo |
-| Refit screen layouts (main, single player, campaign/mission select, game setup, lobby, settings, saves, admiral's log, tech tree) and LCARS glass panel style | Refit `ui/src/menus/screens`, `ui/STYLE.md` | Bevy UI, per-race themes | todo |
+| **Front end = Refit's 3D menu scene**: a live map behind every menu (main view, per-campaign views with camera blends, Klingon group decloaking on its view, warp departure into the loading screen) | Refit `render3d/src/menu`, `menus/map.ini`, `ui/src/menus` | Bevy menu scene + UI panels over it; scene recipe in data (`sta64/src/frontend/scene`) | partial |
+| Refit screen layouts (main, single player, campaign/mission select, game setup, lobby, settings, saves, admiral's log, tech tree) and LCARS glass panel style | Refit `ui/src/menus/screens`, `ui/STYLE.md` | Bevy UI, per-race themes (`sta64/src/frontend/screens`, `ui/theme`) | partial |
 | Interactive pre-match deployment: rendered starting fleet, map preview, faction and settings, objectives and tips, progress, and manual entry at tick zero | STA64 | [Pre-match deployment](DEPLOYMENT.md) using the existing SOL director, loading state, and simulation gate | implemented for offline frontend launches |
-| cfg/spr-driven HUD, three info-panel heights | FO, Refit `ui` | data-driven UI | todo |
-| Build tooltips | A2X `build_tooltips` | UI | todo |
-| Command grid layout | Refit `grid` | UI | todo |
-| Camera controls | A2X `camera_controls`, Refit `qol` | RTS camera | todo |
-| Selection groups, command generation QoL | Refit `QOL` | input layer | todo |
-| Pay-on-queue rule | Refit `QOLRules` | sim rule flag | todo |
-| Edit menu, mission selector, Instant Action settings | A2X | front-end | todo |
-| Refit menus and yards UI | A2X `refit_menus`, `refit_yards` | UI + sim | todo |
-| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | localisation | todo |
-| Video (BIK intro/cutscenes) | A2X `video` | FFmpeg-backed player | todo |
+| cfg/spr-driven HUD, three info-panel heights | FO, Refit `ui` | data-driven UI (`sta_content/src/gui_cfg.rs`, `sta64/src/ui/hud`) | partial |
+| Build tooltips | A2X `build_tooltips` | UI (`sta64/src/ui`) | partial |
+| Command grid layout | Refit `grid` | `sta_content/src/button_slots.rs`, `ui/hud/commands.rs` | partial |
+| Camera controls | A2X `camera_controls`, Refit `qol` | RTS camera (`input/camera_tactical.rs`) | done |
+| Selection groups, command generation QoL | Refit `QOL` | input layer (`sta64/src/input`) | done |
+| Pay-on-queue rule | Refit `QOLRules` | `Features::pay_on_queue`, read by `sta_ai` and the production code | done |
+| Edit menu, mission selector, Instant Action settings | A2X | `sta64/src/frontend`, `sta64/src/editor` | partial |
+| Refit menus and yards UI | A2X `refit_menus`, `refit_yards` | `sta_sim/src/ship_upgrades.rs`, `ui/hud/module_yard.rs` | partial |
+| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | `sta_content/src/strings.rs`, `sta64/src/ui/i18n.rs` | partial |
+| Video (BIK intro/cutscenes) | A2X `video` | in-process Bink decoder (`sta_media`, `sta64/src/media`); no FFmpeg | done |
 
 ## Simulation
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| Weapons, damage controls, normal weapon tech | FOH, A2X `weapon_damage_controls`, `normal_weapon_tech` | combat | todo |
-| Point-defence cycles (numbered firing cycles) | FOH, A2X `point_defense_cycles` | combat | todo |
-| Fire arcs | A2X `fire_arcs` | combat | todo |
-| Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | defence | todo |
-| Energy systems | A2X `energy_systems` | ship systems | todo |
-| Turrets, linked hull turrets | A2X `turrets` | hardpoints | todo |
-| Team-change weapons | A2X | combat | todo |
-| Resources (data-driven, incl. biomatter, latinum, metal) | FO, A2X `resources` | economy | todo |
-| Officer capacity per profile | FO, A1 | economy | todo |
-| Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | production | todo |
-| Construction rig: deploy → weld → reveal | FO | production | todo |
-| Upgrade pods (to level 4), cocoon `EvolverClass` | A2X feature pack | production | todo |
-| Hybrid research station / yard | A2X hybrid build/runtime | production | todo |
-| Breeders, swarm system, infestation | A2X | species mechanics | todo |
-| Collective XP | A2X `collective_xp` | veterancy | todo |
-| Squadrons | A2X `squadrons` | unit groups | todo |
-| Station rotation | A2X `station_rotation` | movement | todo |
-| Wreckage | A2X `wreckage` | world | todo |
-| Craft identity | A2X `craft_identity` | units | todo |
-| Cheats | A2X `cheats` | dev/sandbox commands | todo |
-| A1 compatibility (classlabels, health model, fallbacks) | A2X `a1_compat`, `a1_fallbacks` | STA1 Classic profile | todo |
+| Weapons, damage controls, normal weapon tech | FOH, A2X `weapon_damage_controls`, `normal_weapon_tech` | `Features::weapon_damage_controls` (switch only); weapons, damage and shields in `sta_sim/src/combat` run regardless of it | partial |
+| Point-defence cycles (numbered firing cycles) | FOH, A2X `point_defense_cycles` | `sta_sim/src/combat/pd.rs` | done |
+| Fire arcs | A2X `fire_arcs` | `sta_sim/src/combat/weapons.rs` (`in_arc`, hardpoint arcs); the sim does not read `fire_arcs`, per-ODF switch is parsed only | partial |
+| Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | `sta_sim/src/world.rs` (`Shields::full` with `directional_shields`) | done |
+| Energy systems | A2X `energy_systems` | `Features::energy_systems` (switch only); point-defence energy is the separate `pd_energy` rule | partial |
+| Turrets, linked hull turrets | A2X `turrets` | `Features::turrets` (switch only in the sim); turret animation in `sta64/src/render/anim.rs` | partial |
+| Team-change weapons | A2X | `sta_sim/src/ownership.rs` (`team_change_weapons`) | done |
+| Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial |
+| Officer capacity per profile | FO, A1 | `Features::officer_capacity` (switch only); crew accounting in `sta_sim/src/attrs.rs`, `recrew.rs` | partial |
+| Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | `Features::multi_yard_builds` (switch only); `sta_sim/src/production` | partial |
+| Construction rig: deploy → weld → reveal | FO | `Features::construction_rigs` (switch only) | partial |
+| Upgrade pods (to level 4), cocoon upgrade class | A2X feature pack | `sta_sim/src/ship_upgrades.rs`; `Features::upgrade_pods` is switch only | partial |
+| Hybrid research station / yard | A2X hybrid build/runtime | `Features::hybrid_yards` (switch only) | partial |
+| Breeders, swarm system, infestation | A2X | `Features::breeders` (switch only) | todo |
+| Collective XP | A2X `collective_xp` | `Features::collective_xp` (switch only); ranks in `sta_sim/src/ranks.rs` | partial |
+| Squadrons | A2X `squadrons` | `Features::squadrons` (switch only) | todo |
+| Station rotation | A2X `station_rotation` | `Features::station_rotation` (switch only) | todo |
+| Wreckage | A2X `wreckage` | `Features::wreckage` (switch only) | todo |
+| Craft identity | A2X `craft_identity` | `Features::craft_identity` (switch only) | todo |
+| Cheats | A2X `cheats` | `sta64/src/cheats`, `sta_mission/src/cheat.rs`; not gated by `Features::cheats` | done |
+| A1 compatibility (classlabels, health model, fallbacks) | A2X `a1_compat`, `a1_fallbacks` | `Features::a1_compat`, read widely in `sta_sim`, `sta64` and `sta_content` | partial |
 
 ## Content and scripting
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| FO Lua mission scripting (MMM, `mmm_loader.dll`) | FO, A2X `missions` | integrated MMM Lua runtime, see [MISSIONS.md](MISSIONS.md) | todo |
+| FO Lua mission scripting (MMM, `mmm_loader.dll`) | FO, A2X `missions` | integrated MMM Lua runtime (`sta_mission`), see [MISSIONS.md](MISSIONS.md) | partial |
 | Stock DLL missions (`*R.drl` / `*S.dsl`) | stock | not loadable natively; Lua conversion or silent fallback | design |
-| SOL maps | A2X `sol_maps` | map loader | todo |
+| SOL maps | A2X `sol_maps` | map loader (`sta_content/src/map.rs`) | partial |
 | BZN maps | stock | `sta_bzn` | partial: A2 text/binary, known A1 binary bodies and selected-MDF/precise-path starts; graphical/gameplay acceptance pending ([scope](A1_BZN_SUPPORT.md)) |
 | M3D (Star Trek: Legacy) models; child-mod M3D overrides parent SOD | A2X `m3d` (`modules/A2FOM3D`) | `sta_assets::m3d` → shared model, no SOD conversion | done |
-| Scene command vocabulary, event marks | Refit `Scene.asi` | headless scenario tests | todo |
+| Scene command vocabulary, event marks | Refit `Scene.asi` | `sta_testkit`, `sta_bench` scenarios | partial |
 
 ## Multiplayer
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| Internet play without DirectPlay | Refit `Online` | native lockstep relay (new protocol) | todo |
+| Internet play without DirectPlay | Refit `Online` | native lockstep (`sta_net`) | partial |
 
 Not a goal: wire compatibility with stock Armada II or FO multiplayer.

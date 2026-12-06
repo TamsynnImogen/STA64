@@ -1,5 +1,7 @@
 # Playable races
 
+Status: implemented in `sta_content::race::skirmish_races` (`crates/sta_content/src/race.rs`), used by the setup picker (`sta64/src/frontend/screens/data.rs`) and direct launch (`sta64/src/game/mod.rs`).
+
 Instant Action uses the race ODFs referenced by the effective `races.odf`.
 A resolved, nonnegative integer `instantActionSlot` makes that race eligible;
 zero is a valid slot. Choices follow slot order. A unit's `race` string alone

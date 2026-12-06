@@ -1,5 +1,7 @@
 # Transactional objective reload completion policy
 
+Status: implemented and merged (#311 is closed). `load_with_completion` is in `crates/sta_mission/src/api/objectives.rs`, and the A2 file-loading adapter now calls it with its explicit boolean (`api/a2/objectives.rs`). The sentence below that the adapter is future work is out of date; the contract text is kept as written.
+
 Pre-code private-helper seam for the remaining A2 objective-file adapter, tracked
 in #311 under the unfinished LUA-05 work. Based on main `14ce742`, independently of
 the open objective-completion #310 and map-confinement #309. This seam introduces
@@ -91,7 +93,7 @@ cargo-ndk/NDK 29 API 26 pass. Root loader formatting uses its existing
 120-column style through stdin without traversing unrelated test modules; the
 new tests use default Rust formatting. Diff checks pass.
 
-This does not implement the A2 file callable or change its inventory status.
+The A2 file callable was added afterwards and calls this helper.
 The existing Lua load's exact arity, zero return values, reset default, stale
 handle behavior and missing-asset diagnostic are covered by regressions. No
 new APK or runtime acceptance is implied by the library check.

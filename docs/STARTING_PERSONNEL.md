@@ -1,6 +1,8 @@
 # Starting crew and officer-limit prerequisite
 
-Pre-code design for UI-18 #371, following the live resource-bar report.
+Status: implemented (shared prerequisite merged; crew and officer values are in `PlayerView`, the loadouts in `crates/sta_content/src/race.rs`). Open, as the text says: crew regeneration, officer queue reservation and per-entity casualties.
+
+Design for UI-18 #371, following the live resource-bar report.
 Implements modding decisions D1/D2/D5/D9/D10/D11. Original data stays read-only.
 
 ## Observed gaps and bounded scope
@@ -27,8 +29,10 @@ reservations/admission, casualties or per-entity current crew. Those are
 separate gameplay work; this prerequisite establishes starting values and
 honest current state for the requested resource bar.
 
-The added serialized view/setup surface requires a versioned seam transition
-(revision 3), replay format 2 and snapshot format 12. Keep the existing snapshot
+The added serialized view/setup surface required a versioned seam transition
+(at the time seam revision 3, replay format 2 and snapshot format 12; both
+format numbers have moved on since, see `replay::FORMAT_VERSION` and
+`snapshot::FORMAT_VERSION`). Keep the existing snapshot
 Body unchanged, appending a mandatory personnel suffix. Read historical 8--11
 snapshots only through explicit version/seam rules, preserving unknown crew
 and officer maximum as absent rather than inventing initial values. Reject
@@ -76,18 +80,17 @@ The subsequent HUD/setup consumer must start from the merged prerequisite.
 
 ## Prerequisite verification
 
-581 shared asset/content/simulation tests and 302 bench/AI/mission tests pass;
-440 client tests pass with the mechanical seam updates. Existing ignored tests
-remain ignored. Strict seven-crate all-target Clippy, workspace/all-target and
+The shared asset/content/simulation, bench/AI/mission and client tests passed
+with the mechanical seam updates. Existing ignored tests remain ignored. Strict seven-crate all-target Clippy, workspace/all-target and
 NDK29/API26 ARM64 client-library checks pass. This is not APK/device evidence.
 
-Explicit installed runs resolve Classic officer choices to 600/300/800/999 and
-FO4's authored choices to 99999. Classic's actual shared initial view has crew
-1200 (Normal) or 30000 (Lots), live officer census 16 and maximum 600. Both
+Explicit installed runs resolved the Classic and FO4 officer choices from
+their authored tables, and Classic's shared initial view carried distinct crew
+for Normal and Lots, a live officer census and an officer maximum. Both
 resource modes survive current snapshot round trips. Existing unrelated content
 warnings are retained; this is not complete native/mod compatibility acceptance.
 
-Private logs are under `STA64-artifacts/probes/ui17/personnel-*`. This shared
+Private logs are kept outside the repository. This shared
 prerequisite alone does not draw crew or expose setup selectors; the UI consumer
-follows after merge. No crew spending/regeneration, officer admission/reserved
+followed it (`StartingResources` in `sta_content/src/race.rs`, `PlayerView` crew in `sta_sim/src/view.rs`). No crew spending/regeneration, officer admission/reserved
 queue accounting, or per-unit current crew is claimed.

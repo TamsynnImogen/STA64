@@ -1,5 +1,7 @@
 # Station build queue limits (SIM-20)
 
+Status: implemented (SIM-20, #267): `Profile::build_queue_limit` and `BuildDef::queue_limit` in `sta_content`, `ContentDb::build_queue_limit`, admission in `crates/sta_sim/src/production/mod.rs`. Not done: the 100-job logical queue and grouped queue UI.
+
 ## Status and evidence
 
 The implementation decision was committed before core changes. Issue #267
@@ -21,13 +23,13 @@ logical sidecar, grouping UI or hook detection.
 
 ## Resolved rule
 
-Use profile defaults of five for Sta1Classic, ten for Sta2Classic and Fo4, and
+Use profile defaults of five for Sta1Classic, ten for Sta2Classic, Fo3, Fo4 and FleetOps4, and
 five for Native (retaining STA64's existing native-content policy). An additive
 BuildDef.queue_limit: Option<u32> stores an authored override; absence selects
 the profile default. Keep numeric policy out of the Boolean Features switches.
-A ContentDb accessor resolves the effective limit for a producer.
-The old public QUEUE_MAX constant remains as a deprecated five-job fallback
-for downstream source compatibility; admission no longer consults it.
+`ContentDb::build_queue_limit` resolves the effective limit for a producer.
+The old public QUEUE_MAX constant remains as a five-job constant (`sta_sim::production::QUEUE_MAX`);
+admission uses the resolved limit, not the constant.
 
 All profiles may author the STA64-owned unit ODF key STA64_queueLimit:
 
@@ -75,9 +77,8 @@ separate acceptance work.
 ## Recorded headless validation
 
 After merging main's construction-site and upfront-affordability changes,
-the six affected/shared/consumer crates report 934 passing Rust tests, zero
-failures, ten intentionally ignored private installed-content probes and one
-ignored client documentation example. This includes the genuine v8 mining
+the affected, shared and consumer crates passed their Rust tests, with the
+private installed-content probes ignored. This includes the genuine v8 mining
 fixture continuation, long-queue snapshot continuation/content mismatch,
 existing replay checks and the new capacity boundaries. Strict all-targets
 Clippy for those crates and the workspace all-targets check pass. Cargo's

@@ -1,5 +1,7 @@
 # JSON5 content (CON-04)
 
+Status: implemented in `crates/sta_content/src/json5.rs` (`load_dir`, `load_map_str`, `save_map`); fixtures in `fixtures/content/`.
+
 `sta_content::json5` loads unit and weapon definitions written as JSON5. There
 is no JSON5 data model of our own: a content file is a set of **ODFs** in JSON5
 syntax, with the games' own keys and units, and it goes through the same loader
@@ -59,9 +61,9 @@ existing ODF key or an `STA64_` extension in the style of `STA64_queueLimit`.
 
 | Key | Where | Meaning |
 |---|---|---|
-| `miner` | unit | Existing key. When present it decides whether the unit mines (`UnitDef::mines`): stock `freight.odf` says `miner = 1`, the Data Miner (`fdata.odf`, class `freighter`) says `miner = 0`. Without it a `freighter` mines. |
+| `miner` | unit | Existing key. When present it decides whether the unit mines (`UnitDef::mines`): `miner = 1` makes a unit mine, `miner = 0` stops a freighter-class unit from mining. Without it a `freighter` mines. |
 | `eventAttack` | unit | Existing key. Fills the attack acknowledgement sound. |
-| `STA64_fireArc<N>` | unit | Half-width in radians of the fire arc of weapon slot `N` on this unit only. Stock ODFs limit a weapon wherever it is mounted (`restrictFireArc`, `fireArc`); `fake::db()` limits one beam on two units and not on a third. Wins over the weapon's own arc. |
+| `STA64_fireArc<N>` | unit | Half-width in radians of the fire arc of weapon slot `N` on this unit only. Original ODFs limit a weapon wherever it is mounted (`restrictFireArc`, `fireArc`); `fake::db()` limits one beam on two units and not on a third. Wins over the weapon's own arc. |
 | `STA64_duration` | weapon | Seconds the weapon stays active, when its ordnance gives no `lifespan` (point defence). Overrides the ordnance's `lifespan`. |
 
 Not expressible, and not hashed, so not in the fixtures: the explosion sound
