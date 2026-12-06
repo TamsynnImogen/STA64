@@ -44,6 +44,10 @@ impl Sim {
         let Some((_, w, rule)) = weapon_at_with(db, source_def, channel.slot, self.specials.assimilated(source.id)) else {
             return false;
         };
+        let reach = match rule.effect {
+            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => tow * Fixed::from_int(5) / Fixed::from_int(2),
+            _ => w.range,
+        };
         if w.key != channel.weapon
             || channel.holding != matches!(rule.effect, A2Effect::HoldingBeam { .. })
             || source.owner != channel.owner
@@ -62,6 +66,7 @@ impl Sim {
                 &source,
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
+                reach,
             )
             || self.assimilation_refused(rule, channel.target)
         {

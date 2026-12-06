@@ -133,6 +133,18 @@ fn weapon_at_with<'a>(
     Some((mount, w, w.a2_special?))
 }
 
+fn terrain_artillery(weapon: &WeaponDef, rule: A2SpecialDef) -> bool {
+    weapon.fleet_policy.terrain_only && matches!(rule.effect, A2Effect::FleetOps(ability)
+        if ability.kind == sta_content::def::FleetSpecialKind::TerrainArtillery)
+}
+
+/// A CannonImp terrain weapon accepts either an aim point or a live entity.
+pub fn a2_special_can_snap_to_entity(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    view.unit(unit).and_then(|u| db.unit(u.def))
+        .and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)))
+        .is_some_and(|(_, weapon, rule)| terrain_artillery(weapon, rule))
+}
+
 fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation) -> bool {
     use sta_content::stock_special::Beam;
     if let A2Effect::Stock(StockSpecial::Beam { effect, .. }) = rule.effect {
@@ -200,6 +212,7 @@ fn target_ok(
     caster: &Entity,
     target: &Entity,
     dip: Diplomacy<'_>,
+    reach: Fixed,
 ) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
@@ -209,7 +222,7 @@ fn target_ok(
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
-        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, w.range))
+        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, reach))
 }
 
 /// Whether the mounted Armada II special meets its current tech requirement.
@@ -261,6 +274,17 @@ pub fn a2_special_target_ok(
     };
     let Some((_, w, rule)) = db.unit(u.def).and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
+    };
+    let target = if terrain_artillery(w, rule) && let Target::Entity(id) = target {
+        let Some(target) = view.unit(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
+            return false;
+        };
+        if !view.visibility.is_empty() && !view.visible_to(u.owner).iter().any(|t| t.id == id) {
+            return false;
+        }
+        Target::Point(target.pos)
+    } else {
+        target
     };
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
@@ -593,6 +617,28 @@ impl Sim {
         {
             return Some(false);
         }
+        // CannonImp stores the selected entity's world position at firing
+        // and clears its entity target before creating the position ordnance.
+        let target = if terrain_artillery(w, rule) && let Target::Entity(id) = target {
+            let Some(target) = self.units.get(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
+                return Some(false);
+            };
+            if player.is_player() && !self.players.is_empty() {
+                let shared = crate::sensors::compute_memo(
+                    &mut self.nav.sight, &self.units, Some(db), Diplomacy::new(&self.players, &self.relations),
+                    &self.specials, &self.subsystems, self.clock,
+                ).shared;
+                if self.wormhole_transit.is_stuffed(id)
+                    || db.unit(target.def).is_some_and(EntityKind::hidden)
+                    || !shared.iter().any(|(owner, ids)| *owner == player && ids.binary_search(&id).is_ok())
+                {
+                    return Some(false);
+                }
+            }
+            Target::Point(target.pos)
+        } else {
+            target
+        };
         if let Some(result) = self.cancel_federation(id, slot, target) {
             return Some(result);
         }
@@ -663,7 +709,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip) && !self.assimilation_refused(rule, t.id))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, w.range) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -760,7 +806,7 @@ impl Sim {
                 let mut targets: Vec<_> = self
                     .units
                     .iter()
-                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip))
+                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip, w.range))
                     .map(|t| (flat(at, t.pos).1, t.id))
                     .collect();
                 targets.sort_unstable();
@@ -819,6 +865,13 @@ impl Sim {
                     A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { time }, .. }) => time,
                     _ => 0,
                 };
+                // TractorBeam::Simulate keeps an established flag tow active
+                // while its owner and target remain valid and within tow range.
+                let until = if matches!(rule.effect, A2Effect::TractorBeam(_)) && self.is_match_flag(target) {
+                    Tick::MAX
+                } else {
+                    expires
+                };
                 self.specials.a2.channels.push(channel::Channel {
                     source: id,
                     owner: caster.owner,
@@ -826,7 +879,7 @@ impl Sim {
                     weapon: w.key,
                     slot,
                     holding: matches!(rule.effect, A2Effect::HoldingBeam { .. }),
-                    until: expires,
+                    until,
                     next_pulse: self.clock.saturating_add(delay),
                 });
             } else {
@@ -890,8 +943,20 @@ impl Sim {
         if crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger) {
             return self.is_derelict(target) == Some(true);
         }
-        matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
+        self.is_match_flag(target)
+            || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
+    }
+
+    pub(crate) fn active_tractor_for(&self, db: &ContentDb, target: EntityId) -> Option<(EntityId, u8)> {
+        self.specials.a2.channels.iter().find(|channel| {
+            channel.target == target && db.weapon(channel.weapon).and_then(|w| w.a2_special)
+                .is_some_and(|rule| matches!(rule.effect, A2Effect::TractorBeam(_)))
+        }).map(|channel| (channel.source, channel.slot))
+    }
+
+    pub(crate) fn release_tractor(&mut self, source: EntityId, slot: u8) {
+        self.specials.a2.channels.retain(|channel| channel.source != source || channel.slot != slot);
     }
 
     fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {

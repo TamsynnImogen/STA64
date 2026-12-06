@@ -22,6 +22,8 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0, 0,       // 83: colony pod flights and landing craft
     1, 1, 100,  // 84: Ferengi policy
     0,          // 85: Collect Latinum match rules
+    0,          // 86: Capture the Flag state
+    0,          // 87: Colonize Planets state
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

@@ -82,6 +82,8 @@ pub enum MapObjective {
     #[default]
     ToTheDeath,
     CollectLatinum { goal: Fixed },
+    CaptureTheFlag,
+    ColonizePlanets,
 }
 
 /// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
@@ -509,13 +511,18 @@ impl MapDef {
         let text = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         map.label = text(&m.description);
         map.mission = m.scripts.iter().find_map(|s| text(s));
-        if db.profile() == crate::Profile::Sta2Classic
-            && m.mission_type.trim().eq_ignore_ascii_case("mp-collect_latinum")
-        {
-            let authored = m.latinum_goal.filter(|v| v.is_finite() && *v > 0.0);
-            let goal = Fixed::from_f64(f64::from(authored.unwrap_or(15_000.0)));
-            if goal > Fixed::ZERO {
-                map.objective = MapObjective::CollectLatinum { goal };
+        if db.profile() == crate::Profile::Sta2Classic {
+            let kind = m.mission_type.trim();
+            if kind.eq_ignore_ascii_case("mp-collect_latinum") {
+                let authored = m.latinum_goal.filter(|v| v.is_finite() && *v > 0.0);
+                let goal = Fixed::from_f64(f64::from(authored.unwrap_or(15_000.0)));
+                if goal > Fixed::ZERO {
+                    map.objective = MapObjective::CollectLatinum { goal };
+                }
+            } else if kind.eq_ignore_ascii_case("mp-ctf") {
+                map.objective = MapObjective::CaptureTheFlag;
+            } else if kind.eq_ignore_ascii_case("mp-colonize_planets") {
+                map.objective = MapObjective::ColonizePlanets;
             }
         }
 

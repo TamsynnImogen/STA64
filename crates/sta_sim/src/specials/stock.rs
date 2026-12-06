@@ -528,7 +528,7 @@ impl Sim {
                     .iter()
                     .filter(|u| u.kind == EntityKind::Craft && u.id != caster.id)
                 {
-                    if target_ok(db, weapon, rule, caster, unit, dip) {
+                    if target_ok(db, weapon, rule, caster, unit, dip, weapon.range) {
                         let (dir, distance) = flat(caster.pos, unit.pos);
                         if distance == Fixed::ZERO
                             || dir.0 * direction.0 + dir.1 * direction.1 >= cos

@@ -1143,7 +1143,13 @@ impl Weapons {
                     let mut reload = if let Some(cycle) = cannon {
                         let jitter = !w.ignore_shot_delay_effects;
                         let factor = if jitter { crew * upgrade } else { crew };
-                        self.cannon_cycles.entry((u.id, i as u8)).or_default().shot(tick, cycle, jitter, factor, rng)
+                        let progress = self.cannon_cycles.entry((u.id, i as u8)).or_default();
+                        if w.fleet_policy.shift_hardpoint && progress.reset_at.is_some_and(|reset| tick >= reset) {
+                            events.push(SimEvent::CannonMuzzleReset {
+                                shooter: u.id, weapon: w.key, hardpoint: i as u8,
+                            });
+                        }
+                        progress.shot(tick, cycle, jitter, factor, rng)
                     } else if stock_upgrades && upgrade != Fixed::ONE {
                         shot_reload(timing, w, crew * upgrade, rng)
                     } else {

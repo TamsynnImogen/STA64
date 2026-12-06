@@ -93,6 +93,8 @@ impl Sim {
             placed.push(Some(id));
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
+        sim.spawn_match_flags(s);
+        sim.init_planet_majority(s);
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         (sim, warnings)

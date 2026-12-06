@@ -50,13 +50,20 @@ impl MapEntry {
     }
 
     pub(crate) fn objective_label(&self, strings: Option<&Strings>) -> Option<String> {
-        let sta_content::MapObjective::CollectLatinum { goal } = self.def.objective else { return None };
+        use sta_content::MapObjective;
         let text = |key: &str, fallback: &str| {
             strings.map(|s| s.game_text(key)).filter(|value| *value != key).unwrap_or(fallback).to_owned()
         };
-        let prefix = text("GT_COLLECT_LATINUM_LHS", "Collect ");
-        let suffix = text("GT_COLLECT_LATINUM_RHS", " Latinum.");
-        Some(format!("{prefix}{}{suffix}", goal.to_f32()))
+        match self.def.objective {
+            MapObjective::ToTheDeath => None,
+            MapObjective::CollectLatinum { goal } => {
+                let prefix = text("GT_COLLECT_LATINUM_LHS", "Collect ");
+                let suffix = text("GT_COLLECT_LATINUM_RHS", " Latinum.");
+                Some(format!("{prefix}{}{suffix}", goal.to_f32()))
+            }
+            MapObjective::CaptureTheFlag => Some(text("GT_CAPTURE_DERELICT_OBJECTIVES", "Tow enemy flags to your starbase.")),
+            MapObjective::ColonizePlanets => Some(text("GT_COLONIZE_PLANETS_OBJECTIVES", "Colonize more than half the planets.")),
+        }
     }
 
     /// Playable starts ordered by their authored slot IDs.
@@ -131,8 +138,8 @@ impl ScreenData {
 
     pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
         let mut races = self.races();
-        if self.maps.get(row).is_some_and(|m| matches!(m.def.objective, sta_content::MapObjective::CollectLatinum { .. })) {
-            races.retain(|name| self.races.can_play_collect_latinum(name));
+        if let Some(map) = self.maps.get(row) {
+            races.retain(|name| self.races.can_play_objective(name, map.def.objective));
         }
         races
     }
@@ -404,7 +411,7 @@ impl SetupDraft {
             });
         }
         let races = data.races_for_map(self.map);
-        let restrict_sides = data.maps.get(self.map).is_some_and(|m| matches!(m.def.objective, sta_content::MapObjective::CollectLatinum { .. }));
+        let restrict_sides = data.maps.get(self.map).is_some_and(|m| m.def.objective != sta_content::MapObjective::ToTheDeath);
         for seat in &mut self.seats {
             seat.team %= slots as u8;
             if restrict_sides && !seat.race.is_empty() && !races.iter().any(|race| race.eq_ignore_ascii_case(&seat.race)) {

@@ -39,6 +39,12 @@ pub struct WorldView {
     pub players: Vec<PlayerView>,
     #[serde(default)]
     pub collect_latinum: Option<crate::victory::CollectLatinum>,
+    /// Active Capture the Flag objectives, by owning seat.
+    #[serde(default)]
+    pub match_flags: Vec<(PlayerId, EntityId)>,
+    /// The stock Colonize Planets objective and the result once decided.
+    #[serde(default)]
+    pub planet_majority: Option<crate::victory::PlanetMajority>,
     /// Construction counts for XML technology limits, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,

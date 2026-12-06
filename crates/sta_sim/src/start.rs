@@ -53,7 +53,7 @@ impl Sim {
                     }
                 }
             }
-            let loadout = races.loadout_with_mode(&s.content, &p.race, s.options.starting_resources);
+            let loadout = match_loadout(s, races, &p.race);
             sim.place_start(p.id, start, &loadout);
             let a1 = s.content.a1_officers();
             let limit = (!a1).then(|| s.content.rules().officer_limit(s.options.officer_limit as usize))
@@ -77,6 +77,24 @@ impl Sim {
     }
 }
 
+fn match_loadout(setup: &GameSetup, races: &Races, race: &str) -> sta_content::Loadout {
+    let mut loadout = races.loadout_with_mode(&setup.content, race, setup.options.starting_resources);
+    if setup.content.profile() == sta_content::Profile::Sta2Classic
+        && setup.map.objective == sta_content::MapObjective::CaptureTheFlag
+        && let Some(units) = races.ctf_units(race)
+    {
+        let resolve = |name: &str| setup.content.key(name).filter(|&key| setup.content.unit(key).is_some());
+        // The stock GOG mount omits the ctf_ variants. Use the corresponding
+        // ordinary hulls while preserving the authored composition and order.
+        if let Some(resolved) = units.iter().map(|name| {
+            resolve(name).or_else(|| name.strip_prefix("ctf_").and_then(resolve))
+        }).collect::<Option<Vec<_>>>() {
+            loadout.units = resolved;
+        }
+    }
+    loadout
+}
+
 /// A portable hash of what [`Sim::from_setup_with_starts`] would give each
 /// seat of `s` from `races`: per seat that has a start on the map, the seat
 /// id, the resolved units (by content name, in spawn order), the stock and the
@@ -95,7 +113,7 @@ pub fn loadouts_hash(s: &GameSetup, races: &Races) -> u64 {
         if s.map.start_for(p.id.0).is_none() {
             continue;
         }
-        let loadout = races.loadout_with_mode(&s.content, &p.race, s.options.starting_resources);
+        let loadout = match_loadout(s, races, &p.race);
         eat(&mut h, &[p.id.0]);
         eat(&mut h, &(loadout.units.len() as u32).to_le_bytes());
         for &key in &loadout.units {

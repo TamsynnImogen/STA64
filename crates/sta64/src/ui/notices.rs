@@ -319,6 +319,7 @@ fn events_to_notices(
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    strings: Option<Res<super::i18n::Strings>>,
     mut out: MessageWriter<Notice>,
 ) {
     // A cineractive shows no log: what the script does during it (replacing the
@@ -334,7 +335,31 @@ fn events_to_notices(
         Some((u.owner, name_of(db.as_deref(), u)))
     };
     for m in events.read() {
-        if let Some(n) = notice_for(&m.0, link.player(), lookup) {
+        let me = link.player();
+        let flag_notice = match m.0 {
+            SimEvent::FlagCaptured { owner, .. } if owner == me =>
+                Some((Severity::Bad, "EVENTS_FLAG_CAPTURED", "Your flag was captured!")),
+            SimEvent::FlagCaptured { by, .. } if by == me =>
+                Some((Severity::Good, "EVENTS_FLAG_CAPTURED_ENEMY", "You captured an enemy flag!")),
+            SimEvent::FlagCaptured { .. } =>
+                Some((Severity::Info, "EVENTS_FLAG_CAPTURED_GENERIC", "A flag was captured!")),
+            SimEvent::FlagRecovered { owner } if owner == me =>
+                Some((Severity::Good, "EVENTS_FLAG_RETURNED", "Your flag was returned.")),
+            SimEvent::FlagRecovered { .. } =>
+                Some((Severity::Info, "EVENTS_FLAG_RETURNED_GENERIC", "A flag was returned.")),
+            SimEvent::FlagTowChanged { owner, towing: true, .. } if owner == me =>
+                Some((Severity::Warn, "GT_Flag_Being_Towed", "Your flag is being towed!")),
+            SimEvent::FlagTowChanged { tug, towing: true, .. } if tug == me =>
+                Some((Severity::Good, "EVENTS_FLAG_RETURN_TO_BASE", "Return the enemy flag to your starbase.")),
+            SimEvent::FlagTowChanged { tug, towing: false, .. } if tug == me =>
+                Some((Severity::Warn, "EVENTS_FLAG_DROPPED_ENEMY", "You dropped an enemy flag.")),
+            _ => None,
+        };
+        if let Some((severity, key, fallback)) = flag_notice {
+            let text = strings.as_deref().map(|table| table.game_text(key))
+                .filter(|text| *text != key).unwrap_or(fallback);
+            out.write(Notice::new(severity, text));
+        } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
     }

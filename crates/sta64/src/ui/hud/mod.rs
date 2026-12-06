@@ -1254,7 +1254,15 @@ fn target_order(
             let kind = commands::shared(feed).specials.into_iter().find(|(s, _)| *s == slot)?.1;
             let at = match kind {
                 sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Stasis) => Target::Point(point?),
-                sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => Target::Point(point?),
+                sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => {
+                    if let Some(target) = target && feed.content.as_deref().is_some_and(|db| {
+                        ids.iter().all(|&id| sta_sim::specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot))
+                    }) {
+                        Target::Entity(target)
+                    } else {
+                        Target::Point(point?)
+                    }
+                }
                 sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam) => {
                     let id = target?;
                     let u = feed.view.unit(id)?;

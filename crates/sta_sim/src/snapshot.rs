@@ -133,7 +133,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 83 appends stock Armada II colony pods in flight and ships descending to a planet.
 /// Format 84 appends the Ferengi mission switches and the remaining marauder pool.
 /// Format 85 appends the map's Collect Latinum rules and latched result.
-pub const FORMAT_VERSION: u16 = 85;
+/// Format 86 appends flags and recovery positions for Capture the Flag.
+pub const FORMAT_VERSION: u16 = 87;
+const PRE_PLANET_MAJORITY_FORMAT: u16 = 86;
+const PRE_CAPTURE_FLAG_FORMAT: u16 = 85;
 const PRE_COLLECT_LATINUM_FORMAT: u16 = 84;
 const PRE_FERENGI_POLICY_FORMAT: u16 = 83;
 const PRE_COLONY_FLIGHT_FORMAT: u16 = 82;
@@ -252,7 +255,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -736,6 +739,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(self.colonies.flight_record()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.ferengi.policy).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.collect_latinum).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.match_flags).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.planet_majority).expect("snapshot serialises"));
         out
     }
 
@@ -1032,6 +1037,17 @@ impl Sim {
             } else {
                 (None, rest)
             };
+        let (match_flags, rest) = if format > PRE_CAPTURE_FLAG_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (planet_majority, rest): (Option<crate::victory::PlanetMajority>, _) =
+            if format > PRE_PLANET_MAJORITY_FORMAT {
+                postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+            } else {
+                (None, rest)
+            };
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1299,6 +1315,8 @@ impl Sim {
             production,
             victory: crate::victory::Victory::from_rec(&b.victory),
             collect_latinum,
+            match_flags,
+            planet_majority,
             specials,
             autonomy,
             approach_warp,
@@ -1336,6 +1354,14 @@ impl Sim {
             wormhole_transit: Default::default(),
             belts: Default::default(),
         };
+        if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
+            return Err(corrupt("invalid Capture the Flag state"));
+        }
+        if sim.planet_majority.as_ref().is_some_and(|mode| {
+            !mode.valid(&sim) || sim.collect_latinum.is_some() || !sim.match_flags.is_empty()
+        }) {
+            return Err(corrupt("invalid Colonize Planets state"));
+        }
         if let Some(record) = belts {
             sim.belts = crate::belts::Belts::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }

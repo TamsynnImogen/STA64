@@ -16,6 +16,8 @@
 //!
 //! Stock Armada II's Collect Latinum maps also end when a team's combined
 //! available Latinum reaches the amount in its map metadata.
+//! Colonize Planets maps end when a team owns a majority of the playable
+//! planets present at map load.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +25,43 @@ use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv};
 use serde::{Deserialize, Serialize};
 use crate::relations::Diplomacy;
-use sta_core::{Fixed, PlayerId, TeamId};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId};
+
+/// The set of planets the match started with and its first majority result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanetMajority {
+    planets: Vec<EntityId>,
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl PlanetMajority {
+    pub fn required(&self) -> usize {
+        self.planets.len() / 2 + 1
+    }
+
+    pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
+        sim.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            && self.planets.windows(2).all(|pair| pair[0] < pair[1])
+            && self.planets.iter().all(|id| *id != EntityId::NONE && *id < sim.units.next_id())
+            && self.winners.as_ref().is_none_or(|winners| {
+                !winners.is_empty() && winners.windows(2).all(|pair| pair[0] < pair[1])
+                    && winners.iter().all(|p| sim.players.iter().any(|(id, _)| p == id))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("colonize planets");
+        h.u64(self.planets.len() as u64);
+        for planet in &self.planets {
+            h.u64(u64::from(planet.0));
+        }
+        let winners = self.winners.as_deref().unwrap_or_default();
+        h.u64(winners.len() as u64);
+        for winner in winners {
+            h.u64(u64::from(winner.0));
+        }
+    }
+}
 
 /// A map-authored Collect Latinum game. The first result is permanent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,9 +153,14 @@ impl Victory {
             if self.is_eliminated(p) || Self::has_assets(units, db, p, &previous) {
                 continue;
             }
-            let at = self.eliminated.binary_search(&p).unwrap_err();
-            self.eliminated.insert(at, p);
-            events.push(SimEvent::PlayerEliminated { player: p });
+            self.eliminate(p, events);
+        }
+    }
+
+    pub(crate) fn eliminate(&mut self, player: PlayerId, events: &mut Vec<SimEvent>) {
+        if let Err(at) = self.eliminated.binary_search(&player) {
+            self.eliminated.insert(at, player);
+            events.push(SimEvent::PlayerEliminated { player });
         }
     }
 
@@ -168,7 +211,40 @@ impl crate::Sim {
         if let Some(winners) = self.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref()) {
             return Some(winners.clone());
         }
+        if let Some(winners) = self.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
+    }
+
+    pub(crate) fn init_planet_majority(&mut self, setup: &crate::setup::GameSetup) {
+        if setup.content.profile() == sta_content::Profile::Sta2Classic
+            && setup.map.objective == sta_content::MapObjective::ColonizePlanets
+        {
+            let planets = self.units.iter().filter(|unit| {
+                setup.content.unit(unit.def).is_some_and(|def| def.planet_colonizable)
+            }).map(|unit| unit.id).collect();
+            self.planet_majority = Some(PlanetMajority { planets, winners: None });
+        }
+    }
+
+    pub(crate) fn check_planet_majority(&mut self) {
+        let Some(mode) = self.planet_majority.as_mut().filter(|mode| mode.winners.is_none()) else { return };
+        let mut totals = BTreeMap::<TeamId, usize>::new();
+        for planet in mode.planets.iter().filter_map(|&id| self.units.get(id))
+            .filter(|unit| !unit.flags.contains(crate::view::UnitFlags::DYING))
+        {
+            let Some((_, team)) = self.players.iter().find(|&&(p, _)| p == planet.owner) else { continue };
+            if self.victory.is_eliminated(planet.owner) { continue; }
+            let count = totals.entry(*team).or_default();
+            *count += 1;
+            if *count >= mode.required() {
+                mode.winners = Some(self.players.iter().filter_map(|&(p, t)| {
+                    (t == *team && !self.victory.is_eliminated(p)).then_some(p)
+                }).collect());
+                break;
+            }
+        }
     }
 
     pub(crate) fn check_collect_latinum(&mut self) {

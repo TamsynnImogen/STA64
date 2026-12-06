@@ -85,7 +85,8 @@ pub fn seats(map: &MapDef, cfg: &SkirmishCfg, races: &Races, db: &ContentDb) -> 
     }
     let opponent_slot = *slots.iter().find(|&&s| s != cfg.seat).expect("two slots");
 
-    let available = sta_content::race::skirmish_races(races, db);
+    let mut available = sta_content::race::skirmish_races(races, db);
+    available.retain(|name| races.can_play_objective(name, map.objective));
     if available.is_empty() {
         return Err("this install has no playable races declared for Instant Action".into());
     }
@@ -96,7 +97,8 @@ pub fn seats(map: &MapDef, cfg: &SkirmishCfg, races: &Races, db: &ContentDb) -> 
                 return name.clone();
             }
             match races.get(w) {
-                Some(r) if playable.iter().any(|p| p.stem == r.stem) => return r.name.clone(),
+                Some(r) if playable.iter().any(|p| p.stem == r.stem)
+                    && races.can_play_objective(&r.name, map.objective) => return r.name.clone(),
                 _ => warn!("race {w:?} is not playable in this install ({})", available.join(", ")),
             }
         }
@@ -290,7 +292,9 @@ pub enum Verdict {
 /// wins when it is the one left.
 pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
     let mine = view.players.iter().find(|p| p.id == me)?;
-    if let Some(winners) = view.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref()) {
+    let objective_winners = view.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref())
+        .or_else(|| view.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()));
+    if let Some(winners) = objective_winners {
         return Some(if winners.contains(&me) { Verdict::Victory } else { Verdict::Defeat });
     }
     if !view.players.iter().any(|p| p.eliminated) {
@@ -337,11 +341,18 @@ pub(crate) fn outcome(
     *shown = now;
     let Some(v) = now else { return };
     let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
-    let (title, line, severity) = match (v, collected) {
-        (Verdict::Victory, true) => ("VICTORY", "Your team reached the Latinum goal.", Severity::Good),
-        (Verdict::Defeat, true) => ("DEFEAT", "The opposing team reached the Latinum goal.", Severity::Bad),
-        (Verdict::Victory, false) => ("VICTORY", "All enemy forces are destroyed.", Severity::Good),
-        (Verdict::Defeat, false) => ("DEFEAT", "Your forces are destroyed.", Severity::Bad),
+    let colonized = link.curr().planet_majority.as_ref().is_some_and(|mode| mode.winners.is_some());
+    let line = match (v, collected, colonized) {
+        (Verdict::Victory, true, _) => "Your team reached the Latinum goal.",
+        (Verdict::Defeat, true, _) => "The opposing team reached the Latinum goal.",
+        (Verdict::Victory, _, true) => "Your team colonized most of the planets.",
+        (Verdict::Defeat, _, true) => "The opposing team colonized most of the planets.",
+        (Verdict::Victory, _, _) => "All enemy forces are destroyed.",
+        (Verdict::Defeat, _, _) => "Your forces are destroyed.",
+    };
+    let (title, severity) = match v {
+        Verdict::Victory => ("VICTORY", Severity::Good),
+        Verdict::Defeat => ("DEFEAT", Severity::Bad),
     };
     info!("skirmish over at tick {}: {title} ({line})", link.curr().tick);
     notices.write(Notice::new(severity, format!("{title}: {line}")));

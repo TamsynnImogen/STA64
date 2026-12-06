@@ -141,7 +141,7 @@ impl SessionCfg {
                 .filter(|(_, map)| crate::game::random_map::seed(&map.def.name).is_none())
                 .map(|(row, map)| {
                     let mut info = MapInfo::of(map);
-                    if matches!(map.def.objective, sta_content::MapObjective::CollectLatinum { .. }) {
+                    if map.def.objective != sta_content::MapObjective::ToTheDeath {
                         info.races = Some(data.races_for_map(row));
                     }
                     info

@@ -119,6 +119,14 @@ pub enum SimEvent {
     GroundImpact { weapon: ContentKey, at: Vec3 },
     /// A recorded answer delivered to the mission controller in command order.
     MissionReply { player: PlayerId, seq: u32, reply: crate::present::MissionReply },
+    /// A CannonImp mount resumed after its authored idle reset.
+    CannonMuzzleReset { shooter: EntityId, weapon: ContentKey, hardpoint: u8 },
+    /// A flag was delivered to a starbase that is hostile to its owner.
+    FlagCaptured { owner: PlayerId, by: PlayerId },
+    /// An enemy began towing a flag or released it.
+    FlagTowChanged { owner: PlayerId, tug: PlayerId, towing: bool },
+    /// An owner's nearby craft recalled its unattended flag.
+    FlagRecovered { owner: PlayerId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

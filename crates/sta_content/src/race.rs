@@ -217,6 +217,9 @@ pub struct Races {
     /// Race keys that explicitly disable trading (`canTrade = 0`).
     trade_denied: Vec<String>,
     collect_latinum_denied: Vec<String>,
+    ctf_denied: Vec<String>,
+    colonize_denied: Vec<String>,
+    ctf_units: Vec<(String, Vec<String>)>,
     /// Race keys that explicitly opt out of Fleet Operations experience.
     xp_denied: Vec<String>,
     gift_denied: Vec<(String, u8)>,
@@ -313,13 +316,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
         }
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -344,6 +347,9 @@ impl Races {
         let mut boarding_rules: Vec<(String, RaceBoarding)> = Vec::new();
         let mut trade_denied: Vec<String> = Vec::new();
         let mut collect_latinum_denied = Vec::new();
+        let mut ctf_denied = Vec::new();
+        let mut colonize_denied = Vec::new();
+        let mut ctf_units = Vec::new();
         let mut xp_denied = Vec::new();
         let mut gift_denied = Vec::new();
         for i in entries {
@@ -432,6 +438,16 @@ impl Races {
                     }
                     if o.bool("canPlayCollectLatinum") == Some(false) {
                         collect_latinum_denied.push(name.clone());
+                    }
+                    if o.bool("canPlayCaptureTheFlag") == Some(false) {
+                        ctf_denied.push(name.clone());
+                    }
+                    if o.bool("canPlayColonizePlanets") == Some(false) {
+                        colonize_denied.push(name.clone());
+                    }
+                    let flag_units = numbered(&o, "ctfunits");
+                    if !flag_units.is_empty() {
+                        ctf_units.push((s.clone(), flag_units));
                     }
                     if o.bool("canGainXP") == Some(false) {
                         xp_denied.push(name.clone());
@@ -549,11 +565,11 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, xp_denied, gift_denied, mining: mining_rates, authoritative }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, gift_denied, mining: mining_rates, authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -598,6 +614,22 @@ impl Races {
     /// Stock Armada II races can opt out of the Collect Latinum game type.
     pub fn can_play_collect_latinum(&self, name: &str) -> bool {
         !self.collect_latinum_denied.iter().any(|race| race.eq_ignore_ascii_case(name))
+    }
+
+    /// The game modes that limit the playable races in the installed race data.
+    pub fn can_play_objective(&self, name: &str, objective: crate::MapObjective) -> bool {
+        match objective {
+            crate::MapObjective::ToTheDeath => true,
+            crate::MapObjective::CollectLatinum { .. } => self.can_play_collect_latinum(name),
+            crate::MapObjective::CaptureTheFlag => !self.ctf_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
+            crate::MapObjective::ColonizePlanets => !self.colonize_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
+        }
+    }
+
+    /// Race-specific starting forces authored for Capture the Flag.
+    pub fn ctf_units(&self, name: &str) -> Option<&[String]> {
+        let race = self.get_playable(name).or_else(|| self.get(name))?;
+        self.ctf_units.iter().find(|(stem, _)| *stem == race.stem).map(|(_, units)| units.as_slice())
     }
 
     pub(crate) fn gift_denied(&self) -> &[(String, u8)] { &self.gift_denied }

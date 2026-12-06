@@ -375,6 +375,12 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if goal != sim.collect_latinum.as_ref().map(|mode| mode.goal) {
         return bad("the map's Latinum goal differs");
     }
+    if map.objective != sta_content::MapObjective::CaptureTheFlag && !sim.match_flags.is_empty() {
+        return bad("the map has no Capture the Flag rule");
+    }
+    if map.objective != sta_content::MapObjective::ColonizePlanets && sim.planet_majority.is_some() {
+        return bad("the map has no Colonize Planets rule");
+    }
     Ok(())
 }
 
