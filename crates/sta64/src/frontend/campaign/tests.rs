@@ -1195,7 +1195,12 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
             node_rect(app, e)
         };
         let r = region_of(&mut app, CSlot::ListConvert);
-        let want = region(CSlot::ListConvert).px(b);
+        // The same arrangement the screen was built with: the stock modal under a stock profile.
+        let modal = {
+            let w = app.world();
+            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::ui::profile::UiProfile>(), c.layout))
+        };
+        let want = layout::slot_region(modal, CSlot::ListConvert).px(b);
         assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
         press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
         assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
@@ -1214,4 +1219,16 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
         assert_eq!(backdrops(&mut app).len(), 1, "the screen was rebuilt around the same single picture");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
+    use crate::frontend::screens::stock::ScreenLayout;
+    use crate::ui::profile::UiProfile;
+    assert!(stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Stock));
+    assert!(stock_modal(Some(&UiProfile::FleetOps), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Lcars), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada1), ScreenLayout::Stock));
+    assert!(!stock_modal(None, ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Plain));
 }

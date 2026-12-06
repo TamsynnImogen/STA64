@@ -493,7 +493,8 @@ pub(crate) fn sync_backdrop(
             (100.0 * p.x / design.x, 100.0 * p.y / design.y, 100.0 * p.w / design.x, 100.0 * p.h / design.y)
         } else {
             match screen {
-                Screen::Missions => (4.0, 4.0, 47.0, 92.0),
+                // the narrow modal list, centred in the box
+                Screen::Missions => (26.5, 4.0, 47.0, 92.0),
                 Screen::MapSelect | Screen::MapEditorPicker => (21.0, 13.0, 58.0, 74.0),
                 _ => (0.0, 0.0, 100.0, 100.0),
             }
