@@ -2615,8 +2615,7 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
     let feed = feed(&db);
     let opener = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().filter(|b| b.act == Act::OpenFormations).count();
     assert_eq!(opener(&NativeCommands::default()), 1);
-    let mut native = NativeCommands::default();
-    native.groups = vec!["formations".into()];
+    let mut native = NativeCommands { groups: vec!["formations".into()], ..Default::default() };
     native.commands.insert("move".into(), NativeCommand {
         odf: "move.odf".into(), command: "GO".into(), button: "b_move".into(), preferred: Some([0, 0]),
         menu: Some("formations".into()), ..Default::default()
