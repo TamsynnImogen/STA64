@@ -40,7 +40,8 @@ fn build_map(
     let bytes = mount.0.read(&format!("bzn/{}.bzn", launch.map)).unwrap().unwrap();
     let map = sta_bzn::parse(&bytes).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&mount.0);
-    let side = crate::map::build_mission_sim(&map, &launch.map, &screen.content, &index, &mount.0, &Default::default(), &launch);
+    let content = crate::map::with_map_tech_tree(screen.content.clone(), &mount.0, &map.tech_tree_file, &launch.map, false);
+    let side = crate::map::build_mission_sim(&map, &launch.map, &content, &index, &mount.0, &screen.races, &launch);
     let handle = side.mission.unwrap().unwrap().handle;
     let link = SimLink::new(Box::new(side.sim), Box::new(LocalRouter::new()), launch.player())
         .with_controllers(side.controllers)
@@ -56,9 +57,13 @@ fn save_app(dir: &Path, helper: &str) -> App {
     let src = Arc::new(source(false).with("missions/syn_tut1.lua", SCRIPT).with("missions/stock.lua", helper));
     let book = CampaignBook::load(&*src, ShellLayout::Armada2);
     let campaigns = Campaigns::new(book, Arc::new(FakeHost(src)), crate::frontend::campaign::ProgressStore::none());
-    let mut app = base(campaigns);
     let mut vfs = sta_vfs::Vfs::default();
     vfs.push_dir("campaign".into(), dir.to_owned()).unwrap();
+    save_app_with(campaigns, vfs, dir)
+}
+
+fn save_app_with(campaigns: Campaigns, vfs: sta_vfs::Vfs, dir: &Path) -> App {
+    let mut app = base(campaigns);
     app.insert_resource(Mounted(vfs))
         .insert_resource(SaveDir(Some(dir.join("saves"))))
         .insert_resource(BenchDriven)
@@ -71,6 +76,17 @@ fn tick(app: &mut App) -> u64 {
     let mut link = app.world_mut().resource_mut::<SimLink>();
     link.tick().expect("the simulation advanced");
     link.curr().digest
+}
+
+fn wait_for_load(app: &mut App) -> Vec<LoadOutcome> {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < until {
+        app.update();
+        let outcomes = drain::<LoadOutcome>(app);
+        if !outcomes.is_empty() { return outcomes; }
+        std::thread::yield_now();
+    }
+    panic!("load did not produce an outcome");
 }
 
 #[test]
@@ -96,9 +112,7 @@ fn a_campaign_save_replays_input_and_script_state_in_a_fresh_app() {
     let mut resumed = save_app(&dir, "amount = 100");
     settle(&mut resumed, 4);
     resumed.world_mut().write_message(LoadMatch { path: path.clone() });
-    let mut outcomes = Vec::new();
-    until(&mut resumed, 300, |a| state(a) == AppState::InGame || !a.world().resource::<Messages<LoadOutcome>>().is_empty());
-    outcomes.extend(drain::<LoadOutcome>(&mut resumed));
+    let outcomes = wait_for_load(&mut resumed);
     assert!(matches!(outcomes.as_slice(), [LoadOutcome::Loaded { tick: 8, .. }]), "{outcomes:?}");
     until(&mut resumed, 300, |a| state(a) == AppState::InGame);
     assert_eq!(resumed.world().resource::<MissionRun>().campaign, "tutorials");
@@ -112,10 +126,91 @@ fn a_campaign_save_replays_input_and_script_state_in_a_fresh_app() {
     start_direct(&mut changed);
     let before = tick(&mut changed);
     changed.world_mut().write_message(LoadMatch { path: path.clone() });
-    changed.update();
-    let refused = drain::<LoadOutcome>(&mut changed);
+    let refused = wait_for_load(&mut changed);
     assert!(matches!(refused.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains("different commands")), "{refused:?}");
     assert_eq!(state(&changed), AppState::InGame);
     assert_eq!(changed.world().resource::<SimLink>().curr().digest, before);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Complete waits deterministically in the windowless harness. The input is
+/// routed through the same command stream as a reply in the real client.
+fn installed_tick(app: &mut App) -> u64 {
+    use sta_sim::present::{MissionReply, Presentation};
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    for event in link.tick().unwrap() {
+        let SimEvent::Present(presentation) = event else { continue; };
+        let reply = match presentation {
+            Presentation::Sound { id, .. } => MissionReply::SoundDone(id),
+            Presentation::Movie { .. } => MissionReply::MovieDone,
+            Presentation::WaitForKey { id } => MissionReply::EnterKeyDone(id),
+            Presentation::Cineractive { on: true, skippable: true } => MissionReply::CineractiveSkipped,
+            _ => continue,
+        };
+        link.submit_mission_reply(reply);
+    }
+    link.curr().digest
+}
+
+#[test]
+fn install_gated_stock_armada_campaigns_resume_with_the_same_future_ticks() {
+    for (install_env, converted_env, opening) in [
+        ("STA64_TEST_A1_INSTALL", "STA64_TEST_A1_CONVERTED", "fed1.bzn"),
+        ("STA64_TEST_A2_STOCK_INSTALL", "STA64_TEST_A2_CONVERTED", "a2_fed01.bzn"),
+    ] {
+        let (Ok(install), Ok(converted)) = (std::env::var(install_env), std::env::var(converted_env)) else {
+            eprintln!("SKIP: set {install_env} and {converted_env} to the original install and converted campaign folder");
+            continue;
+        };
+        let dir = temp_dir("stock-save");
+        let root = Path::new(&install);
+        let vfs = sta_vfs::Vfs::mount_install(root, None).unwrap();
+        let campaigns = || load_campaigns_with(&vfs, Some(root), None, Some(Path::new(&converted)), |_| crate::frontend::campaign::ProgressStore::none()).unwrap().0;
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (content, _) = sta_content::ContentDb::load(&vfs, &index).unwrap();
+        let (races, _) = sta_content::Races::load(&vfs, &index);
+        let content = Arc::new(content);
+        let races = Arc::new(races);
+        let app = || {
+            let mut app = save_app_with(campaigns(), vfs.clone(), &dir);
+            let mut screen = app.world_mut().resource_mut::<ScreenData>();
+            screen.content = content.clone();
+            screen.races = races.clone();
+            app
+        };
+
+        let mut live = app();
+        let campaign = live.world().resource::<Campaigns>().book.campaigns.iter()
+            .find(|c| c.missions.first().is_some_and(|m| m.bzn.eq_ignore_ascii_case(opening)))
+            .unwrap_or_else(|| panic!("the mount lacks {opening}")).id.clone();
+        settle(&mut live, 4);
+        live.world_mut().write_message(crate::frontend::campaign::StartMission { campaign, mission: 0 });
+        until(&mut live, 300, |a| state(a) == AppState::InGame);
+        for _ in 0..360 {
+            installed_tick(&mut live);
+            live.update();
+        }
+        for _ in 360..6000 {
+            if live.world().resource::<SaveAvailability>().0.is_none() { break; }
+            installed_tick(&mut live);
+            live.update();
+        }
+        let at = live.world().resource::<SimLink>().curr().tick;
+        live.world_mut().write_message(SaveMatch { description: opening.into(), overwrite: None });
+        live.update();
+        let saved = drain::<SaveOutcome>(&mut live);
+        let [SaveOutcome::Saved { path, tick }] = saved.as_slice() else { panic!("{opening} at tick {at}: {saved:?}"); };
+        assert_eq!(*tick, at);
+
+        let mut resumed = app();
+        settle(&mut resumed, 4);
+        resumed.world_mut().write_message(LoadMatch { path: path.clone() });
+        let outcomes = wait_for_load(&mut resumed);
+        assert!(matches!(outcomes.as_slice(), [LoadOutcome::Loaded { tick, .. }] if *tick == at), "{opening}: {outcomes:?}");
+        until(&mut resumed, 300, |a| state(a) == AppState::InGame);
+        for _ in 0..90 { assert_eq!(installed_tick(&mut live), installed_tick(&mut resumed), "{opening}"); }
+        assert_eq!(live.world().resource::<SimLink>().replay(), resumed.world().resource::<SimLink>().replay());
+        eprintln!("{opening}: restored tick {at} and matched the next 90 ticks");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

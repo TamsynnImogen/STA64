@@ -29,9 +29,11 @@ pub(crate) mod tests;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use sta_core::PlayerId;
 use sta_sim::replay::{ControlRec, Replay, SeatRec};
 use sta_sim::setup::{Control, Controller, GameSetup, PlayerSetup};
@@ -562,7 +564,15 @@ fn match_content(env: &Env<'_>, screen: &ScreenData, map_bytes: &[u8], name: &st
 /// known from the file, the content, the map and the registry is found here.
 type Ready = (Prepared, GameSetup, crate::frontend::screens::SetupFog, crate::clock::MatchSpeed, Option<MissionLaunch>);
 
-fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraControllers>, path: &std::path::Path) -> Result<Ready, String> {
+struct Preparation {
+    loaded: sta_sim::save::Loaded,
+    setup: GameSetup,
+    record: ClientRecord,
+    left_out: Vec<String>,
+    launch: Option<MissionLaunch>,
+}
+
+fn read_for_load(env: &Env<'_>, screen: Option<&ScreenData>, path: &std::path::Path) -> Result<Preparation, String> {
     let bytes = container::store::read_file(path).map_err(|e| e.to_string())?;
     let header = container::read_header(&bytes).map_err(|e| e.to_string())?;
     if let Some(e) = header.refusal(None) {
@@ -577,22 +587,32 @@ fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraContr
         Ok(ok) => ok,
         Err(why) => (ClientRecord::default(), vec![format!("the whole client record ({why})")]),
     };
-    let (sim, controllers, mission, launch) = if header.kind == GameKind::Mission {
+    let launch = if header.kind == GameKind::Mission {
         let campaigns = env.campaigns.as_deref().ok_or("the game's campaigns are not loaded")?;
         let launch = MissionLaunch::from_save(campaigns, &header.mission, header.seed)?;
         if launch.map != setup.map.name || Some(launch.player()) != header.local_seat {
             return Err("the mission's map or player changed".into());
         }
+        Some(launch)
+    } else {
+        None
+    };
+    Ok(Preparation { loaded, setup, record, left_out, launch })
+}
+
+fn prepare(input: Preparation, extra: Option<&ExtraControllers>, keep_going: impl FnMut() -> bool) -> Result<Ready, String> {
+    let Preparation { loaded, setup, record, left_out, launch } = input;
+    let (sim, controllers, mission) = if let Some(launch) = &launch {
         let initial = sta_sim::Sim::from_setup(&setup);
         let handle = launch.attach(&setup, &initial)?;
-        let sim = handle.catch_up(initial, &loaded)?;
-        if launch.identity(&handle) != header.mission {
+        let sim = handle.catch_up(initial, &loaded, keep_going)?;
+        if launch.identity(&handle) != loaded.header.mission {
             return Err("the mission's script or one of its dependencies changed".into());
         }
         if sim.snapshot() != loaded.sim.snapshot() {
             return Err("the rebuilt mission does not match the saved simulation".into());
         }
-        (sim, vec![handle.controller()], Some(handle), Some(launch))
+        (sim, vec![handle.controller()], Some(handle))
     } else {
         // A skirmish controller is built by name as at a match start, then takes its record back.
         let registry = sta_ai::Registry::builtin();
@@ -604,7 +624,7 @@ fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraContr
             ctl.restore_state(state)?;
             Ok(ctl)
         }).map_err(|e| e.to_string())?;
-        (loaded.sim, boxes.into_iter().map(|(_, c)| c).collect(), None, None)
+        (loaded.sim, boxes.into_iter().map(|(_, c)| c).collect(), None)
     };
     let (fog, speed) = (record.fog, record.speed);
     let prepared = Prepared {
@@ -620,6 +640,23 @@ fn prepare(env: &Env<'_>, screen: Option<&ScreenData>, extra: Option<&ExtraContr
     Ok((prepared, setup, fog, speed, launch))
 }
 
+/// Verification can replay a long mission while the current screen stays interactive.
+#[derive(Resource)]
+struct Verification {
+    path: PathBuf,
+    from: AppState,
+    mount_change: Option<u32>,
+    campaign_digest: Option<u64>,
+    cancelled: Arc<AtomicBool>,
+    job: Task<Result<Ready, String>>,
+}
+
+impl Drop for Verification {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn request_load(
     mut requests: MessageReader<LoadMatch>,
@@ -628,28 +665,61 @@ fn request_load(
     screen: Option<Res<ScreenData>>,
     env: Env<'_>,
     extra: Option<Res<ExtraControllers>>,
+    verification: Option<ResMut<Verification>>,
     mut browser: Option<ResMut<crate::map::MapBrowser>>,
     mut start: MessageWriter<StartGame>,
     mut leave: MessageWriter<LeaveMatch>,
     mut out: MessageWriter<LoadOutcome>,
     mut notices: MessageWriter<Notice>,
 ) {
-    let Some(req) = requests.read().last().cloned() else { return };
-    let mut refuse = |why: String| {
+    let request = requests.read().last().cloned();
+    if request.is_none() && verification.is_none() { return; }
+    let mut refuse = |path: PathBuf, why: String| {
         notices.write(Notice::new(Severity::Bad, format!("Cannot load: {why}")));
-        out.write(LoadOutcome::Refused { path: req.path.clone(), reason: why });
+        out.write(LoadOutcome::Refused { path, reason: why });
     };
-    let in_match = match state.as_deref().map(|s| *s.get()) {
-        Some(AppState::InGame) => true,
-        Some(AppState::FrontEnd) => false,
-        _ => return refuse("a game can be loaded from the front end or from a running game".into()),
+    let from = state.as_deref().map(|s| *s.get());
+    let mount_change = env.mounted.as_ref().map(|m| m.last_changed().get());
+    let campaign_digest = env.campaigns.as_ref().map(|c| c.book.digest());
+    let (path, result) = if let Some(LoadMatch { path }) = request {
+        if !matches!(from, Some(AppState::FrontEnd | AppState::InGame)) {
+            return refuse(path, "a game can be loaded from the front end or from a running game".into());
+        }
+        if verification.is_some() {
+            commands.remove_resource::<Verification>();
+        }
+        let input = match read_for_load(&env, screen.as_deref(), &path) {
+            Ok(input) => input,
+            Err(why) => return refuse(path, why),
+        };
+        if let Some(from) = from.filter(|_| input.launch.is_some())
+            && let Some(workers) = AsyncComputeTaskPool::try_get()
+        {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let stop = cancelled.clone();
+            let job = workers.spawn(async move { prepare(input, None, || !stop.load(Ordering::Relaxed)) });
+            notices.write(Notice::new(Severity::Info, "Checking the saved mission"));
+            commands.insert_resource(Verification { path, from, mount_change, campaign_digest, cancelled, job });
+            return;
+        }
+        (path, prepare(input, extra.as_deref(), || true))
+    } else if let Some(mut checking) = verification {
+        if from != Some(checking.from) || mount_change != checking.mount_change || campaign_digest != checking.campaign_digest {
+            commands.remove_resource::<Verification>();
+            return refuse(checking.path.clone(), "the game or installed campaign changed during verification".into());
+        }
+        let Some(result) = future::block_on(future::poll_once(&mut checking.job)) else { return };
+        commands.remove_resource::<Verification>();
+        (checking.path.clone(), result)
+    } else {
+        return;
     };
-    let prepared = prepare(&env, screen.as_deref(), extra.as_deref(), &req.path);
-    let (prepared, setup, fog, speed, mission) = match prepared {
+    let (prepared, setup, fog, speed, mission) = match result {
         Ok(p) => p,
-        Err(why) => return refuse(why),
+        Err(why) => return refuse(path, why),
     };
     // Only now, with a save that will load, is a running match left.
+    let in_match = from == Some(AppState::InGame);
     let start_game = StartGame(setup, speed, None, fog, None);
     if in_match {
         leave.write(LeaveMatch);
@@ -660,7 +730,7 @@ fn request_load(
         start.write(start_game.clone());
     }
     commands.insert_resource(PendingLoad {
-        path: req.path,
+        path,
         start: start_game,
         stage: if in_match { Stage::Leaving } else { Stage::Started },
         waiting: 0,

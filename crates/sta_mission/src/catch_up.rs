@@ -54,7 +54,7 @@ pub fn replay(
     trace: &Trace,
     in_flight: &[Command],
     mut think: impl FnMut(&WorldView, &[SimEvent], &mut Vec<Command>) -> Vec<AiRequest>,
-    mut progress: impl FnMut(Tick, Tick),
+    mut keep_going: impl FnMut() -> bool,
 ) -> Result<Sim, String> {
     let total = journal.end_tick;
     if sim.tick != 0 || journal.digests.first() != Some(&(0, sim.digest())) {
@@ -79,6 +79,9 @@ pub fn replay(
     let mut generated = Vec::new();
     let mut batch = Vec::new();
     for &(tick, digest) in &journal.digests[1..] {
+        if !keep_going() {
+            return Err("mission verification was cancelled".into());
+        }
         let n = commands.partition_point(|entry| entry.tick < tick);
         batch.extend(commands[..n].iter().map(|entry| entry.command.clone()));
         commands = &commands[n..];
@@ -98,7 +101,6 @@ pub fn replay(
         if requests.as_slice() != expected.map_or(&[][..], |frame| frame.ai.as_slice()) {
             return Err(format!("the mission script issued different AI requests at tick {tick}"));
         }
-        progress(tick, total);
     }
     check_applied(total, &generated, in_flight)?;
     Ok(sim)

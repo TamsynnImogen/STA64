@@ -258,13 +258,13 @@ impl MissionHandle {
         Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone(), trace: self.trace.clone() }
     }
 
-    pub(crate) fn catch_up(&self, sim: Sim, loaded: &sta_sim::save::Loaded) -> Result<Sim, String> {
+    pub(crate) fn catch_up(&self, sim: Sim, loaded: &sta_sim::save::Loaded, keep_going: impl FnMut() -> bool) -> Result<Sim, String> {
         let [record] = loaded.controllers.as_slice() else { return Err("the mission's controller trace is missing".into()); };
         let trace = sta_mission::catch_up::Trace::read(record.version, &record.data)?;
         let mut controller = self.shared_controller();
         sta_mission::catch_up::replay(sim, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
             controller.advance(view, events, commands)
-        }, |_, _| {})
+        }, keep_going)
     }
 
     /// The removal list, for the world to read (see [`ScriptRemovals`]).

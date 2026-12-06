@@ -73,7 +73,7 @@ fn live_order_journal_restores_the_script_and_refuses_a_divergent_trace() {
         catch_up::replay(Sim::from_setup(&setup), journal, &trace, in_flight, |view, events, out| {
             script.think(view, events, out);
             script.take_ai_requests()
-        }, |_, _| {})
+        }, || true)
     };
     let mut restored = script("amount = 13");
     let mut restored_sim = resume(&mut restored, &journal, &pending).unwrap();
