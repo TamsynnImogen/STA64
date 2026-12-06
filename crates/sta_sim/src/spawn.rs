@@ -54,7 +54,9 @@ impl Sim {
         sim.regions = s.map.regions.clone();
         sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);
         sim.bounds = Some(s.map.bounds);
-        sim.ferengi.enable_spawning(&s.content, s.map.mission.is_none() && !sim.players.is_empty());
+        let ambient_ferengi = !sim.players.is_empty()
+            && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
+        sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;

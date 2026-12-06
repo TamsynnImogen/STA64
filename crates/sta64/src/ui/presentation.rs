@@ -651,6 +651,7 @@ pub(crate) fn consume(
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
+            Presentation::Call { name, args } if name == "A2.ClearShroud" && args.is_empty() => {}
             // Drawn by the minimap (`radar_ping`).
             Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams

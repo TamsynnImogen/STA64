@@ -20,6 +20,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 81: expiring wormholes
     0,          // 82: craft stored inside wormholes
     0, 0,       // 83: colony pod flights and landing craft
+    1, 1, 100,  // 84: Ferengi policy
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

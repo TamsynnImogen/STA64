@@ -549,6 +549,8 @@ pub enum MissionSwitch {
     CollisionPrevention,
     ObstacleAvoidance,
     PathPlanning,
+    FerengiTrade,
+    FerengiSteal,
 }
 
 /// Which team-pool rule an [`Edit::TeamPool`] applies (appended variants only).
@@ -795,13 +797,20 @@ mod tests {
 
     #[test]
     fn mission_switch_edit_appends_tag_48() {
-        for (i, which) in [MissionSwitch::AllowWarp, MissionSwitch::CollisionPrevention, MissionSwitch::ObstacleAvoidance, MissionSwitch::PathPlanning].into_iter().enumerate() {
+        for (i, which) in [
+            MissionSwitch::AllowWarp,
+            MissionSwitch::CollisionPrevention,
+            MissionSwitch::ObstacleAvoidance,
+            MissionSwitch::PathPlanning,
+            MissionSwitch::FerengiTrade,
+            MissionSwitch::FerengiSteal,
+        ].into_iter().enumerate() {
             let edit = Edit::MissionSwitch(which, true);
             let bytes = postcard::to_allocvec(&edit).unwrap();
             assert_eq!(bytes, [48, i as u8, 1], "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
-        assert!(postcard::from_bytes::<Edit>(&[48, 4, 1]).is_err(), "no fifth switch");
+        assert!(postcard::from_bytes::<Edit>(&[48, 6, 1]).is_err(), "unknown switch");
     }
 
     #[test]
