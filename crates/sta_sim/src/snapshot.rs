@@ -1196,7 +1196,7 @@ impl Sim {
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
         let subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
-        if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))) {
+        if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
             return Err(SnapshotError::Corrupt("subsystem entity is not a craft or station".into()));
         }
         if let Some(db) = content.as_deref() {

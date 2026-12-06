@@ -951,6 +951,7 @@ fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
     station.race = "borg".into();
     station.hull = n(500);
     let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .features(sta_content::Profile::Sta2Classic.features())
         .unit(producer).unit(station).build().unwrap());
     let mut sim = game(Arc::clone(&db));
     let planet = spawn(&mut sim, "producer", NEUTRAL, at(0, 0));
@@ -959,10 +960,15 @@ fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
         assert!(run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(edit)));
     }
 
-    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
     assert_eq!(restored.digest(), sim.digest());
     assert_eq!(restored.view().unit(planet).unwrap().crew, Some([n(20), n(300)]));
     assert_eq!(restored.attrs.race(planet), Some("borg"));
     assert!(restored.switches(station).unwrap().derelict_ok);
     assert_eq!(restored.planet_population(planet), sim.planet_population(planet));
+
+    assert!(run_cmd(&mut restored, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitCrew(planet, Fixed::ZERO))));
+    assert!(restored.subsystems.get(planet).is_some_and(|row| row.derelict));
+    let empty = Sim::from_snapshot(&restored.snapshot(), Some(db)).unwrap();
+    assert_eq!(empty.digest(), restored.digest());
 }
