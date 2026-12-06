@@ -800,7 +800,7 @@ impl Sim {
                         self.specials
                             .a1
                             .edit_hold(target, |h| h.engines = h.engines.max(until));
-                        self.a1_hit(w.key, target, u.id, u.pos, Fixed::ZERO);
+                        self.a1_hit(w.key, target, u.id, u.pos, Fixed::ZERO, None);
                     } else {
                         self.specials
                             .a1
@@ -1019,7 +1019,7 @@ impl Sim {
                 let bits = i128::from(w.damage.to_bits())
                     .saturating_add(i128::from(data.bonus_damage.to_bits()).saturating_mul(steps));
                 let damage = Fixed::from_bits(bits.clamp(0, i128::from(i64::MAX)) as i64);
-                self.a1_hit(w.key, id, f.caster, f.at, damage);
+                self.a1_hit(w.key, id, f.caster, f.at, damage, None);
                 if data.kind == Kind::ChainPulsar && f.visited.len() + 1 < data.limit as usize {
                     f.visited.push(id);
                     f.at = at;
@@ -1031,7 +1031,7 @@ impl Sim {
                 self.specials
                     .a1
                     .edit_hold(id, |h| h.shields = h.shields.max(until));
-                self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO);
+                self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO, None);
             }
             Kind::Gemini => {
                 let dip = Diplomacy::new(&self.players, &self.relations);
@@ -1040,7 +1040,7 @@ impl Sim {
                     && let Some(copy) = self.a1_gemini(db, f.caster, id)
                 {
                     self.specials.a1.edit_hold(copy, |h| h.clone_until = until);
-                    self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO);
+                    self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO, None);
                 }
             }
             _ => {}
@@ -1055,6 +1055,7 @@ impl Sim {
         caster: EntityId,
         from: Vec3,
         damage: Fixed,
+        impact: Option<Vec3>,
     ) {
         if let Some(t) = self.units.get(id) {
             self.events.push(SimEvent::Hit {
@@ -1064,7 +1065,7 @@ impl Sim {
                 facing: facing(t.heading, t.pos, from),
                 shield: Fixed::ZERO,
                 hull: damage,
-                at: t.pos,
+                at: impact.unwrap_or(t.pos),
             });
         }
     }

@@ -619,38 +619,25 @@ pub struct ShieldHull {
 
 impl ShieldHull {
     pub(crate) fn from_model(model: &Model, (lo, hi): ([f32; 3], [f32; 3])) -> Option<Self> {
-        let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
-        if !(lo.is_finite() && hi.is_finite()) {
-            return None;
-        }
-        let centre = (lo + hi) * 0.5;
-        let half = ((hi - lo) * 0.5).max(Vec3::splat(1e-3));
-        let mut extent: f32 = 0.0;
-        for (i, node) in model.nodes.iter().enumerate() {
-            let Some(mesh) = node.mesh() else { continue };
-            let to_model = model.model_transform(i);
-            for &vertex in &mesh.positions {
-                let normalized = (Vec3::from(to_model.transform_point(vertex)) - centre) / half;
-                extent = extent.max(normalized.length_squared());
-            }
-        }
-        (extent > 0.0 && extent.is_finite()).then(|| Self {
-            centre: to_bevy(centre.to_array()),
-            axes: half * extent.sqrt(),
-        })
+        let points = model.nodes.iter().enumerate().filter_map(|(i, node)| {
+            let mesh = node.mesh()?;
+            let transform = model.model_transform(i);
+            Some(mesh.positions.iter().map(move |&p| transform.transform_point(p)))
+        }).flatten();
+        let hull = a2fmt::math::Ellipsoid::fit(lo, hi, points)?;
+        Some(Self { centre: to_bevy(hull.centre), axes: Vec3::from(hull.axes) })
     }
 
-    /// The model-space ellipsoid at a unit's scale, with the game's padding: Armada II pads an
-    /// absent `shieldPad` by its default ([`Self::scaled`]); Armada I pads only what the key says
-    /// (the unpadded fit is close to the one ship measured on the original; INTERIM).
-    pub(crate) fn placed(self, scale: f32, pad: Option<f32>, armada2: bool) -> Self {
-        self.scaled(scale, if armada2 { pad } else { pad.or(Some(0.0)) })
+    /// Both originals default to a half-unit pad when the ODF omits `shieldPad`.
+    pub(crate) fn placed(self, scale: f32, pad: Option<f32>, default_padding: bool) -> Self {
+        self.scaled(scale, if default_padding { pad } else { pad.or(Some(0.0)) })
     }
 
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
-        let axes = self.axes * scale;
-        let pad = pad.unwrap_or(0.5);
-        Self { centre: self.centre * scale, axes: axes * (1.0 + pad / axes.max_element()).max(1e-3) }
+        use a2fmt::math::Ellipsoid;
+        let hull = Ellipsoid { centre: self.centre.to_array(), axes: self.axes.to_array() };
+        let hull = hull.scaled(scale, pad.unwrap_or(Ellipsoid::DEFAULT_SHIELD_PAD));
+        Self { centre: Vec3::from(hull.centre), axes: Vec3::from(hull.axes) }
     }
 }
 
@@ -873,13 +860,11 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 mod tests {
     use super::*;
 
-    /// An absent `shieldPad` widens an Armada II ellipsoid by its default and an Armada I one not
-    /// at all; a given one counts in both.
     #[test]
-    fn only_armada_two_pads_a_shield_without_the_key() {
+    fn stock_default_shield_padding_adds_half_a_unit_to_the_longest_axis() {
         let hull = ShieldHull { centre: Vec3::X, axes: Vec3::new(10.0, 5.0, 20.0) };
         assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
-        assert!(hull.placed(2.0, None, true).axes.z > 40.0);
+        assert!((hull.placed(2.0, None, true).axes.z - 40.5).abs() < 0.0001);
         assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
     }
     use crate::app::configure_sets;

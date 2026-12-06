@@ -450,6 +450,15 @@ impl Sod {
         m
     }
 
+    /// Mesh vertices in model space, in SOD node and mesh vertex order.
+    pub fn model_vertices(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
+        self.nodes.iter().enumerate().filter_map(|(i, node)| {
+            let mesh = node.mesh()?;
+            let transform = self.model_transform(i);
+            Some(mesh.positions.iter().map(move |&p| transform.transform_point(p)))
+        }).flatten()
+    }
+
     /// Faces of every mesh in a node's subtree.
     pub fn face_count_recursive(&self, node: usize) -> usize {
         let mut total = 0;

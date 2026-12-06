@@ -12,11 +12,11 @@
 
 use std::collections::BTreeMap;
 
-use a2fmt::sod::Sod;
-use sta_core::Fixed;
+use a2fmt::{math::Ellipsoid, sod::Sod};
+use sta_core::{Fixed, Vec3};
 
 use crate::{Profile, Warning};
-use crate::def::{LaunchPoint, UnitDef};
+use crate::def::{LaunchPoint, ShieldGeometry, UnitDef};
 
 /// Clear radius, units, when the builder's model cannot be read.
 pub const DEFAULT_CLEAR: i32 = 100;
@@ -89,26 +89,40 @@ pub(crate) fn read_sod(vfs: &sta_vfs::Vfs, key: &str) -> ModelSod {
 /// `ScaleSOD`, whatever render model replaces it. A unit with a render
 /// replacement but no readable SOD gets [`FALLBACK_RADIUS`] and a warning;
 /// one with no model at all keeps zero.
-pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, repair_bounds: bool) -> Vec<Warning> {
+pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, profile: Profile) -> Vec<Warning> {
+    let repair_bounds = profile.is_armada2();
+    let stock_shields = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
     let mut geometry = BTreeMap::new();
     let mut warnings = Vec::new();
     for u in units {
         u.repair_bounds = None;
+        u.shield_geometry = None;
         let key = u.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         if key.is_empty() {
             continue;
         }
-        let (c, bounds) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
-            ModelSod::Sod(s) => (
-                Some(bounding_circle(&s)),
-                repair_bounds.then(|| crate::repair_geometry::hull_bounds(&s)).flatten(),
-            ),
-            ModelSod::RenderOnly => (Some(-1.0), None),
-            ModelSod::Missing => (None, None),
+        let (c, bounds, shield) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
+            ModelSod::Sod(s) => {
+                let bounds = (repair_bounds || stock_shields).then(|| crate::repair_geometry::hull_bounds(&s)).flatten();
+                let shield = bounds.filter(|_| stock_shields).and_then(|b| {
+                    Ellipsoid::fit(b.min.to_f32(), b.max.to_f32(), s.model_vertices())
+                });
+                (Some(bounding_circle(&s)), bounds.filter(|_| repair_bounds), shield)
+            }
+            ModelSod::RenderOnly => (Some(-1.0), None, None),
+            ModelSod::Missing => (None, None, None),
         });
         u.repair_bounds = bounds;
         let scale = u.scale.to_f32();
         let scale = if scale > 0.0 { scale } else { 1.0 };
+        if let Some(shield) = shield {
+            let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
+            let shield = shield.scaled(scale, pad);
+            let axes = Vec3::from_f32(shield.axes);
+            if axes.x > Fixed::ZERO && axes.y > Fixed::ZERO && axes.z > Fixed::ZERO {
+                u.shield_geometry = Some(ShieldGeometry { centre: Vec3::from_f32(shield.centre), axes });
+            }
+        }
         match c {
             Some(c) if c < 0.0 => {
                 u.radius = Fixed::from_int(FALLBACK_RADIUS);

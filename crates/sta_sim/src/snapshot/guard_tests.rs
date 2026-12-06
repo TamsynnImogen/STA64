@@ -47,7 +47,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 97);
+    assert_eq!(FORMAT_VERSION, 98);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -55,6 +55,26 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
         let mut stale = bytes.clone();
         stale[4..6].copy_from_slice(&old.to_le_bytes());
         assert!(matches!(Sim::from_snapshot(&stale, sim.content.clone()), Err(SnapshotError::FormatVersion { found }) if found == old));
+    }
+}
+
+#[test]
+fn stock_format_97_uses_the_pre_shield_hash() {
+    use sta_content::{ContentDb, Profile, UnitDef, def::ShieldGeometry};
+
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut def = UnitDef::new("ship", "craft");
+        def.stats.is_hero = Some(true);
+        let build = |unit| ContentDb::builder().profile(profile).features(profile.features()).unit(unit).build().unwrap();
+        let old = approach_tests::sim(build(def.clone()));
+        let mut bytes = old.snapshot();
+        bytes[4..6].copy_from_slice(&PRE_MINE_SHIELD_FORMAT.to_le_bytes());
+        def.shield_geometry = Some(ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([5.0, 3.0, 8.0]) });
+        let now = std::sync::Arc::new(build(def));
+        assert_ne!(old.content().unwrap().hash(), now.hash());
+        assert!(Sim::from_snapshot(&bytes, Some(now.clone())).is_ok());
+        bytes[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        assert!(matches!(Sim::from_snapshot(&bytes, Some(now)), Err(SnapshotError::ContentMismatch { .. })));
     }
 }
 

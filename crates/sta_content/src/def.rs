@@ -288,6 +288,13 @@ pub struct LaunchPoint {
     pub node: Option<String>,
 }
 
+/// A stock shield collision ellipsoid after model scale and padding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShieldGeometry {
+    pub centre: sta_core::Vec3,
+    pub axes: sta_core::Vec3,
+}
+
 /// What building a thing costs and what it can build.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuildDef {
@@ -580,6 +587,8 @@ pub struct UnitDef {
     pub hardpoints: Vec<Hardpoint>,
     /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
     pub mine_aim: Option<sta_core::Vec3>,
+    /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
+    pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
@@ -918,6 +927,7 @@ impl UnitDef {
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
             mine_aim: None,
+            shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
             free_unit: None,

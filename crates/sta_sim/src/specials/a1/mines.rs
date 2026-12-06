@@ -1,6 +1,7 @@
 //! Stock anti-matter mine arming, detection and flight (static executable).
 
 use serde::{Deserialize, Serialize};
+use sta_content::def::ShieldGeometry;
 use sta_content::{A2Effect, ContentDb, Profile, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, Fixed, TICK_HZ, Tick, Vec3};
@@ -182,7 +183,12 @@ impl Sim {
                         && (target.kind == EntityKind::Craft || weapon.base.can_attack_stations != Some(false))
                 }
             }).filter_map(|target| {
-                let radius = if armada_one { Fixed::ZERO } else { self.full_radius(target.def) };
+                let radius = if armada_one {
+                    Fixed::ZERO
+                } else {
+                    db.unit(target.def).and_then(|def| def.shield_geometry)
+                        .map_or_else(|| self.full_radius(target.def), |shield| max_axis(shield.axes))
+                };
                 let gap = length(difference(target.pos, flight.at));
                 (gap <= detect + radius).then_some((gap, target.id))
             }).min().map(|(_, id)| id);
@@ -212,19 +218,25 @@ impl Sim {
             ((motion.speed + accel / Fixed::from_int(2)) / hz, (motion.speed + accel).min(max_speed))
         };
         motion.speed = next_speed;
+        let shift = travel(motion.heading, step);
         let shielded = weapon.base.ignore_shield != Some(true) && if armada_one {
             target.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO
         } else {
             target.shields.now[0] > Fixed::ZERO
         };
-        let radius = self.full_radius(target.def);
-        let shield_contact = if shielded && radius > Fixed::ZERO && length(centre) <= radius + step {
+        let shield_contact = shielded.then(|| {
+            if let Some(shield) = db.unit(target.def).and_then(|def| def.shield_geometry) {
+                return shield_entry(flight.at, shift, target, shield);
+            }
+            // Content without a readable model keeps the implicit sphere.
+            let radius = self.full_radius(target.def);
+            if radius <= Fixed::ZERO || length(centre) > radius + step {
+                return None;
+            }
             let along = dot(motion.heading, centre).clamp(Fixed::ZERO, step);
-            length(difference(centre, travel(motion.heading, along))) <= radius
-        } else {
-            false
-        };
-        if shield_contact || distance < step || (!armada_one && distance == step) {
+            (length(difference(centre, travel(motion.heading, along))) <= radius).then_some(target.pos)
+        }).flatten();
+        if shield_contact.is_some() || distance < step || (!armada_one && distance == step) {
             let damage = if let Some((fraction, _)) = gravity {
                 if !self.is_dying(id) {
                     self.apply_gravity_mine(id, flight.caster, weapon.key, fraction);
@@ -233,13 +245,79 @@ impl Sim {
             } else {
                 weapon.damage
             };
-            self.a1_hit(weapon.key, id, flight.caster, flight.at, damage);
+            self.a1_hit(weapon.key, id, flight.caster, flight.at, damage, shield_contact);
             return false;
         }
-        let shift = travel(motion.heading, step);
         flight.at = Vec3 { x: flight.at.x + shift.x, y: flight.at.y + shift.y, z: flight.at.z + shift.z };
         true
     }
+}
+
+fn max_axis(axes: Vec3) -> Fixed {
+    axes.x.max(axes.y).max(axes.z)
+}
+
+fn shield_entry(at: Vec3, shift: Vec3, target: &Entity, shield: ShieldGeometry) -> Option<Vec3> {
+    let (x, z) = target.heading;
+    let local = crate::group::rotate_offset(difference(at, target.pos), (-x, z));
+    let start = difference(local, shield.centre);
+    let ray = crate::group::rotate_offset(shift, (-x, z));
+    let end = Vec3 { x: start.x + ray.x, y: start.y + ray.y, z: start.z + ray.z };
+    let part = segment_ellipsoid_entry(start, end, shield.axes)?;
+    let hit = travel(shift, part);
+    Some(Vec3 { x: at.x + hit.x, y: at.y + hit.y, z: at.z + hit.z })
+}
+
+/// Intersect a segment with the entering surface. Clip to the axis-aligned
+/// box first so fixed-point sphere coordinates stay within [-1, 1].
+fn segment_ellipsoid_entry(start: Vec3, end: Vec3, axes: Vec3) -> Option<Fixed> {
+    if start == end {
+        return None;
+    }
+    let spans = [(start.x, end.x, axes.x), (start.y, end.y, axes.y), (start.z, end.z, axes.z)]
+        .map(|(a, b, r)| [a, b, r].map(|v| i128::from(v.to_bits())));
+    let mut lo = 0i128;
+    let mut hi = i128::from(Fixed::ONE.to_bits());
+    for [a, b, r] in spans {
+        if r <= 0 || a.min(b) > r || a.max(b) < -r {
+            return None;
+        }
+        if a.abs() > r {
+            lo = lo.max(((a.clamp(-r, r) - a) << 32) / (b - a));
+        }
+        if b.abs() > r {
+            hi = hi.min(((b.clamp(-r, r) - a) << 32) / (b - a));
+        }
+    }
+    if lo > hi {
+        return None;
+    }
+    let normalize = |part: i128| {
+        let [x, y, z] = spans.map(|[a, b, r]| {
+            let v = a + (((b - a) * part) >> 32);
+            Fixed::from_bits(((v.clamp(-r, r) << 32) / r) as i64)
+        });
+        Vec3 { x, y, z }
+    };
+    let a = normalize(lo);
+    let delta = difference(normalize(hi), a);
+    let span = length(delta);
+    let origin_sq = dot(a, a);
+    if span == Fixed::ZERO {
+        return (lo == hi && origin_sq == Fixed::ONE).then(|| Fixed::from_bits(lo as i64));
+    }
+    let approach = -dot(a, direction(delta, span));
+    let discriminant = Fixed::ONE - origin_sq + approach * approach;
+    if discriminant < Fixed::ZERO {
+        return None;
+    }
+    let entry = approach - discriminant.sqrt();
+    if entry < Fixed::ZERO || entry > span {
+        return None;
+    }
+    let lo = Fixed::from_bits(lo as i64);
+    let hi = Fixed::from_bits(hi as i64);
+    Some(lo + (hi - lo) * (entry / span))
 }
 
 fn travel(heading: Vec3, distance: Fixed) -> Vec3 {
@@ -339,6 +417,27 @@ mod tests {
     }
 
     #[test]
+    fn mine_intersects_the_yawed_shield_surface_from_outside() {
+        let (mut sim, db, _) = fixture(Profile::Sta2Classic);
+        let target = sim.spawn_def(db.key("target").unwrap(), PlayerId(2),
+            Vec3::from_f32([100.0, 0.0, 50.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let unit = sim.units.get(target).unwrap();
+        let shape = ShieldGeometry {
+            centre: Vec3::from_f32([2.0, 0.0, 8.0]),
+            axes: Vec3::from_f32([4.0, 2.0, 10.0]),
+        };
+        let at = Vec3::from_f32([60.0, 0.0, 48.0]);
+        let shift = Vec3::from_f32([60.0, 0.0, 0.0]);
+        let hit = shield_entry(at, shift, unit, shape).unwrap();
+        assert!((hit.x - Fixed::from_int(98)).abs() < Fixed::from_f64(0.001), "{hit:?}");
+        assert_eq!(hit.z, at.z);
+        let above = Vec3::from_f32([60.0, 3.0, 48.0]);
+        assert_eq!(shield_entry(above, shift, unit, shape), None);
+        let inside = Vec3::from_f32([108.0, 0.0, 48.0]);
+        assert_eq!(shield_entry(inside, shift, unit, shape), None);
+    }
+
+    #[test]
     fn installed_stock_mines_arm_acquire_and_hit() {
         for (variable, profile) in [
             ("STA64_TEST_A1_INSTALL", Profile::Sta1Classic),
@@ -357,6 +456,7 @@ mod tests {
                 let weapon = db.weapon(db.key(weapon_name).unwrap()).unwrap();
                 assert!(stock_mine(&db, weapon));
                 let ship = db.unit(db.key(layer).unwrap()).unwrap();
+                assert!(ship.shield_geometry.is_some(), "{profile:?} {layer} shield geometry");
                 let slot = crate::specials::specials_indexed(&db, ship).position(|(_, _, w)| w.key == weapon.key).unwrap();
                 let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: ship.race.clone(), control: Control::Idle };
                 let mut sim = Sim::from_setup(&GameSetup {

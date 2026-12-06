@@ -290,7 +290,7 @@ impl ContentDb {
             }
         }).collect();
         let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons, self.profile);
-        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile.is_armada2()));
+        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         self.digest = digest_of(&self);
         (self, warnings)
@@ -673,6 +673,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockDeath)).hash64() == hash
     }
 
+    /// Stock snapshots before model-derived mine shield collision.
+    pub fn matches_pre_mine_shield_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreMineShield)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -919,7 +925,7 @@ impl ContentBuilder {
 
 /// The switches that are on, by name: `[fire_arcs,turrets]`.
 fn features_text(f: &Features, profile: Profile, era: ContentEra, raw: Option<&sta_odf::Odf>) -> String {
-    let old_a1 = profile == Profile::Sta1Classic && era < ContentEra::Current;
+    let old_a1 = profile == Profile::Sta1Classic && era < ContentEra::PreMineShield;
     let on: Vec<&str> = f.bits().iter().zip(crate::FEATURE_NAMES)
         .filter(|(enabled, name)| **enabled && (!old_a1 || *name != "dying_phase"
             || raw.is_some_and(|raw| raw.bool("Feature_dying_phase") == Some(true))))
@@ -957,7 +963,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, build: _, launch: _, radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
@@ -1817,11 +1823,17 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     c.finish()
 }
 
-/// A unit's collision geometry as the sim uses it: today the bounding
-/// radius (SIM-21; zero when no model was read). SIM-32 widens the value to
-/// the ellipsoid axes, radius and centre offset; the key stays.
-fn geometry_text(u: &UnitDef) -> String {
-    Canon::new().fixed("radius", u.radius).finish()
+/// The movement radius plus the fitted shield shape used by stock mine ordnance.
+fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
+    let mut text = Canon::new();
+    text.fixed("radius", u.radius);
+    if era == ContentEra::Current && matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+        && let Some(shield) = u.shield_geometry
+    {
+        let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);
+        text.list("shield_centre", vector(shield.centre)).list("shield_axes", vector(shield.axes));
+    }
+    text.finish()
 }
 
 fn condition_text(c: &crate::Condition) -> String {
@@ -1881,6 +1893,7 @@ enum ContentEra {
     PreMineFlight,
     PreStockCombat,
     PreStockDeath,
+    PreMineShield,
     Current,
 }
 
@@ -1951,7 +1964,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
             Def::Unit(u) => {
                 let value = format!("{};tech={}", unit_text(db, u, era), tech(name));
                 out.push(DigestEntry::new(digest::key("unit:", name), value));
-                out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(u)));
+                out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(db, u, era)));
                 if db.profile == Profile::Sta1Classic
                     && let Some(p) = &u.a1_combat_dynamics
                     && Some(p) != db.a1_play_physics()
@@ -1966,7 +1979,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), vector(aim)));
                 }
                 if (era >= ContentEra::PreStockDeath && db.profile == Profile::Sta2Classic
-                    || era == ContentEra::Current && db.profile == Profile::Sta1Classic)
+                    || era >= ContentEra::PreMineShield && db.profile == Profile::Sta1Classic)
                     && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
                 {
                     out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));
