@@ -361,8 +361,11 @@ impl SimLink {
     /// position and XZ heading, as floats for rendering. `None` once gone.
     pub fn interpolate(&self, id: EntityId, alpha: f32) -> Option<([f32; 3], [f32; 2])> {
         let now = self.curr.unit(id)?;
-        // A craft transported between wormhole gates is not drawn on its way between them.
-        let moved_gate = self.curr.transit(id).is_some_and(|c| self.prev.transit(id).is_some_and(|p| p.gate != c.gate));
+        // Snap between linked gates or from off-map holding into an exit spline.
+        let moved_gate = self.curr.transit(id).is_some_and(|current| match self.prev.transit(id) {
+            Some(previous) => previous.gate != current.gate,
+            None => self.prev.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit)),
+        });
         let then = self.prev.unit(id).filter(|_| !moved_gate).unwrap_or(now);
         let pos = Vec3::from(then.pos.to_f32()).lerp(Vec3::from(now.pos.to_f32()), alpha);
         let h = |u: &sta_sim::UnitView| Vec2::new(u.heading.0.to_f32(), u.heading.1.to_f32());
@@ -614,7 +617,7 @@ impl Plugin for SimLinkPlugin {
             .init_resource::<SimEntities>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
-            .add_systems(Update, drop_dying_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+            .add_systems(Update, drop_unselectable_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
             .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(not(resource_exists::<crate::frontend::deployment::Deployment>)).run_if(crate::editor::play_mode));
     }
 }
@@ -658,8 +661,8 @@ fn step_sim(
     clock.end_frame();
 }
 
-/// A unit in its dying phase (the sim's `dying_phase` switch, stock Armada II profile only) leaves the local
-/// selection and the control groups.
+/// A unit that becomes unselectable leaves the local selection. A unit in its
+/// dying phase also leaves the control groups.
 ///
 /// Grades: a selected unit leaves the local selection when it starts to die (read from the executable, static;
 /// measured once: the selected craft is deselected on the tick its hull reaches zero). INTERIM, STA64's own
@@ -675,11 +678,12 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_dying_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
+fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
-    if selection.0.iter().any(|id| is_dying(view, *id)) {
-        prune_dying(view, &mut selection.0);
+    let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
+    if selection.0.iter().copied().any(unavailable) {
+        selection.0.retain(|id| !unavailable(*id));
     }
     if let Some(mut groups) = groups
         && groups.groups.iter().flatten().any(|id| is_dying(view, *id))
