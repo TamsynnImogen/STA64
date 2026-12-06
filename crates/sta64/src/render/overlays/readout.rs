@@ -48,6 +48,25 @@ pub fn armada2_look(profile: Option<&UiProfile>) -> bool {
     profile.is_some_and(|p| *p == UiProfile::Armada2)
 }
 
+/// Whether the hover readout's bars (not the bubble, icons or group number) are drawn: the Armada II
+/// look, and the Fleet Operations / Roots look, which runs the same engine family and reads the same bar
+/// sprites. Interim for Roots (evidence grade: not measured; stated by a player, #1629).
+pub fn bars_look(profile: Option<&UiProfile>) -> bool {
+    armada2_look(profile) || profile.is_some_and(|p| *p == UiProfile::FleetOps)
+}
+
+/// Whether damaged units show bars all the time, hovered or not. Interim, Fleet Operations / Roots only
+/// (evidence grade: not measured; stated by a player, #1629); Armada II shows bars on hover only [measured].
+pub fn damage_bars(profile: Option<&UiProfile>) -> bool {
+    profile.is_some_and(|p| *p == UiProfile::FleetOps)
+}
+
+/// Whether a unit has lost shield or hull, the condition of [`damage_bars`].
+pub fn damaged(u: &UnitView) -> bool {
+    let [shield, hull, _] = shares(u);
+    shield.is_some_and(|s| s < 1.0) || hull.is_some_and(|h| h < 1.0)
+}
+
 /// The class key `is_starbase` of `def`; false when the content is unknown.
 pub fn is_starbase(content: Option<&ContentRes>, def: ContentKey) -> bool {
     content.and_then(|c| c.0.unit(def)).is_some_and(|d| d.is_starbase)
@@ -95,7 +114,7 @@ pub(super) fn load_art(
         }
         return;
     };
-    if !armada2_look(profile.as_deref()) {
+    if !bars_look(profile.as_deref()) {
         if art.rows.iter().any(Option::is_some) || art.tried_for_mount {
             art.rows = Default::default();
             art.tried_for_mount = false;
@@ -329,6 +348,43 @@ select_energy_bar bars 0 2 8 2
         app.update();
         assert!(app.world().resource::<BarArt>().rows.iter().all(Option::is_none));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn roots_takes_the_bars_and_shows_them_for_damage_only_there() {
+        assert!(bars_look(Some(&UiProfile::Armada2)) && bars_look(Some(&UiProfile::FleetOps)));
+        for p in [UiProfile::Lcars, UiProfile::Armada1] {
+            assert!(!bars_look(Some(&p)));
+        }
+        assert!(!bars_look(None));
+        assert!(damage_bars(Some(&UiProfile::FleetOps)));
+        assert!(!damage_bars(Some(&UiProfile::Armada2)) && !damage_bars(None));
+    }
+
+    #[test]
+    fn a_unit_is_damaged_when_shield_or_hull_is_below_full() {
+        let f = Fixed::from_int;
+        let mut u = UnitView {
+            id: EntityId(1),
+            def: ContentKey::NONE,
+            owner: PlayerId(1),
+            pos: sta_sim::Vec3::ZERO,
+            heading: (Fixed::ONE, Fixed::ZERO),
+            speed: Fixed::ZERO,
+            hull: [f(100), f(100)],
+            shields: [[f(10), f(10)], [Fixed::ZERO; 2], [Fixed::ZERO; 2], [Fixed::ZERO; 2]],
+            crew: None,
+            energy: Some([f(1), f(4)]),
+            autonomy: None,
+            flags: Default::default(),
+            progress: None,
+        };
+        assert!(!damaged(&u), "full hull and shield; energy does not count");
+        u.hull[0] = f(99);
+        assert!(damaged(&u));
+        u.hull[0] = f(100);
+        u.shields[0][0] = f(5);
+        assert!(damaged(&u));
     }
 
     #[test]
