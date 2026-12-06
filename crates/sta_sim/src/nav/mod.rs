@@ -281,7 +281,7 @@ fn within(a: Vec3, b: Vec3, r: Fixed) -> bool {
 
 /// Whether the segment `a`-`b` comes within `r` of `c` (XZ), in whole
 /// units with `r` rounded up (conservative), exact in `i128`.
-fn segment_near(a: Vec3, b: Vec3, c: Vec3, r: Fixed) -> bool {
+pub(crate) fn segment_near(a: Vec3, b: Vec3, c: Vec3, r: Fixed) -> bool {
     let u = |v: Fixed| floor_units(v) as i128;
     let (ax, az, bx, bz, cx, cz) = (u(a.x), u(a.z), u(b.x), u(b.z), u(c.x), u(c.z));
     let r = ceil_units(r) as i128 + 1;

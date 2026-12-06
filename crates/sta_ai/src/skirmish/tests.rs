@@ -253,6 +253,35 @@ fn asteroid_scenery_is_not_a_mining_destination() {
 }
 
 #[test]
+fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
+    let fake = sta_content::fake::db();
+    let mut db = ContentDb::builder().profile(sta_content::Profile::Fo4);
+    for weapon in fake.weapons() { db = db.weapon(weapon.clone()); }
+    for def in fake.units() {
+        let mut def = def.clone();
+        if def.odf == "fx_station" { def.radius = Fixed::from_int(120); }
+        db = db.unit(def);
+    }
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.radius = Fixed::from_int(30);
+    let mut setup = setup(7, db.unit(rig).build().unwrap());
+    let map = Arc::make_mut(&mut setup.map);
+    let place = |odf: &str, x: i32| sta_content::MapObject {
+        odf: odf.into(), owner: Some(0), pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    };
+    map.objects = vec![place("fx_rig", -350), place("fx_station", 0)];
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.home = Vec3::ZERO;
+    let ai = SkirmishController::new(cfg);
+    let sim = Sim::from_setup(&setup);
+    let view = sim.view();
+    let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+    let product = setup.content.key("fx_station").unwrap();
+    assert_eq!(ai.construction_site(&view, builder, product), Some((1, ai.site(1))));
+}
+
+#[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();
     let mut rig = sta_content::UnitDef::new("fx_rig", "craft");

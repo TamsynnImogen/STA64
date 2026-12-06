@@ -955,21 +955,33 @@ impl SkirmishController {
             return Some((self.sites_used, self.site(self.sites_used)));
         };
         let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
-        let obstacles: Vec<_> = view.units.iter()
-            .filter(|unit| unit.id != builder && db.unit(unit.def).is_some())
+        let known = || view.units.iter()
+            .filter(|unit| unit.id != builder)
             .filter(|unit| unit.owner == self.cfg.player || view.player(unit.owner).is_none()
-                || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()))
-            .filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos))
+                || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()));
+        let obstacles: Vec<_> = known().filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos))
             .chain(self.rig_jobs.values().map(|&(def, _, at)| site::unit_bounds(db, def, at)))
             .chain(map.regions.iter().filter_map(site::region_bounds))
             .collect();
         // Try the next rings in the same order as the planner's old candidates.
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
-        (self.sites_used..self.sites_used.saturating_add(60)).find_map(|n| {
+        let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
             let at = self.site(n);
             site::check_bounds(Some(&map.bounds), site::unit_bounds(db, what, at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
-        })
+        });
+        let first = candidates.next()?;
+        let Some(rig) = view.unit(builder).filter(|_| matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)) else {
+            return Some(first);
+        };
+        let radius = db.unit(rig.def).map_or(Fixed::ZERO, |def| def.radius);
+        // Give the rig a straight way in when it can build without crossing
+        // an existing station. A base surrounded by stations still gets a legal site.
+        let clear = |at| !known().any(|unit| {
+            db.unit(unit.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Station
+                && site::station_blocks_approach(rig.pos, at, unit.pos, def.radius, radius))
+        });
+        Some(if clear(first.1) { first } else { candidates.find(|&(_, at)| clear(at)).unwrap_or(first) })
     }
 
     /// The `n`th building site around the start: a hexagon, then wider rings.
