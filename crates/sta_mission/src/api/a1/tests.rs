@@ -228,6 +228,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsVisibleToTeam", "A1.IsVisibleToTeam(a, 0)", Fine),
     ("GetPercievedTeamOfFlag", "assert(A1.GetPercievedTeamOfFlag(f) == 0)", Fine),
     ("GetRealTeamOfFlag", "assert(A1.GetRealTeamOfFlag(f) == 0)", Fine),
+    ("IsRaceOfFlag", "assert(A1.IsRaceOfFlag(f, 'fx'))", Fine),
     ("SetWormholeTeam", "A1.SetWormholeTeam(a, 1)", Fine),
     // Objects.
     ("GetHandle", "assert(A1.GetHandle('hero') == a)", Fine),
@@ -307,7 +308,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsExploding", "assert(A1.IsExploding(a) == false and A1.IsExploding(0) == false)", Fine),
     ("Starfield_Load_Background_Geometry", "A1.Starfield_Load_Background_Geometry('bg_a.sod')", Fine),
     ("DisableEngines", "A1.DisableEngines(a, true)", Fine),
-    ("TransferFlag", "A1.TransferFlag(1, 2)", Fine),
+    ("TransferFlag", "A1.TransferFlag(f, b); assert(A1.GetLocationOfFlag(f) == b)", Fine),
     ("DoesNotExist", "assert(A1.DoesNotExist(0))", Fine),
     ("SetYellowAlert", "A1.SetYellowAlert(a)", Fine),
     ("IsRedAlert", "assert(A1.IsRedAlert(a) == true)", Fine),
@@ -940,7 +941,15 @@ fn special_flags_follow_their_unit() {
     assert_eq!(rt.eval::<i64>("return A1.GetLocationOfFlag(g)").unwrap(), i64::from(s.ids[1].0));
     assert_eq!(rt.eval::<i64>("return A1.GetRealTeamOfFlag(g)").unwrap(), 1);
     rt.eval::<()>("A1.ClearRestrictions(g)").unwrap();
-    assert!(rt.eval::<()>("A1.ClearRestrictions(99)").is_err());
+    rt.eval::<()>(
+        "A1.ClearRestrictions(99); A1.RestrictSpecialFlag(99, 1); A1.TransferFlag(99, a);
+         assert(A1.GetLocationOfFlag(99) == 0 and not A1.IsExploding(A1.GetLocationOfFlag(99)));
+         assert(A1.GetRealTeamOfFlag(99) == -1 and A1.GetPercievedTeamOfFlag(99) == -1);
+         assert(A1.IsRaceOfFlag(g, 'fx') and not A1.IsRaceOfFlag(99, 'fx'));
+         assert(A1.CreateSpecialFlag(0, 'Missing') == 0);
+         A1.TransferFlag(g, 0); assert(A1.GetLocationOfFlag(g) == b);
+         A1.TransferFlag(g, a); assert(A1.GetLocationOfFlag(g) == a and A1.GetRealTeamOfFlag(g) == 0)",
+    ).unwrap();
 }
 
 /// BuildObject returns a pending handle that every A1 call resolves once the

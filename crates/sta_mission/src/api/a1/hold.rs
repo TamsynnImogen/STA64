@@ -23,7 +23,7 @@ use super::Env;
 use crate::api::special_forces;
 use crate::api::entity_ref::SpawnStatus;
 
-/// Void calls whose first argument is an object, held while it is a pending spawn.
+/// Void calls taking object arguments, held while an object is a pending spawn.
 const HELD: &[&str] = &[
     "AI_Attack",
     "AddTransporterEffect",
@@ -68,6 +68,7 @@ const HELD: &[&str] = &[
     "SetYellowAlert",
     "Special_Attack",
     "Stop",
+    "TransferFlag",
 ];
 
 /// Gated calls that `A1` takes from the `A2` binding, which gates them itself.

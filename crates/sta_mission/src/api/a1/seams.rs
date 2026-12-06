@@ -159,7 +159,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         }
         Ok(Value::Nil)
     })?)?;
-    table.set("TransferFlag", gap_write(lua, env, "TransferFlag", &["ii"], "flag transfer between ships has no sim seam")?)?;
     // The engine's own spelling. Its one reader, the craft's extra avoidance steering, also needs
     // the `RTS_CFG.h` key `OBSTACLE_AVOIDANCE`, which stock Armada I leaves at 0 (read from the
     // executable, static, and from data), so the call changes nothing there (measured on the
