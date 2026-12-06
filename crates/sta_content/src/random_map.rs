@@ -64,6 +64,7 @@ use crate::map::{Conversion, OdfLookup};
 use crate::{ContentDb, MapDef};
 
 pub mod table;
+pub mod stock;
 pub use table::{Table, TableError};
 use table::Variant;
 
@@ -170,6 +171,11 @@ impl Sequence {
 pub trait Classes {
     /// Bounding radius of the object in units, zero when unknown.
     fn radius(&mut self, odf: &str) -> i32;
+
+    /// The radius before the integer generator rounds it.
+    fn radius_float(&mut self, odf: &str) -> f32 {
+        self.radius(odf) as f32
+    }
     /// Whether a nebula is a large one (`ScaleSOD` above 1): its fill is 500
     /// apart, a small one's 160.
     fn large_nebula(&mut self, odf: &str) -> bool;
@@ -198,7 +204,11 @@ pub struct ContentClasses<'a, 'b> {
 
 impl Classes for ContentClasses<'_, '_> {
     fn radius(&mut self, odf: &str) -> i32 {
-        self.db.key(odf).and_then(|k| self.db.unit(k)).map_or(0, |u| u.radius.to_f32().max(0.0) as i32)
+        self.radius_float(odf) as i32
+    }
+
+    fn radius_float(&mut self, odf: &str) -> f32 {
+        self.db.key(odf).and_then(|k| self.db.unit(k)).map_or(0.0, |u| u.radius.to_f32().max(0.0))
     }
     fn large_nebula(&mut self, odf: &str) -> bool {
         (self.odfs)(odf).and_then(|o| o.f32("ScaleSOD")).is_none_or(|s| s > 1.0)
@@ -476,17 +486,19 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
     g.belts();
     g.nebulae();
 
-    let size = extent as f32;
+    assemble(seed, set, extent as f32, g.starts.into_iter().map(point).collect(), g.objects, g.paths)
+}
+
+fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects: Vec<MapObject>, paths: Vec<MapPath>) -> Map {
     let centre = [size / 2.0, 0.0, size / 2.0];
     let loc = |pos: [f32; 3], kind: &str| StartLoc { pos, kind: kind.to_owned(), team: -1, race: String::new() };
     // Entry 0 is the neutral slot; a stock map has nine entries.
     let mut start_locs = vec![loc(centre, "empty")];
-    start_locs.extend(g.starts.iter().map(|&s| loc(point(s), "player")));
+    start_locs.extend(starts.iter().map(|&start| loc(start, "player")));
     start_locs.resize(9, loc(centre, ""));
     // Two lights, as every stock multiplayer map has: one from above and
     // ahead, one from below and behind.
     let h = std::f32::consts::FRAC_1_SQRT_2;
-    let mut objects = g.objects;
     for (n, front) in [[0.0, -h, h], [0.0, h, -h]].into_iter().enumerate() {
         let up = [0.0, front[2], -front[1]];
         objects.push(MapObject {
@@ -517,11 +529,11 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
         starfield_odf: "ststars.odf".into(),
         tech_tree_file: "tech1.tt".into(),
         race: "federation".into(),
-        start_count: g.starts.len() as i32,
+        start_count: starts.len() as i32,
         start_locs,
         team_colours: Vec::new(),
         objects,
-        paths: g.paths,
+        paths,
         a1: None,
     }
 }

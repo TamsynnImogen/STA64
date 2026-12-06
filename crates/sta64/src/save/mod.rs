@@ -254,7 +254,7 @@ impl Env<'_> {
         {
             let mount = self.mounted.as_deref()?;
             let (index, _) = sta_content::OdfIndex::build(&mount.0);
-            let map = crate::game::random_map::generate(&mount.0, &index, db, seed);
+            let map = crate::game::random_map::generate(&mount.0, &index, db, seed).ok()?;
             let bytes = sta_bzn::write::write(&map).ok()?;
             return Some((format!("random-map/{name}"), file_hash(&bytes)));
         }
@@ -518,7 +518,7 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
         let seed = crate::game::random_map::seed(name).ok_or_else(missing)?;
         let mount = env.mounted.as_deref().ok_or_else(missing)?;
         let (index, _) = sta_content::OdfIndex::build(&mount.0);
-        let bzn = crate::game::random_map::generate(&mount.0, &index, &screen.content, seed);
+        let bzn = crate::game::random_map::generate(&mount.0, &index, &screen.content, seed)?;
         let bytes = sta_bzn::write::write(&bzn).map_err(|error| error.to_string())?;
         let content = match_content(env, screen, &bytes, name);
         let map = sta_content::MapDef::convert_bzn_named_in(&bzn, name, &content, &mount.0, &index).map;

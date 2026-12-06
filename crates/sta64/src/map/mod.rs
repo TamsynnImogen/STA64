@@ -278,7 +278,7 @@ fn read_match_map(
     if !authoring && content.profile() == sta_content::Profile::Sta2Classic
         && let Some(seed) = crate::game::random_map::seed(name)
     {
-        return Ok((crate::game::random_map::generate(vfs, index, content, seed), None));
+        return Ok((crate::game::random_map::generate(vfs, index, content, seed)?, None));
     }
     let bytes = crate::editor::read_map(vfs, path)?;
     let map = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
