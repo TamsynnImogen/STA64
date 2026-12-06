@@ -97,6 +97,36 @@ fn regeneration_reacts_to_a_recent_hit_and_stays_active() {
 }
 
 #[test]
+fn shield_remodulation_covers_an_ally_with_half_shields_under_fire() {
+    let (mut sim, _, [caster, ally], _) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+    );
+    sim.units.get_mut(ally).unwrap().shields.now[0] = Fixed::from_int(500);
+    assert!(casts(&sim.step(&[])).is_empty());
+    sim.alerts.stamp(ally, sim.clock);
+    let result = sim.step(&[]);
+    assert_eq!(casts(&result), [caster]);
+    assert!(result.events.iter().any(|event| matches!(event,
+        SimEvent::Fired { shooter, target: Target::Entity(target), .. } if *shooter == caster && *target == ally)));
+}
+
+#[test]
+fn a_black_hole_creator_waits_until_alone_against_an_enemy_with_more_shields() {
+    let (mut sim, _, [caster, ally], enemy) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true,
+        A2Effect::Stock(sta_content::stock_special::StockSpecial::Singularity {
+            radius: Fixed::from_int(380), growth: 30, shrink: 30,
+        }), A2Target::Immediate,
+    );
+    assert!(casts(&sim.step(&[])).is_empty());
+    assert!(sim.despawn(ally, None));
+    sim.units.get_mut(enemy).unwrap().shields.now[0] = Fixed::from_int(700);
+    assert!(casts(&sim.step(&[])).is_empty());
+    sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::from_int(400);
+    assert_eq!(casts(&sim.step(&[])), [caster]);
+}
+
+#[test]
 fn armada_two_team_selection_favors_a_badly_damaged_caster() {
     let (mut sim, _, [_, wounded], _) = scene(Profile::Sta2Classic, Control::Ai("skirmish".into()), false);
     sim.units.get_mut(wounded).unwrap().hull[0] = Fixed::from_int(150);

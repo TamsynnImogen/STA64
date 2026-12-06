@@ -93,6 +93,11 @@ impl Status {
 }
 
 impl Specials {
+    pub(in crate::specials) fn stock_override_from(&self, source: EntityId, weapon: ContentKey, tick: Tick) -> bool {
+        self.a2.effects.iter().any(|e| e.source == source && e.weapon == weapon && e.until > tick
+            && matches!(e.status, super::Status::Stock(Status::Override { .. })))
+    }
+
     /// Percent of normal travel speed left by a gravity mine.
     pub(crate) fn gravity_slow(&self, id: EntityId, tick: Tick) -> Option<Fixed> {
         self.a2.effects.iter().find_map(|e| match e.status {

@@ -1,6 +1,7 @@
 //! Native combat utility for the stock special weapon classes.
 
 use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponDef};
+use sta_content::stock_special::StockSpecial;
 use sta_core::{Fixed, TICK_HZ, Vec3};
 
 use crate::command::{Subsystem, Target};
@@ -33,6 +34,10 @@ fn intrinsic_value(db: &ContentDb, unit: &Entity) -> Fixed {
     db.unit(unit.def).and_then(|def| def.stats.intrinsic_value).unwrap_or(Fixed::from_f64(0.5))
 }
 
+fn attack_power(db: &ContentDb, unit: &Entity) -> Fixed {
+    db.unit(unit.def).and_then(|def| def.attack_power).unwrap_or(Fixed::from_f64(0.5))
+}
+
 pub(super) struct Situation<'a> {
     pub(super) caster: &'a Entity,
     pub(super) enemies: Vec<&'a Entity>,
@@ -57,7 +62,8 @@ impl<'a> Situation<'a> {
         let enemies = self.enemies.iter().copied()
             .filter(|enemy| armada_one || distance(self.caster.pos, enemy.pos) <= self.scan);
         let threat = enemies.clone().max_by_key(|enemy| {
-            (intrinsic_value(db, enemy) / shield_points(enemy, armada_one).0.max(Fixed::ONE), Reverse(enemy.id))
+            let value = if armada_one { intrinsic_value(db, enemy) } else { attack_power(db, enemy) };
+            (value / shield_points(enemy, armada_one).0.max(Fixed::ONE), Reverse(enemy.id))
         });
         let shielded = enemies.clone().max_by_key(|enemy| (shield_points(enemy, armada_one).0, Reverse(enemy.id)));
         let own_radius = db.unit(self.caster.def).map_or(Fixed::ZERO, |def| def.radius);
@@ -133,7 +139,7 @@ impl Sim {
         if rule.target != A2Target::Entity {
             return None;
         }
-        let ally = matches!(rule.effect, A2Effect::ShieldProjector(_));
+        let ally = matches!(rule.effect, A2Effect::ShieldProjector(_) | A2Effect::Remodulate);
         let choices = if ally {
             let [weakest, strongest] = combat.ally_candidates(armada_one);
             [weakest, strongest, None]
@@ -145,7 +151,8 @@ impl Sim {
             .filter_map(|target| {
                 let score = match rule.effect {
                     A2Effect::Polaron => {
-                        let score = intrinsic_value(db, target) / Fixed::from_int(2)
+                        let value = if armada_one { intrinsic_value(db, target) } else { attack_power(db, target) };
+                        let score = value / Fixed::from_int(2)
                             + shield_ratio(target, armada_one) / Fixed::from_int(4);
                         let near_well = self.subsystem_state(target.id, Subsystem::Engines).is_some_and(|(on, _)| on)
                             && self.units.iter().any(|unit| unit.kind == EntityKind::Prop
@@ -154,6 +161,12 @@ impl Sim {
                         if near_well { score * Fixed::from_int(2) } else { score }
                     }
                     A2Effect::Plasma | A2Effect::PlasmaOverload { .. } => shield_ratio(target, armada_one).max(hull_ratio(target)),
+                    A2Effect::AutoAssimilator(_) if !armada_one
+                        && target.crew.is_some_and(|crew| crew[1] >= Fixed::ONE)
+                        && !db.unit(target.def).is_some_and(|def| def.stats.is_hero == Some(true))
+                        && self.is_derelict(target.id) != Some(true) => Fixed::from_f64(0.5),
+                    A2Effect::Remodulate if !armada_one && shield_ratio(target, false) <= Fixed::from_f64(0.5)
+                        && self.recently_attacked_for_special(target) => intrinsic_value(db, target),
                     A2Effect::ShieldInversion(_) if energy / max_energy >= Fixed::from_f64(0.3)
                         && shield_points(target, armada_one).0 >= shield_points(caster, armada_one).1 / Fixed::from_int(10) =>
                     {
@@ -183,11 +196,43 @@ impl Sim {
     fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed) -> Option<Fixed> {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let n = Fixed::from_int(combat.enemies.len() as i32);
+        let enemy_power = || combat.enemies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
+        let allied_power = || combat.allies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
         let score = match effect {
             A2Effect::Regeneration(_) if energy >= Fixed::from_int(100)
                 && self.recently_attacked_for_special(combat.caster)
                 && shield_ratio(combat.caster, armada_one) <= Fixed::from_f64(0.5) => Fixed::ONE,
             A2Effect::MicroDrain { .. } => (n / Fixed::from_int(4)).min(Fixed::ONE),
+            A2Effect::DeathChant { .. } if !armada_one && combat.allies.len() >= 4
+                && combat.ally_candidates(false).into_iter().flatten().all(|ally| {
+                    self.specials.a2_chant(db, ally.id, self.clock).is_none()
+                }) => enemy_power() / Fixed::from_int(4),
+            A2Effect::Stock(StockSpecial::Singularity { .. }) if !armada_one
+                && combat.allies.is_empty() && enemy_power() >= allied_power() => {
+                let own = shield_points(combat.caster, false).0;
+                let enemies = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + shield_points(unit, false).0);
+                if enemies < own {
+                    return None;
+                }
+                enemies / own.max(Fixed::ONE) / Fixed::from_int(2)
+            }
+            A2Effect::Stock(StockSpecial::GravityMine { .. }) if !armada_one => {
+                if enemy_power() <= allied_power() {
+                    Fixed::from_f64(0.1)
+                } else {
+                    if combat.enemy_candidates(db)[1].is_some_and(|enemy| {
+                        self.is_derelict(enemy.id) == Some(true) || db.unit(enemy.def).is_some_and(|def| def.is_starbase)
+                    }) {
+                        return None;
+                    }
+                    if n < Fixed::from_int(3) { n * Fixed::from_f64(0.33) } else { Fixed::ONE }
+                }
+            }
+            A2Effect::Stock(StockSpecial::Insanity) if !armada_one
+                && combat.enemies.len() > combat.allies.len()
+                && std::iter::once(combat.caster).chain(combat.allies.iter().copied()).all(|ally| {
+                    !self.specials.stock_override_from(ally.id, weapon.key, self.clock)
+                }) => Fixed::ONE,
             A2Effect::Myotron | A2Effect::SensorJammer => {
                 let system = if effect == A2Effect::Myotron { Subsystem::Weapons } else { Subsystem::Sensors };
                 let mut total = Fixed::ZERO;
