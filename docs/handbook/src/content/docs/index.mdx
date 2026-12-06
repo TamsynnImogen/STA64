@@ -1,0 +1,28 @@
+---
+title: STA64 Modder's Handbook
+description: Everything you can change in STA64, section by section.
+template: splash
+hero:
+  tagline: Change the rules, the look, the menus and the missions. Start with the section you care about.
+  actions:
+    - text: What can be modded
+      link: start/
+      icon: right-arrow
+    - text: Your first mod
+      link: start/your-first-mod/
+      variant: minimal
+---
+
+import SubsystemCard from '../../components/SubsystemCard.astro';
+
+<div class="subsystem-grid">
+  <SubsystemCard title="Getting started" href="/start/" status="works">Mod folders, profiles, archives, checking a mod.</SubsystemCard>
+  <SubsystemCard title="Game rules and units" href="/rules/" status="works">Unit definitions, costs, tech trees, AI.</SubsystemCard>
+  <SubsystemCard title="Graphics" href="/graphics/" status="partial">Models, textures, effects.</SubsystemCard>
+  <SubsystemCard title="Maps" href="/maps/" status="partial">Map files and start locations.</SubsystemCard>
+  <SubsystemCard title="Menus" href="/menus/" status="partial">Shell menus and layout.</SubsystemCard>
+  <SubsystemCard title="HUD" href="/hud/" status="partial">In-game panels.</SubsystemCard>
+  <SubsystemCard title="Audio" href="/audio/" status="partial">Sound, music, voices.</SubsystemCard>
+  <SubsystemCard title="Missions (Lua)" href="/missions/" status="partial">Scripted missions.</SubsystemCard>
+  <SubsystemCard title="Reference" href="/reference/" status="works">Generated tables.</SubsystemCard>
+</div>

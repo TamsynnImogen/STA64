@@ -1,0 +1,73 @@
+---
+title: What can be modded
+description: Overview of the modding surfaces, how far each works, and what is not in v1.
+status: works
+sidebar:
+  order: 1
+sources:
+  - docs/adr/0004-modding-v1.md
+  - crates/sta_vfs/src/lib.rs
+adr:
+  - "0004 D1"
+  - "0004 D2"
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+STA64 reads existing mod folders of the original games and adds data-driven
+rules on top. How well a given mod works is measured, not promised: the
+[coverage report](./checking-your-mod/) tells you which of its keys STA64
+understands (decision D1). Anything STA64-specific you add to a mod must be
+ignorable by the original engines, so one mod folder can still run on both (D3).
+
+## What can be modded
+
+Status is the one on each section's own page. *Works* means you can build a
+mod on it today. *Partial* means some of it works; the section says what.
+*Planned* means the design exists and the code does not.
+
+| Subsystem | Status | What you change | Section |
+|---|---|---|---|
+| Packaging | <StatusBadge status="works" /> | Mod folder, `info.ini`, parent chain, `.sta` archives | [Installing](./installing-mods/), [layout](./mod-layout/), [archives](./archives/) |
+| Rules and units | <StatusBadge status="works" /> | ODFs, tech trees, `RTS_CFG.h` rules, AI | [Rules](../rules/) |
+| 3D graphics | <StatusBadge status="partial" /> | Models, textures, effects, render recipes | [Graphics](../graphics/) |
+| Maps | <StatusBadge status="partial" /> | Map files and start locations | [Maps](../maps/) |
+| Menus | <StatusBadge status="partial" /> | Shell menus and layout | [Menus](../menus/) |
+| HUD | <StatusBadge status="partial" /> | In-game panels | [HUD](../hud/) |
+| Fonts | <StatusBadge status="partial" /> | Bitmap SPR fonts work; modern formats are planned, the path is kept open | [HUD](../hud/) |
+| Audio | <StatusBadge status="partial" /> | Sound, music, voices | [Audio](../audio/) |
+| Missions | <StatusBadge status="partial" /> | Lua mission scripts | [Missions](../missions/) |
+| Multiplayer | <StatusBadge status="partial" /> | What peers must agree on | [Multiplayer](./multiplayer/) |
+
+## Where to start
+
+- You have an existing mod: [install it](./installing-mods/), then run the
+  [coverage report](./checking-your-mod/) to see what STA64 does with it.
+- You want to make one: follow [Your first mod](./your-first-mod/).
+- You want to know which rules apply to which game lineage: [Profiles](./profiles/).
+
+## Not in v1
+
+These are out of scope for the first modding release (ADR 0004). Do not build on
+them; where a line says "never", it is a decision, not a gap.
+
+- **Code-patch mods**: modified executables, hook modules and `.asi` files are
+  never loaded (D2). Their behaviour is rebuilt as native rules, driven by what
+  the coverage report shows mods need. A `[modules]` section in `info.ini` is
+  not read, and its presence is no error.
+- **Armada I mods.** Stock Armada I runs as its own lineage; mods of it are not
+  covered. Mods of Fleet Operations 3.2.7 beyond the one test mod are covered
+  only as far as the coverage report shows.
+- WASM, shader contracts and shims. (A mod file may shadow an embedded shader by
+  path, as a developer-only option, labelled unstable: D12.)
+- A TOML `[patch]` format for ODFs. Conflicts are solved by inheritance (D11).
+- Per-match rule toggles, and emulating engine bugs as switches.
+- Trigger and timeline scripting for menu scenes.
+- Lua in third-party packs. Mission Lua is restricted either way (D13).
+- A pack manager UI, a load-order editor, dependency download, a signing policy.
+- String-table overlays.
+- Hot reload (beyond the shader shadowing above).
+- Executable fingerprinting.

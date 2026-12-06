@@ -1,0 +1,80 @@
+---
+title: Races
+description: Define races, who can be played in skirmish, what a seat starts with and its music.
+status: works
+sources:
+  - crates/sta_content/src/race.rs
+  - crates/sta_content/src/race/
+  - docs/PLAYABLE_RACES.md
+  - docs/RACE_DISPLAY_NAMES.md
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A race is an ODF. A single list ODF in the system folder names the race ODFs
+(`race0 = "..."`, `race1 = "..."`, and `numberOfRaces`). Everything about a race
+is a key in its own file: the key units carry to say which race they are, its
+caption in the setup screen, its start, its interface and its music. Normal ODF
+rules apply, so a child mod can include and override a race file.
+
+## Examples
+
+### A new playable race
+
+```ini title="odf/mymod_race.odf"
+name                  = "mymod_race"        // the key your units' race= carries
+displayKey            = "Mymod Alliance"    // a string-table key or a literal caption
+instantActionSlot     = 4                   // eligible for skirmish; order of the picker
+interfaceConfiguration = "gui_mymod.cfg"
+singlePlayerMusic     = "mymod_theme.ogg"
+multiPlayerMusic      = "mymod_theme.ogg"
+
+standardUnits1        = "mymod_base"        // what a normal start places
+standardUnits2        = "mymod_miner"
+minimalUnits1         = "mymod_rig"         // what a minimal start places
+```
+
+Then add `race5 = "mymod_race.odf"` to the list ODF and raise `numberOfRaces`
+in the same file (a child mod can do this with a self-include).
+
+### Take a race out of the picker in a child mod
+
+Lower `numberOfRaces` in the list ODF of your child mod. Inherited trailing
+references past the count are not read. Or leave `instantActionSlot` out of the
+race: a race without a valid slot is not playable (it still exists for
+campaigns and scripts).
+
+## Reference
+
+| Key | Meaning |
+|---|---|
+| `name` | race key carried by units; never shown |
+| `displayKey` | caption: looked up in the mount's string table, else shown as written; falls back to the race key if absent or blank. Armada I's `displayName` is read the same way |
+| `instantActionSlot` | zero or more: playable in skirmish, in this order. Missing or invalid: not playable. A malformed value produces a warning |
+| `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
+| `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
+| `track0`, `track1`, ... | Armada I playlist, read only when neither key above names a file |
+| `standardUnits1`, ... | what a normal start places, in order; duplicates are kept; unknown entries are skipped |
+| `minimalUnits1`, ... | what a minimal start places |
+| start stock | normal and "lots" starting resources per resource, and crew |
+| per-race rules | `canTrade`, `miningRateModifier`, repair, boarding and crew keys, `allowGive` for each resource |
+
+{/* TODO: generate the per-race rule keys from sta_content::race. */}
+
+How the playable set is chosen:
+
+- A race with a resolved, nonnegative `instantActionSlot` is eligible. Zero is a
+  valid slot. The picker follows slot order.
+- A unit's own `race` key does not make a race playable.
+- The setup screen and a direct skirmish launch use the same result. A loaded
+  race list stays authoritative even if it has no playable entries; launch is
+  then disabled.
+- Armada I race files have no slot field. For that profile only, a race that
+  defines an interface configuration gets contiguous slots from zero in
+  declaration order, unless the files carry a complete valid slot table, which
+  then wins.

@@ -1,0 +1,111 @@
+---
+title: AI
+description: AIP files for the computer player and for mission-controlled AI seats.
+status: partial
+sources:
+  - crates/sta_content/src/aip.rs
+  - crates/sta_ai/src/skirmish/params.rs
+  - crates/sta_ai/src/mission.rs
+  - crates/sta64/src/game/mission_host.rs
+  - docs/data/aip.md
+adr:
+  - "0004 D1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+An AIP is a small C-like text file that tunes the computer player. The original
+files carry dozens of parameters. STA64's AI is a smaller controller that does
+four jobs (mine, defend, build, send attack waves), so it reads only the few
+values that map onto them. Everything else in an AIP is accepted and ignored.
+
+:::caution
+Most of what the original AIPs set has no effect in STA64 yet, and the
+coverage report does not cover AIPs. The table under Reference is the whole
+list of what is read.
+:::
+
+## Examples
+
+### A custom plan on top of a base plan
+
+`#include` pulls in another AIP. Your own declarations override what you
+include, so write only what changes. Names are invented.
+
+```c title="mymod_rush.aip"
+#include "mymod_base.aip"
+
+int min_resource_force = 4;    // miners to keep
+int min_defense_force  = 1;    // warships kept at home
+int min_attack_force   = 6;    // size of the first wave
+int max_attack_force   = 18;   // ceiling for later waves
+```
+
+A value that is missing or out of range falls back to the default, so a
+half-written plan still plays.
+
+### A build list
+
+A build list is a flat initialiser of rows. Each row names an ODF and says how
+many to build. The list name below is the one STA64 reads.
+
+```c title="mymod_rush.aip"
+Way_Better_Build_List_Element the_build_list[MAX_ELEMENTS] = {
+    "mymod_base",     1, 0, -1, 1,
+    "mymod_cruiser",  4, 0, -1, 2,
+};
+```
+
+The element struct comes from the AIP definitions header of your base content.
+STA64 cuts the flat list into rows by that struct's field count, and reads these
+fields from each row: the ODF name (`unit_type_name`), the count
+(`units_to_build`), `m_base_num`, `m_buildMAX` (`-1` is no limit) and
+`m_techLevel`.
+
+:::note[Unverified]
+Which of the extra row fields the controller acts on, beyond name and count,
+was not checked for this page. Treat `m_base_num`, `m_buildMAX` and
+`m_techLevel` as read but possibly unused.
+:::
+
+### Loading a plan from a mission
+
+Mission scripts load an AIP by file name. Every AIP in the AI folder of the
+mounted layers is available. A loaded file is an overlay on the seat: keys it
+sets replace the seat's values, keys it leaves out keep them, and the build list
+changes only if the file has one. The change takes effect at the seat's next
+think. A mission seat has no plan, and does nothing, until its first load.
+
+## Reference
+
+Read from an AIP by the skirmish and mission AI:
+
+| Key | Used as | Range | Default |
+|---|---|---|---|
+| `min_resource_force` | miners to keep | 1 to 12 | 3 |
+| `min_defense_force` | warships held back at home | 0 to 64 | 2 |
+| `min_attack_force` | size of the first attack wave | 1 to 64 | 4 |
+| `max_attack_force` | ceiling for wave sizes (raised to the minimum if lower) | 1 to 64 | 12 |
+| `the_build_list` | standing build requests, in order | rows | none |
+
+{/* TODO: render from sta_ai::skirmish::params once the key list is data. */}
+
+Other facts:
+
+- The syntax read is `int`, `float`, `double` and `char NAME[n]` declarations,
+  `#include`, `#define`, struct definitions for the list rows, and `//` and
+  `/* */` comments. Real files are not always valid C (a stray `;`, a missing
+  `;`); STA64 reads them leniently and reports a warning.
+- The skirmish AI stops building warships at a fixed army cap.
+- The data table of known AIP keys is `docs/data/aip.md`. Its STA64 column
+  predates the keys above and under-reports; the table above is correct.
+
+:::note[Unverified]
+How a skirmish seat in the setup screen chooses an AIP, and whether the game
+loads one for it at all, is not shown in the code read for this page.
+Skirmish seats use the built-in defaults when no plan is given. Treat AIP
+selection for ordinary skirmish as not working until a later page says
+otherwise.
+:::

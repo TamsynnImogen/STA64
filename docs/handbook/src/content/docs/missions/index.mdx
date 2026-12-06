@@ -1,0 +1,128 @@
+---
+title: Missions (Lua)
+description: How missions run, the Lua sandbox, and what a modder can and cannot do with mission scripts today.
+status: partial
+sidebar:
+  order: 1
+sources:
+  - docs/MISSIONS.md
+  - docs/MISSION_CONVERSION.md
+  - crates/sta_mission/src/lib.rs
+  - crates/sta_mission/src/script.rs
+  - crates/sta_mission/src/sandbox.rs
+  - crates/sta_mission/src/api/mod.rs
+  - docs/adr/0012-vendored-patched-lua.md
+adr:
+  - "0004 D2"
+  - "0004 D13"
+  - "0012 L1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+A mission is a Lua script that the game runs next to a map: objectives, timed
+events, reinforcements, scripted relations. STA64 embeds a Lua 5.3 host with
+the same API that the Fleet Operations mission framework (MMM) gives its
+scripts, so scripts written for that framework run as they are. The scripts
+run in a sandbox with fixed limits.
+
+## What you can and cannot do today
+
+| | Today |
+|---|---|
+| Run an MMM-style `.lua` mission shipped in a mod | yes: the host finds `missions/<name>.lua` through the mounted layers, mod first |
+| Use the MMM API names | most-used first; unbound names fall back to permissive stubs that do nothing, so a script still loads |
+| Load the original 32-bit mission DLLs | never; the player converts their own install on their own machine |
+| Ship the stock missions, converted or hand-ported, in a mod or the repo | no: they count as game content and are never committed or released |
+| Use `io`, `os`, `require`, `load`, `debug` | no, by design (D13) |
+| A pack format, a versioned Lua API contract, a Lua package manager | not in v1 ("Lua in third-party packs") |
+| New STA64-only API beyond MMM's | some exists in the host; it is undocumented and may change |
+
+"Not in v1" means STA64 gives no promise about a stable Lua API for third-party
+packs yet. It does not mean scripts are blocked: a mod that follows the
+original framework's conventions works as it did there.
+
+## Your first change
+
+Write a mission that fires an objective and ends.
+
+1. Make `Data/Mods/mymod/missions/` and name the script after the map: the host
+   tries the map's title in `label.map`, then the map's file name without
+   extension, then the map's description string; the first
+   `missions/<name>.lua` that exists runs.
+2. A minimal script:
+
+   ```lua title="missions/MyMap.lua"
+   MMM.register(function()
+     local obj = Objectives.objectives:add("Reach the beacon")
+     local m = Monitor()
+     -- queue your monitors and hooks here
+   end)
+   ```
+3. Run the map. Run `sta64 --mission-report` to see every map and whether its
+   script resolved.
+
+:::caution
+The snippet is an outline. The argument shapes of many calls are inferred from
+the API inventory, not published; read [the Lua API page](api/) and check each
+call against a running script.
+:::
+
+## Reference
+
+### Resolution
+
+- The first existing `missions/<name>.lua` wins; names are tried in the order
+  above. If only legacy DLL scripts exist, the map loads as a plain scenario
+  and is listed as needing conversion. If nothing exists, no script runs.
+- A missing or unloadable script never stops a map from loading and never shows
+  an error dialog.
+- An error inside a script that does exist is reported, the failing callback is
+  disabled, and the match continues.
+- `include("Name.lua")` runs another script from `missions/` in the same state;
+  it is the only way to load code.
+
+### The sandbox (D13)
+
+| Limit | Value |
+|---|---|
+| Standard libraries | base, `coroutine`, `table`, `string`, `utf8`, `math` |
+| Removed globals | `load`, `loadstring`, `loadfile`, `dofile`, `require`, `collectgarbage`; `string.dump` too |
+| Memory per mission state | 256 MiB |
+| VM instructions per host entry | 10,000,000 (script load, each callback, each monitor pass); checked every 10,000 |
+| `string.rep` result | 16 MiB |
+| Pattern functions | subject at most 1024 bytes, pattern at most 256 bytes, at most 3 of `* + - ?`; `string.find` with the plain flag is exempt |
+| Metatables | `__gc` and `__mode` are refused |
+| Bytecode | refused; scripts load as text only |
+
+A runaway loop ends with an error for that entry only; the budget refills for
+the next one. `pcall` cannot swallow the budget error.
+
+### Determinism
+
+The instruction budget counts VM instructions, so it is identical on every peer.
+STA64 runs a patched Lua so that scripts behave the same in every process:
+`pairs` follows insertion order, `table.sort` is stable, `tostring` shows ids not
+addresses, strings compare by bytes in the C locale, and `^` gives the same
+result everywhere. Weak tables are not allowed. This is described in
+[ADR 0012](https://github.com/TamsynnImogen/STA64/blob/main/docs/adr/0012-vendored-patched-lua.md),
+whose status is *proposed*; the details for authors are in
+`docs/MISSIONS.md`, "Reproducible tables, sorting and references".
+
+### Stock missions
+
+STA64 never ships the stock missions. For a player's own install it can convert
+the mission DLLs of their Armada I and II games into Lua on their machine, into
+the user data folder, with a cache and a manifest. A hand-written port of a
+stock mission is a separate download kept outside the repository and the
+release. See `docs/MISSION_CONVERSION.md`. A description in your own words of how a
+mission plays may be written down; its names, values, positions and text may
+not.
+
+:::note[Unverified]
+Whether a third-party Lua mission shipped in a **new** (non-adapted) mod is
+validated by any tool beyond `--mission-report` was not checked. The host runs it
+if it resolves.
+:::

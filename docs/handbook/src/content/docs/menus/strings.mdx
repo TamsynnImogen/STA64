@@ -1,0 +1,58 @@
+---
+title: Strings
+description: The sta64_<language>.strings file for interface text and translations.
+status: works
+sidebar:
+  order: 2
+sources:
+  - crates/sta64/src/ui/i18n.rs
+  - crates/sta_content/src/strings.rs
+adr:
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Every piece of interface text STA64 draws goes through one table. The English
+text in the code is the key and also the fallback, so a missing entry shows
+readable English. You change or translate text with one plain file.
+
+## Examples
+
+```text title="Data/Mods/mymod/sta64_english.strings"
+# Comment lines start with '#'.
+Single player<TAB>Campaign
+Mod manager<TAB>Mods
+```
+
+The key and the text are separated by one TAB character (shown as `<TAB>` above,
+write a real tab). The key is the English text exactly as STA64 shows it.
+
+For another language, name the file after it in lower case:
+`sta64_german.strings`, `sta64_french.strings`. The file the game reads is the one for the
+active language, which defaults to `english`.
+
+## Reference
+
+- One entry per line. A line is split at its first TAB; the rest of the line,
+  including more tabs, is the text. A line with no TAB is skipped. A line that
+  starts with `#` is a comment. There are no escape sequences.
+- The file is read as text and decoded loosely; save it as UTF-8.
+- The table is built from two sources, later wins: the game's own string table
+  where the original has the entry (tooltips, labels), then your
+  `sta64_<language>.strings`.
+- **Layers.** Only the highest layer's `sta64_<language>.strings` is read. A mod's
+  file replaces its parent's whole file; it does not merge. Copy the parent's
+  lines if you want to keep them.
+- **Tooltips.** An entry the game's own string table defines takes priority
+  over your file for tooltips resolved at display time.
+- **Not in v1:** overlays of the game's string table by key, markup in strings,
+  Markdown, and tags for font size, links or images.
+
+:::note[Unverified]
+How a player selects a language other than `english` was not found in the code,
+and the list of keys STA64 uses is not published yet; the surest way to find a key
+is to read the English text as it appears in the game.
+:::

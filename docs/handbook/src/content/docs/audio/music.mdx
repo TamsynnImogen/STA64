@@ -1,0 +1,77 @@
+---
+title: Music
+description: How STA64 picks front-end and in-match music from race definitions, and what is not data-driven yet.
+status: partial
+sources:
+  - crates/sta64/src/audio/music.rs
+  - crates/sta_content/src/race.rs
+  - crates/sta64/src/game/mod.rs
+  - crates/sta64/src/game/flow.rs
+adr:
+  - "0004 D1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Music comes from the **race ODF** of the player. Neither of the original games
+stores calm or battle music in data, so STA64 has no data format for it yet:
+the in-match playlist is the race's own list, and it plays in order.
+
+## Examples
+
+### One track per race
+
+```ini title="odf/mymod_race.odf"
+singlePlayerMusic = "mymod_theme"
+multiPlayerMusic  = "mymod_theme_mp"
+```
+
+Names resolve like any sound: the file stem is looked up through the mounted
+layers, so `mymod_theme.ogg` or `.mp3` or `.wav` all work (see
+[Audio](../)).
+
+### A playlist (Armada I style)
+
+```ini title="odf/mymod_race.odf"
+track0 = "mymod_a"
+track1 = "mymod_b"
+track2 = "mymod_c"
+```
+
+The list is used only when neither `singlePlayerMusic` nor `multiPlayerMusic`
+names a file. A race that names one of those keeps the single-file meaning and
+its `track` keys are ignored.
+
+## Reference
+
+How the list is chosen:
+
+1. In a match, STA64 uses the local player's race. In a multiplayer match
+   `multiPlayerMusic` is tried first, then `singlePlayerMusic`; in a mission
+   it is the other way round. If neither names a file, the `track0`, `track1`,
+   ... list is used.
+2. The in-match list plays round-robin, one track after another, and starts at
+   the first track in each new match. There is no shuffle.
+3. A track that cannot be loaded is skipped. If none can be loaded STA64 waits
+   a few seconds and tries again.
+4. In the front end the list is the single-player music of the first playable
+   race that has one.
+
+Calm and battle:
+
+- STA64 has a second, optional list for battle music. When it is set, battle
+  music starts when recent fighting involving the local player passes a
+  threshold, and calm returns after a quiet period. The battle list, the
+  threshold and the timings are engine settings. **A mod cannot set them from
+  data yet.** With no battle list, the calm list simply keeps playing.
+- A cutscene stops the ambient music and holds it until the scene ends.
+- Music a mission script starts is separate and does not touch this stream.
+
+:::note[Unverified]
+The front-end rule (point 4) is read from the code, but the music code's own
+header comments refer to a dedicated shell track file. Which of the two a
+given install plays was not checked. If the front end plays the wrong track,
+check the race list order and the first playable race's `singlePlayerMusic`.
+:::

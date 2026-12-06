@@ -1,0 +1,133 @@
+---
+title: Profiles
+description: Engine lineages and how STA64 picks the rule defaults for a mod.
+status: works
+sidebar:
+  order: 4
+sources:
+  - crates/sta_content/src/profile.rs
+  - crates/sta_content/src/features.rs
+  - docs/FO_PROFILE_DETECTION.md
+  - docs/asset-version-reservations.toml
+  - docs/NATIVE_FEATURES.md
+adr:
+  - "0004 D4"
+  - "0004 D5"
+  - "0006 amendment 2026-12-03"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+The original engines differ in many small rules: how fast weapons fire, how
+point defence cycles, what a build queue costs. STA64 keeps those differences as
+a **profile**: a named set of rule switches (*features*) that is on by default
+for one lineage. A mod runs under the profile it declares, and may switch
+single features on or off on top.
+
+Three terms are kept apart (D4): `profile` is the engine lineage (a closed
+list), `engine` is the STA64 version a mod needs, and the data chain comes from
+`ParentMod` and `standalone`.
+
+## Examples
+
+### Declare a lineage by number
+
+```ini title="info.ini"
+[Mod]
+Name=My Mod
+AssetVersion=30205
+```
+
+`AssetVersion` is the Fleet Operations scheme, major x 10000 + minor x 100 +
+patch, so `30205` is 3.2.5. The ranges below turn it into a profile.
+
+### Declare it by name
+
+```ini title="info.ini"
+[Mod]
+Name=My Mod
+Profile=sta2classic
+```
+
+### Change one rule under any profile
+
+```ini title="info.ini"
+[Features]
+point_defense_cycles=1
+```
+
+```ini title="odf/mymod_cruiser.odf"
+Feature_directional_shields = 1
+```
+
+The `[Features]` section applies to the whole mod; a `Feature_<name>` key in an
+ODF applies to that one definition and wins over the mod. Precedence: profile
+defaults, then mod, then ODF.
+
+## Reference
+
+### The lineages
+
+| Profile key | Lineage | `AssetVersion` range |
+|---|---|---|
+| `sta1classic` | Armada I, stock | 10000 to 19999 |
+| `sta2classic` | Armada II, stock | 20000 to 29999 |
+| `fo3` | Fleet Operations 3.x (3.2.7) and mods built on it | 30000 to 39999 |
+| `fleetops4` | Fleet Operations 4 content that targets its own rules | 40000 to 49999 |
+| `fo4` | The Roots engine (Jan_B Engine Edits) and mods on it | 50000 to 59999 |
+| `native` | STA64's own rules; new features start here | 60000 and up |
+
+Accepted names (case, spaces, `_` and `-` are ignored): `native`, `sta64`; `fo4`,
+`fo`, `roots`, `janb`, `janbengineedits`; `fleetops4`, `fleetoperations4`;
+`fo3`, `fo327`, `fleetops3`; `sta2`, `sta2classic`; `sta1`, `sta1classic`.
+Several lineages that run on the Roots engine (such as the classic remakes) are
+covered through `fo4` (D5). `docs/asset-version-reservations.toml` lists
+reserved numbers for historical releases; an individual release number never
+adds rules of its own.
+
+### Choosing and detection
+
+For each mounted layer, active mod first, down to base `Data`, the first layer
+that declares a profile decides. Within a layer the order is:
+
+1. `profile` in `manifest.toml`.
+2. `Profile` in `info.ini`.
+3. `AssetVersion` in `info.ini`, by the table above.
+
+If the explicit profile and an `AssetVersion` range disagree in one layer, the
+explicit profile wins and a load warning is shown. A malformed `AssetVersion`
+warns and is skipped. Child layers can therefore change the behaviour of a parent
+whose assets they use.
+
+If no layer declares anything, STA64 falls back to, in order: a `.zfs` archive
+anywhere (Armada I); the host's base `Data/info.ini` name, read for the name only;
+`[FleetOps] Version=` in `Data/packages.ini`, where a major version of 3 selects
+`fo3`; name and folder hints that look like Fleet Operations 4; then stock
+Armada II when a `Data` layer exists; else `native`.
+
+The report says which step and file decided; see
+[checking your mod](../checking-your-mod/).
+
+### What a profile sets
+
+Each profile turns on a list of rule switches; the table is pinned by tests in
+`sta_content`. The full list of switch names and what each does is
+`docs/NATIVE_FEATURES.md`. Examples of what differs between lineages: point
+defence cycles, weapon shot timing, turrets, extra resource slots, warp rules,
+and the build queue limit. The `native` profile turns on most of what STA64
+implements beyond the stock engine rules; `sta1classic` additionally keeps its
+own class labels and health model (decision to stay stock by default, mods may
+declare another).
+
+:::note[Unverified]
+Per-lineage behaviour that has not been measured is marked as such in the code
+comments of `Profile::features`. This page does not list those values; read the
+table in `crates/sta_content/src/profile.rs`.
+:::
+
+### Not in v1
+
+Mods of Armada I are not covered; the Armada I lineage itself is. Mods of Fleet
+Operations 3.2.7 are covered only as far as the coverage report shows (D5).

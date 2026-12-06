@@ -1,0 +1,68 @@
+---
+title: UI profiles
+description: Choose the stock or native interface for a mod, and how the player overrides it.
+status: works
+sidebar:
+  order: 3
+sources:
+  - crates/sta64/src/ui/profile.rs
+  - crates/sta64/src/app.rs
+  - docs/UI_PROFILES.md
+adr:
+  - "0004 D1"
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A UI profile decides which interface family draws the HUD and the menus: the
+stock one of a game, or STA64's native one. It changes presentation only. It
+never changes simulation rules, saves, network formats or what is mounted.
+
+## Examples
+
+```ini title="Data/Mods/mymod/info.ini"
+[Mod]
+Name=My Mod
+UiProfile=stock
+```
+
+`stock` means "the interface of the game this mod belongs to". Use another name
+only to force a family:
+
+| Value | Interface |
+|---|---|
+| `stock` | whatever the detected game uses (see defaults below) |
+| `lcars` | STA64's native interface |
+| `a1`, `armada1` | the Armada I interface |
+| `a2`, `armada2` | the Armada II interface |
+| `fo`, `fleetops` | the Fleet Operations interface |
+
+Names are not case sensitive. An unknown name logs a warning and the game's
+default is used. A mod written for the original engine can keep this key: the
+originals ignore it (D3).
+
+## Reference
+
+- **Which `UiProfile` counts.** The first `[Mod] UiProfile` found going from
+  the active mod down through its `ParentMod` chain.
+- **Default with no key.** Armada II and Fleet Operations 3.x mounts use the
+  Armada II interface; Fleet Operations 4 and Roots mounts use the Fleet
+  Operations one; Armada I mounts use the Armada I one; native content and a
+  run with no mount use the native one. An Armada I compatibility mod on another
+  engine takes the Armada I interface.
+- **Player override.** The Options screen and the command-line flag `--lcars-ui`
+  force the native interface whatever the mod says.
+- **What the profile does not change.** The art, panel geometry and fonts of
+  the stock families come from the mod's own layout files, sprite tables and
+  fonts, not from the profile. See [Stock HUD](../stock-hud/). A profile picks
+  the renderer; the files give the skin.
+- Names can be registered to an existing family by native code. There is no
+  way for a mod to register a new one (v1).
+
+:::note[Unverified]
+Whether the Options choice is remembered between runs: `docs/UI_PROFILES.md`
+calls it in-memory; the settings code was not re-read for persistence.
+:::

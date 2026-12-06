@@ -1,0 +1,103 @@
+---
+title: Menus
+description: What a mod can change in the shell menus today, and what it cannot.
+status: partial
+sidebar:
+  order: 1
+sources:
+  - crates/sta64/src/frontend/shell_art.rs
+  - crates/sta64/src/frontend/screens/mod.rs
+  - crates/sta64/src/frontend/screens/mod_manager.rs
+  - crates/sta64/src/frontend/screens/stock/main_menu.rs
+  - crates/sta64/src/frontend/screens/stock/screens.rs
+  - crates/sta64/src/ui/i18n.rs
+  - crates/sta64/src/ui/profile.rs
+  - crates/sta_assets/src/bmp.rs
+adr:
+  - "0004 D1"
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+The shell is everything before a match: main menu, single player, instant
+action, multiplayer, map selection, options. STA64 builds it itself and takes
+the original look from the mounted game and mod. For a mod, v1 gives you the
+**pictures** behind the screens and the **text** on them. It does not give you
+a menu layout file, a menu scripting language or animated menu scenes.
+
+## What you can change
+
+| You want to | How | Status |
+|---|---|---|
+| Replace a screen's backdrop | a picture at the path the original game uses, in your mod | works |
+| Translate or reword the interface | `sta64_<language>.strings`, see [Strings](strings/) | works |
+| Change shell fonts | sprite fonts, see the [HUD](../hud/ui-profiles/) pages | works |
+| Choose the look of menus and HUD | `UiProfile=` in `info.ini`, see [UI profiles](../hud/ui-profiles/) | works |
+| Rearrange buttons and panels | no mod-declared layout file | not in v1 |
+| Overlay or patch an existing string table | not supported; a strings file replaces the one below | not in v1 |
+| Menu scenes with triggers and timelines | not supported | not in v1 |
+
+The Mod manager is STA64's own screen. On the native (LCARS-style) look it is a
+button on the main menu. When the stock look is active the main menu keeps the
+original button list, so the Mod manager moves under **Options**.
+
+## Your first change
+
+Swap the main menu backdrop.
+
+1. In your mod folder create the folder the original game keeps its main menu
+   picture in, and put your picture under the same name. The folder and name are
+   the ones the original engine opens, so copy them from a mod that already
+   replaces it, or from your install's own folder listing. They are deliberately
+   not listed in this handbook.
+2. Use PNG for the main menu picture. Other screens accept PNG, BMP or TGA.
+3. Start STA64 with your mod chosen. The picture appears behind the buttons.
+
+If the picture shows a magenta box, see "Transparency" below.
+
+## Going further
+
+- [Strings](strings/) for text and translations.
+- [UI profiles](../hud/ui-profiles/) for the menu and HUD style.
+- [Mod layout](../start/mod-layout/) for how layers stack.
+
+## Reference
+
+### Picture lookup
+
+A picture is looked up by its stem in every layer, with the extensions `png`,
+`bmp` and `tga` (the main menu picture takes only `png`). The highest layer that
+has the stem wins, whatever its format, so a PNG in your mod replaces a BMP in
+the base game. Names are not case sensitive.
+
+### Transparency
+
+- A picture with an alpha channel uses it.
+- A picture without one is treated as keyed: pure magenta (255, 0, 255) becomes
+  transparent. Use this for legacy-style art that sits over the live scene.
+- A BMP backdrop that is drawn as an overlay, for the two pop-over dialogs of
+  the setup screens, also treats pure black as the transparent surround.
+
+### Fonts and cursors
+
+Menu text uses the mod's sprite fonts when it has them and falls back to STA64's
+own font otherwise. See [HUD](../hud/) for fonts and cursors.
+
+### Troubleshooting
+
+- **My picture is ignored.** Check the folder and the stem match the original
+  exactly, and that no higher layer has the same stem.
+- **There is a magenta rectangle.** The picture has no alpha channel and its
+  colour key is not exactly 255, 0, 255 (lossy re-encoding blurs it). Save as PNG
+  with real alpha.
+- **The Mod manager is missing from the main menu.** It is under Options when the
+  stock look is active.
+
+:::note[Unverified]
+How a player picks the interface language (the default is `english`) was not
+found in the code, and the stock button art is looked up by file name in a way
+this handbook does not list. Ask in the repository's issues if you need either.
+:::

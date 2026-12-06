@@ -1,0 +1,84 @@
+---
+title: HUD
+description: "The in-game interface: what a mod can change through cfg files, sprites, profiles, fonts and cursors."
+status: partial
+sidebar:
+  order: 1
+sources:
+  - crates/sta_content/src/gui_cfg.rs
+  - crates/sta64/src/ui/profile.rs
+  - crates/sta64/src/ui/hud/stock/layout.rs
+  - crates/sta64/src/ui/sprite_font.rs
+  - crates/sta64/src/ui/cursor.rs
+  - docs/STOCK_HUD_CFG.md
+  - docs/UI_PROFILES.md
+  - docs/GUI_BUTTON_SPRITES.md
+  - docs/adr/0008-stock-hud-aspect.md
+  - docs/adr/0007-ui-text-and-icons.md
+adr:
+  - "0004 D1"
+  - "0004 D3"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+STA64 has two HUDs. The **stock HUD** is the one the original games and their
+mods draw: panels placed by `key = value` layout files and pictures cut from
+sprite tables. STA64 reads those files from your mod, so an adapted mod keeps
+its own HUD. The **native HUD** (LCARS-style) is STA64's own and is not
+configured by mod files. A mod picks which one it wants with `UiProfile=`.
+
+## What you can change
+
+| You want to | How | Page |
+|---|---|---|
+| Move, resize or hide a stock panel | edit the race's GUI layout file (a rectangle `x y w h`; zero size disables it) | [Stock HUD](stock-hud/) |
+| Change the pictures on buttons and panels | edit the race's sprite table and the textures it names | [Stock HUD](stock-hud/#sprites) |
+| Choose the stock or the native HUD for your mod | `UiProfile=` in `info.ini` | [UI profiles](ui-profiles/) |
+| Change mouse cursors | cursor sprites in your mod | [Stock HUD](stock-hud/#cursors) |
+| Change interface fonts | bitmap fonts in a sprite file | [Stock HUD](stock-hud/#fonts) |
+| Change interface text | `sta64_<language>.strings` | [Strings](../menus/strings/) |
+| Anchor panels on wide windows from the mod | not yet (proposed in ADR 0008) | planned |
+| Supply a TTF/OTF font | not yet; the path is kept open | planned |
+
+## Your first change
+
+Hide one stock panel.
+
+1. Find which GUI layout file your race uses: it is the `interfaceConfiguration`
+   key of the race ODF. Copy that file into your mod at the same path, or
+   create a file of the same name that begins with `#include` of its own name
+   (D11: a file may include itself from the layer below).
+2. Put your override first. For a layout file the key found first wins, and your
+   own lines count before anything it includes. To hide the panel, give the
+   rectangle a zero width and height:
+
+   ```text
+   // in your copy of the race's GUI layout file
+   minimapPanelArea = 0 0 0 0
+   #include "<original name>"
+   ```
+
+   (Use the real key name from the audit linked on [Stock HUD](stock-hud/).)
+3. Start the game with your mod. The panel is gone, nothing else moved.
+
+## Going further
+
+- [Stock HUD](stock-hud/): file syntax, which value wins, sprites, fonts, cursors.
+- [UI profiles](ui-profiles/): `UiProfile=`, the player's override, defaults per game.
+
+## Troubleshooting
+
+- **Nothing changed.** The file must be the one your race names; with the
+  native HUD active (`UiProfile=lcars`, `--lcars-ui`, or a native install) the
+  layout files are not used at all.
+- **My lines are ignored.** Own lines beat includes, but an earlier include
+  beats a later one. Put your overrides above every `#include`.
+- **Buttons show text, not pictures.** The sprite table or sprite is missing;
+  STA64 falls back to text and a global table instead of crashing.
+- **On a wide window my HUD is not stretched.** That is by design: STA64 scales
+  a stock HUD by one factor and centres it (ADR 0008). The player can choose a
+  stretched fit in the settings.

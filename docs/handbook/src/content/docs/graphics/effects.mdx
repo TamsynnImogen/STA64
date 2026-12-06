@@ -1,0 +1,70 @@
+---
+title: Effects
+description: What you can restyle in explosions, beams, shields and nebulae, and what is built in.
+status: partial
+sidebar:
+  order: 6
+sources:
+  - crates/sta64/src/render/fx/recipe.rs
+  - crates/sta64/src/render/fx/weapons.rs
+  - crates/sta64/src/render/fx/mod.rs
+  - crates/sta64/src/render/nebula.rs
+  - crates/sta64/src/render/profile.rs
+adr:
+  - "0004 D12"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Effects (beams, bolts, flares, impacts, shields, explosions, nebula gas, warp
+flashes) are drawn by STA64's own code. A mod can **restyle** some of them with
+recipe files. A mod cannot add a new kind of effect, and there is no particle
+definition file: v1 has no effect scripting, no shader contract and no effect
+slot (D12).
+
+## What you can change
+
+| Effect | How | Page |
+|---|---|---|
+| Beams, bolts and tractor-style cones of special weapons | `ordnance/ordnance.ini`, one section per weapon | [Recipes](../recipes/#ordnance-recipes) |
+| Nebula gas, its core, ring and lightning | `nebulae/<odf>.ini` | [Recipes](../recipes/#nebula-recipes) |
+| Planet ground, clouds, gas giant bands, rock | `surfaces/<texture>.ini` | [Recipes](../recipes/#surface-recipes) |
+| Colour of a weapon with no recipe | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
+| Effect textures | replace the texture file with the same name | [Textures](../textures/) |
+| An effect's shader code | developer-only shadowing, unstable | [Shaders](../shaders/) |
+
+## Examples
+
+Give a weapon its own colour without a recipe: set `lightColor` in its ODF.
+STA64 uses it for the weapon's default beam or bolt when no recipe section
+matches.
+
+```ini title="mymod_gun.odf"
+lightColor = 1.0 0.4 0.1
+```
+
+For a different look, write a recipe section named after the weapon's ODF.
+Examples are on the [Recipes](../recipes/#a-beam-a-bolt-and-a-cone) page.
+
+## Reference
+
+- **Two looks.** The Stock look draws effects as the original engine does. The
+  Remaster (Refit-derived) look draws volumetric nebulae, recipe surfaces and
+  ordnance recipes. Recipes only change the Remaster look; where the Stock look
+  has its own drawing for a shot class, that drawing is used instead. Choose
+  with `STA64_RENDER_PROFILE=refit|stock`; native content defaults to the
+  Remaster look.
+- **Recipes do not affect gameplay.** Effects are presentation; peers may
+  differ in recipes and still play together (D10).
+- **Not changeable in v1:** explosion and debris definitions, shield bubble
+  shape, warp flashes, the effects' timing, and the set of effects that exist.
+  If you need one of these, comment on the issue tracker: it is a design
+  decision, not a missing key.
+
+:::note[Unverified]
+Whether every special-weapon class is drawn by the ordnance recipe path under
+the Stock look was not checked class by class. The code states that classes the
+original engine has a drawing for use it.
+:::
