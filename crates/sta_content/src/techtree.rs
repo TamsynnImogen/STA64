@@ -46,6 +46,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{ContentDb, Warning};
 
+mod custom_eval;
+pub use custom_eval::Expression as TechExpression;
+
 /// Lower-cased ODF stem: `"FBase.odf"` -> `"fbase"`.
 pub fn stem(name: &str) -> String {
     let n = name.trim().rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
@@ -93,6 +96,9 @@ pub struct Requirement {
     /// `logicGroups`; requirements of one group form an AND, groups are ORed.
     pub groups: Vec<u32>,
     pub hide_unavailable: bool,
+    pub id: Option<i32>,
+    /// Zero requires every condition. Race is a separate mandatory filter.
+    pub minimum_conditions: i64,
     pub conditions: Vec<Condition>,
 }
 
@@ -122,6 +128,7 @@ pub struct TechEntry {
     /// Default true.
     pub dependency_build_possible: bool,
     pub requirements: Vec<Requirement>,
+    pub custom_eval: Option<TechExpression>,
 }
 
 impl TechEntry {
@@ -438,13 +445,17 @@ impl TechTree {
         let mut hidden = false;
         let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
         let mut groups: BTreeMap<u32, Vec<Unmet>> = BTreeMap::new();
+        let mut results = BTreeMap::new();
         for requirement in &entry.requirements {
             if has_groups && requirement.groups.is_empty() {
                 continue;
             }
             let missing = self.unmet_of(requirement, &me, state, check_capacity);
-            if !has_groups && missing.is_empty() {
+            if !has_groups && entry.custom_eval.is_none() && missing.is_empty() {
                 return Availability::Available;
+            }
+            if entry.custom_eval.is_some() && let Some(id) = requirement.id {
+                results.entry(id).or_insert(missing.is_empty());
             }
             hidden |= requirement.hide_unavailable && !missing.is_empty();
             for &group in &requirement.groups {
@@ -454,6 +465,14 @@ impl TechTree {
         }
         if groups.values().any(Vec::is_empty) {
             return Availability::Available;
+        }
+        if !has_groups && let Some(expression) = &entry.custom_eval {
+            if expression.evaluate(|id| results.get(&id).copied().unwrap_or(false)) {
+                return Availability::Available;
+            }
+            if unmet.is_empty() {
+                unmet.push(Unmet::Unobtainable(me));
+            }
         }
         unmet.dedup();
         if unmet.is_empty() {
@@ -535,15 +554,31 @@ impl TechTree {
         if let Some(entry) = self.entries.get(&me) {
             let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
             let mut groups: BTreeMap<u32, bool> = BTreeMap::new();
+            let mut results = BTreeMap::new();
             let mut ungrouped_available = entry.requirements.is_empty();
             for requirement in &entry.requirements {
-                let blocked = requirement.conditions.iter().any(|c| matches!(c, Condition::CapList(name) if full(name)));
+                let missing = requirement.conditions.iter().filter(|c| matches!(c, Condition::CapList(name) if full(name))).count();
+                let condition_count = requirement.conditions.iter().filter(|c| !matches!(c, Condition::Race(_))).count();
+                let blocked = if requirement.minimum_conditions == 0 {
+                    missing > 0
+                } else {
+                    condition_count > 0 && ((condition_count - missing) as i64) < requirement.minimum_conditions
+                };
                 ungrouped_available |= requirement.groups.is_empty() && !blocked;
+                if entry.custom_eval.is_some() && let Some(id) = requirement.id {
+                    results.entry(id).or_insert(!blocked);
+                }
                 for &group in &requirement.groups {
                     *groups.entry(group).or_insert(false) |= blocked;
                 }
             }
-            let available = if has_groups { groups.values().any(|blocked| !blocked) } else { ungrouped_available };
+            let available = if has_groups {
+                groups.values().any(|blocked| !blocked)
+            } else if let Some(expression) = &entry.custom_eval {
+                expression.evaluate(|id| results.get(&id).copied().unwrap_or(false))
+            } else {
+                ungrouped_available
+            };
             if !available {
                 return false;
             }
@@ -606,7 +641,10 @@ impl TechTree {
 
     fn unmet_of(&self, r: &Requirement, me: &str, state: &dyn TechState, check_capacity: bool) -> Vec<Unmet> {
         let mut out = Vec::new();
+        let mut conditions = 0i64;
+        let mut wrong_race = false;
         for c in &r.conditions {
+            if !matches!(c, Condition::Race(_)) { conditions += 1; }
             match c {
                 Condition::Have { odf, must_not } => {
                     let has = state.count(odf) > 0;
@@ -626,6 +664,7 @@ impl TechTree {
                 }
                 Condition::Race(race) => {
                     if state.race() != race {
+                        wrong_race = true;
                         out.push(Unmet::WrongRace(race.clone()));
                     }
                 }
@@ -645,6 +684,11 @@ impl TechTree {
                     }
                 }
             }
+        }
+        if !wrong_race && r.minimum_conditions != 0 && (conditions == 0 || conditions - out.len() as i64 >= r.minimum_conditions) {
+            out.clear();
+        } else if !wrong_race && r.minimum_conditions > conditions && out.is_empty() {
+            out.push(Unmet::Unobtainable(me.to_owned()));
         }
         out
     }
@@ -754,9 +798,8 @@ fn apply_tt(
         }
         let requirements = if n > 0 && !deps.is_empty() {
             vec![Requirement {
-                groups: Vec::new(),
-                hide_unavailable: false,
                 conditions: deps.into_iter().map(|odf| Condition::Have { odf, must_not: false }).collect(),
+                ..Default::default()
             }]
         } else {
             Vec::new()
@@ -764,7 +807,7 @@ fn apply_tt(
         tree.sources.insert(key.clone(), TtSource { file: name.to_owned(), version, line: line_no + 1 });
         tree.entries.insert(
             key.clone(),
-            TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements },
+            TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements, custom_eval: None },
         );
     }
 }
@@ -1050,9 +1093,8 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     let mut requirements = Vec::new();
     if let Some(race) = n.attr("race") {
         requirements.push(Requirement {
-            groups: Vec::new(),
-            hide_unavailable: false,
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
+            ..Default::default()
         });
     }
     for r in &n.children {
@@ -1070,6 +1112,8 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                     group
                 }).collect(),
             hide_unavailable: r.flag("buttonHideUnavailable", false),
+            id: int_attr(name, r, "ID", warnings).and_then(|id| i32::try_from(id).ok()),
+            minimum_conditions: int_attr(name, r, "numSatisfied", warnings).unwrap_or(0),
             conditions: Vec::new(),
         };
         if let Some(race) = r.attr("race") {
@@ -1102,11 +1146,16 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         }
         requirements.push(req);
     }
+    let raw_expression = n.attr("customEval").filter(|v| !v.trim().is_empty());
+    let custom_eval = raw_expression.and_then(|text| TechExpression::parse(text, |id| requirements.iter().any(|req| req.id == Some(id))));
+    let invalid = raw_expression.is_some() && custom_eval.is_none();
+    if invalid { warnings.push(Warning::new(name, format!("{odf}: invalid customEval"))); }
     let entry = TechEntry {
         odf: odf.clone(),
-        withheld: !n.flag("buildPossible", true),
+        withheld: !n.flag("buildPossible", true) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
         dependency_build_possible: n.flag("dependencyBuildPossible", true),
         requirements,
+        custom_eval,
     };
     if tree.entries.insert(odf.clone(), entry).is_some() {
         warnings.push(Warning::new(name, format!("{odf}: listed twice, the later one wins")));
@@ -1116,6 +1165,37 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fleet_requirement_threshold_keeps_the_race_mandatory() {
+        let xml = r#"<techtree><object ODF="station"><requirement race="test" numSatisfied="2">
+            <obj>first</obj><obj>second</obj><obj>third</obj>
+        </requirement></object></techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(tree.availability("station", &Owned::new("test").with("first", 1).with("third", 1)).is_available());
+        assert!(!tree.availability("station", &Owned::new("test").with("first", 1)).is_available());
+        assert!(!tree.availability("station", &Owned::new("other").with("first", 1).with("third", 1)).is_available());
+    }
+
+    #[test]
+    fn fleet_xml_custom_eval_groups_left_to_right_and_defers_to_logic_groups() {
+        let xml = |expression, group| format!(r#"<techtree><object ODF="station" customEval="{expression}">
+            <requirement ID="1" {group}><obj>first</obj></requirement>
+            <requirement ID="2"><obj>second</obj></requirement>
+            <requirement ID="3"><obj>third</obj></requirement>
+        </object></techtree>"#);
+        let query = |xml: String| {
+            let (tree, warnings) = TechTree::parse("test.xml", &xml);
+            (tree.availability("station", &Owned::new("test").with("first", 1)), warnings)
+        };
+        assert!(!query(xml("1 or 2 AND 3", "")).0.is_available());
+        assert!(query(xml("1 or (2 and 3)", "")).0.is_available());
+        assert!(query(xml("3", r#"logicGroups="7""#)).0.is_available());
+        let (malformed, warnings) = query(xml("1 and (9)", ""));
+        assert_eq!(malformed, Availability::Withheld);
+        assert!(warnings.iter().any(|warning| warning.message.contains("invalid customEval")));
+    }
 
     fn tt(text: &str) -> TechTree {
         let (t, w) = TechTree::parse("t.tt", text);

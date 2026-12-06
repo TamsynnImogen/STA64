@@ -1761,19 +1761,19 @@ fn condition_text(c: &crate::Condition) -> String {
 /// A tech tree entry's gate: `{withheld=0;dependency_build_possible=1;requirements=[...]}`.
 fn tech_text(e: &crate::TechEntry) -> String {
     let reqs = e.requirements.iter().map(|r| {
-        group(
-            Canon::new()
-                .raw("group", &if r.groups.is_empty() { "-".into() } else { r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(",") })
-                .flag("hide", r.hide_unavailable)
-                .list("when", r.conditions.iter().map(condition_text)),
-        )
+        let mut requirement = Canon::new();
+        requirement.raw("group", &if r.groups.is_empty() { "-".into() } else { r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(",") })
+            .flag("hide", r.hide_unavailable).list("when", r.conditions.iter().map(condition_text));
+        if let Some(id) = r.id { requirement.int("id", id); }
+        if r.minimum_conditions != 0 { requirement.int("minimum_conditions", r.minimum_conditions); }
+        group(&mut requirement)
     });
-    group(
-        Canon::new()
-            .flag("withheld", e.withheld)
-            .flag("dependency_build_possible", e.dependency_build_possible)
-            .list("requirements", reqs),
-    )
+    let mut entry = Canon::new();
+    entry.flag("withheld", e.withheld)
+        .flag("dependency_build_possible", e.dependency_build_possible)
+        .list("requirements", reqs);
+    if let Some(expr) = &e.custom_eval { entry.list("custom_eval", expr.canonical()); }
+    group(&mut entry)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
