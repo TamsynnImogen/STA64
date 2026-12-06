@@ -159,7 +159,12 @@ fn older_snapshots_load_with_every_order_on_the_content_default() {
     let (mut sim, [a, ..]) = fleet();
     sim.step(&[go(0, &[a], v(3000, 0), false, None)]);
     let bytes = sim.snapshot();
-    let mut old = before_move_mode(&bytes).to_vec();
+    // Format 51 lacks the move-mode, beams, dying, warp-ramp, warp-option, flights and groups records
+    // the weapon-research cutoff, the alert fire targets, the wormhole links, the idle seats, the
+    // region state, the wormhole transit, the latinum tally, the asteroid belts, the dock motions,
+    // the command policy, the script pause and the records of formats 75 to 78 (2 + 2 + 2 + 2 + 1 +
+    // 2 + 2 + 1 + 2 + 4 + 1 + 2 + 4 + 2 + 3 + 1 + 4 + 3 + 9 = 49 bytes when off or empty).
+    let mut old = bytes[..bytes.len() - 49].to_vec();
     old[4..6].copy_from_slice(&sta_sim::snapshot::PRE_MOVE_MODE_FORMAT.to_le_bytes());
     let back = Sim::from_snapshot(&old, sim.content().cloned()).expect("the previous format loads");
     assert!(modes(&back).is_empty());
@@ -171,8 +176,13 @@ fn older_snapshots_load_with_every_order_on_the_content_default() {
 fn a_mode_row_for_a_unit_that_does_not_exist_is_a_corrupt_snapshot() {
     let (sim, _) = fleet();
     let bytes = sim.snapshot();
-    // Format 59 can store a move-mode row. Unit 999 is absent from this match.
-    let mut forged = before_move_mode(&bytes).to_vec();
+    // In format 59, replace the empty move-mode record by one row for unit 999 (varint) with
+    // mode `Group` (tag 1), followed by the empty beams, dying, warp-ramp, warp-option and flights records
+    // (the current format's last 49 bytes: those records, the groups record, the weapon-research cutoff,
+    // the alert fire targets, the wormhole links, the idle seats, the region state, the wormhole
+    // transit, the latinum tally, the asteroid belts, the dock motions, the command policy, the script
+    // pause and the records of formats 75 to 78).
+    let mut forged = bytes[..bytes.len() - 49].to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 0xE7, 0x07, 1]);
     forged.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]);

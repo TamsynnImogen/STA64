@@ -1,29 +1,27 @@
 # A1 binary map-body import (CON-26)
 
-This contract precedes implementation. CON-25 (#294) recognizes front matter;
+Status: implemented (`crates/sta_bzn/src/a1/body.rs` reader, `a1/write.rs` writer). Open: A1 text bodies, saved-game state, the native class payload between placements (CON-40), runtime acceptance. CON-25 (#294) recognizes front matter;
 this package adds the known binary **map** body, using the same shared `Map`
 as the implemented A2 parser. Text A1 bodies and saved-game state remain explicitly unsupported.
 No engine gameplay, content hashes, native data files or dependencies change.
 
 ## Evidence and limits
 
-The original installed A1 executable's SHA-256 is
-`1c37ee8e4a24380c950a91ce5a7f9f96c4fcf3d8ffc0cc7e58faec3835350be6`.
 Static paired readers/writers establish the type byte, metadata order, object
 placement fields, mission fields, AOIs and named AiPaths. Private instruction
 captures stay outside the repository; no native executable was launched.
 
-Read-only record walks of 49 original installed A1 maps found 17,595 placement
-prefixes. Every map's preceding declared count matched, every transform was
-the seventh prefix record, and the metadata prefix had one common shape. All
-49 use missionSave=true, no resize and zero AOIs. A2 controls are 72 maps with
-34,695 objects. Nonzero AOIs and resizing therefore need synthetic controls in
+Read-only record walks of the original installed A1 maps found placement
+prefixes whose preceding declared count matched in every map; every transform was
+at the same prefix position, and the metadata prefix had one common shape. All
+maps use missionSave=true, no resize and zero AOIs. A2 controls parse as
+binary maps. Nonzero AOIs and resizing therefore need synthetic controls in
 addition to the native static evidence; they are not corpus/runtime proof.
 
 An inspected native binary field writer initializes only the type byte of its
 four-byte tag slot; inspected readers compare that byte and the separate payload length.
 Ignore the upper 24 bits for A1 only. They are not a stable field-name hash.
-Use CON-25's exact metadata offset, not the reference's opaque 145-byte skip.
+Use CON-25's exact metadata offset, not the reference's opaque fixed skip.
 
 ## Shared output and retained source data
 
@@ -40,7 +38,7 @@ retains A1 information not yet consumed by the engine:
 - `initial_positions: Vec<[f32; 3]>` in placement order, after any resize. The
   native factory consumes the separate prefix position before loading and
   applying the final matrix. SIM-22 research establishes that this ordering
-  can affect confinement initialization. All 17,595 original placements have
+  can affect confinement initialization. All original placements have
   identical prefix/matrix positions, but authored maps must retain both rather
   than lose this distinction. This addition is recorded before implementing
   the retained-position field; it does not enable confinement here.
@@ -88,10 +86,10 @@ the crew as stored, then runs its derelict check (read from the executable,
 static; the map's crewless crafts load derelict at health 0, measured).
 The exact PrjID width comes from the original GameObject reader's eight-byte
 argument and its exact-size check. The reference/A2FO signature allowance of
-variable-width names is too permissive here; all 17,595 originals use eight bytes.
+variable-width names is too permissive here; all originals use eight bytes.
 
 Require exactly one supported mission block after the object list:
-class-name text40 (EmptyMission or Inst4XMission), reference(8,4), scriptName
+class-name text40 (the mission class name), reference(8,4), scriptName
 text64, ruleName text64 and missionTitle raw(0,64). Preserve nonempty script
 filenames in their original order, title bytes intact, and expose its text in
 the common description. No legacy DLL is executed. Unknown/ambiguous mission
@@ -124,8 +122,8 @@ Unresized floats remain unchanged. Keep original and final bounds distinct.
 
 No start locations are invented in this package. Multiplayer starts need a
 subsequent shared VFS/companion MDF integration. Native MDF writing derives
-preview pixels from Camera_i paths using a 118-unit grid. A2FO's inverse helper
-uses 117; neither quantized reconstruction should silently replace the precise
+preview pixels from Camera_i paths on a coarse grid. A2FO's inverse helper
+uses a slightly different one; neither quantized reconstruction should silently replace the precise
 BZN path points. Preserve all paths now; settle the start-selection/default
 policy against the original native consumers before wiring it into gameplay.
 
@@ -138,8 +136,8 @@ ambiguous/unsupported mission blocks, saved-game/text refusal, finite values,
 and resize X/Z with unchanged Y/orientation. Counts come from serialized fields,
 not fixtures manufactured from the parser's own result.
 
-Read all original 49 maps, require nonempty objects and count agreement, retain
-paths/mission data, and hash inputs before/after. Re-run the 72 A2 controls with
+Read all original maps, require nonempty objects and count agreement, retain
+paths/mission data, and hash inputs before/after. Re-run the A2 controls with
 unchanged counts and declared-count checks. Run scoped tests/strict Clippy,
 content and mission consumers, workspace all-targets checking and Android ARM64
 library checking. A library check is not an APK or device/runtime result.
@@ -153,19 +151,18 @@ desktop alpha remains the immediate priority.
 ## Implementation and executed checks
 
 The shared parser now produces nonempty A1 `Map` values and optional source
-data under the contract above. Twenty BZN tests passed with the original
-corpus enabled: 49 A1 maps with 17,595 placements and exact declared-count
-agreement; 72 A2 maps with 34,695 objects and zero count mismatches. Synthetic
+data under the contract above. The BZN tests passed with the original
+corpus enabled: every A1 map with exact declared-count agreement and every A2
+map with zero count mismatches. Synthetic
 controls cover nonzero AOIs and resize; the original corpus has neither.
 An additional aligned seven-byte PrjID case checks the original native
 eight-byte width rather than relying on an accidental framing failure.
 
-The existing content and mission library suites reported 90 and 122 passes.
-The real A1 content-conversion test converted all 49 maps and accounted for
-every object: 2,176 placed actors, 15,028 regions, 106 lights, 126 uncarried
-props and 159 skipped objects. It reported 59 existing background-prop/wormhole
+The existing content and mission library suites passed.
+The real A1 content-conversion test converted every map and accounted for
+every object. It reported existing background-prop/wormhole
 warnings, no unrecognized ODF warnings, and zero starts (not implemented here).
-The A2 conversion control converted all 72 maps, including 35 multiplayer maps
+The A2 conversion control converted every map, including the multiplayer maps
 with starts and no conversion problems. These tests do not prove rendering,
 native game rules, AOI/path gameplay or campaign completion.
 
@@ -197,24 +194,24 @@ positions mapped back; where float rounding makes that inexact the write fails
 (`WriteError::A1NotExact`).
 
 Measured on the stock install (`STA64_TEST_A1_BZN_DIR=<A1 bzn dir> cargo test -p
-sta_bzn --lib every_stock_a1_map_round_trips -- --nocapture`): all 49 maps read,
-write and read back to an equal `Map`; every header is byte-equal to the original's
+sta_bzn --lib every_stock_a1_map_round_trips -- --nocapture`): every map reads,
+writes and reads back to an equal `Map`; every header is byte-equal to the original's
 (CRLF, 256 lower-case hex digits); and each map's records equal the original's,
 byte for byte, apart from those three things. The mission block's reference token
-is now retained (`MapData::mission_reference`; it is non-zero in all 49 maps).
+is now retained (`MapData::mission_reference`; it is non-zero in every map).
 
 **Light colours.** A `DLight` object's class payload opens, right after the
 placement prefix, with `lightColorRed/Green/Blue` as three floats, then `pos`,
 `velMag`, `velMagInv`, `vel`, `omega`, `accel` and the 32-byte `name`: the order
-the A2 text maps name field by field (`Duel.bzn`). The reader recognises that
-record shape and reports the colour in `MapObject::light_colour`. The stock install
-holds 106 lights, all with it and no other object has it; 72 are not white, so
+the A2 text maps name field by field. The reader recognises that
+record shape and reports the colour in `MapObject::light_colour`. In the stock install
+every light has it and no other object does; most are not white, so
 `MapDef` conversion now gives A1 maps their authored light colours
 (`crates/sta_content/tests/a1_lights.rs`).
 
 **What a written A1 file is.** Until CON-40 writes the native class payload, the
 files this writer produces are for STA64 (its reader, MapDef conversion, the editor),
-not for `Armada.exe`: the class payload is absent except a light's colour shape,
+not for the original executable: the class payload is absent except a light's colour shape,
 whose other values are fillers (`velMag` 0, `velMagInv` 1e30 as in every stock
 light, zero vectors, `pos` the placement's; the stock files keep a slightly
 different `pos` that is not read). Text buffers keep a NUL (a 16-byte `file_name`

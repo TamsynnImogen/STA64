@@ -260,7 +260,7 @@ fn compat_start(vfs: &sta_vfs::Vfs) -> [i64; 3] {
     for (layer, source) in vfs.resolve_all("RTS_CFG.h").into_iter().rev() {
         let Some(index) = vfs.layer_index(layer) else { continue };
         let Ok(bytes) = vfs.read_from(index, source) else { continue };
-        let header = sta_assets::cfg_h::CfgH::parse(&String::from_utf8_lossy(&bytes));
+        let header = sta_assets::cfg_h::CfgH::parse(&crate::strings::decode_text(&bytes));
         for (key, amount) in keys.into_iter().zip(&mut amounts) {
             let value = header.i64(key).or_else(|| header.f32(key)
                 .filter(|n| n.is_finite() && *n >= 0.0)

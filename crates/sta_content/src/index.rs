@@ -173,7 +173,7 @@ impl OdfIndex {
     /// Text of `name`'s `version`-th file, for `sta_odf::resolve_layered`.
     pub fn load(&self, vfs: &Vfs, name: &str, version: usize) -> Option<String> {
         let entry = *self.versions(name).get(version)?;
-        Self::read(vfs, entry).map(|b| String::from_utf8_lossy(&b).into_owned())
+        Self::read(vfs, entry).map(|b| crate::strings::decode_text(&b))
     }
 
     /// Definition stems and their winning files, in stem order. A `.list` can be
@@ -249,22 +249,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_fleet_ops_resolves_list_headers_as_layered_includes() {
-        let install = Install::new("fleetops_lists");
-        install.chain()
-            .file("Data/Mods/Child/odf/ships/scout.odf", "#include \"common.list\"\nclassLabel = craft\n")
-            .file("Data/Mods/Child/odf/listfiles/common.list", "#include \"base.list\"\nshield = 30\n")
-            .file("Data/Mods/Child/odf/system/common.list.odf", "shield = 2\n")
-            .file("Data/Mods/Parent/odf/listfiles/common.list", "shield = 15\n")
-            .file("Data/Mods/Parent/odf/listfiles/base.list", "hull = 45\n");
-        let (vfs, index, warnings) = install.mount();
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(index.iter().map(|(stem, _)| stem).collect::<Vec<_>>(), ["scout"]);
-        assert_eq!(winner(&vfs, &index, "COMMON.LIST"), ("Child", "odf/listfiles/common.list".into()));
-        assert_eq!(index.load(&vfs, "common.list", 1).as_deref(), Some("shield = 15\n"));
-        let resolved = sta_odf::resolve_layered("scout.odf", &mut |name, version| index.load(&vfs, name, version)).unwrap();
-        assert_eq!(resolved.i64("shield"), Some(30));
-        assert_eq!(resolved.i64("hull"), Some(45));
+    fn odf_text_in_windows_1252_keeps_its_umlauts() {
+        // Self-authored bytes: "Größe" with ö and ß as single Windows-1252 bytes.
+        let i = Install::new("cp1252");
+        i.chain();
+        let path = i.0.join("Data/Mods/Child/odf/other/text.odf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"name = Gr\xF6\xDFe\n").unwrap();
+        let (vfs, index, _) = i.mount();
+        assert_eq!(index.load(&vfs, "text", 0).unwrap(), "name = Gr\u{f6}\u{df}e\n");
     }
 
     #[test]

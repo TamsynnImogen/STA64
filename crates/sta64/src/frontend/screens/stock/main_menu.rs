@@ -4,7 +4,7 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::math::Vec2;
 use bevy::prelude::*;
 
-use super::layout::{Slot, region};
+use super::layout::{Slot, contain_fit, region};
 use super::screens::{Placed, cap};
 use crate::frontend::screens::view::Ctx;
 use crate::frontend::screens::{Act, Screen};
@@ -22,6 +22,10 @@ pub(crate) struct MainMenuButton;
 
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct MainMenuLabel;
+
+/// The mod's version number in the picture's corner.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct MainMenuVersion;
 
 type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
@@ -62,9 +66,75 @@ fn title_size(name: &str, scale: f32) -> f32 {
     (68.0_f32.min(680.0 * 2.0 / (chars * 0.6)).max(24.0)) * scale
 }
 
-fn button(p: &mut Box_<'_>, b: Vec2, slot: Slot, text: String, act: Option<Act>) {
-    let r = region(slot).px(b);
-    let size = 26.0 * b.y / 1080.0;
+/// Width over height of the Roots main-menu picture. Read from data.
+const ROOTS_PICTURE_ASPECT: f32 = 4.0 / 3.0;
+/// The picture's own button panel, as fractions of the picture: left, top, width, height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.3625, 0.25, 0.3995];
+/// Button column left and right edges, fractions of the picture width.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_BUTTON_X: [f32; 2] = [0.401, 0.602];
+/// First button top, button height and top-to-top pitch, fractions of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_BUTTON_Y: [f32; 3] = [0.3875, 0.032, 0.0466];
+/// Vertical centre of the version string, fraction of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_VERSION_CENTRE_Y: f32 = 0.731;
+/// Label cap height, fraction of the picture height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_LABEL_CAP: f32 = 0.021;
+/// Cap height over font size of the sprite faces. Arranged.
+const CAP_PER_EM: f32 = 0.7;
+
+/// Whether the front page is laid out on the Roots picture: the picture carries the title and
+/// the panel, so no title or divider is drawn and the buttons sit in the panel. Interim: decided
+/// by the content profile and the stock look, not read from the picture. Grade: arranged.
+fn on_picture(ctx: &Ctx) -> bool {
+    ctx.stock_look() && ctx.data.content.profile() == sta_content::Profile::Fo4
+}
+
+/// The fitted picture inside the box `b`, px.
+fn picture_rect(b: Vec2) -> Rect {
+    let [left, top, width, height] = contain_fit(b, ROOTS_PICTURE_ASPECT);
+    Rect::new(left * b.x, top * b.y, (left + width) * b.x, (top + height) * b.y)
+}
+
+/// The picture's panel inside the box `b`, px.
+fn picture_panel(b: Vec2) -> Rect {
+    let pic = picture_rect(b);
+    let [x, y, w, h] = ROOTS_PICTURE_PANEL;
+    let min = pic.min + Vec2::new(x, y) * pic.size();
+    Rect::from_corners(min, min + Vec2::new(w, h) * pic.size())
+}
+
+/// `rows` button rectangles of the Roots look inside the picture `pic`: fixed first top and pitch.
+fn panel_rows(pic: Rect, rows: usize) -> Vec<Rect> {
+    let [x0, x1] = ROOTS_BUTTON_X;
+    let [first, height, pitch] = ROOTS_BUTTON_Y;
+    (0..rows).map(|i| {
+        let top = pic.min.y + (first + pitch * i as f32) * pic.height();
+        Rect::new(
+            pic.min.x + x0 * pic.width(), top,
+            pic.min.x + x1 * pic.width(), top + height * pic.height(),
+        )
+    }).collect()
+}
+
+/// The Roots picture lists Map Editor (fifth in the stock order) before Options (fourth).
+fn roots_order<T>(rows: &mut [T]) {
+    rows.swap(3, 4);
+}
+
+/// The mod's version for the corner of the picture: the active mod's manifest version.
+fn version<'a>(ctx: &'a Ctx<'_>) -> Option<&'a str> {
+    ctx.active_mod.0.as_deref()
+        .and_then(|folder| ctx.data.mods.iter().find(|m| m.folder.eq_ignore_ascii_case(folder)))
+        .and_then(|m| m.version.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>) {
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let ink = if act.is_some() { WHITE } else { DIM };
     let mut entity = p.spawn((
@@ -89,33 +159,76 @@ fn button(p: &mut Box_<'_>, b: Vec2, slot: Slot, text: String, act: Option<Act>)
     }
 }
 
+/// A label as the look sets it: capitals under LCARS, the install's own case under a stock look.
+fn label(ctx: &Ctx, text: String) -> String {
+    ctx.theme.caps(&text, ctx.theme.caps_buttons)
+}
+
 /// Build only the front page. Other stock screens keep their existing widgets.
 pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     let scale = b.y / 1080.0;
-    let name = title(ctx);
-    at(
-        p,
-        Slot::MainTitle,
-        b,
-        (
-            ScalableText,
-            sprite_text_styled(
-                name.to_owned(), title_size(name, scale), GOLD,
-                SpriteTextStyle::role(FontRole::VeryLarge).wrapped(region(Slot::MainTitle).px(b).width()),
+    let picture = on_picture(ctx);
+    if !picture {
+        let name = title(ctx);
+        at(
+            p,
+            Slot::MainTitle,
+            b,
+            (
+                ScalableText,
+                sprite_text_styled(
+                    name.to_owned(), title_size(name, scale), GOLD,
+                    SpriteTextStyle::role(FontRole::VeryLarge).wrapped(region(Slot::MainTitle).px(b).width()),
+                ),
             ),
-        ),
-    );
-    let r = region(Slot::MainDivider).px(b);
-    at(p, Slot::MainDivider, b, (Node { width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() }, BackgroundColor(GOLD)));
+        );
+        let r = region(Slot::MainDivider).px(b);
+        at(p, Slot::MainDivider, b, (Node { width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() }, BackgroundColor(GOLD)));
+    }
 
-    button(p, b, Slot::MainSinglePlayer, cap(ctx, "single_player", "Single player").to_uppercase(), Some(Act::Goto(Screen::SinglePlayer)));
-    button(p, b, Slot::MainInstantAction, cap(ctx, "instant_action", "Instant action").to_uppercase(), Some(Act::Goto(Screen::Setup)));
-    button(p, b, Slot::MainMultiplayer, cap(ctx, "multiplayer", "Multiplayer").to_uppercase(), Some(Act::Goto(Screen::Multiplayer)));
-    button(p, b, Slot::MainOptions, cap(ctx, "options", "Options").to_uppercase(), Some(Act::Goto(Screen::Settings)));
-    button(p, b, Slot::MainMapEditor, cap(ctx, "map_editor", "Map editor").to_uppercase(), Some(Act::PickEditorMap));
-    button(p, b, Slot::MainCredits, cap(ctx, "credits", "Credits").to_uppercase(), None);
-    button(p, b, Slot::MainExit, crate::ui::i18n::tr("Exit").to_uppercase(), Some(Act::Exit));
-    button(p, b, Slot::MainMods, cap(ctx, "mod_manager", "Mod manager").to_uppercase(), Some(Act::PickMod));
+    // Stock profiles have no Mod manager here; it sits under Options.
+    let map_editor = if picture { "Map Editor" } else { "Map editor" };
+    let mut rows = vec![
+        (Slot::MainSinglePlayer, label(ctx, cap(ctx, "single_player", "Single player")), Some(Act::Goto(Screen::SinglePlayer))),
+        (Slot::MainInstantAction, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup))),
+        (Slot::MainMultiplayer, label(ctx, cap(ctx, "multiplayer", "Multiplayer")), Some(Act::Goto(Screen::Multiplayer))),
+        (Slot::MainOptions, label(ctx, cap(ctx, "options", "Options")), Some(Act::Goto(Screen::Settings))),
+        (Slot::MainMapEditor, label(ctx, cap(ctx, "map_editor", map_editor)), Some(Act::PickEditorMap)),
+        (Slot::MainCredits, label(ctx, cap(ctx, "credits", "Credits")), None),
+        (Slot::MainExit, label(ctx, crate::ui::i18n::tr("Exit")), Some(Act::Exit)),
+    ];
+    if picture {
+        roots_order(&mut rows);
+    }
+    if !ctx.stock_look() {
+        rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
+    }
+    let pic = picture_rect(b);
+    let stacked = panel_rows(pic, rows.len());
+    let size = if picture { ROOTS_LABEL_CAP * pic.height() / CAP_PER_EM } else { 26.0 * scale };
+    for (i, (slot, text, act)) in rows.into_iter().enumerate() {
+        let r = if picture { stacked[i] } else { region(slot).px(b) };
+        button(p, size, slot, r, text, act);
+    }
+
+    if picture && let Some(version) = version(ctx) {
+        let size = 20.0 * scale;
+        let panel = picture_panel(b);
+        let centre = pic.min.y + ROOTS_VERSION_CENTRE_Y * pic.height();
+        p.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(panel.min.x),
+                top: Val::Px(centre - size * 0.75),
+                width: Val::Px(panel.width()),
+                height: Val::Px(size * 1.5),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            children![(MainMenuVersion, caption(version.to_owned(), size, DIM, FontRole::Small))],
+        ));
+    }
 }
 
 type PaintedButton = (Entity, &'static WidgetState, &'static Children, &'static mut BackgroundColor, Has<ImageNode>);
@@ -145,5 +258,49 @@ pub(crate) fn paint(
                 label.color = ink;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::screens::stock::layout::fit_box;
+
+    #[test]
+    fn rows_stay_inside_the_pictures_panel_at_every_window_shape() {
+        for window in [Vec2::new(1440.0, 1080.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
+            let b = fit_box(window);
+            let pic = picture_rect(b);
+            let panel = picture_panel(b);
+            assert!(panel.min.x >= pic.min.x && panel.max.x <= pic.max.x && panel.min.y >= pic.min.y && panel.max.y <= pic.max.y, "{window:?}");
+            for n in [6, 7] {
+                let rows = panel_rows(pic, n);
+                assert_eq!(rows.len(), n);
+                for r in &rows {
+                    assert!(r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y, "{window:?} {n} {r:?}");
+                }
+                assert!(rows.windows(2).all(|w| w[0].max.y <= w[1].min.y), "{window:?}");
+                // Fewer buttons keep the same first top and pitch.
+                assert!((rows[0].min.y - panel_rows(pic, 7)[0].min.y).abs() < 1e-3);
+                assert!(((rows[1].min.y - rows[0].min.y) / pic.height() - ROOTS_BUTTON_Y[2]).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn roots_lists_map_editor_before_options() {
+        let mut order = ["single", "instant", "multi", "options", "editor", "credits", "exit"];
+        roots_order(&mut order);
+        assert_eq!(order, ["single", "instant", "multi", "editor", "options", "credits", "exit"]);
+    }
+
+    #[test]
+    fn the_panel_follows_the_pillarboxed_picture_in_a_wide_box() {
+        let wide = picture_panel(Vec2::new(1920.0, 1080.0));
+        let narrow = picture_panel(Vec2::new(1440.0, 1080.0));
+        // The same 4:3 picture: the panel keeps its size and only its place in the box moves.
+        assert!((wide.width() - narrow.width()).abs() < 1.0 && (wide.height() - narrow.height()).abs() < 1.0);
+        assert!(wide.min.x > narrow.min.x);
+        assert!((wide.center().x - 960.0).abs() < 2.0, "the panel is centred in the box like the picture");
     }
 }

@@ -391,10 +391,29 @@ fn make_masks(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     });
 }
 
-fn toggle(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<Mode>, hud: Option<Res<crate::ui::hud::HudState>>, feed: Option<Res<crate::ui::hud::model::HudFeed>>) {
+/// Whether the player has asked for map icons (the "Strategic icons when zoomed out" setting; off by default for
+/// every game and look, STA64's own addition: the stock games draw models at every zoom).
+pub fn icons_enabled(settings: Option<&crate::frontend::screens::Settings>) -> bool {
+    settings.is_some_and(|s| s.strategic_icons)
+}
+
+/// The mode the handoff runs in: models only while the setting is off, in a model view (cutscene, ground camera)
+/// or in the menu scene; otherwise the player's Tab choice.
+fn effective_mode(mode: Mode, icons: bool, model_view: bool) -> Mode {
+    if model_view || !icons { Mode::Off } else { mode }
+}
+
+fn toggle(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut mode: ResMut<Mode>,
+    hud: Option<Res<crate::ui::hud::HudState>>,
+    feed: Option<Res<crate::ui::hud::model::HudFeed>>,
+    settings: Option<Res<crate::frontend::screens::Settings>>,
+) {
     // Tab lays patrol waypoints while that pick is armed.
     let laying = hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting));
-    if keys.just_pressed(KeyCode::Tab) && !laying {
+    // With icons off there is no icon mode to cycle.
+    if keys.just_pressed(KeyCode::Tab) && !laying && icons_enabled(settings.as_deref()) {
         *mode = match *mode {
             Mode::Auto => Mode::Always,
             Mode::Always => Mode::Off,
@@ -497,10 +516,11 @@ fn update(
     switch: Res<SwitchParams>,
     mut stats: ResMut<CullStats>,
     menu: Option<Res<crate::frontend::scene::MenuScene>>,
-    (cine, tactical, composite): (
+    (cine, tactical, composite, settings): (
         Option<Res<crate::ui::presentation::CineractiveState>>,
         Option<Res<crate::input::camera_tactical::TacticalView>>,
         Query<Entity, With<crate::render::render_scale::CompositeCamera>>,
+        Option<Res<crate::frontend::screens::Settings>>,
     ),
 ) {
     *stats = CullStats::default();
@@ -511,7 +531,7 @@ fn update(
     // choice comes back with the cutscene's end.
     let cutscene = crate::ui::presentation::cutscene_running(cine);
     let models = cutscene || !crate::input::camera_tactical::overview_active(tactical);
-    let mode = if models { Mode::Off } else { *mode };
+    let mode = effective_mode(*mode, icons_enabled(settings.as_deref()), models);
     let mode = &mode;
     // The script's distances replace the file's; the map symbols take over from the model a
     // little later than the originals stop drawing it (STA64's own, `SYMBOL_DISTANCE_FACTOR`).
@@ -688,6 +708,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_handoff_mode_is_off_unless_icons_are_enabled_in_a_map_view() {
+        for mode in [Mode::Auto, Mode::Always, Mode::Off] {
+            assert_eq!(effective_mode(mode, false, false), Mode::Off);
+            assert_eq!(effective_mode(mode, true, true), Mode::Off);
+            assert_eq!(effective_mode(mode, true, false), mode);
+        }
+    }
+
+    #[test]
     fn exclusive_handoff_has_a_hysteresis_gap_and_mode_overrides() {
         assert!(!symbol_for_radius(Mode::Auto, false, 7.01));
         assert!(symbol_for_radius(Mode::Auto, false, 7.0));
@@ -788,6 +817,7 @@ mod view_tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 30.0)))
             .add_plugins(SimLinkPlugin)
             .insert_resource(LocalPlayer(local))
+            .insert_resource(crate::frontend::screens::Settings { strategic_icons: true, ..default() })
             .insert_resource(TeamColours(vec![("e".into(), Color::WHITE), ("b".into(), Color::srgb(0.0, 0.0, 1.0)), ("r".into(), Color::srgb(1.0, 0.0, 0.0))]))
             .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
         configure_sets(&mut app);
@@ -1036,6 +1066,30 @@ mod view_tests {
         let eye = Vec3::new(0.0, 6000.0, 0.0);
         let near = stack(&[(EntityId(1), Vec3::ZERO), (EntityId(3), Vec3::new(4000.0, 0.0, 0.0))], eye, Vec3::NEG_Y, 700.0, STACK_RADIUS_PX);
         assert_eq!(near.len(), 2);
+    }
+
+    /// The setting is off by default and then every ship and station stays a model at any zoom; Tab offers no icon mode.
+    #[test]
+    fn with_the_icon_setting_off_models_stay_at_every_zoom() {
+        assert!(!crate::frontend::screens::Settings::default().strategic_icons);
+        assert!(!icons_enabled(None));
+        assert!(!icons_enabled(Some(&crate::frontend::screens::Settings::default())));
+        let us = [unit(1, 1, 0.0, 0.0, 0.0)];
+        for height in [300.0, 6000.0, 60000.0] {
+            let mut app = rig(&world(&us), None, height);
+            app.insert_resource(crate::frontend::screens::Settings::default());
+            app.update();
+            app.update();
+            assert!(view(&app).icons.is_empty(), "no icon at {height}");
+            assert_eq!(visible(&mut app, 1), Visibility::Inherited, "the model stays at {height}");
+            *app.world_mut().resource_mut::<Mode>() = Mode::Always;
+            app.update();
+            assert_eq!(visible(&mut app, 1), Visibility::Inherited, "even if a mode was left on Always");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+            *app.world_mut().resource_mut::<Mode>() = Mode::Auto;
+            app.update();
+            assert_eq!(*app.world().resource::<Mode>(), Mode::Auto, "Tab offers no icon mode");
+        }
     }
 
     #[test]

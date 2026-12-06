@@ -1,8 +1,10 @@
 # Network protocol (lockstep)
 
-Status: **draft for review** (NET-01, issue #401). Once accepted, this document is
-the contract for NET-02 (lockstep router), NET-03 (transport and relay),
-UI-11 (lobby) and the network half of CON-35 (rules digest). The executable
+Status: **implemented** (NET-01 to NET-06 and CON-35; `crates/sta_net` has the
+router, transport and relay, `resync.rs` and `referee.rs`). This document is the
+contract that NET-02 (lockstep router), NET-03 (transport and relay), UI-11
+(lobby) and the network half of CON-35 (rules digest) were built from; the
+wording of sections that still say "draft" or "will" is from before they were. The executable
 half is [`crates/sta_net/src/proto.rs`](../crates/sta_net/src/proto.rs): the
 message types, their bounds, the framing, and the tests. Where this document
 and `proto.rs` disagree, that is a bug in one of them.
@@ -58,24 +60,24 @@ decision or is listed out of scope.
 
 | Behaviour | Evidence | Here |
 |---|---|---|
-| At most 8 players | Armada II's `Host` call asks DirectPlay for 8 (Refit trace); `PlayerId::MAX_PLAYERS = 8` | `MAX_SEATS = 8`; a map's own limit is its BZN `MPDStLoc` start count (`sta_bzn`), shown by the lobby |
+| At most 8 players | The original's host call asks for 8 (Refit trace); `PlayerId::MAX_PLAYERS = 8` | `MAX_SEATS = 8`; a map's own limit is its BZN start count (`sta_bzn`), shown by the lobby |
 | Input sent about every 233 ms | Refit trace: each player sends one ~11-byte message to each player every ~233 ms in a 2-player match (7 ticks at our 30 Hz) | Default turn of 3 ticks (100 ms); see 3.1 |
-| A "High Latency" box, ticked by a player in the comms menu, and "X changed the network latency" | A1/A2 `Dynamic_Localized_Strings.h` (`GUI_POP_COMM_LATENCY`, `MP_GAME_LATENCY_CHANGED`); the button in `gui_glob16x12.cfg` / FO `gui_interface_misc.cfg` (`commLatencyButton*`) | Two delay presets, normal and high; `Action::SetDelay` |
-| Game speed changes in multiplayer ("X changed the game speed") | A2 `MP_GAME_SPEED_CHANGED` | `Action::SetSpeed`, wall-clock only |
-| Any player may pause ("X paused the game") | A2 `MP_GAME_PAUSED` / `UNPAUSED`, "GAME PAUSED" pop-up | `Request(Pause)`, `Action::Pause`, `Message::Resume` |
-| A stalled player: "Waiting for N seconds", each player votes Eliminate or AI Takeover; reasons quit, disconnected, in the shell, unresponsive | A2 `GUI_POP_DROP_*`, `DEPARTURE_REASON_*`, `DEPARTURE_ACTION_AITAKEOVER`; A1 had a single DROP button | `DropVote`, `Action::Drop { then: Eliminate \| AiTakeover }`, `LeaveReason` |
-| AI takeover uses a named AI | FO readme: "Multiplayer AI takeover now uses the Merciless AI" | `DropChoice::AiTakeover(name)` |
-| Chat scopes All, Allies, Enemies, Private | A2 `GUI_POP_COMM_CHAT_*` | `ChatScope`, resolved to a recipient set |
-| Out of sync is detected and the game is called ruined, not repaired | A2 `MULTIPLAYER_SYNC_ERROR`: "This network game is out of sync. You are advised to exit the game." | Desync halts the match and writes reports (section 7) |
-| Mismatched versions or mods cannot join (amber in GameSpy); the check is a CRC over files, and FO once forgot `rts_cfg.h` in it | A2 `NetHelp.txt`, 1.1 patch readme; FO readme 3.2.x | D10 rules digest, named key (section 5) |
+| A "High Latency" box, ticked by a player in the comms menu, and a message when someone changes the latency | The originals' string tables and GUI configuration (read from data) | Two delay presets, normal and high; `Action::SetDelay` |
+| Game speed changes in multiplayer, announced to all | The original's string table (read from data) | `Action::SetSpeed`, wall-clock only |
+| Any player may pause, announced to all | The original's string table and pop-up (read from data) | `Request(Pause)`, `Action::Pause`, `Message::Resume` |
+| A stalled player: a countdown, then each player votes Eliminate or AI Takeover; reasons quit, disconnected, in the shell, unresponsive | The original's string table (read from data); the first game had a single drop button | `DropVote`, `Action::Drop { then: Eliminate \| AiTakeover }`, `LeaveReason` |
+| AI takeover uses a named AI | FO release notes: takeover uses a named AI | `DropChoice::AiTakeover(name)` |
+| Chat scopes All, Allies, Enemies, Private | The original's string table (read from data) | `ChatScope`, resolved to a recipient set |
+| Out of sync is detected and the game is called ruined, not repaired | The original's string table (read from data): it advises exiting | Desync halts the match and writes reports (section 7) |
+| Mismatched versions or mods cannot join (amber in the game list); the check is a CRC over files, and FO once forgot a rules file in it | The original's help text, patch notes and FO release notes | D10 rules digest, named key (section 5) |
 | Game closed to new joiners | FO readme ("Game closed" checkbox) | `LobbyState::closed`, `Refusal::Closed` |
-| Passworded games; a ping filter on joining | A2 `NetHelp.txt`, Refit trace ("a password field when one is set"); A1 `nethelp.txt` ("stop lights") | Room password is a NET-03 room option (section 9); ping filter out of scope |
-| Multiplayer save (Ctrl+S, at most every 10 minutes), map download, observers (FO), voice | A2 1.1 readme and strings; FO readme | Out of scope for v1 (section 11) |
+| Passworded games; a ping filter on joining | The original's help text, Refit trace ("a password field when one is set") | Room password is a NET-03 room option (section 9); ping filter out of scope |
+| Multiplayer save, map download, observers (FO), voice | The original's patch notes and strings; FO release notes | Out of scope for v1 (section 11) |
 
 None of the games expresses turn length, latency, speed or timeouts as
-numbers in data: `RTS_CFG.h` has no network keys, `Network_CFG.h` (A2 and
-STA2 Classic) holds only the message-of-the-day URL, and the gui cfgs only
-place the High Latency button. So these values are STA64 settings with the
+numbers in data: the rules header has no network keys, the network cfg holds
+only a message-of-the-day URL, and the gui cfgs only place the High Latency
+button. So these values are STA64 settings with the
 defaults below. The ones the sim's pacing depends on travel in `Start` and in
 the host's turn records, so every peer and the replay agree on them; none is
 hard-coded in the router.
@@ -267,8 +269,8 @@ joiner                         host
   comparison. Keys are `RTS_CFG.h:<KEY>` for the typed header rules,
   `unit:<odf>` and `weapon:<odf>` for each definition (its tech tree entry
   included), `geometry:<odf>` for each unit's collision geometry,
-  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. Fleet
-  Operations 4.0 lists about 8,400 entries (33 parts), half the bound.
+  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. A large
+  mod's list stays well inside the entry bound.
 - **Definition keys (flagged on #401, answered by the D10 amendment).**
   Commands carry `ContentKey`s, which index the name-sorted content table
   (S1), so peers must agree on the set of definitions, not only their

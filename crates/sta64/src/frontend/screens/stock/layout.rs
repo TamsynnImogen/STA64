@@ -88,6 +88,17 @@ pub fn fit_box(avail: Vec2) -> Vec2 {
     Vec2::new((h * aspect).floor(), h.floor())
 }
 
+/// A picture of `aspect` (width over height) fitted inside a box, centred and never stretched:
+/// `[left, top, width, height]` as fractions of the box. Bars fill what the picture leaves.
+pub fn contain_fit(box_size: Vec2, aspect: f32) -> [f32; 4] {
+    if box_size.x <= 0.0 || box_size.y <= 0.0 || aspect <= 0.0 || !aspect.is_finite() {
+        return [0.0, 0.0, 1.0, 1.0];
+    }
+    let wide = aspect / (box_size.x / box_size.y);
+    let [w, h] = if wide >= 1.0 { [1.0, 1.0 / wide] } else { [wide, 1.0] };
+    [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
+}
+
 pub(super) fn art_box(avail: Vec2) -> Vec2 {
     DESIGN * (avail / DESIGN).min_element()
 }
@@ -360,6 +371,23 @@ mod tests {
             assert!((b.x / b.y - want).abs() < 0.01, "{avail}: {b}");
         }
         assert_eq!(fit_box(Vec2::ZERO), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_aspect_centred_in_the_box() {
+        let near = |got: [f32; 4], want: [f32; 4]| got.iter().zip(want).for_each(|(g, w)| assert!((g - w).abs() < 1e-5, "{got:?} vs {want:?}"));
+        // 4:3 picture in a 16:9 box: pillarbox, three quarters wide.
+        near(contain_fit(Vec2::new(1600.0, 900.0), 4.0 / 3.0), [0.125, 0.0, 0.75, 1.0]);
+        // The same shape: fills the box.
+        near(contain_fit(Vec2::new(800.0, 600.0), 4.0 / 3.0), [0.0, 0.0, 1.0, 1.0]);
+        // 16:9 picture in a 4:3 box: letterbox.
+        near(contain_fit(Vec2::new(800.0, 600.0), 16.0 / 9.0), [0.0, 0.5 * (1.0 - 0.75), 1.0, 0.75]);
+        // Never larger than the box, whatever the sizes.
+        for (b, aspect) in [(Vec2::new(1920.0, 1080.0), 1.5), (Vec2::new(1000.0, 1000.0), 2.4), (Vec2::new(640.0, 480.0), 0.5)] {
+            let [x, y, w, h] = contain_fit(b, aspect);
+            assert!(x >= 0.0 && y >= 0.0 && w <= 1.0 && h <= 1.0 && (w * b.x / (h * b.y) - aspect).abs() < 1e-3);
+        }
+        assert_eq!(contain_fit(Vec2::ZERO, 1.0), [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]

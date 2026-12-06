@@ -39,11 +39,14 @@ pub struct HudFeed {
     pub production: Vec<ProductionView>,
     /// The names the map gave its objects (host-only, see [`super::instance_names`]).
     pub names: super::instance_names::InstanceNames,
+    /// The game's string table in the installed language, for the unit names the HUD shows (empty: names
+    /// show as the definition writes them).
+    pub texts: Arc<sta_content::strings::StringTable>,
 }
 
 impl Default for HudFeed {
     fn default() -> Self {
-        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), names: Default::default() }
+        HudFeed { view: Arc::default(), player: PlayerId(0), selected: Vec::new(), content: None, production: Vec::new(), names: Default::default(), texts: Arc::default() }
     }
 }
 
@@ -107,7 +110,7 @@ impl HudFeed {
         if let Some(n) = self.given_name(u) {
             return n.to_owned();
         }
-        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, u.id))
+        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, u.id, &self.texts))
     }
 
     /// The mouseover strip's name: the unit's given name (script-set, else the map's) when it has
@@ -118,7 +121,7 @@ impl HudFeed {
             return n.to_owned();
         }
         self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| {
-            craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()
+            craft_names::localized(d, &self.texts, &d.class.0).to_owned()
         })
     }
 
@@ -212,7 +215,7 @@ pub fn info(feed: &HudFeed) -> Info {
             let (name, captain, registry) = def.map_or_else(
                 || (format!("#{}", u.id.0), None, None),
                 |d| {
-                    let identity = craft_names::identity(d, u.id);
+                    let identity = craft_names::identity_in(d, u.id, &feed.texts);
                     (identity.name, identity.captain, identity.registry)
                 },
             );
@@ -227,7 +230,7 @@ pub fn info(feed: &HudFeed) -> Info {
                 name: feed.given_name(u).map_or(name, str::to_owned),
                 captain,
                 registry,
-                class: def.map_or_else(String::new, |d| craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()),
+                class: def.map_or_else(String::new, |d| craft_names::localized(d, &feed.texts, &d.class.0).to_owned()),
                 own: u.owner == feed.player,
                 hull: frac(u.hull),
                 hull_now: u.hull[0].to_f32().round() as i32,
@@ -525,7 +528,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             Some(Availability::NotListed) => (Look::Locked, Some("not in the tech tree".into())),
         };
         let requirements = match avail {
-            Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, u)).collect(),
+            Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, &feed.texts, u)).collect(),
             _ => Vec::new(),
         };
         if let Some(block) = research.and_then(|r| r.unavailable.iter().find(|(what, _)| *what == key).map(|(_, block)| block)) {
@@ -630,6 +633,49 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
         .collect()
 }
 
+/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit.
+/// A label naming any other key gives none (read from data: the class's `hotkeyLabel` key).
+pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyCode> {
+    use bevy::input::keyboard::KeyCode::*;
+    let name = label.trim().strip_prefix("HOTKEY_")?;
+    const FUNCTION: [bevy::input::keyboard::KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    const LETTERS: [bevy::input::keyboard::KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
+        KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
+    const DIGITS: [bevy::input::keyboard::KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
+        return n.checked_sub(1).and_then(|i| FUNCTION.get(i)).copied();
+    }
+    let mut chars = name.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+    match c {
+        'A'..='Z' => Some(LETTERS[c as usize - 'A' as usize]),
+        '0'..='9' => Some(DIGITS[c as usize - '0' as usize]),
+        _ => None,
+    }
+}
+
+/// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.
+pub(super) fn build_item_for_key<'a>(
+    items: impl IntoIterator<Item = (Look, Option<&'a str>)>,
+    pressed: impl Fn(bevy::input::keyboard::KeyCode) -> bool,
+) -> Option<usize> {
+    items.into_iter().position(|(look, label)| look != Look::Locked && label.and_then(hotkey_of_label).is_some_and(&pressed))
+}
+
+/// The build item of `builder` that the hotkey press selects: the same [`Act::Build`] a click on its button gives.
+pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: impl Fn(bevy::input::keyboard::KeyCode) -> bool) -> Option<Act> {
+    let buttons = build_item_buttons(feed, builder);
+    let db = feed.content.as_deref()?;
+    let labels = buttons.iter().map(|(_, b)| {
+        let label = match &b.act {
+            Act::Build { what, .. } => db.unit(*what).and_then(|d| d.raw.str("hotkeyLabel")),
+            _ => None,
+        };
+        (b.look, label)
+    });
+    build_item_for_key(labels, pressed).map(|i| buttons[i].1.act.clone())
+}
+
 /// What the Armada II stock tooltip of a build item is made of: the class's `tooltip`, `verboseTooltip`
 /// (else `verbose`) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
@@ -671,10 +717,10 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
     })
 }
 
-fn name_requirement(db: &ContentDb, mut requirement: Unmet) -> Unmet {
+fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, mut requirement: Unmet) -> Unmet {
     if let Unmet::Missing(odf) | Unmet::Unobtainable(odf) | Unmet::Forbidden(odf) = &mut requirement
         && let Some(caption) = db.key(odf).and_then(|key| db.unit(key))
-            .and_then(|def| craft_names::unit_name(def).or_else(|| def.raw.str("tooltip")))
+            .and_then(|def| craft_names::unit_name(def).map(|name| texts.get_or_key(name)).or_else(|| def.raw.str("tooltip")))
             .map(str::trim).filter(|caption| !caption.is_empty())
     {
         *odf = caption.to_owned();
@@ -1131,11 +1177,11 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
     let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
         let status = if row.evolved { "Evolved" } else { "Replaced" };
         let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
-            &format!("{status} vessel log entry {} at tick {}", row.log_id.0, row.clock));
+            &trf("{0} vessel log entry {1} at tick {2}", &[&tr(status), &row.log_id.0, &row.clock]));
         if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }
         item
     }).collect();
-    buttons.push(button(BACK_CELL, "Back", Act::Communications(None), "Return to communications"));
+    buttons.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tooltip_key("Return to communications")));
     buttons
 }
 
@@ -1151,7 +1197,7 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
     if let Some(to) = recipient.filter(|&to| allies.clone().any(|peer| peer.id == to)) {
         let own = feed.own_selection();
         if !own.is_empty() {
-            out.push(button(0, "Gift ships", Act::GiftUnits(to), &format!("Transfer eligible selected ships to Player {}", u16::from(to.0) + 1)));
+            out.push(button(0, &tr("Gift ships"), Act::GiftUnits(to), &trf("Transfer eligible selected ships to Player {0}", &[&(u16::from(to.0) + 1)])));
         }
         if let Some(me) = feed.view.player(feed.player) {
             let race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
@@ -1161,20 +1207,20 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
             for (cell, (slot, amount)) in cells.filter(|&cell| cell != 0).zip(slots.flat_map(|slot| [(slot, 100), (slot, 500)])) {
                 let name = if slot == 4 { "Crew" } else { stock.name(usize::from(slot)) };
                 let balance = if slot == 4 { me.crew } else { me.resources.get(usize::from(slot)).copied() };
-                let mut item = button(cell, &format!("{amount} {name}"), Act::GiftResource { to, slot, amount },
-                    &format!("Give {amount} {name} to Player {}", u16::from(to.0) + 1));
+                let mut item = button(cell, &trf("{0} {1}", &[&amount, &name]), Act::GiftResource { to, slot, amount },
+                    &trf("Give {0} {1} to Player {2}", &[&amount, &name, &(u16::from(to.0) + 1)]));
                 item.look = if balance.is_some_and(|b| b >= Fixed::from_int(amount)) { Look::Ready } else { Look::Locked };
                 out.push(item);
             }
         }
-        out.push(button(BACK_CELL, "Back", Act::Communications(None), "Choose an ally"));
+        out.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tooltip_key("Choose an ally")));
     } else {
         for (cell, peer) in cells.filter(|&cell| cell != 4).zip(allies) {
             let label = format!("Player {}", u16::from(peer.id.0) + 1);
-            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &format!("Send gifts to {label}")));
+            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &trf("Send gifts to {0}", &[&label])));
         }
-        out.push(button(4, "Vessel log", Act::VesselLog, "Open the Fleet Operations vessel log"));
-        out.push(button(BACK_CELL, "Back", Act::Back, "Close communications"));
+        out.push(button(4, &tr("Vessel log"), Act::VesselLog, &tooltip_key("Open the Fleet Operations vessel log")));
+        out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications")));
     }
     out
 }
@@ -1560,6 +1606,25 @@ mod tests {
         assert_eq!(after_tick.name, before.name);
     }
 
+    /// The info card's name and class and the mouseover strip's label read the type caption through the
+    /// game's string table, as the tooltips do (#1590). Invented strings only.
+    #[test]
+    fn unit_names_the_hud_shows_are_localized() {
+        let odf = sta_odf::resolve("ship", &mut |_| Some("classLabel = \"craft\"\nunitName = \"CAPTION_KEY\"\nmaxHealth = 100".to_owned())).unwrap();
+        let def = sta_content::unit::unit_def("fx_keyed", &odf, None, &mut Vec::new());
+        let db = ContentDb::builder().unit(def).build().unwrap();
+        let unit = unit(&db, 1, "fx_keyed", 1, 80.0, None);
+        let mut f = feed(db, vec![unit], &[1]);
+        let Info::Single(raw) = info(&f) else { panic!("single selection") };
+        assert_eq!((raw.name.as_str(), raw.class.as_str()), ("CAPTION_KEY", "CAPTION_KEY"));
+        f.texts = Arc::new(sta_content::strings::StringTable::parse("\"CAPTION_KEY\", \"Beispielschiff\""));
+        let Info::Single(card) = info(&f) else { panic!("single selection") };
+        assert_eq!((card.name.as_str(), card.class.as_str()), ("Beispielschiff", "Beispielschiff"));
+        let shown = f.view.unit(EntityId(1)).unwrap();
+        assert_eq!(f.unit_label(shown), "Beispielschiff");
+        assert_eq!(f.name(shown), "Beispielschiff");
+    }
+
     /// A name the map gave a unit shows on the selection card and the hover/tile name; a name a
     /// script set wins over it; both are shown as written (non-ASCII included, no panic) and a
     /// blank one is ignored. Invented names only.
@@ -1919,6 +1984,29 @@ mod tests {
             "the shared command needs every owned unit"
         );
         assert_eq!(command(&f, &Act::Stop), None);
+    }
+
+    #[test]
+    fn a_hotkey_label_names_a_function_key_letter_or_digit() {
+        use bevy::input::keyboard::KeyCode::*;
+        assert_eq!(hotkey_of_label("HOTKEY_F1"), Some(F1));
+        assert_eq!(hotkey_of_label("HOTKEY_F12"), Some(F12));
+        assert_eq!(hotkey_of_label("HOTKEY_U"), Some(KeyU));
+        assert_eq!(hotkey_of_label("HOTKEY_7"), Some(Digit7));
+        assert_eq!(hotkey_of_label("HOTKEY_F13"), None);
+        assert_eq!(hotkey_of_label("HOTKEY_F0"), None);
+        assert_eq!(hotkey_of_label("HOTKEY_~"), None);
+        assert_eq!(hotkey_of_label("F1"), None);
+    }
+
+    #[test]
+    fn a_build_hotkey_picks_the_ready_item_it_is_labelled_for() {
+        use bevy::input::keyboard::KeyCode::*;
+        let items = [(Look::Ready, Some("HOTKEY_F1")), (Look::Locked, Some("HOTKEY_F2")), (Look::Ready, None), (Look::Poor, Some("HOTKEY_F3"))];
+        assert_eq!(build_item_for_key(items, |k| k == F1), Some(0));
+        assert_eq!(build_item_for_key(items, |k| k == F2), None, "a locked item takes no key");
+        assert_eq!(build_item_for_key(items, |k| k == F3), Some(3));
+        assert_eq!(build_item_for_key(items, |k| k == F4), None);
     }
 
     #[test]

@@ -118,6 +118,8 @@ struct Pools {
     now: fn(u64) -> [i32; 4],
     /// Whether the view shows unit 2 cloaked at a tick.
     cloak: fn(u64) -> bool,
+    /// Whether the view shows unit 2 dying at a tick.
+    dying: fn(u64) -> bool,
     tick: u64,
 }
 
@@ -128,6 +130,9 @@ impl Pools {
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
             if (self.cloak)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::CLOAKED;
+            }
+            if (self.dying)(self.tick) {
+                u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
             }
             for f in 0..4 {
                 u.shields[f] = [Fixed::from_int(now[f]), Fixed::from_int(100)];
@@ -171,6 +176,12 @@ fn run(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], eve
 /// [`run`] with a cloak per tick; also the effect's visibility per frame (`None`: no effect that frame).
 #[allow(clippy::type_complexity)]
 fn run_cloak(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
+    run_full(hold, profile, now, cloak, |_| false, events, until, frames)
+}
+
+/// [`run_cloak`] with a dying flag per tick as well.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn run_full(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4], cloak: fn(u64) -> bool, dying: fn(u64) -> bool, events: &str, until: Option<u64>, frames: usize) -> (Vec<Vec<u32>>, usize, Vec<Option<bool>>) {
     let db = content(hold);
     let text = format!(
         "{{ units: [
@@ -191,7 +202,7 @@ fn run_cloak(hold: bool, profile: Option<RenderProfile>, now: fn(u64) -> [i32; 4
         .add_plugins(SimLinkPlugin)
         .insert_resource(ContentRes(Arc::new(db)))
         .insert_resource(SpriteTables(Arc::new(sheet_table())))
-        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
+        .insert_resource(SimLink::new(Box::new(Pools { inner, now, cloak, dying, tick: 0 }), Box::new(LocalRouter::new()), PlayerId(0)));
     if let Some(p) = profile {
         app.insert_resource(p);
     }
@@ -293,6 +304,14 @@ fn no_bands_while_the_view_shows_the_craft_cloaked_and_they_come_back_if_the_poo
     assert!(rows.iter().all(Vec::is_empty));
     assert_eq!(shells, 1);
     assert!(hidden_by_cloak(true) && !hidden_by_cloak(false));
+}
+
+#[test]
+fn the_effect_ends_at_once_when_the_view_marks_the_craft_dying() {
+    // The pool is at zero from tick 10 to 39; the craft is dying from tick 20 and stays in the view.
+    let (rows, _, _) = run_full(true, Some(RenderProfile::Stock), one_pool, |_| false, |t| t >= 20, &down(10, 1), None, 60);
+    let last = rows.iter().rposition(|r| !r.is_empty()).unwrap();
+    assert!((19..=21).contains(&last), "gone from the first dying frame, not at the end of the explosion: {last}");
 }
 
 #[test]

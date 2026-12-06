@@ -60,6 +60,17 @@ const TOOLTIP_GAME_KEYS: &[(&str, &str)] = &[
     ("Show additional buttons, including Help, Palette, and Menu.", "GUI_BP_MORE_VTOOLTIP"),
 ];
 
+/// Plain-language text for stock command-panel tooltip keys, shown only when neither the
+/// install nor the STA64 language table defines the key (STA64's own wording).
+const TOOLTIP_FALLBACK_TEXT: &[(&str, &str)] = &[
+    ("GUI_CP_SET_FORMATION_TOOLTIP", "Formations"),
+    ("GUI_CP_SET_FORMATION_VTOOLTIP", "Choose a formation for the selected ships."),
+    ("GUI_CP_BUILD_TOOLTIP", "Build"),
+    ("GUI_CP_BUILD_VTOOLTIP", "Open the build menu."),
+    ("GUI_CP_BACK_TOOLTIP", "Back"),
+    ("GUI_CP_BACK_VTOOLTIP", "Return to the previous menu."),
+];
+
 /// The active UI language, as the lower-case name its files use (`english`).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct Language(pub String);
@@ -75,7 +86,7 @@ impl Default for Language {
 pub struct Strings {
     pub language: String,
     map: HashMap<String, String>,
-    game: StringTable,
+    game: std::sync::Arc<StringTable>,
     labels: LabelMap,
 }
 
@@ -92,7 +103,7 @@ impl Strings {
                 .and_then(Result::ok)
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
         };
-        let game = StringTable::load(vfs);
+        let game = std::sync::Arc::new(StringTable::load(vfs));
         let mut map = HashMap::new();
         for (key, game_key) in GAME_KEYS {
             if let Some(text) = game.get(game_key) {
@@ -118,7 +129,7 @@ impl Strings {
     #[cfg(test)]
     /// A game string table parsed from header text (tests).
     pub fn from_game(language: &str, header: &str) -> Strings {
-        Strings { game: StringTable::parse(header), ..Strings::from_pairs(language, &[]) }
+        Strings { game: std::sync::Arc::new(StringTable::parse(header)), ..Strings::from_pairs(language, &[]) }
     }
 
     #[cfg(test)]
@@ -130,7 +141,7 @@ impl Strings {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
-            game: StringTable::default(),
+            game: Default::default(),
             labels: LabelMap::default(),
         }
     }
@@ -148,6 +159,12 @@ impl Strings {
         self.game.get_or_key(key)
     }
 
+    /// The game's string table, shared (cheap to clone), for the HUD feed, which resolves unit
+    /// names through it.
+    pub fn game_table(&self) -> std::sync::Arc<StringTable> {
+        self.game.clone()
+    }
+
     pub(crate) fn native_text(&self, key: &str) -> Option<&str> {
         self.game.get(key)
     }
@@ -159,6 +176,7 @@ impl Strings {
             .or_else(|| GAME_KEYS.iter().chain(TOOLTIP_GAME_KEYS.iter()).find(|(source, _)| *source == key)
                 .and_then(|(_, native)| self.game.get(native)))
             .or_else(|| self.map.get(key).map(String::as_str))
+            .or_else(|| TOOLTIP_FALLBACK_TEXT.iter().find(|(k, _)| *k == key).map(|(_, text)| *text))
             .unwrap_or(key)
     }
 
@@ -365,6 +383,15 @@ mod tests {
         assert_eq!(strings.tooltip_text(GAME_KEYS[0].0), "Native strategic tip");
         // The tooltip priority does not change generic UI translation policy.
         assert_eq!(strings.map.get(GAME_KEYS[0].0).map(String::as_str), Some("STA64 strategic tip"));
+    }
+
+    #[test]
+    fn command_panel_tooltips_fall_back_to_plain_text_not_the_key() {
+        let strings = Strings::from_game("english", "\"GUI_CP_BACK_TOOLTIP\", \"Native back\"");
+        assert_eq!(strings.tooltip_text("GUI_CP_BACK_TOOLTIP"), "Native back");
+        for key in ["GUI_CP_SET_FORMATION_TOOLTIP", "GUI_CP_SET_FORMATION_VTOOLTIP", "GUI_CP_BUILD_TOOLTIP", "GUI_CP_BUILD_VTOOLTIP", "GUI_CP_BACK_VTOOLTIP"] {
+            assert_ne!(strings.tooltip_text(key), key);
+        }
     }
 
     #[test]

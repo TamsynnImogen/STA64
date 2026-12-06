@@ -356,9 +356,9 @@ fn cloverleaf_switches_to_a_contained_circle_only_toward_the_map_edge() {
     let fallback = aim(&ship, bounds);
     assert_ne!(fallback, aim(&ship, None));
     let offset = (90.0 * 1.42 + 90.0 * 1.42) / 1.42;
-    let gap_x = (fallback.x - target.x).to_f32();
-    let gap_z = (fallback.z - target.z).to_f32();
-    assert!((gap_x.hypot(gap_z) - offset).abs() < 0.1, "near-edge pursuit circles the target");
+    let (gap_x, gap_z) = (fallback.x - target.x, fallback.z - target.z);
+    let gap = (gap_x * gap_x + gap_z * gap_z).sqrt().to_f32();
+    assert!((gap - offset).abs() < 0.1, "near-edge pursuit circles the target");
     assert!(fallback.x <= n(500) && fallback.z <= n(500));
 
     ship.pos.x = n(60);

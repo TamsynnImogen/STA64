@@ -66,11 +66,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 16 (#1576) may log `Edit::ScriptPause` (an appended edit tag): earlier formats are
 /// refused, not migrated.
 /// Format 17 adds Stand Down and the alpha stock and Fleet Ops 4 combat rules.
-/// Format 18 records player answers to mission presentation and scripted wormhole exits.
-/// Format 19 stores the authored win condition in the embedded map.
-pub const FORMAT_VERSION: u16 = 19;
-const PRE_MAP_OBJECTIVE_FORMAT: u16 = 18;
-pub(crate) const PRE_MISSION_REPLIES_FORMAT: u16 = 17;
+/// Format 18: freighters reaching a free node on the same tick are served in a seeded order, not
+/// in entity order (the layout is unchanged, but a format 17 game with such a tie no longer
+/// replays alike): earlier formats are refused, not migrated.
+pub const FORMAT_VERSION: u16 = 18;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 

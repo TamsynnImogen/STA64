@@ -1,0 +1,134 @@
+---
+title: Hull customisation
+description: Faction textures, subsystem parts, decals, scorch marks, specular and emissive maps.
+status: partial
+sidebar:
+  order: 5
+sources:
+  - docs/HULL_CUSTOMIZATION.md
+  - crates/sta64/src/render/appearance/mod.rs
+  - crates/sta64/src/render/appearance/factions.rs
+  - crates/sta64/src/render/appearance/subsystems.rs
+  - crates/sta64/src/render/mapped.rs
+adr:
+  - "0004 D1"
+  - "0004 D2"
+  - "0004 D3"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Mods made for the A2FOExtensions hull system keep working: STA64 reads the same
+ODF and `ART_CFG.h` keys and adapts them as native presentation (D2). None of
+it runs the extension's code, and none of it changes gameplay or the multiplayer
+digest. Native visual parity with the extension is not measured; the rules
+below follow its documentation and source.
+
+## Examples
+
+### Faction texture variants
+
+A race ODF names a suffix. Each mesh then looks for its diffuse texture with
+that suffix first and falls back to the plain one.
+
+```ini title="race ODF"
+factionTextureSuffix = "_mymod"   // up to 32 letters, digits, _ or -
+```
+
+```text
+mymod_hull.dds         plain
+mymod_hull_mymod.dds   used for ships of that race (DDS beats TGA)
+```
+
+### A part that disappears when a subsystem is destroyed
+
+```ini title="unit ODF"
+engineMesh1 = "engine_pod_left"       // names a node of the model
+engineMesh2 = "engine_pod_right"
+engineMesh1explosion = "mymod_small_blast"   // optional explosion ODF
+```
+
+On destruction one valid entry is chosen (from the entity, the system and the
+destruction count) and its whole subtree is hidden. When the subsystem is
+repaired the part grows back with the repair progress.
+
+### Specular and emissive maps
+
+```c title="ART_CFG.h"
+#define A2FO_SPECULAR_SUFFIX "_specular"
+#define A2FO_EMISSIVE_SUFFIX "_emissive_"
+```
+
+For a diffuse named `mymod_hull`: `mymod_hull_specular` is the highlight mask;
+`mymod_hull_emissive_warp`, `_impulse`, `_shields`, `_life`, `_sensor` and
+`_weapons` glow while that system is active.
+
+## Reference
+
+### Faction appearance
+
+- `factionTextureSuffix` in the race ODF: at most 32 ASCII letters, digits,
+  `_` or `-`. Empty or missing turns it off. Per mesh a suffixed DDS beats a TGA;
+  a miss keeps the base material.
+- Model nodes whose name matches a loaded race's internal `name` (case
+  insensitive) are shown to that owner only. Other names stay ordinary nodes.
+- Everything is per instance. When a ship is captured its look follows the new
+  owner, or an explicit unit race.
+
+### Subsystem parts
+
+`sensorMeshN`, `engineMeshN`, `weaponMeshN`, `lifeSupportMeshN`,
+`shieldGeneratorMeshN` for N from 1 to 64 (sparse), each naming a model node; a
+paired `...MeshNexplosion` is optional. Presentation only: configured
+explosion ODFs never create gameplay damage.
+
+### Decals and scorch marks
+
+Existing hardpoint, `Offset`, `Rotation` and `Size` controls define a projector
+box in model space (`ScaleSOD` applied once). The image is projected onto the
+real hull triangles inside the box; nothing outside it is touched, and
+nothing is drawn if the box hits no hull.
+
+| Key | Meaning |
+|---|---|
+| `<placement>Depth` | STA64 key: projection depth in model units; default a quarter of the smaller of width and height. Old engines ignore it |
+| `damageThreshold` | damage interval; default 0.1 |
+| `damageDecalPreview` | a preview switch for damage decals (meaning not checked beyond its name) |
+| `hullScorchN`, `sensorsScorchN`, `enginesScorchN`, `weaponsScorchN`, `lifeSupportScorchN`, `shieldGeneratorScorchN` | sparse; entry N appears at N damage intervals |
+| `logoDecalN`, `logoFileNames` | permanent logo; the image row is chosen like the craft name |
+| `logoDecalNText = "registry"` | draw text from `possibleCraftRegistry` instead of an image |
+| `logoDecalNFont`, `logoDecalNColor` | an installed sprite font (a small font by default) and an RGB or RGBA byte tuple |
+| `Suffix`, `ColourKey`, `FlipU` | image controls with their legacy meaning |
+
+### Specular and emissive maps
+
+Declared in the effective `ART_CFG.h` (the top copy plus the copies it reaches
+through an include of its own name, D11):
+
+- `A2FO_SPECULAR_SUFFIX` (alias `SpecularTextureSuffix`) and
+  `A2FO_EMISSIVE_SUFFIX` (alias `EmissiveTextureSuffix`): 1 to 64 ASCII letters,
+  digits, `_` or `-`. Empty or invalid turns that convention off.
+- Files: `.dds`, `.tga`, `.png` or `.bmp`, searched through every layer in
+  precedence order in the texture folders and the layer root. A faction variant
+  puts the faction suffix last (`ship_specular_b`) and falls back to the base map.
+  A specular map above 32 MB is refused.
+- Specular: the RGB of the map masks a Blinn-Phong highlight (default strength
+  0.5 per channel, power 24). `STA64_SPECULAR_MATERIAL_COLOURS=1` takes a
+  material's own colour and power instead.
+- Emissive: six maps, one per system (`warp`, `impulse`, `shields`, `life`,
+  `sensor`, `weapons`), scaled to the size of the first present one. A class
+  can also name emissive textures with `textureX` and the ODF channel keys
+  (`emissiveXWarp`, `emissiveXImpulse`, ...). Alpha is ignored; lights and
+  shadows do not touch emissive pixels.
+
+:::caution
+The highlight equation is the port's own arithmetic read from the extension's
+interface comments; its renderer's shader is not available. Do not expect
+pixel equality with the extension.
+:::
+
+Ordinary weapon hits cause subsystem damage only under the `crew_loss_on_hit`
+switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
+`docs/HULL_CUSTOMIZATION.md`.

@@ -1,0 +1,88 @@
+---
+title: Graphics
+description: Models, textures, recipes, hulls, shaders and effects, with a first change you can make in minutes.
+status: partial
+sidebar:
+  order: 1
+sources:
+  - crates/sta_assets/src/lib.rs
+  - crates/sta64/src/render/surfaces.rs
+  - crates/sta64/src/render/nebula.rs
+  - crates/sta64/src/render/fx/recipe.rs
+adr:
+  - "0004 D10"
+  - "0004 D12"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Everything graphical in STA64 is render-only: a different model, texture or
+recipe never changes how a match plays. The one exception is the *shape* of a
+ship, which the simulation reads from the profile's SOD (D10).
+
+## What you can change
+
+| You want to | Do this | Page |
+|---|---|---|
+| Re-skin a ship | replace its texture (TGA, DDS, PNG or KTX2) | [Textures](textures/) |
+| Replace a ship's look | add a glTF or M3D with the model's name | [Models](models/) |
+| Add faction textures, decals, glow and specular maps | ODF keys and `ART_CFG.h` | [Hull customisation](hulls/) |
+| Restyle planets, moons and asteroids | `surfaces/<texture>.ini` | [Recipes](recipes/) |
+| Restyle a nebula | `nebulae/<odf>.ini` | [Recipes](recipes/) |
+| Restyle special-weapon beams, bolts and cones | `ordnance/ordnance.ini` | [Recipes](recipes/) |
+| Change effect colours | `lightColor`, or a recipe | [Effects](effects/) |
+| Edit a shader | developer-only shadowing | [Shaders](shaders/) |
+
+## Your first change
+
+Make a nebula greener, without touching any texture.
+
+1. Make a folder `Data/Mods/mymod/nebulae/` and add `info.ini` to `mymod` as
+   described in [Mod layout](../start/mod-layout/).
+2. Find the ODF name of a nebula class in your install and name the file after
+   it: `nebulae/<that name>.ini`. For a test, use any class your map has.
+3. Put this in it:
+
+   ```ini
+   [Nebula]
+   Seed=3
+   Tile=700
+   Coverage=0.55
+   Softness=3
+   GasA=40 160 70
+   GasB=120 220 130
+   Glow=200 255 200
+   ```
+4. Start STA64 with the Remaster look, which draws recipes:
+   `STA64_RENDER_PROFILE=refit sta64 --install-root <install> --mod mymod`,
+   and load a map that has that nebula.
+
+The nebula is drawn as gas in your colours. Delete the file and the original
+billboards come back.
+
+## Going further
+
+- [Recipes](recipes/): every key of surface, nebula and ordnance files.
+- [Models](models/) and [Textures](textures/): formats and which file wins.
+- [Hull customisation](hulls/): faction textures, subsystem parts, decals.
+- [Effects](effects/) and [Shaders](shaders/): what is and is not open.
+
+## Troubleshooting
+
+- **My recipe does nothing.** Recipes are drawn by the Remaster look. On legacy
+  content start with `STA64_RENDER_PROFILE=refit`. Then check the file name
+  matches the texture or ODF name, that the section is `[Surface]` or
+  `[Nebula]`, and that a key with several numbers has all of them (a short list
+  is ignored and the default stays).
+- **My glTF is not shown.** Look for `glTF` in the log: animations, skins,
+  morph targets, a required extension other than `KHR_materials_unlit` and
+  KTX2 images inside the file are refused. A `.glb` beside a `.sod` of the
+  same name in the same layer wins; one in a lower layer does not.
+- **A match refuses to start and names a unit.** Your SOD geometry differs from
+  the other player's. Render-only files are never the cause.
+- **A texture is not found.** Names are matched without case and extension in
+  `textures`, `textures/rgb`, `textures/index8` and `textures/compressed`.
+- **How much of my mod is understood?** The mod coverage report (ADR 0004 D7) lists what STA64
+  reads from each installed mod.

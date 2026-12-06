@@ -138,6 +138,12 @@ pub(super) fn bounded_list(theme: &Theme, rows: &[&str], picked: Option<usize>, 
 }
 
 impl Ctx<'_> {
+    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::ui::profile::UiProfile::theme))
+    /// set no capitals; LCARS and Armada I keep them.
+    pub(super) fn stock_look(&self) -> bool {
+        !self.theme.caps_buttons
+    }
+
     pub(super) fn armada_ii(&self) -> bool {
         self.data.content.profile() == sta_content::Profile::Sta2Classic
     }

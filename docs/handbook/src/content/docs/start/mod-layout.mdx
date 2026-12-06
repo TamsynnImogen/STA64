@@ -1,0 +1,174 @@
+---
+title: Mod layout
+description: Folders and files a mod contains, the info.ini keys, and the optional manifest.
+status: works
+sidebar:
+  order: 3
+sources:
+  - crates/sta_vfs/src/mods.rs
+  - crates/sta_vfs/src/manifest.rs
+  - crates/sta_vfs/src/lib.rs
+  - crates/sta_content/src/profile.rs
+  - crates/sta64/src/ui/profile.rs
+  - fixtures/sta/Data/Mods/StaMod/info.ini
+  - docs/STA_ARCHIVE.md
+adr:
+  - "0004 D3"
+  - "0004 D4"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A mod folder holds an `info.ini` and the files it changes, in the same folders
+the game itself uses. STA64 stacks it over its parent mod and the base `Data`
+(see [Installing mods](../installing-mods/)).
+
+## Examples
+
+The smallest mod is a folder with one `info.ini`:
+
+```ini title="Data/Mods/MyMod/info.ini"
+[Mod]
+Name=My Mod
+```
+
+A normal add-on:
+
+```ini title="Data/Mods/MyMod/info.ini"
+[Mod]
+Name=My Mod
+Description=Adds one cruiser and rebalances build times.
+Author=Your Name, Another Name
+Version=0.1.0
+ParentMod=MyBaseMod
+```
+
+A total conversion that must not see the base game or its parents' maps:
+
+```ini
+[Mod]
+Name=My Conversion
+standalone=1
+ignoreParentMaps=1
+AssetVersion=60000
+```
+
+A mod that works unchanged on the original engines but tells STA64 more:
+
+```ini
+[Mod]
+Name=My Mod
+Profile=sta2classic
+UiProfile=a2
+
+[Features]
+fire_arcs=1
+```
+
+Unknown keys are ignored by the original engines and by older STA64 versions
+(D3), so extra STA64 keys are safe to add.
+
+## Reference
+
+### Folders
+
+Paths inside a mod are the paths the game looks up; a legacy mod works one to
+one. Folder names are not case sensitive.
+
+| Folder | Holds |
+|---|---|
+| `odf/` | Object definitions; subfolders are for your tidiness, includes find files by name |
+| `techtree/` | Tech trees (`.tt`) |
+| `sod/`, `textures/`, `sprites/` | Models, textures, sprite sheets |
+| `bzn/` | Maps |
+| `misc/` | Configuration files such as `RTS_CFG.h` |
+| `AI/`, `sounds/`, `missions/` | AI scripts, audio, mission files |
+
+These are the folders `docs/STA_ARCHIVE.md` lists for legacy content. That
+document also drafts STA64-native folders (`assets/`, `data/`, `maps/`,
+`scripts/`, `ui/`, `localisation/`); its header still says "nothing here is
+implemented yet", which the archive code contradicts. Treat the native folders
+as unverified.
+
+### info.ini
+
+Read from the `[Mod]` section (section and key names ignore case; the first
+assignment of a key counts; `;`, `#` and `//` start comment lines; one pair of
+surrounding quotes is removed). A mod's `info.ini` may also sit inside its root
+`.sta` archive; a loose one wins.
+
+| Key | Meaning |
+|---|---|
+| `Name` | Shown name; defaults to the folder name |
+| `Description` | Shown in the Mod manager |
+| `Author` | Comma separated list |
+| `Version` | Free text; kept as written when it is not a semantic version |
+| `ParentMod` | Folder name of the mod under this one |
+| `standalone` | `1`, `true` or `yes`: end the chain, do not mount base `Data` |
+| `ignoreParentMaps` | Same values: hide `bzn/` of every layer below |
+| `AssetVersion` | Whole number; selects the [profile](../profiles/) by range |
+| `Screenshot`, `Icon` | File names inside the mod folder |
+| `SettingsDirectory` | Read and kept |
+| `DefaultGameSpeed` | Whole number |
+| `Website`, `Email` | Shown in the Mod manager |
+| `[modules]` | Not read (hook modules are never loaded, D2); a mod that has one loads without a warning |
+
+STA64 extras, all optional and ignorable by the original engines:
+
+| Key | Meaning |
+|---|---|
+| `Profile` | Engine lineage name, see [Profiles](../profiles/#choosing-and-detection) |
+| `UiProfile` | Which shell look to use: `lcars`, `a1`/`armada1`, `a2`/`armada2`, `fo`/`fleetops` |
+| `[Features]` section | `name=1` or `name=0` switches individual rules on or off for the whole mod, child over parent; accepted values `1/true/yes/on` and `0/false/no/off`. Names: `docs/NATIVE_FEATURES.md`; an unknown name is reported |
+
+A single unit can switch a rule with a `Feature_<name>` key in its ODF.
+
+### manifest.toml
+
+Optional, a draft format (`docs/STA_ARCHIVE.md`). Put it at the mod's root, loose
+or inside a root `.sta`. When it is absent STA64 builds one from `info.ini`: the
+id from the folder name, `ParentMod` as a dependency on any version (none when
+`standalone`), the kind from `standalone`, and `Profile`.
+
+```toml
+[mod]
+id = "my-mod"                 # a-z 0-9 - _
+name = "My Mod"
+version = "1.2.0"
+description = "..."
+authors = ["Your Name"]
+licence = "CC-BY-4.0"
+engine = ">=0.4"              # STA64 versions it works with
+profile = "fo4"
+kind = "addon"                # or "standalone"
+
+[dependencies]
+"my-base-mod" = "^1.0"
+
+[load]
+after = ["better-textures"]
+before = []
+```
+
+- `engine` is enforced when the mod mounts: an unmet requirement refuses it with
+  a message naming the version needed (D4). The `engine` key does not exist in
+  `info.ini`.
+- Keys STA64 does not know are kept, so a later version can add fields.
+- Legacy versions (such as `4.0Z`) are kept as text; a requirement other than
+  `*` on such a mod cannot be checked and fails.
+
+:::caution
+The game does not apply `dependencies` or `load` yet. `sta_vfs::order` resolves
+them in tests only; mounting follows the `ParentMod` chain.
+:::
+
+### Layered files
+
+A file in an upper layer may include its **own name** to mean the same file one
+layer down, and then change only what differs. This works for ODFs, and by D11
+for `.h` configuration files and `.tt` tech trees, with provenance in the
+[coverage report](../checking-your-mod/). See [ODF files](../../rules/odf/) for
+the syntax. There is no separate patch format.

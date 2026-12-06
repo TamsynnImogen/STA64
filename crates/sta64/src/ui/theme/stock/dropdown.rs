@@ -367,7 +367,7 @@ fn paint_skin(
 }
 
 /// Fields and rows take their colours from the state, the highlight and the theme.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn paint(
     mut commands: Commands,
     theme: Res<Theme>,

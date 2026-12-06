@@ -226,6 +226,15 @@ pub(crate) fn inset_node(frame: Rect, pos: Vec2, k: Vec2) -> (Vec2, Vec2) {
 /// canvas.
 const STOCK_CURSOR_REFERENCE: Vec2 = Vec2::new(800.0, 600.0);
 
+/// Whether the cursor grows with the window under `profile`. Armada II: yes (measured). Armada I: not
+/// measured, so no. Fleet Operations / Roots: no. Interim (evidence grade: not measured; a player reported
+/// about twice the stock size under the Armada II rule, and the install ships its cursor textures in
+/// selectable pixel sizes, which a window-scaled cursor would not need).
+pub(crate) fn scales_with_window(profile: super::profile::UiProfile) -> bool {
+    use super::profile::UiProfile;
+    profile.is_stock() && !matches!(profile, UiProfile::Armada1 | UiProfile::FleetOps)
+}
+
 /// How many UI units one texel of the cursor covers, horizontally and vertically (D-06, #1152).
 /// `stock` is the HUD fit with the window and the HUD area's height in the HUD's theme units
 /// (`StockLayout::extent_for_aspect`), or `None` for the Remaster look.
@@ -234,9 +243,8 @@ const STOCK_CURSOR_REFERENCE: Vec2 = Vec2::new(800.0, 600.0);
 ///   covers one unit, times the player's `cursor_scale`.
 /// - Stock look, Stretched HUD fit: the original's rule, the window over
 ///   [`STOCK_CURSOR_REFERENCE`] per axis, so the cursor is wider than tall on a wide window. Grade:
-///   read from the executable, static, and measured for Armada II. INTERIM for the Fleet Operations
-///   and Roots profiles: their cursor scaling was never measured; they take the rule on inference
-///   (same engine family, same strings and tables).
+///   read from the executable, static, and measured for Armada II. The Fleet Operations and Roots
+///   profile does not take it (see [`scales_with_window`]): it gets the Remaster factor, one.
 /// - Stock look, Centred HUD fit: the centred HUD area's height over the reference height on both
 ///   axes. STA64's own choice (D-06): it equals the original at the sheet's own aspect and keeps
 ///   the cursor's size relative to the panels on any other.
@@ -372,7 +380,7 @@ fn place(
     let rect = art.frames[frame];
     // The size rule (D-06) and the player's factor (UI-45) scale the drawn cell and the hotspot alike.
     let player = settings.as_deref().map_or(1.0, |s| s.cursor_scale).clamp(0.5, 3.0);
-    let stock = profile.as_deref().filter(|p| p.is_stock() && **p != super::profile::UiProfile::Armada1)
+    let stock = profile.as_deref().filter(|p| scales_with_window(**p))
         .zip(hud.as_deref().and_then(|h| h.gui.as_ref().map(|gui| (h, gui))))
         .map(|(_, (h, gui))| {
             let (window, hud_height) = StockLayout::extent_for_aspect(gui, h.aspect, h.fit);
@@ -530,6 +538,15 @@ mod tests {
         // The drawn cell of 32 x 32 texels on the stretched 16:9 window (half a texel inset each side).
         let (_, node) = inset_node(Rect::new(0.0, 0.0, 32.0, 32.0), Vec2::ZERO, wide);
         near(node, 31.0 * wide);
+    }
+
+    #[test]
+    fn only_the_armada_ii_look_scales_the_cursor_with_the_window() {
+        use super::super::profile::UiProfile;
+        assert!(scales_with_window(UiProfile::Armada2));
+        for p in [UiProfile::Lcars, UiProfile::Armada1, UiProfile::FleetOps] {
+            assert!(!scales_with_window(p), "{p:?} draws the texture size");
+        }
     }
 
     #[test]

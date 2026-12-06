@@ -310,6 +310,10 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
                     checkbox(t, &tr("Cinematic window"), s.cinematic_window),
                     SettingToggle(SettingKey::CinematicWindow),
                 ));
+                col.spawn((
+                    checkbox(t, &tr("Strategic icons when zoomed out"), s.strategic_icons),
+                    SettingToggle(SettingKey::StrategicIcons),
+                ));
             });
         });
 

@@ -1,5 +1,7 @@
 # Per-instance hull customization (RND-33)
 
+Status: implemented in `crates/sta64/src/render/appearance` and `render/decals` (with `sta_sim/src/appearance.rs` for the shared data).
+
 This package implements A2FO authoring keys as native presentation (D1, D2,
 D9, D10). Source/documentation is the evidence grade; native visual parity is
 not measured. Projection onto hull triangles is a deliberate STA64 design
@@ -29,10 +31,11 @@ mission-driven changes remains unmeasured.
 Snapshots append a versioned metadata record; view/log changes bump the seam
 revision and reject prior encodings before decoding. Existing subsystem state
 is already saved and hashed; projecting it adds no damage or repair law.
-In this engine, ordinary weapon hits do not yet generate subsystem damage and
-yards do not yet repair these pools: those existing simulation packages remain
-prerequisites for automatic combat-to-rebuild behavior. Mission/bench subsystem
-damage and repair edits exercise the live path today.
+In this engine, hits damage system hit points only where the profile's
+`crew_loss_on_hit` feature applies (`sta_sim/src/combat/casualty.rs`); other
+profiles' hits do not generate subsystem damage. Dock and yard repair
+(`sta_sim/src/repair`) restores these pools. Mission/bench subsystem damage and
+repair edits also exercise the live path.
 
 ## Faction appearance
 

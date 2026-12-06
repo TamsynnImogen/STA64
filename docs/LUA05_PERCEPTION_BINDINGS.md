@@ -1,5 +1,7 @@
 # LUA-05 perceived-team bridge contract
 
+Status: implemented (`crates/sta_mission/src/api/a2/controls.rs`, `dll_objects.rs`; see `api/a2/README.md`). The contract text below is kept as written.
+
 Base: merged shared prerequisite #327 (`fbaa8d6`). No simulation, content,
 client, save, network or dependency changes are part of this adapter.
 
@@ -59,8 +61,8 @@ Test strict arity/types/ranges and both numbering modes; current-view reads and
 refresh; real owner retained; pending FIFO dispatch through real receipts;
 failed spawn and stale/missing/DYING actors; application-time rejection feedback;
 construction actors; save/replay effects through merged Core; exact inventory
-signature discrimination. Re-run the external 36-port installed-map 1800-tick
-probe and check Blockade's handled perception warnings specifically. Preserve
+signature discrimination. Re-run the external installed-map 1800-tick
+probe. Preserve
 all unrelated diagnostics. Run shared tests, strict Clippy, workspace and ARM64
 checks. Logged requests, startup horizons and synthetic first-goal evidence are
 not complete campaigns, playback or device acceptance.

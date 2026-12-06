@@ -14,7 +14,7 @@
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
 //!   each pair moving half the overlap, once per tick after kinematics.
-//! - Solids are planets (resource-class defs that are not mining nodes),
+//! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes,
 //!   stations, props flagged `avoidMe = 1`, and asteroid fields. Craft are
 //!   pushed out of them irrespective of ownership. A freighter can enter
 //!   its assigned berth, and repair-guided ships can enter their repair
@@ -140,7 +140,8 @@ impl Sim {
                 continue;
             }
             let solid = match e.kind {
-                EntityKind::Resource => d.resource.is_none(),
+                // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
+                EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
                 EntityKind::Station => true,
                 EntityKind::Prop => d.avoid_me(),
                 _ => false,

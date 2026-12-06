@@ -103,6 +103,24 @@ fn backdrop_stem(screen: Screen) -> Option<&'static str> {
 struct BackdropImage {
     image: Handle<Image>,
     opacity: f32,
+    /// Width over height of the picture, for fitting it to the screen's box.
+    aspect: f32,
+}
+
+/// Pictures drawn as a panel over the screen (a dialog or a list window), not as its backdrop.
+fn is_panel_picture(stem: &str) -> bool {
+    matches!(stem, ADVANCED_PICTURE | MAP_PICKER_PICTURE | STOCK_A2_MISSION_LIST_PICTURE)
+}
+
+/// Backdrops are opaque, with no scene behind them; panel pictures blend as they are authored.
+fn backdrop_opacity(stem: &str, authored: bool, solid_panel: bool, cutout: bool) -> f32 {
+    if !is_panel_picture(stem) || authored || solid_panel {
+        1.0
+    } else if cutout {
+        KEYED_BACKDROP_ALPHA
+    } else {
+        OPAQUE_BACKDROP_ALPHA
+    }
 }
 
 /// An optional, separate mount used only to resolve shell pictures and buttons.
@@ -125,6 +143,14 @@ pub(crate) struct ShellArt {
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShellBackdrop(pub Screen);
+
+/// A backdrop that fills its screen's box by its own aspect (width over height), centred.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct BackdropAspect(f32);
+
+/// Black behind a fitted backdrop, over the whole window, so no scene shows around the picture.
+#[derive(Component)]
+pub(crate) struct ShellBackdropBars;
 
 /// Native framing for an art-aligned screen when its mounted backdrop is absent.
 #[derive(Component)]
@@ -216,9 +242,7 @@ fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, imag
     let authored = rgba.has_alpha && rgba.pixels.chunks_exact(4).any(|pixel| pixel[3] != 255);
     // The legacy menu BMPs use black for the space around the drawn panels.
     // Leave that part of the live scene clear and blend the drawn surfaces over it.
-    let keyed = overlay && !authored
-        && extension == "bmp"
-        && matches!(stem, SETUP_PICTURE | ADVANCED_PICTURE | OPTIONS_PICTURE | MAP_PICKER_PICTURE);
+    let keyed = overlay && !authored && extension == "bmp" && matches!(stem, ADVANCED_PICTURE | MAP_PICKER_PICTURE);
     let mut cutout = false;
     if keyed {
         for pixel in rgba.pixels.chunks_exact_mut(4) {
@@ -232,16 +256,12 @@ fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, imag
         apply_shell_key(&mut rgba);
     }
     let native_panel = options_sound || matches!(stem, SETUP_PICTURE | ADVANCED_PICTURE | OPTIONS_PICTURE | MAP_PICKER_PICTURE);
-    let opacity = if authored || (!overlay && native_panel) {
-        1.0
-    } else if cutout {
-        KEYED_BACKDROP_ALPHA
-    } else {
-        OPAQUE_BACKDROP_ALPHA
-    };
+    let opacity = backdrop_opacity(stem, authored, !overlay && native_panel, cutout);
+    let aspect = rgba.width as f32 / rgba.height.max(1) as f32;
     Some(BackdropImage {
         image: upload(rgba, images),
         opacity,
+        aspect,
     })
 }
 
@@ -305,6 +325,7 @@ pub(crate) fn sync_dropdown_skins(
 }
 
 /// Apply art to the slider track and move its thumb with the existing value.
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_options_sliders(
     mut commands: Commands,
     art: Res<ShellArt>,
@@ -438,14 +459,14 @@ pub(crate) fn sync_backdrop(
     children: Query<&Children>,
     boxes: Query<(), With<StockBoxNode>>,
     backdrops: Query<(Entity, &ShellBackdrop, &ImageNode, &ChildOf)>,
+    bars: Query<Entity, With<ShellBackdropBars>>,
     mut frames: Query<&mut Visibility, With<ShellFallbackFrame>>,
 ) {
     let screen = *screen.get();
     let layer = art.sound_page.then(|| art.sound_backdrop.as_ref().and_then(Option::as_ref)).flatten()
         .or_else(|| backdrop_stem(screen).and_then(|stem| art.backdrops.get(stem)).and_then(Option::as_ref));
-    let parent = roots.iter().find(|(_, mark)| mark.0 == screen).map(|(root, _)| {
-        children.iter_descendants(root).find(|id| boxes.contains(*id)).unwrap_or(root)
-    });
+    let root = roots.iter().find(|(_, mark)| mark.0 == screen).map(|(root, _)| root);
+    let parent = root.map(|root| children.iter_descendants(root).find(|id| boxes.contains(*id)).unwrap_or(root));
     let mut exists = false;
     for (id, mark, node, link) in &backdrops {
         if !exists && mark.0 == screen && parent == Some(link.parent())
@@ -453,6 +474,11 @@ pub(crate) fn sync_backdrop(
         {
             exists = true;
         } else {
+            commands.entity(id).despawn();
+        }
+    }
+    if !exists {
+        for id in &bars {
             commands.entity(id).despawn();
         }
     }
@@ -467,12 +493,14 @@ pub(crate) fn sync_backdrop(
             (100.0 * p.x / design.x, 100.0 * p.y / design.y, 100.0 * p.w / design.x, 100.0 * p.h / design.y)
         } else {
             match screen {
-                Screen::Missions => (4.0, 4.0, 47.0, 92.0),
+                // the narrow modal list, centred in the box
+                Screen::Missions => (26.5, 4.0, 47.0, 92.0),
                 Screen::MapSelect | Screen::MapEditorPicker => (21.0, 13.0, 58.0, 74.0),
                 _ => (0.0, 0.0, 100.0, 100.0),
             }
         };
-        let child = commands.spawn((
+        let full = (x, y, w, h) == (0.0, 0.0, 100.0, 100.0) && boxes.contains(parent);
+        let mut child = commands.spawn((
             ShellBackdrop(screen),
             Name::new("shell backdrop"),
             panel_node(layer),
@@ -485,8 +513,37 @@ pub(crate) fn sync_backdrop(
                 ..default()
             },
             Pickable::IGNORE,
-        )).id();
+        ));
+        if full {
+            child.insert(BackdropAspect(layer.aspect));
+        }
+        let child = child.id();
         commands.entity(parent).insert_children(0, &[child]);
+        if let (true, Some(root)) = (full, root) {
+            let bars = commands.spawn((
+                ShellBackdropBars,
+                Name::new("shell backdrop bars"),
+                Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+                BackgroundColor(Color::BLACK),
+                Pickable::IGNORE,
+            )).id();
+            commands.entity(root).insert_children(0, &[bars]);
+        }
+    }
+}
+
+/// Keep a fitted backdrop at its own aspect inside its box, centred (never stretched).
+pub(crate) fn fit_backdrops(
+    boxes: Query<&Node, (With<StockBoxNode>, Without<BackdropAspect>)>,
+    mut pictures: Query<(&ChildOf, &BackdropAspect, &mut Node), Without<StockBoxNode>>,
+) {
+    for (link, aspect, mut node) in &mut pictures {
+        let Ok(parent) = boxes.get(link.parent()) else { continue };
+        let (Val::Px(w), Val::Px(h)) = (parent.width, parent.height) else { continue };
+        let [left, top, width, height] = crate::frontend::screens::stock::layout::contain_fit(Vec2::new(w, h), aspect.0).map(|f| Val::Percent(100.0 * f));
+        if (node.left, node.top, node.width, node.height) != (left, top, width, height) {
+            (node.left, node.top, node.width, node.height) = (left, top, width, height);
+        }
     }
 }
 
@@ -633,9 +690,21 @@ pub(crate) fn paint_buttons(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_shell_key, decode};
+    use super::{ADVANCED_PICTURE, MAIN_PICTURE, OPTIONS_PICTURE, STOCK_A2_MISSION_LIST_PICTURE, apply_shell_key, backdrop_opacity, decode};
     use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
     use std::io::Cursor;
+
+    #[test]
+    fn backdrops_are_opaque_and_panel_pictures_keep_their_blend() {
+        for stem in [MAIN_PICTURE, OPTIONS_PICTURE, super::SETUP_PICTURE, super::CONNECTION_PICTURE] {
+            assert_eq!(backdrop_opacity(stem, false, false, false), 1.0, "{stem}");
+            assert_eq!(backdrop_opacity(stem, false, false, true), 1.0, "{stem}");
+        }
+        for stem in [ADVANCED_PICTURE, STOCK_A2_MISSION_LIST_PICTURE] {
+            assert!(backdrop_opacity(stem, false, false, false) < 1.0, "{stem}");
+            assert_eq!(backdrop_opacity(stem, true, false, false), 1.0, "{stem}");
+        }
+    }
 
     #[test]
     fn png_uses_authored_alpha_or_the_shell_key_for_rgb() {

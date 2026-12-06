@@ -681,3 +681,40 @@ fn a_destroyed_transfer_station_does_not_credit_undelivered_cargo() {
     run(&mut sim, 310);
     assert_eq!(stock(&sim, 0, 0), credited + remaining);
 }
+
+/// Two mirrored seats whose freighters reach one free node on the same tick: which of them works
+/// it first is drawn from the game's seeded stream, so over seeds each seat is served first, and
+/// a seed always gives the same answer. Entity order (seat 0's freighter was made first) does not
+/// decide it.
+#[test]
+fn mirrored_seats_reaching_a_free_node_together_are_served_first_by_seed() {
+    let first_served = |seed: u64| {
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed,
+            map: Arc::new(MapDef::empty()),
+            content: Arc::new(sta_content::fake::db()),
+            players: vec![seat(0, Control::Idle), seat(1, Control::Idle)],
+            options: GameOptions::default(),
+        });
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        spawn(&mut sim, "fx_station", PlayerId(0), v(-1500, 0));
+        spawn(&mut sim, "fx_station", PlayerId(1), v(1500, 0));
+        let a = spawn(&mut sim, "fx_miner", PlayerId(0), v(-600, 0));
+        let b = spawn(&mut sim, "fx_miner", PlayerId(1), v(600, 0));
+        let orders = [(0, a), (1, b)].map(|(p, m)| cmd(PlayerId(p), 1, CommandKind::Order(Order::Mine { units: vec![m], node: moon })));
+        sim.step(&orders);
+        for _ in 0..1800 {
+            for e in sim.step(&[]).events {
+                if let SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Mining, .. } = e {
+                    return Some(if id == a { 0 } else { 1 });
+                }
+            }
+        }
+        None
+    };
+    let firsts: Vec<_> = (1..=12).map(first_served).collect();
+    assert!(firsts.iter().all(Option::is_some), "a freighter starts mining: {firsts:?}");
+    assert!(firsts.contains(&Some(0)) && firsts.contains(&Some(1)), "each seat is served first for some seed: {firsts:?}");
+    assert_eq!(first_served(5), firsts[4], "the same seed serves the same seat first");
+}

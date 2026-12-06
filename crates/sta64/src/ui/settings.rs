@@ -9,6 +9,7 @@
 //! - `ui_profile = lcars | stock` ([`UiPreference`]);
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
+//! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
@@ -81,7 +82,7 @@ impl Default for Stored {
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
-const FLAGS: [&str; 4] = ["fullscreen", "vsync", "show_fps", "cinematic_window"];
+const FLAGS: [&str; 5] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons"];
 
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -224,7 +225,7 @@ impl Stored {
         if let Some(speed) = st.keyboard_scroll_speed {
             let _ = writeln!(t, "keyboard_scroll_speed = {speed}");
         }
-        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window)] {
+        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons)] {
             let _ = writeln!(t, "{name} = {v}");
         }
         let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
@@ -271,6 +272,7 @@ fn flag_key(name: &str) -> crate::frontend::screens::SettingKey {
         "fullscreen" => K::Fullscreen,
         "vsync" => K::Vsync,
         "cinematic_window" => K::CinematicWindow,
+        "strategic_icons" => K::StrategicIcons,
         _ => K::ShowFps,
     }
 }
@@ -575,6 +577,16 @@ mod tests {
         app
     }
 
+    #[test]
+    fn strategic_icons_default_off_and_round_trip() {
+        assert!(!Stored::default().settings.strategic_icons);
+        let (on, warnings) = Stored::parse("strategic_icons = on\n");
+        assert!(on.settings.strategic_icons && warnings.is_empty(), "{warnings:?}");
+        assert!(on.to_text().contains("strategic_icons = true"));
+        assert!(Stored::parse(&on.to_text()).0.settings.strategic_icons);
+        assert!(!Stored::parse("strategic_icons = maybe\n").0.settings.strategic_icons);
+    }
+
     /// The Armada II window's switch is on by default, is read and written as `cinematic_window`, and a bad value keeps
     /// the default.
     #[test]
@@ -599,7 +611,7 @@ mod tests {
         let mut a = app(&file, false, false);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyB);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyJ);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(75);
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
@@ -613,7 +625,7 @@ mod tests {
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyB]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyJ]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyI]);
         assert_eq!(b.world().resource::<MaxSelection>().get(), 75);
         assert!(b.world().resource::<UiPreference>().lcars);
@@ -777,7 +789,7 @@ mod tests {
     #[test]
     fn the_text_round_trips() {
         let mut s = Stored::default();
-        s.bindings.rebind(Action::Stop, KeyCode::KeyB);
+        s.bindings.rebind(Action::Stop, KeyCode::KeyJ);
         s.max_selection = MaxSelection::new(120);
         s.lcars = true;
         s.settings.fullscreen = true;

@@ -185,3 +185,52 @@ fn a_producer_with_a_physics_speed_rallies_and_a_rig_does_not() {
     assert!(!super::rally_builders(Some(&db), &v, PlayerId(0), &[rig]));
     assert!(!super::rally_builders(Some(&db), &v, PlayerId(0), &[yard, rig]));
 }
+
+/// A colony ship votes Colonize on a colonizable planet it may take (the order of the armed command),
+/// and nothing on one it may not.
+#[test]
+fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
+    use crate::colony::ColonyView;
+    use crate::view::{UnitFlags, UnitView, WorldView};
+    use sta_content::{ColonizePodDef, DefRef, Hardpoint, PlanetRole, PopulationRules, Rules, UnitDef, WeaponDef, WeaponKind};
+    let n = Fixed::from_int;
+    let mut pod = WeaponDef::new("cx_pod", "colonizerpod", WeaponKind::Projectile);
+    pod.refire = 150;
+    pod.colonize = Some(ColonizePodDef { party_size: n(100), orbit_range: n(150) });
+    let mut ship = UnitDef::new("cx_colony", "colony");
+    ship.movement.max_speed = Fixed::ONE;
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("cx_pod"), node: "hp01".into(), arc: None }];
+    let planet = |odf: &str, colonizable: bool| {
+        let mut p = UnitDef::new(odf, "planet");
+        p.planet_role = Some(PlanetRole::Producer);
+        p.planet_colonizable = colonizable;
+        p.planet_max_population = u8::from(colonizable);
+        p
+    };
+    let rules = Rules::default().with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) });
+    let db = ContentDb::builder().weapon(pod).unit(ship).unit(planet("cx_planet", true)).unit(planet("cx_dead", false)).build().unwrap().with_rules(rules);
+    let make = |id: u32, odf: &str, owner: PlayerId| UnitView {
+        id: EntityId(id), def: db.key(odf).unwrap(), owner,
+        pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+        flags: UnitFlags::SELECTABLE, progress: None,
+    };
+    let view = WorldView {
+        units: vec![
+            make(1, "cx_colony", PlayerId(0)),
+            make(10, "cx_planet", crate::world::NEUTRAL),
+            make(11, "cx_planet", PlayerId(1)),
+            make(12, "cx_dead", crate::world::NEUTRAL),
+            make(13, "cx_planet", crate::world::NEUTRAL),
+        ],
+        colonies: vec![ColonyView { id: EntityId(13), population: Fixed::ZERO, max_population: n(1000), colonizer: Some(EntityId(9)) }],
+        ..Default::default()
+    };
+    let me = PlayerId(0);
+    let ask = |planet: u32| context_order(Some(&db), &view, me, &[EntityId(1)], EntityId(planet));
+    assert_eq!(ask(10), Some(Order::Colonize { units: vec![EntityId(1)], planet: EntityId(10) }));
+    assert_eq!(ask(11), None, "a foreign planet needs a ship that can cleanse");
+    assert_eq!(ask(12), None, "not colonizable");
+    assert_eq!(ask(13), None, "a colonizer is already at work");
+    assert_eq!(super::takers(Some(&db), &view, &ask(10).unwrap()), vec![EntityId(1)]);
+}

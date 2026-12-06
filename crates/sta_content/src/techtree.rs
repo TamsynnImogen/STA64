@@ -385,7 +385,7 @@ impl TechTree {
                 if !all.is_empty() {
                     let (layer, source) = *all.get(version)?;
                     let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
-                    return Some(String::from_utf8_lossy(&bytes).into_owned());
+                    return Some(crate::strings::decode_text(&bytes));
                 }
             }
             None

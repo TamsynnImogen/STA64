@@ -1342,6 +1342,42 @@ fn metadata_groups_only_available_actions() {
 }
 
 #[test]
+fn recrew_button_is_lit_while_the_toggle_is_on() {
+    let mut view = sta_sim::view::WorldView::default();
+    let (a, b) = (EntityId(1), EntityId(2));
+    assert!(!recrew_lit(&view, &[a]));
+    assert!(!recrew_lit(&view, &[]), "nothing to recrew: not lit");
+    view.recrewing = vec![a];
+    assert!(recrew_lit(&view, &[a]));
+    assert!(!recrew_lit(&view, &[a, b]), "a mixed selection is lit only when every station is on");
+    view.recrewing.clear();
+    assert!(!recrew_lit(&view, &[a]), "the highlight clears when recrewing ends");
+}
+
+#[test]
+fn move_shows_in_the_stock_palette_only_where_the_install_command_list_names_it() {
+    let db = content();
+    let feed = feed(&db);
+    let has_move = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().any(|b| b.act == Act::Target(TargetMode::Move));
+    assert!(has_move(&NativeCommands::default()), "no command list: the shared button stays");
+    let without = NativeCommands { listed: Some(["attack".to_owned(), "stop".to_owned()].into()), ..default() };
+    assert!(!without.offers("move.odf") && without.offers("STOP.odf"));
+    assert!(!has_move(&without));
+    let with = NativeCommands { listed: Some(["attack".to_owned(), "move".to_owned()].into()), ..default() };
+    assert!(has_move(&with));
+}
+
+#[test]
+fn menu_openers_sort_between_the_commands_and_the_special_weapons() {
+    let native = NativeCommands { groups: vec!["ai".into(), "orders".into()], ..default() };
+    let key = |act: Act| menu_opener_key(&native, &act).unwrap();
+    let (orders, ai, formations) = (key(Act::OpenNativeMenu(1)), key(Act::OpenNativeMenu(0)), key(Act::OpenFormations));
+    assert!(orders.0 < command_rank("TRANSPORT"), "orders before transport");
+    assert!(command_rank("TRANSPORT") < formations.0 && formations < ai && ai.0 < 9);
+    assert!(menu_opener_key(&native, &Act::Stop).is_none());
+}
+
+#[test]
 fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() {
     let db = content();
     let mut feed = feed(&db);
@@ -2607,4 +2643,20 @@ infoEnergyIcon = 8 95 24 24
     assert_eq!(icon(&mut app, "infoCrewNumIcon").1, Visibility::Inherited);
     assert_eq!(label(&mut app, "infoOfficers").2, Visibility::Hidden);
     assert_eq!(icon(&mut app, "infoOfficersIcon").1, Visibility::Hidden);
+}
+
+#[test]
+fn an_install_formations_menu_replaces_the_shared_formations_opener() {
+    let db = content();
+    let feed = feed(&db);
+    let opener = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().filter(|b| b.act == Act::OpenFormations).count();
+    assert_eq!(opener(&NativeCommands::default()), 1);
+    let mut native = NativeCommands { groups: vec!["formations".into()], ..Default::default() };
+    native.commands.insert("move".into(), NativeCommand {
+        odf: "move.odf".into(), command: "GO".into(), button: "b_move".into(), preferred: Some([0, 0]),
+        menu: Some("formations".into()), ..Default::default()
+    });
+    let top = buttons(&feed, Page::Top, &native);
+    assert_eq!(opener(&native), 0, "{:?}", top.iter().map(|b| &b.act).collect::<Vec<_>>());
+    assert_eq!(top.iter().filter(|b| matches!(b.act, Act::OpenNativeMenu(_))).count(), 1);
 }

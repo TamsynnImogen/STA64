@@ -1,5 +1,7 @@
 # Architecture
 
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the only Bevy crate.
+
 ## Engine choice
 
 Recorded as [ADR 0001](adr/0001-engine-choice.md).
@@ -16,9 +18,10 @@ deterministic lockstep. Two rules keep that from becoming a problem:
    only takes commands and returns state. Bevy reads that state to render and
    interpolate. A Bevy upgrade can never cause a desync, and the sim can run
    in a headless server, a replay verifier or a test.
-2. **Formats and tools do not depend on Bevy.** `sta_vfs`, `sta_odf` and the
-   future `sta_sod`, `sta_tex`, `sta_spr`, `sta_bzn` and `sta_fpq` crates are
-   usable from command-line tools, the asset workbench, and other projects.
+2. **Formats and tools do not depend on Bevy.** `a2fmt`, `sta_vfs`, `sta_fpq`,
+   `sta_odf`, `sta_assets` (SOD, M3D, glTF, textures, sprites), `sta_bzn`,
+   `sta_surface` and `sta_media` are usable from command-line tools
+   (`sta_tools`), the asset workbench, and other projects.
 
 If Bevy ever stops fitting, only the `sta64` crate has to change.
 
@@ -47,7 +50,8 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                           \                             /
                            sta_vfs  (layered, case-insensitive)
                               |
-        sta_odf / sta_sod / sta_tex / sta_spr / sta_bzn / json5 loaders
+        a2fmt / sta_fpq / sta_odf / sta_assets / sta_bzn / sta_surface /
+        sta_media / json5 loaders
                               |
      sta_core (Fixed, Vec3, ids, ticks)   <- shared by everything below
                               |
@@ -64,6 +68,10 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                      render / UI / audio / input, sim link
 ```
 
+`sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and
+`sta_fontbake` (font baking) sit beside this picture. `sta_mission_convert`
+(mission conversion on the player's machine) sits beside `sta_mission`.
+
 Dependencies only point down this picture, enforced by `Cargo.toml`. The
 format crates (`a2fmt`, `sta_fpq`, `sta_vfs`, `sta_odf`, `sta_bzn`,
 `sta_assets`, `sta_surface`, `sta_media`) do not depend on `sta_core`; `sta_sim` never
@@ -73,8 +81,8 @@ traits. The seams between these crates are specified in
 
 ## Frontend menus
 
-The stock frontend uses the Fleet Ops main form's navigation column and
-Armada II shell regions for the following screens. STA64's interface keeps
+The stock frontend uses the installed shell's navigation column and
+shell regions for the following screens. STA64's interface keeps
 its own title, match setup and relay controls. Shell artwork is resolved
 from the active install or mod. These references come from static inspection
 of the original executables.
@@ -146,8 +154,8 @@ formats. Where each legacy format came from:
 
 | Origin | Models | Textures |
 |---|---|---|
-| Armada II (stock) | SOD | TGA (`Textures/RGB/`) |
-| Fleet Operations | — | DDS (mostly `Textures/`) |
+| Armada II (stock) | SOD | TGA (RGB texture folder) |
+| Fleet Operations | — | DDS |
 | A2FOExtensions | M3D (Star Trek: Legacy) | — |
 | STA64 native | glTF / GLB | KTX2 (PNG fallback) |
 

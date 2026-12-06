@@ -447,6 +447,10 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
             for (i, page) in [OptionsPage::Graphics, OptionsPage::Sound, OptionsPage::Game, OptionsPage::Controls].into_iter().enumerate() {
                 act_button(p, ctx, b, Slot::OptionsEntry(i), &caption(page), Act::Goto(Screen::SettingsPage(page)));
             }
+            // The stock main menu has no Mod manager button; the entry lives here instead.
+            if ctx.stock_look() {
+                act_button(p, ctx, b, Slot::OptionsEntry(4), &cap(ctx, "mod_manager", "Mod manager"), Act::PickMod);
+            }
         } else {
             p.spawn((Placed(Slot::OptionsBody), Node {
                 align_items: AlignItems::Center,
@@ -456,6 +460,9 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
             })).with_children(|p| {
                 for page in OptionsPage::ALL {
                     p.spawn((kit_button(t, &page.title(), body.width() * 0.55), Act::Goto(Screen::SettingsPage(page))));
+                }
+                if ctx.stock_look() {
+                    p.spawn((kit_button(t, &cap(ctx, "mod_manager", "Mod manager"), body.width() * 0.55), Act::PickMod));
                 }
             });
         }

@@ -54,6 +54,14 @@ impl InfoBarField {
 pub(super) struct InfoStyle {
     races: Races,
     thresholds: BTreeMap<String, (f32, f32)>,
+    healthy: Option<Color>,
+}
+
+/// The healthy colour of the crew, energy and system icons where the install's HUD data states none.
+/// Green, except for the Fleet Operations 4 profile on the Roots engine, which draws them blue
+/// (INTERIM, not measured: stated by the user from a playtest, no frame or data key read).
+pub(in crate::ui::hud) fn healthy_colour(profile: Profile) -> Color {
+    if profile == Profile::FleetOps4 { Color::srgb(0.0, 0.0, 1.0) } else { Color::srgb(0.0, 1.0, 0.0) }
 }
 
 impl InfoStyle {
@@ -78,7 +86,11 @@ impl InfoStyle {
             });
             thresholds.insert(race.stem.clone(), (yellow, red));
         }
-        Self { races, thresholds }
+        Self { races, thresholds, healthy: Some(healthy_colour(Profile::detect(vfs))) }
+    }
+
+    pub(super) fn healthy(&self) -> Color {
+        self.healthy.unwrap_or_else(|| healthy_colour(Profile::Native))
     }
 
     pub(super) fn color(&self, race: &str, ratio: Option<f32>) -> Color {
@@ -86,7 +98,7 @@ impl InfoStyle {
             return Color::srgb(0.2, 0.2, 0.2);
         }
         let Some(race) = self.races.get(race) else {
-            return Color::srgb(0.0, 1.0, 0.0);
+            return self.healthy();
         };
         let (yellow, red) = self
             .thresholds
@@ -97,7 +109,7 @@ impl InfoStyle {
             return Color::srgb(0.2, 0.2, 0.2);
         };
         if ratio > yellow {
-            Color::srgb(0.0, 1.0, 0.0)
+            self.healthy()
         } else if ratio > red {
             Color::srgb(1.0, 1.0, 0.0)
         } else {
@@ -364,6 +376,18 @@ pub(in crate::ui::hud) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_healthy_colour_follows_the_profile() {
+        let green = Color::srgb(0.0, 1.0, 0.0);
+        assert_eq!(InfoStyle::default().color("any", Some(1.0)), green);
+        assert_eq!(healthy_colour(Profile::Sta2Classic), green);
+        let blue = healthy_colour(Profile::FleetOps4);
+        assert_ne!(blue, green);
+        let style = InfoStyle { healthy: Some(blue), ..Default::default() };
+        assert_eq!(style.color("any", Some(1.0)), blue);
+        assert_eq!(style.color("any", Some(-1.0)), Color::srgb(0.2, 0.2, 0.2));
+    }
 
     #[test]
     fn a2_info_threshold_duplicates_keep_first_while_fo_keeps_last() {

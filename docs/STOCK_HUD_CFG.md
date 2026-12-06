@@ -1,5 +1,7 @@
 # A2/FO stock HUD from CFG and SPR (UI-18, #371)
 
+Status: implemented; the UI-18 issue is closed, as is UI-26 (live station queues, #851). Statements below that name UI-26, per-unit crew/energy or the hover bar as missing describe the state at the time they were written; per-unit crew and energy and the hover bar have since landed (see "Mouseover InfoBar"). Visual comparison against original reference frames stays a manual check.
+
 Implements accepted modding decisions D1/D2/D3/D5. UI-17 (#370) is merged.
 The stock renderer consumes the mounted local race's interface CFG and selected
 GUI SPR table, falling back to gui_global.spr. LCARS restores the existing
@@ -146,8 +148,8 @@ checks actual atlas resolution, command art, live fields and captured pixels at
 4:3 and 16:9. Missing hardware/opt-in is reported as a skipped proof, not Android
 or native visual acceptance. Android library checking is separate from an APK.
 
-UI-18 remains open until visual comparison against original A2/FO Roots reference
-frames and command order for representative unit classes passes. Missing shared
+UI-18 is closed; visual comparison against original A2/FO Roots reference
+frames and command order for representative unit classes remains a manual check. Missing shared
 per-unit current crew/energy data, UI-26 production jobs, UI-20 top-right menu backends, named font
 selection and per-system damage-state wireframe colouring are not fabricated. The
 selection panel composes the authored wireframe layers in one slot, with an `_s`

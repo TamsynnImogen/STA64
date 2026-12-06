@@ -267,7 +267,7 @@ impl Plugin for ScreensPlugin {
                 .after(rebuild)
                 .before(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
+            .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::fit_backdrops, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)

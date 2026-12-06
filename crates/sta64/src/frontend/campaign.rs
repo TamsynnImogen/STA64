@@ -53,7 +53,7 @@ pub mod layout;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use layout::{CSlot, region};
+use layout::{CSlot, Confirm, confirm, region, slot_region};
 
 // ---------------------------------------------------------------------------
 // The model
@@ -502,13 +502,18 @@ pub(crate) fn rebuild(
     convert: Option<Res<crate::game::mission_convert::ConversionState>>,
     mut busy: Local<bool>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
+    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    config: Option<Res<crate::frontend::screens::ScreensConfig>>,
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
     if !covers(screen) {
         return;
     }
     let wait = log.as_ref().is_some_and(|l| l.busy());
+    let modal = config.as_ref().is_some_and(|c| stock_modal(profile.as_deref(), c.layout));
     let changed = campaigns.is_changed()
+        || profile.as_ref().is_some_and(|p| p.is_changed())
+        || config.as_ref().is_some_and(|c| c.is_changed())
         || theme.is_changed()
         || stock_box.is_changed()
         || convert.as_ref().is_some_and(|c| c.is_changed())
@@ -519,7 +524,7 @@ pub(crate) fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign) }, camera.map(|c| c.0));
+    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal }, camera.map(|c| c.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -537,6 +542,13 @@ pub struct Ctx<'a> {
     /// The box the regions are fractions of, logical px.
     pub b: Vec2,
     pub admirals_log: bool,
+    /// Stock look: the mission list is the narrow modal and OK starts the mission directly.
+    pub modal: bool,
+}
+
+/// Whether the mission list is the stock modal: a stock-drawn profile under the stock layout.
+pub fn stock_modal(profile: Option<&crate::ui::profile::UiProfile>, layout: crate::frontend::screens::stock::ScreenLayout) -> bool {
+    layout == crate::frontend::screens::stock::ScreenLayout::Stock && crate::frontend::shell_art::drawn_under(profile)
 }
 
 type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
@@ -583,7 +595,7 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 }
 
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct, on: bool) {
-    let r = region(slot).px(ctx.b);
+    let r = slot_region(ctx.modal, slot).px(ctx.b);
     let skin = match slot {
         CSlot::ListPlay => ShellButton::SmallLeft,
         CSlot::ListBack => ShellButton::SmallRight,
@@ -600,7 +612,7 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
 
 fn title(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str) {
     let t = ctx.theme;
-    put(p, slot, region(slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
+    put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
 }
 
 fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
@@ -636,7 +648,7 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
         .collect();
     let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
     let pick = cs.mission.min(c.missions.len().saturating_sub(1));
-    let r = region(CSlot::ListRows).px(ctx.b);
+    let r = slot_region(ctx.modal, CSlot::ListRows).px(ctx.b);
     p.spawn((
         CPlaced(CSlot::ListRows),
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(), ..default() },
@@ -644,7 +656,7 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     ));
     let state = cs.state(&c.id, pick);
     let picked = c.missions.get(pick);
-    block(p, CSlot::ListDetails, region(CSlot::ListDetails).px(ctx.b), |d| {
+    block(p, CSlot::ListDetails, slot_region(ctx.modal, CSlot::ListDetails).px(ctx.b), |d| {
         let Some(m) = picked else { return };
         d.spawn(para(t, mission_name(m), t.heading_size, t.title));
         match &state {
@@ -683,8 +695,12 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
             }
         }
     });
-    act_button(p, ctx, CSlot::ListBack, &tr("Previous menu"), CampaignAct::ToSinglePlayer, true);
-    act_button(p, ctx, CSlot::ListPlay, &tr("Briefing"), CampaignAct::ToBriefing, state != MissionState::Locked);
+    act_button(p, ctx, CSlot::ListBack, &tr(if ctx.modal { "Cancel" } else { "Previous menu" }), CampaignAct::ToSinglePlayer, true);
+    match confirm(ctx.modal, state == MissionState::Ready, state != MissionState::Locked) {
+        Confirm::Start => act_button(p, ctx, CSlot::ListPlay, &tr("OK"), CampaignAct::Start, !ctx.wait),
+        Confirm::Briefing => act_button(p, ctx, CSlot::ListPlay, &tr("Briefing"), CampaignAct::ToBriefing, true),
+        Confirm::Off => act_button(p, ctx, CSlot::ListPlay, &tr(if ctx.modal { "OK" } else { "Briefing" }), CampaignAct::ToBriefing, false),
+    }
     conversion_controls(p, ctx);
 }
 
@@ -694,7 +710,7 @@ fn conversion_controls(p: &mut Box_, ctx: &Ctx) {
     let (t, cs) = (ctx.theme, ctx.campaigns);
     let state = ctx.convert;
     if let Some((text, colour)) = state.and_then(|s| conversion_status(cs, s, t)) {
-        block(p, CSlot::ListStatus, region(CSlot::ListStatus).px(ctx.b), |d| {
+        block(p, CSlot::ListStatus, slot_region(ctx.modal, CSlot::ListStatus).px(ctx.b), |d| {
             d.spawn(para(t, text, t.small_size, colour));
         });
     }

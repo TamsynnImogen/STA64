@@ -1,4 +1,4 @@
-# STA64 archive format (`.sta`), version 1.0 — draft
+# STA64 archive format (`.sta`), version 1.0 — draft format, implemented
 
 One `.sta` file holds one mod: a full conversion or a small add-on, with its
 ships, stations, textures, maps, scripts, audio, UI and translations. STA64
@@ -9,9 +9,28 @@ This is STA64's native counterpart of Fleet Operations' `.fpq` and Armada I's
 `.zfs`. Unlike those it is **open**: this document is the whole format, and
 anyone may write tools that read or create it (see "Licence").
 
-Status: **draft**. Nothing here is implemented yet; the packages that build it
-are CON-16 to CON-19 and EDT-08 in [WORKPLAN.md](WORKPLAN.md). Until a release
-freezes 1.0, details may change; every change is recorded under "Changes".
+Status: the format is **implemented but not frozen**. Reader and mount:
+`crates/sta_vfs/src/sta.rs` and the `.sta` layer in `sta_vfs/src/lib.rs`
+(CON-16); writer: `sta_write.rs` (CON-17); manifest and load order:
+`manifest.rs`, `order.rs` (CON-18); signatures: `sta_sign.rs` (CON-19); CLI:
+`src/bin/sta-archive.rs` (EDT-08). Until a release freezes 1.0, details may
+change; every change is recorded under "Changes".
+
+Open (not done in code today):
+
+- **Load order is not applied by the game.** The mount uses the legacy
+  `mod_chain` (one `ParentMod` each). `order::resolve` (dependency graph,
+  `[load]` hints, `LoadOrder::identity`) exists and is tested, but nothing
+  outside its tests calls it; so manifest `[dependencies]` and `[load]` are
+  parsed (the profile detection reads `manifest.toml`) but not enforced.
+- **Signatures are not checked at mount.** `sta_sign` signs and verifies, and
+  `sta-archive verify`/`info` report the status, but mounting an archive does
+  not look at the signature block.
+- **`content_hash` is not yet the mod's identity** in `ContentDb::hash` or the
+  multiplayer handshake (the content digest does not read it).
+- **`sta-archive pack` writes no whiteouts.** The writer supports them
+  (`Item::Whiteout`), the mount honours them, but a folder has no way to say
+  "hide this path", so only API callers can produce one.
 
 ## Goals
 
@@ -128,7 +147,8 @@ as 8 bytes, and the entry's SHA-256. It covers what the archive contains, not
 how it was compressed, so two archives with the same files have the same
 identity whatever tool or Zstandard version packed them. STA64 is to use it
 as the mod's identity in content checks (`ContentDb::hash`) and the
-multiplayer handshake (WORKPLAN CON-18, NET-01).
+multiplayer handshake (WORKPLAN CON-18, NET-01); `order::LoadOrder::identity`
+computes such an identity but is not wired in yet (see Status).
 
 ### Signature block (optional)
 
@@ -181,7 +201,8 @@ before = []
 Every mod, archive or folder, is one layer of the [VFS](../crates/sta_vfs/src/lib.rs),
 as FPQ and ZFS archives are today:
 
-1. The active mod's dependency graph is resolved (versions checked, cycles
+1. (Implemented in `order.rs`, not yet used by the mount: see Status.) The
+   active mod's dependency graph is resolved (versions checked, cycles
    refused) and ordered so every mod sits above everything it depends on.
    `[load] after/before` break ties, then `id`.
 2. A file is served by the highest layer that has it. A whiteout hides the
@@ -198,10 +219,15 @@ as FPQ and ZFS archives are today:
 
 ## Writing
 
-`sta-archive pack <dir> <out.sta>` (WORKPLAN EDT-08) builds an archive from a
-mod folder; `sta-archive convert` turns an FPQ/ZFS-based mod into one.
+`sta-archive pack <dir> <out> --format sta [--raw] [--force]` (WORKPLAN
+EDT-08) builds an archive from a mod folder (`--raw` stores everything);
+`sta-archive convert <mod-dir> <out.sta>` turns a mod folder, its `.fpq`/`.zfs`
+unpacked, into one `.sta` and writes `manifest.toml` from `info.ini` when the
+mod has none. `keygen`, `sign` and `trust add|list|remove` handle signing keys
+and the trust store; the same tool also reads and writes `.fpq` and `.zfs`.
 Writers should be **reproducible**: entries in key order, data in index order,
-one fixed Zstandard level per tool, no timestamps. Then the same folder packs to the same bytes with the same tool,
+one fixed Zstandard level per tool (the writer uses the fastest level of its
+Zstandard encoder), no timestamps. Then the same folder packs to the same bytes with the same tool,
 and to the same `content_hash` with any tool.
 
 ## Reading safely

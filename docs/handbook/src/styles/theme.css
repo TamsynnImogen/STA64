@@ -1,0 +1,77 @@
+/* Deep space navy, command gold, science teal. Dark default, working light mode.
+   No franchise shapes, colours or faces. */
+
+:root {
+  --sl-font: 'Inter Variable', system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --sl-font-heading: 'Space Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
+  --hb-ok: #4fb88b;
+}
+
+:root,
+:root[data-theme='dark'] {
+  --hb-gold: #e0b45c;
+  --hb-teal: #5ec4d0;
+  --sl-color-accent-low: #3a2f14;
+  --sl-color-accent: #b98a2e;
+  --sl-color-accent-high: #f0cf8a;
+  --sl-color-white: #f3f5fa;
+  --sl-color-gray-1: #d4d9e4;
+  --sl-color-gray-2: #aab1c2;
+  --sl-color-gray-3: #7b8398;
+  --sl-color-gray-4: #4a5268;
+  --sl-color-gray-5: #272d40;
+  --sl-color-gray-6: #171c2e;
+  --sl-color-black: #0c101d;
+  --sl-color-hairline: #262c42;
+}
+
+:root[data-theme='light'] {
+  --hb-gold: #8a6314;
+  --hb-teal: #0f7480;
+  --hb-ok: #1d7a55;
+  --sl-color-accent-low: #f6e8c6;
+  --sl-color-accent: #946a12;
+  --sl-color-accent-high: #5c4208;
+  --sl-color-white: #0c101d;
+  --sl-color-gray-1: #20263a;
+  --sl-color-gray-2: #3a4157;
+  --sl-color-gray-3: #646c82;
+  --sl-color-gray-4: #9aa1b4;
+  --sl-color-gray-5: #dde1ea;
+  --sl-color-gray-6: #eef0f5;
+  --sl-color-gray-7: #f7f8fb;
+  --sl-color-black: #ffffff;
+  --sl-color-hairline: #d5d9e4;
+}
+
+h1, h2, h3, h4,
+.site-title {
+  font-family: var(--sl-font-heading);
+  letter-spacing: -0.01em;
+}
+
+.sl-markdown-content { line-height: 1.7; }
+
+/* Secondary colour: links in running text stay accent; code spans get teal. */
+.sl-markdown-content :not(pre) > code { color: var(--hb-teal); }
+
+/* Card grid used on the landing page and the overview. */
+.subsystem-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin-block: 1.5rem;
+}
+
+/* Landing hero: a very subtle CSS-only starfield. */
+.hero {
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, #ffffff55, transparent),
+    radial-gradient(1px 1px at 68% 14%, #ffffff40, transparent),
+    radial-gradient(1.5px 1.5px at 38% 70%, #ffffff33, transparent),
+    radial-gradient(1px 1px at 84% 62%, #ffffff55, transparent),
+    radial-gradient(1px 1px at 52% 40%, #ffffff30, transparent),
+    radial-gradient(1px 1px at 22% 88%, #ffffff40, transparent);
+}
+:root[data-theme='light'] .hero { background-image: none; }

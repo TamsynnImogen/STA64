@@ -766,6 +766,8 @@ pub enum SettingKey {
     GraphicsDetail,
     /// The Armada II stock HUD's cinematic window (the second picture of the action camera): on shows it live.
     CinematicWindow,
+    /// Ships and stations drawn as icons when zoomed far out (off by default).
+    StrategicIcons,
 }
 
 /// Window size to request while windowed. Automatic leaves the current size alone.
@@ -863,12 +865,15 @@ pub struct Settings {
     /// The Armada II stock HUD's cinematic window shows its live picture (default on). Off: the window area shows its
     /// still picture and the second render stops (read from the executable, static; the original's performance option).
     pub cinematic_window: bool,
+    /// Ships and stations become map icons when the camera is far out (STA64's own addition; default off for every game
+    /// and look, the stock games draw models at every zoom). Off: no icons and no Tab icon mode.
+    pub strategic_icons: bool,
     pub(crate) deployment: super::super::deployment::Options,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, deployment: Default::default() }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, deployment: Default::default() }
     }
 }
 
@@ -894,6 +899,7 @@ impl Settings {
             SettingKey::ShowFps => self.show_fps,
             SettingKey::LcarsUi => self.lcars_ui,
             SettingKey::CinematicWindow => self.cinematic_window,
+            SettingKey::StrategicIcons => self.strategic_icons,
             SettingKey::Shadows => return self.shadows,
             SettingKey::Bloom => return self.bloom,
             _ => return None,
@@ -930,6 +936,7 @@ impl Settings {
             SettingKey::ShowFps => self.show_fps = on,
             SettingKey::LcarsUi => self.lcars_ui = on,
             SettingKey::CinematicWindow => self.cinematic_window = on,
+            SettingKey::StrategicIcons => self.strategic_icons = on,
             SettingKey::Shadows => self.shadows = Some(on),
             SettingKey::Bloom => self.bloom = Some(on),
             _ => {}

@@ -1,0 +1,78 @@
+---
+// Renders the odfKeys data collection as a filterable table.
+// To reuse for another dataset: add a collection in content.config.ts and
+// pass its name and the columns to show.
+import { getCollection } from 'astro:content';
+
+interface Props {
+  collection?: 'odfKeys';
+}
+const { collection = 'odfKeys' } = Astro.props;
+const rows = (await getCollection(collection)).map((e) => e.data);
+rows.sort((a, b) => a.key.localeCompare(b.key));
+const id = `kt-${collection}`;
+---
+
+<div class="key-table" data-key-table={id}>
+  <label>
+    <span class="sr-only">Filter keys</span>
+    <input type="search" placeholder="Filter keys..." data-filter autocomplete="off" />
+  </label>
+  <label class="toggle">
+    <input type="checkbox" data-only-read /> Only keys STA64 reads
+  </label>
+  <p class="count"><span data-count>{rows.length}</span> of {rows.length} keys</p>
+  <table>
+    <thead>
+      <tr><th>Key</th><th>Value kind</th><th>Read by STA64</th></tr>
+    </thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr data-key={r.key.toLowerCase()} data-read={r.sta64 ? "1" : "0"}>
+          <td><code>{r.key}</code></td>
+          <td>{r.kind}</td>
+          <td>{r.sta64 ? 'yes' : 'no'}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-key-table]').forEach((root) => {
+    const input = root.querySelector<HTMLInputElement>('[data-filter]')!;
+    const rows = [...root.querySelectorAll<HTMLElement>('tbody tr')];
+    const only = root.querySelector<HTMLInputElement>('[data-only-read]')!;
+    const count = root.querySelector('[data-count]')!;
+    const update = () => {
+      const q = input.value.trim().toLowerCase();
+      let n = 0;
+      for (const r of rows) {
+        const show = (!q || (r.dataset.key ?? '').includes(q)) && (!only.checked || r.dataset.read === '1');
+        r.hidden = !show;
+        if (show) n++;
+      }
+      count.textContent = String(n);
+    };
+    input.addEventListener('input', update);
+    only.addEventListener('change', update);
+  });
+</script>
+
+<style>
+  .key-table input {
+    width: 100%;
+    max-width: 24rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.35rem;
+    background: var(--sl-color-bg-nav);
+    color: var(--sl-color-text);
+    font: inherit;
+  }
+  .toggle { display: block; margin-top: 0.5rem; font-size: var(--sl-text-sm); }
+  .toggle input { width: auto; margin-right: 0.4rem; }
+  .count { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin: 0.4rem 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  tr[hidden] { display: none; }
+</style>

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use sta_content::{ContentDb, TechState, UnitDef, modules::BuildModules};
 use sta_sim::{EntityId, UnitView};
 
+use crate::ui::i18n::{tooltip_key, tr, trf};
 use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, Page, build_item_buttons, builder, button, tech_state};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +38,7 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
     const NEXT: usize = 8;
     const BUILD: usize = 10;
 
-    let mut out = vec![button(BACK_CELL, "Back", Act::Back, "Close module configuration")];
+    let mut out = vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close module configuration"))];
     let Some((db, yard, definition, modules)) = catalogue(feed).filter(|(_, yard, _, _)| yard.id == page.yard) else { return out };
     let groups: Vec<_> = modules.slots().iter().map(|slot| slot.group).collect::<BTreeSet<_>>().into_iter().collect();
     let Ok(pos) = groups.binary_search(&page.group) else { return out };
@@ -49,8 +50,8 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
     }
     for (cell, label, neighbor) in [(PREV, "Previous slot", pos.checked_sub(1)), (NEXT, "Next slot", (pos + 1 < groups.len()).then_some(pos + 1))] {
         if let Some(other) = neighbor {
-            out.push(button(cell, label, Act::ConfigureModules(ModulePage { group: groups[other], ..page }),
-                &format!("Configure module slot {} of {}", other + 1, groups.len())));
+            out.push(button(cell, &tr(label), Act::ConfigureModules(ModulePage { group: groups[other], ..page }),
+                &trf("Configure module slot {0} of {1}", &[&(other + 1), &groups.len()])));
         }
     }
     if let Some(what) = modules.product(page.selected, unlocked)
@@ -59,7 +60,7 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
         item.cell = BUILD;
         out.push(item);
     }
-    out.push(button(CANCEL_CELL, "Cancel", Act::Cancel(yard.id), "Cancel construction"));
+    out.push(button(CANCEL_CELL, &tr("Cancel"), Act::Cancel(yard.id), &tooltip_key("Cancel construction")));
     out.sort_unstable_by_key(|button| button.cell);
     out
 }

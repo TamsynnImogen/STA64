@@ -608,6 +608,38 @@ impl Economy {
         }
     }
 
+    /// For each free node that more than one freighter on its way (`ToNode`) is already close
+    /// enough to work, the one that gets it, drawn from `rng` among them in ascending id.
+    fn contested_arrivals(
+        &self,
+        units: &Entities,
+        db: &ContentDb,
+        ids: &[EntityId],
+        working: &BTreeMap<EntityId, EntityId>,
+        rng: &mut crate::Rng,
+    ) -> BTreeMap<EntityId, EntityId> {
+        let mut reach: BTreeMap<EntityId, Vec<EntityId>> = BTreeMap::new();
+        for &id in ids {
+            let Some(m) = self.miners.get(id).filter(|m| m.phase == Phase::ToNode && !working.contains_key(&m.node)) else {
+                continue;
+            };
+            let (Some(u), Some(n)) = (units.get(id), units.get(m.node)) else {
+                continue;
+            };
+            if n.kind != EntityKind::Resource || !db.unit(n.def).is_none_or(EntityKind::mineable_def) {
+                continue;
+            }
+            if dist(u.pos, n.pos) <= work_distance(db, u.def, n.def) {
+                reach.entry(m.node).or_default().push(id);
+            }
+        }
+        reach
+            .into_iter()
+            .filter(|(_, c)| c.len() > 1)
+            .map(|(node, c)| (node, c[(rng.next_u64() % c.len() as u64) as usize]))
+            .collect()
+    }
+
     /// One tick of every freighter, ascending id.
     pub(crate) fn step(
         &mut self,
@@ -615,6 +647,7 @@ impl Economy {
         db: &ContentDb,
         tick: u64,
         confinement: &crate::boundary::state::Confinement,
+        rng: &mut crate::Rng,
         events: &mut Vec<SimEvent>,
     ) {
         // An occupied berth stays reserved for this tick, even if its freighter
@@ -635,6 +668,12 @@ impl Economy {
                 working.entry(m.node).or_insert(id);
             }
         }
+        // Freighters that reach a free node on the same tick: which of them works it is drawn
+        // from the seeded stream, not left to entity order, which would always favour the seat
+        // whose freighters were built first (#1645's soak: two mirrored seats, one always served
+        // first). STA64's own rule; the original's tie order is not measured. One draw per
+        // contested node, so an uncontested arrival changes nothing.
+        let contested = self.contested_arrivals(units, db, &ids, &working, rng);
         // Keep claims for the whole tick, including when an incumbent fills its hold.
         // A later arrival can then never extract from the same node in this tick.
         for id in ids {
@@ -678,7 +717,7 @@ impl Economy {
                     Phase::ToNode => {
                         let np = node_pos.unwrap();
                         let work = work_distance(db, def, node_def);
-                        if working.contains_key(&m.node) {
+                        if working.contains_key(&m.node) || contested.get(&m.node).is_some_and(|&c| c != id) {
                             let range = mining_range(db, def);
                             let gap = Fixed::from_int(MINER_WAIT_GAP);
                             let wait_range = range.map(|r| r + gap);

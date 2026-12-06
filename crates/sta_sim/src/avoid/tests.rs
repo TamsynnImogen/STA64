@@ -18,6 +18,11 @@ fn v(x: i32, z: i32) -> Vec3 {
 /// Fake content with bodies: cruiser circle 100 (body 75), moon 400 (body
 /// 300, a planet-class resource with no node), station 200 (body 150).
 fn content() -> Arc<ContentDb> {
+    content_with(|_| {})
+}
+
+/// [`content`] with `tweak` applied to every definition.
+fn content_with(tweak: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder()
         .profile(fake.profile())
@@ -33,12 +38,17 @@ fn content() -> Arc<ContentDb> {
             "fx_station" => 200,
             _ => 0,
         });
+        tweak(&mut u);
         b = b.unit(u);
     }
     Arc::new(b.build().unwrap())
 }
 
 fn sim(regions: Vec<Region>) -> Sim {
+    sim_with(regions, content())
+}
+
+fn sim_with(regions: Vec<Region>, content: Arc<ContentDb>) -> Sim {
     let mut map = MapDef::empty();
     map.regions = regions;
     let seat = |id| PlayerSetup {
@@ -50,7 +60,7 @@ fn sim(regions: Vec<Region>) -> Sim {
     Sim::from_setup(&GameSetup {
         seed: 3,
         map: Arc::new(map),
-        content: content(),
+        content,
         players: vec![seat(1), seat(2)],
         options: GameOptions::default(),
     })
@@ -395,4 +405,96 @@ fn collision_prevention_off_still_pushes_a_craft_out_of_a_solid() {
         sim.step(&[]);
     }
     assert!(gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos) >= 375.0 - TOLERANCE);
+}
+
+/// #1598: a planet whose definition carries a resource node is still a planet.
+fn with_node(class: &str) -> Arc<ContentDb> {
+    content_with(|u| {
+        if u.odf == "fx_moon" {
+            u.class = sta_content::ClassLabel(class.into());
+            u.resource = Some(1);
+        }
+    })
+}
+
+fn closest_pass(content: Arc<ContentDb>) -> f64 {
+    let mut sim = sim_with(Vec::new(), content);
+    let planet = put(&mut sim, "fx_moon", 0, v(0, 0));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(0, -1500));
+    go(&mut sim, 1, &[ship], v(0, 1500));
+    let mut closest = f64::MAX;
+    for _ in 0..2400 {
+        sim.step(&[]);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos));
+    }
+    closest
+}
+
+#[test]
+fn a_planet_with_a_resource_node_still_keeps_ships_out() {
+    let closest = closest_pass(with_node("planet"));
+    assert!(closest >= 300.0 + 75.0 - TOLERANCE, "came within {closest}");
+}
+
+#[test]
+fn a_mining_node_moon_stays_non_solid() {
+    let closest = closest_pass(with_node("moon"));
+    assert!(closest < 100.0, "a moon node blocked the way at {closest}");
+}
+
+/// #1598: orders at impulse and at warp, to a point inside a planet and straight through one,
+/// leave the craft outside the planet's solid (its definition carries a resource node).
+fn warp_to(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
+    sim.step(&[Command {
+        player: PlayerId(1),
+        seq: 0,
+        kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false }),
+    }]);
+}
+
+fn ends_clear_of_planet(warp: bool, to: Vec3) -> f64 {
+    let content = content_with(|u| {
+        if u.odf == "fx_moon" {
+            u.class = sta_content::ClassLabel("planet".into());
+            u.resource = Some(1);
+        }
+        if u.odf == "fx_cruiser" {
+            u.movement.warp_speed = Fixed::from_int(400);
+        }
+    });
+    let mut sim = sim_with(Vec::new(), content);
+    let planet = put(&mut sim, "fx_moon", 0, v(0, 0));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(0, -4000));
+    let mut warped = false;
+    if warp {
+        warp_to(&mut sim, &[ship], to);
+    } else {
+        go(&mut sim, 1, &[ship], to);
+    }
+    let mut closest = f64::MAX;
+    for _ in 0..3600 {
+        sim.step(&[]);
+        warped |= sim.approach_warp.contains(ship);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos));
+    }
+    assert_eq!(warped, warp, "the craft's warp state does not match the order");
+    let end = gap(sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos);
+    assert!(end >= 300.0 + 75.0 - TOLERANCE, "ended {end} from the planet's centre (warp: {warp})");
+    closest
+}
+
+#[test]
+fn a_move_to_a_point_inside_a_planet_ends_outside_it_at_impulse_and_warp() {
+    for warp in [false, true] {
+        ends_clear_of_planet(warp, v(0, 0));
+        ends_clear_of_planet(warp, v(0, 100));
+    }
+}
+
+#[test]
+fn a_move_through_a_planet_never_enters_it_at_impulse_and_warp() {
+    for warp in [false, true] {
+        let closest = ends_clear_of_planet(warp, v(0, 4000));
+        assert!(closest >= 300.0 + 75.0 - TOLERANCE, "came within {closest} (warp: {warp})");
+    }
 }

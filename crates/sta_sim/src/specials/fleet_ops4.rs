@@ -353,7 +353,7 @@ impl Sim {
                 self.apply_drain(effect, DRAIN[index], rule.drain_rates[index] / per_second)
             }
             Status::Boarding(owner) => {
-                let Some(source) = self.units.get(effect.source) else { return None };
+                let source = self.units.get(effect.source)?;
                 let race = self.unit_race(effect.source).unwrap_or_default().to_owned();
                 let strength = crate::combat::boarding::race_strength(db, &race)
                     * db.unit(source.def).map_or(Fixed::ONE, |def| def.transport.boarding_party_strength);

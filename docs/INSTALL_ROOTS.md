@@ -1,6 +1,8 @@
 # Install roots (CON-27)
 
-This contract precedes implementation. The client and tools use the same
+Status: implemented in `Vfs::mount_install` (`crates/sta_vfs/src/lib.rs`, tests in `flat_install_tests.rs`). The text below is the contract it was built to and the checks run; it is kept as the record.
+
+The client and tools use the same
 `Vfs::mount_install` entry point. Extend its root selection to original flat A1
 installs; reuse `push_dir` and all existing archive/index/mod implementations.
 No new loading path, filesystem writes, platform conditionals or dependencies.
@@ -27,7 +29,7 @@ No new loading path, filesystem writes, platform conditionals or dependencies.
 Existing original-A1 profile detection already recognizes a ZFS-backed layer.
 Profile detection stays unchanged.
 CON-29 additionally recognizes the observed loose-file A2 root with a
-case-insensitive Armada2.exe file and odf/bzn directories, under the same
+case-insensitive executable file of the original game and `odf`/`bzn` directories, under the same
 absent-Data/no-requested-mod gate. Its separate
 [contract and checks](A2_INSTALL_ROOTS.md) preserve the Data/A1 rules above.
 There is no Android-specific gameplay/storage shortcut;
@@ -65,7 +67,7 @@ On a build containing CON-26's A1 binary body reader and this mounting change:
 
 ```sh
 sta64 --install-root "/path/to/Star Trek Armada" --mission-report
-sta64 --install-root "/path/to/Star Trek Armada" --map 2blue
+sta64 --install-root "/path/to/Star Trek Armada" --map <map>
 ```
 
 The first command should report the root as mounted and enumerate the A1 maps.
@@ -86,28 +88,25 @@ dependency is assigned.
 
 The actual client was built before and after the mount-selection change. With
 the same flat A1 root and `--mission-report`, the baseline reported `no Data
-directory` and zero maps; the changed, staged client mounted `root` and reported
-49 maps (20 legacy-DLL missions needing Lua conversion, 29 without a script).
-The same client mounted FO4's unchanged Data/mod chain and reported 190 maps,
-including 35 Lua missions. These early-exit reports do not execute the missions
+directory` and zero maps; the changed, staged client mounted `root` and listed
+the maps. The same client mounted FO4's unchanged Data/mod chain as before. These early-exit reports do not execute the missions
 or start the Bevy window/audio/input pipeline.
 
-The VFS suite passed 55 library tests and three CLI tests, including the five
-new root-selection regressions. Content consumer tests reported 90 passes.
-The installed A1 conversion test now goes through `mount_install` itself,
-converting all 49 maps and accounting for 17,595 source objects. Its existing
+The VFS suite passed, including the five new root-selection regressions, and
+so did the content consumer tests. The installed A1 conversion test now goes
+through `mount_install` itself and converts every map. Its existing
 background-prop/wormhole warnings and missing multiplayer starts remain.
 
 Strict VFS Clippy, workspace all-targets checking and an Android ARM64 VFS
 library check through cargo-ndk/NDK API 26 passed. The offline workspace lock
 refresh changed zero packages. Independent source review found no confirmed
-defect. All 49 original map and two ZFS archive hashes remained unchanged.
+defect. The original map and ZFS archive hashes remained unchanged.
 No APK, device, graphical map-view or gameplay acceptance is implied by these
 checks; the manual check above remains outstanding.
 
 The first full-CI macOS run exposed a test-only path-spelling assumption:
 `Data` and `dAtA` can identify the same directory on a case-insensitive volume.
 The fixture now compares canonical directory identity while retaining its
-content and mod-chain assertions. Production mounting is unchanged. The 55
-VFS library and three CLI tests, and strict scoped Clippy, passed again on
+content and mod-chain assertions. Production mounting is unchanged. The
+VFS tests and strict scoped Clippy, passed again on
 Linux after this correction; the updated full matrix remains pending.

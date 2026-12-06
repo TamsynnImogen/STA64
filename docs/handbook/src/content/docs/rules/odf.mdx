@@ -1,0 +1,84 @@
+---
+title: ODF files
+description: Define and tweak units, weapons and buildings with object definition files.
+status: works
+sources:
+  - crates/sta_odf/src/lib.rs
+  - crates/sta_odf/src/cst.rs
+  - docs/ODF_FMT.md
+  - docs/data/odf_keys.csv
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import KeyTable from '../../../components/KeyTable.astro';
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+An ODF (object definition file) is a plain text file that describes one thing in
+the game: a ship, a weapon, a building. It is a list of `key = value` lines.
+Most of what you tune in a mod, such as cost, build time or hull strength, is a
+key in one of these files.
+
+STA64 reads ODFs the same way the original games do, so existing mod folders keep
+working. Keys are not case sensitive, `//` starts a comment, and quoted lists may
+continue on the following lines.
+
+## Examples
+
+### A new unit from a base definition
+
+`#include` pulls in another ODF by file name. Your own keys override anything
+you include, so a new unit can start from an existing one and change only what
+differs. The names below are invented for the example.
+
+```ini title="mymod_cruiser_mk2.odf"
+#include "mymod_cruiser.odf"
+
+unitName   = "Mk II Cruiser"
+maxHealth  = 4500        // the base cruiser has less
+buildTime  = 120
+```
+
+The folder an ODF sits in is only for your own tidiness: includes are found by
+file name across all ODF folders of the mounted mods.
+
+### Changing one value of a file from the layer below
+
+A mod sits on top of its parent mod, and that sits on top of the base game.
+A file may include **its own name** to mean "the same file one layer down". Write
+only the keys you change:
+
+```ini title="mymod/odf/mymod_cruiser.odf"
+#include "mymod_cruiser.odf"
+
+buildTime = 90
+```
+
+Each such include takes the next version down. If no version is left the include
+is dropped. This is how conflicts between mods are solved: by inheritance, not by
+a separate patch format (decision D11 in ADR 0004).
+
+:::tip
+Keep the file tidy with the formatter described in `docs/ODF_FMT.md`. It only
+changes whitespace unless you ask it to group the keys.
+:::
+
+:::caution
+Mods you adapt for STA64 should still load on their original engine. Add only
+keys the original engines ignore, or leave them out (D3).
+:::
+
+## Reference
+
+Every ODF key known to the project, with the kind of value it takes.
+*Read by STA64* says whether the simulation or the
+shell looks at the key today; a key marked "no" is accepted in a file and
+ignored.
+
+The table is generated from `docs/data/odf_keys.csv`. To correct it, change that
+file or the tool that writes it, not this page.
+
+<KeyTable />

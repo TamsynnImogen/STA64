@@ -248,13 +248,18 @@ impl Plugin for HudPlugin {
 }
 
 /// Copy the game's view, player, selection and content into the feed.
-pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<instance_names::InstanceNames>>, mut feed: ResMut<HudFeed>) {
+pub fn feed_from_link(link: Res<SimLink>, selection: Res<Selection>, content: Option<Res<ContentRes>>, names: Option<Res<instance_names::InstanceNames>>, strings: Option<Res<crate::ui::i18n::Strings>>, mut feed: ResMut<HudFeed>) {
     feed.view = link.curr().clone();
     feed.names = names.map(|n| n.clone()).unwrap_or_default();
     feed.player = link.player();
     feed.selected.clone_from(&selection.0);
     feed.content = content.map(|c| c.0.clone());
     feed.production = link.production().to_vec();
+    if let Some(strings) = strings
+        && (strings.is_changed() || feed.is_added())
+    {
+        feed.texts = strings.game_table();
+    }
 }
 
 /// Fit the UI to the primary window and keep the layout's aspect.
@@ -461,6 +466,25 @@ fn hovered_weapon_range(
     }
 }
 
+/// The act a build hotkey presses this frame: the build key opens the build page of a selected builder (or
+/// leaves it), and on the build page an item's own key (its `hotkeyLabel`) builds that item.
+fn build_hotkey_act(
+    feed: &HudFeed,
+    state: &HudState,
+    keys: &ButtonInput<KeyCode>,
+    bindings: &crate::input::keys::KeyBindings,
+    profile: sta_content::Profile,
+) -> Option<Act> {
+    use crate::input::keys::Action;
+    let builder = model::builder(feed).filter(|_| commands::shared(feed).build)?;
+    if bindings.game_just_pressed(Action::BuildMenu, profile, keys) {
+        return Some(if state.page == Page::Build { Act::Back } else { Act::OpenBuild });
+    }
+    (state.page == Page::Build && crate::input::keys::plain_modifiers(keys))
+        .then(|| model::build_item_hotkey(feed, builder, |key| keys.just_pressed(key)))
+        .flatten()
+}
+
 /// Presses: grid cells and group tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)] // group related resources within Bevy's parameter limit
 fn press(
@@ -496,25 +520,30 @@ fn press(
     let mut clicked_pd_slot = None;
     let mut clicked_special_slot = None;
     let mut clicked_order = false;
-    let transport_stop = || {
-        let units = commands::rail_transport(&feed).stop;
-        (!units.is_empty()).then(|| (CommandKind::Order(Order::StopTransport { units: units.clone() }), units))
-    };
-    for ButtonClicked(e) in clicks.read() {
-        if let Ok(GroupTile(id)) = tiles.get(*e) {
-            let shift = keys
-                .as_ref()
-                .is_some_and(|k| k.pressed(KeyCode::ShiftLeft) || k.pressed(KeyCode::ShiftRight));
-            selection.0 = if shift {
-                selection.0.iter().copied().filter(|s| s != id).collect()
-            } else {
-                vec![*id]
-            };
-            changed.write(SelectionChanged);
-            continue;
-        }
-        let Ok(GridCell(act)) = cells.get(*e) else {
-            continue;
+    // A build hotkey is pressed through the path a click on that button takes.
+    let key_act = hotkeys.and_then(|(keys, bindings)| build_hotkey_act(&feed, &state, keys, bindings, command_profile));
+    let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
+    for press in presses {
+        let act = match &press {
+            Some(e) => {
+                if let Ok(GroupTile(id)) = tiles.get(*e) {
+                    let shift = keys
+                        .as_ref()
+                        .is_some_and(|k| k.pressed(KeyCode::ShiftLeft) || k.pressed(KeyCode::ShiftRight));
+                    selection.0 = if shift {
+                        selection.0.iter().copied().filter(|s| s != id).collect()
+                    } else {
+                        vec![*id]
+                    };
+                    changed.write(SelectionChanged);
+                    continue;
+                }
+                let Ok(GridCell(act)) = cells.get(*e) else {
+                    continue;
+                };
+                act
+            }
+            None => key_act.as_ref().expect("a keyed press carries its act"),
         };
         clicked_order |= matches!(act, Act::Order(_) | Act::Target(_) | Act::NativeOrder(_));
         if let Act::Special(slot) | Act::Target(TargetMode::Special(slot)) = act {
