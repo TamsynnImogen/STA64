@@ -166,7 +166,7 @@ impl OdfIndex {
     /// Text of `name`'s `version`-th file, for `sta_odf::resolve_layered`.
     pub fn load(&self, vfs: &Vfs, name: &str, version: usize) -> Option<String> {
         let entry = *self.versions(name).get(version)?;
-        Self::read(vfs, entry).map(|b| String::from_utf8_lossy(&b).into_owned())
+        Self::read(vfs, entry).map(|b| crate::strings::decode_text(&b))
     }
 
     /// Stems and their winning files, in stem order.
@@ -238,6 +238,18 @@ mod tests {
     fn winner<'a>(vfs: &'a Vfs, index: &OdfIndex, stem: &str) -> (&'a str, String) {
         let e = index.get(stem).unwrap();
         (vfs.layers()[e.layer].name(), e.path.clone())
+    }
+
+    #[test]
+    fn odf_text_in_windows_1252_keeps_its_umlauts() {
+        // Self-authored bytes: "Größe" with ö and ß as single Windows-1252 bytes.
+        let i = Install::new("cp1252");
+        i.chain();
+        let path = i.0.join("Data/Mods/Child/odf/other/text.odf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"name = Gr\xF6\xDFe\n").unwrap();
+        let (vfs, index, _) = i.mount();
+        assert_eq!(index.load(&vfs, "text", 0).unwrap(), "name = Gr\u{f6}\u{df}e\n");
     }
 
     #[test]
