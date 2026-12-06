@@ -2,9 +2,7 @@
 //! shields, switches, flags and creation (the proximity searches are in
 //! `proximity.rs`).
 //!
-//! Argument meanings that are not evidence-backed (the `bool` of
-//! `CountVisibleUnits` and of `RemoveAllCraft`) are taken as documented in each
-//! function's comment and listed in README.md as not measured.
+//! The `bool` of `CountVisibleUnits` is documented as unmeasured in README.md.
 
 use mlua::{Lua, Table, Value};
 use sta_core::{EntityId, Fixed};
@@ -24,11 +22,6 @@ fn filter(a: &A) -> Option<&str> {
         A::Str(s) => Some(s),
         _ => None,
     }
-}
-
-/// The A2 station classification; its errors (unclassified class) propagate.
-fn station(is_station: &mlua::Function, id: EntityId) -> mlua::Result<bool> {
-    is_station.call::<bool>(i64::from(id.0)).map_err(super::rename_error)
 }
 
 fn handle_value(id: Option<EntityId>) -> Value {
@@ -236,40 +229,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     super::proximity::install(lua, env, a2, table)?;
 
     table.set("RemoveAllObjects", def(lua, env, "RemoveAllObjects", &[""], |_, e, _, _| {
-        let ids: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-            c.view.units.iter().filter(|u| c.alive(u.id).is_some()).map(|u| u.id).collect()
-        };
-        for id in ids {
-            e.edit("RemoveAllObjects", Edit::Remove(id))?;
-        }
+        e.edit("RemoveAllObjects", Edit::RemoveAllObjects)?;
         Ok(Value::Nil)
     })?)?;
 
-    let is_station_all: mlua::Function = a2.get("IsStation")?;
-    // `RemoveAllCraft(bool, team)`: every live non-station unit of `team`
-    // (-1: any). The bool is not measured and ignored.
-    table.set("RemoveAllCraft", def(lua, env, "RemoveAllCraft", &["bi"], move |_, e, _, a| {
+    // The first argument includes classes marked is_starbase (read from the executable, static).
+    table.set("RemoveAllCraft", def(lua, env, "RemoveAllCraft", &["bi"], |_, e, _, a| {
         let owner = e.team_filter("RemoveAllCraft", a[1].int())?;
-        let candidates: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-            c.view
-                .units
-                .iter()
-                .filter(|u| c.alive(u.id).is_some() && owner.is_none_or(|o| u.owner == o))
-                .map(|u| u.id)
-                .collect()
-        };
-        // Craft are what is not a station, by the same classification as GetNearestStarbase.
-        let mut ids = Vec::new();
-        for id in candidates {
-            if !station(&is_station_all, id)? {
-                ids.push(id);
-            }
-        }
-        for id in ids {
-            e.edit("RemoveAllCraft", Edit::Remove(id))?;
-        }
+        e.edit("RemoveAllCraft", Edit::RemoveAllCraft { include_starbases: a[0].boolean(), owner })?;
         Ok(Value::Nil)
     })?)?;
 

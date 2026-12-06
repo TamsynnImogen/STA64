@@ -507,9 +507,9 @@ pub enum Edit {
     ScriptPause(bool),
     /// Set the Fleet Operations cease-fire end on the game clock. SCRIPT/BENCH only.
     FleetCeaseFire(Tick),
-    /// Armada II mission cleanup of all live objects except the directional light.
+    /// Armada I and II mission cleanup of all live objects except the directional light.
     RemoveAllObjects,
-    /// Armada II mission cleanup of craft, including optional starbases and planet neutralization.
+    /// Armada I and II mission cleanup of craft, with optional starbases. Armada II neutralizes producer planets.
     RemoveAllCraft { include_starbases: bool, owner: Option<PlayerId> },
     /// Fill a cargo ship to capacity at the direction of an Armada II mission.
     LoadTradeCargo(EntityId, TradeResource),

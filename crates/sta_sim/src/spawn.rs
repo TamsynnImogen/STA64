@@ -205,8 +205,9 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
-    fn remove_all_a2_objects(&mut self) -> bool {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+    fn remove_all_objects(&mut self) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        if db.profile() == sta_content::Profile::Native { return false; }
         let removals: Vec<_> = self.units.iter().filter(|u| {
             !u.flags.contains(UnitFlags::DYING) && db.name(u.def) != Some("dlight")
         }).map(|u| u.id).collect();
@@ -216,11 +217,12 @@ impl Sim {
         true
     }
 
-    fn remove_all_a2_craft(&mut self, include_starbases: bool, owner: Option<PlayerId>) -> bool {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+    fn remove_all_craft(&mut self, include_starbases: bool, owner: Option<PlayerId>) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        if db.profile() == sta_content::Profile::Native { return false; }
         let craft: Vec<_> = self.units.iter().filter_map(|u| {
             let def = db.unit(u.def)?;
-            let planet = def.planet_role == Some(sta_content::PlanetRole::Producer);
+            let planet = db.profile().is_armada2() && def.planet_role == Some(sta_content::PlanetRole::Producer);
             (!u.flags.contains(UnitFlags::DYING) && owner.is_none_or(|owner| owner == u.owner)
                 && (include_starbases || !def.is_starbase)
                 && (planet || matches!(u.kind, EntityKind::Craft | EntityKind::Station))).then_some((u.id, planet))
@@ -370,8 +372,8 @@ impl Sim {
             }
             Edit::Kill(id) => self.despawn(id, None),
             Edit::Remove(id) => self.despawn_removed(id),
-            Edit::RemoveAllObjects => self.remove_all_a2_objects(),
-            Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_a2_craft(include_starbases, owner),
+            Edit::RemoveAllObjects => self.remove_all_objects(),
+            Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_craft(include_starbases, owner),
             Edit::LoadTradeCargo(id, resource) => self.load_script_trade_cargo(id, resource),
             Edit::ScriptPause(on) => {
                 self.script_paused = on;

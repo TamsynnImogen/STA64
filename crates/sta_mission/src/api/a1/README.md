@@ -71,7 +71,7 @@ no effect, and calls that always raise for lack of world-view data.
 ## Not measured (guesses are flagged in the code comments)
 
 The third argument of `Goto`/`Stop` (the trailing `int`), the flag of
-`PlayBridgeMovie`, the `bool` of `CountVisibleUnits` and of `RemoveAllCraft`, the meaning of bridge type 0, the `TeamRelation` values, the
+`PlayBridgeMovie`, the `bool` of `CountVisibleUnits`, the meaning of bridge type 0, the `TeamRelation` values, the
 restriction masks of `RestrictSpecialFlag`, what `GetLocationOfFlag`
 returns, the `IsCompromised` rule (A2's, shared; read statically from both
 executables), and the delay of `FailMission` /

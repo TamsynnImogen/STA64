@@ -1096,17 +1096,44 @@ fn dilithium_writes_in_one_tick_build_on_each_other() {
 
 #[test]
 fn remove_all_craft_filters_by_team() {
-    let s = scene();
-    let [_, b, _, far] = s.ids;
-    let (_, commands) = run(&s, "A1.RemoveAllCraft(true, 1)");
-    let killed: BTreeSet<EntityId> = commands
-        .iter()
-        .map(|c| match &c.kind {
-            CommandKind::Edit(Edit::Remove(id)) => *id,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(killed, BTreeSet::from([b, far]));
+    use sta_content::{Profile, UnitDef};
+    let mut base = UnitDef::new("base", "starbase");
+    base.is_starbase = true;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(base)
+        .unit(UnitDef::new("ship", "craft")).unit(UnitDef::new("yard", "shipyard"))
+        .unit(UnitDef::new("dlight", "background_obj")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawns: Vec<_> = [("ship", 0), ("base", 1), ("yard", 1), ("dlight", 0)].into_iter()
+        .enumerate().map(|(i, (odf, owner))| Command {
+            player: PlayerId::SCRIPT,
+            seq: i as u32,
+            kind: CommandKind::Edit(Edit::Spawn {
+                odf: db.key(odf).unwrap(), player: PlayerId(owner),
+                pos: Vec3::from_f32([i as f32 * 100.0, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE),
+            }),
+        }).collect();
+    sim.step(&spawns);
+    let kept = |sim: &Sim| sim.view().units.iter().map(|u| db.name(u.def).unwrap()).collect::<Vec<_>>();
+    assert_eq!(kept(&sim), ["ship", "base", "yard", "dlight"]);
+    let cfg = MissionConfig {
+        content: Some(db.clone()),
+        view: Some((*sim.view()).clone()),
+        ..MissionConfig::default()
+    };
+    let src = "A1.paths.P = {{x=800,y=0,z=0}}; A1.BuildObject('ship', 1, 'P', 0); A1.RemoveAllCraft(false, 1)";
+    let mut rt = MissionRuntime::from_source_with("cleanup.lua", src, 3, cfg);
+    let out = sim.step(&rt.take_commands());
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(kept(&sim), ["ship", "base", "dlight"]);
+    assert!(out.events.iter().any(|event| matches!(event, SimEvent::Destroyed { id, cause: sta_sim::Removal::Removed, .. } if id.0 == 5)));
+
+    rt.eval::<()>("A1.RemoveAllCraft(true, 1)").unwrap();
+    sim.step(&rt.take_commands());
+    assert_eq!(kept(&sim), ["ship", "dlight"]);
+
+    rt.eval::<()>("A1.RemoveAllObjects()").unwrap();
+    sim.step(&rt.take_commands());
+    assert_eq!(kept(&sim), ["dlight"]);
 }
 
 #[test]
