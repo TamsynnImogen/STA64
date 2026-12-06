@@ -1,0 +1,92 @@
+---
+title: BZN and native maps
+description: Which map formats STA64 reads and writes, and what it takes from them.
+status: partial
+sources:
+  - crates/sta_bzn/src/lib.rs
+  - crates/sta_bzn/src/write.rs
+  - crates/sta_bzn/src/sol.rs
+  - crates/sta_bzn/src/a1.rs
+  - crates/sta_content/src/json5.rs
+  - docs/A1_BZN_SUPPORT.md
+  - docs/A1_BZN_IMPORT.md
+  - docs/CONTENT_JSON5.md
+adr:
+  - "0004 D1"
+  - "0004 D6"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+A map holds the placed objects, the start locations, the bounds, the sky and a
+few names (a tech tree, a mission script). STA64 reads these formats:
+
+| Format | Status |
+|---|---|
+| Armada II and Fleet Operations BZN, text body | works |
+| Armada II and Fleet Operations BZN, binary body | works |
+| Armada I BZN, known binary bodies | partial: placements, start data, mission data and AOI/path data are read; saved-game state is not |
+| Armada I BZN, text body | not supported; reported as an error |
+| Star Trek: Legacy `.sol` maps | read for objects, start locations and the script name |
+| Native JSON5 map | works as a save and load format of the engine's own map structure |
+
+## Examples
+
+### Maps in your mod
+
+Put maps in the mod's `bzn` folder. A child mod's maps add to its parent's;
+`ignoreParentMaps=1` in your `info.ini` hides the parent's (see [Maps](../)).
+
+### What a BZN gives STA64
+
+- **Objects**: the ODF name, team, label, transform, and for Armada I the
+  starting crew and health of placed ships. Light objects keep their colour
+  (text maps).
+- **Start locations**: position, a kind (`player`, `ai-easy`, `ai-medium`,
+  `ai-hard`, `empty`), an optional locked team and an optional locked race.
+  Entry 0 is the neutral slot; entry `n` belongs to team `n`.
+- **Setup**: mission type and description, bounds (minimum extent and size),
+  ambient light, sky model, star field, race, the tech tree name and the
+  mission script names (`.dll`, `.drl`, `.dsl` or `.lua`).
+- A map that names a tech tree makes STA64 load that tree for the match; a
+  missing tree leaves the current one and logs a warning.
+
+Positions use the same left-handed convention as SOD models.
+
+### Writing maps
+
+`sta_bzn::write` writes a map back to text or binary BZN so that STA64 reads the
+same map again. It is not a byte copy of the original: parts the reader does not
+use (skipped records, formatting, spare strings) are written in a canonical
+form. Light colours cannot be written in binary Armada II maps.
+
+### Native JSON5 maps
+
+The engine's own map structure can be written as JSON5. Plain numbers stand
+where the simulation uses fixed-point, and enums are externally tagged, for
+example `kind: "Nebula"` or `shape: {Sphere: {...}}`. The writer and reader
+round trip to an equal map. This is the format of editor-made maps.
+See [JSON5 content](../../rules/json5/).
+
+## Reference
+
+Armada I:
+
+- The text header carries a version in a known range and a flag for a binary
+  body. Anything outside the known range is rejected rather than guessed.
+- Start positions come from a companion file next to the map (a start count of
+  2 to 8) and from the first point of a path named per team. The companion's
+  preview grid is not used as world positions. The rules are in
+  `docs/A1_START_LOCATIONS.md`.
+- Named paths and areas are kept as data but are not gameplay.
+- Original flat Armada I installs can be mounted directly with `--install-root`;
+  see `docs/INSTALL_ROOTS.md`.
+
+:::note[Unverified]
+Whether a map made by the in-game editor can be played back in a match
+unchanged, and whether text-body Armada I maps will be supported, was not
+checked for this page. Graphical and gameplay acceptance of Armada I maps is
+recorded as pending in `docs/A1_BZN_SUPPORT.md`.
+:::

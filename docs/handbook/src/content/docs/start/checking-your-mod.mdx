@@ -1,0 +1,78 @@
+---
+title: Checking your mod
+description: 'The coverage report and "why": what STA64 understands of a mod, and which layer supplied a file or key.'
+status: works
+sidebar:
+  order: 6
+sources:
+  - crates/sta_content/examples/check_pack.rs
+  - crates/sta_content/src/coverage.rs
+  - crates/sta_content/src/profile.rs
+adr:
+  - "0004 D1"
+  - "0004 D7"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+STA64 does not label mods "compatible" or "incompatible". It measures. The
+`check_pack` tool reads a mod the way the game would and reports how much of it
+STA64 understands, and where each file and key came from. It changes nothing.
+
+## Examples
+
+```sh
+cargo run -p sta_content --example check_pack -- <install-root> MyMod
+```
+
+`<install-root>` is the folder that holds `Data/`. Output, abridged:
+
+```text
+layers: MyMod > Data
+odf: 12 effective files from MyMod, 180/190 key uses understood (94.7%)
+  not understood: somekey x4
+cfg: 1 changed entries, 0 ignored by STA64
+  read    misc/RTS_CFG.h: SOMEKEY = 5 (was 3; MyMod:12)
+cfg: 40 entries of the layer's own headers not read by STA64 (...)
+maps: 3 checked, 0 unresolved references
+```
+
+Which layer won for a unit, and who set a key:
+
+```sh
+check_pack <install-root> MyMod --why mymod_cruiser
+check_pack <install-root> MyMod --why mymod_cruiser maxHealth
+```
+
+The first lists every layer that has the file, `wins` for the one used and
+`hidden` for the rest. With a key it also prints the value, the file, layer and
+line that set it.
+
+## Reference
+
+| Invocation | Prints |
+|---|---|
+| `<root>` | Report for base `Data` |
+| `<root> <mod>` | Report for the mod, mounted by its own rules |
+| `<root> --all` | `Data` and every mod under `Data/Mods` |
+| `... --why <file> [<key>]` | The providing layer for an ODF name, path or config file; with a key, the file and line |
+| `... --keys` | Every ODF key no STA64 loader is known to read, most used first (tab separated) |
+| `... --cfg-unread` | Every entry of the layer's own `.h` files that no STA64 code reads: file, line, key, value |
+| `... --lookup-changes` | An audit of ODF lookups whose result changed (one mod at a time, not with `--all`) |
+
+The report's parts:
+
+- **ODF key coverage**, weighted by use: every key of every effective ODF the mod
+  supplies counts once per use. A key is understood when a loader reads it.
+  Keys the report calls not understood are accepted in the file and ignored.
+- **Changed cfg entries** that no code applies. A mod's change to those has no
+  effect, and shows as `IGNORED`.
+- **Unresolved map references**: objects, start fields and tech trees a visible
+  map names that no file provides.
+- The profile and which step chose it: see [Profiles](../profiles/).
+
+The list of "read" keys is a seed from the code and may miss keys read by
+rendering and audio helpers; they show as not understood rather than hidden.
+Fixes are in the ODF key table of [ODF files](../../rules/odf/#reference).

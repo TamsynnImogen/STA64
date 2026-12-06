@@ -1,0 +1,129 @@
+---
+title: Random maps
+description: Change which resources the random map generator places, with random_map.json5.
+status: works
+sources:
+  - crates/sta_content/src/random_map.rs
+  - crates/sta_content/src/random_map/table.rs
+  - docs/RANDOM_MAP.md
+adr:
+  - "0004 D1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+STA64 makes a random map the way the original skirmish does: a square map,
+start locations on the corners and edges, then resources,
+black holes, wormholes, asteroid belts and nebulae placed at random with
+clearances. The same seed, player count, table and set give the same map on
+every machine.
+
+**What the resources are is data.** A mod can replace the resource table with a
+file named `random_map.json5` at the root of the mod (beside `odf/` and `bzn/`).
+The highest layer that has one supplies the **whole** table; tables are not
+merged. A file that does not parse is reported and the built-in table is used.
+Black holes, wormholes, asteroid fields and nebulae are not in the table yet;
+they are the stock objects.
+
+## Examples
+
+A table with one resource set and two resource types. All names are invented.
+
+```json5 title="random_map.json5"
+{
+  // Each map uses one set for all its resources. A set is a look or theme.
+  sets: ["temperate", { name: "frozen", weight: 2 }],
+  // How many resources the resource phase places: at least, at most.
+  count: [10, 30],
+  resources: [
+    {
+      name: "mymod_ore",
+      weight: 35,            // share of the resource phase
+      clearance: 1000,       // clear distance to other objects
+      start: {               // put one node beside every start
+        inward: [1000, 1000],
+        centred: [-500, -500],
+        sets: { temperate: ["mymod_moon_plain"] },
+      },
+      sets: {
+        temperate: [
+          { odf: "mymod_moon_small", weight: 1 },
+          { odf: "mymod_moon_plain", weight: 4 },
+        ],
+        frozen: ["mymod_ice_a", "mymod_ice_b", "mymod_ice_c"],
+      },
+    },
+    {
+      name: "mymod_ore",
+      weight: 20,
+      required: false,       // it need not be on every map
+      sets: { temperate: ["mymod_rock"] },
+    },
+  ],
+}
+```
+
+Start from the built-in table written out as a file, then change it. The
+repository keeps it at `fixtures/random_map/stock.json5`.
+
+Try a table without starting the game:
+
+```sh
+cargo run -p sta_content --example random_map -- <seed> <players> out.bzn <install root> [mod] [set]
+```
+
+It prints the sets, the set used and the count of every object, and writes the
+map as a BZN you can open.
+
+## Reference
+
+Top level keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sets` | required | List of set names. Each is a name or `{ name, weight }` (weight 1). One is drawn in proportion to the weights unless the front end or caller asks for a set by name. The first set is the fallback |
+| `count` | `[10, 30]` | `[least, most]` resources placed by the resource phase, apart from those beside the starts |
+| `resources` | required | The resource types, in the order their shares are laid out |
+
+Each entry of `resources`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | A label for the type. What a node yields is the ODF's business |
+| `weight` | 1 | Share of the resource phase. `0` keeps the type out of the phase |
+| `clearance` | 0 | Clear distance to other objects, in units |
+| `clearance_radii` | 0 | Clear distance in multiples of the object's own radius; the larger of the two applies |
+| `required` | true | The type is on every map. If neither the starts nor the phase placed one, one more placement is tried |
+| `start` | none | Puts one node beside every start |
+| `sets` | required | Per set name, the ODFs a node of this type may be |
+
+A list of ODFs holds names (with or without `.odf`, any case) or
+`{ odf, weight }`. Each time a node is placed one name is drawn in proportion to
+the weights. A resource need not list every set; on a set it lacks, it uses the
+first set it lists.
+
+`start` keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `inward` | required | `[x, z]`: how far toward the middle of the map the node sits from the start, on each axis where the start is at the edge |
+| `centred` | `[0, 0]` | `[x, z]`: the offset on an axis where the start is in the middle, so nodes sit either side of it |
+| `sets` | the resource's | Per set, ODFs to use beside a start when they should differ from the general list |
+
+Rules that follow:
+
+- **Every type is present.** A type with a `start` is beside every start. A
+  `required` type that still has no node after the phase gets one more
+  placement. That can only fail when the map has no room left.
+- **Names are checked.** The tool reports every listed ODF the content does not
+  have. A name that does not exist places nothing.
+- **Variety.** The set, each type drawn in the phase and each node's ODF come
+  from the seed.
+
+:::note[Unverified]
+How a player picks a set from the front end, and whether a mod's extra sets
+show up in the setup screen, was not checked for this page. Without a pick, a
+set is drawn by weight.
+:::

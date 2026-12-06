@@ -1,19 +1,153 @@
 ---
 title: Tech trees
-description: Research and build prerequisites.
+description: Build and research prerequisites, in text (.tt) or XML form, with includes and removal.
 status: works
 sources:
-  - crates/sta_content/
+  - crates/sta_content/src/techtree.rs
+  - crates/sta_content/src/db.rs
+  - docs/data/techtree.md
 adr:
+  - "0004 D10"
   - "0004 D11"
 ---
 
-TODO: intro.
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A tech tree says what a player may build and what must exist first. Give a new unit a line
+here as well as an ODF. For an unlisted item STA64 falls back to rules
+inferred from install data (build slots the tree never mentions); do not rely
+on them in a mod.
+
+STA64 reads two forms into one model: the text form (`.tt`) of both Armada
+games, and the XML form some Fleet Operations content uses. The tree for a match
+is the default skirmish tree of the mounted layers, or the one the map names. A
+map may ask for `none`, which keeps the current tree.
+
+The resolved tree is part of the rules digest (D10): players in one match must
+use the same tree.
 
 ## Examples
 
-TODO: mod-authored example
+### Text form
+
+One entry per line: the ODF name (with or without `.odf`), a number, then that
+many prerequisite ODFs. The names are invented.
+
+```text title="mymod_tree.tt"
+// buildable from the start
+mymod_base.odf       0
+// needs mymod_base to exist
+mymod_yard.odf       1 mymod_base.odf
+// needs both
+mymod_cruiser.odf    2 mymod_yard.odf mymod_lab.odf
+mymod_lab.odf        1 mymod_base.odf
+```
+
+- `0`: buildable from the start.
+- `N` greater than 0: all `N` listed ODFs must exist.
+- `-1`: the item cannot be built, and anything that needs it can never be built
+  either. This is how a mission or mod removes an item.
+- `-2`: the item cannot be built, but things that need it still can once the
+  player owns one by other means.
+- `//` and `/* */` are comments.
+
+### Build on another tree and change one thing
+
+`#include` pulls in another tree. Your own lines win over included lines, so
+list only what differs:
+
+```text title="mymod_tree.tt"
+#include "mymod_base_tree.tt"
+
+// remove one unit
+mymod_cruiser.odf    -1
+// add a prerequisite to another
+mymod_carrier.odf    2 mymod_yard.odf mymod_lab.odf
+```
+
+### Change a tree from the layer below
+
+A tree that includes its own file name takes the copy one layer down, the same
+rule ODFs and config headers follow (D11):
+
+```text title="mymod/techtree/the_tree.tt"
+#include "the_tree.tt"
+
+mymod_cruiser.odf    -1
+```
+
+If no lower copy is left the include is dropped. A true loop between different
+files is an error.
+
+### XML form
+
+Each object is one element with requirements as children. This form adds
+capacity limits and race tests. The tags and attributes below are all STA64
+reads (names invented):
+
+```xml title="mymod_tree.xml"
+<techtree>
+  <capacitylist name="mymod_cap_specials" maxCapValue="3">
+    <obj capValue="1">mymod_special_a.odf</obj>
+    <obj capValue="2">mymod_special_b.odf</obj>
+  </capacitylist>
+
+  <object ODF="mymod_special_a.odf">
+    <requirement race="mymod_race">
+      <obj>mymod_base.odf</obj>
+      <capList>mymod_cap_specials</capList>
+    </requirement>
+  </object>
+
+  <object ODF="mymod_removed.odf" buildPossible="false"/>
+</techtree>
+```
+
+How requirements combine:
+
+- Requirements with no `logicGroups` attribute are alternatives: any one can
+  allow the object.
+- Requirements sharing a `logicGroups` value form one group whose members must
+  all hold. When an object has groups, at least one group must hold.
+- Inside one requirement all conditions must hold together. `race` on a
+  requirement is one of them.
+- `obj` needs the ODF to exist (`mustNotHave="true"` needs it not to).
+- `ally` and `enemy` test another team and what it owns.
+- A capacity list holds while the owned members' `capValue`, each times its
+  count, add up to less than `maxCapValue`. `cap` with no list limits the
+  object itself (unique research).
+- `buildPossible="false"` withholds the object. `dependencyBuildPossible="false"`
+  also blocks everything that needs it.
+- `buttonHideUnavailable="true"` hides the build button instead of greying it.
+
+:::note[Unverified]
+The XML reading comes from the code's own notes. Whether every Fleet
+Operations XML tree behaves exactly as the engine's does has not been checked
+here. If a tree builds differently from what you expect, run the coverage report
+and open an issue.
+:::
 
 ## Reference
 
-TODO: rendered from data
+Where STA64 looks for a tree named `x`, in each layer from the top: `techtree/x.xml`, then `techtree/x.tt`, then `x.tt`. The first layer that has one wins; in one layer XML comes first.
+
+| Form | Entry | Meaning |
+|---|---|---|
+| `.tt` | `odf 0` | buildable from the start |
+| `.tt` | `odf N prereq...` | all `N` prerequisites must exist |
+| `.tt` | `odf -1` | withheld; dependents blocked |
+| `.tt` | `odf -2` | withheld; dependents still allowed |
+| `.tt` | `#include file.tt` | base file; own lines override |
+| `.xml` | `object@ODF` | the object a rule is about |
+| `.xml` | `object@buildPossible`, `@dependencyBuildPossible` | withhold, and block dependents |
+| `.xml` | `requirement@race`, `@logicGroups`, `@buttonHideUnavailable` | race test, grouping, hide button |
+| `.xml` | `requirement/obj` (ODF name as text), `ally`, `enemy`, `cap`, `capList` (list name as text) | conditions |
+| `.xml` | `capacitylist@name`, `@maxCapValue`, `obj@capValue` | shared capacity |
+| `.xml` | `tooltip`, `tooltipReached`, `tooltipOver` on `cap` and `capacitylist` | texts for the build button |
+
+{/* TODO: render this table from docs/data/techtree.md once it has a no-counts view. */}
+
+Names are ODF names without `.odf`, compared case-insensitively. An ODF the tree
+does not list is "not listed".

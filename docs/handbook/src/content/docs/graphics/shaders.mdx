@@ -1,0 +1,61 @@
+---
+title: Shaders
+description: Developer-only shader shadowing. Unstable, no contract.
+status: partial
+sidebar:
+  order: 7
+sources:
+  - crates/sta64/src/render/shader_shadow.rs
+  - docs/MODDING-IDEAS.md
+adr:
+  - "0004 D12"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+STA64 has no shader slot and no shader contract. There is one developer
+option: a mod file can **shadow** one of the renderer's embedded `.wesl`
+shaders, so you can try a change without rebuilding the game. It is meant for
+people who know the renderer, not as a modding API. A real shader slot is built
+when a second author asks for one (D12).
+
+:::caution[Unstable]
+Bindings, uniform layouts and names change with the renderer and are not
+versioned. A shadow written for one build may not compile on the next. Nothing
+here is a compatibility promise, and a shader never feeds the simulation.
+:::
+
+## Examples
+
+```sh
+STA64_DEV_SHADER_SHADOW=1 sta64 --install-root /path/to/install --mod mymod
+```
+
+```text
+Data/Mods/mymod/shaders/render/fx/quad.wesl   <- replaces the embedded quad.wesl
+```
+
+The game logs every shadowed file at warn level. When the mounted files change
+the layers are searched again and a changed shader is reloaded. Remove the file
+and the embedded source comes back.
+
+## Reference
+
+- The switch is the environment variable `STA64_DEV_SHADER_SHADOW=1`. Without
+  it a shipped game never reads these files.
+- The path is `shaders/<embedded path>` in any mounted layer.
+- Only renderer shaders under `render/` can be shadowed. The list is closed:
+
+  `render/fog.wesl`, `render/hulls.wesl`, `render/hulls/emissive_blur.wesl`,
+  `render/hulls_prepass.wesl`, `render/map_grid.wesl`, `render/nebula.wesl`,
+  `render/nebula_lowres.wesl`, `render/planet.wesl`, `render/rock.wesl`,
+  `render/shadows.wesl`, `render/sprites/sprite.wesl`, `render/fx/fire.wesl`,
+  `render/fx/quad.wesl`, `render/fx/shield.wesl`,
+  `render/fx/persistent_shields.wesl`, `render/fx/stock_shots.wesl`,
+  `render/overlays/bubble.wesl`.
+- Shaders outside `render/` (for example the minimap's) cannot be shadowed.
+- A file that is present but unreadable is logged and ignored.
+
+For most looks you do not need a shader: try [recipes](../recipes/) first.

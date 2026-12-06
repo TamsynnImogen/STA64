@@ -1,19 +1,106 @@
 ---
 title: Maps
-description: Map files and their placement data.
+description: Quick start for adding maps, choosing start locations and generating random maps.
 status: partial
+sources:
+  - crates/sta_bzn/src/lib.rs
+  - crates/sta_vfs/src/lib.rs
+  - crates/sta_content/src/json5.rs
+  - crates/sta64/src/editor/mod.rs
+  - docs/MAP_CONFINEMENT.md
+  - docs/START_HELPERS.md
+  - docs/PLANET_ROLES.md
+adr:
+  - "0004 D1"
+  - "0004 D6"
 ---
 
-What you can change here: Map files and start locations. TODO: placeholder paragraph.
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+A map is a file in a mod's `bzn` folder. STA64 reads the BZN maps of Armada II
+and Fleet Operations, a known subset of Armada I maps, and its own JSON5 map
+format. Anything a map file points at (an ODF, a tech tree) is resolved through
+the mounted layers like every other file.
+
+## What you can change
+
+| You want to | Do this | Page |
+|---|---|---|
+| Add a map | put a `.bzn` file in your mod's `bzn` folder | [BZN maps](bzn/) |
+| Remove or replace the parent mod's maps | `ignoreParentMaps=1` in your `info.ini` | below |
+| Change which resources a random map places | `random_map.json5` at the mod root | [Random maps](random-maps/) |
+| Name another tech tree for a map | the map's tech tree field | [Tech trees](../rules/techtree/) |
+| Change what a planet or station does on a map | ODF keys, see below | [ODF files](../rules/odf/) |
+| Edit a map visually | the in-game map editor | partial, below |
 
 ## Your first change
 
-TODO: walkthrough of one small edit and how to see it in the game
+Add a map to a mod.
+
+1. Copy a BZN you are allowed to use, or one you made, into
+   `<your mod>/bzn/mymod_arena.bzn`.
+2. Start STA64 with your mod. The map appears in the skirmish map list. Use
+   the lowest player count the map supports for a first test.
+3. If it does not appear, run the coverage report for the mod (see
+   [Game rules](../rules/#check-what-sta64-understands)). It lists unresolved
+   map references.
+
+Do not publish maps you did not make. Stock maps and anything converted from
+them must never be committed to a mod repository or released with one.
+
+### Hide the parent mod's maps
+
+A child mod normally adds its maps to the parent's. To show only your own, put
+this in your mod's `info.ini` (D6):
+
+```ini title="info.ini"
+[Mod]
+ignoreParentMaps=1
+```
+
+Every map from the layers below your mod is then hidden. Other files (ODFs,
+textures) still come from the parent.
 
 ## Going further
 
-TODO: pointers to the in-depth pages below
+- [BZN maps](bzn/): which formats load, what is read from them, writing maps.
+- [Random maps](random-maps/): the generator's resource table.
+- Start locations: a BZN holds a start-location table. For Armada I, start
+  positions are read from a companion file and from named camera points; the
+  rules are in `docs/A1_START_LOCATIONS.md`.
+- Hidden helper objects placed at the start (invisible pods and faction objects)
+  are normal ODFs with `hidden = 1`; STA64 keeps them out of the player's view
+  and selection. See `docs/START_HELPERS.md`.
+- Planet roles: planet units carry a role (`background` or `producer`) taken
+  from the profile. `STA64_planetRole` overrides it per ODF. See
+  `docs/PLANET_ROLES.md`.
+
+## What is not finished
+
+- **Map confinement.** ODF keys `STA64_mapConfinement`, `STA64_mapConfinementInitial`,
+  `STA64_mapConfinementRearm`, `STA64_mapConfinementInset` and
+  `STA64_mapConfinementUpperEpsilon` are read by the content loader. The
+  repository's design note describes confinement as a staged proposal: the
+  geometry operation is specified first, and movement integration follows.
+  Do not rely on units being kept inside the map yet. See
+  `docs/MAP_CONFINEMENT.md`.
+- **Map editor.** A local map editor lives in the client with a palette, an
+  inspector and map settings, and works on the running view. It is incomplete.
+  :::note[Unverified]
+  How to open the editor from the menus, and what it saves today, was not
+  checked for this page.
+  :::
+- **Armada I.** See [BZN maps](bzn/).
 
 ## Troubleshooting
 
-TODO: common mistakes and how to read the coverage report
+- **Map missing from the list.** Check the file is under `bzn` in a mounted
+  layer, and that no mod above yours has `ignoreParentMaps=1`.
+- **Objects missing on a loaded map.** The map names an ODF that no layer has.
+  The coverage report lists unresolved references.
+- **Armada I map loads empty.** Only known binary bodies are read; text-body A1
+  maps are not.
+- **Players start in the wrong place.** Check the map's start-location table;
+  for Armada I, check its companion file.

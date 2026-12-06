@@ -1,0 +1,100 @@
+---
+title: Archives and the sta-archive tool
+description: Pack a mod into one .sta file, and look into .sta, .fpq and .zfs archives.
+status: works
+sidebar:
+  order: 5
+sources:
+  - crates/sta_vfs/src/sta.rs
+  - crates/sta_vfs/src/sta_write.rs
+  - crates/sta_vfs/src/sta_sign.rs
+  - crates/sta_vfs/src/bin/sta-archive.rs
+  - crates/sta_vfs/src/lib.rs
+  - docs/STA_ARCHIVE.md
+adr:
+  - "0004 D6"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+A `.sta` file is STA64's own mod archive: one file holds a whole mod. STA64
+reads each file on demand without unpacking. The format is open (the whole spec is
+`docs/STA_ARCHIVE.md`), little-endian, UTF-8 paths with `/`, and the same file
+works on every platform. You do not need archives to mod: a plain folder works
+and is easier to edit. Pack when you want to ship one file.
+
+## Examples
+
+Run the tool from a checkout of the repository:
+
+```sh
+cargo run -p sta_vfs --bin sta-archive -- <command> ...
+```
+
+```sh
+# Pack a mod folder into one archive
+sta-archive pack Data/Mods/MyMod mymod.sta --format sta
+
+# Convert a mod that ships .fpq or .zfs archives into one .sta
+# (writes a manifest.toml from info.ini when the mod has none)
+sta-archive convert Data/Mods/MyMod mymod.sta
+
+# Look inside; works for .sta, .fpq (v1 and v2) and .zfs
+sta-archive info    mymod.sta
+sta-archive list    mymod.sta -l
+sta-archive cat     mymod.sta odf/mymod_cruiser.odf
+sta-archive extract mymod.sta out-dir "odf/*"
+sta-archive verify  mymod.sta
+```
+
+To use the result, put `mymod.sta` in a folder `Data/Mods/MyMod/`. If the archive
+contains `info.ini` the folder needs nothing else.
+
+## Reference
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `info`, `list [-l]`, `find`, `cat` | Inspect an archive; patterns match case-insensitively, `*` is any run of characters |
+| `extract <archive> <out-dir> [--force] [pattern...]` | Unpack |
+| `verify` | Check every file's SHA-256 and the signature |
+| `pack <dir> <out> --format sta\|fpq1\|fpq2\|zfs [--raw] [--key 0xHEX] [--force]` | Build an archive; `--raw` stores without compression |
+| `convert <mod-dir> <out.sta> [--raw] [--force]` | Mod folder (its `.fpq` and `.zfs` unpacked) into one `.sta` |
+| `keygen`, `sign`, `trust add/list/remove` | Ed25519 signing and a local trust store |
+
+An archive inside an archive is named with `::`, like `outer.fpq::path/inner.fpq`.
+The trust store is `--trust <file>`, else `$STA64_TRUST`, else
+`<config dir>/sta64/trusted-keys.txt`.
+
+### Archive types and precedence
+
+| Extension | Lineage | Mounted |
+|---|---|---|
+| `.sta` | STA64 | At the layer's root, paths as written |
+| `.fpq` | Fleet Operations (v1, v2) | At the layer's root; an archive named like a folder (for example `odf.fpq`) mounts under that folder |
+| `.zfs` | Armada I | No folders: `.odf` under `odf/`, `.tt` under `techtree/`, the rest at the root |
+
+Inside one layer: loose files, then `.sta`, then `.fpq`, then `.zfs`. The first
+that has a path wins. A `.sta` may also carry a **whiteout**, an entry that has
+no data and hides that path in every layer below its own. Use it to delete a
+file of a parent mod or the base game.
+
+### Identity and safety
+
+- The archive's `content_hash` depends on its paths and file contents only, not
+  on the compressor or packing time, so peers can compare it.
+- Each file has its own SHA-256, checked when it is read; a failed file is
+  reported and the rest stays usable. Readers refuse bad offsets, overlaps, bad
+  paths, duplicate keys and unsorted records.
+- A mod's manifest or `info.ini` may live inside its root `.sta`; a loose copy
+  wins.
+
+:::note[Unverified]
+`docs/STA_ARCHIVE.md` still says "draft, nothing is implemented yet"; the code
+for reading, writing, signing and the tool exists. I did not check whether the
+`pack` command can write whiteout entries (the library writer can). Whether the
+game checks signatures at mount time is also unverified: `sta.rs` says it does not.
+:::
