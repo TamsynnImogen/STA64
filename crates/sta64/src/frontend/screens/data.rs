@@ -63,6 +63,7 @@ impl MapEntry {
             }
             MapObjective::CaptureTheFlag => Some(text("GT_CAPTURE_DERELICT_OBJECTIVES", "Tow enemy flags to your starbase.")),
             MapObjective::ColonizePlanets => Some(text("GT_COLONIZE_PLANETS_OBJECTIVES", "Colonize more than half the planets.")),
+            MapObjective::DefendPlanet => Some(text("GT_DEFEND_PLANET_OBJECTIVES", "Defend your planet.")),
         }
     }
 

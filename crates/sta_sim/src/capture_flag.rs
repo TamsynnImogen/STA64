@@ -8,7 +8,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 use crate::relations::Diplomacy;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
-use crate::world::{EntityKind, Fnv};
+use crate::world::{EntityKind, Fnv, distance_squared};
 use crate::{Sim, SimEvent};
 
 const FLAG_ODF: &str = "zflag";
@@ -16,13 +16,6 @@ const CAPTURE_RADIUS_SQUARED: u128 = (250u128 << 32).pow(2);
 const RECOVER_RADIUS_SQUARED: u128 = (100u128 << 32).pow(2);
 const REHOME_RADIUS_SQUARED: u128 = (500u128 << 32).pow(2);
 const REHOME_WINDOW: Tick = 15 * TICK_HZ as Tick;
-
-fn distance_squared(a: Vec3, b: Vec3) -> u128 {
-    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter().fold(0u128, |sum, (a, b)| {
-        let delta = u128::from(a.to_bits().abs_diff(b.to_bits()));
-        sum.saturating_add(delta * delta)
-    })
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Flag {
@@ -104,7 +97,7 @@ impl Sim {
             let flag = self.match_flags[index];
             if self.victory.is_eliminated(flag.owner) { continue; }
             let Some(unit) = self.units.get(flag.id).filter(|u| !u.flags.contains(UnitFlags::DYING)) else {
-                self.eliminate_flag_fleet(flag.owner);
+                self.eliminate_objective_fleet(flag.owner);
                 continue;
             };
             let position = unit.pos;
@@ -154,18 +147,9 @@ impl Sim {
                 .filter(|&owner| !teams.confirmed_ally(flag.owner, owner));
             if let Some(by) = enemy_base {
                 self.events.push(SimEvent::FlagCaptured { owner: flag.owner, by });
-                self.eliminate_flag_fleet(flag.owner);
+                self.eliminate_objective_fleet(flag.owner);
             }
         }
     }
 
-    fn eliminate_flag_fleet(&mut self, player: PlayerId) {
-        let fleet: Vec<_> = self.units.iter().filter(|u| {
-            u.owner == player && matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-        }).map(|u| u.id).collect();
-        for id in fleet {
-            self.despawn(id, None);
-        }
-        self.victory.eliminate(player, &mut self.events);
-    }
 }

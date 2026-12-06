@@ -17,7 +17,15 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use crate::view::{UnitFlags, UnitView};
 
-/// Owner of things no player owns (moons, props). Not a player slot, so
+/// Squared distance in raw fixed-point units, saturating beyond the representable range.
+pub(crate) fn distance_squared(a: Vec3, b: Vec3) -> u128 {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter().fold(0u128, |sum, (a, b)| {
+        let delta = u128::from(a.to_bits().abs_diff(b.to_bits()));
+        sum.saturating_add(delta * delta)
+    })
+}
+
+/// Owner of things no player owns (moons, props).
 /// [`PlayerId::is_player`] is false; nobody may order them.
 pub const NEUTRAL: PlayerId = PlayerId(253);
 

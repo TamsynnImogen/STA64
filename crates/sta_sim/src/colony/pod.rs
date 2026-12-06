@@ -125,7 +125,7 @@ fn slow_fraction(clearance: Fixed, range: Fixed) -> Fixed {
 }
 
 /// Maximum crew from the planet's current civilian-population band (native Planet::SetPopulation).
-fn garrison_limit(population: Fixed, rules: &PopulationRules) -> Fixed {
+pub(super) fn garrison_limit(population: Fixed, rules: &PopulationRules) -> Fixed {
     let max = if population <= Fixed::ZERO {
         0
     } else if population < Fixed::ONE {
@@ -206,13 +206,8 @@ impl Sim {
             self.colonies.flights.remove_pods(ship);
             return;
         }
-        if let Some([crew, _]) = self.units.get(ship).and_then(|unit| unit.crew)
-            && let Some(planet) = self.units.get_mut(planet)
-        {
-            let max = garrison_limit(self.colonies.row(planet.id).map_or(Fixed::ZERO, |row| row.population), rules);
-            let now = planet.crew.map_or(Fixed::ZERO, |[now, _]| now);
-            let value = Fixed::from_bits(now.to_bits().saturating_add(crew.to_bits()));
-            planet.crew = Some([value.max(Fixed::ZERO).min(max), max]);
+        if let Some([crew, _]) = self.units.get(ship).and_then(|unit| unit.crew) {
+            self.add_planet_garrison(planet, crew, rules);
         }
         if clearance <= Fixed::ZERO {
             self.retire(ship);

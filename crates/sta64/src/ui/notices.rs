@@ -336,7 +336,9 @@ fn events_to_notices(
     };
     for m in events.read() {
         let me = link.player();
-        let flag_notice = match m.0 {
+        let objective_notice = match m.0 {
+            SimEvent::DefendedPlanetLost { owner } if owner == me =>
+                Some((Severity::Bad, "EVENTS_FAILED_DEFEND_PLANET", "You have failed to defend your planet.")),
             SimEvent::FlagCaptured { owner, .. } if owner == me =>
                 Some((Severity::Bad, "EVENTS_FLAG_CAPTURED", "Your flag was captured!")),
             SimEvent::FlagCaptured { by, .. } if by == me =>
@@ -355,7 +357,7 @@ fn events_to_notices(
                 Some((Severity::Warn, "EVENTS_FLAG_DROPPED_ENEMY", "You dropped an enemy flag.")),
             _ => None,
         };
-        if let Some((severity, key, fallback)) = flag_notice {
+        if let Some((severity, key, fallback)) = objective_notice {
             let text = strings.as_deref().map(|table| table.game_text(key))
                 .filter(|text| *text != key).unwrap_or(fallback);
             out.write(Notice::new(severity, text));

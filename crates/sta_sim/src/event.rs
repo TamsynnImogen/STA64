@@ -127,6 +127,8 @@ pub enum SimEvent {
     FlagTowChanged { owner: PlayerId, tug: PlayerId, towing: bool },
     /// An owner's nearby craft recalled its unattended flag.
     FlagRecovered { owner: PlayerId },
+    /// A Defend Planet seat lost its assigned colony.
+    DefendedPlanetLost { owner: PlayerId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

@@ -102,6 +102,7 @@ pub use start_effects::unsupported as unsupported_start_lifecycle;
 pub mod tech;
 pub mod victory;
 mod capture_flag;
+mod defend_planet;
 pub mod view;
 pub mod world;
 mod wormholes;
@@ -208,6 +209,7 @@ pub struct Sim {
     collect_latinum: Option<victory::CollectLatinum>,
     match_flags: Vec<capture_flag::Flag>,
     planet_majority: Option<victory::PlanetMajority>,
+    defended_planets: Vec<(PlayerId, Option<EntityId>)>,
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
     specials: specials::Specials,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
@@ -311,6 +313,7 @@ impl Sim {
             collect_latinum: None,
             match_flags: Vec::new(),
             planet_majority: None,
+            defended_planets: Vec::new(),
             specials: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -844,6 +847,7 @@ impl Sim {
         self.constrain_targets();
         self.refresh_ship_upgrades();
         self.step_match_flags();
+        self.step_defended_planets();
         self.check_collect_latinum();
         self.check_planet_majority();
         self.end_tick()
@@ -977,7 +981,7 @@ impl Sim {
             }
         }
         let construction_counts = construction_counts.into_iter().collect();
-        let mut view = WorldView { mission_cargo: self.mission_cargo_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), planet_majority: self.planet_majority.clone(), visibility, scanned, sensor_range_overrides, perceived_owners, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
+        let mut view = WorldView { mission_cargo: self.mission_cargo_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), visibility, scanned, sensor_range_overrides, perceived_owners, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref()), warp_rows: self.warp_rows(), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions) };
         self.to_view_time(&mut view);
         view
     }
@@ -1042,6 +1046,7 @@ impl Sim {
             mode.hash_into(&mut h);
         }
         self.hash_match_flags(&mut h);
+        self.hash_defended_planets(&mut h);
         if let Some(mode) = &self.planet_majority {
             mode.hash_into(&mut h);
         }

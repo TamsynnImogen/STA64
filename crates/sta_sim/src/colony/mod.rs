@@ -485,6 +485,15 @@ fn alive(e: &Entity) -> bool {
 }
 
 impl Sim {
+    pub(crate) fn add_planet_garrison(&mut self, planet: EntityId, crew: Fixed, rules: &PopulationRules) {
+        if let Some(planet) = self.units.get_mut(planet) {
+            let max = pod::garrison_limit(self.colonies.row(planet.id).map_or(Fixed::ZERO, |row| row.population), rules);
+            let now = planet.crew.map_or(Fixed::ZERO, |[now, _]| now);
+            let value = Fixed::from_bits(now.to_bits().saturating_add(crew.to_bits()));
+            planet.crew = Some([value.max(Fixed::ZERO).min(max), max]);
+        }
+    }
+
     pub(crate) fn beam_colony_orders<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = EntityId> + 'a {
         self.colonies.ships.keys().copied().filter(move |&id| {
             self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| can_cleanse(db, def))
@@ -714,7 +723,7 @@ impl Sim {
     /// order given under another relation (enemy, ally, neutral) ends (read from
     /// the executable, static; measured on stock Armada II for the neutralized
     /// planet: ordered and automatic fire stop).
-    fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
+    pub(crate) fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
         let relations = |sim: &Sim| -> Vec<(EntityId, (bool, bool))> {
             let Some(seen) = sim.perceived_owner(planet) else { return Vec::new() };
             let teams = Diplomacy::new(&sim.players, &sim.relations);

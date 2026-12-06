@@ -84,6 +84,7 @@ pub enum MapObjective {
     CollectLatinum { goal: Fixed },
     CaptureTheFlag,
     ColonizePlanets,
+    DefendPlanet,
 }
 
 /// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
@@ -523,6 +524,8 @@ impl MapDef {
                 map.objective = MapObjective::CaptureTheFlag;
             } else if kind.eq_ignore_ascii_case("mp-colonize_planets") {
                 map.objective = MapObjective::ColonizePlanets;
+            } else if kind.eq_ignore_ascii_case("mp-defend_planet") {
+                map.objective = MapObjective::DefendPlanet;
             }
         }
 

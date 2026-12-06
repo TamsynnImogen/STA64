@@ -217,6 +217,16 @@ impl crate::Sim {
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
     }
 
+    pub(crate) fn eliminate_objective_fleet(&mut self, player: PlayerId) {
+        let fleet: Vec<_> = self.units.iter().filter(|u| {
+            u.owner == player && matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+        }).map(|u| u.id).collect();
+        for id in fleet {
+            self.despawn(id, None);
+        }
+        self.victory.eliminate(player, &mut self.events);
+    }
+
     pub(crate) fn init_planet_majority(&mut self, setup: &crate::setup::GameSetup) {
         if setup.content.profile() == sta_content::Profile::Sta2Classic
             && setup.map.objective == sta_content::MapObjective::ColonizePlanets

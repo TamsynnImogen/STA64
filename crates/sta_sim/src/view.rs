@@ -45,6 +45,9 @@ pub struct WorldView {
     /// The stock Colonize Planets objective and the result once decided.
     #[serde(default)]
     pub planet_majority: Option<crate::victory::PlanetMajority>,
+    /// Defend Planet objectives, in ascending seat order. A start may have no suitable planet.
+    #[serde(default)]
+    pub defended_planets: Vec<(PlayerId, Option<EntityId>)>,
     /// Construction counts for XML technology limits, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,

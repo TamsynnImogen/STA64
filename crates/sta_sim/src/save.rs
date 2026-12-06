@@ -381,6 +381,9 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if map.objective != sta_content::MapObjective::ColonizePlanets && sim.planet_majority.is_some() {
         return bad("the map has no Colonize Planets rule");
     }
+    if map.objective != sta_content::MapObjective::DefendPlanet && !sim.defended_planets.is_empty() {
+        return bad("the map has no Defend Planet rule");
+    }
     Ok(())
 }
 
