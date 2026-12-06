@@ -60,13 +60,14 @@ const CRITICAL_DAMAGE: f64 = 100_000.0;
 
 /// Void orders and setters of an object (all `void` in the executable's
 /// `ScriptInterface`, first parameter the object's handle) that wait for a
-/// pending `BuildObject` handle. Queries, presentation calls and calls on a
-/// team or a resource are not held.
+/// pending `BuildObject` handle. Camera calls that take a handle wait as well.
 const DEFERRED_ON_PENDING: &[&str] = &[
     "AI_Attack",
     "AllowAsTarget",
     "Attack",
     "ButItCanBeDerelicted",
+    "CenterCamera",
+    "CineractiveShot",
     "Cloak",
     "Colonize",
     "CraftCanRecrew",
@@ -127,6 +128,11 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "StuffIntoWormhole",
     "TransferFlag",
 ];
+
+fn camera_sequence(name: &str) -> bool {
+    matches!(name, "CenterCamera" | "CineractiveShot" | "CineractiveCameraOffset"
+        | "CineractiveConstantSpeed" | "SetCameraZoom" | "CineractiveStart" | "CineractiveEnd")
+}
 
 /// A call held until the handles it names are built.
 struct Deferred {
@@ -945,14 +951,18 @@ fn replay(st: &St) {
     let held = std::mem::take(&mut st.borrow_mut().deferred);
     let mut waiting: Vec<Deferred> = Vec::new();
     for d in held {
+        let camera = camera_sequence(&d.name);
         let (pending, failed) = {
             let s = st.borrow();
             (d.args.iter().any(|v| s.is_pending(v)), d.args.iter().any(|v| s.is_failed(v)))
         };
-        if pending {
+        if pending || camera && waiting.iter().any(|call| camera_sequence(&call.name)) {
             waiting.push(d);
-        } else if !failed {
-            let args: MultiValue = d.args.iter().cloned().map(|v| st.borrow().translate(v)).collect();
+        } else if !failed || camera {
+            let args: MultiValue = d.args.into_iter().map(|v| {
+                let s = st.borrow();
+                if camera && s.is_failed(&v) { Value::Integer(0) } else { s.translate(v) }
+            }).collect();
             if let Err(e) = d.inner.call::<MultiValue>(args) {
                 let ctx = st.borrow().ctx.clone();
                 if let Some(ctx) = ctx {
@@ -990,6 +1000,7 @@ pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
     for (name, inner) in entries {
         let st = st.clone();
         let defers = DEFERRED_ON_PENDING.contains(&name.as_str());
+        let camera = camera_sequence(&name);
         let label = name.clone();
         // Script orders do nothing on a craft without the special-forces flag (LUA-28). The gate
         // sits inside the held-call wrapper, so a held order meets it when it is replayed.
@@ -1000,7 +1011,12 @@ pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
         table.set(
             name,
             lua.create_function(move |_, args: MultiValue| {
-                if defers && args.iter().any(|v| st.borrow().is_pending(v)) {
+                let wait = {
+                    let s = st.borrow();
+                    (defers && args.iter().any(|v| s.is_pending(v)))
+                        || (camera && s.deferred.iter().any(|call| camera_sequence(&call.name)))
+                };
+                if wait {
                     let args: Vec<Value> = args.into_iter().collect();
                     // `SetSpecialForcesFlag` returns the handle it was given.
                     let echo = if label == "SetSpecialForcesFlag" { args.first().cloned() } else { None };

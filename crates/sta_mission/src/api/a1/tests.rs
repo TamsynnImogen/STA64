@@ -400,12 +400,14 @@ fn mine_targets_a_freighter_and_keeps_the_null_target() {
 }
 
 #[test]
-fn absent_camera_point_and_unit_edits_queue_nothing() {
+fn absent_camera_endpoints_reset_completion_and_absent_unit_edits_are_ignored() {
     let s = scene();
     let (_, commands) = run(&s, "A1.PointAt(a, 0); A1.PointAt(0, 'P'); \
         A1.CineractiveShot(a, 0); A1.CineractiveShot('P', 1, 0); \
         A1.SetRealTeam(0, 1); A1.SetRedAlert(0); A1.SetShieldPercent(0, 0.5)");
-    assert!(commands.is_empty(), "{commands:?}");
+    let shot = call("CineractiveShot", vec![Arg::Entity(EntityId::NONE)]);
+    assert_eq!(presented(&commands), vec![shot.clone(), shot]);
+    assert_eq!(commands.len(), 2, "{commands:?}");
 }
 
 #[test]

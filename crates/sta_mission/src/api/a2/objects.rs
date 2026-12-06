@@ -6,7 +6,7 @@ use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, Order};
 use sta_sim::world::EntityKind;
 
-use crate::api::{PENDING_TOKEN_BASE, Shared, pos_f64, vector};
+use crate::api::{PENDING_TOKEN_BASE, Shared, entity_action::EntityAction, entity_ref::EntityRef, pos_f64, spawn, vector};
 
 pub(super) fn integer(name: &str, value: &Value) -> mlua::Result<u32> {
     let n = match value {
@@ -28,6 +28,16 @@ pub(super) fn handle(name: &str, args: &MultiValue, arity: usize) -> mlua::Resul
         )));
     }
     Ok(EntityId(integer(name, &args[0])?))
+}
+
+/// Converted script arrays may use nil or a negative signed handle for no object.
+pub(super) fn nullable_handle(name: &str, value: &Value) -> mlua::Result<EntityId> {
+    match value {
+        Value::Nil => Ok(EntityId::NONE),
+        Value::Integer(n) if (i64::from(i32::MIN)..0).contains(n) => Ok(EntityId::NONE),
+        Value::Number(n) if (-2_147_483_648.0..0.0).contains(n) && n.fract() == 0.0 => Ok(EntityId::NONE),
+        _ => integer(name, value).map(EntityId),
+    }
 }
 
 pub(super) fn live(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<()> {
@@ -76,8 +86,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         "Exists",
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("Exists", &args, 1)?;
-            c.borrow().note_query(id, "Exists");
-            Ok(c.borrow().unit(id).is_some())
+            let c = c.borrow();
+            c.note_query(id, "Exists");
+            Ok(c.unit(id).is_some() && !spawn::is_killed(&c, id))
         })?,
     )?;
 
@@ -86,8 +97,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         "DoesNotExist",
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("DoesNotExist", &args, 1)?;
-            c.borrow().note_query(id, "DoesNotExist");
-            Ok(c.borrow().unit(id).is_none())
+            let c = c.borrow();
+            c.note_query(id, "DoesNotExist");
+            Ok(c.unit(id).is_none() || spawn::is_killed(&c, id))
         })?,
     )?;
 
@@ -96,8 +108,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         "IsAlive",
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("IsAlive", &args, 1)?;
-            c.borrow().note_query(id, "IsAlive");
-            Ok(c.borrow().alive(id).is_some())
+            let c = c.borrow();
+            c.note_query(id, "IsAlive");
+            Ok(c.alive(id).is_some() && !spawn::is_killed(&c, id))
         })?,
     )?;
 
@@ -137,9 +150,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set(
         "RemoveObject",
         lua.create_function(move |_, args: MultiValue| {
-            let id = handle("RemoveObject", &args, 1)?;
-            live(&c, "RemoveObject", id)?;
-            c.borrow_mut().edit(Edit::Remove(id));
+            super::native_camera::arity("RemoveObject", &args, 1)?;
+            let id = nullable_handle("RemoveObject", &args[0])?;
+            let mut c = c.borrow_mut();
+            if c.unit(id).is_none() {
+                return c.dead_handle("A2", "RemoveObject", id);
+            }
+            if !spawn::is_killed(&c, id) && !spawn::queue_action(&mut c, EntityRef::Existing(id), EntityAction::Remove) {
+                return Err(mlua::Error::runtime("A2.RemoveObject: the removal could not be queued"));
+            }
             Ok(())
         })?,
     )?;
