@@ -99,6 +99,7 @@ fn action_label(action: Action) -> String {
         Action::GridToggle => tr("Cycle map grid (with reveal modifier)"),
         Action::ToggleTactical => tr("Toggle cinematic view"),
         Action::MoveModeModifier => tr("Move-mode modifier"),
+        Action::BuildMenu => tr("Build menu"),
     }
 }
 

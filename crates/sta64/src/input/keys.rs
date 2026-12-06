@@ -76,10 +76,12 @@ pub enum Action {
     /// Held while giving a group move order to flip between formation and group move
     /// (ADR 0011 G4; `Input.map` binds `control` to Control in all four games).
     MoveModeModifier,
+    /// Show or leave the build page (stock `toggle_build`, B in every game).
+    BuildMenu,
 }
 
 impl Action {
-    pub const ALL: [Action; 41] = [
+    pub const ALL: [Action; 42] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -121,6 +123,7 @@ impl Action {
         Action::Transport,
         Action::Colonize,
         Action::Decommission,
+        Action::BuildMenu,
     ];
 
     pub fn name(self) -> String {
@@ -158,6 +161,7 @@ impl Action {
             Action::GridToggle => "grid_toggle".into(),
             Action::ToggleTactical => "toggle_tactical".into(),
             Action::MoveModeModifier => "move_mode_modifier".into(),
+            Action::BuildMenu => "build_menu".into(),
         }
     }
 
@@ -236,6 +240,7 @@ impl Default for KeyBindings {
         m.insert(Action::GridToggle, vec![KeyCode::KeyG]);
         m.insert(Action::ToggleTactical, vec![KeyCode::CapsLock]);
         m.insert(Action::MoveModeModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
+        m.insert(Action::BuildMenu, vec![KeyCode::KeyB]);
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
@@ -427,11 +432,11 @@ mod tests {
 
     #[test]
     fn legacy_settings_conflicts_release_the_order_keys() {
-        let mut bindings = KeyBindings::from_text("point_defence = KeyP\nselect_type = KeyT\nstop = KeyB\n");
+        let mut bindings = KeyBindings::from_text("point_defence = KeyP\nselect_type = KeyT\nstop = KeyJ\n");
         assert_eq!(bindings.restore_conflicting_defaults().len(), 2);
         assert_eq!(bindings.keys(Action::PointDefence), [KeyCode::KeyO]);
         assert_eq!(bindings.keys(Action::SelectType), [KeyCode::KeyY]);
-        assert_eq!(bindings.keys(Action::Stop), [KeyCode::KeyB]);
+        assert_eq!(bindings.keys(Action::Stop), [KeyCode::KeyJ]);
     }
 
     #[test]
@@ -543,5 +548,19 @@ mod tests {
         );
         b.rebind(Action::MoveModeModifier, KeyCode::KeyM);
         assert_eq!(KeyBindings::from_text(&b.to_text()).keys(Action::MoveModeModifier), [KeyCode::KeyM]);
+    }
+
+    #[test]
+    fn the_build_menu_key_defaults_to_b_and_survives_settings_text() {
+        let mut b = KeyBindings::default();
+        assert_eq!(b.keys(Action::BuildMenu), [KeyCode::KeyB]);
+        assert_eq!(Action::from_name("build_menu"), Some(Action::BuildMenu));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyB);
+        for profile in PROFILES {
+            assert!(b.game_just_pressed(Action::BuildMenu, profile, &keys));
+        }
+        b.rebind(Action::BuildMenu, KeyCode::KeyQ);
+        assert_eq!(KeyBindings::from_text(&b.to_text()), b);
     }
 }

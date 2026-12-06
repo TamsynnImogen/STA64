@@ -59,7 +59,9 @@ pub fn order(
         queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop });
     }
-    let form = Action::ALL.into_iter().find_map(|a| match a {
+    // The build page owns the function keys: an item's key must not also set a formation.
+    let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
+    let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
         Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) => Some(kind),
         _ => None,
     });
