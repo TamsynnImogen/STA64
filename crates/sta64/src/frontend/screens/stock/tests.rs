@@ -716,6 +716,23 @@ fn main_menu_uses_active_mod_display_name_and_wraps_long_names() {
 }
 
 #[test]
+fn stock_look_keeps_label_case_and_moves_the_mod_manager_under_options() {
+    use crate::ui::sprite_font::SpriteText;
+
+    let mut app = app();
+    app.world_mut().resource_mut::<Theme>().caps_buttons = false;
+    settle(&mut app);
+    assert!(!placed(&mut app).iter().any(|(s, _)| *s == Slot::MainMods), "no Mod manager on the stock main menu");
+    let single = placed(&mut app).into_iter().find(|(s, _)| *s == Slot::MainSinglePlayer).unwrap().1;
+    let label = app.world().get::<Children>(single).unwrap().iter().find(|e| app.world().get::<main_menu::MainMenuLabel>(*e).is_some()).unwrap();
+    assert_eq!(app.world().get::<SpriteText>(label).unwrap().text, "Single player");
+
+    go(&mut app, Screen::Settings);
+    press(&mut app, Act::PickMod);
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::ModSelect, "reachable from Options");
+}
+
+#[test]
 fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
     use crate::ui::sprite_font::SpriteText;
     use crate::ui::theme::{KitFocus, focus_order, move_focus};
