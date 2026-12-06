@@ -64,9 +64,9 @@
 //! automatically and an ordered attack on it fires nothing (the order stays).
 //! It is still seen: target choice, orders and the view keep it (measured: the
 //! original's visibility mask keeps it). A unit inside fires out as usual when
-//! its own weapons are on. Shots and beams already under way when the target
-//! goes in are not stopped (not measured). Whether the original draws a hidden
-//! unit for outside players is not measured; the client draws it.
+//! its own weapons are on. A stock torpedo loses its target when the target
+//! enters cover from an active shooter. Whether the original draws a hidden unit
+//! for outside players is not measured; the client draws it.
 //!
 //! Shields after leaving, Armada II family: see [`shields`] (snapshot format 39).
 //!

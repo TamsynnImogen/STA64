@@ -292,7 +292,7 @@ impl Profile {
                 ..off
             },
             // A1: its own class labels, health model, officers and destruction sequence.
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ..off },
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, ..off },
         }
     }
 
@@ -973,7 +973,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "dying_phase"]);
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "dying_phase", "ordnance_flight"]);
     }
 
     #[test]

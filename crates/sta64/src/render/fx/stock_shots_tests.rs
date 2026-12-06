@@ -429,6 +429,7 @@ impl Shielded {
                 target: EntityId(2),
                 pos: sta_sim::Vec3 { x: f(x), y: Fixed::ZERO, z: f(z) },
                 heading: (Fixed::from_f64(heading.x as f64), Fixed::from_f64(heading.z as f64)),
+                heading_y: Fixed::ZERO,
             });
         }
         rows.sort_by_key(|r| r.id);

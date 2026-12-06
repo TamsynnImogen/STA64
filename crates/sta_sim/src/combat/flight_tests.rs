@@ -308,6 +308,115 @@ fn a_torpedo_with_no_life_flies_as_without_the_switch() {
     g.until_hit();
 }
 
+fn stock_torpedo(profile: sta_content::Profile, seek: f64, target: Vec3) -> Game {
+    let mut torpedo = WeaponDef::new("test_torpedo", "photontorpedo", WeaponKind::Projectile);
+    torpedo.shot_speed = Fixed::from_int(300);
+    torpedo.range = Fixed::from_int(900);
+    torpedo.damage = Fixed::from_int(50);
+    torpedo.refire = RELOAD;
+    torpedo.base.seek_time = Some(Fixed::from_f64(seek));
+    let mut ship = sta_content::UnitDef::new("fx_torper", "craft");
+    ship.hull = Fixed::from_int(500);
+    ship.sensor = Fixed::from_int(1500);
+    let mut defender = ship.clone();
+    defender.odf = "test_target".into();
+    ship.hardpoints.push(Hardpoint { weapon: DefRef::new("test_torpedo"), node: "root".into(), arc: None });
+    let mut features = profile.features();
+    features.weapon_shot_timing = false;
+    features.start_fire_hold = false;
+    let db = ContentDb::builder().profile(profile).features(features)
+        .weapon(torpedo).unit(ship).unit(defender).build().unwrap();
+    game_at(Arc::new(db), "test_target", target)
+}
+
+#[test]
+fn stock_torpedoes_bank_and_keep_the_seek_window_when_life_is_omitted() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let target = Vec3::from_f32([2000.0, 20.0, 2030.0]);
+        let mut g = stock_torpedo(profile, 0.3, target);
+        g.until_fired();
+        g.run(5);
+        let first = g.sim.view().shot_rows[0];
+        assert!(first.pos.y > Fixed::ZERO && first.heading_y > Fixed::ZERO, "{profile:?} {first:?}");
+        assert!(g.hits.is_empty(), "{profile:?} still seeking");
+        let mut restored = Sim::from_snapshot(&g.sim.snapshot(), Some(g.db.clone())).unwrap();
+        assert_eq!(restored.view().shot_rows[0], first);
+        g.run(20);
+        for _ in 0..20 {
+            restored.step(&[]);
+        }
+        assert_eq!(g.sim.digest(), restored.digest());
+        assert_eq!(g.hits.len(), 1, "{profile:?} {:?}", g.hits);
+    }
+}
+
+#[test]
+fn stock_torpedo_drops_hidden_nebula_target_without_reacquiring_it() {
+    use crate::command::Edit;
+    for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
+        let mut g = stock_torpedo(profile, 0.0, v(2000, 2400));
+        g.until_fired();
+        let hide = Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Hidden(g.target, true)) };
+        g.step_with(&[hide]);
+        assert_eq!(g.sim.view().shot_rows[0].target, g.target, "drawing visibility preserves the lock");
+        let mut weapons = g.sim.weapons.clone();
+        weapons.set_hidden(vec![g.target]);
+        let mut events = Vec::new();
+        weapons.step(g.sim.clock, &g.sim.units, &g.db, &[(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))], &mut events);
+        assert_eq!(weapons.shot_rows()[0].target, EntityId::NONE);
+        weapons.set_hidden(Vec::new());
+        weapons.step(g.sim.clock + 1, &g.sim.units, &g.db, &[(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))], &mut events);
+        assert_eq!(weapons.shot_rows()[0].target, EntityId::NONE);
+    }
+}
+
+#[test]
+fn installed_stock_torpedo_leaves_the_authored_muzzle_and_climbs() {
+    use sta_content::Profile;
+    for (variable, profile) in [("STA64_TEST_A1_INSTALL", Profile::Sta1Classic), ("STA64_TEST_A2_STOCK_INSTALL", Profile::Sta2Classic)] {
+        let Ok(root) = std::env::var(variable) else { continue };
+        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        assert_eq!(db.profile(), profile);
+        let db = Arc::new(db);
+        let (ship, weapon, offset) = ["fcruise1", "fbattle", "fcruise2"].into_iter()
+            .filter_map(|name| db.key(name).and_then(|id| db.unit(id)))
+            .find_map(|d| d.torpedo_origins.iter().find_map(|&(mount, at)| {
+                let weapon = db.weapon(d.hardpoints[mount].weapon.key)?;
+                (weapon.range >= Fixed::from_int(250) && weapon.shot_speed > Fixed::ZERO).then_some((d, weapon, at))
+            })).expect("stock Federation ship with a resolved torpedo muzzle");
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: ship.race.clone(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()),
+            content: db.clone(), players: vec![seat(1), seat(2)], options: GameOptions::default() });
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let shooter = sim.spawn_def(ship.key, PlayerId(1), v(2000, 2000), ahead).unwrap();
+        let target = sim.spawn_def(ship.key, PlayerId(2), Vec3 {
+            y: Fixed::from_int(80), z: Fixed::from_int(2000) + weapon.range / Fixed::from_int(2), ..v(2000, 2000)
+        }, ahead).unwrap();
+        let order = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+        let first = (0..720).find_map(|tick| {
+            let out = sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] });
+            let shot = out.view.shot_rows.iter().find(|s| s.shooter == shooter && s.target == target && s.weapon == weapon.key)?;
+            let craft = out.view.unit(shooter).unwrap();
+            let offset_world = crate::group::rotate_offset(offset, craft.heading);
+            let muzzle = Vec3 { x: craft.pos.x + offset_world.x, y: craft.pos.y + offset_world.y, z: craft.pos.z + offset_world.z };
+            assert_eq!(shot.pos, muzzle, "{profile:?} {}", weapon.odf);
+            assert!(shot.heading_y > Fixed::ZERO);
+            Some(shot.id)
+        }).expect("installed torpedo fired");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        assert!((0..240).any(|_| {
+            let out = sim.step(&[]);
+            assert_eq!(out.view.digest, restored.step(&[]).view.digest);
+            out.events.iter().any(|e| matches!(e, SimEvent::Hit { target: on, by, weapon: w, .. }
+                if *on == target && *by == shooter && *w == weapon.key))
+        }), "{profile:?} {} torpedo {first} never hit", weapon.odf);
+        eprintln!("{profile:?} {} fired {} from its SOD muzzle", ship.odf, weapon.odf);
+    }
+}
+
 #[test]
 fn the_turn_rate_defaults_to_a_named_constant_and_the_switch_digests_only_the_keys_it_reads() {
     // the keys enter the content hash for a torpedo under the switch only

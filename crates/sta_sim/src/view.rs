@@ -180,8 +180,10 @@ pub struct ShotRow {
     pub target: EntityId,
     /// Where the shot is now (the sim's own place: it leaves its shooter's centre).
     pub pos: Vec3,
-    /// A unit vector in the ground plane: the way it is flying.
+    /// X and Z components of the flight direction.
     pub heading: (Fixed, Fixed),
+    /// Vertical component of the flight direction.
+    pub heading_y: Fixed,
 }
 
 /// A beam whose life has not ended: the sim still holds it, and applies its damage on tick `ends`

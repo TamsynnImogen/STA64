@@ -174,5 +174,5 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
     assert_eq!(sim.digest(), PINNED, "{:#x}", sim.digest());
 }
 
-/// The authored content includes Armada I's default death phase in its digest.
-const PINNED: u64 = 0x1e8a_49bf_86ee_9128;
+/// The authored content includes the Armada I profile's gameplay defaults.
+const PINNED: u64 = 0xb8aa_e55c_f748_2379;

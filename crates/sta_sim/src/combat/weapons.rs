@@ -544,23 +544,36 @@ impl Weapons {
         self.shots.iter().filter_map(|s| s.flight.map(|f| (s.id, f))).collect()
     }
 
+    pub(crate) fn flight_heading_y_rec(&self) -> Vec<(u32, Fixed)> {
+        self.shots.iter().filter_map(|s| s.flight.filter(|f| f.heading_y != Fixed::ZERO).map(|f| (s.id, f.heading_y))).collect()
+    }
+
     /// Puts back the flights a snapshot taken at `tick` held; `false` (a corrupt record) when the ids do not
     /// ascend, a row names a shot that is not in flight, a shot whose weapon does not fly this way (its switch is
     /// off, or it is not a torpedo with a `lifeSpan`), or a flight no live game could have made (see
     /// `flight::plausible`).
-    pub(crate) fn set_flights(&mut self, db: Option<&ContentDb>, rows: Vec<(u32, super::flight::Flight)>, tick: u64) -> bool {
-        if rows.windows(2).any(|w| w[0].0 >= w[1].0) {
+    pub(crate) fn set_flights(&mut self, db: Option<&ContentDb>, rows: Vec<(u32, super::flight::Flight)>, height: Vec<(u32, Fixed)>, tick: u64) -> bool {
+        if rows.windows(2).any(|w| w[0].0 >= w[1].0)
+            || height.windows(2).any(|w| w[0].0 >= w[1].0)
+            || !height.is_empty() && !db.is_some_and(|d| super::flight::stock(d.profile()))
+        {
             return false;
         }
-        for (id, f) in rows {
+        let mut height = height.into_iter().peekable();
+        for (id, mut f) in rows {
             let Some(s) = self.shots.iter_mut().find(|s| s.id == id) else { return false };
-            let life = db.and_then(|db| db.weapon(s.weapon).and_then(|w| super::flight::life_ticks(db.weapon_features(w), w)));
+            if let Some(&(which, y)) = height.peek() && which == id {
+                if y == Fixed::ZERO { return false; }
+                f.heading_y = y;
+                height.next();
+            }
+            let life = db.and_then(|db| db.weapon(s.weapon).and_then(|w| super::flight::life_ticks(db.profile(), db.weapon_features(w), w)));
             if !life.is_some_and(|life| super::flight::plausible(&f, tick, life)) {
                 return false;
             }
             s.flight = Some(f);
         }
-        true
+        height.next().is_none()
     }
 
     /// A snapshot from before shots had a flight: each shot that would fly this way gets one, its heading toward
@@ -568,7 +581,7 @@ impl Weapons {
     pub(crate) fn adopt_flights(&mut self, db: &ContentDb, units: &Entities, tick: u64) {
         for s in &mut self.shots {
             let Some(w) = db.weapon(s.weapon) else { continue };
-            s.flight = super::flight::adopt(db.weapon_features(w), w, s.pos, units.get(s.target), tick);
+            s.flight = super::flight::adopt(db.profile(), db.weapon_features(w), w, s.pos, units.get(s.target), tick);
         }
     }
 
@@ -588,7 +601,10 @@ impl Weapons {
     pub(crate) fn shot_rows(&self) -> Vec<crate::view::ShotRow> {
         self.shots
             .iter()
-            .filter_map(|s| s.flight.map(|f| crate::view::ShotRow { id: s.id, shooter: s.shooter, weapon: s.weapon, target: s.target, pos: s.pos, heading: f.heading }))
+            .filter_map(|s| s.flight.map(|f| crate::view::ShotRow {
+                id: s.id, shooter: s.shooter, weapon: s.weapon, target: s.target, pos: s.pos,
+                heading: f.heading, heading_y: f.heading_y,
+            }))
             .collect()
     }
 
@@ -812,6 +828,10 @@ impl Weapons {
                 h.fixed(f.heading.0);
                 h.fixed(f.heading.1);
                 h.u64(f.ends);
+                if f.heading_y != Fixed::ZERO {
+                    h.str("ordnance_heading_y");
+                    h.fixed(f.heading_y);
+                }
             }
         }
         h.u64(self.next_shot as u64);
@@ -914,11 +934,19 @@ impl Weapons {
         let mut flying = Vec::with_capacity(self.shots.len());
         for mut s in std::mem::take(&mut self.shots) {
             if s.flight.is_some() {
-                let target = super::flight::valid(units, specials, db, s.target);
+                let mut target = super::flight::valid(units, specials, db, s.target);
+                if super::flight::stock(db.profile()) {
+                    let hidden_target = self.screened(s.shooter, s.target)
+                        && units.get(s.shooter).is_some_and(|u| !u.flags.contains(UnitFlags::DYING));
+                    if target.is_none() || hidden_target {
+                        s.target = EntityId::NONE;
+                        target = None;
+                    }
+                }
                 match super::flight::fly(db, tick, &mut s, target) {
                     super::flight::Fate::Gone => {}
                     super::flight::Fate::Flying => flying.push(s),
-                    super::flight::Fate::Hit => {
+                    super::flight::Fate::Hit(impact) => {
                         let Some(t) = target else { continue };
                         let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
                             ordnance_damage_multiplier(units, &upgrades, s.shooter)
@@ -935,7 +963,7 @@ impl Weapons {
                             facing: facing(t.heading, t.pos, s.pos),
                             shield: Fixed::ZERO,
                             hull: s.damage * multiplier,
-                            at: t.pos,
+                            at: impact,
                         });
                     }
                 }
@@ -1247,15 +1275,16 @@ impl Weapons {
                     if w.kind == WeaponKind::Projectile {
                         self.next_shot += 1;
                         let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
+                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick);
                         self.shots.push(Shot {
                             id: self.next_shot,
                             shooter: u.id,
                             weapon: w.key,
                             target: t.id,
-                            pos: u.pos,
+                            pos,
                             step,
                             damage,
-                            flight: super::flight::launch(features, w, u.heading, tick),
+                            flight,
                         });
                     } else if lands_at_end(features, w) {
                         self.beams.push(Beam {

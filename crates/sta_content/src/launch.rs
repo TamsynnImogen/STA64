@@ -218,6 +218,7 @@ pub fn attach<'a>(
     vfs: &sta_vfs::Vfs,
     units: impl Iterator<Item = &'a mut UnitDef>,
     gate_weapons: &std::collections::BTreeSet<String>,
+    torpedo_weapons: &std::collections::BTreeSet<String>,
     profile: Profile,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
@@ -225,8 +226,10 @@ pub fn attach<'a>(
     for u in units {
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
         let mine_target = profile == Profile::Sta2Classic && !u.stats.critical_target_hardpoints.is_empty();
+        let has_torpedo = u.hardpoints.iter().any(|hp| torpedo_weapons.contains(&hp.weapon.odf));
         u.mine_aim = None;
-        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight() && !has_generator && !mine_target {
+        u.torpedo_origins.clear();
+        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight() && !has_generator && !mine_target && !has_torpedo {
             continue;
         }
         let key = u
@@ -247,6 +250,15 @@ pub fn attach<'a>(
         if has_generator {
             let point = point_at(u, sod.as_ref(), Some("gate"));
             u.transwarp_gate = point.node.is_some().then_some(point);
+        }
+        if has_torpedo && let Some(sod) = sod.as_ref() {
+            u.torpedo_origins = u.hardpoints.iter().enumerate().filter_map(|(mount, hp)| {
+                if !torpedo_weapons.contains(&hp.weapon.odf) || hp.node.eq_ignore_ascii_case("root") {
+                    return None;
+                }
+                let local = Vec3::from_f32(sod.model_transform(sod.find(&hp.node)?).translation());
+                Some((mount, crate::repair_geometry::scale_position(local, u.scale)))
+            }).collect();
         }
         if mine_target && let Some(sod) = sod {
             u.mine_aim = mine_aim(u, sod);

@@ -144,7 +144,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 97 uses the dying and countdown records for stock destruction sequences.
 /// Format 98 digests stock mine shield geometry. Earlier snapshots load
 /// with the new geometry and retain their existing mine motion.
-pub const FORMAT_VERSION: u16 = 98;
+/// Format 99 stores the vertical heading of existing stock torpedoes.
+pub const FORMAT_VERSION: u16 = 99;
+const PRE_MISSILE_HEADING_Y_FORMAT: u16 = 98;
 const PRE_MINE_SHIELD_FORMAT: u16 = 97;
 const PRE_STOCK_DEATH_FORMAT: u16 = 96;
 const PRE_STOCK_COMBAT_FORMAT: u16 = 95;
@@ -276,7 +278,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -770,6 +772,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.subsystems.a1_remainder_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.black_hole_drift.to_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.a1.mine_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.flight_heading_y_rec()).expect("snapshot serialises"));
         out
     }
 
@@ -783,7 +786,8 @@ impl Sim {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format <= PRE_MINE_SHIELD_FORMAT && db.matches_pre_mine_shield_hash(saved)
+            format <= PRE_MISSILE_HEADING_Y_FORMAT && db.matches_pre_stock_missile_hash(saved)
+                || format <= PRE_MINE_SHIELD_FORMAT && db.matches_pre_mine_shield_hash(saved)
                 || format <= PRE_STOCK_DEATH_FORMAT && db.matches_pre_stock_death_hash(saved)
                 || format <= PRE_STOCK_COMBAT_FORMAT && db.matches_pre_stock_combat_hash(saved)
                 || format <= PRE_STOCK_MINE_FLIGHT_FORMAT && db.matches_pre_stock_mine_hash(saved)
@@ -1135,6 +1139,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (flight_heading_y, rest) = if format > PRE_MISSILE_HEADING_Y_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1273,7 +1282,7 @@ impl Sim {
             if let Some(db) = content.as_deref() {
                 weapons.adopt_flights(db, &units, clock);
             }
-        } else if !weapons.set_flights(content.as_deref(), flight_rows, clock) {
+        } else if !weapons.set_flights(content.as_deref(), flight_rows, flight_heading_y, clock) {
             return Err(corrupt("torpedo flights"));
         }
         let dying = crate::combat::dying::Dying::from_rows(dying_rows, clock, &units)
@@ -2053,10 +2062,11 @@ mod tests {
             SnapshotError::BadMagic
         );
         let mut b = bytes.clone();
-        b[4] = 99;
+        let future = FORMAT_VERSION + 1;
+        b[4..6].copy_from_slice(&future.to_le_bytes());
         assert_eq!(
             Sim::from_snapshot(&b, None).unwrap_err(),
-            SnapshotError::FormatVersion { found: 99 }
+            SnapshotError::FormatVersion { found: future }
         );
         let mut b = bytes.clone();
         b[6] ^= 0xff;

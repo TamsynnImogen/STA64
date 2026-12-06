@@ -1,12 +1,12 @@
 //! Stock anti-matter mine arming, detection and flight (static executable).
 
 use serde::{Deserialize, Serialize};
-use sta_content::def::ShieldGeometry;
 use sta_content::{A2Effect, ContentDb, Profile, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::Sim;
+use crate::combat::ordnance_motion::{difference, direction, dot, length, max_axis, shield_entry, steer, travel};
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -47,57 +47,6 @@ fn gravity(weapon: &WeaponDef) -> Option<(Fixed, Fixed)> {
         A2Effect::Stock(StockSpecial::GravityMine { fraction, radius }) => Some((fraction, radius)),
         _ => None,
     }
-}
-
-fn difference(to: Vec3, from: Vec3) -> Vec3 {
-    let sub = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_sub(b.to_bits()));
-    Vec3 { x: sub(to.x, from.x), y: sub(to.y, from.y), z: sub(to.z, from.z) }
-}
-
-fn length(v: Vec3) -> Fixed {
-    let sum = [v.x, v.y, v.z].into_iter()
-        .map(|axis| u128::from(axis.to_bits().unsigned_abs()).pow(2))
-        .fold(0, u128::saturating_add);
-    Fixed::from_bits(i64::try_from(sum.isqrt()).unwrap_or(i64::MAX))
-}
-
-fn direction(v: Vec3, len: Fixed) -> Vec3 {
-    Vec3 { x: v.x / len, y: v.y / len, z: v.z / len }
-}
-
-fn dot(a: Vec3, b: Vec3) -> Fixed {
-    a.x * b.x + a.y * b.y + a.z * b.z
-}
-
-/// Apply the steering limit to the total angle toward the aim in three dimensions.
-fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
-    let (cos, sin) = crate::kinematics::rotate_by((Fixed::ONE, Fixed::ZERO), limit);
-    let alignment = dot(heading, aim).clamp(-Fixed::ONE, Fixed::ONE);
-    if alignment >= cos {
-        return aim;
-    }
-    let side = Vec3 {
-        x: aim.x - heading.x * alignment,
-        y: aim.y - heading.y * alignment,
-        z: aim.z - heading.z * alignment,
-    };
-    let sideways = length(side);
-    let perpendicular = if sideways > Fixed::ZERO {
-        direction(side, sideways)
-    } else {
-        let side = if heading.x.abs() < Fixed::from_f64(0.9) {
-            Vec3 { x: Fixed::ZERO, y: heading.z, z: -heading.y }
-        } else {
-            Vec3 { x: -heading.z, y: Fixed::ZERO, z: heading.x }
-        };
-        direction(side, length(side))
-    };
-    let turned = Vec3 {
-        x: heading.x * cos + perpendicular.x * sin,
-        y: heading.y * cos + perpendicular.y * sin,
-        z: heading.z * cos + perpendicular.z * sin,
-    };
-    direction(turned, length(turned))
 }
 
 impl State {
@@ -253,81 +202,11 @@ impl Sim {
     }
 }
 
-fn max_axis(axes: Vec3) -> Fixed {
-    axes.x.max(axes.y).max(axes.z)
-}
-
-fn shield_entry(at: Vec3, shift: Vec3, target: &Entity, shield: ShieldGeometry) -> Option<Vec3> {
-    let (x, z) = target.heading;
-    let local = crate::group::rotate_offset(difference(at, target.pos), (-x, z));
-    let start = difference(local, shield.centre);
-    let ray = crate::group::rotate_offset(shift, (-x, z));
-    let end = Vec3 { x: start.x + ray.x, y: start.y + ray.y, z: start.z + ray.z };
-    let part = segment_ellipsoid_entry(start, end, shield.axes)?;
-    let hit = travel(shift, part);
-    Some(Vec3 { x: at.x + hit.x, y: at.y + hit.y, z: at.z + hit.z })
-}
-
-/// Intersect a segment with the entering surface. Clip to the axis-aligned
-/// box first so fixed-point sphere coordinates stay within [-1, 1].
-fn segment_ellipsoid_entry(start: Vec3, end: Vec3, axes: Vec3) -> Option<Fixed> {
-    if start == end {
-        return None;
-    }
-    let spans = [(start.x, end.x, axes.x), (start.y, end.y, axes.y), (start.z, end.z, axes.z)]
-        .map(|(a, b, r)| [a, b, r].map(|v| i128::from(v.to_bits())));
-    let mut lo = 0i128;
-    let mut hi = i128::from(Fixed::ONE.to_bits());
-    for [a, b, r] in spans {
-        if r <= 0 || a.min(b) > r || a.max(b) < -r {
-            return None;
-        }
-        if a.abs() > r {
-            lo = lo.max(((a.clamp(-r, r) - a) << 32) / (b - a));
-        }
-        if b.abs() > r {
-            hi = hi.min(((b.clamp(-r, r) - a) << 32) / (b - a));
-        }
-    }
-    if lo > hi {
-        return None;
-    }
-    let normalize = |part: i128| {
-        let [x, y, z] = spans.map(|[a, b, r]| {
-            let v = a + (((b - a) * part) >> 32);
-            Fixed::from_bits(((v.clamp(-r, r) << 32) / r) as i64)
-        });
-        Vec3 { x, y, z }
-    };
-    let a = normalize(lo);
-    let delta = difference(normalize(hi), a);
-    let span = length(delta);
-    let origin_sq = dot(a, a);
-    if span == Fixed::ZERO {
-        return (lo == hi && origin_sq == Fixed::ONE).then(|| Fixed::from_bits(lo as i64));
-    }
-    let approach = -dot(a, direction(delta, span));
-    let discriminant = Fixed::ONE - origin_sq + approach * approach;
-    if discriminant < Fixed::ZERO {
-        return None;
-    }
-    let entry = approach - discriminant.sqrt();
-    if entry < Fixed::ZERO || entry > span {
-        return None;
-    }
-    let lo = Fixed::from_bits(lo as i64);
-    let hi = Fixed::from_bits(hi as i64);
-    Some(lo + (hi - lo) * (entry / span))
-}
-
-fn travel(heading: Vec3, distance: Fixed) -> Vec3 {
-    Vec3 { x: heading.x * distance, y: heading.y * distance, z: heading.z * distance }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use sta_content::def::ShieldGeometry;
     use sta_content::{A1SpecialDef, DefRef, Hardpoint, MapDef, UnitDef, WeaponKind};
     use sta_core::{EntityId, PlayerId, TeamId};
 

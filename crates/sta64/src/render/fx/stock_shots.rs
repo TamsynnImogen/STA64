@@ -736,7 +736,7 @@ impl StockShots<'_, '_> {
             muzzle_flare,
             impact_flare,
             arrived: false,
-            flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.weapon_features(def), def),
+            flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def),
             bound: None,
             start_distance: 0.0,
             progress: 0.0,
@@ -990,10 +990,8 @@ pub(super) fn update_shots(
                 s.to = t;
             }
             let (pos, dir) = match s.bound {
-                // Where the sim holds the shot, with two corrections that fade in and out over its flight: it leaves the
-                // hardpoint, not the shooter's centre, and it ends on the aim point, not the target's centre. The drawn
-                // shot's last place is the aim point to within what is left of one step; the sim's own centre-to-centre
-                // rule decides when it arrives (INTERIM: the corrections are STA64's own blend).
+                // Follow the simulated path. Profiles with horizontal flight blend the
+                // displayed endpoints to the rendered muzzle and target hardpoints.
                 Some(id) => {
                     let Some(row) = link.real_curr().shot_row(id) else {
                         // The sim no longer holds the shot and no hit came for it: it expired (or was lost with
@@ -1019,13 +1017,19 @@ pub(super) fn update_shots(
                             s.end_height = Some(s.aim(&body).y);
                         }
                     }
-                    let mut pos = sim_at + s.muzzle_offset * (1.0 - s.progress) + s.aim_offset * s.progress;
-                    // The sim moves a shot in the ground plane and keeps its shooter's height: the drawn height runs from
-                    // the hardpoint to the aim point's as the shot closes, so it ends on the node in all three axes.
-                    if let Some(end) = s.end_height {
-                        pos.y = (sim_at.y + s.muzzle_offset.y) * (1.0 - s.progress) + end * s.progress;
-                    }
-                    (pos, Vec3::new(row.heading.0.to_f32(), 0.0, -row.heading.1.to_f32()).normalize_or(Vec3::Z))
+                    let spatial_flight = ctx.content.as_ref().is_some_and(|content| {
+                        matches!(content.0.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                    });
+                    let pos = if spatial_flight {
+                        sim_at
+                    } else {
+                        let mut pos = sim_at + s.muzzle_offset * (1.0 - s.progress) + s.aim_offset * s.progress;
+                        if let Some(end) = s.end_height {
+                            pos.y = (sim_at.y + s.muzzle_offset.y) * (1.0 - s.progress) + end * s.progress;
+                        }
+                        pos
+                    };
+                    (pos, Vec3::new(row.heading.0.to_f32(), row.heading_y.to_f32(), -row.heading.1.to_f32()).normalize_or(Vec3::Z))
                 }
                 // A flown shot waits for its row hidden (up to the slack, then the old line is drawn): INTERIM, STA64's own,
                 // so it does not jump from the straight line to the row's place when it binds.

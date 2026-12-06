@@ -7,6 +7,7 @@ pub mod casualty;
 pub mod damage;
 pub mod dying;
 pub mod flight;
+pub(crate) mod ordnance_motion;
 pub mod hit_roll;
 pub mod pd;
 pub mod targeting;

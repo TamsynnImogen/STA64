@@ -289,7 +289,15 @@ impl ContentDb {
                 None
             }
         }).collect();
-        let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons, self.profile);
+        let torpedo_weapons = self.defs.iter().filter_map(|(name, def)| {
+            match def {
+                Def::Weapon(w) if matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+                    && w.kind == crate::WeaponKind::Projectile && self.weapon_features(w).ordnance_flight
+                    && crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) => Some(name.clone()),
+                _ => None,
+            }
+        }).collect();
+        let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons, &torpedo_weapons, self.profile);
         warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         self.digest = digest_of(&self);
@@ -679,6 +687,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreMineShield)).hash64() == hash
     }
 
+    /// Armada I snapshots before ordinary torpedoes used missile flight.
+    pub fn matches_pre_stock_missile_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockMissile)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -926,9 +940,11 @@ impl ContentBuilder {
 /// The switches that are on, by name: `[fire_arcs,turrets]`.
 fn features_text(f: &Features, profile: Profile, era: ContentEra, raw: Option<&sta_odf::Odf>) -> String {
     let old_a1 = profile == Profile::Sta1Classic && era < ContentEra::PreMineShield;
+    let old_missile = profile == Profile::Sta1Classic && era < ContentEra::Current;
     let on: Vec<&str> = f.bits().iter().zip(crate::FEATURE_NAMES)
-        .filter(|(enabled, name)| **enabled && (!old_a1 || *name != "dying_phase"
-            || raw.is_some_and(|raw| raw.bool("Feature_dying_phase") == Some(true))))
+        .filter(|(enabled, name)| **enabled
+            && (!old_a1 || *name != "dying_phase" || raw.is_some_and(|raw| raw.bool("Feature_dying_phase") == Some(true)))
+            && (!old_missile || *name != "ordnance_flight" || raw.is_some_and(|raw| raw.bool("Feature_ordnance_flight") == Some(true))))
         .map(|(_, name)| name).collect();
     format!("[{}]", on.join(","))
 }
@@ -963,7 +979,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, shield_geometry: _, build: _, launch: _, radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _,
@@ -1794,7 +1810,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     // `ordnance_flight`: the keys a torpedo's flight reads, only under the switch and only for a
     // torpedo class, so every other weapon keeps its text.
-    if features.ordnance_flight && w.kind == crate::WeaponKind::Projectile && crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
+    let missile_flight = features.ordnance_flight && (db.profile != Profile::Sta1Classic
+        || era == ContentEra::Current || w.raw.bool("Feature_ordnance_flight") == Some(true));
+    if missile_flight && w.kind == crate::WeaponKind::Projectile && crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
         c.raw("flight", &group(
             Canon::new()
                 .opt_fixed("life_span", w.base.life_span)
@@ -1827,11 +1845,16 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
 fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let mut text = Canon::new();
     text.fixed("radius", u.radius);
-    if era == ContentEra::Current && matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+    if era >= ContentEra::PreStockMissile && matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic)
         && let Some(shield) = u.shield_geometry
     {
         let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);
         text.list("shield_centre", vector(shield.centre)).list("shield_axes", vector(shield.axes));
+    }
+    if era == ContentEra::Current && !u.torpedo_origins.is_empty() {
+        text.list("torpedo_origins", u.torpedo_origins.iter().map(|(mount, at)| {
+            format!("{}:{},{},{}", mount, fixed_text(at.x), fixed_text(at.y), fixed_text(at.z))
+        }));
     }
     text.finish()
 }
@@ -1894,6 +1917,7 @@ enum ContentEra {
     PreStockCombat,
     PreStockDeath,
     PreMineShield,
+    PreStockMissile,
     Current,
 }
 

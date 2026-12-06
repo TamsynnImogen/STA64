@@ -243,7 +243,7 @@ pub struct FireArc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hardpoint {
     pub weapon: DefRef,
-    /// Model node the shots leave from (names only; resolved client-side).
+    /// Primary model node the shots leave from.
     pub node: String,
     /// `None`: fires all round, or [`Features::fire_arcs`](crate::Features) is off.
     pub arc: Option<FireArc>,
@@ -587,6 +587,8 @@ pub struct UnitDef {
     pub hardpoints: Vec<Hardpoint>,
     /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
     pub mine_aim: Option<sta_core::Vec3>,
+    /// Scaled model offsets for stock torpedo launch, by weapon mount index.
+    pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
     /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
     pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
@@ -927,6 +929,7 @@ impl UnitDef {
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
             mine_aim: None,
+            torpedo_origins: Vec::new(),
             shield_geometry: None,
             build: BuildDef::default(),
             launch: None,

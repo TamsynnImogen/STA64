@@ -87,6 +87,7 @@ fn kinds_and_durations(profile: Profile) {
     } else {
         let mut old = profile.features();
         old.dying_phase = false;
+        old.ordnance_flight = false;
         let legacy = ContentDb::builder().profile(profile).features(old)
             .unit(regular).unit(db.unit(db.key("hero").unwrap()).unwrap().clone()).build().unwrap();
         assert!(db.matches_pre_stock_death_hash(legacy.hash()));
