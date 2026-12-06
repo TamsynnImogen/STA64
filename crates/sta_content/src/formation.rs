@@ -298,7 +298,7 @@ impl Formations {
                     warnings.push(Warning::new(&path, format!("longer than {MAX_FILE_BYTES} bytes; file skipped")));
                     continue;
                 }
-                Some(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+                Some(Ok(bytes)) => crate::strings::decode_text(&bytes),
                 Some(Err(e)) => {
                     warnings.push(Warning::new(&path, format!("unreadable: {e}")));
                     continue;

@@ -56,7 +56,7 @@ impl Legacy {
         let paths = &self.paths;
         let load = |n: &str| {
             let n = stem(n);
-            paths.get(&n).and_then(|p| vfs.read(p)).and_then(Result::ok).map(|b| String::from_utf8_lossy(&b).into_owned())
+            paths.get(&n).and_then(|p| vfs.read(p)).and_then(Result::ok).map(|b| crate::strings::decode_text(&b))
         };
         let odf = crate::odf::resolve_for_profile(&key, crate::Profile::detect(vfs), &mut |name, version| if version == 0 { load(name) } else { None }).ok().map(Arc::new);
         self.odfs.insert(key, odf.clone());

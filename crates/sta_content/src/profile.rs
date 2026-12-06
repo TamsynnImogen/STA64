@@ -313,7 +313,7 @@ impl Profile {
             .iter()
             .map(|layer| {
                 let (file, bytes) = read_layer_info(layer)?;
-                let text = String::from_utf8_lossy(&bytes);
+                let text = crate::strings::decode_text(&bytes);
                 let asset_version = match sta_vfs::mods::Ini::parse(&text).asset_version() {
                     Some(Ok(version)) => Some(version),
                     Some(Err(raw)) => {
@@ -573,7 +573,7 @@ impl Ini {
 pub fn a1_compat(vfs: &Vfs) -> bool {
     vfs.layers().iter().filter_map(|l| {
         let bytes = std::fs::read(find_ci(&l.root, "info.ini")?).ok()?;
-        Some(sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes)))
+        Some(sta_vfs::mods::Ini::parse(&crate::strings::decode_text(&bytes)))
     }).any(|ini| ini.requires_module("A1Compat"))
 }
 
@@ -582,7 +582,7 @@ fn read_info(root: &Path) -> Option<Ini> {
 }
 
 fn read_ini_named(root: &Path, name: &str) -> Option<Ini> {
-    Some(Ini::parse(&String::from_utf8_lossy(&std::fs::read(find_ci(root, name)?).ok()?)))
+    Some(Ini::parse(&crate::strings::decode_text(&std::fs::read(find_ci(root, name)?).ok()?)))
 }
 
 /// Switch names, in `Features` declaration order.
@@ -775,7 +775,7 @@ impl Overrides {
         let mut out = Overrides::default();
         for l in vfs.layers().iter().rev() {
             if let Some((_, bytes)) = read_layer_info(l) {
-                out.add_ini(&Ini::parse(&String::from_utf8_lossy(&bytes)));
+                out.add_ini(&Ini::parse(&crate::strings::decode_text(&bytes)));
             }
         }
         out

@@ -115,7 +115,7 @@ impl Walk<'_> {
             }
         };
         let layer = layer.to_owned();
-        let text = String::from_utf8_lossy(&bytes);
+        let text = crate::strings::decode_text(&bytes);
         self.stack.push((key.clone(), version));
         for (i, line) in text.lines().enumerate() {
             if let Some(rest) = line.trim().strip_prefix("#include") {
