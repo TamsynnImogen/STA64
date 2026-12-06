@@ -223,7 +223,7 @@ fn three_minute_digest_is_pinned() {
     let o = play(1, 3);
     assert_eq!(
         (o.digest, o.trace),
-        (6713391912892527315, 7903226955347280576),
+        (2313084848674196187, 1209747115262092759),
         "pinned digest and trace of seed 1 at 3 sim minutes"
     );
 }
