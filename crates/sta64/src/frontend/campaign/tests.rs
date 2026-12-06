@@ -1195,7 +1195,12 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
             node_rect(app, e)
         };
         let r = region_of(&mut app, CSlot::ListConvert);
-        let want = region(CSlot::ListConvert).px(b);
+        // The same arrangement the screen was built with: the stock modal under a stock profile.
+        let modal = {
+            let w = app.world();
+            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::ui::profile::UiProfile>(), c.layout))
+        };
+        let want = layout::slot_region(modal, CSlot::ListConvert).px(b);
         assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
         press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
         assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
