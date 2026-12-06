@@ -330,7 +330,7 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_a1(profile, mod_overrides, stems, loader, false)
 }
 
-fn explosion_blast(name: &str, profile: Profile, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
+fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
     let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
         Err(error) => {
@@ -338,7 +338,9 @@ fn explosion_blast(name: &str, profile: Profile, loader: &mut Loader<'_>, warnin
             return None;
         }
     };
-    let (shockwave_name, shockwave) = if explosion.class_label().is_some_and(|class| class.eq_ignore_ascii_case("shockwavexplode")) {
+    let (shockwave_name, shockwave) = if direct_shockwave
+        && explosion.class_label().is_some_and(|class| class.eq_ignore_ascii_case("shockwavexplode"))
+    {
         (name.to_owned(), explosion)
     } else {
         let shockwave_name = explosion.str("shockwave")?.trim();
@@ -452,7 +454,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         );
         weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
         if let Some(ground) = &mut def.ground_ordnance {
-            ground.blast = explosion_blast(&ground.explosion, profile, loader, &mut warnings);
+            let stock = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
+            ground.blast = explosion_blast(&ground.explosion, profile, stock, loader, &mut warnings);
             weapon_explosions.insert(ground.explosion.clone());
         }
         if let Some(replace) = &def.replace {
@@ -606,7 +609,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             if let Some(name) = blast_name {
                 let key = stem(&name);
                 if !self_destruct_blasts.contains_key(&key) {
-                    let blast = explosion_blast(&key, profile, loader, &mut warnings);
+                    let blast = explosion_blast(&key, profile, false, loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
                 }
                 def.self_destruct_blast = self_destruct_blasts[&key];

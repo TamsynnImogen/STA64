@@ -429,7 +429,7 @@ pub(super) fn spawn_impacts(
             SimEvent::Destroyed { id, by, cause } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
-                if matches!(cause, sta_sim::Removal::YardFragmented | sta_sim::Removal::YardDisassembled) { continue; }
+                if matches!(cause, sta_sim::Removal::YardFragmented | sta_sim::Removal::YardDisassembled | sta_sim::Removal::BlackHole { .. }) { continue; }
                 let p = s.pos;
                 let born = clock.now() * TICK_HZ as f64;
                 let self_destruct = |db: &sta_content::ContentDb, def| {

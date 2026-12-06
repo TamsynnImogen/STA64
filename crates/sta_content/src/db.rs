@@ -649,6 +649,18 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreRanks)).hash64() == hash
     }
 
+    /// Stock snapshots written before black-hole gravity was digested.
+    pub fn matches_pre_black_hole_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta2Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreBlackHole)).hash64() == hash
+    }
+
+    /// Stock snapshots written before regular artillery was digested.
+    pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockArtillery)).hash64() == hash
+    }
+
     /// Fleet Operations stock slots 0–3 and crew at slot 4.
     pub fn allows_resource_gift(&self, race: &str, slot: u8) -> bool {
         self.profile == Profile::FleetOps4 && slot <= 4
@@ -1131,7 +1143,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                 .opt_fixed("max_speed_fraction", n.max_speed_fraction),
         ));
     }
-    if let Some(hole) = u.black_hole {
+    if let Some(hole) = u.black_hole
+        && (db.profile() != Profile::Sta2Classic || era == ContentEra::Current)
+    {
         c.list("black_hole", [hole.radius, hole.event_radius, hole.force].map(fixed_text));
     }
     if u.system_hit_points.iter().any(|f| *f != Fixed::ZERO) {
@@ -1203,7 +1217,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         c.raw("repair", &group(&mut g));
     }
     // SIM-69: the transport keys the sim reads, only when set.
-    if era == ContentEra::Current && db.profile() == Profile::FleetOps4 && let Some(upgrade) = &repair.allied_upgrade {
+    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 && let Some(upgrade) = &repair.allied_upgrade {
         c.text("allied_repair_upgrade", upgrade);
     }
     {
@@ -1331,7 +1345,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if era != ContentEra::PreAlpha && db.profile() == Profile::Sta2Classic && let Some(weapon) = &u.cleansing_weapon {
         c.text("cleansing_weapon", weapon);
     }
-    if era == ContentEra::Current && db.profile() == Profile::FleetOps4 && let Some(rank) = &u.rank {
+    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 && let Some(rank) = &u.rank {
         let mut value = Canon::new();
         value.int("level", rank.level).fixed("worth", rank.worth_xp);
         if let Some(promotion) = &rank.promotion {
@@ -1340,13 +1354,13 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         }
         c.raw("rank", &group(&mut value));
     }
-    if era == ContentEra::Current && db.is_single_use_yard(u) {
+    if era >= ContentEra::PreStockArtillery && db.is_single_use_yard(u) {
         c.flag("single_use_yard", true);
         if let Some(modules) = db.build_modules(u) {
             c.raw("modules", &modules.rules_text());
         }
     }
-    if era == ContentEra::Current && db.profile() == Profile::FleetOps4 {
+    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 {
         if let Some(fighter) = &u.fighter {
             c.raw("fighter", &group(Canon::new().fixed("range", fighter.operation_range).flag("fog", fighter.clears_fog)
                 .fixed("carrier_default", fighter.carriers.base)
@@ -1369,7 +1383,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             if enabled { c.flag(key, true); }
         }
     }
-    if era == ContentEra::Current {
+    if era >= ContentEra::PreStockArtillery {
         let ammo = &u.ammunition;
         if ammo.capacity() != [Fixed::ZERO; 3] {
             c.list("ammunition", ammo.stores.map(|s| {
@@ -1440,7 +1454,8 @@ fn fleet_cloak_text(cloak: crate::def::FleetCloak) -> String {
         .flag("disable_weapons", cloak.disable_weapons).fixed("drain", cloak.drain))
 }
 
-fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
+fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
+    let alpha_parity = era != ContentEra::PreAlpha;
     // Every field, as in `unit_text`.
     let WeaponDef {
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _,
@@ -1653,7 +1668,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, alpha_parity: bool) -> String {
     ] {
         if enabled { c.flag(key, true); }
     }
-    if let Some(ground) = &w.ground_ordnance {
+    let regular_stock = matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic) && !policy.terrain_only;
+    if let Some(ground) = &w.ground_ordnance
+        && (!regular_stock || era >= ContentEra::PreBlackHole)
+    {
         let mut rule = Canon::new();
         rule.text("explosion", &ground.explosion).fixed("radius", ground.radius);
         if ground.life > 0 {
@@ -1814,28 +1832,30 @@ fn tech_text(e: &crate::TechEntry) -> String {
     group(&mut entry)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ContentEra {
     PreAlpha,
     PreRanks,
+    PreStockArtillery,
+    PreBlackHole,
     Current,
 }
 
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
 fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
-    if era != ContentEra::Current {
+    if era < ContentEra::PreStockArtillery {
         out.retain(|entry| entry.key != "RTS_CFG.h:firearc");
     }
     if era == ContentEra::PreAlpha {
         out.retain(|entry| entry.key != "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER");
     }
-    if era == ContentEra::Current && !db.gift_denied.is_empty() {
+    if era >= ContentEra::PreStockArtillery && !db.gift_denied.is_empty() {
         let mut denied = Canon::new();
         denied.list("races", db.gift_denied.iter().map(|(race, mask)| format!("{}:{mask}", quoted(race))));
         out.push(DigestEntry::new("race:fleet-ops-gifts", denied.finish()));
     }
-    if era == ContentEra::Current && !db.xp_denied.is_empty() {
+    if era >= ContentEra::PreStockArtillery && !db.xp_denied.is_empty() {
         let mut denied = Canon::new();
         denied.list("races", db.xp_denied.iter().map(|race| quoted(race)));
         out.push(DigestEntry::new("race:xp-denied", denied.finish()));
@@ -1866,7 +1886,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         out.push(DigestEntry::new("content:a1-play-physics", crate::a1_physics::dynamics_text(p)));
     }
     out.push(DigestEntry::new("content:tech-tree", if db.tech.is_some() { "gated" } else { "none" }));
-    if era == ContentEra::Current && db.tech.is_some() {
+    if era >= ContentEra::PreStockArtillery && db.tech.is_some() {
         for (race, plan) in db.instant_action.iter().filter(|(_, plan)| !plan.unchecked.is_empty()) {
             let mut entry = Canon::new();
             entry.list("units", plan.unchecked.iter().map(|unit| quoted(unit)));
@@ -1933,8 +1953,8 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
-                let mut value = weapon_text(db, w, era != ContentEra::PreAlpha);
-                if era == ContentEra::Current {
+                let mut value = weapon_text(db, w, era);
+                if era >= ContentEra::PreStockArtillery {
                     let mut extension = Canon::new();
                     if w.ammunition_cost != [Fixed::ZERO; 3] {
                         extension.list("ammunition_cost", w.ammunition_cost.map(fixed_text));
@@ -2041,6 +2061,23 @@ mod tests {
         let (db, warnings) = ContentDb::load_as(&sta_vfs::Vfs::default(), Profile::Fo4, &OdfIndex::default()).unwrap();
         assert!(db.is_empty() && warnings.is_empty());
         assert_eq!(db.profile(), Profile::Fo4);
+    }
+
+    #[test]
+    fn stock_artillery_matches_the_earlier_digest_without_its_ground_payload() {
+        let launch = WeaponDef::new("gun", "artillery", crate::WeaponKind::Projectile);
+        let builder = ContentDb::builder().profile(Profile::Sta1Classic);
+        let old = builder.clone().weapon(launch.clone()).build().unwrap();
+        let mut new = launch;
+        new.ground_ordnance = Some(crate::def::GroundOrdnance {
+            explosion: "wave".into(),
+            radius: Fixed::from_int(75),
+            blast: None,
+            life: 30,
+        });
+        let new = builder.weapon(new).build().unwrap();
+        assert_ne!(old.hash(), new.hash());
+        assert!(new.matches_pre_stock_artillery_hash(old.hash()));
     }
 
     /// `fake::db()` with `patch` applied to every definition.

@@ -40,6 +40,7 @@ impl Sim {
         };
         u.pos = to;
         u.speed = Fixed::ZERO;
+        self.black_hole_drift.remove(id);
         self.confinement.position_updated(u);
         true
     }

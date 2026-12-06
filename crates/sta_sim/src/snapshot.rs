@@ -138,7 +138,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 91 adds the Armada I tactical point attack job.
 /// Format 92 appends automatic special weapon scheduling and team policy.
 /// Format 93 appends fractional Armada I subsystem and critical damage.
-pub const FORMAT_VERSION: u16 = 93;
+/// Format 94 appends Armada II black-hole drift velocities.
+pub const FORMAT_VERSION: u16 = 94;
+const PRE_BLACK_HOLE_DRIFT_FORMAT: u16 = 93;
 const PRE_A1_DAMAGE_REMAINDERS_FORMAT: u16 = 92;
 const PRE_AUTOMATIC_SPECIALS_FORMAT: u16 = 91;
 const PRE_TACTICAL_ATTACK_FORMAT: u16 = 90;
@@ -265,7 +267,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -757,6 +759,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.disabled_map_lights).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.automatic_specials.to_record()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.subsystems.a1_remainder_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.black_hole_drift.to_rows()).expect("snapshot serialises"));
         out
     }
 
@@ -770,7 +773,9 @@ impl Sim {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format == PRE_RANK_FORMAT && db.matches_pre_rank_hash(saved)
+            format <= PRE_BLACK_HOLE_DRIFT_FORMAT && db.matches_pre_black_hole_hash(saved)
+                || format <= PRE_A1_DAMAGE_REMAINDERS_FORMAT && db.matches_pre_stock_artillery_hash(saved)
+                || format == PRE_RANK_FORMAT && db.matches_pre_rank_hash(saved)
                 || format <= PRE_ALPHA_PARITY_FORMAT && db.matches_pre_alpha_parity_hash(saved)
                 || format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
@@ -1106,6 +1111,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (black_hole_rows, rest) = if format > PRE_BLACK_HOLE_DRIFT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1129,6 +1139,8 @@ impl Sim {
             .collect::<Result<Vec<_>, _>>()?;
         let mut units =
             Entities::from_parts(list, b.next_entity).ok_or_else(|| corrupt("entity ids"))?;
+        let black_hole_drift = crate::movement::gravity::BlackHoleDrift::from_rows(black_hole_rows, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Armada II black-hole drift rows"))?;
         // `warpSpeed` is a per-definition stat that a spawn copies and the
         // snapshot does not carry: re-read it (typed `UnitDef` field) so a
         // restored sim equals a live one.
@@ -1383,6 +1395,7 @@ impl Sim {
             assault,
             disabled_map_lights,
             automatic_specials,
+            black_hole_drift,
             specials,
             autonomy,
             approach_warp,

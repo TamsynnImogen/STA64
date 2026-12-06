@@ -32,6 +32,8 @@ pub enum Removal {
     YardFragmented,
     /// A single-use Fleet Operations construction yard was disassembled.
     YardDisassembled,
+    /// A stock Armada II black hole drew in the craft and its hull pieces.
+    BlackHole { centre: Vec3 },
 }
 
 /// Something that happened in a tick.

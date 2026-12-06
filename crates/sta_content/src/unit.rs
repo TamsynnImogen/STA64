@@ -450,7 +450,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
-    if profile == crate::Profile::Sta1Classic && d.class.0 == "blackhole_obj" {
+    if matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) && d.class.0 == "blackhole_obj" {
         d.black_hole = Some(crate::def::BlackHoleDef {
             radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
             event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),

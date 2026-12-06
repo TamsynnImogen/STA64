@@ -221,6 +221,7 @@ pub struct Sim {
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
     specials: specials::Specials,
     automatic_specials: specials::automatic::Teams,
+    black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
     attack_modes: world::Table<command::AttackMode>,
@@ -327,6 +328,7 @@ impl Sim {
             disabled_map_lights: Default::default(),
             specials: Default::default(),
             automatic_specials: Default::default(),
+            black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
             ferengi: Default::default(),
@@ -1102,6 +1104,7 @@ impl Sim {
         }
         self.ranks.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
+        self.black_hole_drift.hash_into(&mut h);
         if !self.subsystems.is_empty() {
             self.subsystems.hash_into(&mut h);
         }

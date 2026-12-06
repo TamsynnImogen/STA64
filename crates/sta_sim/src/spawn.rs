@@ -229,6 +229,10 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
+    pub(crate) fn despawn_into_black_hole(&mut self, id: EntityId, centre: Vec3) -> bool {
+        self.despawn_as(id, None, Removal::BlackHole { centre })
+    }
+
     fn remove_all_objects(&mut self) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
         if db.profile() == sta_content::Profile::Native { return false; }
@@ -346,6 +350,7 @@ impl Sim {
         self.specials.a2.remove_entity(id);
         self.remove_federation_entity(id);
         self.subsystems.remove(id);
+        self.black_hole_drift.remove(id);
         self.zero_shield_holds.remove(id);
         self.attrs.remove(id);
         self.colonies.remove_entity(id);

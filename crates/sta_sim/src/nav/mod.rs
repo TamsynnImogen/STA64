@@ -532,6 +532,7 @@ impl Sim {
         let obstacles: Vec<_> = self
             .obstacles()
             .into_iter()
+            .chain(self.black_hole_navigation())
             .filter(|o| {
                 o.source
                     .and_then(|id| self.units.get(id))
@@ -614,7 +615,8 @@ impl Sim {
                 .and_then(|e| db.as_deref().and_then(|db| db.unit(e.def)))
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
-        let obstacles: Vec<_> = self.obstacles().into_iter().filter(|o| planned(o)).collect();
+        let obstacles: Vec<_> = self.obstacles().into_iter().chain(self.black_hole_navigation())
+            .filter(|o| planned(o)).collect();
         if nebulae.nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
             return Vec::new();
         }

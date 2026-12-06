@@ -162,7 +162,9 @@ pub fn shots(
                         (director::fire_shot(ordnance, gap, speed), who, at)
                     })
             }
-            SimEvent::Destroyed { id, .. } => state.seen.get(id).map(|s| (director::FIREBALL, vec![*id], s.pos)),
+            SimEvent::Destroyed { id, cause, .. } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
+                state.seen.get(id).map(|s| (director::FIREBALL, vec![*id], s.pos))
+            }
             SimEvent::BuildStarted { builder, .. } => state.seen.get(builder).map(|s| (director::CONSTRUCTION_START, vec![*builder], s.pos)),
             SimEvent::Built { builder, id } => state.seen.get(id).map(|s| {
                 let from_yard = s.craft && state.seen.get(builder).is_some_and(|b| b.station);

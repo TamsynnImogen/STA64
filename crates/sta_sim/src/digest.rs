@@ -66,7 +66,7 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
-        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
+        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, ship_upgrades: _, economy: _,
         production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
@@ -186,6 +186,7 @@ impl Sim {
             }
         }
         self.movement.hash_into(&mut h);
+        self.black_hole_drift.hash_into(&mut h);
         // SIM-76: movement groups (nothing is hashed before any group is created).
         self.groups.hash_into(&mut h);
         // SIM-36: crafts in warp on an attack approach.
@@ -419,6 +420,9 @@ impl Sim {
                 for (id, course) in self.movement.rows() {
                     row(Some(id), "formation", course.formation.to_string());
                     row(Some(id), "waypoints", course.waypoints.iter().map(|w| v3(*w).map(fx).join(", ")).collect::<Vec<_>>().join("; "));
+                }
+                for (id, velocity) in self.black_hole_drift.to_rows() {
+                    row(Some(id), "black-hole drift velocity", v3(velocity).map(fx).join(", "));
                 }
                 let mut group_rows: Vec<(EntityId, String)> = Vec::new();
                 for g in self.groups.iter() {
