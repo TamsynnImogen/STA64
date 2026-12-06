@@ -787,7 +787,7 @@ impl Sim {
         self.step_colonies();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = &self.content {
-            self.economy.step(&mut self.units, db, self.clock, &self.confinement, &mut self.events);
+            self.economy.step(&mut self.units, db, self.clock, &self.confinement, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
                 economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production }, &mut self.rng);
             self.economy.step_passive(&self.units, db, &self.players, &self.ai_seats, self.clock);
