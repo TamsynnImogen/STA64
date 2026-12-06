@@ -45,10 +45,18 @@ impl LabelGaps {
         Some(EntityId(SCENERY_BASE + u32::try_from(n).ok()?))
     }
 
+    fn scenery(&self, handle: EntityId) -> Option<&LabelGap> {
+        let n = handle.0.checked_sub(SCENERY_BASE)?;
+        self.by_label.values().nth(usize::try_from(n).ok()?)
+    }
+
     /// Where the prop a scenery handle names stands.
     pub(crate) fn scenery_place(&self, handle: EntityId) -> Option<[f32; 3]> {
-        let n = handle.0.checked_sub(SCENERY_BASE)?;
-        self.by_label.values().nth(usize::try_from(n).ok()?).filter(|g| g.kind == LabelKind::Prop).map(|g| g.pos)
+        self.scenery(handle).filter(|g| g.kind == LabelKind::Prop).map(|g| g.pos)
+    }
+
+    pub(crate) fn scenery_light(&self, handle: EntityId) -> Option<&str> {
+        self.scenery(handle).filter(|g| g.kind == LabelKind::Light).map(|g| g.label.as_str())
     }
 }
 
@@ -58,14 +66,12 @@ impl Ctx {
     ///
     /// Two A1 cases are no gap. A scenery prop's label gets a handle naming its place, which the
     /// camera can look at (the returned value): the original's openings look at suns, which are
-    /// such props (measured). Other calls find no unit behind it. A scenery light's label is only
-    /// used to switch the light (`EnableLight`; read from data), which changes nothing but the look.
+    /// such props (measured). Scenery lights get handles for `EnableLight`.
     pub fn note_unresolved_label(&mut self, api: &str, label: &str) -> Option<EntityId> {
         let g = self.label_gaps.by_label.get(label)?;
         if api == "A1" {
             match g.kind {
-                LabelKind::Light => return None,
-                LabelKind::Prop => return self.label_gaps.scenery_handle(&g.label),
+                LabelKind::Light | LabelKind::Prop => return self.label_gaps.scenery_handle(&g.label),
                 _ => {}
             }
         }

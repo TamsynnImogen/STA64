@@ -810,6 +810,7 @@ fn rail_app(f: HudFeed) -> App {
         .insert_resource(Selection(vec![EntityId(1)]))
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<crate::input::keys::KeyBindings>()
         .add_plugins(HudPlugin);
     app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(HEADER).0);
     app.update();
@@ -844,8 +845,8 @@ fn the_rail_shows_transport_for_a_crewed_selection_with_the_game_art() {
     assert_eq!(t.sprite_names, ["b_transport"]);
     assert_eq!(t.look, Look::Ready);
     assert_eq!(t.cell, speed::RAIL_BASE + 6);
-    // Crew at or below the carrier floor: shown, disabled (the sim would drop the order).
-    assert_eq!(speed::buttons(&rail_feed(Some(8)), None)[0].look, Look::Locked);
+    assert_eq!(speed::buttons(&rail_feed(Some(8)), None)[0].look, Look::Ready);
+    assert_eq!(speed::buttons(&rail_feed(Some(0)), None)[0].look, Look::Locked);
     // No crew in the view, someone else's unit selected, nothing selected: no button.
     assert!(speed::buttons(&rail_feed(None), None).is_empty());
     let mut other = rail_feed(Some(40));
@@ -885,12 +886,48 @@ fn pressing_the_rail_button_arms_the_pick_and_the_click_issues_one_transport_ord
     let f = app.world().resource::<HudFeed>().clone();
     let (orders, _) = crate::ui::hud::target_order(&f, TargetMode::Transport, Some(EntityId(2)), None).expect("an enemy ship is a valid pick");
     assert!(matches!(orders.as_slice(), [Order::Transport { units, target: EntityId(2), attack: false }] if units == &[EntityId(1)]), "{orders:?}");
-    // Disabled: no pick is armed, nothing is sent.
+    // Crew below the floor can aim. A pick still cannot issue an order.
     let mut low = rail_app(rail_feed(Some(8)));
     let t = cell(&mut low, |a| *a == Act::Target(TargetMode::Transport));
     press(&mut low, t);
-    assert_eq!(low.world().resource::<HudState>().targeting, None);
+    assert_eq!(low.world().resource::<HudState>().targeting, Some(TargetMode::Transport));
+    let f = low.world().resource::<HudFeed>();
+    assert!(crate::ui::hud::target_order(f, TargetMode::Transport, Some(EntityId(2)), None).is_none());
     assert!(low.world().resource::<CommandQueue>().0.is_empty());
+
+    let mut empty = rail_app(rail_feed(Some(0)));
+    let t = cell(&mut empty, |a| *a == Act::Target(TargetMode::Transport));
+    press(&mut empty, t);
+    assert_eq!(empty.world().resource::<HudState>().targeting, None);
+}
+
+#[test]
+fn transport_shortcut_aims_and_stops_like_the_rail_button() {
+    let mut app = rail_app(rail_feed(Some(8)));
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyT);
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Transport));
+
+    let mut feed = app.world_mut().resource_mut::<HudFeed>();
+    Arc::make_mut(&mut feed.view).transport_rows.push((EntityId(1), EntityId(2)));
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(KeyCode::KeyT);
+    keys.press(KeyCode::KeyT);
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().targeting, None);
+    assert_eq!(app.world().resource::<CommandQueue>().0,
+        [CommandKind::Order(Order::StopTransport { units: vec![EntityId(1)] })]);
+}
+
+#[test]
+fn gemini_copies_cannot_send_or_receive_transport() {
+    let mut feed = rail_feed(Some(40));
+    Arc::make_mut(&mut feed.view).a1_specials.copies = vec![EntityId(1)];
+    assert_eq!(speed::buttons(&feed, None)[0].look, Look::Locked);
+
+    Arc::make_mut(&mut feed.view).a1_specials.copies = vec![EntityId(2)];
+    assert_eq!(speed::buttons(&feed, None)[0].look, Look::Ready);
+    assert!(crate::ui::hud::target_order(&feed, TargetMode::Transport, Some(EntityId(2)), None).is_none());
 }
 
 const ALERT_HEADER: &str = "int BUTTON_LOCATION_ORDERS = 12;\nint BUTTON_LOCATION_ORDER_GREEN_ALERT = 4;\n\

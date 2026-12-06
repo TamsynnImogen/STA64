@@ -32,6 +32,8 @@ pub enum Removal {
     YardFragmented,
     /// A single-use Fleet Operations construction yard was disassembled.
     YardDisassembled,
+    /// A stock Armada II black hole drew in the craft and its hull pieces.
+    BlackHole { centre: Vec3 },
 }
 
 /// Something that happened in a tick.
@@ -117,6 +119,18 @@ pub enum SimEvent {
     SpyPlanted { observer: PlayerId, at: Vec3 },
     /// Artillery arrived at its fixed destination.
     GroundImpact { weapon: ContentKey, at: Vec3 },
+    /// A recorded answer delivered to the mission controller in command order.
+    MissionReply { player: PlayerId, seq: u32, reply: crate::present::MissionReply },
+    /// A CannonImp mount resumed after its authored idle reset.
+    CannonMuzzleReset { shooter: EntityId, weapon: ContentKey, hardpoint: u8 },
+    /// A flag was delivered to a starbase that is hostile to its owner.
+    FlagCaptured { owner: PlayerId, by: PlayerId },
+    /// An enemy began towing a flag or released it.
+    FlagTowChanged { owner: PlayerId, tug: PlayerId, towing: bool },
+    /// An owner's nearby craft recalled its unattended flag.
+    FlagRecovered { owner: PlayerId },
+    /// A Defend Planet seat lost its assigned colony.
+    DefendedPlanetLost { owner: PlayerId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

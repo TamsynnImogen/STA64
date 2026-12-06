@@ -3,6 +3,7 @@
 
 use sta_content::{ContentDb, def::FerengiRole};
 use sta_core::{ContentKey, EntityId, Fixed, TICK_HZ, Tick, Vec3};
+use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::command::Target;
@@ -14,20 +15,37 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, NEUTRAL, Table};
 const TRADER_ODF: &str = "zfercarg";
 const SCAVENGER_ODF: &str = "zferscav";
 const SPAWN_INTERVAL: Tick = 15 * TICK_HZ as Tick;
+const MARAUDERS_PER_MATCH: u8 = 100;
 
 type VisitRows = Vec<(EntityId, Tick)>;
 pub(crate) type FerengiRec = (bool, VisitRows);
+
+/// The dispatch switches and the remaining marauder pool. All three defaults
+/// are read from the Armada II executable, static.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Policy {
+    pub(crate) can_trade: bool,
+    pub(crate) can_steal: bool,
+    marauders: u8,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self { can_trade: true, can_steal: true, marauders: MARAUDERS_PER_MATCH }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Ferengi {
     spawn: bool,
     actors: Table<FerengiRole>,
     visits: Table<Tick>,
+    pub(crate) policy: Policy,
 }
 
 impl Ferengi {
-    pub(crate) fn enable_spawning(&mut self, db: &ContentDb, skirmish: bool) {
-        self.spawn = skirmish
+    pub(crate) fn enable_spawning(&mut self, db: &ContentDb, allowed: bool) {
+        self.spawn = allowed
             && db.profile().is_armada2()
             && (template(db, TRADER_ODF, FerengiRole::Trader).is_some()
                 || template(db, SCAVENGER_ODF, FerengiRole::Scavenger).is_some());
@@ -56,6 +74,7 @@ impl Ferengi {
 
     pub(crate) fn restore(
         (spawn, visits): FerengiRec,
+        policy: Policy,
         units: &Entities,
         db: Option<&ContentDb>,
         tick: Tick,
@@ -67,7 +86,7 @@ impl Ferengi {
                 state.register(db, unit);
             }
         }
-        if state.spawn != spawn
+        if policy.marauders > MARAUDERS_PER_MATCH || state.spawn != spawn
             || visits
                 .iter()
                 .any(|(id, at)| *at > tick || !units.contains(*id))
@@ -75,19 +94,25 @@ impl Ferengi {
             return None;
         }
         state.visits = Table::from_rows(visits)?;
+        state.policy = policy;
         Some(state)
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
-        if !self.spawn && self.visits.is_empty() {
-            return;
+        if self.spawn || !self.visits.is_empty() {
+            h.str("ferengi");
+            h.u64(u64::from(self.spawn));
+            h.u64(self.visits.len() as u64);
+            for (id, tick) in self.visits.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(*tick);
+            }
         }
-        h.str("ferengi");
-        h.u64(u64::from(self.spawn));
-        h.u64(self.visits.len() as u64);
-        for (id, tick) in self.visits.iter() {
-            h.u64(u64::from(id.0));
-            h.u64(*tick);
+        if self.policy != Policy::default() {
+            h.str("ferengi policy");
+            h.u64(u64::from(self.policy.can_trade));
+            h.u64(u64::from(self.policy.can_steal));
+            h.u64(u64::from(self.policy.marauders));
         }
     }
 }
@@ -142,7 +167,7 @@ impl Sim {
             return;
         };
         if self.clock.is_multiple_of(SPAWN_INTERVAL) {
-            if self.ferengi.spawn {
+            if self.ferengi.spawn && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
                 let count = self
                     .ferengi
                     .actors
@@ -153,10 +178,14 @@ impl Sim {
                     && let Some(key) = template(&db, SCAVENGER_ODF, FerengiRole::Scavenger)
                 {
                     let (pos, heading) = spawn_pose(bounds, self.units.next_id().0);
-                    self.spawn_unqueued_def(key, NEUTRAL, pos, heading);
+                    if self.spawn_unqueued_def(key, NEUTRAL, pos, heading).is_some() {
+                        self.ferengi.policy.marauders -= 1;
+                    }
                 }
             }
-            self.dispatch_ferengi_traders(&db, bounds);
+            if self.ferengi.policy.can_trade {
+                self.dispatch_ferengi_traders(&db, bounds);
+            }
         }
 
         // Active tows are checked each tick. Searching the unit list for a
@@ -201,7 +230,7 @@ impl Sim {
                 continue;
             }
 
-            if !search {
+            if !search || !self.ferengi.policy.can_steal {
                 continue;
             }
             let Some(def) = db.unit(ship.def) else {
@@ -301,7 +330,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::WorldSource;
-    use crate::command::{Command, CommandKind, Edit};
+    use crate::command::{Command, CommandKind, Edit, MissionSwitch};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_content::{
         A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, MapDef, MoveStats, Profile,
@@ -439,5 +468,43 @@ mod tests {
                 .is_some_and(|&amount| amount > Fixed::ZERO)
         );
         assert!(sim.economy.stock_of(NEUTRAL).is_empty());
+    }
+
+    #[test]
+    fn trade_and_salvage_switches_gate_dispatch_independently_after_loading() {
+        let (mut sim, db, wreck) = scenario();
+        let command = |seq, edit| Command {
+            player: PlayerId::SCRIPT,
+            seq,
+            kind: CommandKind::Edit(edit),
+        };
+        sim.step(&[
+            command(0, Edit::MissionSwitch(MissionSwitch::FerengiTrade, false)),
+            command(1, Edit::MissionSwitch(MissionSwitch::FerengiSteal, false)),
+            command(2, Edit::UnitCrew(wreck, Fixed::ZERO)),
+        ]);
+        for _ in 0..SPAWN_INTERVAL {
+            sim.step(&[]);
+        }
+        assert!(sim.ferengi.actors.is_empty());
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.digest(), sim.digest());
+        assert!(!restored.ferengi.policy.can_trade && !restored.ferengi.policy.can_steal);
+
+        restored.step(&[command(3, Edit::MissionSwitch(MissionSwitch::FerengiTrade, true))]);
+        for _ in 0..SPAWN_INTERVAL {
+            restored.step(&[]);
+        }
+        assert!(!restored.ferengi.actors.is_empty());
+        assert!(restored.ferengi.actors.iter().all(|(_, role)| *role == FerengiRole::Trader));
+        assert_eq!(restored.is_derelict(wreck), Some(true));
+        assert_eq!(restored.ferengi.policy.marauders, MARAUDERS_PER_MATCH);
+
+        restored.step(&[command(4, Edit::MissionSwitch(MissionSwitch::FerengiSteal, true))]);
+        for _ in 0..SPAWN_INTERVAL {
+            restored.step(&[]);
+        }
+        assert!(restored.ferengi.actors.iter().any(|(_, role)| *role == FerengiRole::Scavenger));
+        assert_eq!(restored.ferengi.policy.marauders, MARAUDERS_PER_MATCH - 1);
     }
 }

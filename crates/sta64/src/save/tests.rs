@@ -264,14 +264,9 @@ fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
     let row = screens.maps.iter().position(|entry| crate::game::random_map::seed(&entry.def.name).is_some()).unwrap();
     let mut draft = crate::frontend::screens::SetupDraft::new(&screens);
     draft.set_map(&screens, row);
-    // Built-in skirmish AI has no persisted controller state yet (AI-07).
-    for seat in &mut draft.seats {
-        if seat.control == crate::frontend::screens::SeatControl::Computer {
-            seat.control = crate::frontend::screens::SeatControl::Idle;
-        }
-    }
     let mut setup = draft.to_setup(&screens).unwrap();
     let name = setup.map.name.clone();
+    assert!(name.starts_with("sta64_random_v3_"), "{name}");
     assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());
     setup.content = crate::map::with_map_tech_tree(setup.content, &mount, "tech1.tt", &name, false);
 
@@ -672,10 +667,10 @@ fn save_is_not_allowed_where_it_cannot_be_restored_and_says_why() {
     start(&mut a, setup(&data, [ai.clone(), ai]), MatchSpeed::Normal);
     assert_eq!(blocked(&mut a), Some(SaveBlock::Observer));
 
-    // The skirmish AI has not opted in to saving yet (AI-07): the seat is named, with a clear reason.
+    // An unknown controller cannot be reconstructed.
     let files = container::store::list(&dir, None).unwrap().len();
     let mut a = app(&dir, true);
-    start(&mut a, setup(&data, [Control::Human, Control::Ai(sta_ai::SKIRMISH.into())]), MatchSpeed::Normal);
+    start(&mut a, setup(&data, [Control::Human, Control::Ai("unknown".into())]), MatchSpeed::Normal);
     let why = blocked(&mut a);
     assert_eq!(why, Some(SaveBlock::Controller(PlayerId(1))));
     assert!(why.unwrap().to_string().contains("seat 1 cannot be saved yet"));

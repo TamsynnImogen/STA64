@@ -616,7 +616,9 @@ pub(crate) fn attach_models(
         }
         if override_model.is_none() && let Some(shield) = shield {
             let pad = def.stats.shield_pad.map(sta_sim::Fixed::to_f32);
-            commands.entity(e).insert(shield.placed(model_scale, pad, content.0.profile().is_armada2()));
+            let profile = content.0.profile();
+            let default_padding = profile.is_armada2() || profile == sta_content::Profile::Sta1Classic;
+            commands.entity(e).insert(shield.placed(model_scale, pad, default_padding));
         }
         let radius = bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5).unwrap_or(if def.resource.is_some() { 0.0 } else { 20.0 }) * model_scale;
         let centre = bounds.map(|(lo, hi)| crate::render::strategic::centre_for_bounds(lo, hi, model_scale)).unwrap_or_default();

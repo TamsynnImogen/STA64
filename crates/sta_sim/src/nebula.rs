@@ -64,9 +64,9 @@
 //! automatically and an ordered attack on it fires nothing (the order stays).
 //! It is still seen: target choice, orders and the view keep it (measured: the
 //! original's visibility mask keeps it). A unit inside fires out as usual when
-//! its own weapons are on. Shots and beams already under way when the target
-//! goes in are not stopped (not measured). Whether the original draws a hidden
-//! unit for outside players is not measured; the client draws it.
+//! its own weapons are on. A stock torpedo loses its target when the target
+//! enters cover from an active shooter. Whether the original draws a hidden unit
+//! for outside players is not measured; the client draws it.
 //!
 //! Shields after leaving, Armada II family: see [`shields`] (snapshot format 39).
 //!
@@ -79,7 +79,6 @@ use std::sync::Arc;
 use sta_content::{ContentDb, ContentKey, NebulaEffects, Profile, Region};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
-use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 use crate::regions::state::RegionStates;
@@ -479,7 +478,7 @@ impl Sim {
                     t.shields.now[0] = t.shields.now[0] - taken;
                     d - taken
                 };
-                let floor = if t.flags.contains(UnitFlags::IMMORTAL) { Fixed::ONE } else { Fixed::ZERO };
+                let floor = crate::combat::damage::hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
                 let hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
                 t.hull[0] = t.hull[0] - hull;
                 if t.hull[0] <= Fixed::ZERO {

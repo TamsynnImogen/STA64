@@ -113,6 +113,18 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
     }
 }
 
+/// A straight deployment leg intersects a station's navigation body. A rig
+/// touching a station may leave it on a leg pointing away from the station.
+pub fn station_blocks_approach(from: Vec3, to: Vec3, station: Vec3, station_radius: Fixed, builder_radius: Fixed) -> bool {
+    if station_radius <= Fixed::ZERO { return false; }
+    let whole = |v: Fixed| i128::from(v.to_bits() >> 32);
+    let dx = |p: Vec3| whole(p.x) - whole(from.x);
+    let dz = |p: Vec3| whole(p.z) - whole(from.z);
+    if dx(to) * dx(station) + dz(to) * dz(station) <= 0 { return false; }
+    let radius = (station_radius + builder_radius) * Fixed::from_f64(0.75) + Fixed::from_int(6);
+    crate::nav::segment_near(from, to, station, radius)
+}
+
 /// Shared rectangle intersection test. The grid's outer border is clipped to
 /// these exact bounds; cell spacing is presentation only.
 pub fn check_bounds(

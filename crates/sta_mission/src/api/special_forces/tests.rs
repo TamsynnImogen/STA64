@@ -261,10 +261,8 @@ fn a_built_object_is_flagged_and_ordered_in_call_order_once_it_exists() {
     assert!(orders(&first).is_empty(), "the order waits for the object");
     let out = sim.step(&first);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    // Any A2 call releases the held ones, in order: the flag, then the move it permits.
-    rt.eval::<()>("A2.GetLocation(h)").unwrap();
-    let commands = rt.take_commands();
+    let mut commands = Vec::new();
+    rt.think(&out.view, &out.events, &mut commands);
     assert!(matches!(&commands[0].kind, CommandKind::Edit(Edit::SpecialForces(who, true)) if *who == id), "{commands:?}");
     assert!(orders(&commands).iter().all(|o| matches!(o, Order::Move { .. })) && orders(&commands).len() == 2, "{commands:?}");
     assert!(rt.absent_paths().iter().all(|(k, _)| !k.contains("not special forces")));
@@ -294,16 +292,13 @@ fn a_flag_call_or_recruit_on_a_craft_removed_this_tick_is_no_object_on_both_game
 }
 
 #[test]
-fn a_team_number_equal_to_a_live_unflagged_crafts_id_is_not_an_order_refusal_on_a1_attack_main_enemy_base() {
+fn attacking_the_main_enemy_base_requires_special_forces_in_both_apis() {
     let s = scene();
     let rt = runtime(&s);
-    // A1's `AttackMainEnemyBase(team, bool)` takes a team number first, not a craft: the gate
-    // must not read it as the unflagged craft `a` whose id happens to be the same number.
-    rt.eval::<()>(&format!("A1.AttackMainEnemyBase({}, true)", s.ids[0].0)).unwrap();
-    assert_eq!(gated(&rt, "AttackMainEnemyBase"), 0, "not an order refusal");
-    // A2's version is per craft and stays gated.
-    rt.eval::<()>("A2.AttackMainEnemyBase(a, true)").unwrap();
+    rt.eval::<()>("A1.AttackMainEnemyBase(a, true)").unwrap();
     assert_eq!(gated(&rt, "AttackMainEnemyBase"), 1);
+    rt.eval::<()>("A2.AttackMainEnemyBase(a, true)").unwrap();
+    assert_eq!(gated(&rt, "AttackMainEnemyBase"), 2);
 }
 
 #[test]

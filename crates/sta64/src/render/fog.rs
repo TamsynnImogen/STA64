@@ -55,7 +55,7 @@ use sta_sim::{PlayerId, WorldView};
 use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
 use crate::render::units::LocalPlayer;
-use crate::sim_link::{ContentRes, SimLink};
+use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::ui::radar_fog::{DEFAULT_FOG, DEFAULT_SHROUD, read_pattern};
 use crate::viewer::Mounted;
 
@@ -128,6 +128,7 @@ pub struct ExploredRecord {
 #[derive(Resource, Default)]
 pub struct FogMemory {
     grid: Option<FogGrid>,
+    cleared: bool,
     /// Set by a load; taken by the next `update_fog`.
     pub import: Option<ExploredRecord>,
 }
@@ -141,6 +142,18 @@ impl FogMemory {
     #[cfg(test)]
     pub(crate) fn set_grid_for_test(&mut self, grid: FogGrid) {
         self.grid = Some(grid);
+    }
+}
+
+/// A2's script call clears the Shroud scan grid. The fog grid is separate
+/// and current sensors can immediately contribute newly explored cells.
+fn clear_shroud(mut events: MessageReader<SimMsg>, mut memory: ResMut<FogMemory>) {
+    for SimMsg(event) in events.read() {
+        if matches!(event, sta_sim::SimEvent::Present(sta_sim::present::Presentation::Call { name, args })
+            if name == "A2.ClearShroud" && args.is_empty())
+        {
+            memory.cleared = true;
+        }
     }
 }
 
@@ -359,8 +372,8 @@ impl FogGrid {
     /// As [`observe`](Self::observe); with `remember` false (a cutscene runs) this update's sight is
     /// not remembered. Interim rule, grade: stated by a player (2026-11-22), not measured on the
     /// original: sight gained during a cutscene does not become explored ground. Whether the
-    /// original does this by a general rule or by a mission script call is not established (the
-    /// script call for the shroud stays unwired).
+    /// original does this by a general rule is not established. A mission can also explicitly
+    /// reset explored ground with `ClearShroud`.
     ///
     /// The client learns that a cutscene began one system later than the view that came with it, so
     /// an update's sight is held back and folded into the explored memory by the next update that
@@ -597,9 +610,9 @@ impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
         add_material(app);
         app.add_plugins(crate::render::reveal::RevealPlugin).add_plugins(crate::render::fog_objects::FogObjectsPlugin);
-        app.init_resource::<FogSettings>().init_resource::<FogMemory>().add_systems(
+        app.init_resource::<FogSettings>().init_resource::<FogMemory>().add_message::<SimMsg>().add_systems(
             Update,
-            (load_patterns.run_if(resource_exists::<Assets<Image>>), update_fog)
+            (load_patterns.run_if(resource_exists::<Assets<Image>>), clear_shroud, update_fog)
                 .chain()
                 .in_set(GameSet::Render)
                 .run_if(resource_exists::<SimLink>)
@@ -752,7 +765,8 @@ pub(crate) fn update_fog(
     let fresh = state.is_none() || *shown_reveal != Some(lifted) || *shown_cutscene != Some(cutscene) || *art_generation != Some(patterns.generation) || !seen.as_ref().is_some_and(|(v, p)| Arc::ptr_eq(v, curr) && *p == local.0);
     let held = io.as_deref().map_or(memory.as_ref(), |i| i.grid.as_ref());
     let map_changed = held.is_some_and(|m| m.min != [bounds.min.x, bounds.min.y]);
-    if fresh || map_changed {
+    let cleared = io.as_deref_mut().is_some_and(|i| std::mem::take(&mut i.cleared));
+    if fresh || map_changed || cleared {
         *seen = Some((curr.clone(), local.0));
         *shown_reveal = Some(lifted);
         *shown_cutscene = Some(cutscene);
@@ -776,6 +790,10 @@ pub(crate) fn update_fog(
             (None, Some(s), Some(m)) if !map_changed => (m, s.updates),
             _ => (FogGrid::new([bounds.min.x, bounds.min.y], [bounds.max.x, bounds.max.y]), 0),
         };
+        if cleared {
+            grid.explored.fill(255);
+            grid.pending.fill(255);
+        }
         // Editing is presentation-only: leave both explored and pending sight intact.
         // In particular, observe_with(..., false) would discard the last play frame's
         // pending sight when entering the editor.
@@ -1123,7 +1141,6 @@ mod tests {
     // `update_fog` (Render) runs before `presentation::consume` (Ui) turns the state on.
     mod system {
         use super::*;
-        use crate::sim_link::SimMsg;
         use crate::ui::presentation::{CineractiveState, PresentationPlugin};
         use sta_sim::command::LocalRouter;
         use sta_sim::present::Presentation;
@@ -1175,12 +1192,13 @@ mod tests {
                     .init_resource::<Assets<Mesh>>()
                     .init_resource::<Assets<FogMaterial>>()
                     .init_resource::<FogSettings>()
+                    .init_resource::<FogMemory>()
                     .insert_resource(FogPatterns { fog: (Handle::default(), Vec2::ONE), shroud: (Handle::default(), Vec2::ONE), generation: 0 })
                     .insert_resource(FogBounds { min: Vec2::splat(-4096.0), max: Vec2::splat(4096.0) })
                     .insert_resource(LocalPlayer(Some(PlayerId(1))))
                     .insert_resource(Feed(next.clone()))
                     .insert_resource(SimLink::new(Box::new(Scripted(next.clone(), first)), Box::new(LocalRouter::new()), PlayerId(1)))
-                    .add_systems(Update, (drive.in_set(GameSet::SimLink), update_fog.in_set(GameSet::Render)));
+                    .add_systems(Update, (drive.in_set(GameSet::SimLink), (clear_shroud, update_fog).chain().in_set(GameSet::Render)));
                 Rig { app, next, tick: 0 }
             }
 
@@ -1214,6 +1232,26 @@ mod tests {
             fn cutscene(&self) -> bool {
                 self.app.world().resource::<CineractiveState>().on
             }
+        }
+
+        #[test]
+        fn mission_clear_shroud_forgets_old_ground_and_keeps_live_sight() {
+            let at = |x| Some(vec![unit(1, 1, x, 0)]);
+            let mut rig = Rig::new();
+            rig.frame(at(-3000), None);
+            rig.frame(at(3000), None);
+            assert!(rig.explored(-3000.0));
+            assert!(rig.seen(3000.0));
+            rig.app.world_mut().write_message(SimMsg(SimEvent::Present(Presentation::Call {
+                name: "A2.ClearShroud".into(),
+                args: Vec::new(),
+            })));
+            rig.frame(None, None);
+            assert!(!rig.explored(-3000.0));
+            assert!(rig.explored(3000.0) && rig.seen(3000.0));
+            rig.frame(at(0), None);
+            assert!(!rig.explored(-3000.0));
+            assert!(rig.explored(3000.0) && !rig.seen(3000.0));
         }
 
         #[test]

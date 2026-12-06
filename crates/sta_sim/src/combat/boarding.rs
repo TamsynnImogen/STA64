@@ -497,6 +497,10 @@ impl Sim {
         }
         // Armada I has no commandeer keys (S).
         let armada1 = db.profile() == Profile::Sta1Classic;
+        // Armada I bars Gemini duplicates at either end of a transport (read from the executable, static).
+        if armada1 && self.specials.is_gemini(target) {
+            return false;
+        }
         let Some(t) = self.units.get(target).filter(|t| alive(t)) else { return false };
         let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station)
             && t.crew.is_some_and(|c| c[1] >= Fixed::ONE)
@@ -511,6 +515,7 @@ impl Sim {
             .filter(|&id| {
                 id != target
                     && !self.production.is_welding(id)
+                    && !(armada1 && self.specials.is_gemini(id))
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         let def = db.unit(u.def);
                         matches!(u.kind, EntityKind::Craft | EntityKind::Station)
@@ -578,6 +583,7 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. } => units,
             Order::Build { builder, .. } => std::slice::from_ref(builder),

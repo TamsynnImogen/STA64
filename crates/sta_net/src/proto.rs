@@ -99,7 +99,27 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 57 uses snapshot format 77 for Fleet Operations carriers, yards, and cannon target history.
 /// 58 adds Fleet Operations gifts and a cease-fire edit, and uses snapshot format 78 for
 /// retained footprints, cease-fire timing, and replacement log identity.
-pub const PROTOCOL_VERSION: u16 = 58;
+/// 59 uses snapshot format 79 for ammunition and resupply state, and adds custom fire-arc rules.
+/// 60 adds Armada II wormhole deletion and mission cleanup edits.
+/// 61 adds Armada II scripted cargo loading and wormhole expiry.
+/// 62 adds recorded mission presentation replies and queued wormhole exits.
+/// 63 adds Armada I scripted destruction, replacement and lights and Armada II cargo commands and trade display.
+/// 64 adds the Armada I tactical point attack.
+/// 65 adds stock team automatic special weapon policy and its snapshot state.
+/// 66 uses snapshot format 93 for Armada I hit location damage.
+/// 67 adds Armada II black-hole captures and uses snapshot format 94 for drift.
+/// 68 uses snapshot format 95 for stock anti-matter mine flight.
+/// 69 uses snapshot format 96 for stock gravity mines and hero destruction timing.
+/// 70 uses snapshot format 97 for stock destruction sequences.
+/// 71 matches Armada II's automatic special weapon scores for additional classes.
+/// 72 adds automatic target selection for a mining order with a null target.
+/// 73 uses snapshot format 98 for stock mine shield collision geometry.
+/// 74 uses snapshot format 99 for vertical stock torpedo flight.
+/// 75 integrates Armada I black-hole drift and uses the native capture radius.
+/// 76 applies stock Armada II planet and nebula cover to beams in flight.
+/// 77 uses snapshot format 100 for inexhaustible Armada I moons.
+/// 78 adds the Armada I dilithium team operations and uses snapshot format 101.
+pub const PROTOCOL_VERSION: u16 = 78;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1945,6 +1965,14 @@ mod tests {
                 wormhole_sample(8),
                 region_sample(9),
                 script_pause_sample(10),
+                Command {
+                    player: PlayerId::SCRIPT,
+                    seq: 11,
+                    kind: CommandKind::Edit(Edit::SpecialWeaponPolicy(
+                        PlayerId(2),
+                        sta_sim::command::SpecialWeaponPolicy::Interval(sta_core::Fixed::from_int(3)),
+                    )),
+                },
             ],
             schedule: vec![
                 Scheduled {
@@ -2254,7 +2282,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 58);
+        assert_eq!(PROTOCOL_VERSION, 78);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2262,9 +2290,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 58: the header carries the number,
+    /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x0f9f_2b05_7380_9d96;
+    const GOLDEN: u64 = 0xbfda_e473_c37f_60b8;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

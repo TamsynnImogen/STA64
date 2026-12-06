@@ -20,12 +20,34 @@ fn guarded() -> Sim {
 }
 
 #[test]
+fn armada_one_map_light_switches_round_trip_and_can_be_cleared() {
+    use crate::command::Edit;
+    use crate::WorldSource;
+
+    let db = approach_tests::db(sta_content::Profile::Sta1Classic, None);
+    let mut sim = approach_tests::sim(db);
+    let lamp = "test_lamp";
+    let edit = |enabled| Command {
+        player: PlayerId::SCRIPT,
+        seq: 0,
+        kind: CommandKind::Edit(Edit::A1MapLight { label: lamp.into(), enabled }),
+    };
+    sim.step(&[edit(false)]);
+    assert_eq!(sim.view().disabled_map_lights, [lamp]);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(restored.view().disabled_map_lights, [lamp]);
+    assert_eq!(restored.digest(), sim.digest());
+    restored.step(&[edit(true)]);
+    assert!(restored.view().disabled_map_lights.is_empty());
+}
+
+#[test]
 fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused() {
     // Format 33 added the guard rows; LUA-41 followed with 34, SIM-46's transport attacks with 35,
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 78);
+    assert_eq!(FORMAT_VERSION, 101);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -37,11 +59,71 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
 }
 
 #[test]
+fn stock_format_97_uses_the_pre_shield_hash() {
+    use sta_content::{ContentDb, Profile, UnitDef, def::ShieldGeometry};
+
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut def = UnitDef::new("ship", "craft");
+        def.stats.is_hero = Some(true);
+        let build = |unit, features| ContentDb::builder().profile(profile).features(features).unit(unit).build().unwrap();
+        let mut features = profile.features();
+        features.ordnance_flight = profile == Profile::Sta2Classic;
+        let old = approach_tests::sim(build(def.clone(), features));
+        let mut bytes = chain::legacy(&old.snapshot(), chain::MISSILE_HEADING_Y, PRE_MINE_SHIELD_FORMAT);
+        def.shield_geometry = Some(ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([5.0, 3.0, 8.0]) });
+        let now = std::sync::Arc::new(build(def, profile.features()));
+        assert_ne!(old.content().unwrap().hash(), now.hash());
+        assert!(Sim::from_snapshot(&bytes, Some(now.clone())).is_ok());
+        bytes[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        assert!(matches!(Sim::from_snapshot(&bytes, Some(now)), Err(SnapshotError::ContentMismatch { .. })));
+    }
+}
+
+#[test]
+fn armada_one_format_100_loads_after_the_header_cap_is_digested() {
+    use sta_content::{ContentDb, Profile, Rules};
+
+    let content = |header| ContentDb::builder().profile(Profile::Sta1Classic).build().unwrap()
+        .with_rules(Rules::from_header(header).0);
+    let start = "int cfgStartingDilithium = 90;\nint cfgStartingCrew = 20;\n";
+    let old = approach_tests::sim(content(start));
+    let bytes = chain::legacy(&old.snapshot(), chain::DILITHIUM_CAPS, PRE_DILITHIUM_CAP_FORMAT);
+    let now = std::sync::Arc::new(content(&format!("{start}int cfgMaxDilithium = 123;\n")));
+    assert_ne!(old.content().unwrap().hash(), now.hash());
+    let back = Sim::from_snapshot(&bytes, Some(now)).unwrap();
+    assert!(back.seat_views().iter().all(|seat| seat.dilithium_cap == Some(Fixed::from_int(123))));
+}
+
+#[test]
 fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
     let sim = guarded();
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     assert_eq!(back.snapshot(), bytes, "save, load, save");
+    let before_trade_display = chain::legacy(&bytes, chain::TRADE_DISPLAY, PRE_TRADE_DISPLAY_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_trade_display, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_assault = chain::legacy(&bytes, chain::ASSAULT, PRE_ASSAULT_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_assault, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_defend_planet = chain::legacy(&bytes, chain::DEFEND_PLANET, PRE_DEFEND_PLANET_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_defend_planet, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_planet_majority = chain::legacy(&bytes, chain::PLANET_MAJORITY, PRE_PLANET_MAJORITY_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_planet_majority, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_capture_flag = chain::legacy(&bytes, chain::CAPTURE_FLAG, PRE_CAPTURE_FLAG_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_capture_flag, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_collect_latinum = chain::legacy(&bytes, chain::COLLECT_LATINUM, PRE_COLLECT_LATINUM_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_collect_latinum, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_ferengi_policy = chain::legacy(&bytes, chain::FERENGI_POLICY, PRE_FERENGI_POLICY_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_ferengi_policy, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_colony_flights = chain::legacy(&bytes, chain::COLONY_FLIGHTS, PRE_COLONY_FLIGHT_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_colony_flights, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_wormhole_stuff = chain::legacy(&bytes, chain::WORMHOLE_STUFF, PRE_WORMHOLE_STUFF_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_wormhole_stuff, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_wormhole_expiry = chain::legacy(&bytes, chain::WORMHOLE_EXPIRY, PRE_WORMHOLE_EXPIRY_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_wormhole_expiry, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_wormhole_delete = chain::legacy(&bytes, chain::WORMHOLE_DELETE, PRE_WORMHOLE_DELETE_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_wormhole_delete, sim.content.clone()).unwrap().snapshot(), bytes);
+    let before_ammunition = chain::legacy(&bytes, chain::AMMUNITION, PRE_AMMUNITION_FORMAT);
+    assert_eq!(Sim::from_snapshot(&before_ammunition, sim.content.clone()).unwrap().snapshot(), bytes);
     let before_match = chain::legacy(&bytes, chain::FLEET_MATCH, PRE_FLEET_MATCH_FORMAT);
     assert_eq!(Sim::from_snapshot(&before_match, sim.content.clone()).unwrap().snapshot(), bytes);
     let before_fleet_ops = chain::legacy(&bytes, chain::FLEET_OPS, PRE_FLEET_OPS_STATE_FORMAT);

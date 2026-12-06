@@ -72,6 +72,7 @@ fn game_with(script: &str, flag: bool) -> Game {
         player_numbering: super::PlayerNumbering::Slots,
         map_bounds: None,
         region_labels: Vec::new(),
+        regions: Vec::new(),
     };
     let rt = MissionRuntime::from_source_with("missions/T.lua", script, 1, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
@@ -1092,7 +1093,7 @@ fn a_call_that_failed_on_a_live_or_dying_object_still_blocks_a_team_count() {
     }
     let v = Arc::new(v);
     g.rt.think(&v, &[], &mut Vec::new());
-    g.rt.eval::<()>(&format!("pcall(A2.RemoveObject, 4)\n{COUNT_WIN}")).unwrap();
+    g.rt.eval::<()>(&format!("pcall(A2.RemoveObject, 4, 7)\n{COUNT_WIN}")).unwrap();
     assert!(matches!(g.rt.mission_end(v.tick), MissionEndState::HeldWin(_)), "{:?}", g.rt.mission_end(v.tick));
 }
 

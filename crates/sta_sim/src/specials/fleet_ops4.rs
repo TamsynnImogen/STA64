@@ -387,8 +387,11 @@ impl Sim {
             self.set_target(effect.source, Some(victim.pos));
             return None;
         }
-        let mount = db.unit(caster.def).and_then(|def| def.hardpoints.iter().position(|hp| hp.weapon.key == w.key)).unwrap_or(0) as u8;
+        let def = db.unit(caster.def)?;
+        let mount = def.hardpoints.iter().position(|hp| hp.weapon.key == w.key).unwrap_or(0) as u8;
+        let in_arc = !db.rules().custom_fire_arcs() || w.custom_arc.is_none_or(|arc| arc.allows(caster.heading, caster.pos, victim.pos));
         self.stop_order(effect.source);
+        if !in_arc || !self.weapons.ammunition.spend(&caster, def, w.ammunition_cost) { return None; }
         self.events.push(SimEvent::Fired { shooter: caster.id, weapon: w.key, hardpoint: mount, target: Target::Entity(target) });
         self.impact_fleet_special(db, w, Shot { source: caster.id, owner: caster.owner, target,
             weapon: w.key, at: caster.pos, expires: self.clock }, ability.kind);

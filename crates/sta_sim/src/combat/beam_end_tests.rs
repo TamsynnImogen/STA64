@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, WeaponDef, WeaponKind};
+use sta_content::{ClassLabel, ContentDb, DefRef, Hardpoint, Lookup, Profile, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::weapons::{lands_at_end, Beam, Weapons, BEAM_BREAK_RANGE_FACTOR, REGULAR_BEAM_CLASS};
@@ -161,6 +161,35 @@ fn the_hit_lands_on_the_tick_the_beams_life_ends() {
     assert_eq!(g.beams(), 0);
     g.run(2 * LIFE);
     assert_eq!((g.fired.len(), g.hits.len()), (1, 1), "one beam, one hit");
+}
+
+#[test]
+fn armada_one_phasers_land_at_beam_end_and_drop_when_altitude_breaks_range() {
+    let base = db(false, |_, _| {});
+    let mut builder = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features());
+    for w in base.weapons() { builder = builder.weapon(w.clone()); }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_frigate" { u.hardpoints.clear(); }
+        builder = builder.unit(u);
+    }
+    let db = Arc::new(builder.build().unwrap());
+
+    let mut held = game(db.clone());
+    let fired = held.until_fired();
+    assert_eq!(held.beams(), 1);
+    held.run(LIFE - 1);
+    assert!(held.hits.is_empty());
+    held.run(1);
+    assert_eq!(held.hits.iter().map(|h| h.0).collect::<Vec<_>>(), [fired + LIFE]);
+
+    let mut broken = game(db);
+    broken.until_fired();
+    broken.sim.units.get_mut(broken.target).unwrap().pos.y = Fixed::from_int(RANGE * BEAM_BREAK_RANGE_FACTOR);
+    broken.run(1);
+    assert_eq!(broken.beams(), 0);
+    broken.run(LIFE);
+    assert!(broken.hits.is_empty());
 }
 
 #[test]
@@ -330,17 +359,58 @@ fn another_beam_class_hits_on_the_tick_it_fires_as_before() {
 }
 
 #[test]
+fn armada_two_breaks_an_active_beam_on_nebula_cover_or_a_planet() {
+    let base = db(true, |_, _| {});
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for def in base.units() {
+        builder = builder.unit(def.clone());
+    }
+    for def in base.weapons() {
+        builder = builder.weapon(def.clone());
+    }
+    let mut planet = sta_content::UnitDef::new("test_cover", "planet");
+    planet.planet_role = Some(sta_content::PlanetRole::Producer);
+    planet.radius = Fixed::from_int(45);
+    let content = Arc::new(builder.unit(planet).build().unwrap());
+    let mut g = game(content);
+    g.until_fired();
+    assert_eq!(g.beams(), 1);
+    let teams = [(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))];
+    let mut weapons = g.sim.weapons.clone();
+    weapons.set_hidden(vec![g.target]);
+    weapons.step(g.sim.clock, &g.sim.units, &g.db, &teams, &mut Vec::new());
+    assert_eq!(weapons.beams_in_flight(), 0);
+
+    let mut weapons = g.sim.weapons.clone();
+    let mut tilted = g.sim.units.clone();
+    tilted.get_mut(g.target).unwrap().pos.y = Fixed::from_int(2 * RANGE);
+    weapons.step(g.sim.clock, &tilted, &g.db, &teams, &mut Vec::new());
+    assert_eq!(weapons.beams_in_flight(), 0, "altitude takes the shot out of range");
+
+    let key = g.db.key("test_cover").unwrap();
+    let p = g.sim.spawn_def(key, crate::world::NEUTRAL,
+        Vec3::from_f32([2000.0, 50.0, 2150.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    g.run(1);
+    assert_eq!(g.beams(), 1, "the beam passes below the planet");
+    g.sim.units.get_mut(p).unwrap().pos.y = Fixed::ZERO;
+    g.run(1);
+    assert_eq!(g.beams(), 0);
+    g.run(LIFE);
+    assert!(g.hits.is_empty());
+}
+
+#[test]
 fn only_a_regular_beam_with_a_life_lands_at_its_end() {
     let mut on = sta_content::Features::default();
     on.beam_damage_at_end = true;
     let mut regular = WeaponDef::new("fx_a", REGULAR_BEAM_CLASS, WeaponKind::Beam);
     regular.duration = LIFE;
-    assert!(lands_at_end(&on, &regular));
-    assert!(!lands_at_end(&sta_content::Features::default(), &regular), "the switch off");
+    assert!(lands_at_end(Profile::Native, &on, &regular));
+    assert!(!lands_at_end(Profile::Native, &sta_content::Features::default(), &regular), "the switch off");
     let with = |edit: &dyn Fn(&mut WeaponDef)| {
         let mut w = regular.clone();
         edit(&mut w);
-        lands_at_end(&on, &w)
+        lands_at_end(Profile::Native, &on, &w)
     };
     assert!(!with(&|w| w.duration = 0), "no life");
     assert!(!with(&|w| w.kind = WeaponKind::PointDefence), "point defence");

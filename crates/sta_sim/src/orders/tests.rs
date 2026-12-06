@@ -188,6 +188,57 @@ fn attack_at_a_point_flies_there_firing_nothing_then_stops() {
     assert!(d <= n(360) && d > n(150), "stopped {d:?} from the point");
 }
 
+#[test]
+fn armada_one_direct_attack_fires_on_opportunities_without_pursuing_them() {
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(80, 600), AHEAD).unwrap();
+    let at = v(0, 1500);
+    let go = order(1, 0, Order::AttackPoint { units: vec![ship], at });
+    let mut fired_en_route = false;
+    for tick in 0..(30 * HZ) {
+        let commands = if tick == 0 { std::slice::from_ref(&go) } else { &[] };
+        let result = sim.step(commands);
+        if matches!(sim.scripted.job(ship), Some(crate::orders::Job::AttackPoint { .. })) {
+            assert_eq!(sim.unit(ship).unwrap().target, Some(at));
+            fired_en_route |= fired_by(&result.events, ship) > 0;
+        }
+    }
+    assert!(fired_en_route);
+    assert!(sim.scripted.job(ship).is_none());
+    assert!(flat(pos(&sim, ship), at) <= n(362));
+}
+
+#[test]
+fn armada_one_ai_point_attack_resumes_its_approach_then_pursues_an_enemy() {
+    use crate::orders::Job;
+
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(750, 1500), AHEAD).unwrap();
+    let at = v(0, 1500);
+    let go = order(1, 0, Order::TacticalAttackPoint { units: vec![ship], at });
+    sim.step(&[go]);
+    assert_eq!(sim.unit(ship).unwrap().target, Some(at));
+    assert_eq!(sim.scripted.job(ship), Some(&Job::TacticalAttackPoint { at }));
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    let snapshot = sim.snapshot();
+    let mut restored = Sim::from_snapshot(&snapshot, Some(db)).unwrap();
+    let mut fired = 0;
+    for _ in 0..(40 * HZ) {
+        let live = sim.step(&[]);
+        let replayed = restored.step(&[]);
+        assert_eq!(live.view.digest, replayed.view.digest);
+        fired += fired_by(&live.events, ship);
+    }
+    assert_eq!(sim.scripted.job(ship), Some(&Job::AttackAny));
+    assert_eq!(sim.weapons.attack_of(ship), Some(target));
+    assert!(fired > 0);
+    let events = run(&mut sim, vec![edit(1, Edit::Remove(target))], HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert!(sim.scripted.job(ship).is_none());
+}
+
 /// #1151: the player's armed Attack on open space is an attack at that point. An unarmed craft
 /// in the selection drops it and keeps its course; the order replays and survives a snapshot.
 #[test]

@@ -118,14 +118,14 @@ fn a_unit_without_the_feature_keeps_the_shield_path() {
 }
 
 #[test]
-fn bad_arguments_and_dead_handles_behave_as_before() {
+fn shield_setters_ignore_dead_handles_and_reject_malformed_arguments() {
     let (view, db, id) = scene(Profile::Sta1Classic);
     let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("a1.lua", "", 3, cfg);
     rt.eval::<()>(&format!("u = {}", id.0)).unwrap();
     assert!(rt.eval::<()>("A1.SetShieldPercent(u)").is_err());
     assert!(rt.eval::<()>("A1.SetShieldPercent(u, 0/0)").is_err());
-    assert!(rt.eval::<()>("A1.SetShieldPercent(999999, 0.5)").is_err());
+    rt.eval::<()>("A1.SetShieldPercent(999999, 0.5); A1.SetMaxShields(0, 10)").unwrap();
     rt.eval::<()>("assert(A1.GetRealShieldPercent(999999) == -33)").unwrap();
     assert!(rt.take_commands().is_empty());
 }

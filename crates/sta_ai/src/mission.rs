@@ -6,8 +6,8 @@
 //!
 //! - All `AI/AIPs/*.aip` are loaded when the game starts; a request names one
 //!   by file name, case-insensitively. An unknown name changes nothing.
-//! - A mission seat starts with no plan and its AI does nothing (no building,
-//!   no waves) until its first load.
+//! - A mission seat starts with no plan. Strategic building and waves wait for
+//!   the first load. Armada II campaign defenders can already answer distress.
 //! - A loaded file is an overlay: keys it sets replace the seat's values,
 //!   keys it leaves out keep them, and the build list is replaced only by a
 //!   file that has `the_build_list` ([`Params::overlay`]).
@@ -56,12 +56,10 @@
 //! keep mining, yards finish what is queued (the latter not established for
 //! the original).
 //!
-//! **Known deviation (read from the executable, static; not measured in
-//! game):** the original's disabled team still answers attacks through
-//! distress calls (they check the AI flag, not the enabled flag) and keeps
-//! already formed fleets running. Here `military` mixes waves and defence, so
-//! a disabled seat drops both. Splitting a defend-only and wave-upkeep subset
-//! out of it is a follow-up once the distress rule (range, selection) is read.
+//! The original still answers distress calls with its strategy disabled (read
+//! from the executable, static). Stock Armada II campaign seats use the
+//! separate distress response. Existing native strike-force fleets would also
+//! continue their assignments. Their upkeep is still tied to planning here.
 //!
 //! The mission end-blocks that LUA-20 cleared (`api/taint.rs`: a2_borg01, a2_borg10, a2_fed05)
 //! rest on this deviation not mattering for the end rule: the end queries (`IsCompromised`,
@@ -92,19 +90,17 @@
 //! memory of the past. Files are found by name only: two files of one name in
 //! different folders collapse to the later one in listing order.
 //!
-//! **Save/restore gap (read from the executable, static):** the original saves
-//! the two flags and the strategy cycle with its saved game. Here they are host
-//! state beside the plan: not in a sim snapshot, not in the command stream, and
-//! there is no mid-mission save yet (WORKPLAN SIM-61 names the plan). No format
-//! number: replays record the AI's commands and never run an AI, and network
-//! peers never run the AI or the script (D3). A future mission save must carry
-//! per seat `ai`, `enabled` and the plan; to be decided with SIM-61.
+//! The original saves the flags and the strategy cycle with its saved game
+//! (read from the executable, static). STA64 mission saves recreate that host
+//! state by replaying the mission's orders and checking the script's AI requests
+//! and the AI's emitted commands on every tick. Ordinary replays still use the
+//! recorded commands alone. Network peers run neither the AI nor the script.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use sta_content::Aip;
-use sta_core::PlayerId;
+use sta_core::{Fixed, PlayerId};
 use sta_sim::SimEvent;
 use sta_sim::command::Command;
 use sta_sim::setup::{Controller, GameSetup};
@@ -175,7 +171,7 @@ impl AipLibrary {
 }
 
 /// What a mission script asked of the AI, in call order (`take_ai_requests` of the runtime).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AiRequest {
     /// `AI_Team_Load_AIP`, `Player:loadAIP`: overlay the file on the seat's plan and enable it.
     Load(PlayerId, String),
@@ -191,6 +187,8 @@ pub enum AiRequest {
     SetAi(PlayerId, bool),
     /// `ResetStrategyCycle`.
     Replan,
+    /// `SetTeamDistressCallRange`, or the default range for a nonpositive value.
+    DistressRange(PlayerId, Fixed),
 }
 
 /// The two flags of a seat's AI team (module docs).
@@ -207,6 +205,7 @@ struct Seat {
     /// Plans loaded since the seat last thought, in order.
     plans: Vec<Arc<Aip>>,
     replan: bool,
+    distress_range: Option<Fixed>,
 }
 
 #[derive(Debug, Default)]
@@ -282,6 +281,9 @@ impl MissionAiHub {
                         seat.replan = true;
                     }
                 }
+                AiRequest::DistressRange(player, range) => {
+                    if let Some(seat) = s.seats.get_mut(&player) { seat.distress_range = Some(range); }
+                }
             }
         }
     }
@@ -302,14 +304,15 @@ impl MissionAiHub {
         lock(&self.shared).unresolved.clone()
     }
 
-    /// The AI of `seat`: passive until its first plan arrives. A seat not in
-    /// the setup gets nothing to run (an idle controller).
+    /// The AI of `seat`: its strategy waits for a plan. A seat not in the setup
+    /// gets an idle controller.
     pub fn controller(&self, setup: &GameSetup, seat: PlayerId) -> Box<dyn Controller> {
         match SkirmishConfig::from_setup(setup, seat) {
             Some(cfg) => {
                 let mut s = lock(&self.shared);
                 s.seats.entry(seat).or_default().flags = Some(Flags { ai: true, enabled: false });
                 let mut ai = SkirmishController::new(cfg.clone());
+                ai.enable_campaign_distress();
                 // Its sequence numbers stay clear of the script's, which counts
                 // up from 1 for the same player, so a rejection is never
                 // credited to the wrong sender.
@@ -349,8 +352,10 @@ impl ScriptedAi {
         let Some(seat) = s.seats.get_mut(&self.seat) else { return (false, false) };
         let plans = std::mem::take(&mut seat.plans);
         let replan = std::mem::take(&mut seat.replan);
+        let distress_range = seat.distress_range.take();
         let enabled = seat.flags.is_some_and(|f| f.enabled);
         drop(s);
+        if let Some(range) = distress_range { self.ai.set_distress_range(range); }
         if !plans.is_empty() {
             for aip in &plans {
                 self.params.overlay(aip);
@@ -365,15 +370,15 @@ impl ScriptedAi {
 impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let (enabled, replan) = self.take_requests();
-        if !self.loaded {
-            return;
+        if self.loaded {
+            let mode = match (enabled, replan) {
+                (false, _) => Think::UnitsOnly,
+                (true, true) => Think::FullNow,
+                (true, false) => Think::Full,
+            };
+            self.ai.think_as(view, events, out, mode);
         }
-        let mode = match (enabled, replan) {
-            (false, _) => Think::UnitsOnly,
-            (true, true) => Think::FullNow,
-            (true, false) => Think::Full,
-        };
-        self.ai.think_as(view, events, out, mode);
+        self.ai.answer_distress(view, events, out);
     }
 }
 

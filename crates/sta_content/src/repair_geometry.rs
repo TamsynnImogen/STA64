@@ -27,15 +27,10 @@ pub struct RepairBounds {
 pub(crate) fn hull_bounds(sod: &a2fmt::sod::Sod) -> Option<RepairBounds> {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
-    for (index, node) in sod.nodes.iter().enumerate() {
-        let Some(mesh) = node.mesh() else { continue };
-        let transform = sod.model_transform(index);
-        for &vertex in &mesh.positions {
-            let position = transform.transform_point(vertex);
-            for (axis, value) in position.into_iter().enumerate() {
-                min[axis] = min[axis].min(value);
-                max[axis] = max[axis].max(value);
-            }
+    for position in sod.model_vertices() {
+        for (axis, value) in position.into_iter().enumerate() {
+            min[axis] = min[axis].min(value);
+            max[axis] = max[axis].max(value);
         }
     }
     min.into_iter().chain(max).all(representable).then(|| RepairBounds {

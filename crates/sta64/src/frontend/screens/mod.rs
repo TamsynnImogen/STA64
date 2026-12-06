@@ -550,7 +550,11 @@ pub(crate) fn on_buttons(
             Act::CreateModShortcut | Act::VisitModWebsite => {}
             Act::Cycle(row, Col::Control) => draft.cycle_control(row),
             Act::Cycle(row, Col::Race) => draft.cycle_race(&data, row),
-            Act::Cycle(row, Col::Team) => draft.cycle_team(row),
+            Act::Cycle(row, Col::Team) => {
+                if !draft.assault_lock(&data, row).is_some_and(|lock| lock.team.is_some()) {
+                    draft.cycle_team(row);
+                }
+            }
             Act::CycleResources => draft.cycle_resources(),
             Act::CycleOfficerLimit => draft.cycle_officer_limit(&data),
             Act::ToggleDirectorsCut if data.content.profile() == sta_content::Profile::Sta1Classic => {
@@ -563,7 +567,11 @@ pub(crate) fn on_buttons(
             Act::ToggleWarp => {}
             Act::CycleMatchSpeed => draft.speed = draft.speed.next(),
             Act::CycleFog => draft.fog = draft.fog.next(),
-            Act::ToggleRandomPlacement => draft.toggle_placement(),
+            Act::ToggleRandomPlacement => {
+                if !data.maps.get(draft.map).is_some_and(|map| matches!(map.def.objective, sta_content::MapObjective::Assault { .. })) {
+                    draft.toggle_placement();
+                }
+            }
             Act::TogglePreview => draft.preview_visible = !draft.preview_visible,
             Act::CycleStartMarkers => draft.cycle_start_markers(),
             Act::SaveSetup | Act::LoadSetup => {
@@ -612,7 +620,7 @@ pub(crate) fn on_buttons(
             }
             Act::Launch => {
                 let mut launch = draft.clone();
-                let random_side = data.races().len() > 1 && launch.seats.iter().any(|seat| seat.race == data::RANDOM_SIDE);
+                let random_side = data.races_for_map(launch.map).len() > 1 && launch.seats.iter().any(|seat| seat.race == data::RANDOM_SIDE);
                 if launch.random_placement || random_side {
                     launch.seed = menu_random();
                 }

@@ -6,8 +6,8 @@
 //! meaning is not measured.
 
 use mlua::{Lua, Table, Value};
-use sta_core::EntityId;
-use sta_sim::command::Order;
+use sta_core::{EntityId, PlayerId};
+use sta_sim::command::{CommandKind, Order};
 
 use super::{A, Env, def};
 
@@ -59,6 +59,21 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Stop", a[0].id(), |units| Order::Stop { units })?;
         Ok(Value::Nil)
     })?)?;
+    table.set("AttackMainEnemyBase", def(lua, env, "AttackMainEnemyBase", &["Hb"], |_, e, _, a| {
+        let id = a[0].id();
+        let at = {
+            let c = e.ctx.borrow();
+            let Some(actor) = c.alive(id).filter(|unit| crate::api::special_forces::is_craft(&c, unit)) else { return Ok(Value::Nil) };
+            crate::api::strategic_base::main_enemy_base(&c, actor.owner, true)
+        };
+        if let Some(at) = at {
+            // Read from Armada I, static: the flag selects tactical or direct attack.
+            send(e, "AttackMainEnemyBase", id, |units| {
+                if a[1].boolean() { Order::TacticalAttackPoint { units, at } } else { Order::AttackPoint { units, at } }
+            })?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     // `Attack(unit, target, int)`; the position form is `AttackPoint` (LUA-30). A unit or a target
     // that is gone or dying: the call does nothing (measured on the original).
     table.set("Attack", def(lua, env, "Attack", &["hhi", "hv"], |_, e, ov, a| {
@@ -70,9 +85,6 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
             let Some(target) = e.ordered("Attack", a[1].id())? else { return Ok(Value::Nil) };
             send(e, "Attack", id, |units| Order::Attack { units, target: target.id })?;
         } else {
-            // LUA-30: the same command with a point (read from the executable, static), bound to the Armada II
-            // rule of `AI_Attack(point)`: `AttackPoint` flies to weapon range and fires at nothing on the way;
-            // what the original does at a point is not read.
             let to = match &a[1] {
                 A::Vec(v) => *v,
                 _ => unreachable!("overload 1 is a Vector"),
@@ -81,9 +93,36 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         }
         Ok(Value::Nil)
     })?)?;
+    table.set("AI_Attack", def(lua, env, "AI_Attack", &["hh", "h", "hv"], |_, e, ov, a| {
+        let id = a[0].id();
+        let Some(owner) = e.ctx.borrow().alive(id).map(|unit| unit.owner) else { return Ok(Value::Nil) };
+        let make = |units| match ov {
+            0 => Order::Attack { units, target: a[1].id() },
+            1 => Order::AttackAny { units },
+            _ => {
+                let A::Vec(at) = a[1] else { unreachable!("vector overload") };
+                Order::TacticalAttackPoint { units, at }
+            }
+        };
+        if ov == 0 && e.ctx.borrow().alive(a[1].id()).is_none() {
+            return Ok(Value::Nil);
+        }
+        if owner.is_player() {
+            send(e, "AI_Attack", id, make)?;
+        } else {
+            e.ctx.borrow_mut().try_push(PlayerId::SCRIPT, CommandKind::Order(make(vec![id])))
+                .map_err(|why| mlua::Error::runtime(format!("A1.AI_Attack: {why}")))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     table.set("Mine", def(lua, env, "Mine", &["hh"], |_, e, _, a| {
-        let node = e.unit("Mine", a[1].id())?.id;
-        send(e, "Mine", a[0].id(), |units| Order::Mine { units, node })?;
+        let Some(actor) = e.ordered("Mine", a[0].id())? else { return Ok(Value::Nil) };
+        if !e.ctx.borrow().def(&actor).is_some_and(|d| d.class.0 == "freighter" && d.mines()) {
+            return Ok(Value::Nil);
+        }
+        // Armada I issues MINE without a target when the handle does not resolve.
+        let node = e.ordered("Mine", a[1].id())?.map_or(EntityId::NONE, |u| u.id);
+        send(e, "Mine", actor.id, |units| Order::Mine { units, node })?;
         Ok(Value::Nil)
     })?)?;
     table.set("Build", def(lua, env, "Build", &["hs"], |_, e, _, a| {

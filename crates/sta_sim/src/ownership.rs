@@ -122,6 +122,7 @@ impl Sim {
             self.despawn_removed(child);
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
+        self.weapons.ammunition.forget_markers(id);
         self.economy.cancel(&self.units, from, &[id]);
         self.movement.clear(id);
         self.leave_group(id);

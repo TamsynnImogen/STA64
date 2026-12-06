@@ -5746,6 +5746,8 @@ dependencies = [
 name = "sta_ai"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "serde",
  "sta_content",
  "sta_core",
  "sta_net",
@@ -5852,6 +5854,8 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "mlua",
+ "postcard",
+ "serde",
  "sta_ai",
  "sta_bzn",
  "sta_content",

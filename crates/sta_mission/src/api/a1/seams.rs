@@ -12,24 +12,6 @@ use sta_sim::TICK_HZ;
 use super::{Env, args_of, def};
 use crate::api::special_forces;
 
-fn gap_write(
-    lua: &Lua,
-    env: &Env,
-    name: &'static str,
-    specs: &'static [&'static str],
-    why: &'static str,
-) -> mlua::Result<Function> {
-    def(lua, env, name, specs, move |_, e, _, a| {
-        for value in a {
-            if let super::A::Handle(id) = value {
-                e.unit(name, *id)?;
-            }
-        }
-        e.gap(name, why, args_of(a))?;
-        Ok(Value::Nil)
-    })
-}
-
 fn no_data(lua: &Lua, env: &Env, name: &'static str, spec: &'static [&'static str], why: &'static str) -> mlua::Result<Function> {
     def(lua, env, name, spec, move |_, e, _, a| {
         for value in a {
@@ -43,15 +25,13 @@ fn no_data(lua: &Lua, env: &Env, name: &'static str, spec: &'static [&'static st
 
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     // Movement and position.
-    // SetPosition and PointAt (SIM-57): the Armada II rules (instant, speed
-    // zeroed, orders kept; yaw only), read from the Armada II executable and
-    // measured there; the Armada I executable is not measured. A handle naming nothing live is a
-    // no-op (read from the executable, static). A nebula's handle moves the nebula's drawing to the
+    // SetPosition and PointAt (SIM-57): instant, orders kept. PointAt applies yaw in the sim.
+    // An absent handle is ignored by both originals. A nebula's handle moves its drawing to the
     // path's first point; its effect stays (#1485; `sta_sim` `regions::state`).
     table.set("SetPosition", def(lua, env, "SetPosition", &["hs"], |lua, e, _, a| {
         let id = a[0].id();
         if let Some(region) = super::regions::index(id) {
-            if super::regions::present(&e.ctx.borrow(), id) == Some(true) {
+            if super::regions::editable(&e.ctx.borrow(), id, region) {
                 let to = e.path_point(lua, "SetPosition", a[1].text(), 0)?;
                 e.edit("SetPosition", sta_sim::command::Edit::Region(sta_sim::command::RegionEdit::Move(region, to)))?;
             }
@@ -94,10 +74,15 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("PointAt", def(lua, env, "PointAt", &["hh", "hs"], |lua, e, ov, a| {
-        let unit = e.unit("PointAt", a[0].id())?;
+        let Some(unit) = e.ordered("PointAt", a[0].id())? else { return Ok(Value::Nil) };
         let to = if ov == 0 {
-            let t = e.unit("PointAt", a[1].id())?;
-            e.ctx.borrow().placed(t.id, t.pos)
+            let c = e.ctx.borrow();
+            let id = a[1].id();
+            let Some(t) = c.unit(id) else {
+                c.dead_handle("A1", "PointAt", id)?;
+                return Ok(Value::Nil);
+            };
+            c.placed(t.id, t.pos)
         } else {
             // An absent path name does nothing.
             let Some(p) = e.find_path_point(lua, "PointAt", a[1].text(), 0)? else { return Ok(Value::Nil) };
@@ -114,36 +99,38 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("Special_Attack", super::alias(lua, env, a2, "Special_Attack")?)?;
-    table.set("SetSpecialWeaponAttackInterval", gap_write(lua, env, "SetSpecialWeaponAttackInterval", &["if"], "no special-weapon interval seam in the sim")?)?;
-    // AI team orders.
-    // `AI_Attack(unit, target | point)` / `AI_Attack(unit)`: the A2 order of the same name (SIM-56).
-    // The first argument is a unit handle, not a team: the stock missions pass one (Federation 1:
-    // `AI_Attack(Dom2, GetNearestEnemy(Dom2, 450))`; read from data, LUA-17).
-    table.set("AI_Attack", super::alias(lua, env, a2, "AI_Attack")?)?;
-    table.set("AttackMainEnemyBase", gap_write(lua, env, "AttackMainEnemyBase", &["ib"], "no AI team attack seam in the sim")?)?;
+    table.set("SetSpecialWeaponAttackInterval", def(lua, env, "SetSpecialWeaponAttackInterval", &["if"], |_, e, _, a| {
+        use sta_sim::command::{Edit, SpecialWeaponPolicy};
+        let name = "SetSpecialWeaponAttackInterval";
+        let team = e.team(name, a[0].int())?;
+        e.edit(name, Edit::SpecialWeaponPolicy(team, SpecialWeaponPolicy::Interval(sta_core::Fixed::from_f64(a[1].num()))))?;
+        Ok(Value::Nil)
+    })?)?;
     // Damage and shields.
     // SIM-55: a fraction of the maximum, and the new maximum.
     table.set("SetShieldPercent", def(lua, env, "SetShieldPercent", &["hf"], |_, e, _, a| {
         let id = a[0].id();
-        e.unit("SetShieldPercent", id)?;
         if !a[1].num().is_finite() { return Err(mlua::Error::runtime("A1.SetShieldPercent requires a finite number")); }
-        e.edit("SetShieldPercent", sta_sim::command::Edit::ShieldPercent(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        if e.ordered("SetShieldPercent", id)?.is_some() {
+            e.edit("SetShieldPercent", sta_sim::command::Edit::ShieldPercent(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        }
         Ok(Value::Nil)
     })?)?;
     table.set("SetMaxShields", def(lua, env, "SetMaxShields", &["hf"], |_, e, _, a| {
         let id = a[0].id();
-        e.unit("SetMaxShields", id)?;
         if !a[1].num().is_finite() { return Err(mlua::Error::runtime("A1.SetMaxShields requires a finite number")); }
-        e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        if e.ordered("SetMaxShields", id)?.is_some() {
+            e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        }
         Ok(Value::Nil)
     })?)?;
-    table.set("DestroyCritical", gap_write(lua, env, "DestroyCritical", &["h"], "no critical-system damage in the sim seam")?)?;
-    table.set("DestroyShieldGenerator", gap_write(lua, env, "DestroyShieldGenerator", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyLifeSupport", gap_write(lua, env, "DestroyLifeSupport", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyWeapons", gap_write(lua, env, "DestroyWeapons", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroyEngines", gap_write(lua, env, "DestroyEngines", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("DestroySensors", gap_write(lua, env, "DestroySensors", &["h"], "no subsystem destruction in the sim seam")?)?;
-    table.set("AllowMultipleSpecialWeaponFire", gap_write(lua, env, "AllowMultipleSpecialWeaponFire", &["hb"], "no special-weapon rule seam in the sim")?)?;
+    table.set("AllowMultipleSpecialWeaponFire", def(lua, env, "AllowMultipleSpecialWeaponFire", &["ib"], |_, e, _, a| {
+        use sta_sim::command::{Edit, SpecialWeaponPolicy};
+        let name = "AllowMultipleSpecialWeaponFire";
+        let team = e.team(name, a[0].int())?;
+        e.edit(name, Edit::SpecialWeaponPolicy(team, SpecialWeaponPolicy::AllowMultiple(a[1].boolean())))?;
+        Ok(Value::Nil)
+    })?)?;
     // Objects and flags (the wormhole calls are in `wormholes`).
     // `SetSpecialForcesFlag(craft, on)` (LUA-28): the flag is the sim's `Switches.special_forces`.
     // Read from the Armada I executable, static: a live craft takes the flag, anything else is left
@@ -159,7 +146,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         }
         Ok(Value::Nil)
     })?)?;
-    table.set("TransferFlag", gap_write(lua, env, "TransferFlag", &["ii"], "flag transfer between ships has no sim seam")?)?;
     // The engine's own spelling. Its one reader, the craft's extra avoidance steering, also needs
     // the `RTS_CFG.h` key `OBSTACLE_AVOIDANCE`, which stock Armada I leaves at 0 (read from the
     // executable, static, and from data), so the call changes nothing there (measured on the
@@ -176,15 +162,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             Ok(Value::Nil)
         })?)?;
     }
-    table.set("EnableLight", gap_write(lua, env, "EnableLight", &["hb"], "no light switch in the sim seam")?)?;
-
-    // `ReplaceObject(object, odf)` and `RecruitSpecialForces(name, team, out)`
-    // return a handle / success: with no seam they return 0 / false.
-    table.set("ReplaceObject", def(lua, env, "ReplaceObject", &["hs"], |_, e, _, a| {
-        e.unit("ReplaceObject", a[0].id())?;
-        e.gap("ReplaceObject", "no object replacement in the sim seam", args_of(a))?;
-        Ok(Value::Integer(0))
+    table.set("EnableLight", def(lua, env, "EnableLight", &["Hb"], |_, e, _, a| {
+        let light = e.ctx.borrow().label_gaps.scenery_light(a[0].id()).map(str::to_owned);
+        if let Some(label) = light {
+            e.edit("EnableLight", sta_sim::command::Edit::A1MapLight { label, enabled: a[1].boolean() })?;
+        }
+        Ok(Value::Nil)
     })?)?;
+
     // `RecruitSpecialForces(name, team, out)` (LUA-28), read from the Armada I executable, static:
     // `out` becomes 0, then the first craft of that team and class that is not in production and
     // not yet flagged takes the flag and its handle goes to `out`; false when none qualifies.
@@ -236,9 +221,36 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Boolean(e.ctx.borrow().view.a1_specials.romulan_spies.binary_search(&unit.id).is_ok()))
     })?)?;
 
-    // Queries with no data behind them.
-    table.set("GetTranswarpExitWormhole", no_data(lua, env, "GetTranswarpExitWormhole", &["h"], "the world view carries no transwarp links")?)?;
-    table.set("GetNearestTranswarpGate", no_data(lua, env, "GetNearestTranswarpGate", &["h"], "no transwarp gate classification in the world view")?)?;
+    // The sensor's active transwarp exit, or 0 without one (read from the executable, static).
+    table.set("GetTranswarpExitWormhole", def(lua, env, "GetTranswarpExitWormhole", &["h"], |_, e, _, a| {
+        let id = a[0].id();
+        let Some(unit) = e.ordered("GetTranswarpExitWormhole", id)? else { return Ok(Value::Integer(0)); };
+        let ctx = e.ctx.borrow();
+        if !ctx.def(&unit).is_some_and(|def| def.class.0 == "sensor") { return Ok(Value::Integer(0)); }
+        let exits = &ctx.view.a1_specials.transwarp_exits;
+        let exit = exits.binary_search_by_key(&id, |row| row.0).ok()
+            .and_then(|i| ctx.alive(exits[i].1)).map_or(0, |exit| i64::from(exit.id.0));
+        Ok(Value::Integer(exit))
+    })?)?;
+    table.set("GetNearestTranswarpGate", def(lua, env, "GetNearestTranswarpGate", &["h"], |_, e, _, a| {
+        let Some(origin) = e.ordered("GetNearestTranswarpGate", a[0].id())? else { return Ok(Value::Integer(0)) };
+        let ctx = e.ctx.borrow();
+        let mut nearest = (1e30, 0);
+        for gate in &ctx.view.units {
+            if gate.id == origin.id || ctx.alive(gate.id).is_none()
+                || !ctx.def(gate).is_some_and(|def| def.is_transwarp_gate)
+            {
+                continue;
+            }
+            let dx = origin.pos.x.to_f32() - gate.pos.x.to_f32();
+            let dz = origin.pos.z.to_f32() - gate.pos.z.to_f32();
+            let distance = dx * dx + dz * dz;
+            if distance < nearest.0 {
+                nearest = (distance, i64::from(gate.id.0));
+            }
+        }
+        Ok(Value::Integer(nearest.1))
+    })?)?;
 
     // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,
     // text)` retain the delay and text for the host's outcome screen and mark

@@ -84,6 +84,22 @@ pub(super) fn mine(sim: &mut Sim, player: u8, miner: EntityId, node: EntityId) -
         .any(|e| matches!(e, SimEvent::Rejected { .. }))
 }
 
+#[test]
+fn automatic_mining_selects_each_freighters_nearest_live_node() {
+    let mut sim = game();
+    let a = spawn(&mut sim, "fx_miner", PlayerId(0), v(100, 0));
+    let b = spawn(&mut sim, "fx_miner", PlayerId(0), v(900, 0));
+    let left = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let right = spawn(&mut sim, "fx_moon", NEUTRAL, v(1000, 0));
+    let empty = spawn(&mut sim, "fx_moon", NEUTRAL, v(100, 20));
+    sim.economy.nodes.insert(empty, Fixed::ZERO);
+    let order = Order::Mine { units: vec![b, a], node: EntityId::NONE };
+    let out = sim.step(&[cmd(PlayerId(0), 1, CommandKind::Order(order))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert_eq!(sim.economy.miners.get(a).unwrap().node, left);
+    assert_eq!(sim.economy.miners.get(b).unwrap().node, right);
+}
+
 fn stock(sim: &Sim, p: u8, res: usize) -> Fixed {
     let view = sim.view();
     let pv: &PlayerView = view.players.iter().find(|x| x.id == PlayerId(p)).unwrap();
@@ -123,6 +139,29 @@ fn colocated_freighter_earns_450_a_minute() {
     assert_eq!(done, [599, 1199, 1799]);
     assert_eq!(stock(&sim, 0, 0), Fixed::from_int(450));
     assert_eq!(stock(&sim, 1, 0), Fixed::ZERO);
+}
+
+#[test]
+fn a_freighter_unloads_at_its_authored_capacity_for_that_resource() {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for weapon in base.weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_miner" { unit.max_latinum = Some(Fixed::from_int(40)); }
+        if unit.odf == "fx_moon" { unit.resource = Some(1); }
+        builder = builder.unit(unit);
+    }
+    let mut sim = game_with_content(builder.build().unwrap());
+    let at = v(0, 0);
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, at);
+    spawn(&mut sim, "fx_station", PlayerId(0), at);
+    let miner = spawn(&mut sim, "fx_miner", PlayerId(0), at);
+    assert!(mine(&mut sim, 0, miner, moon));
+    assert_eq!(sim.cargo_view()[0].capacity, Fixed::from_int(40));
+    assert_eq!(run(&mut sim, 159), [159]);
+    assert_eq!(stock(&sim, 0, 1), Fixed::from_int(40));
+    assert_eq!(stock(&sim, 0, 0), Fixed::ZERO);
 }
 
 /// The renderer animates the mining cycle from these (RND-29): each phase change is

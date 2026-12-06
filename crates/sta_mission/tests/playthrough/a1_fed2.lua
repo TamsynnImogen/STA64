@@ -1,5 +1,6 @@
--- Armada I, Federation 2: a player who defends. The fleet attacks the nearest enemy it can see;
--- the plan notes each enemy unit when first seen ("first") and when it has left that point ("acted").
+-- Armada I, Federation 2: the escorts engage incoming ships and keep the mission's
+-- protected craft close to the starbase. The plan notes each enemy unit when first
+-- seen ("first") and when it has left that point ("acted").
 local first, acted = {}, {}
 local function armed()
   local o = {}
@@ -22,9 +23,23 @@ while true do
       note("acted " .. f.id)
     end
   end
+  local bases = {}
+  for _, s in ipairs(units{mine = true}) do
+    if s.starbase then bases[#bases + 1] = s end
+  end
   for _, s in ipairs(armed()) do
     local f = nearest(s, foes)
-    if f then attack(s, f) end
+    if f then
+      if s.special_forces then
+        local base, distance = nearest(s, bases)
+        if base and distance > 220 then
+          local approach = 175 / distance
+          move(s, base.x + approach * (s.x - base.x), base.z + approach * (s.z - base.z))
+        end
+      else
+        attack(s, f)
+      end
+    end
   end
   wait(10)
 end

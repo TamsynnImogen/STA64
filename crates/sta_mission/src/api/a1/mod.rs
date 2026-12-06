@@ -48,6 +48,7 @@ use super::entity_ref::{SpawnHandle, SpawnStatus};
 use super::{Shared, to_vec3};
 
 mod hold;
+pub(super) use hold::replay_spawn_orders;
 #[cfg(test)]
 mod lua30_tests;
 mod objects;

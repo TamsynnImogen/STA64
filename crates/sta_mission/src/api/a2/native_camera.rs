@@ -7,8 +7,8 @@ use sta_core::{EntityId, Fixed, PlayerId};
 use sta_sim::command::{CommandKind, Edit};
 use sta_sim::present::{Arg, Presentation};
 
-use super::objects::{integer, live};
-use crate::api::{PENDING_TOKEN_BASE, Shared};
+use super::objects::{integer, live, nullable_handle};
+use crate::api::{Shared, spawn};
 
 pub(super) fn arity(name: &str, args: &MultiValue, expected: usize) -> mlua::Result<()> {
     if args.len() == expected {
@@ -33,14 +33,13 @@ pub(super) fn entity(ctx: &Shared, name: &str, value: &Value) -> mlua::Result<Ar
 /// static). A `BuildObject` token that never reached an entity id still raises, as in
 /// `Ctx::dead_handle`.
 fn shot_entity(ctx: &Shared, value: &Value) -> mlua::Result<Option<Arg>> {
-    if matches!(value, Value::Nil) {
+    let id = nullable_handle("CineractiveShot", value)?;
+    let c = ctx.borrow();
+    if c.unit(id).is_none() || spawn::is_killed(&c, id) {
+        c.dead_handle("A2", "CineractiveShot", id)?;
         return Ok(None);
     }
-    let id = EntityId(integer("CineractiveShot", value)?);
-    if id.0 >= PENDING_TOKEN_BASE {
-        return Err(mlua::Error::runtime(format!("A2.CineractiveShot: object {} is not alive", id.0)));
-    }
-    Ok(ctx.borrow().unit(id).map(|_| Arg::Entity(id)))
+    Ok(Some(Arg::Entity(id)))
 }
 
 pub(super) fn number(name: &str, value: &Value) -> mlua::Result<Arg> {
@@ -106,7 +105,14 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             // Two overloads (decorated names, static): an object, or a path name and its point.
             let arguments = match args.len() {
-                1 => vec![entity(&c, "CenterCamera", &args[0])?],
+                1 => {
+                    let id = nullable_handle("CenterCamera", &args[0])?;
+                    let c = c.borrow();
+                    if c.alive(id).is_none() || spawn::is_killed(&c, id) {
+                        return c.dead_handle("A2", "CenterCamera", id);
+                    }
+                    vec![Arg::Entity(id)]
+                }
                 2 => vec![text("CenterCamera", &args[0])?, point_index("CenterCamera", &args[1])?],
                 _ => return Err(mlua::Error::runtime("A2.CenterCamera requires exactly 1 or 2 argument(s)")),
             };
@@ -199,9 +205,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     ));
                 }
             };
-            // A skipped shot is sent without arguments: the cineractive keeps its camera and
-            // reports Done (`cineractive` module docs).
-            submit(&c, n, if gone.get() { Vec::new() } else { arguments })
+            // Even a missing endpoint resets Done. A single null handle
+            // cannot form a shot, so the existing tracks continue.
+            submit(&c, n, if gone.get() { vec![Arg::Entity(EntityId::NONE)] } else { arguments })
         })?,
     )?;
     Ok(())

@@ -51,6 +51,8 @@ pub struct SeatStart {
     pub seat: PlayerId,
     /// `None`: not written (a header start carries dilithium only).
     pub dilithium: Option<i32>,
+    /// Maximum dilithium supplied by an Armada I team record.
+    pub max_dilithium: Option<Fixed>,
     pub latinum: Option<i32>,
     pub metal: Option<i32>,
     /// Biomatter (supply).
@@ -104,7 +106,7 @@ pub fn from_read(bzn: &str, read: Option<std::io::Result<Vec<u8>>>) -> StartStoc
 }
 
 /// [`SeatStart`]s of an Armada I map's team table ([`sta_bzn::a1::team_starts`]): team `n + 1` for seat `n`,
-/// dilithium, crew, crew maximum and officer limit only (the other stocks are not in that table). A crew
+/// dilithium, its maximum, crew, crew maximum and officer limit (the other stocks are not in that table). A crew
 /// of 0 is written (the team's crew is a number from the start, and starbases add to it; read from the
 /// executable, static, and measured); a maximum or officer limit of 0 is not.
 ///
@@ -122,7 +124,6 @@ pub fn from_read(bzn: &str, read: Option<std::io::Result<Vec<u8>>>) -> StartStoc
 /// reading inferred; not measured in the running original; a player's observation at the start is the only
 /// run-time evidence. Interim.
 // TODO: measure in the original whether a mission's cap at the start is the record or the record plus the starting stations' gains.
-// TODO: the table's maximum dilithium record is not read.
 pub fn from_a1_table(table: &[sta_bzn::a1::A1TeamStart]) -> Vec<SeatStart> {
     table
         .iter()
@@ -130,6 +131,8 @@ pub fn from_a1_table(table: &[sta_bzn::a1::A1TeamStart]) -> Vec<SeatStart> {
         .map(|(n, t)| SeatStart {
             seat: PlayerId(n as u8),
             dilithium: Some(whole(t.dilithium)),
+            max_dilithium: (t.max_dilithium.is_finite() && t.max_dilithium >= 0.0)
+                .then(|| Fixed::from_f64(f64::from(t.max_dilithium.min(LIMIT)))),
             latinum: None,
             metal: None,
             biomatter: None,
@@ -158,6 +161,7 @@ pub fn from_table(table: &[sta_bzn::TeamStart]) -> Vec<SeatStart> {
         .map(|(n, t)| SeatStart {
             seat: PlayerId(n as u8),
             dilithium: Some(whole(t.dilithium)),
+            max_dilithium: None,
             latinum: Some(whole(t.latinum)),
             metal: Some(whole(t.metal)),
             biomatter: Some(whole(t.biomatter)),
@@ -180,7 +184,7 @@ pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = 
     if dilithium.is_none() && crew.is_none() && officers.is_none() {
         return Vec::new();
     }
-    seats.into_iter().map(|seat| SeatStart { seat, dilithium, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false }).collect()
+    seats.into_iter().map(|seat| SeatStart { seat, dilithium, max_dilithium: None, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false }).collect()
 }
 
 impl StartStock {
@@ -203,6 +207,9 @@ impl SeatStart {
             return Vec::new();
         }
         let mut out = Vec::new();
+        if let Some(cap) = self.max_dilithium {
+            out.push(Edit::TeamPool(self.seat, TeamOp::DilithiumCapacityA1, cap));
+        }
         // Resource ids: 0 dilithium, 1 latinum, 2 metal, 3 biomatter.
         for (res, v) in [(0u8, self.dilithium), (1, self.latinum), (2, self.metal), (3, self.biomatter)] {
             if let Some(v) = v {
@@ -233,6 +240,9 @@ pub(crate) fn queue(ctx: &mut Ctx, start: StartStock) {
     for mut seat in start.seats {
         let Some(p) = ctx.view.players.iter().find(|p| p.id == seat.seat) else { continue };
         let placed = placed_loadout(&ctx.view, p);
+        if !ctx.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            seat.max_dilithium = None;
+        }
         if seat.officers_include_stations && !placed {
             seat.officers = seat.officers.map(|record| record.saturating_sub(starting_gains(ctx.content.as_deref(), p)).max(0));
         }
@@ -264,6 +274,15 @@ fn starting_gains(content: Option<&sta_content::ContentDb>, p: &sta_sim::view::P
 /// What the sim will hold once `edits` are applied, in `view`: the script's first step reads it.
 pub(crate) fn show(view: &mut WorldView, edits: &[Edit]) {
     for e in edits {
+        if let Edit::TeamPool(player, TeamOp::DilithiumCapacityA1, cap) = *e {
+            match view.attrs.seats.binary_search_by_key(&player, |seat| seat.player) {
+                Ok(i) => view.attrs.seats[i].dilithium_cap = Some(cap),
+                Err(i) => view.attrs.seats.insert(i, sta_sim::attrs::SeatView {
+                    player, dilithium_cap: Some(cap), ..Default::default()
+                }),
+            }
+            continue;
+        }
         let seat = match e {
             Edit::Cargo(p, ..) | Edit::TeamCrew(p, _) | Edit::MaxOfficers(p, _) => *p,
             _ => continue,

@@ -243,7 +243,7 @@ pub struct FireArc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hardpoint {
     pub weapon: DefRef,
-    /// Model node the shots leave from (names only; resolved client-side).
+    /// Primary model node the shots leave from.
     pub node: String,
     /// `None`: fires all round, or [`Features::fire_arcs`](crate::Features) is off.
     pub arc: Option<FireArc>,
@@ -286,6 +286,13 @@ pub struct LaunchPoint {
     /// The model node (`buildHardpoint`) that gave `offset` and `dir`;
     /// `None`: the stated fallback (builder centre, facing ahead).
     pub node: Option<String>,
+}
+
+/// A stock shield collision ellipsoid after model scale and padding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShieldGeometry {
+    pub centre: sta_core::Vec3,
+    pub axes: sta_core::Vec3,
 }
 
 /// What building a thing costs and what it can build.
@@ -447,6 +454,7 @@ pub struct FleetUnitPolicy {
 
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub ammunition: crate::ammunition::Config,
     pub fleet_policy: FleetUnitPolicy,
     pub overlay_model: Option<String>,
     pub mount_nodes: Vec<(u32, Vec<String>)>,
@@ -577,6 +585,12 @@ pub struct UnitDef {
     /// Sensor range, units.
     pub sensor: Fixed,
     pub hardpoints: Vec<Hardpoint>,
+    /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
+    pub mine_aim: Option<sta_core::Vec3>,
+    /// Scaled model offsets for stock torpedo launch, by weapon mount index.
+    pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
+    /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
+    pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
@@ -592,6 +606,8 @@ pub struct UnitDef {
     pub dock: Option<LaunchPoint>,
     /// Model node named `gate` on a station with a wormhole-generator weapon.
     pub transwarp_gate: Option<LaunchPoint>,
+    /// A sensor array marked `isTranswarpGate` for Armada I mission searches.
+    pub is_transwarp_gate: bool,
     /// A wormhole gate's transit keys (#1481); all `None` for any other class.
     pub wormhole_transit: WormholeTransitDef,
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
@@ -611,6 +627,9 @@ pub struct UnitDef {
     pub miner_off: bool,
     /// Hold size (`maxdilithium`); zero: not set, the consumer's default.
     pub max_dilithium: Fixed,
+    /// Authored hold limits on Armada II freighters, including Fleet Operations' tritanium.
+    pub max_latinum: Option<Fixed>,
+    pub max_metal: Option<Fixed>,
     /// Armada II Collector hold capacity for extracted biomatter.
     pub max_biomatter: Option<Fixed>,
     /// Units mined per second (`miningRate`); zero: not set.
@@ -623,6 +642,8 @@ pub struct UnitDef {
     /// Resource id a node gives (`resource`, text: latinum 1, metal or
     /// tritanium 2, biomatter 3, anything else 0); `None` when not set.
     pub resource: Option<u8>,
+    /// Armada I's `infinite` flag on a resource moon.
+    pub a1_infinite_moon: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -849,6 +870,7 @@ impl UnitDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         UnitDef {
+            ammunition: crate::ammunition::Config::default(),
             fighter: None,
             yard_vanish: 0,
             yard_research: false,
@@ -908,11 +930,15 @@ impl UnitDef {
             system_upgrade: None,
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
+            mine_aim: None,
+            torpedo_origins: Vec::new(),
+            shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
             free_unit: None,
             dock: None,
             transwarp_gate: None,
+            is_transwarp_gate: false,
             wormhole_transit: WormholeTransitDef::default(),
             radius: Fixed::ZERO,
             sounds: SoundRefs::default(),
@@ -922,11 +948,14 @@ impl UnitDef {
             miner: false,
             miner_off: false,
             max_dilithium: Fixed::ZERO,
+            max_latinum: None,
+            max_metal: None,
             max_biomatter: None,
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
             resource: None,
+            a1_infinite_moon: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
@@ -1114,11 +1143,16 @@ pub struct GroundOrdnance {
     pub explosion: String,
     pub radius: Fixed,
     pub blast: Option<SelfDestructBlast>,
+    /// Maximum time for a stock artillery shot to reach its aim.
+    pub life: Tick,
 }
 
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
+    pub ammunition_cost: crate::ammunition::Amounts,
+    pub resupply_filter: Option<crate::ammunition::TargetFilter>,
+    pub custom_arc: Option<crate::fire_arcs::CustomArc>,
     pub fleet_policy: FleetWeaponPolicy,
     pub ground_ordnance: Option<GroundOrdnance>,
     pub replacement_keeps_log: bool,
@@ -1609,6 +1643,9 @@ impl WeaponDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         WeaponDef {
+            ammunition_cost: [Fixed::ZERO; 3],
+            resupply_filter: None,
+            custom_arc: None,
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),

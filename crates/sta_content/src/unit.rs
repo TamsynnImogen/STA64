@@ -35,25 +35,32 @@ use crate::Warning;
 pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> MoveStats {
     let Some(ph) = phys else { return MoveStats::STATIC };
     let mut r = Reader { odf: ph, file, warnings };
-    let speed = r.num("impulseSpeed").unwrap_or(0.0);
+    movement_from_keys(|key| r.num(key), false)
+}
+
+pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armada_one: bool) -> MoveStats {
+    let mut speed = num("impulseSpeed").unwrap_or(0.0);
+    if armada_one && speed <= 0.0 {
+        speed = num("maxForwardSpeed").unwrap_or(0.0);
+    }
     if speed <= 0.0 {
         return MoveStats::STATIC;
     }
     let m = MoveStats::from_f32(
         speed as f32,
-        r.num("forwardAccel").unwrap_or(1.0) as f32,
-        r.num("turnOmega").unwrap_or(1.0) as f32,
-        r.num("turnAlpha").unwrap_or(1.0) as f32,
-        r.num("turnOmegaFractionAtRest").unwrap_or(0.2) as f32,
+        num("forwardAccel").unwrap_or(1.0) as f32,
+        num("turnOmega").unwrap_or(1.0) as f32,
+        num("turnAlpha").unwrap_or(1.0) as f32,
+        num("turnOmegaFractionAtRest").unwrap_or(0.2) as f32,
     );
-    let mut m = with_smooth_keys(m, |k| r.num(k));
-    if let Some(v) = r.num("warpSpeed").filter(|v| *v > 0.0) {
+    let mut m = with_smooth_keys(m, &mut num);
+    if let Some(v) = num("warpSpeed").filter(|v| *v > 0.0) {
         m.warp_speed = Fixed::from_f64(v);
     }
     // Armada I's warp-on-move keys (SIM-64); an ODF without `tooCloseForWarp` never asks.
-    if let Some(v) = r.num("tooCloseForWarp").filter(|v| *v > 0.0) {
+    if let Some(v) = num("tooCloseForWarp").filter(|v| *v > 0.0) {
         m.too_close_for_warp = Fixed::from_f64(v);
-        m.heading_close_for_warp = Fixed::from_f64(r.num("headingCloseEnoughForWarp").unwrap_or(0.0).clamp(0.0, 180.0));
+        m.heading_close_for_warp = Fixed::from_f64(num("headingCloseEnoughForWarp").unwrap_or(0.0).clamp(0.0, 180.0));
     }
     m
 }
@@ -112,6 +119,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
+    d.ammunition = crate::ammunition::read_craft(&mut r, &d.class.0);
     d.race = r.text("race").unwrap_or_default();
     if profile == crate::Profile::FleetOps4 {
         use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
@@ -346,7 +354,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         d.hardpoints.push(Hardpoint { weapon: DefRef::new(weapon), node, arc });
     }
 
-    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS).map(|s| r.fixed(&crate::resources::cost_key(s))).collect();
+    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS)
+        .map(|slot| r.fixed(&crate::resources::odf_key(odf, slot, "", "Cost")))
+        .collect();
     while cost.last() == Some(&Fixed::ZERO) {
         cost.pop();
     }
@@ -415,8 +425,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
     if profile.is_armada2() {
-        let capacity = r.fixed("maxBiomatter");
-        d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
+        let mut capacity = |slot| {
+            let value = r.fixed(&crate::resources::odf_key(odf, slot, "max", ""));
+            (value > Fixed::ZERO).then_some(value)
+        };
+        d.max_latinum = capacity(crate::resources::LATINUM);
+        d.max_metal = capacity(crate::resources::METAL);
+        d.max_biomatter = capacity(crate::resources::BIOMATTER);
     }
     d.mining_rate = r.fixed("miningRate");
     d.transfer_rate = r.fixed("dilithiumTransferRate");
@@ -435,7 +450,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
-    if profile == crate::Profile::Sta1Classic && d.class.0 == "blackhole_obj" {
+    if matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) && d.class.0 == "blackhole_obj" {
         d.black_hole = Some(crate::def::BlackHoleDef {
             radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
             event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
@@ -452,7 +467,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
     }
     d.stats = stats(odf, &file, warnings);
-    d.movement = movement(phys, &file, warnings);
+    if profile == crate::Profile::Sta1Classic {
+        let (movement, dynamics, borg) = crate::a1_physics::craft_physics(odf, phys, &file, warnings);
+        d.movement = movement;
+        d.a1_combat_dynamics = dynamics;
+        d.a1_borg = borg;
+    } else {
+        d.movement = movement(phys, &file, warnings);
+    }
     d
 }
 
@@ -565,6 +587,34 @@ mod tests {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);
         (d, w)
+    }
+
+    #[test]
+    fn armada_one_uses_ship_physics_keys_before_the_referenced_file() {
+        let ship = odf("classLabel = \"craft\"
+physicsFile = \"physics.odf\"
+impulseSpeed = 80
+warpSpeed = 0
+turnRadius = 21
+borgPhysics = 1
+");
+        let physics = odf("impulseSpeed = 160
+warpSpeed = 500
+turnRadius = 35
+frontBackInertia = 5
+maxRotationSpeed = 0.5
+");
+        let one = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta1Classic, &mut Vec::new());
+        assert_eq!(one.movement.max_speed, Fixed::from_int(80));
+        assert_eq!(one.movement.warp_speed, Fixed::ZERO);
+        let dynamics = one.a1_combat_dynamics.unwrap();
+        assert_eq!(dynamics.turn_radius, Fixed::from_int(21));
+        assert_eq!(dynamics.front_back_inertia, Fixed::from_int(5));
+        assert_eq!(one.a1_borg.unwrap().max_rotation_speed, Fixed::from_f64(0.5));
+        let two = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta2Classic, &mut Vec::new());
+        assert_eq!(two.movement.max_speed, Fixed::from_int(160));
+        assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
+        assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
     }
 
     #[test]

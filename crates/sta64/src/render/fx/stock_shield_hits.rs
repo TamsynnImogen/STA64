@@ -521,7 +521,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
     }
     for r in queue.0.drain(..) {
         let Some(def) = content.0.weapon(r.weapon) else { continue };
-        let at_end = sta_sim::combat::weapons::lands_at_end(content.0.features(), def);
+        let at_end = sta_sim::combat::weapons::lands_at_end(content.0.profile(), content.0.features(), def);
         let a1 = link.curr().unit(r.target).and_then(|u| content.0.unit(u.def)).is_some_and(|d| content.0.unit_features(d).a1_compat);
         let f = r
             .fraction

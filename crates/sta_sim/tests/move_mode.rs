@@ -19,6 +19,10 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::snapshot::SnapshotError;
 use sta_sim::{Sim, WorldSource};
 
+#[path = "fixtures/empty_snapshot_sections.rs"]
+mod empty_snapshot_sections;
+use empty_snapshot_sections::{FROM_EMPTY_MOVE_MODE_TO_FORMAT_59, before_move_mode};
+
 fn content() -> Arc<ContentDb> {
     Arc::new(sta_content::fake::db_with_formations())
 }
@@ -181,8 +185,8 @@ fn a_mode_row_for_a_unit_that_does_not_exist_is_a_corrupt_snapshot() {
     let mut forged = bytes[..bytes.len() - 49].to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 0xE7, 0x07, 1]);
-    forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);
-    assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(_))));
+    forged.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]);
+    assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(why)) if why.contains("move mode unit")));
 }
 
 #[test]
@@ -242,11 +246,10 @@ fn an_unknown_mode_value_is_refused_by_the_decoders() {
     // A snapshot record naming a mode that does not exist (format 59 move-mode slot).
     let (sim, _) = fleet();
     let snap = sim.snapshot();
-    // (the current format ends in 37 bytes after the move-mode slot's start when every record is empty)
-    let mut forged = snap[..snap.len() - 37].to_vec();
+    let mut forged = before_move_mode(&snap).to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 1, 2]);
-    forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);
+    forged.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]);
     assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(_))));
     // A replay whose logged move order carries one.
     let mut rec = Recorder::with_interval(&setup(MapDef::empty()), 10);

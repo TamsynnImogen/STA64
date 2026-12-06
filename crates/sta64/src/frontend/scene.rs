@@ -992,16 +992,20 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
         options: GameOptions::default(),
     };
     let (sim, _warnings) = Sim::from_setup_with_warnings(&setup);
-    // Each ship finds its entity again by what it was placed as: definition and place.
+    // Map loading can adjust the spawn position. Match each scene ship to its
+    // map label and definition so it keeps its authored animation slot.
     let view = sim.view();
     let mut taken: Vec<EntityId> = Vec::new();
     let mut slots = Vec::new();
     for (ship, o) in &placed {
         let Some(key) = content.key(&o.odf) else { continue };
-        let found = view.units.iter().find(|u| u.def == key && u.pos == o.pos && !taken.contains(&u.id));
-        if let Some(u) = found {
-            taken.push(u.id);
-            slots.push(Slot { ship: *ship, id: u.id });
+        let id = sim.labels.iter().find_map(|(id, label)| {
+            (o.label.as_ref() == Some(label) && !taken.contains(&id)
+                && view.unit(id).is_some_and(|unit| unit.def == key)).then_some(id)
+        });
+        if let Some(id) = id {
+            taken.push(id);
+            slots.push(Slot { ship: *ship, id });
         }
     }
     Built { setup, sim, slots, substituted }

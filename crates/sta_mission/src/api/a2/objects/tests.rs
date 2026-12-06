@@ -76,10 +76,10 @@ fn existence_queries_use_view_membership_even_for_dying_or_zero_hull_units() {
 }
 
 #[test]
-fn existence_queries_keep_the_old_view_until_think_receives_removal() {
+fn a_scripted_removal_is_visible_to_existence_queries_before_its_receipt() {
     let (mut sim, id, _) = scene();
     let mut rt = runtime(&sim);
-    rt.eval::<()>(&format!("A2.RemoveObject({})", id.0))
+    rt.eval::<()>(&format!("A2.RemoveObject({0}); A2.RemoveObject({0})", id.0))
         .unwrap();
     let commands = rt.take_commands();
     assert_eq!(commands.len(), 1);
@@ -93,7 +93,7 @@ fn existence_queries_keep_the_old_view_until_think_receives_removal() {
             id.0
         ))
         .unwrap();
-    assert_eq!(before, (true, false));
+    assert_eq!(before, (false, true));
     rt.think(&out.view, &out.events, &mut Vec::new());
     let after: (bool, bool) = rt
         .eval(&format!(
@@ -136,7 +136,8 @@ fn object_calls_queue_commands_and_read_the_latest_snapshot() {
     ))
     .unwrap();
     let still_alive: bool = rt.eval(&format!("return A2.IsAlive({})", b.0)).unwrap();
-    assert!(still_alive, "queued kill must not change the snapshot");
+    assert!(!still_alive, "the DLL sees the immediate scripted removal");
+    assert!(sim.view().unit(b).is_some(), "the simulation applies the command on its next step");
     let commands = rt.take_commands();
     assert_eq!(commands.len(), 4);
     assert_eq!(
@@ -211,7 +212,7 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
         "A2.GetLocation(1, 2)",
         "A2.GetRealTeam(99999)",
         "A2.CraftCannotDie(1, 1)",
-        "A2.RemoveObject(99999)",
+        "A2.RemoveObject(-1.5)",
         "A2.Cloak(99999)",
         "A2.Decloak(99999)",
     ];
@@ -235,8 +236,10 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
         !rt.eval::<bool>(&format!("return A2.IsAlive({})", a.0))
             .unwrap()
     );
-    assert!(rt.eval::<()>(&format!("A2.RemoveObject({})", a.0)).is_err());
+    rt.eval::<()>("A2.RemoveObject(nil); A2.RemoveObject(-1); A2.RemoveObject(99999)").unwrap();
     assert!(rt.take_commands().is_empty());
+    rt.eval::<()>(&format!("A2.RemoveObject({})", a.0)).unwrap();
+    assert!(matches!(&rt.take_commands()[..], [c] if c.kind == CommandKind::Edit(Edit::Remove(a))));
 }
 
 #[test]

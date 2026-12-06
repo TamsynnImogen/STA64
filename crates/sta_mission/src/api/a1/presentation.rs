@@ -240,7 +240,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                     args.push(Arg::Position(sta_core::Vec3 { x: fix(x), y: fix(y), z: fix(z) }));
                     continue;
                 }
-                e.unit("CineractiveShot", *id)?;
+                if e.ctx.borrow().unit(*id).is_none() {
+                    e.ctx.borrow().dead_handle("A1", "CineractiveShot", *id)?;
+                    // The original resets Done and leaves the previous tracks running.
+                    e.call("CineractiveShot", vec![Arg::Entity(sta_core::EntityId::NONE)])?;
+                    return Ok(Value::Nil);
+                }
             }
             args.extend(value.arg());
         }

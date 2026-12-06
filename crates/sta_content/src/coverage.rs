@@ -33,6 +33,11 @@ use crate::layered;
 /// by rendering and audio helpers through wrappers may be missing, which
 /// shows as "not understood" rather than hiding a gap.
 pub const READ_ODF_KEYS: &[&str] = &[
+    "maxphotontorpedoes", "photontorpedorate", "photontorpedorechargemode", "photontorpedocost",
+    "maxquantumtorpedoes", "quantumtorpedorate", "quantumtorpedorechargemode", "quantumtorpedocost",
+    "maxshuttlecraft", "shuttlecraftrate", "shuttlecraftrechargemode", "shuttlecraftcost",
+    "torpedoresupply", "torpedoresupplyrange", "canresupplyself", "resupplyvalidtargets", "resupplytargettype",
+    "firearcmode", "firearcyaw", "firearcpitch", "firearcyawangle", "firearcpitchangle", "firearcangle", "firearccenter", "firearcwidth",
     // Race ODFs (`name`, race.rs) and miners (`miner`, unit.rs).
     "name", "miner",
     // Unit voice and ambient sounds (unit.rs `sounds`).
@@ -40,7 +45,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "addon", "adddilithium", "addlatinum", "addmetal", "addbiomatter", "addcrew", "alwaysactiveplayer", "alwaysactiveai", "onetimemode", "atmospheretexturename", "avoidme", "buildhardpoint", "canattack", "classlabel",
     "constructionchunks", "curhealth", "dont_load_sod", "effectradius", "effecttimer",
     "energydrainrate", "fieldradius", "firearc", "fire_arcs", "forwardaccel", "groundtexturename",
-    "impulsespeed", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
+    "impulsespeed", "infinite", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
     "maxspecialenergy", "minasteroids", "minimappanelarea", "nolatinum", "numberofraces",
     "numberofworkerbees", "orbitingspeed", "ordname", "physicsfile", "possiblecraftnames", "podhardpoints", "isupgrade",
     "preferredposition", "queueinstantdeduct", "radius", "rotationspeed", "scalesod", "shotdelay",

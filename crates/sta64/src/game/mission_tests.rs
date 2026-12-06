@@ -12,6 +12,8 @@ mod a2_opening;
 mod a1_opening;
 #[path = "mission_cheat_tests.rs"]
 mod cheat_integration;
+#[path = "mission_save_tests.rs"]
+mod save;
 
 use std::path::Path;
 use std::time::Duration;
@@ -20,8 +22,9 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use sta_mission::runtime::MissionRuntime;
-use sta_sim::Sim;
+use sta_sim::{Sim, SimEvent, WorldView};
 use sta_sim::command::LocalRouter;
+use sta_sim::setup::Controller;
 
 use super::flow::*;
 use super::mission_host::*;
@@ -330,32 +333,37 @@ fn start_failing(app: &mut App) {
 }
 
 #[test]
-fn the_replies_reach_the_script_through_the_one_host_side_function() {
-    let rt = MissionRuntime::from_source_with(
+fn presentation_messages_map_to_mission_events_that_release_waits() {
+    let mut rt = MissionRuntime::from_source_with(
         "replies.lua",
-        "script = {}\nA2.PlayCinematicMovie(script, 'clip', 1, false)\nA2.AudioMessage(script, 'one', false)\nCineractive.active = true\n",
+        "script = {}\nA2.PlayCinematicMovie(script, 'clip', 1, false)\nA2.AudioMessage(script, 'one', false)\nA2.WaitForEnterKey(script)\nCineractive.active = true\n",
         1,
         sta_mission::api::MissionConfig::default(),
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     let waits = |rt: &MissionRuntime| rt.eval::<i64>("return A2.ScriptWaits(script)").unwrap();
+    let report = |runtime: &mut MissionRuntime, message: ScriptReply| {
+        let event = SimEvent::MissionReply { player: PlayerId(0), seq: 0, reply: message.mission_reply() };
+        runtime.think(&WorldView::default(), &[event], &mut Vec::new());
+    };
+    assert_eq!(waits(&rt), 3);
+    report(&mut rt, ScriptReply::MovieDone { id: crate::media::MovieId(1), name: "clip".into() });
     assert_eq!(waits(&rt), 2);
-    deliver_reply_host_side(&rt, &ScriptReply::MovieDone { id: crate::media::MovieId(1), name: "clip".into() });
+    report(&mut rt, ScriptReply::MessageDismissed { id: 1 });
     assert_eq!(waits(&rt), 1);
-    deliver_reply_host_side(&rt, &ScriptReply::MessageDismissed { id: 1 });
+    report(&mut rt, ScriptReply::EnterKeyDone { id: 1 });
     assert_eq!(waits(&rt), 0);
     assert!(rt.eval::<bool>("return Cineractive.active").unwrap());
     // A clip that has played reaches the script like a dismissed message.
-    let sound = MissionRuntime::from_source_with("sound.lua", "script = {}\nA2.AudioMessage(script, 'one', false)\n", 1, sta_mission::api::MissionConfig::default());
+    let mut sound = MissionRuntime::from_source_with("sound.lua", "script = {}\nA2.AudioMessage(script, 'one', false)\n", 1, sta_mission::api::MissionConfig::default());
     assert!(sound.errors().is_empty(), "{:?}", sound.errors());
     assert_eq!(waits(&sound), 1);
-    deliver_reply_host_side(&sound, &ScriptReply::SoundDone { id: 1 });
+    report(&mut sound, ScriptReply::SoundDone { id: 1 });
     assert_eq!(waits(&sound), 0, "a played clip ends the wait");
     // A skip is the script's cancel; it leaves the mode to the script.
-    deliver_reply_host_side(&rt, &ScriptReply::CineractiveSkipped);
+    report(&mut rt, ScriptReply::CineractiveSkipped);
     assert!(rt.cineractive().cancel);
-    assert!(rt.eval::<bool>("return Cineractive.active").unwrap());
-    deliver_reply_host_side(&rt, &ScriptReply::CineractiveReleased);
+    report(&mut rt, ScriptReply::CineractiveReleased);
     assert!(!rt.eval::<bool>("return Cineractive.active").unwrap());
 }
 

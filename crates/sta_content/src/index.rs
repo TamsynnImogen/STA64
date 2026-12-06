@@ -3,7 +3,8 @@
 //!
 //! ODFs are found by file name, wherever they sit: every `.odf` under `odf/`
 //! (any depth, any folder name, loose or inside an FPQ) and under A1's
-//! `addon/` is a candidate. This is the rule of A2FOExtensions'
+//! `addon/` is a candidate. Fleet Operations `.list` headers can be included
+//! by name from the same directories. This is the rule of A2FOExtensions'
 //! A2FOFeaturePack recursive ODF index. The winner for a name is chosen by,
 //! in order:
 //!
@@ -12,7 +13,8 @@
 //!    beats which root it is in: a child's `odf/other/races.odf` wins over a
 //!    parent's `odf/system_system/races.odf` (the Noxter bug A2FOExtensions
 //!    had to fix).
-//! 2. Within one root only: A1's `addon/` (an override folder), then the
+//! 2. Within one root only: a real `.list` header beats a `.list.odf` alias.
+//!    Then A1's `addon/` (an override folder), then the
 //!    built-in folders (`odf/system` for FO; `commands`, `other`, `ships`,
 //!    `special_weapons`, `stations`, `weapons` for Armada II), then any other
 //!    folder.
@@ -27,7 +29,7 @@
 //!
 //! [`Vfs::layers`]: sta_vfs::Vfs::layers
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sta_vfs::{Source, Vfs};
 
@@ -85,12 +87,12 @@ type Rank = (usize, u8, bool, String);
 
 fn stem_of(path: &str) -> Option<String> {
     let name = path.rsplit('/').next()?;
-    let stem = name.strip_suffix(".odf")?;
+    let stem = if name.ends_with(".list") { name } else { name.strip_suffix(".odf")? };
     (!stem.is_empty()).then(|| stem.to_owned())
 }
 
 impl OdfIndex {
-    /// Index every ODF of `vfs`: recursive under `odf/`, plus A1 `addon/`.
+    /// Index ODFs and include headers recursively under `odf/` and A1 `addon/`.
     /// Warnings name stems that occur more than once within one root.
     pub fn build(vfs: &Vfs) -> (OdfIndex, Vec<Warning>) {
         let layer_of: BTreeMap<&str, usize> = vfs.layers().iter().enumerate().map(|(i, l)| (l.name(), i)).collect();
@@ -114,6 +116,11 @@ impl OdfIndex {
             // Distinct files per root; a loose file over its own packed copy is one.
             // So is an `addon/` file over a packed copy: patching the archives
             // (A1's `assets.zfs`) is what `addon/` is for.
+            if stem.ends_with(".list") {
+                let exact_layers: BTreeSet<_> = all.iter().filter(|(_, entry)| entry.path.ends_with(".list"))
+                    .map(|(_, entry)| entry.layer).collect();
+                all.retain(|(_, entry)| entry.path.ends_with(".list") || !exact_layers.contains(&entry.layer));
+            }
             let mut by_layer: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
             for ((_, rank, packed, _), e) in &all {
                 let paths = by_layer.entry(e.layer).or_default();
@@ -169,9 +176,10 @@ impl OdfIndex {
         Self::read(vfs, entry).map(|b| crate::strings::decode_text(&b))
     }
 
-    /// Stems and their winning files, in stem order.
+    /// Definition stems and their winning files, in stem order. A `.list` can be
+    /// loaded as an include but is not itself a game definition.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &OdfEntry)> {
-        self.entries.iter().map(|(k, v)| (k.as_str(), v))
+        self.entries.iter().filter(|(_, entry)| entry.path.ends_with(".odf")).map(|(k, v)| (k.as_str(), v))
     }
 
     /// Stems found more than once, in stem order.
@@ -180,11 +188,11 @@ impl OdfIndex {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.iter().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.iter().next().is_none()
     }
 }
 

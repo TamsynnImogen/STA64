@@ -189,7 +189,7 @@ fn pressing_the_button_arms_the_transport_pick_and_queues_nothing_until_the_clic
 
 #[test]
 fn pressing_the_greyed_button_arms_nothing() {
-    for (profile, crew_now) in [(Profile::Sta2Classic, 7), (Profile::Sta1Classic, 7), (Profile::Native, 40)] {
+    for (profile, crew_now) in [(Profile::Sta2Classic, 7), (Profile::Sta1Classic, 0), (Profile::Native, 40)] {
         let mut app = app(profile, crew_now);
         press_transport(&mut app);
         assert_eq!(app.world().resource::<HudState>().targeting, None, "{profile:?} with {crew_now}");

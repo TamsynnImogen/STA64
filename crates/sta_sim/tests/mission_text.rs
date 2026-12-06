@@ -164,6 +164,10 @@ fn additive_tags_and_replay_preserve_text_commands() {
         [2, 1, b'N']
     );
     assert_eq!(
+        postcard::to_allocvec(&CommandKind::MissionReply(sta_sim::present::MissionReply::EnterKeyDone(1))).unwrap(),
+        [3, 5, 1]
+    );
+    assert_eq!(
         postcard::to_allocvec(&SimEvent::ScriptSpawned {
             request: 1,
             id: sta_core::EntityId(2)

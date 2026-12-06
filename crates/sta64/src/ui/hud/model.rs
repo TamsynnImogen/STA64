@@ -449,6 +449,9 @@ impl TechState for HudTechState<'_> {
     }
 
     fn capacity_count(&self, odf: &str) -> u32 { self.exact.count(odf) }
+    fn construction_count(&self, odf: &str) -> u32 {
+        self.db.key(odf).map_or(0, |key| self.view.construction_count(self.player, key))
+    }
     fn race(&self) -> &str { self.exact.race() }
     fn has_ally(&self, race: &str) -> bool { self.exact.has_ally(race) }
     fn has_other_team(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
@@ -1035,9 +1038,10 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     }
     if caps.transport {
         let mut b = button(14, &tr("Transport"), Act::Target(TargetMode::Transport), &tooltip_key("Transport"));
-        // Shown in its stock place but greyed when the sim would refuse (no transporter crew, Armada I).
-        // A running transport can always be stopped, also once the crew is at the floor.
-        if !caps.transport_ready && super::commands::rail_transport(feed).stop.is_empty() { b.look = Look::Locked; }
+        // Use the same aiming and stop rules as the stock control.
+        if !super::commands::transport_can_aim(feed, &caps) && super::commands::rail_transport(feed).stop.is_empty() {
+            b.look = Look::Locked;
+        }
         out.push(b);
     }
     if caps.repair {

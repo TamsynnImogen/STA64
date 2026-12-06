@@ -1,5 +1,6 @@
 //! Immutable cargo presentation derived from live economy records.
 
+use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
@@ -9,7 +10,7 @@ use super::{Economy, cfg_of};
 
 /// A freighter's carried amount and resolved hold capacity.
 /// `resource` is known only while actual cargo is aboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CargoView {
     pub entity: EntityId,
     pub amount: Fixed,

@@ -18,12 +18,14 @@ mod autonomy_call;
 mod camera;
 pub(crate) mod conditions;
 mod dll_objects;
+pub(super) use dll_objects::replay_spawn_orders;
 mod controls;
 mod handles;
 mod media;
 mod mission_end;
 mod native_camera;
 mod native_flow;
+pub(crate) use native_flow::{awaiting_enter, awaiting_player};
 mod native_presentation;
 mod native_text;
 mod near_mask;
@@ -97,6 +99,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     super::taint::wrap(lua, ctx, &a2)?;
     // Keep last: wraps every function above (pending BuildObject handles).
     dll_objects::finish(lua, &a2)?;
+    // Converted DLLs pass the engine's ScriptInterface object to their
+    // setup callback. Both names refer to this runtime's bound interface.
+    lua.globals().raw_set("SI", a2.clone())?;
     lua.globals().raw_set("A2", a2)?;
     Ok(())
 }

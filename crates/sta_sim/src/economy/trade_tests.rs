@@ -16,6 +16,10 @@ fn n(v: i32) -> Fixed {
 }
 
 fn game() -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
+    game_with(sta_content::Profile::Native)
+}
+
+fn game_with(profile: sta_content::Profile) -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
     let mut station = UnitDef::new("market", "trading_station");
     station.hull = n(1000);
     station.build.list = vec![DefRef::new("merchant")];
@@ -35,6 +39,7 @@ fn game() -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
     cargo.build.ticks = 4;
     let content = Arc::new(
         ContentDb::builder()
+            .profile(profile)
             .unit(station)
             .unit(cargo)
             .build()
@@ -274,6 +279,61 @@ fn a_latinum_shipment_is_tallied_from_the_ships_team_to_the_stations() {
     assert!(command(&mut sim, ship, TradeAction::Destination(away)));
     until(&mut sim, |sim| hold(sim, ship).is_none());
     assert!(sim.economy.latinum_traded_rows().is_empty());
+}
+
+#[test]
+fn stock_trade_display_tracks_all_resource_shipments_even_before_it_is_opened() {
+    let (mut sim, content, _, away) = game_with(sta_content::Profile::Sta2Classic);
+    for resource in [TradeResource::Dilithium, TradeResource::Latinum, TradeResource::Metal] {
+        let ship = spawn(&mut sim, "merchant", HOME, 10);
+        assert!(command(&mut sim, ship, TradeAction::Load(resource)));
+        until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+        assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+        until(&mut sim, |sim| hold(sim, ship).is_none());
+    }
+    assert!(sim.view().trade_display.is_none());
+    let show = |sim: &mut Sim, to| {
+        assert!(issuing(sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::ShowTradesTo(to))));
+    };
+    show(&mut sim, Some(AWAY));
+    let view = sim.view();
+    let display = view.trade_display.as_ref().unwrap();
+    assert_eq!(display.to, AWAY);
+    assert_eq!(display.sent[usize::from(HOME.0)], [n(40); 3]);
+    assert_eq!(display.sent[usize::from(AWAY.0)], [n(0); 3]);
+    let mut back = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+    assert_eq!(back.view().trade_display, view.trade_display);
+    assert_eq!(back.digest(), sim.digest());
+    show(&mut back, None);
+    assert!(back.view().trade_display.is_none());
+    show(&mut back, Some(AWAY));
+    assert_eq!(back.view().trade_display, view.trade_display);
+}
+
+#[test]
+fn a_scripted_cargo_route_uses_the_named_station_and_preserves_an_active_load() {
+    let (mut sim, content, home, away) = game_with(sta_content::Profile::Sta2Classic);
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::LoadAt { station: away, resource: TradeResource::Metal }));
+    assert!(command(&mut sim, ship, TradeAction::LoadAt { station: home, resource: TradeResource::Dilithium }));
+    assert_eq!(sim.economy.traders.get(ship).unwrap().source, Some(away));
+    until(&mut sim, |s| hold(s, ship).is_some_and(|h| h.amount == n(40)));
+    assert_eq!(stock(&sim, HOME, 2), n(60));
+    assert_eq!(hold(&sim, ship).unwrap().cargo, Cargo::Resource(TradeResource::Metal));
+    let destination = spawn(&mut sim, "market", AWAY, 4500);
+    assert!(command(&mut sim, ship, TradeAction::Destination(destination)));
+    let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+    until(&mut sim, |s| hold(s, ship).is_none());
+    assert_eq!(stock(&sim, AWAY, 2), n(40));
+}
+
+#[test]
+fn stock_armada_two_accepts_the_mission_repair_switch_on_stations() {
+    let (mut sim, _, home, _) = game_with(sta_content::Profile::Sta2Classic);
+    assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::CraftCanRepair(home, false))));
+    assert!(sim.switches(home).unwrap().no_repair);
+    assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::CraftCanRepair(home, true))));
+    assert!(sim.switches(home).is_none_or(|s| !s.no_repair));
 }
 
 #[test]

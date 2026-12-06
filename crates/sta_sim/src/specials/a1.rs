@@ -14,11 +14,16 @@ use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
+mod mines;
+pub(crate) use mines::MineMotion;
+pub(super) use mines::stock_gravity_mine;
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
     holds: Table<Hold>,
     ready: Vec<(EntityId, u8, Tick)>,
     ordnance: Vec<Flight>,
+    mines: std::collections::BTreeMap<u64, MineMotion>,
     fields: Vec<Field>,
     next_effect: u64,
 }
@@ -84,6 +89,9 @@ pub struct SpecialView {
     pub scrambled: Vec<(PlayerId, Tick)>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
+    /// Active transwarp gate exits, indexed by the station that opened them.
+    #[serde(default)]
+    pub transwarp_exits: Vec<(EntityId, EntityId)>,
     /// What the Armada I specials hold on each unit, for drawing (view only: derived from the holds, not saved or
     /// digested), by unit then kind.
     #[serde(default)]
@@ -169,7 +177,7 @@ impl Pick {
     }
 }
 
-fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
+pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
     match (kind, relation, craft) {
         (Kind::Gemini, Relation::Ally, true) => w.base.targets.allied_craft.unwrap_or(true),
         (Kind::EngineeringTeam, Relation::Ally, true) => {
@@ -407,6 +415,7 @@ impl State {
             holds: Table::from_rows(r.holds)?,
             ready: r.ready,
             ordnance: r.ordnance,
+            mines: Default::default(),
             fields: r.fields,
             next_effect: r.next_effect,
         })
@@ -424,6 +433,7 @@ impl State {
             word[..chunk.len()].copy_from_slice(chunk);
             h.u64(u64::from_le_bytes(word));
         }
+        self.hash_mines(h);
     }
 
     pub(crate) fn valid(&self, now: Tick, units: &Entities, db: Option<&ContentDb>, specials: &Specials) -> bool {
@@ -461,18 +471,10 @@ impl State {
             && self.ordnance.iter().all(|f| {
                 timer(f.until)
                     && f.until != 0
-                    && db
-                        .and_then(|db| db.weapon(f.weapon))
-                        .and_then(|w| w.a1_special)
-                        .is_some_and(|d| {
-                            matches!(
-                                d.kind,
-                                Kind::Mines
-                                    | Kind::ChainPulsar
-                                    | Kind::ShieldDisruptor
-                                    | Kind::Gemini
-                            )
-                        })
+                    && db.is_some_and(|db| db.weapon(f.weapon).is_some_and(|w| {
+                        mines::stock_mine(db, w) || w.a1_special.is_some_and(|d| matches!(d.kind,
+                            Kind::Mines | Kind::ChainPulsar | Kind::ShieldDisruptor | Kind::Gemini))
+                    }))
             })
             && self.fields.iter().all(|f| {
                 timer(f.until)
@@ -533,6 +535,7 @@ impl State {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
             romulan_spies: Vec::new(),
+            transwarp_exits: Vec::new(),
             statuses: self
                 .holds
                 .iter()
@@ -650,6 +653,24 @@ impl Specials {
 }
 
 impl Sim {
+    fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        let id = caster.id;
+        !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+            && !self.specials.stasis(id, self.clock)
+            && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
+            && !self.specials.is_gemini(id)
+            && !self.specials.a1.cooling(id, slot, self.clock)
+            && (self.specials.assimilated(id).any(|key| key == weapon.key)
+                || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon))
+            && active_enough(weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+    }
+
+    pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+        !self.specials.a1.holds.get(caster.id).is_some_and(|hold| hold.reflector.is_some_and(|(active, _)| active == slot))
+            && self.ready_a1_cast(db, caster, def, weapon, data, slot)
+            && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+    }
+
     pub(crate) fn order_a1_special(
         &mut self,
         db: &ContentDb,
@@ -680,27 +701,7 @@ impl Sim {
             return Some(true);
         }
         let pd_on = data.kind == Kind::PointDefense && self.weapons.pd_is_on(id, mount);
-        if !pd_on
-            && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                || self.specials.stasis(id, self.clock)
-                || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
-                || self.specials.is_gemini(id)
-                || self.specials.a1.cooling(id, slot, self.clock)
-                || !self.specials.assimilated(id).any(|key| key == w.key) && !researched_in_world(
-                    db,
-                    &self.units,
-                    Diplomacy::new(&self.players, &self.relations),
-                    &caster,
-                    w,
-                ))
-        {
-            return Some(false);
-        }
-        let now = self
-            .specials
-            .energy_of(id)
-            .unwrap_or(def.special_energy_max);
-        if !pd_on && !active_enough(w, data, now) {
+        if !pd_on && !self.ready_a1_cast(db, &caster, def, w, data, slot) {
             return Some(false);
         }
         if data.kind == Kind::PointDefense {
@@ -719,8 +720,13 @@ impl Sim {
                     ),
             );
         }
-        if !self.cast_a1(db, &caster, w, data, slot, target) {
+        if self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
+            || !self.cast_a1(db, &caster, w, data, slot, target)
+        {
             return Some(false);
+        }
+        if self.units.contains(id) {
+            self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
         }
         self.specials.ensure_pool(id, def);
         if data.kind != Kind::Reflector
@@ -772,7 +778,13 @@ impl Sim {
                 .specials
                 .a1
                 .edit_hold(u.id, |h| h.reflector = Some((slot, w.key))),
-            (Kind::Mines, Target::None) => self.specials.a1.launch(new_flight(None, launch_until)),
+            (Kind::Mines, Target::None) => {
+                if mines::stock_mine(db, w) {
+                    self.specials.a1.launch_mine(u, w.key, self.clock, launch_until);
+                } else {
+                    self.specials.a1.launch(new_flight(None, launch_until));
+                }
+            }
             (Kind::ChainPulsar, Target::None) => {
                 let first = self
                     .a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Enemy)
@@ -788,7 +800,7 @@ impl Sim {
                         self.specials
                             .a1
                             .edit_hold(target, |h| h.engines = h.engines.max(until));
-                        self.a1_hit(w.key, target, u.id, u.pos, Fixed::ZERO);
+                        self.a1_hit(w.key, target, u.id, u.pos, Fixed::ZERO, None);
                     } else {
                         self.specials
                             .a1
@@ -934,14 +946,22 @@ impl Sim {
             return;
         }
         for mut flight in std::mem::take(&mut self.specials.a1.ordnance) {
+            let mine = self.specials.a1.mines.remove(&flight.id);
             if flight.until <= self.clock {
                 continue;
             }
             let Some(w) = db.weapon(flight.weapon) else {
                 continue;
             };
-            let Some(data) = w.a1_special else { continue };
-            if self.step_a1_flight(db, &mut flight, w, data) {
+            if mines::stock_mine(db, w) {
+                let mut motion = mine.unwrap_or_else(|| MineMotion::restored_without_motion(self.units.get(flight.caster), self.clock));
+                if self.step_stock_mine(db, &mut flight, w, &mut motion) {
+                    self.specials.a1.mines.insert(flight.id, motion);
+                    self.specials.a1.ordnance.push(flight);
+                }
+                continue;
+            }
+            if let Some(data) = w.a1_special && self.step_a1_flight(db, &mut flight, w, data) {
                 self.specials.a1.ordnance.push(flight);
             }
         }
@@ -999,7 +1019,7 @@ impl Sim {
                 let bits = i128::from(w.damage.to_bits())
                     .saturating_add(i128::from(data.bonus_damage.to_bits()).saturating_mul(steps));
                 let damage = Fixed::from_bits(bits.clamp(0, i128::from(i64::MAX)) as i64);
-                self.a1_hit(w.key, id, f.caster, f.at, damage);
+                self.a1_hit(w.key, id, f.caster, f.at, damage, None);
                 if data.kind == Kind::ChainPulsar && f.visited.len() + 1 < data.limit as usize {
                     f.visited.push(id);
                     f.at = at;
@@ -1011,7 +1031,7 @@ impl Sim {
                 self.specials
                     .a1
                     .edit_hold(id, |h| h.shields = h.shields.max(until));
-                self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO);
+                self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO, None);
             }
             Kind::Gemini => {
                 let dip = Diplomacy::new(&self.players, &self.relations);
@@ -1020,7 +1040,7 @@ impl Sim {
                     && let Some(copy) = self.a1_gemini(db, f.caster, id)
                 {
                     self.specials.a1.edit_hold(copy, |h| h.clone_until = until);
-                    self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO);
+                    self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO, None);
                 }
             }
             _ => {}
@@ -1035,6 +1055,7 @@ impl Sim {
         caster: EntityId,
         from: Vec3,
         damage: Fixed,
+        impact: Option<Vec3>,
     ) {
         if let Some(t) = self.units.get(id) {
             self.events.push(SimEvent::Hit {
@@ -1044,7 +1065,7 @@ impl Sim {
                 facing: facing(t.heading, t.pos, from),
                 shield: Fixed::ZERO,
                 hull: damage,
-                at: t.pos,
+                at: impact.unwrap_or(t.pos),
             });
         }
     }

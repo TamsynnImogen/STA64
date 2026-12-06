@@ -100,6 +100,7 @@ fn into_the_breach_installed_map_reaches_first_borg_wave() {
         paths: Vec::new(),
         map_bounds: None,
         region_labels: Vec::new(),
+        regions: Vec::new(),
     };
     let source = std::fs::read_to_string(ports.join("Into the Breach.lua")).expect("read external clean-room port");
     let observed = format!(

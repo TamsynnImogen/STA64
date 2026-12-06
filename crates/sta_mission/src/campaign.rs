@@ -1058,6 +1058,7 @@ pub fn launch_runtime_with_start(
         content: Some(setup.content.clone()),
         labels: sim.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
         region_labels: setup.map.region_labels.clone(),
+        regions: setup.map.regions.clone(),
         paths,
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),
@@ -1082,6 +1083,14 @@ pub fn read_map_paths(vfs: &Vfs, bzn: &str) -> Vec<(String, Vec<[f32; 3]>)> {
         return a1.paths.into_iter().map(|p| (p.label, p.points)).collect();
     }
     m.paths.into_iter().map(|p| (p.label, p.points)).collect()
+}
+
+/// The inputs and result of one completed mission tick, in application order.
+pub struct MissionTick<'a> {
+    pub tick: u64,
+    pub commands: &'a [Command],
+    pub ai_requests: &'a [sta_ai::AiRequest],
+    pub digest: u64,
 }
 
 impl ActiveMission {
@@ -1132,6 +1141,12 @@ impl ActiveMission {
     /// sim steps its commands. Returns the outcome once the script has ended
     /// the mission.
     pub fn tick(&mut self) -> Option<MissionOutcome> {
+        self.tick_observed(|_| {})
+    }
+
+    /// Advance one tick and report the commands, AI requests, and resulting digest.
+    /// The observer is only called if the simulation advances.
+    pub fn tick_observed(&mut self, observe: impl FnOnce(MissionTick<'_>)) -> Option<MissionOutcome> {
         if self.outcome.is_some() {
             return self.outcome;
         }
@@ -1140,13 +1155,15 @@ impl ActiveMission {
         self.runtime.think(&view, &self.events, &mut commands);
         // The script runs first, so a plan it loads or a switch it throws applies this tick; the
         // requests are applied here, once, before any seat thinks (sta_ai::mission docs).
-        self.ai_hub.submit_requests(self.runtime.take_ai_requests());
+        let ai_requests = self.runtime.take_ai_requests();
+        self.ai_hub.submit_requests(ai_requests.iter().cloned());
         for ai in &mut self.ai_seats {
             ai.think(&view, &self.events, &mut commands);
         }
         commands.sort_by_key(|c| (c.player, c.seq));
         self.check_outcome(view.tick);
         let out = self.sim.step(&commands);
+        observe(MissionTick { tick: view.tick, commands: &commands, ai_requests: &ai_requests, digest: out.view.digest });
         self.events = out.events;
         self.outcome
     }

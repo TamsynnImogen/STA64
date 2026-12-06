@@ -23,13 +23,12 @@ pub const CONTAINER_VERSION: u16 = 2;
 pub const MAX_HEADER: usize = 64 * 1024;
 
 /// What a save holds a game of.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GameKind {
     /// A skirmish: restored from the snapshot (ADR 0010 scope).
     #[default]
     Skirmish,
-    /// A mission: reserved in the layout, refused until mission saves exist
-    /// (V4, not in v1).
+    /// A mission rebuilt from its journal and checked against the snapshot.
     Mission,
 }
 

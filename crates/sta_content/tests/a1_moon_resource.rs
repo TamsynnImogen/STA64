@@ -59,6 +59,22 @@ fn the_digest_moves_for_armada_i_only() {
 }
 
 #[test]
+fn armada_one_infinite_moons_change_only_the_current_gameplay_digest() {
+    for profile in Profile::ALL {
+        let ordinary = load(profile, MOON);
+        let inexhaustible = load(profile, &format!("{MOON}infinite = -1\n"));
+        let moon = inexhaustible.unit(inexhaustible.key("moon").unwrap()).unwrap();
+        assert_eq!(moon.a1_infinite_moon, profile == Profile::Sta1Classic);
+        if profile == Profile::Sta1Classic {
+            assert_ne!(ordinary.hash(), inexhaustible.hash());
+            assert!(inexhaustible.matches_pre_infinite_moon_hash(ordinary.hash()));
+        } else {
+            assert_eq!(ordinary.hash(), inexhaustible.hash());
+        }
+    }
+}
+
+#[test]
 fn install_scrap_class_units_follow_the_rule() {
     let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
     let vfs = Vfs::mount_install(Path::new(&root), None).unwrap();
@@ -68,13 +84,17 @@ fn install_scrap_class_units_follow_the_rule() {
         eprintln!("{root}: profile {:?}, not an Armada I install; skipped", db.profile());
         return;
     }
-    let (mut nodes, mut pieces) = (0, 0);
+    let (mut nodes, mut pieces, mut infinite) = (0, 0, 0);
     for u in db.units().filter(|u| u.class.0 == "scrap") {
         let piece = u.raw.raw("scrapValue").is_some() || u.raw.raw("scrapCost").is_some();
         assert_eq!(u.resource.is_some(), !piece || u.raw.raw("resource").is_some(), "{}", u.odf);
+        if !piece && u.raw.i64("infinite").is_some_and(|value| value != 0) {
+            assert!(u.a1_infinite_moon, "{}", u.odf);
+            infinite += 1;
+        }
         nodes += u.resource.is_some() as usize;
         pieces += piece as usize;
     }
-    eprintln!("{nodes} scrap-class nodes, {pieces} scrap pieces");
+    eprintln!("{nodes} scrap-class nodes ({infinite} inexhaustible), {pieces} scrap pieces");
     assert!(nodes > 0 && pieces > 0, "{nodes} nodes, {pieces} pieces");
 }

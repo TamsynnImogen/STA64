@@ -127,7 +127,7 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     if count != slots || count < 2 {
         return Err("Saved seat count does not match the mounted map".into());
     }
-    let races = data.races();
+    let races = data.races_for_map(map);
     let mut seats = Vec::with_capacity(count);
     for i in 0..count {
         let control = match get(&format!("seat.{i}.control"))? {
@@ -222,7 +222,7 @@ fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
     {
         return Err("Saved local player and observer mode disagree".into());
     }
-    let races = data.races();
+    let races = data.races_for_map(draft.map);
     if races.is_empty()
         || draft.seats.iter().any(|s| {
             s.team as usize >= slots

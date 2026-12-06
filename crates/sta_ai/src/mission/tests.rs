@@ -21,6 +21,44 @@ fn setup() -> GameSetup {
     }
 }
 
+#[test]
+fn stock_armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
+    let mut setup = setup();
+    let mut db = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for def in setup.content.units() { db = db.unit(def.clone()); }
+    for def in setup.content.weapons() { db = db.weapon(def.clone()); }
+    setup.content = Arc::new(db.build().unwrap());
+    let hub = MissionAiHub::new(library());
+    let mut ai = hub.controller(&setup, P0);
+    let mut sim = Sim::from_setup(&setup);
+    let point = |x, z| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    let mut spawn = |name, owner, x, z| sim.spawn_def(setup.content.key(name).unwrap(), owner, point(x, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let base = spawn("fx_station", P0, 100, -100);
+    let near = spawn("fx_frigate", P0, 800, 600);
+    let far = spawn("fx_frigate", P0, 1100, -100);
+    let reserved = spawn("fx_frigate", P0, 400, 300);
+    let attacker = spawn("fx_frigate", PlayerId(1), 200, -100);
+    let second = spawn("fx_frigate", PlayerId(1), 250, -100);
+    let mut view = (*sim.view()).clone();
+    view.visibility.clear();
+    view.attrs.special_forces = vec![reserved];
+    let hit = |by| SimEvent::Hit { target: base, by, weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: point(100, -100) };
+    let range = AiRequest::DistressRange(P0, Fixed::from_int(850));
+    hub.submit_requests([AiRequest::Load(P0, "build.aip".into()), AiRequest::Disable(P0), range]);
+    let mut out = Vec::new();
+    view.clock = 10;
+    ai.think(&view, &[hit(attacker)], &mut out);
+    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near] && target == &attacker), "{out:?}");
+    out.clear();
+    view.clock += 10 * u64::from(sta_core::TICK_HZ);
+    ai.think(&view, &[hit(second)], &mut out);
+    assert!(out.is_empty());
+    hub.submit_requests([AiRequest::DistressRange(P0, Fixed::ZERO)]);
+    view.clock += 1;
+    ai.think(&view, &[hit(second)], &mut out);
+    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near, far] && target == &second), "{out:?}");
+}
+
 fn library() -> AipLibrary {
     let files = [
         ("AI/AIPs/Build.aip", "int min_resource_force = 2;\nint min_attack_force = 3;\nint min_defense_force = 1;\n\

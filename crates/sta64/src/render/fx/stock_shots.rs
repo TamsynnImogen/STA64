@@ -496,6 +496,26 @@ pub struct StockShots<'w, 's> {
     geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
 }
 
+/// Take the closest model node eligible for this firing event, skipping the
+/// previous node unless it is the only one available. Authored order breaks ties.
+fn choose_cannon_muzzle(
+    candidates: impl Iterator<Item = (Entity, Vec3)>, direction: Vec3, previous: Option<Entity>,
+) -> Option<(Entity, Vec3)> {
+    let mut fallback = None;
+    let mut best = None;
+    let mut best_distance = f32::INFINITY;
+    for (node, offset) in candidates {
+        let distance = offset.distance_squared(direction);
+        if Some(node) == previous {
+            fallback = Some((node, offset));
+        } else if distance < best_distance {
+            best = Some((node, offset));
+            best_distance = distance;
+        }
+    }
+    best.or(fallback)
+}
+
 impl StockShots<'_, '_> {
     /// The look the shots are drawn in: the Stock one only where the profile says so and this effect
     /// has a stock version registered. Without the profile resources (windowless tests) Refit's.
@@ -549,7 +569,7 @@ impl StockShots<'_, '_> {
     /// its life ends (`sta_sim::combat::weapons::lands_at_end`). `false` under every other profile and for every
     /// other weapon: the drawing then reads the beam as it always did.
     pub(super) fn lands_at_end(&self, def: &WeaponDef) -> bool {
-        self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.features(), def))
+        self.content.as_ref().is_some_and(|c| sta_sim::combat::weapons::lands_at_end(c.0.profile(), c.0.features(), def))
     }
 
     /// Whether the stock Armada I special weapons (`Effect::SpecialWeapons`, `a1.rs`) are the ones drawing.
@@ -577,25 +597,23 @@ impl StockShots<'_, '_> {
         matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::ShieldHits) == RenderProfile::Stock)
     }
 
-    pub(super) fn muzzle_offset(
-        &self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, direction: Vec3, second: Option<bool>,
-    ) -> Option<(Entity, Vec3)> {
+    pub(super) fn muzzle_offset(&self, unit: EntityId, def: &sta_content::UnitDef, slot: u8) -> Option<(Entity, Vec3)> {
         let primary = def.hardpoints.get(usize::from(slot))?;
-        if let Some(second) = second
-            && let Some((_, nodes)) = def.mount_nodes.iter().find(|(index, _)| *index == u32::from(slot))
-        {
-            let mut candidates: Vec<_> = nodes.iter().filter_map(|name| {
-                let node = self.find_node(unit, name)?;
-                let offset = self.node_offset(unit, node)?;
-                Some((offset.distance_squared(direction), (node, offset)))
-            }).collect();
-            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, offset)) = candidates.get(usize::from(second)).or_else(|| candidates.first()) {
-                return Some(*offset);
-            }
-        }
         let node = self.find_node(unit, &primary.node)?;
         Some((node, self.node_offset(unit, node)?))
+    }
+
+    pub(super) fn cannon_muzzle(
+        &self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, direction: Vec3, previous: Option<Entity>,
+    ) -> Option<(Entity, Vec3)> {
+        let Some((_, nodes)) = def.mount_nodes.iter().find(|(index, _)| *index == u32::from(slot)) else {
+            return self.muzzle_offset(unit, def, slot);
+        };
+        let candidates = nodes.iter().filter_map(|name| {
+            let node = self.find_node(unit, name)?;
+            Some((node, self.node_offset(unit, node)?))
+        });
+        choose_cannon_muzzle(candidates, direction, previous)
     }
 
     /// Whether a flare may name `sprite`: it is an additive sprite of the table (the drawing is additive).
@@ -630,7 +648,7 @@ impl StockShots<'_, '_> {
         weapon: ContentKey,
         hardpoint: u8,
         target: &Target,
-        second: Option<bool>,
+        cannon_muzzle: Option<(Entity, Vec3)>,
     ) -> bool {
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec(self.look(), def, &tables.0) else { return false };
@@ -649,8 +667,8 @@ impl StockShots<'_, '_> {
         };
         let Some(shooter_view) = link.curr().unit(shooter) else { return false };
         let Some(from) = point(link, shooter, alpha).map(|p| p + shifted(offsets, shooter)) else { return false };
-        let muzzle_node = content.0.unit(shooter_view.def)
-            .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint, to - from, second));
+        let muzzle_node = cannon_muzzle.or_else(|| content.0.unit(shooter_view.def)
+            .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint)));
         let (node, offset) = muzzle_node.map_or((None, Vec3::ZERO), |(node, offset)| (Some(node), offset));
         let muzzle = from + offset;
         let seed = shot_seed(shooter, weapon, clock.tick());
@@ -718,7 +736,7 @@ impl StockShots<'_, '_> {
             muzzle_flare,
             impact_flare,
             arrived: false,
-            flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.weapon_features(def), def),
+            flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def),
             bound: None,
             start_distance: 0.0,
             progress: 0.0,
@@ -972,10 +990,8 @@ pub(super) fn update_shots(
                 s.to = t;
             }
             let (pos, dir) = match s.bound {
-                // Where the sim holds the shot, with two corrections that fade in and out over its flight: it leaves the
-                // hardpoint, not the shooter's centre, and it ends on the aim point, not the target's centre. The drawn
-                // shot's last place is the aim point to within what is left of one step; the sim's own centre-to-centre
-                // rule decides when it arrives (INTERIM: the corrections are STA64's own blend).
+                // Follow the simulated path. Profiles with horizontal flight blend the
+                // displayed endpoints to the rendered muzzle and target hardpoints.
                 Some(id) => {
                     let Some(row) = link.real_curr().shot_row(id) else {
                         // The sim no longer holds the shot and no hit came for it: it expired (or was lost with
@@ -1001,13 +1017,19 @@ pub(super) fn update_shots(
                             s.end_height = Some(s.aim(&body).y);
                         }
                     }
-                    let mut pos = sim_at + s.muzzle_offset * (1.0 - s.progress) + s.aim_offset * s.progress;
-                    // The sim moves a shot in the ground plane and keeps its shooter's height: the drawn height runs from
-                    // the hardpoint to the aim point's as the shot closes, so it ends on the node in all three axes.
-                    if let Some(end) = s.end_height {
-                        pos.y = (sim_at.y + s.muzzle_offset.y) * (1.0 - s.progress) + end * s.progress;
-                    }
-                    (pos, Vec3::new(row.heading.0.to_f32(), 0.0, -row.heading.1.to_f32()).normalize_or(Vec3::Z))
+                    let spatial_flight = ctx.content.as_ref().is_some_and(|content| {
+                        matches!(content.0.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                    });
+                    let pos = if spatial_flight {
+                        sim_at
+                    } else {
+                        let mut pos = sim_at + s.muzzle_offset * (1.0 - s.progress) + s.aim_offset * s.progress;
+                        if let Some(end) = s.end_height {
+                            pos.y = (sim_at.y + s.muzzle_offset.y) * (1.0 - s.progress) + end * s.progress;
+                        }
+                        pos
+                    };
+                    (pos, Vec3::new(row.heading.0.to_f32(), row.heading_y.to_f32(), -row.heading.1.to_f32()).normalize_or(Vec3::Z))
                 }
                 // A flown shot waits for its row hidden (up to the slack, then the old line is drawn): INTERIM, STA64's own,
                 // so it does not jump from the straight line to the row's place when it binds.

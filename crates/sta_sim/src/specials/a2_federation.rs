@@ -148,6 +148,11 @@ impl Federation {
             .flat_map(|g| [(g.ends[0], g.ends[1]), (g.ends[1], g.ends[0])])
     }
 
+    pub(super) fn gate_sources(&self, tick: Tick) -> impl Iterator<Item = (EntityId, u8, EntityId)> + '_ {
+        self.gates.iter().filter(move |gate| gate.until > tick)
+            .map(|gate| (gate.source, gate.slot, gate.ends[1]))
+    }
+
     pub(crate) fn projections(&self) -> Vec<(EntityId, ContentKey, PlayerId)> {
         let mut rows: Vec<_> = self
             .projections

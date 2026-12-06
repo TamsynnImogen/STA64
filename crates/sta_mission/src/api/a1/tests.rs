@@ -197,12 +197,14 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("UnderAttack", "assert(A1.UnderAttack(a, 5.0) == false)", Fine),
     ("GetAllyShipAttacks", "assert(A1.GetAllyShipAttacks(4, 1) == 0)", Fine),
     ("GetAllyStationAttacks", "assert(A1.GetAllyStationAttacks(4, 1) == 0)", Fine),
-    ("AttackMainEnemyBase", "A1.AttackMainEnemyBase(1, true)", Fine),
+    ("AttackMainEnemyBase", "A1.AttackMainEnemyBase(a, true)", Fine),
     ("InQueue", "assert(A1.InQueue(a) == false)", Fine),
     ("SearchAndDestroy", "A1.SearchAndDestroy(a)", Fine),
     // Resources and crew.
     ("SetDilithium", "assert(A1.SetDilithium(0, 500) == 500)", Fine),
     ("AddDilithium", "assert(A1.AddDilithium(0, 10) >= 10)", Fine),
+    ("GetDilithium", "A1.SetDilithium(0, 25); assert(A1.GetDilithium(0) == 25)", Fine),
+    ("GetMaxDilithium", "assert(A1.GetMaxDilithium(0) == 0)", Fine),
     // The returned count is clamped to the cap in the view (none in this world).
     ("SetOfficers", "assert(A1.SetOfficers(0, 100.0) <= 100.0)", Fine),
     ("AddOfficers", "A1.AddOfficers(0, 1.0)", Fine),
@@ -210,7 +212,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("AddCrew", "assert(A1.AddCrew(0, 5.0) <= 5.0)", Fine),
     ("GetCrew", "A1.GetCrew(a)", Either),
     ("SetCrew", "A1.SetCrew(a, 5.0)", Fine),
-    ("GetDilithiumOnFreighter", "A1.GetDilithiumOnFreighter(a)", Fail),
+    ("GetDilithiumOnFreighter", "assert(A1.GetDilithiumOnFreighter(a) == -1)", Fine),
     ("StartCredits", "A1.StartCredits()", Fine),
     ("EndCredits", "A1.EndCredits()", Fine),
     // Teams, players and relations.
@@ -228,6 +230,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsVisibleToTeam", "A1.IsVisibleToTeam(a, 0)", Fine),
     ("GetPercievedTeamOfFlag", "assert(A1.GetPercievedTeamOfFlag(f) == 0)", Fine),
     ("GetRealTeamOfFlag", "assert(A1.GetRealTeamOfFlag(f) == 0)", Fine),
+    ("IsRaceOfFlag", "assert(A1.IsRaceOfFlag(f, 'fx'))", Fine),
     ("SetWormholeTeam", "A1.SetWormholeTeam(a, 1)", Fine),
     // Objects.
     ("GetHandle", "assert(A1.GetHandle('hero') == a)", Fine),
@@ -282,8 +285,8 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("RestrictSpecialFlag", "A1.RestrictSpecialFlag(f, 1)", Fine),
     ("RestrictSpecialFlag", "A1.RestrictSpecialFlag(f, 2, 0)", Fine),
     ("GetNearestObjectNearPosition", "assert(A1.GetNearestObjectNearPosition(Vector(95, 0, 0), 20, 1, nil, -1, false, 0) == b)", Fine),
-    ("GetNearestTranswarpGate", "A1.GetNearestTranswarpGate(a)", Fail),
-    ("AllowMultipleSpecialWeaponFire", "A1.AllowMultipleSpecialWeaponFire(a, true)", Fine),
+    ("GetNearestTranswarpGate", "assert(A1.GetNearestTranswarpGate(a) == 0)", Fine),
+    ("AllowMultipleSpecialWeaponFire", "A1.AllowMultipleSpecialWeaponFire(2, true)", Fine),
     ("DestroySensors", "A1.DestroySensors(a)", Fine),
     ("RemoveBillboardEffect", "A1.RemoveBillboardEffect(1)", Fine),
     // Other.
@@ -307,7 +310,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsExploding", "assert(A1.IsExploding(a) == false and A1.IsExploding(0) == false)", Fine),
     ("Starfield_Load_Background_Geometry", "A1.Starfield_Load_Background_Geometry('bg_a.sod')", Fine),
     ("DisableEngines", "A1.DisableEngines(a, true)", Fine),
-    ("TransferFlag", "A1.TransferFlag(1, 2)", Fine),
+    ("TransferFlag", "A1.TransferFlag(f, b); assert(A1.GetLocationOfFlag(f) == b)", Fine),
     ("DoesNotExist", "assert(A1.DoesNotExist(0))", Fine),
     ("SetYellowAlert", "A1.SetYellowAlert(a)", Fine),
     ("IsRedAlert", "assert(A1.IsRedAlert(a) == true)", Fine),
@@ -315,7 +318,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsGreenAlert", "assert(A1.IsGreenAlert(a) == false)", Fine),
     ("IsDerelict", "assert(A1.IsDerelict(a) == false and A1.IsDerelict(0) == true)", Fine),
     ("IsThereARomulanSpyOnShip", "assert(not A1.IsThereARomulanSpyOnShip(a))", Fine),
-    ("GetTranswarpExitWormhole", "A1.GetTranswarpExitWormhole(a)", Fail),
+    ("GetTranswarpExitWormhole", "assert(A1.GetTranswarpExitWormhole(a) == 0)", Fine),
     ("AddTransporterEffect", "A1.AddTransporterEffect(a)", Fine),
     ("ClearRestrictions", "A1.ClearRestrictions(f)", Fine),
     ("EnableWormholeTravel", "A1.EnableWormholeTravel(1, true)", Fine),
@@ -330,6 +333,83 @@ fn obstacle_avoidence_is_not_a_gap() {
     rt.eval::<()>("A1.ObstacleAvoidence(false); A1.ObstacleAvoidence(true)").unwrap();
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
     assert!(rt.eval::<()>("A1.ObstacleAvoidence(0)").is_err(), "the argument is still checked");
+}
+
+#[test]
+fn transwarp_queries_find_the_marked_sensor_and_its_active_exit() {
+    use sta_content::{ContentDb, Profile, UnitDef};
+
+    let mut transwarp = UnitDef::new("transwarp_sensor", "sensor");
+    transwarp.is_transwarp_gate = true;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(UnitDef::new("sensor_station", "sensor"))
+        .unit(UnitDef::new("exit_gate", "wormhole_obj")).unit(transwarp).build().unwrap());
+    let mut view = WorldView::default();
+    let make = |name, id, pos| {
+        let def = db.unit(db.key(name).unwrap()).unwrap();
+        let mut unit = sta_sim::world::Entity::from_def(def, db.features(), PlayerId(1), pos, (Fixed::ONE, Fixed::ZERO));
+        unit.id = EntityId(id);
+        unit.view()
+    };
+    view.units = vec![make("sensor_station", 1, Vec3::ZERO), make("exit_gate", 2, Vec3::ZERO),
+        make("transwarp_sensor", 3, Vec3::from_f32([20.0, 1000.0, 0.0])), make("transwarp_sensor", 4, Vec3::from_f32([40.0, 0.0, 0.0]))];
+    view.a1_specials.transwarp_exits = vec![(EntityId(3), EntityId(2))];
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("exit.lua", "", 1, cfg);
+    rt.eval::<()>("assert(A1.GetNearestTranswarpGate(1) == 3); assert(A1.GetNearestTranswarpGate(3) == 4); \
+        assert(A1.GetTranswarpExitWormhole(3) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); \
+        assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
+}
+
+#[test]
+fn freighter_query_reads_dilithium_and_returns_the_native_absent_value() {
+    let db = Arc::new(sta_content::fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let miner = sim.spawn_def(db.key("fx_miner").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let other = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let view = (*sim.view()).clone();
+    for (resource, expected) in [(0, 22), (2, 0)] {
+        let mut view = view.clone();
+        view.mission_cargo.holds = vec![sta_sim::economy::view::CargoView {
+            entity: miner, amount: Fixed::from_int(22), capacity: Fixed::from_int(70), resource: Some(resource),
+        }];
+        let cfg = MissionConfig { content: Some(db.clone()), view: Some(view), ..MissionConfig::default() };
+        let rt = MissionRuntime::from_source_with("freighter.lua", "", 3, cfg);
+        rt.eval::<()>(&format!("assert(A1.GetDilithiumOnFreighter({}) == {expected}); assert(A1.GetDilithiumOnFreighter({}) == -1)", miner.0, other.0)).unwrap();
+    }
+}
+
+#[test]
+fn mine_targets_a_freighter_and_keeps_the_null_target() {
+    let db = Arc::new(fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let heading = (Fixed::ONE, Fixed::ZERO);
+    let miner = sim.spawn_def(db.key("fx_miner").unwrap(), PlayerId(1), Vec3::ZERO, heading).unwrap();
+    let moon = sim.spawn_def(db.key("fx_moon").unwrap(), sta_sim::world::NEUTRAL, Vec3::ZERO, heading).unwrap();
+    let other = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), Vec3::ZERO, heading).unwrap();
+    let out = sim.step(&[]);
+    let view = crate::api::special_forces::flagged_view(&out.view, &db);
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("mine.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("A1.Mine({}, 0); A1.Mine({}, {}); A1.Mine({}, 0); A1.Mine(0, {})",
+        miner.0, miner.0, moon.0, other.0, moon.0)).unwrap();
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    for (command, node) in commands.iter().zip([EntityId::NONE, moon]) {
+        assert_eq!(command.player, PlayerId(1));
+        assert_eq!(command.kind, CommandKind::Order(Order::Mine { units: vec![miner], node }));
+    }
+}
+
+#[test]
+fn absent_camera_endpoints_reset_completion_and_absent_unit_edits_are_ignored() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.PointAt(a, 0); A1.PointAt(0, 'P'); \
+        A1.CineractiveShot(a, 0); A1.CineractiveShot('P', 1, 0); \
+        A1.SetRealTeam(0, 1); A1.SetRedAlert(0); A1.SetShieldPercent(0, 0.5)");
+    let shot = call("CineractiveShot", vec![Arg::Entity(EntityId::NONE)]);
+    assert_eq!(presented(&commands), vec![shot.clone(), shot]);
+    assert_eq!(commands.len(), 2, "{commands:?}");
 }
 
 #[test]
@@ -386,7 +466,7 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.SetDilithium(9, 1)",
         "A1.BuildObject('nope', 0, 'Q', 0)",
         "A1.BuildObject('fx_cruiser', 0, 'Missing', 0)",
-        "A1.CineractiveShot(a, 0)",
+        "A1.CineractiveShot(a, -1)",
         "A1.FadeIn(1, 0)",
         "A1.SetPosition(a, 'Missing')",
     ] {
@@ -630,7 +710,7 @@ fn a1_impulse_speed_on_a_station_does_nothing() {
 fn orders_are_sent_as_the_owner() {
     let s = scene();
     let [a, b, st, _] = s.ids;
-    let (_, commands) = run(&s, "A1.Goto(a, 'P', 1); A1.Goto(a, b, 1); A1.Stop(a, 1); A1.Attack(a, b, 1); A1.Mine(a, b); A1.Build(s, 'fx_frigate')");
+    let (_, commands) = run(&s, "A1.Goto(a, 'P', 1); A1.Goto(a, b, 1); A1.Stop(a, 1); A1.Attack(a, b, 1); A1.Build(s, 'fx_frigate')");
     let to = |x: f32| Vec3::from_f32([x, 0.0, 0.0]);
     let orders: Vec<_> = commands
         .iter()
@@ -649,7 +729,6 @@ fn orders_are_sent_as_the_owner() {
             (PlayerId(0), Order::Move { units: vec![a], to: to(100.0), queue: false, mode: None }),
             (PlayerId(0), Order::Stop { units: vec![a] }),
             (PlayerId(0), Order::Attack { units: vec![a], target: b }),
-            (PlayerId(0), Order::Mine { units: vec![a], node: b }),
             (PlayerId(0), Order::Build { builder: st, what: frigate, at: None }),
         ]
     );
@@ -817,15 +896,11 @@ fn set_relation_sends_a_one_directional_edit_with_the_engines_codes() {
 }
 
 #[test]
-fn seam_gap_writes_are_retained_and_counted_without_other_effect() {
+fn enabling_a_light_ignores_handles_to_other_objects() {
     let s = scene();
-    // (`DestroyCritical` is bound since LUA-30; `EnableLight` is still a gap.)
-    let (rt, commands) = run(&s, "A1.EnableLight(a, true)");
-    assert_eq!(presented(&commands), vec![call("EnableLight", vec![Arg::Entity(s.ids[0]), Arg::Bool(true)])]);
-    let unsupported: BTreeSet<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
-    assert!(unsupported.iter().any(|k| k.starts_with("A1.EnableLight")));
-    // A dead target is an error, not a silent request.
-    fails(&s, "A1.SetShieldPercent(999999, 0.5)");
+    let (rt, commands) = run(&s, "A1.EnableLight(a, true); A1.EnableLight(0, false)");
+    assert!(commands.is_empty());
+    assert!(rt.unsupported().is_empty());
 }
 
 #[test]
@@ -896,7 +971,15 @@ fn special_flags_follow_their_unit() {
     assert_eq!(rt.eval::<i64>("return A1.GetLocationOfFlag(g)").unwrap(), i64::from(s.ids[1].0));
     assert_eq!(rt.eval::<i64>("return A1.GetRealTeamOfFlag(g)").unwrap(), 1);
     rt.eval::<()>("A1.ClearRestrictions(g)").unwrap();
-    assert!(rt.eval::<()>("A1.ClearRestrictions(99)").is_err());
+    rt.eval::<()>(
+        "A1.ClearRestrictions(99); A1.RestrictSpecialFlag(99, 1); A1.TransferFlag(99, a);
+         assert(A1.GetLocationOfFlag(99) == 0 and not A1.IsExploding(A1.GetLocationOfFlag(99)));
+         assert(A1.GetRealTeamOfFlag(99) == -1 and A1.GetPercievedTeamOfFlag(99) == -1);
+         assert(A1.IsRaceOfFlag(g, 'fx') and not A1.IsRaceOfFlag(99, 'fx'));
+         assert(A1.CreateSpecialFlag(0, 'Missing') == 0);
+         A1.TransferFlag(g, 0); assert(A1.GetLocationOfFlag(g) == b);
+         A1.TransferFlag(g, a); assert(A1.GetLocationOfFlag(g) == a and A1.GetRealTeamOfFlag(g) == 0)",
+    ).unwrap();
 }
 
 /// BuildObject returns a pending handle that every A1 call resolves once the
@@ -932,9 +1015,9 @@ fn build_object_handles_resolve_after_the_receipt() {
     let mut later = Vec::new();
     use sta_sim::setup::Controller;
     rt.think(&out.view, &out.events, &mut later);
-    // The first A1 call after the receipt replays the held Stop.
     assert!(rt.eval::<bool>("return A1.IsAlive(h) and A1.Exists(h)").unwrap());
-    let held = rt.take_commands();
+    assert!(rt.take_commands().is_empty());
+    let held = later;
     assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Order(Order::Stop { units: vec![id] })).count(), 1, "{held:?}");
     for state in [AlertState::Red, AlertState::Green, AlertState::Yellow] {
         assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::Alert(id, state))).count(), 1, "{state:?}: {held:?}");
@@ -1052,17 +1135,44 @@ fn dilithium_writes_in_one_tick_build_on_each_other() {
 
 #[test]
 fn remove_all_craft_filters_by_team() {
-    let s = scene();
-    let [_, b, _, far] = s.ids;
-    let (_, commands) = run(&s, "A1.RemoveAllCraft(true, 1)");
-    let killed: BTreeSet<EntityId> = commands
-        .iter()
-        .map(|c| match &c.kind {
-            CommandKind::Edit(Edit::Remove(id)) => *id,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(killed, BTreeSet::from([b, far]));
+    use sta_content::{Profile, UnitDef};
+    let mut base = UnitDef::new("base", "starbase");
+    base.is_starbase = true;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(base)
+        .unit(UnitDef::new("ship", "craft")).unit(UnitDef::new("yard", "shipyard"))
+        .unit(UnitDef::new("dlight", "background_obj")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawns: Vec<_> = [("ship", 0), ("base", 1), ("yard", 1), ("dlight", 0)].into_iter()
+        .enumerate().map(|(i, (odf, owner))| Command {
+            player: PlayerId::SCRIPT,
+            seq: i as u32,
+            kind: CommandKind::Edit(Edit::Spawn {
+                odf: db.key(odf).unwrap(), player: PlayerId(owner),
+                pos: Vec3::from_f32([i as f32 * 100.0, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE),
+            }),
+        }).collect();
+    sim.step(&spawns);
+    let kept = |sim: &Sim| sim.view().units.iter().map(|u| db.name(u.def).unwrap()).collect::<Vec<_>>();
+    assert_eq!(kept(&sim), ["ship", "base", "yard", "dlight"]);
+    let cfg = MissionConfig {
+        content: Some(db.clone()),
+        view: Some((*sim.view()).clone()),
+        ..MissionConfig::default()
+    };
+    let src = "A1.paths.P = {{x=800,y=0,z=0}}; A1.BuildObject('ship', 1, 'P', 0); A1.RemoveAllCraft(false, 1)";
+    let mut rt = MissionRuntime::from_source_with("cleanup.lua", src, 3, cfg);
+    let out = sim.step(&rt.take_commands());
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(kept(&sim), ["ship", "base", "dlight"]);
+    assert!(out.events.iter().any(|event| matches!(event, SimEvent::Destroyed { id, cause: sta_sim::Removal::Removed, .. } if id.0 == 5)));
+
+    rt.eval::<()>("A1.RemoveAllCraft(true, 1)").unwrap();
+    sim.step(&rt.take_commands());
+    assert_eq!(kept(&sim), ["ship", "dlight"]);
+
+    rt.eval::<()>("A1.RemoveAllObjects()").unwrap();
+    sim.step(&rt.take_commands());
+    assert_eq!(kept(&sim), ["dlight"]);
 }
 
 #[test]
@@ -1110,9 +1220,9 @@ fn held_calls_keep_the_script_order() {
     assert!(!first.iter().any(|c| matches!(c.kind, CommandKind::Order(_))), "nothing ordered before the receipt: {first:?}");
     assert!(!presented_any(&first).contains(&Presentation::Cineractive { on: false, skippable: true }), "the end waits too");
     let out = sim.step(&first);
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    rt.eval::<bool>("return A1.Exists(h)").unwrap();
-    let kinds: Vec<CommandKind> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<CommandKind> = resumed.into_iter().map(|c| c.kind).collect();
     let attack = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Attack { .. }))).expect("attack");
     let goto = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Move { .. }))).expect("goto");
     let end = kinds.iter().position(|k| matches!(k, CommandKind::Edit(Edit::Present(Presentation::Cineractive { on: false, .. })))).expect("end");
@@ -1246,6 +1356,35 @@ fn region_edits(commands: &[Command]) -> Vec<sta_sim::command::RegionEdit> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn distance_to_a_labelled_asteroid_field_tracks_its_belt() {
+    use sta_content::{Region, RegionKind, RegionLabel, RegionShape};
+    use sta_sim::setup::Controller;
+
+    let s = scene();
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some(s.view.clone()),
+        region_labels: vec![RegionLabel { region: 0, label: "RockBelt".into() }],
+        regions: vec![Region {
+            kind: RegionKind::AsteroidField, odf: "fixture".into(),
+            shape: RegionShape::Sphere { centre: Vec3::from_f32([700.0, 0.0, 0.0]), radius: Fixed::from_int(50) },
+        }],
+        ..MissionConfig::default()
+    };
+    let mut rt = MissionRuntime::from_source_with("a1.lua", "", 3, cfg);
+    rt.eval::<()>("A1.paths.Q = {{x=500,y=0,z=0}}; belt = A1.GetHandle('RockBelt'); assert(A1.Exists(belt))").unwrap();
+    let measure = "return A1.GetDistance(belt, 'Q', 0)";
+    assert_eq!(rt.eval::<f64>(measure).unwrap(), 200.0);
+    let mut view = s.view.clone();
+    view.tick += 1;
+    view.field_centres = vec![(0, Vec3::from_f32([530.0, 0.0, 40.0]))];
+    rt.think(&view, &[], &mut Vec::new());
+    assert_eq!(rt.eval::<f64>(measure).unwrap(), 50.0);
+    let position: (f64, f64, f64) = rt.eval("local p = A1.GetLocation(belt); return p.x, p.y, p.z").unwrap();
+    assert_eq!(position, (530.0, 0.0, 40.0));
 }
 
 /// #1485: a labelled nebula is found by its exact label after the units; `RemoveObject` and

@@ -126,7 +126,51 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 76 appends Fleet Operations 4 experience.
 /// Format 77 adds carrier assignments, shipyard upgrade state and cannon target history.
 /// Format 78 appends Fleet Operations cease-fire timing, retained footprints and refit log rows.
-pub const FORMAT_VERSION: u16 = 78;
+/// Format 79 appends spent ammunition and current resupply weapon targets.
+/// Format 80 appends Armada II gates set to delete entering craft.
+/// Format 81 appends the gates that expire after closing.
+/// Format 82 appends the craft held inside Armada II wormholes.
+/// Format 83 appends stock Armada II colony pods in flight and ships descending to a planet.
+/// Format 84 appends the Ferengi mission switches and the remaining marauder pool.
+/// Format 85 appends the map's Collect Latinum rules and latched result.
+/// Format 86 appends flags and recovery positions for Capture the Flag.
+/// Format 90 appends cargo trade totals, the stock Armada II trade panel and Armada I light state.
+/// Format 91 adds the Armada I tactical point attack job.
+/// Format 92 appends automatic special weapon scheduling and team policy.
+/// Format 93 appends fractional Armada I subsystem and critical damage.
+/// Format 94 appends Armada II black-hole drift velocities.
+/// Format 95 appends stock anti-matter mine arming and movement state.
+/// Format 96 also uses those records for stock gravity mines and digests hero death timing.
+/// Format 97 uses the dying and countdown records for stock destruction sequences.
+/// Format 98 digests stock mine shield geometry. Earlier snapshots load
+/// with the new geometry and retain their existing mine motion.
+/// Format 99 stores the vertical heading of existing stock torpedoes.
+/// Format 100 digests the Armada I moon's inexhaustible deposit flag.
+/// Format 101 stores the Armada I campaign's maximum dilithium per team.
+pub const FORMAT_VERSION: u16 = 101;
+const PRE_DILITHIUM_CAP_FORMAT: u16 = 100;
+const PRE_INFINITE_MOON_FORMAT: u16 = 99;
+const PRE_MISSILE_HEADING_Y_FORMAT: u16 = 98;
+const PRE_MINE_SHIELD_FORMAT: u16 = 97;
+const PRE_STOCK_DEATH_FORMAT: u16 = 96;
+const PRE_STOCK_COMBAT_FORMAT: u16 = 95;
+const PRE_STOCK_MINE_FLIGHT_FORMAT: u16 = 94;
+const PRE_BLACK_HOLE_DRIFT_FORMAT: u16 = 93;
+const PRE_A1_DAMAGE_REMAINDERS_FORMAT: u16 = 92;
+const PRE_AUTOMATIC_SPECIALS_FORMAT: u16 = 91;
+const PRE_TACTICAL_ATTACK_FORMAT: u16 = 90;
+const PRE_TRADE_DISPLAY_FORMAT: u16 = 89;
+const PRE_ASSAULT_FORMAT: u16 = 88;
+const PRE_DEFEND_PLANET_FORMAT: u16 = 87;
+const PRE_PLANET_MAJORITY_FORMAT: u16 = 86;
+const PRE_CAPTURE_FLAG_FORMAT: u16 = 85;
+const PRE_COLLECT_LATINUM_FORMAT: u16 = 84;
+const PRE_FERENGI_POLICY_FORMAT: u16 = 83;
+const PRE_COLONY_FLIGHT_FORMAT: u16 = 82;
+const PRE_WORMHOLE_STUFF_FORMAT: u16 = 81;
+const PRE_WORMHOLE_EXPIRY_FORMAT: u16 = 80;
+const PRE_WORMHOLE_DELETE_FORMAT: u16 = 79;
+const PRE_AMMUNITION_FORMAT: u16 = 78;
 const PRE_FLEET_MATCH_FORMAT: u16 = 77;
 const PRE_FLEET_OPS_STATE_FORMAT: u16 = 76;
 const PRE_RANK_FORMAT: u16 = 75;
@@ -238,7 +282,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -713,6 +757,27 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.ranks.to_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&(self.fleet_ops4.record(), self.weapons.cannon_history_rec())).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.fleet_ops4.rules).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.ammunition.record()).expect("snapshot serialises"));
+        let delete_gates: Vec<EntityId> = self.wormhole_links.delete_gates().collect();
+        out.extend(postcard::to_allocvec(&delete_gates).expect("snapshot serialises"));
+        let expiring_gates: Vec<EntityId> = self.wormhole_links.expiring_gates().collect();
+        out.extend(postcard::to_allocvec(&expiring_gates).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.wormhole_transit.stuffed).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.colonies.flight_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.ferengi.policy).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.collect_latinum).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.match_flags).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.planet_majority).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.defended_planets).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.assault).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.trade_display_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.disabled_map_lights).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.automatic_specials.to_record()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.subsystems.a1_remainder_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.black_hole_drift.to_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.specials.a1.mine_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.flight_heading_y_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.economy.a1_dilithium_caps()).expect("snapshot serialises"));
         out
     }
 
@@ -726,7 +791,16 @@ impl Sim {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format == PRE_RANK_FORMAT && db.matches_pre_rank_hash(saved)
+            format <= PRE_DILITHIUM_CAP_FORMAT && db.matches_pre_dilithium_cap_hash(saved)
+                || format <= PRE_INFINITE_MOON_FORMAT && db.matches_pre_infinite_moon_hash(saved)
+                || format <= PRE_MISSILE_HEADING_Y_FORMAT && db.matches_pre_stock_missile_hash(saved)
+                || format <= PRE_MINE_SHIELD_FORMAT && db.matches_pre_mine_shield_hash(saved)
+                || format <= PRE_STOCK_DEATH_FORMAT && db.matches_pre_stock_death_hash(saved)
+                || format <= PRE_STOCK_COMBAT_FORMAT && db.matches_pre_stock_combat_hash(saved)
+                || format <= PRE_STOCK_MINE_FLIGHT_FORMAT && db.matches_pre_stock_mine_hash(saved)
+                || format <= PRE_BLACK_HOLE_DRIFT_FORMAT && db.matches_pre_black_hole_hash(saved)
+                || format <= PRE_A1_DAMAGE_REMAINDERS_FORMAT && db.matches_pre_stock_artillery_hash(saved)
+                || format == PRE_RANK_FORMAT && db.matches_pre_rank_hash(saved)
                 || format <= PRE_ALPHA_PARITY_FORMAT && db.matches_pre_alpha_parity_hash(saved)
                 || format == PRE_DIRECTORS_CUT_FORMAT && db.matches_pre_directors_cut_hash(saved)
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_command_policy_hash(saved)
@@ -772,6 +846,9 @@ impl Sim {
         let (record, rest): (ScriptedRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
         if record.version != 1 { return Err(SnapshotError::Corrupt("unknown scripted orders record version".into())); }
         let scripted_rows = record.rows;
+        if format <= PRE_TACTICAL_ATTACK_FORMAT && scripted_rows.iter().any(|(_, job)| matches!(job, crate::orders::Job::TacticalAttackPoint { .. })) {
+            return Err(SnapshotError::Corrupt("tactical attack job in older snapshot format".into()));
+        }
         let (record, rest): (SwitchesRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
         if record.version != 1 { return Err(SnapshotError::Corrupt("unknown switches record version".into())); }
         let switch_rows = record.rows;
@@ -973,6 +1050,118 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        let (ammunition, rest) = if format > PRE_AMMUNITION_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let (delete_gates, rest): (Vec<EntityId>, _) = if format > PRE_WORMHOLE_DELETE_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (expiring_gates, rest): (Vec<EntityId>, _) = if format > PRE_WORMHOLE_EXPIRY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (stuffed, rest): (Vec<crate::wormholes::transit::StuffedCraft>, _) = if format > PRE_WORMHOLE_STUFF_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (colony_flights, rest): (crate::colony::Flights, _) = if format > PRE_COLONY_FLIGHT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let (ferengi_policy, rest): (crate::ferengi::Policy, _) = if format > PRE_FERENGI_POLICY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let (collect_latinum, rest): (Option<crate::victory::CollectLatinum>, _) =
+            if format > PRE_COLLECT_LATINUM_FORMAT {
+                postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+            } else {
+                (None, rest)
+            };
+        let (match_flags, rest) = if format > PRE_CAPTURE_FLAG_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (planet_majority, rest): (Option<crate::victory::PlanetMajority>, _) =
+            if format > PRE_PLANET_MAJORITY_FORMAT {
+                postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+            } else {
+                (None, rest)
+            };
+        let (defended_planets, rest) = if format > PRE_DEFEND_PLANET_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (assault, rest): (Option<crate::victory::Assault>, _) = if format > PRE_ASSAULT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (None, rest)
+        };
+        let (trade_display, rest) = if format > PRE_TRADE_DISPLAY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let (lights, rest): (Vec<String>, _) = if format > PRE_TRADE_DISPLAY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if lights.windows(2).any(|w| w[0] >= w[1])
+            || lights.iter().any(|label| !crate::valid_map_light_label(label))
+            || !lights.is_empty() && !content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+        {
+            return Err(corrupt("invalid Armada I map light state"));
+        }
+        let disabled_map_lights = lights.into_iter().collect();
+        let (special_policy, rest): (crate::specials::automatic::Record, _) = if format > PRE_AUTOMATIC_SPECIALS_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        let automatic_specials = crate::specials::automatic::Teams::from_record(special_policy, content.as_deref())
+            .ok_or_else(|| corrupt("invalid automatic special weapon policy"))?;
+        let (a1_remainders, rest) = if format > PRE_A1_DAMAGE_REMAINDERS_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (black_hole_rows, rest) = if format > PRE_BLACK_HOLE_DRIFT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (stock_mine_rows, rest) = if format > PRE_STOCK_MINE_FLIGHT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (flight_heading_y, rest) = if format > PRE_MISSILE_HEADING_Y_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (a1_dilithium_caps, rest) = if format > PRE_DILITHIUM_CAP_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if collect_latinum.as_ref().is_some_and(|mode| {
+            !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                || !mode.valid(&b.players)
+        }) {
+            return Err(corrupt("invalid Collect Latinum state"));
+        }
         if !script_paused && !held_orders.is_empty() {
             return Err(SnapshotError::Corrupt("orders held without a pause".into()));
         }
@@ -990,6 +1179,8 @@ impl Sim {
             .collect::<Result<Vec<_>, _>>()?;
         let mut units =
             Entities::from_parts(list, b.next_entity).ok_or_else(|| corrupt("entity ids"))?;
+        let black_hole_drift = crate::movement::gravity::BlackHoleDrift::from_rows(black_hole_rows, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Armada II black-hole drift rows"))?;
         // `warpSpeed` is a per-definition stat that a spawn copies and the
         // snapshot does not carry: re-read it (typed `UnitDef` field) so a
         // restored sim equals a live one.
@@ -1021,6 +1212,12 @@ impl Sim {
             }
             unit.stats.warp_speed = v;
         }
+        let can_store_craft_state = |unit: &Entity| {
+            matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+                || content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                    .and_then(|db| db.unit(unit.def))
+                    .is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer))
+        };
         if crew_rows.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
             return Err(corrupt("unit crew rows"));
         }
@@ -1031,7 +1228,7 @@ impl Sim {
                 return Err(SnapshotError::Corrupt("invalid unit crew pool".into()));
             }
             let unit = units.get_mut(id).ok_or_else(|| SnapshotError::Corrupt("unknown unit crew entity".into()))?;
-            if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+            if !can_store_craft_state(unit) {
                 return Err(SnapshotError::Corrupt("unit crew entity is not a craft or station".into()));
             }
             unit.crew = Some([Fixed::from_bits(now), Fixed::from_bits(max)]);
@@ -1073,7 +1270,7 @@ impl Sim {
         };
         {
             let v = attrs.view();
-            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))) {
+            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
                 return Err(SnapshotError::Corrupt("attribute entity is not a craft or station".into()));
             }
             if v.player_races.iter().any(|(p, _)| !b.players.iter().any(|(id, _)| id == p)) {
@@ -1081,6 +1278,8 @@ impl Sim {
             }
         }
         let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        weapons.ammunition = crate::combat::ammunition::Ammunition::restore(ammunition, &units, content.as_deref(), clock)
+            .ok_or_else(|| corrupt("ammunition or resupply weapon state"))?;
         weapons.restore_cannon_progress(cannon_progress, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp cycle"))?;
         weapons.restore_cannon_history(cannon_history, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp target history"))?;
         if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
@@ -1095,7 +1294,7 @@ impl Sim {
             if let Some(db) = content.as_deref() {
                 weapons.adopt_flights(db, &units, clock);
             }
-        } else if !weapons.set_flights(content.as_deref(), flight_rows, clock) {
+        } else if !weapons.set_flights(content.as_deref(), flight_rows, flight_heading_y, clock) {
             return Err(corrupt("torpedo flights"));
         }
         let dying = crate::combat::dying::Dying::from_rows(dying_rows, clock, &units)
@@ -1149,13 +1348,17 @@ impl Sim {
             |p| b.players.iter().any(|(q, _)| q.0 == p),
         ).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         alerts.restore_aim(aim_rows, |id| units.contains(id)).ok_or_else(|| corrupt("alert fire targets"))?;
-        let specials = crate::specials::Specials::from_rec(b.specials)
+        let mut specials = crate::specials::Specials::from_rec(b.specials)
             .filter(|s| s.a1.valid(clock, &units, content.as_deref(), s) && s.a2.valid(clock, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
+        specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
+            .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
-        let subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
-        if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))) {
+        let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
+        subsystems.restore_a1_remainders(a1_remainders, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Armada I fractional damage rows"))?;
+        if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
             return Err(SnapshotError::Corrupt("subsystem entity is not a craft or station".into()));
         }
         if let Some(db) = content.as_deref() {
@@ -1172,6 +1375,7 @@ impl Sim {
             |id| content.as_deref().zip(units.get(id)).and_then(|(db, u)| db.unit(u.def)).is_some_and(|d| d.planet_role == Some(sta_content::PlanetRole::Producer)),
         ).ok_or_else(|| corrupt("colony rows"))?;
         colonies.restore_beams(colony_beams, &units, content.as_deref(), clock).ok_or_else(|| corrupt("colonizing beams"))?;
+        colonies.restore_flights(colony_flights, &units, content.as_deref()).ok_or_else(|| corrupt("colony flights"))?;
         let transports = crate::combat::boarding::Transports::from_rec(transport_rec, |id| units.contains(id)).ok_or_else(|| corrupt("transport rows"))?;
         let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, clock)
             .ok_or_else(|| SnapshotError::Corrupt("invalid station recrew record".into()))?;
@@ -1179,11 +1383,16 @@ impl Sim {
         let recycles = crate::economy::recycle::Recycles::from_rec(recycles_rec, |id| units.contains(id)).ok_or_else(|| corrupt("decommissions"))?;
         let nebula_shields = crate::nebula::NebulaShields::from_rec(nebula_shields_rec, clock, |id| units.contains(id)).ok_or_else(|| corrupt("nebula shields"))?;
         let mut economy = crate::economy::Economy::from_rec(&b.economy);
+        if !economy.restore_a1_dilithium_caps(a1_dilithium_caps, &b.players, content.as_deref()) {
+            return Err(corrupt("invalid Armada I dilithium capacities"));
+        }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
+        economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic))
+            .ok_or_else(|| corrupt("invalid trade display state"))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -1195,7 +1404,7 @@ impl Sim {
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
-        let ferengi = crate::ferengi::Ferengi::restore(ferengi, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
+        let ferengi = crate::ferengi::Ferengi::restore(ferengi, ferengi_policy, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
         if !fleet_match.valid(content.as_deref()) {
             return Err(corrupt("invalid Fleet Operations match rules"));
         }
@@ -1224,6 +1433,14 @@ impl Sim {
             economy,
             production,
             victory: crate::victory::Victory::from_rec(&b.victory),
+            collect_latinum,
+            match_flags,
+            planet_majority,
+            defended_planets,
+            assault,
+            disabled_map_lights,
+            automatic_specials,
+            black_hole_drift,
             specials,
             autonomy,
             approach_warp,
@@ -1261,6 +1478,23 @@ impl Sim {
             wormhole_transit: Default::default(),
             belts: Default::default(),
         };
+        if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
+            return Err(corrupt("invalid Capture the Flag state"));
+        }
+        if sim.planet_majority.as_ref().is_some_and(|mode| {
+            !mode.valid(&sim) || sim.collect_latinum.is_some() || !sim.match_flags.is_empty()
+        }) {
+            return Err(corrupt("invalid Colonize Planets state"));
+        }
+        if !sim.defended_planets_valid() {
+            return Err(corrupt("invalid Defend Planet state"));
+        }
+        if sim.assault.as_ref().is_some_and(|mode| {
+            !mode.valid(&sim) || sim.collect_latinum.is_some() || sim.planet_majority.is_some()
+                || !sim.match_flags.is_empty() || !sim.defended_planets.is_empty()
+        }) {
+            return Err(corrupt("invalid Assault state"));
+        }
         if let Some(record) = belts {
             sim.belts = crate::belts::Belts::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -1282,6 +1516,29 @@ impl Sim {
                 }
             }
         }
+        if !delete_gates.windows(2).all(|pair| pair[0] < pair[1]) || !delete_gates.iter().all(|&gate| sim.is_a2_gate(gate)) {
+            return Err(corrupt("wormhole deletion gates"));
+        }
+        for gate in delete_gates {
+            sim.wormhole_links.set_delete_on_transport(gate, true);
+        }
+        if !expiring_gates.windows(2).all(|pair| pair[0] < pair[1]) || !expiring_gates.iter().all(|&gate| sim.is_a2_gate(gate)) {
+            return Err(corrupt("wormhole expiry gates"));
+        }
+        for gate in expiring_gates {
+            sim.wormhole_links.set_expire_on_close(gate);
+        }
+        let mut waiting_craft = std::collections::BTreeSet::new();
+        for row in &stuffed {
+            if !sim.is_a2_gate(row.gate)
+                || sim.units.get(row.craft).is_none_or(|u| u.kind != EntityKind::Craft)
+                || sim.wormhole_transit.in_transit(row.craft)
+                || !waiting_craft.insert(row.craft)
+            {
+                return Err(corrupt("wormhole exit queue"));
+            }
+        }
+        sim.wormhole_transit.stuffed = stuffed;
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
         }
@@ -1820,10 +2077,11 @@ mod tests {
             SnapshotError::BadMagic
         );
         let mut b = bytes.clone();
-        b[4] = 99;
+        let future = FORMAT_VERSION + 1;
+        b[4..6].copy_from_slice(&future.to_le_bytes());
         assert_eq!(
             Sim::from_snapshot(&b, None).unwrap_err(),
-            SnapshotError::FormatVersion { found: 99 }
+            SnapshotError::FormatVersion { found: future }
         );
         let mut b = bytes.clone();
         b[6] ^= 0xff;

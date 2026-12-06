@@ -3,9 +3,7 @@
 //! `BuildObject`, `SetSpecialForcesFlag`, `RecruitSpecialForces`,
 //! `GetNearestObjectNearPosition` / `NearMe`, `GetFirstCraft`, the
 //! `GetLocation(path, index)` overload, `DestroyCritical`, `ExplodeNow`,
-//! `SetCanBeDecommissioned` and `DisableShieldGenerator`. Calls the sim seam
-//! cannot serve yet are bound as raising-and-counted (`no_data_fn`), each with
-//! the reason; nothing is a silent no-op.
+//! `SetCanBeDecommissioned`, `DisableShieldGenerator`, and scripted wormholes.
 //!
 //! # Handles
 //!
@@ -25,11 +23,11 @@
 //! through the sim's command queue, which delivers the receipt one tick later
 //! (a synchronous spawn would be a sim seam, not made here). A void order or
 //! setter named in `DEFERRED_ON_PENDING` that is given a still-pending handle
-//! is held and replayed, in order, by the first `A2` call after the receipt
+//! is held and replayed when the host delivers the receipt and the handle
 //! resolves (at most one tick later than the original); a failed spawn drops
-//! it (the original's handle is 0 then, a no-op). Anything that needs the
-//! object itself (queries, `Exists`) still raises and is counted until the
-//! receipt is in.
+//! it (the original's handle is 0 then, a no-op). Queries that need the
+//! installed object still wait for the receipt. Its queued definition already
+//! supplies type, initial hull and impulse speed.
 //!
 //! # Evidence grades
 //!
@@ -44,14 +42,14 @@ use std::rc::Rc;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, Vec3};
-use sta_sim::command::{Edit, Subsystem};
+use sta_sim::command::{Edit, Subsystem, TradeResource, WormholeEdit};
 use sta_sim::view::UnitFlags;
 
 use super::objects::{handle, integer, live, live_craft};
 use super::queries::craft_family;
 use crate::api::PENDING_TOKEN_BASE;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
-use crate::api::search::{stem, unfinished_named};
+use crate::api::search::{Query, Seen, near, stem, unfinished_named};
 use crate::api::{Ctx, Shared, edit_feedback, pos_f64, spawn, special_forces, to_vec3, vector};
 
 /// Handles at or above this are pending spawns (same range as `A1`).
@@ -62,13 +60,14 @@ const CRITICAL_DAMAGE: f64 = 100_000.0;
 
 /// Void orders and setters of an object (all `void` in the executable's
 /// `ScriptInterface`, first parameter the object's handle) that wait for a
-/// pending `BuildObject` handle. Queries, presentation calls and calls on a
-/// team or a resource are not held.
+/// pending `BuildObject` handle. Camera calls that take a handle wait as well.
 const DEFERRED_ON_PENDING: &[&str] = &[
     "AI_Attack",
     "AllowAsTarget",
     "Attack",
     "ButItCanBeDerelicted",
+    "CenterCamera",
+    "CineractiveShot",
     "Cloak",
     "Colonize",
     "CraftCanRecrew",
@@ -91,6 +90,8 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "Goto",
     "HideObject",
     "ImmediateCloak",
+    "LinkWormholes",
+    "LoadCargoShip",
     "Mine",
     "Patrol",
     "PointAt",
@@ -112,6 +113,9 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "SetMaxShields",
     "SetName",
     "SetRace",
+    "SetWormholeDeleteOnTransport",
+    "SetWormholeExpireOnClose",
+    "SetWormholeTeam",
     "SetPerceivedTeam",
     "SetPosition",
     "SetRedAlert",
@@ -121,8 +125,14 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "SetYellowAlert",
     "Special_Attack",
     "Stop",
+    "StuffIntoWormhole",
     "TransferFlag",
 ];
+
+fn camera_sequence(name: &str) -> bool {
+    matches!(name, "CenterCamera" | "CineractiveShot" | "CineractiveCameraOffset"
+        | "CineractiveConstantSpeed" | "SetCameraZoom" | "CineractiveStart" | "CineractiveEnd")
+}
 
 /// A call held until the handles it names are built.
 struct Deferred {
@@ -202,18 +212,21 @@ pub(super) fn token_problem(lua: &Lua, raw: u32) -> Option<&'static str> {
     }
 }
 
-/// The hull a `BuildObject` token's object is built with, while its spawn is still pending:
-/// `(current, max)` as the sim will spawn it (the definition's initial hull and maximum). The
-/// original's object exists from the call on (module docs, "Same-tick use"), so its health can be
-/// read at once (#1445). `None` for anything else.
-pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+/// The requested object data while its spawn receipt is outstanding.
+pub(super) fn pending_spawn(lua: &Lua, raw: u32) -> Option<Rc<SpawnHandle>> {
     if raw < TOKEN_BASE {
         return None;
     }
     let st = lua.app_data_ref::<St>()?;
-    let st = st.borrow();
-    let handle = st.pending.get(&raw)?;
-    matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)).then(|| (handle.hint.hull[0], handle.hint.hull[1]))
+    st.borrow().pending.get(&raw)
+        .filter(|handle| matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)))
+        .cloned()
+}
+
+/// Both hull pools are known as soon as `BuildObject` accepts its definition.
+pub(super) fn pending_hull(lua: &Lua, raw: u32) -> Option<(Fixed, Fixed)> {
+    let handle = pending_spawn(lua, raw)?;
+    Some((handle.hint.hull[0], handle.hint.hull[1]))
 }
 
 fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {
@@ -278,16 +291,6 @@ fn vec3_arg(name: &str, args: &MultiValue, i: usize) -> mlua::Result<(f64, f64, 
         (Some(x), Some(y), Some(z)) => Ok((x, y, z)),
         _ => Err(bad(name, i, "a Vector with finite x, y and z")),
     }
-}
-
-/// A bound call whose data or sim seam does not exist: raises, never guesses,
-/// and is counted in `unsupported()`.
-fn no_data_fn(lua: &Lua, ctx: &Shared, name: &'static str, why: &'static str) -> mlua::Result<Function> {
-    let c = ctx.clone();
-    lua.create_function(move |_, _: MultiValue| -> mlua::Result<Value> {
-        c.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
-        Err(mlua::Error::runtime(format!("A2.{name} is not available: {why}")))
-    })
 }
 
 /// `name(id, number)` queued as the typed edit `make` builds.
@@ -494,33 +497,36 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     .filter(|p| p.is_player() || *p == sta_sim::world::NEUTRAL)
                     .ok_or_else(|| mlua::Error::runtime("A2.BuildObject requires a valid team number"))?
             };
-            let pos: Vec3 = if args.len() == 4 {
+            let (pos, heading) = if args.len() == 4 {
                 let path = text(name, &args, 2)?.ok_or_else(|| bad(name, 2, "a path name"))?;
                 let index = signed(name, &args, 3)?;
                 match path_point(lua, &c, name, &path, index, false)? {
-                    Some((x, y, z)) => to_vec3(x, y, z),
+                    Some((x, y, z)) => (to_vec3(x, y, z), (Fixed::ZERO, Fixed::ONE)),
                     None => return Ok(Value::Integer(0)),
                 }
             } else {
                 let reference = EntityId(integer(name, &args[2])?);
-                let offset = [number(name, &args, 3)?, number(name, &args, 4)?, number(name, &args, 5)?];
-                if offset != [0.0; 3] {
-                    return Err(mlua::Error::runtime(
-                        "A2.BuildObject: a non-zero offset from an object needs the object's rotation convention (not measured)",
-                    ));
-                }
+                let offset = to_vec3(number(name, &args, 3)?, number(name, &args, 4)?, number(name, &args, 5)?);
                 let c = c.borrow();
-                let unit = c.alive(reference).ok_or_else(|| {
-                    mlua::Error::runtime(format!("A2.BuildObject: object {} is not alive", reference.0))
-                })?;
-                unit.pos
+                let pending = pending_spawn(lua, reference.0);
+                let Some(unit) = c.alive(reference).or_else(|| pending.as_ref().map(|handle| &handle.hint)) else {
+                    return Ok(Value::Integer(0));
+                };
+                // Native Armada II transforms the offset by the reference
+                // entity and points the new unit back at the reference (static).
+                let origin = c.placed(unit.id, unit.pos);
+                let (hx, hz) = unit.heading;
+                let dx = offset.x * hz + offset.z * hx;
+                let dz = offset.z * hz - offset.x * hx;
+                let pos = Vec3 { x: origin.x + dx, y: origin.y + offset.y, z: origin.z + dz };
+                (pos, sta_sim::world::unit_heading((-dx, -dz)))
             };
             let mut cx = c.borrow_mut();
             let Some(key) = cx.content.as_ref().and_then(|db| db.key(stem(&odf))) else {
                 cx.unsupported(&format!("A2.BuildObject: unknown ODF '{odf}'"));
                 return Ok(Value::Integer(0));
             };
-            let queued = spawn::queue_spawn(&mut cx, key, owner, pos).map_err(mlua::Error::runtime)?;
+            let queued = spawn::queue_spawn_facing(&mut cx, key, owner, pos, heading).map_err(mlua::Error::runtime)?;
             let EntityRef::Spawn(handle) = queued else {
                 return Err(mlua::Error::runtime("A2.BuildObject: spawn was not queued"));
             };
@@ -784,6 +790,26 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
             Ok(Value::Nil)
         })?,
     )?;
+    let c = ctx.clone();
+    table.set("RemoveAllObjects", lua.create_function(move |_, args: MultiValue| {
+        arity("RemoveAllObjects", &args, 0)?;
+        edit_feedback::queue(&mut c.borrow_mut(), "A2.RemoveAllObjects", Edit::RemoveAllObjects)
+    })?)?;
+    let c = ctx.clone();
+    table.set("RemoveAllCraft", lua.create_function(move |_, args: MultiValue| {
+        let name = "RemoveAllCraft";
+        arity(name, &args, 2)?;
+        let include_starbases = boolean(name, &args, 0)?;
+        let team = signed(name, &args, 1)?;
+        let mut context = c.borrow_mut();
+        let owner = if team == -1 {
+            None
+        } else {
+            let Some(owner) = u8::try_from(team).ok().and_then(|team| context.player_numbering.decode(team)) else { return Ok(()) };
+            Some(owner)
+        };
+        edit_feedback::queue(&mut context, "A2.RemoveAllCraft", Edit::RemoveAllCraft { include_starbases, owner })
+    })?)?;
     table.set("CraftCanRepair", bool_edit(lua, ctx, "CraftCanRepair", "A2.CraftCanRepair", Edit::CraftCanRepair)?)?;
     table.set("ButItCanBeDerelicted", bool_edit(lua, ctx, "ButItCanBeDerelicted", "A2.ButItCanBeDerelicted", Edit::DerelictAllowed)?)?;
     table.set("CraftCanRecrew", bool_edit(lua, ctx, "CraftCanRecrew", "A2.CraftCanRecrew", Edit::CanRecrew)?)?;
@@ -814,11 +840,105 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     // SIM-30: the population as given, no clamp (read from the executable, static); the
     // sim rejects a handle that is not a live producer planet.
     table.set("SetPlanetCivPop", float_edit(lua, ctx, "SetPlanetCivPop", "A2.SetPlanetCivPop", Edit::PlanetPopulation)?)?;
-    table.set("StuffIntoWormhole", no_data_fn(lua, ctx, "StuffIntoWormhole", "the sim has no wormhole transport edit")?)?;
-    table.set("LinkWormholes", no_data_fn(lua, ctx, "LinkWormholes", "the sim has no wormhole link edit")?)?;
-    table.set("SetWormholeDeleteOnTransport", no_data_fn(lua, ctx, "SetWormholeDeleteOnTransport", "the sim has no wormhole transport rules")?)?;
-    table.set("LoadCargoShip", no_data_fn(lua, ctx, "LoadCargoShip", "the world view carries no cargo state")?)?;
-    table.set("GetNearestShipyard", no_data_fn(lua, ctx, "GetNearestShipyard", "the search's team-bit test and shipyard list are not measured")?)?;
+    let c = ctx.clone();
+    table.set("StuffIntoWormhole", lua.create_function(move |_, args: MultiValue| {
+        let name = "StuffIntoWormhole";
+        let gate = handle(name, &args, 2)?;
+        let craft = EntityId(integer(name, &args[1])?);
+        let mut ctx = c.borrow_mut();
+        let is_gate = ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj");
+        let is_craft = ctx.alive(craft).and_then(|unit| ctx.def(unit))
+            .is_some_and(|def| sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Craft);
+        if is_gate && is_craft {
+            edit_feedback::queue(&mut ctx, "A2.StuffIntoWormhole", Edit::Wormhole(WormholeEdit::Stuff(gate, craft)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("LinkWormholes", lua.create_function(move |_, args: MultiValue| {
+        let name = "LinkWormholes";
+        let first = handle(name, &args, 2)?;
+        let second = EntityId(integer(name, &args[1])?);
+        let mut ctx = c.borrow_mut();
+        let gate = |id| ctx.alive(id).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj");
+        if gate(first) && gate(second) {
+            edit_feedback::queue(&mut ctx, "A2.LinkWormholes", Edit::Wormhole(WormholeEdit::Link(first, second)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeTeam", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeTeam";
+        let gate = handle(name, &args, 2)?;
+        let team = signed(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        let owner = if team == -1 {
+            None
+        } else {
+            let Some(owner) = u8::try_from(team).ok().and_then(|team| ctx.player_numbering.decode(team)) else { return Ok(Value::Nil) };
+            Some(owner)
+        };
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeTeam", Edit::Wormhole(WormholeEdit::Team(gate, owner)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeDeleteOnTransport", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeDeleteOnTransport";
+        let gate = handle(name, &args, 2)?;
+        let on = boolean(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeDeleteOnTransport", Edit::Wormhole(WormholeEdit::DeleteOnTransport(gate, on)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("SetWormholeExpireOnClose", lua.create_function(move |_, args: MultiValue| {
+        let name = "SetWormholeExpireOnClose";
+        let gate = handle(name, &args, 1)?;
+        let mut ctx = c.borrow_mut();
+        if ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj") {
+            edit_feedback::queue(&mut ctx, "A2.SetWormholeExpireOnClose", Edit::Wormhole(WormholeEdit::ExpireOnClose(gate)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("LoadCargoShip", lua.create_function(move |_, args: MultiValue| {
+        let name = "LoadCargoShip";
+        let ship = handle(name, &args, 2)?;
+        let resource = i32::try_from(signed(name, &args, 1)?).ok().and_then(TradeResource::from_native);
+        let mut ctx = c.borrow_mut();
+        if let Some(resource) = resource
+            && ctx.alive(ship).and_then(|unit| ctx.def(unit)).is_some_and(|def| {
+                def.class.0 == "cargo_ship" && def.trade_cargo_capacity.is_some_and(|amount| amount > Fixed::ZERO)
+            })
+        {
+            edit_feedback::queue(&mut ctx, "A2.LoadCargoShip", Edit::LoadTradeCargo(ship, resource))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
+    let c = ctx.clone();
+    table.set("GetNearestShipyard", lua.create_function(move |_, args: MultiValue| {
+        let name = "GetNearestShipyard";
+        let origin = handle(name, &args, 3)?;
+        let team = signed(name, &args, 1)?;
+        let include_derelict = boolean(name, &args, 2)?;
+        let ctx = c.borrow();
+        ctx.note_query(origin, name);
+        let Some(origin) = ctx.alive(origin) else { return Ok(0) };
+        let Some(owner) = u8::try_from(team).ok().and_then(|team| ctx.player_numbering.decode(team)).filter(|id| id.is_player()) else { return Ok(0) };
+        let query = Query {
+            center: pos_f64(origin.pos), radius: 1e15, owner: Some(owner), odf: None,
+            exclude: EntityId::NONE, seen_by: Some(Seen::OwnScan(owner)), unfinished_named: false,
+        };
+        let yard = near(&ctx, &query).into_iter().find(|unit| {
+            ctx.def(unit).is_some_and(|def| matches!(def.class.0.as_str(), "shipyard" | "buildyard"))
+                && (include_derelict || !super::conditions::derelict::latched(unit))
+        });
+        Ok(yard.map_or(0, |yard| yard.id.0))
+    })?)?;
     Ok(())
 }
 
@@ -831,14 +951,18 @@ fn replay(st: &St) {
     let held = std::mem::take(&mut st.borrow_mut().deferred);
     let mut waiting: Vec<Deferred> = Vec::new();
     for d in held {
+        let camera = camera_sequence(&d.name);
         let (pending, failed) = {
             let s = st.borrow();
             (d.args.iter().any(|v| s.is_pending(v)), d.args.iter().any(|v| s.is_failed(v)))
         };
-        if pending {
+        if pending || camera && waiting.iter().any(|call| camera_sequence(&call.name)) {
             waiting.push(d);
-        } else if !failed {
-            let args: MultiValue = d.args.iter().cloned().map(|v| st.borrow().translate(v)).collect();
+        } else if !failed || camera {
+            let args: MultiValue = d.args.into_iter().map(|v| {
+                let s = st.borrow();
+                if camera && s.is_failed(&v) { Value::Integer(0) } else { s.translate(v) }
+            }).collect();
             if let Err(e) = d.inner.call::<MultiValue>(args) {
                 let ctx = st.borrow().ctx.clone();
                 if let Some(ctx) = ctx {
@@ -851,6 +975,13 @@ fn replay(st: &St) {
     let mut s = st.borrow_mut();
     waiting.append(&mut s.deferred);
     s.deferred = waiting;
+}
+
+pub(in crate::api) fn replay_spawn_orders(lua: &Lua) {
+    let state = lua.app_data_ref::<St>().map(|state| state.clone());
+    if let Some(state) = state {
+        replay(&state);
+    }
 }
 
 /// Wrap every function of the `A2` table so a resolved `BuildObject` token
@@ -869,6 +1000,7 @@ pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
     for (name, inner) in entries {
         let st = st.clone();
         let defers = DEFERRED_ON_PENDING.contains(&name.as_str());
+        let camera = camera_sequence(&name);
         let label = name.clone();
         // Script orders do nothing on a craft without the special-forces flag (LUA-28). The gate
         // sits inside the held-call wrapper, so a held order meets it when it is replayed.
@@ -879,8 +1011,12 @@ pub(super) fn finish(lua: &Lua, table: &Table) -> mlua::Result<()> {
         table.set(
             name,
             lua.create_function(move |_, args: MultiValue| {
-                replay(&st);
-                if defers && args.iter().any(|v| st.borrow().is_pending(v)) {
+                let wait = {
+                    let s = st.borrow();
+                    (defers && args.iter().any(|v| s.is_pending(v)))
+                        || (camera && s.deferred.iter().any(|call| camera_sequence(&call.name)))
+                };
+                if wait {
                     let args: Vec<Value> = args.into_iter().collect();
                     // `SetSpecialForcesFlag` returns the handle it was given.
                     let echo = if label == "SetSpecialForcesFlag" { args.first().cloned() } else { None };

@@ -49,6 +49,30 @@ impl MapEntry {
         self.def.label.as_deref().unwrap_or(&self.def.name)
     }
 
+    pub(crate) fn objective_label(&self, strings: Option<&Strings>) -> Option<String> {
+        use sta_content::MapObjective;
+        let text = |key: &str, fallback: &str| {
+            strings.map(|s| s.game_text(key)).filter(|value| *value != key).unwrap_or(fallback).to_owned()
+        };
+        match self.def.objective {
+            MapObjective::ToTheDeath => None,
+            MapObjective::CollectLatinum { goal } => {
+                let prefix = text("GT_COLLECT_LATINUM_LHS", "Collect ");
+                let suffix = text("GT_COLLECT_LATINUM_RHS", " Latinum.");
+                Some(format!("{prefix}{}{suffix}", goal.to_f32()))
+            }
+            MapObjective::CaptureTheFlag => Some(text("GT_CAPTURE_DERELICT_OBJECTIVES", "Tow enemy flags to your starbase.")),
+            MapObjective::ColonizePlanets => Some(text("GT_COLONIZE_PLANETS_OBJECTIVES", "Colonize more than half the planets.")),
+            MapObjective::DefendPlanet => Some(text("GT_DEFEND_PLANET_OBJECTIVES", "Defend your planet.")),
+            MapObjective::Assault { duration, .. } if duration > sta_core::Fixed::ZERO => {
+                let prefix = text("GT_ASSAULT_OBJECTIVES_LHS", "Team 1 wins by lasting ");
+                let suffix = text("GT_ASSAULT_OBJECTIVES_RHS", " minutes.");
+                Some(format!("{prefix}{}{suffix}", duration.to_f32() / 60.0))
+            }
+            MapObjective::Assault { .. } => None,
+        }
+    }
+
     /// Playable starts ordered by their authored slot IDs.
     pub fn playable_starts(&self) -> Vec<&StartPos> {
         let mut starts: Vec<_> = self.def.starts.iter().filter(|start| PlayerId(start.slot).is_player()).collect();
@@ -117,6 +141,14 @@ impl ScreenData {
     /// Races in the mounted install's skirmish setup order.
     pub fn races(&self) -> Vec<String> {
         sta_content::race::skirmish_races(&self.races, &self.content)
+    }
+
+    pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
+        let mut races = self.races();
+        if let Some(map) = self.maps.get(row) {
+            races.retain(|name| self.races.can_play_objective(name, &map.def.objective));
+        }
+        races
     }
 
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
@@ -385,8 +417,25 @@ impl SetupDraft {
                 team: i as u8,
             });
         }
+        if data.maps.get(self.map).is_some_and(|map| matches!(map.def.objective, sta_content::MapObjective::Assault { .. })) {
+            self.random_placement = false;
+        }
+        let races = data.races_for_map(self.map);
+        let restrict_sides = data.maps.get(self.map).is_some_and(|m| m.def.objective != sta_content::MapObjective::ToTheDeath);
         for seat in &mut self.seats {
             seat.team %= slots as u8;
+            if restrict_sides && !seat.race.is_empty() && !races.iter().any(|race| race.eq_ignore_ascii_case(&seat.race)) {
+                seat.race = RANDOM_SIDE.to_owned();
+            }
+        }
+        if let Some(map) = data.maps.get(self.map) {
+            let locks: Vec<_> = self.row_slots(map, false).iter().map(|slot| map.def.assault_start(slot.0)).collect();
+            for (seat, lock) in self.seats.iter_mut().zip(locks) {
+                if let Some(lock) = lock {
+                    if let Some(team) = lock.team { seat.team = team; }
+                    if let Some(race) = &lock.race { seat.race.clone_from(race); }
+                }
+            }
         }
         if !self.observing && !self.seats.iter().any(|s| s.control == SeatControl::Human)
             && let Some(seat) = self.seats.get_mut(self.return_row)
@@ -557,8 +606,15 @@ impl SetupDraft {
         self.row_slots(data.maps.get(self.map)?, self.random_placement).get(row).copied()
     }
 
+    pub(crate) fn assault_lock<'a>(&self, data: &'a ScreenData, row: usize) -> Option<&'a sta_content::AssaultStart> {
+        let map = data.maps.get(self.map)?;
+        let slot = self.row_slots(map, false).get(row).copied()?;
+        map.def.assault_start(slot.0)
+    }
+
     pub fn cycle_race(&mut self, data: &ScreenData, row: usize) {
-        let races = data.races();
+        if self.assault_lock(data, row).is_some_and(|lock| lock.race.is_some()) { return; }
+        let races = data.races_for_map(self.map);
         let Some(seat) = self.seats.get_mut(row) else { return };
         if let Some(i) = races.iter().position(|r| *r == seat.race) {
             seat.race = races.get(i + 1).map_or_else(|| RANDOM_SIDE.to_owned(), String::clone);
@@ -604,8 +660,9 @@ impl SetupDraft {
     /// Resolve random choices against the match seed and the map's authored starts.
     pub fn to_setup(&self, data: &ScreenData) -> Option<GameSetup> {
         let map = data.maps.get(self.map)?;
-        let starts = self.row_slots(map, self.random_placement);
-        let races = data.races();
+        let assault = matches!(map.def.objective, sta_content::MapObjective::Assault { .. });
+        let starts = self.row_slots(map, self.random_placement && !assault);
+        let races = data.races_for_map(self.map);
         let human_count = self.seats.iter().filter(|s| s.control == SeatControl::Human).count();
         if starts.len() < 2 || starts.len() != self.seats.len() || human_count != usize::from(!self.observing)
             || races.is_empty() || self.seats.iter().any(|s| s.race != RANDOM_SIDE && !races.iter().any(|r| r.eq_ignore_ascii_case(&s.race)))
@@ -619,7 +676,10 @@ impl SetupDraft {
             } else {
                 seat.race.clone()
             };
-            PlayerSetup { id, team: TeamId(seat.team), race, control: seat.control.control() }
+            let lock = map.def.assault_start(id.0);
+            let team = lock.and_then(|lock| lock.team).unwrap_or(seat.team);
+            let race = lock.and_then(|lock| lock.race.as_ref()).cloned().unwrap_or(race);
+            PlayerSetup { id, team: TeamId(team), race, control: seat.control.control() }
         }).collect();
         players.sort_by_key(|player| player.id);
         Some(GameSetup {

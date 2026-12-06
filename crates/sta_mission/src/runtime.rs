@@ -54,6 +54,7 @@
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use sta_sim::command::Command;
@@ -158,7 +159,20 @@ pub enum MissionEndState {
 pub struct MissionRuntime {
     inner: Inner,
     errors: Vec<String>,
+    sources: Arc<Mutex<ScriptSources>>,
 }
+
+#[derive(Default)]
+struct ScriptSources {
+    reads: BTreeSet<(String, u64)>,
+    converter: u32,
+}
+
+fn hash_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 // SAFETY: `Lua` is not `Send` because its handles share non-atomic
 // reference counts. Everything that touches them (the state, the callback
@@ -305,13 +319,14 @@ fn untaken_name(r: &sta_ai::AiRequest) -> &'static str {
         R::DisableAll => "AI.DisableAllAITeams",
         R::SetAi(..) => "AI.SetIsAITeam",
         R::Replan => "AI.ResetStrategyCycle",
+        R::DistressRange(..) => "AI.SetTeamDistressCallRange",
     }
 }
 
 impl MissionRuntime {
     /// The player skipped the running cineractive (the skip key, Space): `isCineractiveCancel`
     /// reads 1 from the next tick, and an MMM mission that made it skippable has it ended with
-    /// `cineractiveFinish(true)`. Host-side, outside the command stream (SIM-61).
+    /// `cineractiveFinish(true)`.
     pub fn skip_cineractive(&self) {
         let mut c = self.inner.ctx.borrow_mut();
         c.cine.skip();
@@ -322,12 +337,25 @@ impl MissionRuntime {
 
     /// End the running cineractive for the script (a host's cap, a fault, the mission's end):
     /// the cancel it may wait on is written (an A2 step held by `CineractiveStart` is let go) and
-    /// `Cineractive.active` is set off. Host-side, outside the command stream (SIM-61).
+    /// `Cineractive.active` is set off.
     pub fn release_cineractive(&self) {
         self.skip_cineractive();
         self.inner.ctx.borrow_mut().cine.skip_pending = false;
         if let Err(e) = api::set_cineractive_active(&self.inner.lua, false) {
             self.inner.ctx.borrow_mut().log.push(format!("cineractive release: {e}"));
+        }
+    }
+
+    fn report_presentation(&self, reply: sta_sim::present::MissionReply) -> mlua::Result<()> {
+        use sta_sim::present::MissionReply;
+        const MOVIE: &str = "for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'MovieDone') if f then pcall(f) end end end";
+        const AUDIO: &str = "local id = ... for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'AudioMessageDone') if f then pcall(f, id) end end end";
+        match reply {
+            MissionReply::MovieDone => self.eval::<()>(MOVIE),
+            MissionReply::MessageDismissed(id) | MissionReply::SoundDone(id) => self.eval_with::<(), _>(AUDIO, id),
+            MissionReply::EnterKeyDone(id) => self.eval_with::<(), _>("A2.EnterKeyDone(...)", id),
+            MissionReply::CineractiveSkipped => { self.skip_cineractive(); Ok(()) }
+            MissionReply::CineractiveReleased => { self.release_cineractive(); Ok(()) }
         }
     }
 
@@ -404,10 +432,53 @@ impl MissionRuntime {
         let ctx: ApiShared = Rc::new(RefCell::new(c));
         let lua = crate::sandbox::new_lua();
         let mut errors = Vec::new();
-        if let Err(e) = Self::setup(&lua, &shared, &ctx, seed, Arc::new(Mutex::new(read)), path) {
+        let sources = Arc::new(Mutex::new(ScriptSources::default()));
+        let source_log = sources.clone();
+        let root = path.to_owned();
+        let tracked_read = move |name: &str| {
+            let data = read(name)?;
+            let mut files = source_log.lock().unwrap_or_else(|p| p.into_inner());
+            files.reads.insert((name.to_owned(), hash_bytes(HASH_START, &data)));
+            if name == root {
+                files.converter = data.split(|&c| c == b'\n').next()
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .and_then(|line| line.split_once("sta_mission_convert (converter ")?.1.split_once(')')?.0.parse().ok())
+                    .unwrap_or_default();
+            }
+            Some(data)
+        };
+        if let Err(e) = Self::setup(&lua, &shared, &ctx, seed, Arc::new(Mutex::new(tracked_read)), path) {
             errors.push(format!("{path}: {e}"));
         }
-        MissionRuntime { inner: Inner { callbacks: Vec::new(), shared, ctx, lua }, errors }
+        MissionRuntime { inner: Inner { callbacks: Vec::new(), shared, ctx, lua }, errors, sources }
+    }
+
+    /// A fingerprint of the mission's dependencies through the latest tick and
+    /// the converter version recorded in its root script.
+    pub fn source_identity(&self) -> (u64, u32) {
+        let sources = self.sources.lock().unwrap_or_else(|p| p.into_inner());
+        let mut hash = HASH_START;
+        for (path, content) in &sources.reads {
+            hash = hash_bytes(hash, &(path.len() as u64).to_le_bytes());
+            hash = hash_bytes(hash, path.as_bytes());
+            hash = hash_bytes(hash, &content.to_le_bytes());
+        }
+        (hash, sources.converter)
+    }
+
+    pub fn save_enabled(&self) -> bool {
+        self.inner.ctx.borrow().save_enabled
+    }
+
+    /// Whether opening an input line is allowed while this mission runs.
+    pub fn chat_input_allowed(&self) -> bool {
+        !self.inner.ctx.borrow().chat_disabled && !api::awaiting_enter(&self.inner.lua)
+    }
+
+    /// A pending response whose playback or input UI would need to resume with the mission.
+    pub fn waiting_for_presentation(&self) -> bool {
+        let ctx = self.inner.ctx.borrow();
+        ctx.playback.movie || !ctx.playback.sounds.is_empty() || api::awaits_presentation(&self.inner.lua)
     }
 
     /// Load a script given as text (tests, tools).
@@ -764,7 +835,8 @@ mod object_tests;
 
 impl Controller for MissionRuntime {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
-        let mut failures;
+        let mut failures = Vec::new();
+        let local_seat;
         {
             let mut c = self.inner.ctx.borrow_mut();
             c.view = view.clone();
@@ -784,11 +856,23 @@ impl Controller for MissionRuntime {
                     c.last_fired.insert(*shooter, clock);
                 }
             }
+            local_seat = c.seat;
+        }
+        for event in events {
+            if let SimEvent::MissionReply { player, reply, .. } = *event && player == local_seat
+                && let Err(error) = self.report_presentation(reply)
+            {
+                failures.push(format!("mission reply {reply:?}: {error}"));
+            }
+        }
+        {
+            let mut c = self.inner.ctx.borrow_mut();
             c.flush_delayed();
-            failures = api::process_edit_feedback(&mut c);
+            failures.extend(api::process_edit_feedback(&mut c));
             api::process_spawns(&mut c);
         }
         crate::sandbox::refill(&self.inner.lua);
+        api::replay_spawn_orders(&self.inner.lua);
         api::fire_text_input(&self.inner.lua, &self.inner.ctx, &mut failures);
         let room = MAX_LOGGED.saturating_sub(self.errors.len());
         self.errors.extend(failures.into_iter().take(room));

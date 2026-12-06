@@ -411,7 +411,12 @@ fn spawn_pieces(
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut live = Live { alive: sorted.into_iter().map(|(_, e)| e).collect(), max: settings.max_chunks as usize };
     for SimMsg(ev) in msgs.read() {
-        let SimEvent::Destroyed { id, cause: cause @ (Removal::Exploded | Removal::YardFragmented | Removal::YardDisassembled), .. } = ev else { continue };
+        let SimEvent::Destroyed { id, cause, .. } = ev else { continue };
+        let black_hole = match cause {
+            Removal::BlackHole { centre } => Some(Vec3::from_array(centre.to_f32())),
+            Removal::Exploded | Removal::YardFragmented | Removal::YardDisassembled => None,
+            _ => continue,
+        };
         let disassemble = *cause == Removal::YardDisassembled;
         // A unit without a drawn entity is one the local player cannot see (and one the client has no model of).
         let Some(&root) = ents.0.get(id) else { continue };
@@ -441,12 +446,15 @@ fn spawn_pieces(
             let world_scale = scale.max_element().max(f32::EPSILON);
             let mut spawn = |cmds: &mut Commands, rng: &mut PieceRng, faces: &[usize]| -> Entity {
                 let (mesh, centre, radius) = piece_mesh(part.tris, faces);
-                let m = match rules {
+                let mut m = match rules {
                     _ if disassemble => Motion { velocity: Vec3::Y * (model_radius / 10.0), spin: Vec3::ZERO, life: 10.0 },
                     ChunkRules::Armada2 { .. } => motion_a2(rng, &settings, model_radius, radius * world_scale),
                     ChunkRules::Armada1 => motion_a1(rng, &settings),
                 };
                 let origin = part.at.transform_point(centre);
+                if let Some(black_hole) = black_hole {
+                    m.velocity = (black_hole - origin) / m.life.max(f32::EPSILON);
+                }
                 cmds.spawn((
                     HullPiece { born, life: m.life, origin, velocity: m.velocity, rotation, spin: m.spin },
                     Mesh3d(meshes.add(mesh)),

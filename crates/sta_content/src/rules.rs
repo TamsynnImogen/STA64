@@ -89,6 +89,7 @@ impl Default for A1CombatArea {
 /// [`TYPED_CFG_KEYS`] lists them for the coverage report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
+    custom_fire_arcs: Option<bool>,
     upgrade_pod_maximum_tier: Option<u32>,
     pub officer_limits: Vec<OfficerLimit>,
     starts: Vec<StartRule>,
@@ -144,7 +145,8 @@ const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
-const TYPED_LEN: usize = 8 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const FIRE_ARC_KEY: &str = "firearc";
+const TYPED_LEN: usize = 9 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -200,6 +202,7 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 7] = FIRE_ARC_KEY;
     out[TYPED_LEN - 6] = FERENGI_VISIT_KEY;
     out[TYPED_LEN - 5] = CLOVERLEAF_RADIUS_KEY;
     out[TYPED_LEN - 4] = A1CombatArea::KEYS[0];
@@ -624,6 +627,8 @@ impl TransporterRules {
 pub struct LegacyStart {
     /// `cfgStartingDilithium`: the dilithium stock of a seat.
     pub dilithium: Option<i64>,
+    /// `cfgMaxDilithium`: the team's maximum stock unless a map provides its own.
+    pub max_dilithium: Option<i64>,
     /// `cfgStartingCrew`: the team crew stock of a seat.
     pub crew: Option<i64>,
     /// `cfgMaxOfficers`: the officer cap of a seat.
@@ -644,7 +649,7 @@ impl LegacyStart {
         };
         let max_dilithium = cfg.i64("cfgMaxDilithium").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000));
         let mut start = |key| read(key).or_else(|| max_dilithium.filter(|_| cfg.raw(key).is_none()));
-        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
+        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), max_dilithium, // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
         // Armada II style officer key is present.
         officers: if cfg.raw("MP_OFFICER_LIMIT").is_none() && cfg.raw("SINGLE_PLAYER_OFFICER_LIMIT").is_none() {
             cfg.i64("cfgMaxOfficers").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000))
@@ -1044,6 +1049,19 @@ impl Rules {
         self.upgrade_pod_maximum_tier.unwrap_or(6)
     }
 
+    pub fn custom_fire_arcs(&self) -> bool {
+        self.custom_fire_arcs.unwrap_or(true)
+    }
+
+    fn read_custom_fire_arcs(&mut self, cfg: &CfgH, warnings: &mut Vec<Warning>) {
+        if cfg.raw(FIRE_ARC_KEY).is_none() { return; }
+        match cfg.i64(FIRE_ARC_KEY) {
+            Some(0) => self.custom_fire_arcs = Some(false),
+            Some(1) => self.custom_fire_arcs = Some(true),
+            _ => warnings.push(Warning::new("RTS_CFG.h", "firearc requires 0 or 1; last valid value retained")),
+        }
+    }
+
     fn read_upgrade_pod_maximum_tier(&mut self, cfg: &CfgH, warnings: &mut Vec<Warning>) {
         let key = "upgradePodMaximumTier";
         if cfg.raw(key).is_none() { return; }
@@ -1057,6 +1075,7 @@ impl Rules {
         let cfg = CfgH::parse(text);
         let mut warnings = Vec::new();
         let mut rules = Self::default();
+        rules.read_custom_fire_arcs(&cfg, &mut warnings);
         rules.read_upgrade_pod_maximum_tier(&cfg, &mut warnings);
         if cfg.raw("MP_OFFICER_LIMIT").is_some() {
             match (cfg.i64("MP_OFFICER_LIST_SIZE"), cfg.integer_pairs("MP_OFFICER_LIMIT")) {
@@ -1375,12 +1394,17 @@ impl Rules {
         let mut inherited = Self::default();
         for version in (1..vfs.resolve_all("RTS_CFG.h").len()).rev() {
             match crate::layered::resolve(vfs, "RTS_CFG.h", version) {
-                Ok(Some(layer)) => inherited.read_upgrade_pod_maximum_tier(&CfgH::parse(&layer.text), &mut warnings),
+                Ok(Some(layer)) => {
+                    let cfg = CfgH::parse(&layer.text);
+                    inherited.read_upgrade_pod_maximum_tier(&cfg, &mut warnings);
+                    inherited.read_custom_fire_arcs(&cfg, &mut warnings);
+                }
                 Ok(None) => {}
                 Err(e) => warnings.push(Warning::new("RTS_CFG.h", format!("could not read inherited upgradePodMaximumTier: {e}"))),
             }
         }
         rules.upgrade_pod_maximum_tier = rules.upgrade_pod_maximum_tier.or(inherited.upgrade_pod_maximum_tier);
+        rules.custom_fire_arcs = rules.custom_fire_arcs.or(inherited.custom_fire_arcs);
         rules.starts = races
             .iter()
             .map(|race| StartRule {
@@ -1497,6 +1521,9 @@ impl Rules {
         }
         if self.upgrade_pod_maximum_tier() != 6 {
             out.push(DigestEntry::new("RTS_CFG.h:upgradePodMaximumTier", self.upgrade_pod_maximum_tier().to_string()));
+        }
+        if !self.custom_fire_arcs() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{FIRE_ARC_KEY}"), "0"));
         }
         for (key, value) in PathingRules::KEYS.iter().zip(self.pathing().texts()) {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value));
@@ -2217,13 +2244,14 @@ mod cfg_tests {
         rules.ferengi_visit_ticks = ferengi.ferengi_visit_ticks;
         assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
-        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), officers: None };
+        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), ..LegacyStart::default() };
         rules.cfg.facing_weight = Some(Fixed::ONE);
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
+        rules.custom_fire_arcs = Some(false);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
@@ -2249,7 +2277,7 @@ mod legacy_start_tests {
     fn armada_one_header_start_and_officer_cap_are_typed() {
         let (r, w) = Rules::from_header(A1);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), crew: Some(2345), officers: Some(77) });
+        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), max_dilithium: Some(888888), crew: Some(2345), officers: Some(77) });
         assert_eq!(r.officer_limit(0), Some(77));
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));

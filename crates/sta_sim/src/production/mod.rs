@@ -56,7 +56,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use crate::command::{BuildQueueId, Edit};
+use crate::command::BuildQueueId;
 use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
@@ -245,8 +245,7 @@ fn refund(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let now = eco.stock_of(p).get(i).copied().unwrap_or(Fixed::ZERO);
-            eco.apply_edit(PlayerId::BENCH, &Edit::Cargo(p, i as u8, now + c));
+            eco.credit_stock(Some(db), p, i as u8, c);
         }
     }
     officer_upgrades::credit_crew(eco, p, officer_upgrades::crew_cost(d));
@@ -364,6 +363,24 @@ impl Production {
             .get(yard)
             .map(|q| q.iter().map(|i| (i.def, i.done)).collect())
             .unwrap_or_default()
+    }
+
+    /// XML tech capacities use every accepted job at prepaid builders and
+    /// only the active work at builders that charge on start.
+    pub(crate) fn constructions<'a>(
+        &'a self, db: &'a ContentDb, units: &'a Entities,
+    ) -> impl Iterator<Item = (PlayerId, ContentKey)> + 'a {
+        let queues = self.queues.iter().filter_map(move |(yard, jobs)| {
+            let builder = db.unit(units.get(yard)?.def)?;
+            Some((jobs, db.unit_features(builder).pay_on_queue))
+        }).flat_map(|(jobs, prepaid)| {
+            jobs.iter().filter(move |item| prepaid || item.started).map(|item| (item.owner, item.def))
+        });
+        let welds = self.welds.iter().filter_map(move |(site, _)| {
+            let unit = units.get(site)?;
+            Some((unit.owner, unit.def))
+        });
+        queues.chain(welds)
     }
 
     /// Whether `rig` has a deploy pending.

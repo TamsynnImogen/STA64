@@ -154,6 +154,53 @@ fn a_pending_build_token_keeps_raising_in_the_dead_handle_calls_and_blocks_an_en
 /// #1445: the health of a `BuildObject` token whose object is not spawned yet is the hull the
 /// object is built with; the read is no gap, so a later end stands.
 #[test]
+fn spawn_offsets_follow_the_reference_heading_and_face_it() {
+    let mut s = scene();
+    let reference = s.ids[1];
+    let b = s.view.units.iter_mut().find(|unit| unit.id == reference).unwrap();
+    b.heading = (Fixed::ONE, Fixed::ZERO);
+    let mut rt = runtime(&s);
+    assert_eq!(rt.eval::<bool>("return A2.BuildObject('fx_cruiser', 0, b, 25, 13, 0) > 0").unwrap(), true);
+    let commands = rt.take_commands();
+    assert!(matches!(&commands[..], [Command { kind: CommandKind::Edit(Edit::SpawnRequest { pos, heading, .. }), .. }]
+        if *pos == Vec3::from_f32([100.0, 13.0, -25.0]) && *heading == (Fixed::ZERO, Fixed::ONE)), "{commands:?}");
+}
+
+#[test]
+fn same_step_type_and_speed_queries_can_order_a_newly_built_ship() {
+    let db = Arc::new(fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let src = "
+        assert(SI == A2)
+        A2.paths.Q = {{x=400,y=0,z=0}, {x=600,y=0,z=0}}
+        h = A2.BuildObject('fx_cruiser', 1, 'Q', 0)
+        assert(A2.IsOdf(h, 'FX_CRUISER.ODF'))
+        assert(not A2.IsOdf(h, 'fx_frigate'))
+        A2.SetSpecialForcesFlag(h, true)
+        A2.Patrol(h, 'Q')
+        A2.SetImpulseSpeed(h, A2.GetImpulseSpeed(h) / 2)
+    ";
+    let mut rt = MissionRuntime::from_source_with("same_step.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let id = out.events.iter().find_map(|event| match event {
+        SimEvent::ScriptSpawned { id, .. } => Some(*id),
+        _ => None,
+    }).expect("the ship spawned");
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    sim.step(&resumed);
+    let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+    let expected = def.movement.max_speed / Fixed::from_int(2);
+    assert!(expected > Fixed::ZERO);
+    assert_eq!(sim.unit(id).unwrap().stats.max_speed, expected, "{resumed:?}, {:?}", rt.unsupported());
+    assert_ne!(sim.unit(id).unwrap().target, None);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
 fn a_pending_build_token_answers_its_health_from_its_definition() {
     let s = scene();
     let sim = Sim::from_setup(&game(&s.db));
@@ -190,7 +237,10 @@ fn build_object_queues_a_spawn_and_its_handle_resolves_after_the_receipt() {
         if *player == PlayerId(1) && *pos == Vec3::from_f32([50.0, 0.0, 0.0])));
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let flagged = sim.step(&resumed);
+    rt.think(&flagged.view, &flagged.events, &mut Vec::new());
     // Every A2 call now accepts the token as the real object.
     assert!(rt.eval::<bool>("return A2.Exists(h) and A2.IsAlive(h)").unwrap());
     assert_eq!(rt.eval::<f64>("return A2.GetLocation(h).x").unwrap(), 50.0);
@@ -226,8 +276,7 @@ fn build_object_edge_cases() {
     assert!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 1, b, 0, 0, 0)").unwrap() >= i64::from(super::TOKEN_BASE));
     let spawned = rt.take_commands();
     assert!(matches!(&spawned[0].kind, CommandKind::Edit(Edit::SpawnRequest { pos, .. }) if *pos == Vec3::from_f32([100.0, 0.0, 0.0])));
-    assert!(rt.eval::<()>("A2.BuildObject('fx_cruiser', 1, b, 1, 0, 0)").is_err());
-    assert!(rt.eval::<()>("A2.BuildObject('fx_cruiser', 1, 999999, 0, 0, 0)").is_err());
+    assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 1, 999999, 0, 0, 0)").unwrap(), 0);
     // Bad shapes.
     for bad in ["", "'fx_cruiser', 0", "'fx_cruiser', 0, 'P'", "nil, 0, 'P', 0", "'fx_cruiser', 9, 'P', 0", "'fx_cruiser', 0, 'P', 'x'"] {
         assert!(rt.eval::<()>(&format!("A2.BuildObject({bad})")).is_err(), "{bad}");
@@ -477,19 +526,137 @@ fn sim58_switch_calls_queue_typed_edits_and_ignore_dead_handles() {
 }
 
 #[test]
-fn seam_gaps_raise_with_a_reason_and_are_counted() {
-    let s = scene();
-    let mut rt = runtime(&s);
-    let names = [
-        "StuffIntoWormhole",
-        "LinkWormholes", "SetWormholeDeleteOnTransport", "LoadCargoShip", "GetNearestShipyard",
-    ];
-    for name in names {
-        let err = rt.eval::<()>(&format!("A2.{name}(a, 1)")).expect_err(name).to_string();
-        assert!(err.contains(&format!("A2.{name} is not available")), "{name}: {err}");
-        assert_eq!(unsupported(&rt, &format!("A2.{name}:")), 1, "{name}");
-    }
-    assert!(rt.take_commands().is_empty());
+fn closest_shipyard_obeys_ownership_scan_and_derelict_filter() {
+    use sta_content::{Profile, UnitDef};
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.crew = Fixed::from_int(25);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(yard).unit(UnitDef::new("station", "starbase")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let mut spawn = |odf, team, pos| sim.spawn_def(db.key(odf).unwrap(), PlayerId(team), Vec3::from_f32(pos), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let origin = spawn("station", 0, [0.0, 0.0, 0.0]);
+    let rival = spawn("yard", 0, [5.0, 0.0, 0.0]);
+    let out_of_scan = spawn("yard", 1, [10.0, 0.0, 0.0]);
+    let elevated = spawn("yard", 1, [20.0, 200.0, 0.0]);
+    let derelict = spawn("yard", 1, [30.0, 0.0, 0.0]);
+    let nearest = spawn("yard", 1, [40.0, 0.0, 0.0]);
+    let mut view = (*sim.view()).clone();
+    view.units.iter_mut().find(|u| u.id == derelict).unwrap().crew = Some([Fixed::ZERO, Fixed::from_int(25)]);
+    view.scanned = vec![(PlayerId(1), vec![origin, rival, elevated, derelict, nearest])];
+    assert!(!view.scanned[0].1.contains(&out_of_scan));
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("yard.lua", "", 3, cfg);
+    assert_eq!(rt.eval::<u32>(&format!("return A2.GetNearestShipyard({}, 1, false)", origin.0)).unwrap(), nearest.0);
+    assert_eq!(rt.eval::<u32>(&format!("return A2.GetNearestShipyard({}, 1, true)", origin.0)).unwrap(), derelict.0);
+    assert_eq!(rt.eval::<u32>("return A2.GetNearestShipyard(0, 1, true)").unwrap(), 0);
+}
+
+#[test]
+fn scripted_armada_two_cargo_fills_without_spending_stock_and_waits_for_stop() {
+    use sta_content::{MoveStats, Profile, UnitDef};
+    let mut cargo = UnitDef::new("merchant", "cargo_ship");
+    cargo.hull = Fixed::from_int(100);
+    cargo.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+    cargo.trade_cargo_capacity = Some(Fixed::from_int(40));
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cargo).unit(UnitDef::new("other", "craft")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawn = |sim: &mut Sim, odf, pos| sim.spawn_def(db.key(odf).unwrap(), PlayerId(1), pos, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let id = spawn(&mut sim, "merchant", Vec3::ZERO);
+    let other = spawn(&mut sim, "other", Vec3::from_f32([-200.0, 0.0, 0.0]));
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("cargo.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("ship = {}; other = {}", id.0, other.0)).unwrap();
+    let vacant = "return A2.IsCargoShipReadyToLoad(ship), A2.IsCargoShipFullAndReadyToSend(ship)";
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (true, false));
+    assert!(!rt.eval::<bool>("return A2.IsCargoShipReadyToLoad(other) or A2.IsCargoShipFullAndReadyToSend(0)").unwrap());
+    assert!(rt.eval::<()>("A2.LoadCargoShip(ship, 'latinum')").is_err());
+    rt.eval::<()>("A2.LoadCargoShip(other, 3); A2.LoadCargoShip(ship, 3)").unwrap();
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, true));
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 1);
+    let stock_before = sim.view().player(PlayerId(1)).unwrap().resources.clone();
+    let loaded = sim.step(&commands);
+    assert_eq!(loaded.view.player(PlayerId(1)).unwrap().resources, stock_before);
+    let cargo = loaded.view.mission_cargo.hold(id).unwrap();
+    assert_eq!((cargo.amount, cargo.resource), (Fixed::from_int(40), Some(1)));
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.view().mission_cargo, loaded.view.mission_cargo);
+    let player = PlayerId(1);
+    let heading = Order::move_to(vec![id], Vec3::from_f32([900.0, 0.0, 0.0]), false);
+    let moving = sim.step(&[Command { player, seq: 1, kind: CommandKind::Order(heading) }]);
+    rt.think(&moving.view, &moving.events, &mut Vec::new());
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, false));
+    let stopped = sim.step(&[Command { player, seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![id] }) }]);
+    rt.think(&stopped.view, &stopped.events, &mut Vec::new());
+    assert_eq!(rt.eval::<(bool, bool)>(vacant).unwrap(), (false, true));
+}
+
+#[test]
+fn armada_two_wormhole_edits_validate_gate_and_craft_handles() {
+    use sta_sim::command::WormholeEdit;
+
+    let db = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .unit(sta_content::UnitDef::new("gateway", "wormhole_obj"))
+        .unit(sta_content::UnitDef::new("shuttle", "craft")).build().unwrap());
+    let setup = game(&db);
+    let mut sim = Sim::from_setup(&setup);
+    let first = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let second = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let ship = sim.spawn_def(db.key("shuttle").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("link.lua", "", 3, cfg);
+    let calls = format!("A2.LinkWormholes({0}, 0); A2.LinkWormholes({0}, {1}); A2.SetWormholeDeleteOnTransport(0, true); \
+        A2.SetWormholeDeleteOnTransport({0}, true); A2.SetWormholeTeam({0}, 1); A2.SetWormholeExpireOnClose({1}); \
+        A2.EnableWormholeTravel(1, true); A2.StuffIntoWormhole({0}, {1}); \
+        A2.StuffIntoWormhole({2}, {0}); A2.StuffIntoWormhole({0}, {2})", first.0, second.0, ship.0);
+    rt.eval::<()>(&calls).unwrap();
+    assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::DeleteOnTransport(first, true))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Team(first, Some(PlayerId(1))))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::ExpireOnClose(second))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Travel(PlayerId(1), true))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Stuff(first, ship))),
+    ]);
+}
+
+#[test]
+fn armada_two_bulk_cleanup_filters_craft_and_sees_earlier_spawns() {
+    use sta_content::{PlanetRole, Profile, UnitDef};
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.is_starbase = true;
+    let mut planet = UnitDef::new("colony_world", "planet");
+    planet.planet_role = Some(PlanetRole::Producer);
+    planet.hull = Fixed::from_int(100);
+    let mut shuttle = UnitDef::new("shuttle", "craft");
+    shuttle.hull = Fixed::from_int(100);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(shuttle).unit(yard).unit(planet)
+        .unit(UnitDef::new("dlight", "background_obj"))
+        .unit(UnitDef::new("fixture", "background_obj")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let mut spawn = |odf, owner| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let ship = spawn("shuttle", 1);
+    let own = spawn("shuttle", 0);
+    let starbase = spawn("yard", 1);
+    let colony = spawn("colony_world", 1);
+    let light = spawn("dlight", 0);
+    let fixture = spawn("fixture", 0);
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut mission = MissionRuntime::from_source_with("cleanup.lua", "", 3, cfg);
+    mission.eval::<()>("A2.RemoveAllCraft(false, 1)").unwrap();
+    let first = sim.step(&mission.take_commands());
+    assert!(first.view.unit(ship).is_none());
+    assert_eq!(first.view.unit(colony).unwrap().owner, sta_sim::world::NEUTRAL);
+    for id in [starbase, own, light, fixture] { assert!(first.view.unit(id).is_some()); }
+    let mut emitted = Vec::new();
+    mission.think(&first.view, &first.events, &mut emitted);
+    mission.eval::<()>("A2.paths.P = {{x=100,y=0,z=0}}; A2.BuildObject('shuttle', 1, 'P', 0); A2.RemoveAllObjects()").unwrap();
+    let second = sim.step(&mission.take_commands());
+    assert!(second.events.iter().any(|event| matches!(event, SimEvent::ScriptSpawned { .. })));
+    assert_eq!(second.view.units.iter().map(|u| u.id).collect::<Vec<_>>(), [light]);
 }
 
 #[test]
@@ -518,7 +685,7 @@ fn orders_to_a_pending_or_failed_token_raise_and_are_counted() {
         cfg,
     );
     // Calls that need the object itself raise; void orders and setters are held (see the next test).
-    let err = rt.eval::<()>("A2.GetImpulseSpeed(h)").expect_err("query").to_string();
+    let err = rt.eval::<()>("A2.GetAttackLocation(h, 0)").expect_err("query").to_string();
     assert!(err.contains("still being built"), "{err}");
     assert!(unsupported(&rt, "still being built") >= 1);
     for call in ["A2.Goto(h, 'Q', false, 0)", "A2.Stop(h, 0)", "A2.SetImpulseSpeed(h, 1.0)", "A2.SetRedAlert(h)"] {
@@ -558,10 +725,9 @@ fn an_order_given_to_a_handle_built_this_tick_is_held_and_replayed_after_the_rec
     assert_eq!(unsupported(&rt, "still being built"), 0, "holding is not a failure");
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    // The first A2 call after the receipt replays the held orders, in order.
-    assert!(rt.eval::<bool>("return A2.Exists(h)").unwrap());
-    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(kinds[0], CommandKind::Edit(Edit::Heading(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[1], CommandKind::Edit(Edit::AngularVelocity(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[2], CommandKind::Edit(Edit::MaxSpeed(i, Some(_))) if i == id), "{kinds:?}");
@@ -632,9 +798,9 @@ fn a_fleet_member_built_this_tick_is_ordered_after_its_receipt() {
     assert_eq!(commands.len(), 1, "only the spawn request is queued: {commands:?}");
     let out = sim.step(&commands);
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
-    rt.think(&out.view, &out.events, &mut Vec::new());
-    assert!(rt.eval::<bool>("return A2.Exists(f.ships[1])").unwrap());
-    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(&kinds[..], [CommandKind::Order(Order::AttackPoint { units, .. })] if units == &vec![id]), "{kinds:?}");
 }
 

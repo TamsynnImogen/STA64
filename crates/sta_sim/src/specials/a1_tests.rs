@@ -32,6 +32,7 @@ fn craft(name: &str, weapons: &[&str]) -> UnitDef {
     u.hardpoints = weapons.iter().map(|s| mount(s)).collect();
     u.movement = MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3);
     u.hull = Fixed::from_int(200);
+    u.casualty.hull_hit_percent = Some(Fixed::from_int(100));
     u.system_hit_points = [Fixed::from_int(100); 5];
     u.special_energy_max = Fixed::from_int(1000);
     u.sensor = Fixed::from_int(400);
@@ -236,6 +237,20 @@ fn mines_take_every_owner_but_a_mutual_ally() {
 }
 
 #[test]
+fn a_mine_hull_hit_empties_health_and_costs_crew_without_destroying_the_craft() {
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let victim = spawn(&mut sim, "ship", 2, 3000);
+    let unit = sim.units.get_mut(victim).unwrap();
+    unit.hull[0] = Fixed::from_int(5);
+    unit.crew = Some([Fixed::from_int(20); 2]);
+    assert!(mine_beside(&mut sim, caster, victim));
+    let unit = sim.unit(victim).unwrap();
+    assert_eq!(unit.hull[0], crate::combat::casualty::A1_HEALTH_ZERO);
+    assert_eq!(unit.crew.unwrap()[0], Fixed::from_int(19));
+}
+
+#[test]
 fn a_mine_whose_target_is_gone_is_spent() {
     // A slow mine, so it is still on its way when its target goes.
     let mut sim = world_with(None, &[K::Mines], Fixed::from_int(30));
@@ -371,6 +386,14 @@ fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     assert_eq!(out.view.unit(copy).unwrap().hull[0], Fixed::from_int(100));
     assert!(out.view.a1_specials.copies.contains(&copy));
     assert!(out.view.a1_specials.statuses.iter().any(|s| s.unit == copy && s.kind == crate::specials::StatusKind::Clone && s.until.is_some()));
+    for id in [caster, ally, copy] {
+        let mut crew = [Fixed::from_int(40), Fixed::from_int(50)];
+        if id == caster { crew[0] = crew[1]; }
+        sim.units.get_mut(id).unwrap().crew = Some(crew);
+    }
+    assert!(!sim.apply_transport(PlayerId(1), &[caster], copy, false));
+    assert!(!sim.apply_transport(PlayerId(1), &[copy], caster, false));
+    assert!(sim.apply_transport(PlayerId(1), &[caster], ally, false));
     for _ in 0..8 {
         sim.step(&[]);
     }

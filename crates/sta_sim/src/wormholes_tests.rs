@@ -991,3 +991,184 @@ fn stock_a2_gate_removal_releases_a_ship_and_leaves_a_valid_snapshot() {
     assert_eq!(sim.unit(ship).unwrap().pos.y, Fixed::ZERO);
     assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
 }
+
+#[test]
+fn stock_a2_relink_clears_the_first_old_exit_and_routes_to_the_new_one() {
+    use crate::command::WormholeEdit;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (entry, old_exit) = sim.gate_pairs()[0];
+    let new_exit = sim.spawn_def(db.key("fx_gate").unwrap(), PlayerId(255), v(-4000, 2500), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert!(!sim.edit_wormhole(WormholeEdit::Link(entry, ship)));
+    assert_eq!(sim.gate_pairs(), [(entry, old_exit), (old_exit, entry)]);
+    script(&mut sim, WormholeEdit::Link(entry, new_exit));
+    assert_eq!(sim.gate_pairs(), [(entry, new_exit), (new_exit, entry)]);
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(loaded.gate_pairs(), sim.gate_pairs());
+    let send = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    for tick in 0..sta_core::TICK_HZ * 20 {
+        let cmds = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let actual = sim.step(cmds);
+        let copied = loaded.step(cmds);
+        assert_eq!(actual.view.digest, copied.view.digest);
+        if actual.events.iter().any(|event| matches!(event,
+            crate::SimEvent::WormholeTransported { craft, from, to } if (*craft, *from, *to) == (ship, entry, new_exit)))
+        {
+            return;
+        }
+    }
+    panic!("the craft never reached the scripted exit");
+}
+
+#[test]
+fn stock_a2_delete_on_transport_removes_craft_at_the_entrance_after_restore() {
+    use crate::command::WormholeEdit;
+    use crate::view::TransitPhase;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (entry, exit) = sim.gate_pairs()[0];
+    assert!(!sim.edit_wormhole(WormholeEdit::DeleteOnTransport(ship, true)));
+    script(&mut sim, WormholeEdit::DeleteOnTransport(entry, true));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let send = Command { player: PlayerId(1), seq: 1,
+        kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    let mut entered = false;
+    for tick in 0..sta_core::TICK_HZ * 20 {
+        let commands = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let frame = sim.step(commands);
+        assert_eq!(frame.view.digest, restored.step(commands).view.digest);
+        assert!(!frame.events.iter().any(|event| matches!(event, crate::SimEvent::WormholeTransported { craft, .. } if *craft == ship)));
+        entered |= frame.view.transit(ship).is_some_and(|row| row.phase == TransitPhase::Entering);
+        if frame.view.unit(ship).is_none() {
+            assert!(entered);
+            assert!(frame.view.unit(entry).is_some());
+            assert!(frame.view.unit(exit).is_some());
+            return;
+        }
+    }
+    panic!("the craft never reached the transfer point");
+}
+
+#[test]
+fn stock_a2_gate_team_limits_entry_without_changing_the_partner() {
+    use crate::command::WormholeEdit;
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world2(&db);
+    let pairs = sim.gate_pairs();
+    let (entry, _) = pairs[0];
+    script(&mut sim, WormholeEdit::Team(entry, Some(PlayerId(2))));
+    assert_eq!(sim.gate_pairs(), pairs);
+    sim.units.get_mut(ship).unwrap().target = Some(v(1000, 0));
+    assert!(sim.wormhole_goers(&pairs).is_empty());
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert!(restored.wormhole_goers(&pairs).is_empty());
+    restored.edit_wormhole(WormholeEdit::Team(entry, None));
+    assert_eq!(restored.wormhole_goers(&pairs), [(ship, entry, pairs[0].1)]);
+}
+
+#[test]
+fn scripted_a2_gate_expires_after_closing_and_preserves_the_exit() {
+    use crate::command::WormholeEdit;
+    use crate::view::GateState;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world2(&db);
+    let (entry, exit) = sim.gate_pairs()[0];
+    script(&mut sim, WormholeEdit::ExpireOnClose(entry));
+    sim.step(&[]);
+    assert!(sim.view().unit(entry).is_some());
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let send = Command { player: PlayerId(1), seq: 1,
+        kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    let mut started_closing = false;
+    let mut transported = false;
+    for tick in 0..sta_core::TICK_HZ * 30 {
+        let commands = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let frame = sim.step(commands);
+        assert_eq!(frame.view.digest, restored.step(commands).view.digest);
+        transported |= frame.events.iter().any(|event| matches!(event, crate::SimEvent::WormholeTransported { craft, from, to }
+            if (*craft, *from, *to) == (ship, entry, exit)));
+        started_closing |= frame.view.wormhole_gate(entry).is_some_and(|gate| gate.state == GateState::Closing);
+        if frame.view.unit(entry).is_none() {
+            assert!(transported && started_closing);
+            assert!(frame.view.unit(exit).is_some());
+            assert!(frame.view.unit(ship).is_some());
+            return;
+        }
+    }
+    panic!("the marked gate did not disappear after its closing animation");
+}
+
+#[test]
+fn stock_a2_travel_switch_routes_a_move_and_preserves_its_destination() {
+    use crate::command::WormholeEdit;
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let owner = PlayerId(1);
+    let goal = v(5300, 5300);
+    for enabled in [false, true] {
+        let (mut sim, ship, _) = world2(&db);
+        let (entry, _) = sim.gate_pairs()[0];
+        script(&mut sim, WormholeEdit::Travel(owner, enabled));
+        sim.step(&[move_order(owner, 1, vec![ship], goal)]);
+        assert_eq!(sim.wormhole_transit.going_into(ship), enabled.then_some(entry));
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        let mut crossed = false;
+        for _ in 0..(sta_core::TICK_HZ * 30) {
+            let out = sim.step(&[]);
+            assert_eq!(out.view.digest, loaded.step(&[]).view.digest);
+            crossed |= out.events.iter().any(|event| matches!(event, crate::SimEvent::WormholeTransported { craft, .. } if *craft == ship));
+        }
+        assert_eq!(crossed, enabled);
+        if enabled {
+            let (x, z) = pos(&sim, ship);
+            assert!((x - 5300.0).abs() < 60.0 && (z - 5300.0).abs() < 60.0, "{x}, {z}");
+        }
+    }
+}
+
+#[test]
+fn script_stuffs_craft_in_call_order_and_the_queue_survives_a_snapshot() {
+    use crate::command::{Edit, WormholeEdit};
+    use crate::view::{GateState, TransitPhase, UnitFlags};
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, first_spawned, second_spawned) = world_of(&db, &[(1000, 0)], &[]);
+    let gate = sim.labels.iter().find(|(_, label)| label.as_str() == "G0").map(|(id, _)| id).unwrap();
+    let stuff = |seq, craft| Command {
+        player: PlayerId::SCRIPT,
+        seq,
+        kind: CommandKind::Edit(Edit::Wormhole(WormholeEdit::Stuff(gate, craft))),
+    };
+    let start = sim.step(&[stuff(0, second_spawned), stuff(1, first_spawned), stuff(2, second_spawned)]);
+    for craft in [first_spawned, second_spawned] {
+        let unit = start.view.unit(craft).unwrap();
+        assert_eq!(unit.pos, v(-10000, -10000));
+        assert!(!unit.flags.contains(UnitFlags::SELECTABLE));
+    }
+    assert_eq!(sim.wormhole_transit.stuffed.len(), 2);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let mut exiting = Vec::new();
+    for _ in 0..sta_core::TICK_HZ * 30 {
+        let frame = sim.step(&[]);
+        assert_eq!(frame.view.digest, restored.step(&[]).view.digest);
+        for craft in [first_spawned, second_spawned] {
+            if let Some(transit) = frame.view.transit(craft) {
+                assert_eq!((transit.gate, transit.phase), (gate, TransitPhase::Exiting));
+                if !exiting.contains(&craft) {
+                    exiting.push(craft);
+                }
+            }
+        }
+        if exiting.len() == 2 && frame.view.wormhole_gate(gate).unwrap().state == GateState::Closed {
+            break;
+        }
+    }
+    assert_eq!(exiting, [second_spawned, first_spawned]);
+    assert_eq!(sim.view().wormhole_gate(gate).unwrap().state, GateState::Closed);
+    for craft in exiting {
+        assert!(near(pos(&sim, craft), 1000, 0));
+        assert!(sim.view().unit(craft).unwrap().flags.contains(UnitFlags::SELECTABLE));
+    }
+}

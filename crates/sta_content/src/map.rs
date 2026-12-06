@@ -61,8 +61,8 @@ pub struct MapDef {
     /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
     #[serde(default)]
     pub wormhole_links: Vec<WormholeLink>,
-    /// The map labels of its nebulae (#1485): one entry per labelled nebula, in map order. A mission
-    /// finds a nebula by its label and may move or remove it.
+    /// The labels of mission-addressable regions, in map order. Armada I
+    /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
     pub region_labels: Vec<RegionLabel>,
     /// The Armada I asteroid-belt paths its moving asteroid fields follow (#1482), shared by the fields of
@@ -72,6 +72,28 @@ pub struct MapDef {
     /// The asteroid fields that move along a belt path (#1482), in map order.
     #[serde(default)]
     pub belts: Vec<AsteroidBelt>,
+    /// Win condition authored in stock Armada II multiplayer map metadata.
+    #[serde(default)]
+    pub objective: MapObjective,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapObjective {
+    #[default]
+    ToTheDeath,
+    CollectLatinum { goal: Fixed },
+    CaptureTheFlag,
+    ColonizePlanets,
+    DefendPlanet,
+    /// Team 0 wins by surviving the authored duration. Start locks use BZN slots.
+    Assault { duration: Fixed, starts: Vec<AssaultStart> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssaultStart {
+    pub slot: u8,
+    pub team: Option<u8>,
+    pub race: Option<String>,
 }
 
 /// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
@@ -433,6 +455,22 @@ impl MapDef {
             cache.entry(k.clone()).or_insert_with(|| crate::odf::resolve_for_profile(&k, db.profile(), &mut |n, v| index.load(vfs, n, v)).ok().map(Arc::new)).clone()
         };
         let mut converted = Self::convert_bzn_context(m, selected_stem, db, &mut lookup);
+        if matches!(converted.map.objective, MapObjective::CollectLatinum { .. })
+            && !m.latinum_goal.is_some_and(|v| v.is_finite() && v > 0.0)
+            && let Some(goal) = crate::layered::cfg_h(vfs, "RTS_CFG.h")
+                .and_then(|cfg| cfg.f32("cfgLATINUM_COLLECT"))
+                .filter(|goal| goal.is_finite() && *goal > 0.0)
+        {
+            converted.map.objective = MapObjective::CollectLatinum { goal: Fixed::from_f64(f64::from(goal)) };
+        }
+        if let MapObjective::Assault { duration, .. } = &mut converted.map.objective
+            && !m.defend_time.is_some_and(|v| v.is_finite() && v >= 0.0)
+            && let Some(seconds) = crate::layered::cfg_h(vfs, "RTS_CFG.h")
+                .and_then(|cfg| cfg.f32("cfgDEFEND_TIME"))
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        {
+            *duration = Fixed::from_f64(f64::from(seconds));
+        }
         if let (Some(a1), Some(name)) = (&m.a1, selected_stem) {
             // Camera paths alone do not make a campaign map a multiplayer map.
             converted.map.starts.clear();
@@ -491,6 +529,31 @@ impl MapDef {
         let text = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         map.label = text(&m.description);
         map.mission = m.scripts.iter().find_map(|s| text(s));
+        if db.profile() == crate::Profile::Sta2Classic {
+            let kind = m.mission_type.trim();
+            if kind.eq_ignore_ascii_case("mp-collect_latinum") {
+                let authored = m.latinum_goal.filter(|v| v.is_finite() && *v > 0.0);
+                let goal = Fixed::from_f64(f64::from(authored.unwrap_or(15_000.0)));
+                if goal > Fixed::ZERO {
+                    map.objective = MapObjective::CollectLatinum { goal };
+                }
+            } else if kind.eq_ignore_ascii_case("mp-ctf") {
+                map.objective = MapObjective::CaptureTheFlag;
+            } else if kind.eq_ignore_ascii_case("mp-colonize_planets") {
+                map.objective = MapObjective::ColonizePlanets;
+            } else if kind.eq_ignore_ascii_case("mp-defend_planet") {
+                map.objective = MapObjective::DefendPlanet;
+            } else if kind.eq_ignore_ascii_case("mp-assault") {
+                let duration = m.defend_time.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(3600.0);
+                let starts = m.start_locs.iter().skip(1).take(m.start_count.clamp(0, 8) as usize)
+                    .enumerate().map(|(slot, start)| AssaultStart {
+                        slot: slot as u8,
+                        team: u8::try_from(start.team).ok().filter(|&team| team < 8),
+                        race: text(&start.race).filter(|race| !race.eq_ignore_ascii_case("race-unspecified")),
+                    }).collect();
+                map.objective = MapObjective::Assault { duration: Fixed::from_f64(f64::from(duration)), starts };
+            }
+        }
 
         // Bounds: the extent vectors.
         let lo = m.min_extent;
@@ -545,6 +608,11 @@ impl MapDef {
                     let radius = field_radius(&odf);
                     if let Some(b) = belt_of(m, index, pos, &mut belt_paths, map.regions.len()) {
                         map.belts.push(b);
+                    }
+                    if db.profile() == crate::Profile::Sta1Classic
+                        && let (Some(label), Ok(region)) = (text(&o.label), u32::try_from(map.regions.len()))
+                    {
+                        map.region_labels.push(RegionLabel { region, label });
                     }
                     map.regions.push(Region { kind: RegionKind::AsteroidField, odf: o.odf.clone(), shape: RegionShape::Sphere { centre: pos, radius: fx(radius) } });
                     counts.regions += 1;
@@ -613,6 +681,11 @@ impl MapDef {
         Conversion { map, warnings, counts }
     }
 
+    pub fn assault_start(&self, slot: u8) -> Option<&AssaultStart> {
+        let MapObjective::Assault { starts, .. } = &self.objective else { return None };
+        starts.iter().find(|start| start.slot == slot)
+    }
+
     /// The start position of seat `slot`, if the map has one.
     pub fn start_for(&self, slot: u8) -> Option<&StartPos> {
         self.starts.iter().find(|s| s.slot == slot)
@@ -640,6 +713,7 @@ impl MapDef {
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),
+            objective: MapObjective::ToTheDeath,
         }
     }
 }

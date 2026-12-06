@@ -105,6 +105,10 @@ impl Sim {
         };
         let (Some(ship_def), Some(planet_def)) = (db.unit(ship.def), db.unit(planet.def)) else { return };
         let (owner, planet_owner) = (ship.owner, planet.owner);
+        let (heading, from, to) = (ship.heading, ship.pos, planet.pos);
+        let in_arc = |weapon: &sta_content::WeaponDef| {
+            !db.rules().custom_fire_arcs() || weapon.custom_arc.is_none_or(|arc| arc.allows(heading, from, to))
+        };
         let foreign = planet_owner != NEUTRAL && planet_owner != owner;
         let ship_radius = ship_def.radius;
         let planet_radius = planet_def.radius;
@@ -136,6 +140,7 @@ impl Sim {
             self.colonies.beams.insert(id, Transfer::Cleansing);
             if weapons_available && self.clock >= process.next_launch {
                 let (hardpoint, weapon) = gear.cleansing;
+                if !in_arc(weapon) || !self.units.get(id).is_some_and(|ship| self.weapons.ammunition.spend(ship, ship_def, weapon.ammunition_cost)) { return; }
                 self.events.push(SimEvent::Fired { shooter: id, weapon: weapon.key, hardpoint, target: Target::Entity(process.planet) });
                 self.weapons.launch_cleansing_beam(id, process.planet, weapon, self.clock);
                 self.colonies.ships.get_mut(&id).expect("colony order").next_launch = self.clock.saturating_add(weapon.refire.max(1));
@@ -185,6 +190,7 @@ impl Sim {
             }
             return;
         }
+        if !in_arc(gear.beam) || !self.units.get(id).is_some_and(|ship| self.weapons.ammunition.spend(ship, ship_def, gear.beam.ammunition_cost)) { return; }
         if let Some(energy) = self.specials.energy_mut(id) {
             *energy = *energy - cost;
         }

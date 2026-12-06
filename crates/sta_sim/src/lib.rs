@@ -101,6 +101,8 @@ mod cheat_grant_tests;
 pub use start_effects::unsupported as unsupported_start_lifecycle;
 pub mod tech;
 pub mod victory;
+mod capture_flag;
+mod defend_planet;
 pub mod view;
 pub mod world;
 mod wormholes;
@@ -143,6 +145,11 @@ impl Rng {
         self.0 = x;
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
+}
+
+/// BZN stores each placement label in a 40-byte field.
+fn valid_map_light_label(label: &str) -> bool {
+    !label.is_empty() && label.chars().count() <= 40 && !label.contains('\0')
 }
 
 /// The simulation state.
@@ -204,8 +211,17 @@ pub struct Sim {
     production: production::Production,
     /// Eliminated seats (SIM-13); in the digest once any exists.
     victory: victory::Victory,
+    collect_latinum: Option<victory::CollectLatinum>,
+    match_flags: Vec<capture_flag::Flag>,
+    planet_majority: Option<victory::PlanetMajority>,
+    defended_planets: Vec<(PlayerId, Option<EntityId>)>,
+    assault: Option<victory::Assault>,
+    /// Scenery state keyed by BZN light label. Unscripted lights start enabled.
+    disabled_map_lights: std::collections::BTreeSet<String>,
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
     specials: specials::Specials,
+    automatic_specials: specials::automatic::Teams,
+    black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
     attack_modes: world::Table<command::AttackMode>,
@@ -304,7 +320,15 @@ impl Sim {
             economy: Default::default(),
             production: Default::default(),
             victory: Default::default(),
+            collect_latinum: None,
+            match_flags: Vec::new(),
+            planet_majority: None,
+            defended_planets: Vec::new(),
+            assault: None,
+            disabled_map_lights: Default::default(),
             specials: Default::default(),
+            automatic_specials: Default::default(),
+            black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
             ferengi: Default::default(),
@@ -432,6 +456,13 @@ impl Sim {
                     seq: c.seq,
                     text: text.clone(),
                 });
+                return true;
+            }
+            CommandKind::MissionReply(reply) => {
+                if !c.player.is_player() || !self.players.iter().any(|(player, _)| *player == c.player) {
+                    return false;
+                }
+                self.events.push(SimEvent::MissionReply { player: c.player, seq: c.seq, reply: *reply });
                 return true;
             }
             CommandKind::Edit(e) => {
@@ -609,6 +640,7 @@ impl Sim {
             | Order::Scout { .. }
             | Order::AttackAny { .. }
             | Order::AttackPoint { .. }
+            | Order::TacticalAttackPoint { .. }
             | Order::MoveWarp { .. }
             | Order::Guard { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
@@ -716,8 +748,10 @@ impl Sim {
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
+            self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
+            self.weapons.set_attack_points(self.scripted.attack_points());
             held.extend(self.beam_colony_orders(&db));
             if self.stock_a2_wormholes() {
                 held.extend(self.wormhole_transit.transits.keys().copied());
@@ -829,6 +863,11 @@ impl Sim {
         self.prune_groups();
         self.constrain_targets();
         self.refresh_ship_upgrades();
+        self.step_match_flags();
+        self.step_defended_planets();
+        self.check_collect_latinum();
+        self.check_planet_majority();
+        self.check_assault();
         self.end_tick()
     }
 
@@ -889,7 +928,9 @@ impl Sim {
         let repair_docks = self.repairs.docked_yards();
         let units = self.units.iter().map(|entity| {
             let mut view = entity.view();
-            if self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden) {
+            if self.wormhole_transit.is_stuffed(entity.id)
+                || self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden)
+            {
                 hidden.push(entity.id);
                 view.flags = view.flags.with(view::UnitFlags::SELECTABLE, false);
             }
@@ -1011,9 +1052,28 @@ impl Sim {
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }
+        if let Some(mode) = &self.collect_latinum {
+            mode.hash_into(&mut h);
+        }
+        self.hash_match_flags(&mut h);
+        self.hash_defended_planets(&mut h);
+        if let Some(mode) = &self.assault {
+            mode.hash_into(&mut h);
+        }
+        if !self.disabled_map_lights.is_empty() {
+            h.str("disabled-map-lights");
+            h.u64(self.disabled_map_lights.len() as u64);
+            for label in &self.disabled_map_lights {
+                h.str(label);
+            }
+        }
+        if let Some(mode) = &self.planet_majority {
+            mode.hash_into(&mut h);
+        }
         if !self.specials.is_empty() {
             self.specials.hash_into(&mut h);
         }
+        self.automatic_specials.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
@@ -1036,6 +1096,7 @@ impl Sim {
         }
         self.ranks.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
+        self.black_hole_drift.hash_into(&mut h);
         if !self.subsystems.is_empty() {
             self.subsystems.hash_into(&mut h);
         }
@@ -1177,6 +1238,9 @@ impl WorldSource for Sim {
                     .filter(|u| u.owner != *to && self.players.iter().any(|(p, _)| *p == u.owner)
                         && victory::Victory::counts_as_asset(self.content.as_deref(), u))
                     .map(|u| (u.owner, None)),
+                command::CommandKind::Edit(command::Edit::Kill(id)) if self.assault.is_some() =>
+                    self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
+                        .map(|u| (u.owner, Some(*id))),
                 command::CommandKind::Edit(command::Edit::Hull(id, hull))
                     if *hull <= Fixed::ZERO && self.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) =>
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))

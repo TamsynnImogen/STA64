@@ -10,7 +10,7 @@ use super::super::model::{self, HudFeed, Info};
 use super::super::panels::GroupTile;
 use super::super::status::node_fraction;
 use super::layout::StockLayout;
-use crate::ui::gui_sprites::{GuiImage, GuiImageSampling};
+use crate::ui::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
 use crate::ui::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
@@ -28,6 +28,63 @@ pub(in crate::ui::hud) enum StockText {
     Resource(usize),
     Population(EntityId),
     RigJob(EntityId),
+    Ammunition(EntityId, usize),
+}
+
+fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> {
+    let [now, max] = feed.view.ammunition.stores_for(id)?[slot];
+    if max <= Fixed::ZERO { return None; }
+    let def = feed.def(feed.view.unit(id)?)?;
+    let prefix = sta_content::ammunition::PREFIXES[slot];
+    let label = crate::ui::i18n::tr(def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]));
+    let icon = def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0);
+    let local = |key, fallback: &str| {
+        let value = crate::ui::i18n::tr(key);
+        if value == key { fallback.to_owned() } else { value }
+    };
+    let value = match def.raw.f32(&format!("{prefix}ValueDisplayMode")) {
+        Some(1.0) => format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32),
+        Some(2.0) if now >= max => local("GUI_SD_SPE_READY", "Ready"),
+        Some(2.0) => {
+            let store = def.ammunition.stores[slot];
+            use sta_content::ammunition::Recharge;
+            let ready = store.recharge == Recharge::Automatic || store.recharge == Recharge::Resupply
+                && feed.view.ammunition.supplied.binary_search(&id).is_ok();
+            if ready && store.rate > Fixed::ZERO {
+                let seconds = (max - now).to_bits() as u64;
+                format!("{}s", seconds.div_ceil(store.rate.to_bits() as u64))
+            } else if store.recharge == Recharge::Resupply {
+                local("GUI_SD_AMMO_WAITING", "Resupply")
+            } else {
+                format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32)
+            }
+        }
+        Some(3.0) => String::new(),
+        _ => format!("{}%", i128::from(now.to_bits()) * 100 / i128::from(max.to_bits())),
+    };
+    Some(if icon { value } else if value.is_empty() { label } else { format!("{label}  {value}") })
+}
+
+#[derive(Component, Clone, Copy)]
+pub(in crate::ui::hud) struct AmmunitionTint(EntityId, usize);
+
+pub(in crate::ui::hud) fn tint_ammunition(
+    feed: Res<HudFeed>,
+    stock: Res<super::StockState>,
+    mut rows: Query<(&AmmunitionTint, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
+) {
+    for (&AmmunitionTint(id, slot), text, icon, bar) in &mut rows {
+        let Some([now, max]) = feed.view.ammunition.stores_for(id).map(|row| row[slot]) else { continue; };
+        let fraction = now.to_f32() / max.to_f32();
+        let (suffix, fallback) = if fraction <= 0.25 { ("CriticalColor", Color::srgb(1.0, 0.20, 0.15)) }
+            else if fraction <= 0.5 { ("LowColor", Color::srgb(1.0, 0.85, 0.20)) }
+            else { ("Color", Color::srgb(0.25, 1.0, 0.30)) };
+        let key = format!("{}{suffix}", sta_content::ammunition::PREFIXES[slot]);
+        let color = stock.layout.as_ref().and_then(|layout| layout.colour(&key)).unwrap_or(fallback);
+        if let Some(mut text) = text && text.color != color { text.color = color; }
+        if let Some(mut icon) = icon && icon.color != color { icon.color = color; }
+        if let Some(mut bar) = bar && bar.0 != color { bar.0 = color; }
+    }
 }
 
 #[derive(Component, Clone, Copy)]
@@ -46,6 +103,7 @@ pub(in crate::ui::hud) enum StockBar {
     GroupEnergy(EntityId, f32),
     /// UI-48: a resource node's amount left over what it started with.
     Node(f32),
+    Ammunition(EntityId, usize, f32),
 }
 
 /// Use the authored planet-metal bar for metal-producing planets and the
@@ -757,6 +815,51 @@ fn spawn_single(
     }
     let construction_rig = def.is_some_and(|def| def.class.0 == "constructionrig");
     identity::spawn(commands, root, layout, theme, origin, single, construction_rig);
+    if single.own && let Some(values) = feed.view.ammunition.stores_for(single.id) {
+        const AREAS: [&str; 3] = ["infoSinglePhotonTorpedoesTextArea", "infoSingleQuantumTorpedoesTextArea", "infoSingleShuttleCraftTextArea"];
+        let anchor = chosen_rect(layout, origin, builder, "infoBuildClass", "infoSingleClassTextArea");
+        let mut offset = 0.0;
+        for (slot, [_, max]) in values.into_iter().enumerate() {
+            if max <= Fixed::ZERO { continue; }
+            let Some(r) = layout.at(origin, AREAS[slot]).or_else(|| anchor.map(|r| {
+                let next = R::new(r.x, r.bottom() + 2.0 + offset, r.w.max(120.0 * layout.scale_x), r.h);
+                offset += r.h;
+                next
+            })) else { continue; };
+            let Some(value) = ammunition_text(feed, single.id, slot) else { continue; };
+            let prefix = sta_content::ammunition::PREFIXES[slot];
+            let tint = AmmunitionTint(single.id, slot);
+            let mut area = r;
+            if let Some(def) = def && def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0) {
+                let crop = def.raw.str(&format!("{prefix}IconPos")).and_then(|value| {
+                    value.split_whitespace().map(str::parse::<f32>).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()
+                });
+                if let (Some(image), Some(crop)) = (def.raw.str(&format!("{prefix}Icon")), crop) {
+                    commands.entity(root).with_child((node(R::new(r.x, r.y, r.h, r.h)), GuiImage::new(image), GuiAtlasCrop(crop), tint));
+                    area.x += r.h + 2.0;
+                    area.w = (area.w - r.h - 2.0).max(0.0);
+                }
+            }
+            if def.is_some_and(|def| def.raw.f32(&format!("{prefix}ValueDisplayMode")) == Some(3.0)) {
+                let width = area.w * 0.45;
+                let track = R::new(area.right() - width, r.y + r.h * 0.25, width, r.h * 0.5);
+                let fill = bar(commands, root, track, values[slot][0].to_f32() / max.to_f32(), (Color::srgb(0.1, 0.1, 0.1), theme.text), StockBar::Ammunition(single.id, slot, width));
+                commands.entity(fill).insert(tint);
+                area.w -= width;
+            }
+            let row = text(commands, root, area, value, theme.text, theme.micro_size, Some(StockText::Ammunition(single.id, slot)));
+            commands.entity(row).insert(tint);
+            clip_to_rect(commands, row, false);
+            if let Some(def) = def {
+                let tip = def.raw.str(&format!("{prefix}Tooltip")).unwrap_or(sta_content::ammunition::LABELS[slot]);
+                let mut tip = Tooltip::new(crate::ui::i18n::tooltip_key(tip));
+                if let Some(verbose) = def.raw.str(&format!("{prefix}VerboseTooltip")) {
+                    tip = tip.verbose(crate::ui::i18n::tooltip_key(verbose));
+                }
+                commands.entity(row).insert(tip);
+            }
+        }
+    }
     if let Some(r) = wireframe_rect(layout, origin, builder)
         && let Some(def) = def
     {
@@ -827,7 +930,7 @@ fn spawn_single(
             }
             let icon = chosen_rect(layout, origin, builder, &format!("infoBuildSystemIcon_{slot}"), &format!("infoSystemIcon_{slot}"));
             if let Some(r) = icon {
-                commands.entity(root).with_child((node(r), readouts::bind(single.id, Readout::System(system)), SystemIcon(slot), GuiImage::new("infosystem").with_frame(slot)));
+                commands.entity(root).with_child((node(r), readouts::bind(single.id, Readout::System(system)), SystemIcon(slot), GuiImage::new("infosystem").with_frame(slot), bevy::ui::RelativeCursorPosition::default()));
             }
             if (native_systems || def.system_hit_points[system] > Fixed::ZERO)
                 && let Some((r, authored)) = system_readout_rect(layout, origin, builder, slot, icon)
@@ -1083,6 +1186,7 @@ pub(in crate::ui::hud) fn update(
         let value = match *kind {
             StockText::Resource(id) => resource_text(&feed, id),
             StockText::Population(id) => super::super::status::population_text(&feed, id),
+            StockText::Ammunition(id, slot) => ammunition_text(&feed, id, slot),
             StockText::RigJob(id) => match &info {
                 Info::Single(selected) if selected.id == id => selected.own
                     .then(|| rig_job_title(&feed, id, strings.as_deref()))
@@ -1103,6 +1207,8 @@ pub(in crate::ui::hud) fn update(
             (StockBar::Progress(w), Info::Single(s)) => (s.progress.unwrap_or(0.0), *w),
             (StockBar::Energy(w), Info::Single(_)) => (extra.as_ref().and_then(|e| e.energy).unwrap_or(0.0), *w),
             (StockBar::Node(w), Info::Single(s)) => (node_fraction(status.as_deref(), s.id), *w),
+            (StockBar::Ammunition(id, slot, w), Info::Single(_)) => (feed.view.ammunition.stores_for(*id)
+                .map_or(0.0, |pool| pool[*slot][0].to_f32() / pool[*slot][1].to_f32()), *w),
             (StockBar::Group(id, w) | StockBar::GroupNativeHealth(id, w), Info::Group(tiles)) => (
                 tiles.iter().find(|tile| tile.id == *id).map_or(0.0, |tile| tile.hull),
                 *w,

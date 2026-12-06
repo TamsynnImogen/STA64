@@ -776,7 +776,7 @@ fn an_armada_one_boarding_run_is_pinned() {
     assert_eq!(w.sim.digest(), A1_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const A1_RUN_DIGEST: u64 = 0x515d_4a8c_3abf_261b;
+const A1_RUN_DIGEST: u64 = 0x2ca9_ff84_e227_c589;
 
 // SIM-46 transport attack (Roots, `transport_attack_by_weld`).
 

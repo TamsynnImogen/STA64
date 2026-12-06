@@ -18,6 +18,17 @@
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, Vec3};
 
+/// A player's answer to mission presentation, recorded with game commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissionReply {
+    MovieDone,
+    MessageDismissed(u32),
+    SoundDone(u32),
+    CineractiveSkipped,
+    CineractiveReleased,
+    EnterKeyDone(u32),
+}
+
 /// A place a camera looks from or at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

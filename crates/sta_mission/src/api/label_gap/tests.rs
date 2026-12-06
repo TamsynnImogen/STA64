@@ -182,11 +182,12 @@ fn a1_a_shot_at_a_scenery_prop_looks_at_its_place() {
     assert_eq!(target, [10.0, 20.0, 30.0]);
 }
 
-/// #1478: stock Armada I only switches scenery lights with their handles, so a loss in a
-/// mission that fetches one is a loss.
 #[test]
-fn a1_a_scenery_light_label_is_no_gap() {
-    let (rt, _) = scene(region_gaps());
-    assert_eq!(rt.eval::<i64>("return A1.GetHandle('Lamp1')").unwrap(), 0);
+fn a1_scenery_lights_can_be_switched_by_handle() {
+    use sta_sim::command::{CommandKind, Edit};
+    let (mut rt, _) = scene(region_gaps());
+    rt.eval::<()>("local h = A1.GetHandle('Lamp1'); assert(h > 0); A1.EnableLight(h, false); A1.EnableLight(h, true)").unwrap();
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    let edits: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    assert_eq!(edits, [false, true].map(|enabled| CommandKind::Edit(Edit::A1MapLight { label: "Lamp1".into(), enabled })));
 }

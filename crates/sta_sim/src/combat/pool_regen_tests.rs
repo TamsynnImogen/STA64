@@ -174,6 +174,5 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
     assert_eq!(sim.digest(), PINNED, "{:#x}", sim.digest());
 }
 
-/// Pinned with the authored content above; moved by #1483 (the idle seats are hashed under
-/// Armada I).
-const PINNED: u64 = 0x8738_3bb7_7393_b612;
+/// The authored content includes the Armada I profile's gameplay defaults.
+const PINNED: u64 = 0xb8aa_e55c_f748_2379;

@@ -36,7 +36,7 @@ pub struct StockBoxNode;
 
 /// The races a seat's side dropdown lists, in the install's skirmish order.
 pub fn race_ids(ctx: &Ctx) -> Vec<String> {
-    ctx.data.races()
+    ctx.data.races_for_map(ctx.draft.map)
 }
 
 /// A caption: the mounted `label.map`'s text for `key`, else the translated `fallback`.

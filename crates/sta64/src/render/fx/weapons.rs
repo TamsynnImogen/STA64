@@ -228,9 +228,12 @@ pub(crate) fn spawn_fx(
     content: Res<ContentRes>,
     live: Query<(Entity, &WeaponFx)>,
     stock: super::stock_shots::StockShots,
-    mut alternates: Local<std::collections::BTreeMap<(EntityId, ContentKey, u8), bool>>,
+    mut cannon_muzzles: Local<std::collections::BTreeMap<(EntityId, ContentKey, u8), Entity>>,
 ) {
-    alternates.retain(|(unit, _, _), _| link.curr().unit(*unit).is_some());
+    if link.is_added() {
+        cannon_muzzles.clear();
+    }
+    cannon_muzzles.retain(|(unit, _, _), _| link.curr().unit(*unit).is_some());
     let alpha = clock.alpha();
     // A freighter's mining beam is drawn as a shot but is not one for anyone else.
     let mined: Vec<SimEvent> = mining
@@ -239,26 +242,18 @@ pub(crate) fn spawn_fx(
         .collect();
     for ev in msgs.read().map(|m| &m.0).chain(mined.iter()) {
         match ev {
+            SimEvent::CannonMuzzleReset { shooter, weapon, hardpoint } => {
+                cannon_muzzles.remove(&(*shooter, *weapon, *hardpoint));
+            }
             SimEvent::Fired { shooter, weapon, hardpoint, target } => {
                 let Some(def) = content.0.weapon(*weapon) else { continue };
                 // Tracked A1 ordnance is drawn from its persistent world-view pose.
                 // Fired remains available to the audio and gameplay readers.
-                if def.a1_special.is_some_and(|s| super::a1::tracked(s.kind)) { continue; }
+                if super::a1::tracked_kind(content.0.profile(), def).is_some() { continue; }
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.
                 let Some(from) = point(&link, *shooter, alpha).map(|p| p + shifted(&offsets, *shooter)) else { continue };
-                // The Stock look draws the classes it has a drawing for as the original does (`stock_shots`);
-                // the Remaster look, and every other class, take what follows.
-                let second = (def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_))).then(|| {
-                    let next = alternates.entry((*shooter, *weapon, *hardpoint)).or_default();
-                    let second = *next;
-                    *next = !second;
-                    second
-                });
-                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, second) {
-                    continue;
-                }
                 // A target the shot has just killed is gone from this tick's view: its last place
                 // is in the one before, so the killing beam still reaches it.
                 let to = target_point(&link, &offsets, target, alpha)
@@ -267,11 +262,26 @@ pub(crate) fn spawn_fx(
                         _ => None,
                     })
                     .unwrap_or(from);
-                let from = if second.is_some() {
-                    from + link.curr().unit(*shooter).and_then(|u| content.0.unit(u.def))
-                        .and_then(|unit| stock.muzzle_offset(*shooter, unit, *hardpoint, to - from, second))
-                        .map(|(_, offset)| offset).unwrap_or(Vec3::ZERO)
-                } else { from };
+                let cannon = content.0.profile() == sta_content::Profile::FleetOps4
+                    && (def.fleet_policy.shift_hardpoint
+                        || def.raw.class_label().is_some_and(|class| class.eq_ignore_ascii_case("cannonimp")));
+                let muzzle = if cannon {
+                    let key = (*shooter, *weapon, *hardpoint);
+                    let shifted = def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_));
+                    let previous = if shifted { cannon_muzzles.get(&key).copied() } else { None };
+                    let chosen = link.curr().unit(*shooter).and_then(|u| content.0.unit(u.def))
+                        .and_then(|unit| stock.cannon_muzzle(*shooter, unit, *hardpoint, to - from, previous));
+                    if shifted && let Some((node, _)) = chosen {
+                        cannon_muzzles.insert(key, node);
+                    }
+                    chosen
+                } else {
+                    None
+                };
+                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle) {
+                    continue;
+                }
+                let from = from + muzzle.map_or(Vec3::ZERO, |(_, offset)| offset);
                 let recipe = recipe_for(def, &recipes);
                 let seed = shot_seed(*shooter, *weapon, clock.tick());
                 let sustained_slot = def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {

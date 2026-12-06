@@ -229,7 +229,7 @@ fn run_sfx(
                     want.push((authored.unwrap_or(name).clone(), *at));
                 }
             }
-            SimEvent::Destroyed { id, .. } => {
+            SimEvent::Destroyed { id, cause, .. } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
                 let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
                 if let Some(name) = db.unit(def).and_then(|u| u.sounds.explode.clone())
                     && sees(*id, owner)

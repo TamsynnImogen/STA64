@@ -447,7 +447,14 @@ pub(crate) fn directors_caption(ctx: &Ctx) -> Option<String> {
 pub(super) fn map_choices(ctx: &Ctx) -> (Vec<String>, Option<usize>) {
     let titles: Vec<String> = ctx.data.maps.iter()
         .filter(|map| !ctx.browse.lobby_maps || crate::game::random_map::seed(&map.def.name).is_none())
-        .map(|m| format!("{}  ({} players)", m.title(), m.slots())).collect();
+        .map(|m| {
+            let title = format!("{}  ({} players)", m.title(), m.slots());
+            if let Some(goal) = m.objective_label(ctx.strings) {
+                format!("{title}  ·  {goal}")
+            } else {
+                title
+            }
+        }).collect();
     let picked = titles.len().checked_sub(1).map(|last| ctx.browse.map.min(last));
     (titles, picked)
 }

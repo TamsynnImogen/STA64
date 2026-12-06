@@ -31,8 +31,35 @@ pub struct WorldView {
     pub digest: u64,
     /// Ascending id.
     pub units: Vec<UnitView>,
+    #[serde(default)]
+    pub ammunition: AmmunitionView,
+    #[serde(default)]
+    pub mission_cargo: MissionCargoView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
+    #[serde(default)]
+    pub collect_latinum: Option<crate::victory::CollectLatinum>,
+    /// Active Capture the Flag objectives, by owning seat.
+    #[serde(default)]
+    pub match_flags: Vec<(PlayerId, EntityId)>,
+    /// The stock Colonize Planets objective and the result once decided.
+    #[serde(default)]
+    pub planet_majority: Option<crate::victory::PlanetMajority>,
+    /// Defend Planet objectives, in ascending seat order. A start may have no suitable planet.
+    #[serde(default)]
+    pub defended_planets: Vec<(PlayerId, Option<EntityId>)>,
+    /// The Assault deadline and the result if the defenders held.
+    #[serde(default)]
+    pub assault: Option<crate::victory::Assault>,
+    /// Visible while a stock Armada II mission asks for the cargo trade panel.
+    #[serde(default)]
+    pub trade_display: Option<TradeDisplay>,
+    /// Labels of authored map lights disabled by an Armada I mission.
+    #[serde(default)]
+    pub disabled_map_lights: Vec<String>,
+    /// Construction counts for XML technology limits, sorted by player and definition.
+    #[serde(default)]
+    pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,
     /// Per player, the ids it sees (ascending), ascending player. Empty when
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
@@ -106,6 +133,46 @@ pub struct WorldView {
     pub allied_repair_yards: Vec<EntityId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeDisplay {
+    pub to: PlayerId,
+    /// Dilithium, latinum and metal delivered to `to`, indexed by the sender's seat.
+    pub sent: [[Fixed; 3]; PlayerId::MAX_PLAYERS as usize],
+}
+
+/// Cargo and command state used by the stock mission queries, in entity order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MissionCargoView {
+    pub holds: Vec<crate::economy::view::CargoView>,
+    pub stopped_cargo_ships: Vec<EntityId>,
+    pub full_resource_holds: Vec<EntityId>,
+}
+
+impl MissionCargoView {
+    pub fn hold(&self, id: EntityId) -> Option<&crate::economy::view::CargoView> {
+        self.holds.binary_search_by_key(&id, |hold| hold.entity).ok().map(|i| &self.holds[i])
+    }
+}
+
+/// Ammunition is sparse. Units with no authored stores have no row.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AmmunitionView {
+    pub stores: Vec<(EntityId, [[Fixed; 2]; 3])>,
+    pub resupplying: Vec<(EntityId, u8, EntityId)>,
+    pub supplied: Vec<EntityId>,
+}
+
+impl AmmunitionView {
+    pub fn stores_for(&self, id: EntityId) -> Option<[[Fixed; 2]; 3]> {
+        self.stores.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.stores[i].1)
+    }
+
+    pub fn resupply_target(&self, id: EntityId, slot: u8) -> Option<EntityId> {
+        self.resupplying.binary_search_by_key(&(id, slot), |&(provider, mount, _)| (provider, mount))
+            .ok().map(|i| self.resupplying[i].2)
+    }
+}
+
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShotRow {
@@ -116,8 +183,10 @@ pub struct ShotRow {
     pub target: EntityId,
     /// Where the shot is now (the sim's own place: it leaves its shooter's centre).
     pub pos: Vec3,
-    /// A unit vector in the ground plane: the way it is flying.
+    /// X and Z components of the flight direction.
     pub heading: (Fixed, Fixed),
+    /// Vertical component of the flight direction.
+    pub heading_y: Fixed,
 }
 
 /// A beam whose life has not ended: the sim still holds it, and applies its damage on tick `ends`
@@ -172,6 +241,11 @@ pub struct TransitRow {
 }
 
 impl WorldView {
+    pub fn construction_count(&self, player: PlayerId, def: ContentKey) -> u32 {
+        self.construction_counts.binary_search_by_key(&(player, def), |&(key, _)| key)
+            .map_or(0, |i| self.construction_counts[i].1)
+    }
+
     /// `id`'s wormhole transit, if it is in one.
     pub fn transit(&self, id: EntityId) -> Option<&TransitRow> {
         self.transit_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.transit_rows[i])

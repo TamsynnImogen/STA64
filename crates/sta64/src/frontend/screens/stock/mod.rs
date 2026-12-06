@@ -111,15 +111,22 @@ pub(super) fn on_dropdowns(mut changes: MessageReader<DropdownChanged>, seats: Q
                 }
             }
             Col::Race => {
+                if draft.assault_lock(&data, row).is_some_and(|lock| lock.race.is_some()) { continue; }
                 let race = match c.index.checked_sub(1) {
-                    Some(index) => data.races().get(index).cloned(),
+                    Some(index) => data.races_for_map(draft.map).get(index).cloned(),
                     None => Some(super::data::RANDOM_SIDE.to_owned()),
                 };
                 if let (Some(id), Some(seat)) = (race, draft.seats.get_mut(row)) {
                     seat.race = id;
                 }
             }
-            Col::Team => draft.choose_team(row, c.index),
+            Col::Team => {
+                if c.index >= draft.seats.len() || !draft.assault_lock(&data, row).is_some_and(|lock| lock.team.is_some()) {
+                    draft.choose_team(row, c.index);
+                } else if draft.observer_row() == Some(row) {
+                    draft.set_observing(false);
+                }
+            }
         }
     }
 }

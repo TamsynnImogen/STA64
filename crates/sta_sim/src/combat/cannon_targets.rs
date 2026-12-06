@@ -5,15 +5,15 @@ use sta_core::{EntityId, Fixed, Tick};
 
 use crate::{Rng, relations::Diplomacy, view::{Relation, UnitFlags}, world::{Entities, Entity, EntityKind}};
 
-use super::weapons::{Weapons, flat, in_arc};
+use super::weapons::{ArcGate, Weapons, flat};
 
 pub(crate) type Record = Vec<((EntityId, u8), Vec<EntityId>)>;
 
 impl Weapons {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, units: &'a Entities, owner: &'a Entity,
-        weapon: &WeaponDef, mount: u8, arc: Option<sta_content::def::FireArc>, primary: Option<&'a Entity>,
-        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<sta_core::PlayerId>, seen: Option<&[EntityId]>, range: Fixed, rng: &mut Rng) -> Vec<&'a Entity> {
+        weapon: &WeaponDef, mount: u8, arc: ArcGate, primary: Option<&'a Entity>,
+        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<sta_core::PlayerId>, seen: Option<&[EntityId]>, range: Fixed, affordable: usize, rng: &mut Rng) -> Vec<&'a Entity> {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
         let primary = if rule.self_target { Some(owner) } else { primary };
         if rule.primary && primary.is_none() { return Vec::new(); }
@@ -22,7 +22,7 @@ impl Weapons {
             self.cannon_history.remove(&key);
         }
         let extra = if rule.extra == 0 { 0 } else { rng.next_u64() % (u64::from(rule.extra) + 1) };
-        let count = (i64::from(rule.base) + extra as i64).max(0) as usize;
+        let count = ((i64::from(rule.base) + extra as i64).max(0) as usize).min(affordable);
         if count == 0 { return Vec::new(); }
         let mut selected: Vec<_> = primary.filter(|_| rule.primary).into_iter().collect();
         if selected.len() >= count { return selected; }
@@ -32,7 +32,7 @@ impl Weapons {
             if candidate.id == owner.id || selected.iter().any(|unit| unit.id == candidate.id)
                 || !matches!(candidate.kind, EntityKind::Craft | EntityKind::Station) || candidate.hull[0] <= Fixed::ZERO
                 || candidate.flags.contains(UnitFlags::DYING) || candidate.is_unfinished() || self.screened(owner.id, candidate.id)
-                || !in_arc(owner.heading, arc, owner.pos, candidate.pos)
+                || !arc.allows(owner, candidate.pos)
             { return None; }
             let def = db.unit(candidate.def)?;
             if def.hidden || def.fleet_policy.ignored_target { return None; }
@@ -128,7 +128,7 @@ mod tests {
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
         let mut fire = |tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
-            None, None, diplomacy, &Default::default(), None, Fixed::from_int(30), &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+            Default::default(), None, diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(0), [near]);
         assert_eq!(fire(1), [distant]);
         assert_eq!(fire(2), [near]);

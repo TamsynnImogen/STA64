@@ -85,6 +85,18 @@ fn flow<R>(lua: &Lua, f: impl FnOnce(&mut Flow) -> R) -> R {
     f(&mut state)
 }
 
+pub(crate) fn awaiting_enter(lua: &Lua) -> bool {
+    lua.app_data_ref::<RefCell<Flow>>().is_some_and(|flow| {
+        flow.borrow().waits.iter().any(|wait| matches!(wait.kind, Kind::Key(_)))
+    })
+}
+
+pub(crate) fn awaiting_player(lua: &Lua) -> bool {
+    lua.app_data_ref::<RefCell<Flow>>().is_some_and(|flow| {
+        flow.borrow().waits.iter().any(|w| matches!(w.kind, Kind::Key(_) | Kind::Cineractive))
+    })
+}
+
 fn script_arg(name: &str, value: &Value) -> mlua::Result<Table> {
     match value {
         Value::Table(t) => Ok(t.clone()),

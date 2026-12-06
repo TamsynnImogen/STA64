@@ -214,6 +214,7 @@ fn on_start(
     mut next: ResMut<NextState<AppState>>,
     mut notices: MessageWriter<Notice>,
     net: Option<Res<super::net_match::NetStart>>,
+    mission: Option<Res<super::mission_host::MissionLaunch>>,
     mounted_palette: Option<Res<TeamColours>>,
     (info, progress, bridge, endpoint): StartServices,
 ) {
@@ -221,6 +222,9 @@ fn on_start(
     let network = net.as_ref().and_then(|start| start.0.as_ref());
     let local = match network {
         Some(match_) => Ok(Some(match_.me)),
+        None if mission.as_deref().is_some_and(|m| m.map == setup.map.name) => {
+            Ok(mission.as_deref().map(super::mission_host::MissionLaunch::player))
+        }
         None => local_seat(&setup),
     };
     let local = match local {

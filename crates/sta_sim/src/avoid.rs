@@ -70,7 +70,7 @@ pub(crate) struct Obstacle {
     pub(crate) solid: Solid,
     /// Static regions have no actor; a moving solid never blocks itself.
     pub(crate) source: Option<EntityId>,
-    station: bool,
+    pub(crate) station: bool,
 }
 
 impl Obstacle {

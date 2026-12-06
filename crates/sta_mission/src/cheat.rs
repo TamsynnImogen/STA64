@@ -26,10 +26,8 @@
 //! **Host handling.** The mission host skips its unsupported-script-gap blocked check for a
 //! successfully forced end, so a forced loss is recorded as a loss even when the script had gaps.
 //!
-//! **Left open** (not modelled by STA64, so not honoured here): the Armada II conditions under
-//! which the chat box does not open (a script's `DisableChat(true)`, a script step waiting for
-//! Enter, the objectives display up). The caller that owns the chat box decides whether it opens;
-//! this module only sees the text it sends.
+//! The client checks the mission's scripted chat flag, pending Enter wait and
+//! visible objectives before opening text entry. This module handles submitted text.
 
 use crate::runtime::MissionRuntime;
 

@@ -133,6 +133,18 @@ fn weapon_at_with<'a>(
     Some((mount, w, w.a2_special?))
 }
 
+fn terrain_artillery(weapon: &WeaponDef, rule: A2SpecialDef) -> bool {
+    weapon.fleet_policy.terrain_only && matches!(rule.effect, A2Effect::FleetOps(ability)
+        if ability.kind == sta_content::def::FleetSpecialKind::TerrainArtillery)
+}
+
+/// A CannonImp terrain weapon accepts either an aim point or a live entity.
+pub fn a2_special_can_snap_to_entity(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    view.unit(unit).and_then(|u| db.unit(u.def))
+        .and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)))
+        .is_some_and(|(_, weapon, rule)| terrain_artillery(weapon, rule))
+}
+
 fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation) -> bool {
     use sta_content::stock_special::Beam;
     if let A2Effect::Stock(StockSpecial::Beam { effect, .. }) = rule.effect {
@@ -193,13 +205,14 @@ fn valid_def(w: &WeaponDef, def: &UnitDef) -> bool {
         || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor)))
 }
 
-fn target_ok(
+pub(super) fn target_ok(
     db: &ContentDb,
     w: &WeaponDef,
     rule: A2SpecialDef,
     caster: &Entity,
     target: &Entity,
     dip: Diplomacy<'_>,
+    reach: Fixed,
 ) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
@@ -209,7 +222,7 @@ fn target_ok(
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
-        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, w.range))
+        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, reach))
 }
 
 /// Whether the mounted Armada II special meets its current tech requirement.
@@ -261,6 +274,17 @@ pub fn a2_special_target_ok(
     };
     let Some((_, w, rule)) = db.unit(u.def).and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
+    };
+    let target = if terrain_artillery(w, rule) && let Target::Entity(id) = target {
+        let Some(target) = view.unit(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
+            return false;
+        };
+        if !view.visibility.is_empty() && !view.visible_to(u.owner).iter().any(|t| t.id == id) {
+            return false;
+        }
+        Target::Point(target.pos)
+    } else {
+        target
     };
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
@@ -340,8 +364,9 @@ impl State {
                 .iter()
                 .all(|&(id, slot, until)| until >= tick && by_slot(id, slot).is_some())
             && self.shots.iter().all(|s| {
+                let artillery = db.and_then(|db| db.weapon(s.weapon)).is_some_and(crate::combat::weapons::regular_artillery);
                 s.expires >= tick
-                    && by_key(s.weapon)
+                    && (artillery && s.target == EntityId::NONE || by_key(s.weapon)
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
                             A2Effect::TranswarpDrive => s.source == s.target && units.contains(s.target),
@@ -351,7 +376,7 @@ impl State {
                                 | StockSpecial::Singularity { .. } | StockSpecial::NebulaFlux { .. } | StockSpecial::FluxWave { .. })
                                 if s.target == EntityId(0) => true,
                             _ => units.contains(s.target),
-                        })
+                        }))
             })
             && self.channels.iter().all(|c| {
                 c.until >= tick
@@ -391,8 +416,12 @@ impl State {
                 units.contains(e.target)
                     && e.until >= tick
                     && match (e.status, w.effect) {
-                        (Status::Destruct(slot), A2Effect::SelfDestruct(_))
-                        | (Status::Regenerate(slot), A2Effect::Regeneration(_)) => {
+                        (Status::Destruct(slot), A2Effect::SelfDestruct(_)) => {
+                            by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
+                                && (e.until < Tick::MAX || e.source == e.target && units.get(e.target)
+                                    .is_some_and(|u| u.flags.contains(UnitFlags::DYING)))
+                        }
+                        (Status::Regenerate(slot), A2Effect::Regeneration(_)) => {
                             by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon)
                         }
                         (Status::Disable(Subsystem::Weapons), A2Effect::Myotron)
@@ -502,6 +531,20 @@ impl Specials {
             }
         }
     }
+    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3) {
+        let Some(round) = &weapon.ground_ordnance else { return };
+        let step = weapon.shot_speed / Fixed::from_int(TICK_HZ as i32);
+        if step <= Fixed::ZERO {
+            return;
+        }
+        let (x, y, z) = (at.x - caster.pos.x, at.y - caster.pos.y, at.z - caster.pos.z);
+        let distance = (x * x + y * y + z * z).sqrt().to_bits() as u64;
+        let flight = distance / step.to_bits() as u64 + 1;
+        if round.life == 0 || flight <= round.life {
+            self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight) });
+        }
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -558,11 +601,46 @@ impl Specials {
     ) -> a1::SpecialView {
         let mut view = self.a1.view(tick, units, db);
         self.a2.merge_view(&mut view, tick, db);
+        if let Some(db) = db {
+            let mut exits = std::collections::BTreeMap::new();
+            for (source, slot, exit) in self.a2.federation.gate_sources(tick) {
+                let effect = units.get(source).and_then(|unit| db.unit(unit.def)).and_then(|def| {
+                    weapon_at(db, def, slot).map(|(_, _, rule)| rule.effect)
+                });
+                if effect == Some(A2Effect::TranswarpGate) && units.contains(exit) {
+                    exits.insert(source, exit);
+                }
+            }
+            view.transwarp_exits.extend(exits);
+        }
         view
     }
 }
 
 impl Sim {
+    fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+        let id = caster.id;
+        let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
+        (bypass || !caster.flags.contains(UnitFlags::WEAPONS_OFF) && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
+            && (!caster.flags.contains(UnitFlags::CLOAKED) || weapon.base.cloak_enable == Some(true))
+            && !self.specials.stasis(id, self.clock)
+            && !self.specials.is_gemini(id)
+            && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+            && (self.specials.assimilated(id).any(|key| key == weapon.key)
+                || a1::researched_in_world(db, &self.units, dip, caster, weapon))
+            && self.specials.energy_of(id).unwrap_or(def.special_energy_max) >= weapon.energy_cost
+    }
+
+    pub(super) fn ready_automatic_a2(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, slot: u8) -> bool {
+        let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |entry| (entry.0, entry.1));
+        !self.specials.a2.channels.iter().any(|channel| channel.source == caster.id && channel.slot == slot)
+            && !self.specials.a2.effects.iter().any(|effect| {
+                effect.target == caster.id && effect.status == Status::Regenerate(slot) && effect.until > self.clock
+            })
+            && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
+            && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+    }
+
     pub(crate) fn order_a2_special(
         &mut self,
         db: &ContentDb,
@@ -581,6 +659,28 @@ impl Sim {
         {
             return Some(false);
         }
+        // CannonImp stores the selected entity's world position at firing
+        // and clears its entity target before creating the position ordnance.
+        let target = if terrain_artillery(w, rule) && let Target::Entity(id) = target {
+            let Some(target) = self.units.get(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
+                return Some(false);
+            };
+            if player.is_player() && !self.players.is_empty() {
+                let shared = crate::sensors::compute_memo(
+                    &mut self.nav.sight, &self.units, Some(db), Diplomacy::new(&self.players, &self.relations),
+                    &self.specials, &self.subsystems, self.clock,
+                ).shared;
+                if self.wormhole_transit.is_stuffed(id)
+                    || db.unit(target.def).is_some_and(EntityKind::hidden)
+                    || !shared.iter().any(|(owner, ids)| *owner == player && ids.binary_search(&id).is_ok())
+                {
+                    return Some(false);
+                }
+            }
+            Target::Point(target.pos)
+        } else {
+            target
+        };
         if let Some(result) = self.cancel_federation(id, slot, target) {
             return Some(result);
         }
@@ -628,21 +728,7 @@ impl Sim {
             .a2
             .cooling
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1));
-        let bypass = w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only;
-        if !bypass && (caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                || self.specials.a2_held(id, Subsystem::Weapons, self.clock))
-            || caster.flags.contains(UnitFlags::CLOAKED) && w.base.cloak_enable != Some(true)
-            || self.specials.stasis(id, self.clock)
-            || self.specials.is_gemini(id)
-            || cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
-            || !self.specials.assimilated(id).any(|key| key == w.key)
-                && !a1::researched_in_world(db, &self.units, dip, &caster, w)
-            || self
-                .specials
-                .energy_of(id)
-                .unwrap_or(def.special_energy_max)
-                < w.energy_cost
-        {
+        if !self.ready_a2_cast(db, &caster, def, w, cooldown, dip) {
             return Some(false);
         }
         let at = match (rule.target, target) {
@@ -651,7 +737,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip) && !self.assimilation_refused(rule, t.id))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, w.range) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -667,6 +753,12 @@ impl Sim {
             }
             _ => return Some(false),
         };
+        let shots = self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost);
+        if shots == 0 || db.rules().custom_fire_arcs()
+            && w.custom_arc.is_some_and(|arc| !arc.allows(caster.heading, caster.pos, at))
+        {
+            return Some(false);
+        }
         if matches!(rule.effect, A2Effect::SelfDestruct(_))
             && !matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
         {
@@ -735,14 +827,14 @@ impl Sim {
             return Some(accepted);
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let targets = match target {
+        let mut targets = match target {
             Target::Entity(t) => vec![t],
             _ if toggle.is_some() => Vec::new(),
             _ => {
                 let mut targets: Vec<_> = self
                     .units
                     .iter()
-                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip))
+                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip, w.range))
                     .map(|t| (flat(at, t.pos).1, t.id))
                     .collect();
                 targets.sort_unstable();
@@ -757,6 +849,9 @@ impl Sim {
             return Some(false);
         }
 
+        if w.kind == sta_content::WeaponKind::Projectile {
+            targets.truncate(shots);
+        }
         self.charge_a2_special(db, &caster, def, w, slot, cooldown);
         if let A2Effect::PlasmaOverload { mount, delay } = rule.effect {
             self.delay_plasma_mount(db, &caster, def, mount as usize, delay);
@@ -780,7 +875,10 @@ impl Sim {
                 target: Target::None,
             });
         }
-        for target in targets {
+        for (i, target) in targets.into_iter().enumerate() {
+            if i > 0 && w.kind == sta_content::WeaponKind::Projectile {
+                self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
+            }
             self.events.push(SimEvent::Fired {
                 shooter: id,
                 weapon: w.key,
@@ -795,6 +893,13 @@ impl Sim {
                     A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { time }, .. }) => time,
                     _ => 0,
                 };
+                // TractorBeam::Simulate keeps an established flag tow active
+                // while its owner and target remain valid and within tow range.
+                let until = if matches!(rule.effect, A2Effect::TractorBeam(_)) && self.is_match_flag(target) {
+                    Tick::MAX
+                } else {
+                    expires
+                };
                 self.specials.a2.channels.push(channel::Channel {
                     source: id,
                     owner: caster.owner,
@@ -802,7 +907,7 @@ impl Sim {
                     weapon: w.key,
                     slot,
                     holding: matches!(rule.effect, A2Effect::HoldingBeam { .. }),
-                    until: expires,
+                    until,
                     next_pulse: self.clock.saturating_add(delay),
                 });
             } else {
@@ -866,12 +971,25 @@ impl Sim {
         if crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger) {
             return self.is_derelict(target) == Some(true);
         }
-        matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
+        self.is_match_flag(target)
+            || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor))
             || self.subsystem_state(target, Subsystem::Engines).is_some_and(|(online, _)| !online)
+    }
+
+    pub(crate) fn active_tractor_for(&self, db: &ContentDb, target: EntityId) -> Option<(EntityId, u8)> {
+        self.specials.a2.channels.iter().find(|channel| {
+            channel.target == target && db.weapon(channel.weapon).and_then(|w| w.a2_special)
+                .is_some_and(|rule| matches!(rule.effect, A2Effect::TractorBeam(_)))
+        }).map(|channel| (channel.source, channel.slot))
+    }
+
+    pub(crate) fn release_tractor(&mut self, source: EntityId, slot: u8) {
+        self.specials.a2.channels.retain(|channel| channel.source != source || channel.slot != slot);
     }
 
     fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
         let id = caster.id;
+        self.weapons.ammunition.spend(caster, def, w.ammunition_cost);
         self.specials.ensure_pool(id, def);
         if !matches!(w.a2_special.expect("A2 special").effect,
             A2Effect::Regeneration(_) | A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))
@@ -941,13 +1059,6 @@ impl Sim {
             let Some(w) = db.weapon(shot.weapon) else {
                 continue;
             };
-            let Some(rule) = w.a2_special else { continue };
-            if let A2Effect::Stock(effect) = rule.effect
-                && shot.target == EntityId(0)
-                && self.step_stock_point(db, w, rule, shot, effect)
-            {
-                continue;
-            }
             if let Some(ground) = &w.ground_ordnance {
                 if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
@@ -963,6 +1074,13 @@ impl Sim {
                         }
                     }
                 }
+                continue;
+            }
+            let Some(rule) = w.a2_special else { continue };
+            if let A2Effect::Stock(effect) = rule.effect
+                && shot.target == EntityId(0)
+                && self.step_stock_point(db, w, rule, shot, effect)
+            {
                 continue;
             }
             if rule.effect == A2Effect::TranswarpDrive {
@@ -1230,37 +1348,59 @@ impl Sim {
     }
 
     fn a2_self_destruct(&mut self, db: &ContentDb, effect: Effect) -> Option<PlayerId> {
-        let w = db.weapon(effect.weapon)?;
-        let A2Effect::SelfDestruct(radius) = w.a2_special?.effect else {
-            return None;
-        };
         let caster = self.units.get(effect.target)?;
-        if caster.flags.contains(UnitFlags::IMMORTAL) {
+        if caster.flags.contains(UnitFlags::IMMORTAL) || caster.flags.contains(UnitFlags::DYING) {
             return None;
         }
         let owner = caster.owner;
+        if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+            && matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
+            && db.unit(caster.def).is_some_and(|def| db.unit_features(def).dying_phase)
+        {
+            self.units.get_mut(effect.target)?.hull[0] = Fixed::ZERO;
+            self.start_dying(db, vec![(effect.target, Some(effect.target))]);
+            // Keep the weapon identity until actual removal, including through a save.
+            self.specials.a2.record_effect(Effect { until: Tick::MAX, ..effect });
+            return None;
+        }
+        self.queue_self_destruct_blast(db, effect);
+        self.despawn(effect.target, Some(effect.target)).then_some(owner)
+    }
+
+    /// A committed countdown explodes at the craft's final position.
+    pub(crate) fn release_self_destruct(&mut self, id: EntityId) {
+        let Some(db) = self.content.clone() else { return };
+        if let Some(effect) = self.specials.a2.effects.iter().copied().find(|effect| {
+            effect.target == id && effect.until == Tick::MAX && matches!(effect.status, Status::Destruct(_))
+        }) {
+            self.queue_self_destruct_blast(&db, effect);
+        }
+    }
+
+    fn queue_self_destruct_blast(&mut self, db: &ContentDb, effect: Effect) {
+        let Some(A2Effect::SelfDestruct(radius)) = db.weapon(effect.weapon).and_then(|w| w.a2_special).map(|s| s.effect) else { return };
+        let Some(caster) = self.units.get(effect.target) else { return };
         if let Some(blast) = db.unit(caster.def).and_then(|d| d.self_destruct_blast) {
             let radius = radius * blast.radius_factor;
             if radius > Fixed::ZERO {
                 self.specials.a2.blasts.push(Blast {
                     source: caster.id,
                     def: caster.def,
-                    weapon: w.key,
+                    weapon: effect.weapon,
                     at: caster.pos,
                     radius,
                     reached: Fixed::ZERO,
                 });
             }
         }
-        self.despawn(effect.target, Some(effect.target))
-            .then_some(owner)
     }
 
     fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ticks = Fixed::from_int(TICK_HZ as i32);
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
-            let rule = if blast.def == ContentKey::NONE {
-                db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast)
+            let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
+            let rule = if let Some(weapon) = artillery {
+                weapon.ground_ordnance.as_ref().and_then(|ground| ground.blast)
             } else {
                 db.unit(blast.def).and_then(|d| d.self_destruct_blast)
             };
@@ -1270,13 +1410,18 @@ impl Sim {
             // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,
             // read from the executable, static; its range not established) is not applied.
             let per_tick = rule.damage / ticks;
+            let spatial = artillery.is_some_and(crate::combat::weapons::regular_artillery);
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                let (dx, dz) = (target.pos.x - blast.at.x, target.pos.z - blast.at.z);
-                let d = (dx * dx + dz * dz).sqrt();
+                let (dx, dy, dz) = (target.pos.x - blast.at.x, target.pos.y - blast.at.y, target.pos.z - blast.at.z);
+                if spatial && dy.abs() > blast.reached {
+                    continue;
+                }
+                let height = if spatial { dy * dy } else { Fixed::ZERO };
+                let d = (dx * dx + dz * dz + height).sqrt();
                 let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
                 let hull = per_tick * share;
                 if hull <= Fixed::ZERO {

@@ -19,6 +19,10 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::snapshot::{FORMAT_VERSION, PRE_GROUPS_FORMAT, SnapshotError};
 use sta_sim::{Sim, SimEvent, WorldSource};
 
+#[path = "fixtures/empty_snapshot_sections.rs"]
+mod empty_snapshot_sections;
+use empty_snapshot_sections::{AFTER_FORMAT_59, FROM_EMPTY_MOVE_MODE_TO_FORMAT_59, before_move_mode};
+
 fn fx(n: i32) -> Fixed {
     Fixed::from_int(n)
 }
@@ -531,9 +535,9 @@ fn corrupt_groups_snapshot_records_are_refused() {
     assert_eq!(back.snapshot(), bytes);
 
     // Unknown GroupsRec version (3) is refused.
-    let mut bad_ver = prefix.to_vec();
-    bad_ver.extend_from_slice(&[3, 0, 0]);
-    assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
+    let mut bad_ver = bytes.clone();
+    bad_ver[prefix.len()] = 3;
+    assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(why)) if why.contains("group")));
 
     // Non-empty MoveModeRec in the current format is refused.
     let mut bad_mm = bytes[..bytes.len() - 49].to_vec();
@@ -600,7 +604,7 @@ fn format_59_snapshot_with_valid_move_mode_row_loads_without_groups_and_steps_on
     let mut v59 = bytes[..bytes.len() - 49].to_vec();
     v59[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
     v59.extend_from_slice(&[1, 1, a.0 as u8, 1]); // MoveModeRec: version 1, 1 row (a, Group)
-    v59.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]); // beams, dying, ramps, warp_on, flights
+    v59.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]); // beams, dying, ramps, warp_on, flights
 
     let mut loaded = Sim::from_snapshot(&v59, Some(Arc::clone(&db))).expect("format 59 loads");
     assert!(loaded.groups().is_empty(), "interim move-mode rows are discarded on load");

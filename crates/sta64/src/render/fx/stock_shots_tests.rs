@@ -429,6 +429,7 @@ impl Shielded {
                 target: EntityId(2),
                 pos: sta_sim::Vec3 { x: f(x), y: Fixed::ZERO, z: f(z) },
                 heading: (Fixed::from_f64(heading.x as f64), Fixed::from_f64(heading.z as f64)),
+                heading_y: Fixed::ZERO,
             });
         }
         rows.sort_by_key(|r| r.id);
@@ -1989,4 +1990,18 @@ fn a_flown_torpedo_waits_for_its_row_hidden_and_then_draws_from_the_row() {
     let first = seen.iter().position(|d| *d).expect("drawn once bound");
     assert!(seen[..first].iter().all(|d| !d), "hidden before it binds");
     assert!(first >= 1);
+}
+#[test]
+fn cannon_shift_avoids_the_previous_node_even_when_target_direction_changes() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let points = [(a, Vec3::X), (b, Vec3::ZERO), (c, -Vec3::X)];
+    let selected = |direction, previous| choose_cannon_muzzle(points.into_iter(), direction, previous).map(|(node, _)| node);
+    assert_eq!(selected(Vec3::X * 100.0, None), Some(a));
+    assert_eq!(selected(Vec3::X * 100.0, Some(a)), Some(b));
+    assert_eq!(selected(Vec3::X * 100.0, Some(b)), Some(a));
+    assert_eq!(selected(-Vec3::X * 100.0, Some(a)), Some(c), "the new target can be on the other side");
+    assert_eq!(choose_cannon_muzzle([(a, Vec3::X)].into_iter(), Vec3::X, Some(a)), Some((a, Vec3::X)));
 }

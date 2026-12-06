@@ -114,3 +114,11 @@ hard-coded.
 | Internet play without DirectPlay | Refit `Online` | native lockstep (`sta_net`) | partial |
 
 Not a goal: wire compatibility with stock Armada II or FO multiplayer.
+
+## Ammunition rules
+
+`maxPhotonTorpedoes`, `maxQuantumTorpedoes` and `maxShuttleCraft` enable independent stores. The corresponding `*Rate` values are units per second. `*RechargeMode` selects no recharge (`0`), automatic recharge (`1`) or nearby resupply (`2`). The craft starts full. Each committed projectile must cover every positive `*Cost` declared by its weapon. When a volley runs out of any required pool, the remaining projectiles wait until a later firing cycle.
+
+Shipyards and repair ships supply their own team within 200 units by default. `torpedoResupply`, `torpedoResupplyRange` and `canResupplySelf` override that policy. `resupplyValidTargets` accepts case-insensitive `type:` and `odf:` rules, `!` exclusions and `*`. Exact ODF rules take precedence over type rules, then the default. An empty explicit filter denies other craft. A `resupplyweapon` can mark any eligible external craft whose stores its provider is replenishing. Its own filter narrows the provider's filter.
+
+Snapshot format 79 preserves depleted stores and active resupply markers. Older recognized snapshots with matching content start their stores full. The content digest includes gameplay-relevant store, provider and arc settings. The stock HUD reads optional store text positions, labels, tooltips, atlas crops and colours from mounted content.

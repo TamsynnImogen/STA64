@@ -1,7 +1,6 @@
 //! CON-55: the craft and object stat keys are typed on `UnitDef::stats`
-//! through the normal content load. Nothing in the sim reads them yet, so
-//! they are not in the content digest. Authored fixtures first, then an
-//! install-gated test of general rules.
+//! through the normal content load. The digest includes the keys the sim
+//! consumes. Authored fixtures and an install-gated check cover the loader.
 
 use std::path::Path;
 
@@ -39,10 +38,15 @@ fn keys_reach_the_loaded_definition_through_includes() {
 }
 
 #[test]
-fn typed_only_keys_do_not_move_the_content_hash() {
+fn stat_keys_are_hashed_when_the_stock_sim_reads_them() {
     let plain = load(&[("u_a.odf", PLAIN)]).hash();
-    let keyed = format!("{PLAIN}intrinsicValue = 0.5\nisHero = 1\nhullTargetHardpoints = \"hp01\"\navoidanceClass = 2\nselfDestruct = \"gselfd\"\n");
-    assert_eq!(plain, load(&[("u_a.odf", &keyed)]).hash(), "nothing in the sim reads the stat keys yet (SIM-74 digests what it reads)");
+    let with = |key: &str| load(&[("u_a.odf", &format!("{PLAIN}{key}\n"))]).hash();
+    for key in ["hullTargetHardpoints = \"hp01\"", "avoidanceClass = 2"] {
+        assert_eq!(plain, with(key), "typed-only key {key}");
+    }
+    for key in ["intrinsicValue = 0.5", "isHero = 1", "alwaysUseSpecialWeapons = 1"] {
+        assert_ne!(plain, with(key), "stock gameplay key {key}");
+    }
     assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
 }
 

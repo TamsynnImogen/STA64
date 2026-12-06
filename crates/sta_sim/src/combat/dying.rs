@@ -1,13 +1,13 @@
-//! The dying phase (issue #1100, `Features::dying_phase`, on for stock Armada II).
+//! The dying phase (issue #1100, `Features::dying_phase`, on in both stock games).
 //!
 //! A craft or station whose hull reaches zero from hits (weapons, the nebula, a script's
 //! damage) is not removed at once. It enters a dying phase and is removed, with
 //! [`SimEvent::Destroyed`], on the tick the phase ends. Rules and grades:
 //!
-//! - Length: [`DYING_STANDING_TICKS`] when its speed at hull zero is at most
-//!   [`DYING_MOVING_SPEED`], else [`DYING_MOVING_TICKS`]; removal comes [`DYING_LATE_TICKS`]
-//!   after that (measured, repeated). Craft and stations alike (read from the executable,
-//!   static).
+//! - Length: [`DYING_STANDING_TICKS`] for ordinary stationary craft and [`DYING_MOVING_TICKS`]
+//!   for craft moving faster than [`DYING_MOVING_SPEED`] or marked `isHero`. Removal comes
+//!   [`DYING_LATE_TICKS`] later (measured, repeated). Craft and stations share the rule
+//!   (read from the executable, static).
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
@@ -32,15 +32,13 @@
 //!   phase (read from the executable, static; seen on the bench).
 //!
 //! INTERIM (not settled; STA64's behaviour of today, where the phase changes nothing):
-//! - a unit set to zero hull by a script (`Edit::Hull`) and the kills of special weapons,
-//!   self-destruct, decommission, mines and freighters are removed at once;
+//! - a unit set to zero hull by a script (`Edit::Hull`) and a craft finishing
+//!   decommission still leave without a combat death phase;
 //! - a dying unit stays a solid for craft when it is a station, and is still pushed out of
 //!   solids itself;
 //! - the speed is STA64's speed along the heading, read at hull zero;
 //! - every `Hit` on a dying unit counts as a hit, whatever its weapon;
 //! - a dying yard's build queue holds (as in stasis) until removal;
-//! - the `isHero` class key, which gives the long phase whatever the speed (read from the
-//!   executable, static), is not read: every unit follows its speed;
 //! - the late ticks are counted in STA64 ticks, as many as the bench counted at its finer tick;
 //! - a unit killed at warp drifts from its impulse speed (dying was measured at impulse-range
 //!   speeds only).
@@ -177,6 +175,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Scout { units }
         | AttackAny { units }
         | AttackPoint { units, .. }
+        | TacticalAttackPoint { units, .. }
         | MoveWarp { units, .. }
         | Repair { units, .. }
         | PriorityRepair { units, .. }
@@ -209,15 +208,16 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units and ships awaiting priority repair take no new orders.
+    /// Dying units, ships awaiting priority repair, and ships stuffed in a gate take no new orders.
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() && !self.repairs.has_priority() {
+        if self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
         // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
             && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
-        let busy = |id| self.dying.contains(id) || (!cancel_repair && self.repairs.is_priority(id));
+        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
+            || (!cancel_repair && self.repairs.is_priority(id));
         let mut order = order.clone();
         match actors(&mut order) {
             Actors::None => Living::All,
@@ -249,16 +249,23 @@ impl Sim {
             if self.dying.contains(id) {
                 continue;
             }
-            let phased = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                && db.unit(u.def).is_some_and(|d| db.unit_features(d).dying_phase);
-            if !phased {
+            let Some(def) = db.unit(u.def).filter(|d| db.unit_features(d).dying_phase
+                && matches!(u.kind, EntityKind::Craft | EntityKind::Station)) else {
                 now.push((id, by));
                 continue;
-            }
-            let ends = self.clock.saturating_add(phase_ticks(u.speed));
+            };
+            let duration = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+                && def.stats.is_hero == Some(true)
+            {
+                DYING_MOVING_TICKS + DYING_LATE_TICKS
+            } else {
+                phase_ticks(u.speed)
+            };
+            let ends = self.clock.saturating_add(duration);
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);
+            self.weapons.ammunition.forget_markers(id);
             u.target = None;
             u.omega = Fixed::ZERO;
             // INTERIM: a unit killed at warp drifts from its impulse speed, not its warp speed;

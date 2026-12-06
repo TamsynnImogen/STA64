@@ -56,7 +56,10 @@ use sta_sim::SimEvent;
 
 mod a1;
 mod a2;
+pub(crate) use a2::awaiting_player as awaits_presentation;
+pub(crate) use a2::awaiting_enter;
 mod alert;
+mod strategic_base;
 pub(crate) use a2::team_strength;
 mod entity;
 mod edit_feedback;
@@ -98,6 +101,11 @@ pub(crate) fn fire_text_input(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>)
 pub(crate) fn process_spawns(ctx: &mut Ctx) {
     spawn::process(ctx);
     camera_intent::process(ctx);
+}
+
+pub(crate) fn replay_spawn_orders(lua: &Lua) {
+    a1::replay_spawn_orders(lua);
+    a2::replay_spawn_orders(lua);
 }
 
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
@@ -173,8 +181,10 @@ pub struct MissionConfig {
     pub content: Option<Arc<ContentDb>>,
     /// Map labels by entity (`sim.labels`), for `EntityFinder` and `label`.
     pub labels: BTreeMap<EntityId, String>,
-    /// The map's nebula labels (`MapDef::region_labels`, #1485), for `A1.GetHandle`.
+    /// The map's labelled nebulae and asteroid fields, for `A1.GetHandle`.
     pub region_labels: Vec<sta_content::RegionLabel>,
+    /// Authored shapes and kinds for labelled region queries.
+    pub regions: Vec<sta_content::Region>,
     /// The map's named paths in file order, `(label, points)`, for `A2.paths` (CON-47).
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     /// The map's bounds, `(min, max)`, for `IsShipAliveAndOffMap`; `None` when the
@@ -225,10 +235,12 @@ pub(crate) struct Ctx {
     pub seat: PlayerId,
     pub player_numbering: PlayerNumbering,
     pub seed: u64,
+    pub save_enabled: bool,
+    pub chat_disabled: bool,
     pub content: Option<Arc<ContentDb>>,
     pub labels: BTreeMap<EntityId, String>,
-    /// The map's nebula labels ([`MissionConfig::region_labels`]).
     pub region_labels: Vec<sta_content::RegionLabel>,
+    pub regions: Vec<sta_content::Region>,
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     pub view: WorldView,
@@ -350,6 +362,7 @@ impl Ctx {
             content: cfg.content,
             labels: cfg.labels,
             region_labels: cfg.region_labels,
+            regions: cfg.regions,
             paths: cfg.paths,
             map_bounds: cfg.map_bounds,
             label_gaps: label_gap::LabelGaps::default(),
@@ -357,6 +370,8 @@ impl Ctx {
             events: Vec::new(),
             commands: Vec::new(),
             seq: BTreeMap::new(),
+            save_enabled: true,
+            chat_disabled: false,
             spawns: spawn::SpawnStore::default(),
             edit_feedback: edit_feedback::Store::default(),
             camera: camera_intent::Store::default(),

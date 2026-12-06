@@ -159,6 +159,8 @@ fn build(spec: &Spec) -> Result<Map, String> {
         starfield_odf: spec.starfield.clone(),
         tech_tree_file: spec.tech_tree.clone(),
         race: spec.race.clone(),
+        latinum_goal: None,
+        defend_time: None,
         start_count: spec.starts.len() as i32,
         start_locs,
         objects,
