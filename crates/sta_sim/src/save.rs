@@ -108,7 +108,7 @@ pub enum SaveError {
     Controller { seat: PlayerId, reason: String },
     /// At save: this seat's controller has not opted in to saving.
     ControllerCannotSave { seat: PlayerId },
-    /// A mission save: not supported yet (ADR 0010 V4).
+    /// A mission save lacks its identity or the trace needed to rebuild its controller.
     Mission,
     /// A networked match (a remote seat): not part of v1 (V6).
     Networked { seat: PlayerId },
@@ -169,7 +169,7 @@ impl std::fmt::Display for SaveError {
             SaveError::ControllerCannotSave { seat } => {
                 write!(f, "the computer player of seat {} cannot be saved yet", seat.0)
             }
-            SaveError::Mission => write!(f, "saves of missions are not supported yet"),
+            SaveError::Mission => write!(f, "the mission save lacks its identity or controller trace"),
             SaveError::Networked { seat } => {
                 write!(f, "a networked game cannot be saved or loaded (seat {} is remote)", seat.0)
             }
@@ -200,6 +200,8 @@ pub struct SeatController {
     pub version: u32,
     pub data: Vec<u8>,
 }
+
+const MISSION_CONTROLLER: &str = "mission";
 
 /// The journal section: the replay without its map. The field order is the
 /// encoding order and is decoded one field at a time, so that the counts of
@@ -305,6 +307,7 @@ fn profile_name(p: Profile) -> &'static str {
     match p {
         Profile::Native => "native",
         Profile::Fo4 => "fo4",
+        Profile::FleetOps4 => "fleetops4",
         Profile::Fo3 => "fo3",
         Profile::Sta2Classic => "sta2classic",
         Profile::Sta1Classic => "sta1classic",
@@ -329,11 +332,12 @@ fn check_seats(seats: &[SeatRec], local: Option<PlayerId>) -> Result<(), SaveErr
 }
 
 /// The setup a header or a replay records against the sim's own: the seats
-/// and their teams, which seats a computer plays, the Director's Cut option.
+/// and their teams, which seats a computer plays or nobody drives, the
+/// Director's Cut option.
 /// A mismatch refuses, so a forged header cannot leave a computer seat
 /// without its controller or give the rebuilt replay another setup than the
 /// game's.
-fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<(), SaveError> {
+fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef) -> Result<(), SaveError> {
     let bad = |why: &str| Err(SaveError::Invalid(format!("the recorded setup is not the game's: {why}")));
     let mut theirs: Vec<(PlayerId, sta_core::TeamId)> = seats.iter().map(|s| (s.id, s.team)).collect();
     theirs.sort();
@@ -350,6 +354,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<()
     if ai != sim_ai {
         return bad("the computer seats differ");
     }
+    let mut idle: Vec<PlayerId> = seats.iter().filter(|s| matches!(s.control, ControlRec::Idle)).map(|s| s.id).collect();
+    idle.sort();
+    if idle != sim.idle_seats {
+        return bad("the idle seats differ");
+    }
     if options.directors_cut != sim.directors_cut {
         return bad("the Director's Cut option differs");
     }
@@ -358,16 +367,44 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<()
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    let goal = match map.objective {
+        sta_content::MapObjective::CollectLatinum { goal }
+            if goal > sta_core::Fixed::ZERO && sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(goal),
+        _ => None,
+    };
+    if goal != sim.collect_latinum.as_ref().map(|mode| mode.goal) {
+        return bad("the map's Latinum goal differs");
+    }
+    if map.objective != sta_content::MapObjective::CaptureTheFlag && !sim.match_flags.is_empty() {
+        return bad("the map has no Capture the Flag rule");
+    }
+    if map.objective != sta_content::MapObjective::ColonizePlanets && sim.planet_majority.is_some() {
+        return bad("the map has no Colonize Planets rule");
+    }
+    if map.objective != sta_content::MapObjective::DefendPlanet && !sim.defended_planets.is_empty() {
+        return bad("the map has no Defend Planet rule");
+    }
+    let duration = match map.objective {
+        sta_content::MapObjective::Assault { duration, .. }
+            if sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(duration),
+        _ => None,
+    };
+    if duration != sim.assault.as_ref().map(|mode| mode.duration) {
+        return bad("the map's Assault deadline differs");
+    }
     Ok(())
 }
 
 /// Every command in flight comes from a seat of the game or the sandbox
 /// player, and there are not more of them than a tick can hold.
-fn check_in_flight(seats: &[SeatRec], in_flight: &InFlight) -> Result<(), SaveError> {
+fn check_in_flight(seats: &[SeatRec], kind: GameKind, in_flight: &InFlight) -> Result<(), SaveError> {
     if in_flight.commands.len() as u64 > MAX_IN_FLIGHT {
         return Err(SaveError::Invalid(format!("too many commands in flight: {}, at most {MAX_IN_FLIGHT}", in_flight.commands.len())));
     }
-    match in_flight.commands.iter().find(|c| c.player != PlayerId::BENCH && !seats.iter().any(|s| s.id == c.player)) {
+    match in_flight.commands.iter().find(|c| {
+        c.player != PlayerId::BENCH && !(kind == GameKind::Mission && c.player == PlayerId::SCRIPT)
+            && !seats.iter().any(|s| s.id == c.player)
+    }) {
         Some(c) => Err(SaveError::Invalid(format!("a command in flight is from player {}, who is not a seat of the game", c.player.0))),
         None => Ok(()),
     }
@@ -395,7 +432,7 @@ pub fn save(
     in_flight: &InFlight,
     client: &ClientState,
 ) -> Result<Vec<u8>, SaveError> {
-    if info.kind == GameKind::Mission {
+    if info.kind == GameKind::Mission && !mission_identity_present(&info.mission) {
         return Err(SaveError::Mission);
     }
     let Some(map) = info.map.clone() else {
@@ -414,24 +451,33 @@ pub fn save(
     if replay.end_tick != sim.tick {
         return Err(SaveError::Invalid(format!("the journal ends at tick {}, the sim is at tick {}", replay.end_tick, sim.tick)));
     }
-    cross_check(sim, &replay.players, &replay.options)?;
-    check_in_flight(&replay.players, in_flight)?;
+    cross_check(sim, &replay.players, &replay.options, &replay.map)?;
+    check_in_flight(&replay.players, info.kind, in_flight)?;
     let mut records = Vec::new();
-    for seat in &replay.players {
-        let ControlRec::Ai(name) = &seat.control else { continue };
-        let Some((_, ctl)) = controllers.iter().find(|(id, _)| *id == seat.id) else {
-            return Err(SaveError::Invalid(format!("no controller was given for the computer seat {}", seat.id.0)));
-        };
-        let Some(state) = ctl.save_state() else {
-            return Err(SaveError::ControllerCannotSave { seat: seat.id });
-        };
-        records.push(SeatController { seat: seat.id, name: name.clone(), version: state.version, data: state.data });
-    }
-    if let Some((id, _)) = controllers
-        .iter()
-        .find(|(id, _)| !replay.players.iter().any(|s| s.id == *id && matches!(s.control, ControlRec::Ai(_))))
-    {
-        return Err(SaveError::Invalid(format!("a controller was given for seat {}, which is not a computer seat", id.0)));
+    if info.kind == GameKind::Mission {
+        let [(PlayerId::SCRIPT, ctl)] = controllers else { return Err(SaveError::Mission); };
+        let state = ctl.save_state().ok_or(SaveError::Mission)?;
+        records.push(SeatController { seat: PlayerId::SCRIPT, name: MISSION_CONTROLLER.into(), version: state.version, data: state.data });
+        if !replay.digests.iter().map(|&(tick, _)| tick).eq(0..=sim.tick) {
+            return Err(SaveError::Invalid("the mission's journal lacks a digest for each tick".into()));
+        }
+    } else {
+        for seat in &replay.players {
+            let ControlRec::Ai(name) = &seat.control else { continue };
+            let Some((_, ctl)) = controllers.iter().find(|(id, _)| *id == seat.id) else {
+                return Err(SaveError::Invalid(format!("no controller was given for the computer seat {}", seat.id.0)));
+            };
+            let Some(state) = ctl.save_state() else {
+                return Err(SaveError::ControllerCannotSave { seat: seat.id });
+            };
+            records.push(SeatController { seat: seat.id, name: name.clone(), version: state.version, data: state.data });
+        }
+        if let Some((id, _)) = controllers
+            .iter()
+            .find(|(id, _)| !replay.players.iter().any(|s| s.id == *id && matches!(s.control, ControlRec::Ai(_))))
+        {
+            return Err(SaveError::Invalid(format!("a controller was given for seat {}, which is not a computer seat", id.0)));
+        }
     }
     records.sort_by_key(|r| r.seat);
     let header = Header {
@@ -504,7 +550,7 @@ impl Header {
     }
 
     fn setup_refusal(&self) -> Option<SaveError> {
-        if self.kind == GameKind::Mission {
+        if self.kind == GameKind::Mission && !mission_identity_present(&self.mission) {
             return Some(SaveError::Mission);
         }
         if let Err(e) = refuse_remote(&self.seats) {
@@ -521,6 +567,10 @@ impl Header {
             packs: self.packs.clone(),
         })
     }
+}
+
+fn mission_identity_present(mission: &MissionIdentity) -> bool {
+    !mission.mission.is_empty() && !mission.script_path.is_empty() && mission.script_hash != 0
 }
 
 /// Loads a save: checks it in the order of ADR 0010 V1 (size, container, the
@@ -552,9 +602,9 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
     if sim.tick != header.tick {
         return Err(SaveError::Damaged("the header's tick is not the snapshot's".into()));
     }
-    cross_check(&sim, &header.seats, &header.options)?;
+    cross_check(&sim, &header.seats, &header.options, &map.map)?;
     let (commands, digests) = decode_journal(sections.journal, header.tick)?;
-    let in_flight = decode_in_flight(sections.in_flight, &header.seats)?;
+    let in_flight = decode_in_flight(sections.in_flight, &header)?;
     let (controllers, rest) = take_vec::<SeatController>(sections.controllers, MAX_SEATS as u64, "controller records")?;
     ended(rest, "controller records")?;
     check_controllers(&header, &controllers)?;
@@ -591,13 +641,13 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
 
 /// The commands in flight: next sequence number, then the commands (count
 /// bounded before decoding), each from a seat or the sandbox player.
-fn decode_in_flight(bytes: &[u8], seats: &[SeatRec]) -> Result<InFlight, SaveError> {
+fn decode_in_flight(bytes: &[u8], header: &Header) -> Result<InFlight, SaveError> {
     let (next_seq, rest) =
         postcard::take_from_bytes::<u32>(bytes).map_err(|e| SaveError::Damaged(format!("the commands in flight do not parse: {e}")))?;
     let (commands, rest) = take_vec::<Command>(rest, MAX_IN_FLIGHT, "commands in flight")?;
     ended(rest, "commands in flight")?;
     let in_flight = InFlight { next_seq, commands };
-    check_in_flight(seats, &in_flight)?;
+    check_in_flight(&header.seats, header.kind, &in_flight)?;
     Ok(in_flight)
 }
 
@@ -644,6 +694,12 @@ fn decode_journal(bytes: &[u8], tick: Tick) -> Result<(Vec<Logged>, Digests), Sa
 /// lists ascending by seat (seats are validated ascending; the writer sorts
 /// the records), compared in one pass.
 fn check_controllers(header: &Header, records: &[SeatController]) -> Result<(), SaveError> {
+    if header.kind == GameKind::Mission {
+        return match records {
+            [one] if one.seat == PlayerId::SCRIPT && one.name == MISSION_CONTROLLER => Ok(()),
+            _ => Err(SaveError::Mission),
+        };
+    }
     if records.windows(2).any(|w| w[0].seat >= w[1].seat) {
         return Err(SaveError::Damaged("the controller records are not ascending by seat".into()));
     }

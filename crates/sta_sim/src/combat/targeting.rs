@@ -37,6 +37,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
+use super::damage::Subsystems;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, Table};
@@ -91,6 +92,11 @@ impl Engagement {
         for id in stale {
             self.fired.remove(id);
         }
+    }
+
+    /// The last hit `id` took within the window: `(tick, attacker)`.
+    pub(crate) fn hit_of(&self, id: EntityId) -> Option<(u64, EntityId)> {
+        self.hit.get(id).copied()
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -158,6 +164,29 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: imp
     out.map(|o| o.2)
 }
 
+/// The derelicts automatic target picks pass over. Armada I (`a1_compat`): a unit of a seat a
+/// human drives never picks a derelict on its own, a computer seat's unit does (read from the
+/// executable, static; measured on the original). An explicit attack order is not a pick and
+/// still fires. The other games' rule is not established, so nothing is passed over there.
+#[derive(Clone, Copy)]
+pub(crate) struct Derelicts<'a> {
+    rows: Option<&'a Subsystems>,
+    ai: &'a [PlayerId],
+    idle: &'a [PlayerId],
+}
+
+impl<'a> Derelicts<'a> {
+    /// From the sim's fields, so a caller may hold other fields mutably.
+    pub(crate) fn of(db: &ContentDb, rows: &'a Subsystems, ai: &'a [PlayerId], idle: &'a [PlayerId]) -> Self {
+        Derelicts { rows: db.features().a1_compat.then_some(rows), ai, idle }
+    }
+
+    /// Whether a unit of `picker` leaves `target` alone.
+    pub(crate) fn spares(&self, picker: PlayerId, target: EntityId) -> bool {
+        self.rows.is_some_and(|rows| rows.get(target).is_some_and(|r| r.derelict)) && !self.ai.contains(&picker) && !self.idle.contains(&picker)
+    }
+}
+
 /// Can `t` be picked automatically by craft `u`: an enemy in its owner's own
 /// view of the target's perceived owner (SIM-63), alive, not cloaked to it, targetable, and seen.
 #[allow(clippy::too_many_arguments)]
@@ -172,16 +201,19 @@ pub(crate) fn candidate(
     // for this seat (SIM-58 `AllowAsTarget`) are not candidates. `None` for
     // answering an attacker, which the engine does not filter.
     switches: Option<&crate::switches::SwitchTable>,
+    derelicts: Derelicts<'_>,
 ) -> bool {
-    let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
+    // Every test is a pure read, so the order only sets the cost: the unit's own fields first,
+    // then the perception and relation lookups.
     t.id != u.id
-        && dip.is_enemy(u.owner, perceived)
         && t.hull[1] > Fixed::ZERO
         && !t.flags.contains(UnitFlags::DYING)
+        && dip.is_enemy(u.owner, perception.get(t.id).copied().unwrap_or(t.owner))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
-        && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
+        && !db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target)
         && !switches.is_some_and(|s| s.blocked_for(t.id, u.owner))
+        && !derelicts.spares(u.owner, t.id)
 }
 
 impl Sim {
@@ -194,8 +226,10 @@ impl Sim {
             return;
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let visibility = crate::sensors::compute(&self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick);
+        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        let stock_gates = self.stock_a2_wormholes();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let Some(range) = crate::movement::approach::attack_range(&db, def) else { continue };
@@ -204,6 +238,7 @@ impl Sim {
             }
             let idle = u.kind == EntityKind::Craft
                 && self.scripted.job(u.id).is_none()
+                && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                 && u.target.is_none()
                 && self.weapons.attack_of(u.id).is_none()
                 && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
@@ -234,14 +269,14 @@ impl Sim {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
-                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None))
+                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts))
                 {
                     pick = Some(t.id);
                     break;
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
-                    pick = best(&db, u, reach, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches)))).map(|t| t.id);
+                    pick = best(&db, u, reach, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts))).map(|t| t.id);
                     if pick.is_some() {
                         break;
                     }
@@ -256,10 +291,11 @@ impl Sim {
         }
     }
 
-    /// After the weapons stepped: note this tick's hits and shots.
+    /// After the weapons stepped: note this tick's hits and shots (for the assist,
+    /// and under Armada I for its computer seats' answer to an attacker).
     pub(crate) fn record_engagement(&mut self, from: usize) {
-        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) {
-            let tick = self.tick;
+        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
+            let tick = self.clock;
             let events = std::mem::take(&mut self.events);
             self.engagement.record(tick, &events[from..]);
             self.events = events;

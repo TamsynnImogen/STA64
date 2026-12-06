@@ -27,6 +27,10 @@ fn bound(v: Fixed) -> Fixed {
 }
 
 impl Economy {
+    pub(crate) fn latinum_stock(&self, player: PlayerId) -> Fixed {
+        self.stock.iter().find(|row| row.0 == player).map_or(Fixed::ZERO, |row| row.1[LATINUM])
+    }
+
     pub(crate) fn seat_rule(&self, player: PlayerId) -> SeatRaceRule {
         self.seat.binary_search_by_key(&player, |r| r.0).map_or_else(|_| SeatRaceRule::default(), |i| self.seat[i].1)
     }
@@ -114,7 +118,7 @@ impl Economy {
                 self.set_adjust(player, None, Some(bound(adjust)));
                 true
             }
-            TeamOp::ResourceAdd(_) => false,
+            TeamOp::ResourceAdd(_) | TeamOp::DilithiumCapacityA1 | TeamOp::DilithiumSetA1 | TeamOp::DilithiumAddA1 => false,
         }
     }
 

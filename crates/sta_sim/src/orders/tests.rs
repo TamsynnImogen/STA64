@@ -170,17 +170,103 @@ fn attack_at_a_point_flies_there_firing_nothing_then_stops() {
     sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(100, 600), AHEAD).unwrap();
     let go = order(1, 0, Order::AttackPoint { units: vec![s], at: v(0, 1500) });
     let mut fired_on_the_way = 0;
+    let mut top = Fixed::ZERO;
     let mut ev = Vec::new();
     for i in 0..(60 * HZ) {
         ev.extend(WorldSource::step(&mut sim, &if i == 0 { vec![go.clone()] } else { vec![] }).events);
         if sim.scripted.job(s).is_some() {
             fired_on_the_way = fired_by(&ev, s);
         }
+        top = top.max(sim.unit(s).unwrap().speed);
     }
     assert_eq!(fired_on_the_way, 0);
+    // At combat speed, not impulse (stock, measured).
+    let combat = sim.unit(s).unwrap().stats.combat_speed;
+    assert!(combat < sim.unit(s).unwrap().stats.max_speed && top > Fixed::ZERO && top <= combat, "top {top:?}, combat {combat:?}");
     assert!(sim.scripted.job(s).is_none());
     let d = flat(pos(&sim, s), v(0, 1500));
     assert!(d <= n(360) && d > n(150), "stopped {d:?} from the point");
+}
+
+#[test]
+fn armada_one_direct_attack_fires_on_opportunities_without_pursuing_them() {
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(80, 600), AHEAD).unwrap();
+    let at = v(0, 1500);
+    let go = order(1, 0, Order::AttackPoint { units: vec![ship], at });
+    let mut fired_en_route = false;
+    for tick in 0..(30 * HZ) {
+        let commands = if tick == 0 { std::slice::from_ref(&go) } else { &[] };
+        let result = sim.step(commands);
+        if matches!(sim.scripted.job(ship), Some(crate::orders::Job::AttackPoint { .. })) {
+            assert_eq!(sim.unit(ship).unwrap().target, Some(at));
+            fired_en_route |= fired_by(&result.events, ship) > 0;
+        }
+    }
+    assert!(fired_en_route);
+    assert!(sim.scripted.job(ship).is_none());
+    assert!(flat(pos(&sim, ship), at) <= n(362));
+}
+
+#[test]
+fn armada_one_ai_point_attack_resumes_its_approach_then_pursues_an_enemy() {
+    use crate::orders::Job;
+
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(750, 1500), AHEAD).unwrap();
+    let at = v(0, 1500);
+    let go = order(1, 0, Order::TacticalAttackPoint { units: vec![ship], at });
+    sim.step(&[go]);
+    assert_eq!(sim.unit(ship).unwrap().target, Some(at));
+    assert_eq!(sim.scripted.job(ship), Some(&Job::TacticalAttackPoint { at }));
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    let snapshot = sim.snapshot();
+    let mut restored = Sim::from_snapshot(&snapshot, Some(db)).unwrap();
+    let mut fired = 0;
+    for _ in 0..(40 * HZ) {
+        let live = sim.step(&[]);
+        let replayed = restored.step(&[]);
+        assert_eq!(live.view.digest, replayed.view.digest);
+        fired += fired_by(&live.events, ship);
+    }
+    assert_eq!(sim.scripted.job(ship), Some(&Job::AttackAny));
+    assert_eq!(sim.weapons.attack_of(ship), Some(target));
+    assert!(fired > 0);
+    let events = run(&mut sim, vec![edit(1, Edit::Remove(target))], HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert!(sim.scripted.job(ship).is_none());
+}
+
+/// #1151: the player's armed Attack on open space is an attack at that point. An unarmed craft
+/// in the selection drops it and keeps its course; the order replays and survives a snapshot.
+#[test]
+fn a_players_attack_at_a_point_leaves_unarmed_craft_alone_and_replays() {
+    let make = || {
+        let (mut sim, db) = game_on(3000);
+        let armed = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let unarmed = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), v(200, 0), AHEAD).unwrap();
+        sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(100, 600), AHEAD).unwrap();
+        run(&mut sim, vec![order(1, 0, Order::move_to(vec![unarmed], v(200, -1500), false))], 1);
+        let ev = run(&mut sim, vec![order(1, 1, Order::AttackPoint { units: vec![armed, unarmed], at: v(0, 1500) })], 4 * HZ);
+        assert!(matches!(sim.scripted.job(armed), Some(crate::orders::Job::AttackPoint { .. })));
+        assert!(sim.scripted.job(unarmed).is_none(), "an unarmed craft drops the attack");
+        assert_eq!(sim.unit(unarmed).unwrap().target, Some(v(200, -1500)), "and keeps its course");
+        assert_eq!(fired_by(&ev, armed), 0, "fires nothing on the way");
+        (sim, db)
+    };
+    let (mut x, db) = make();
+    let (mut y, _) = make();
+    assert_eq!(x.digest(), y.digest());
+    let mut z = Sim::from_snapshot(&x.snapshot(), Some(db)).unwrap();
+    assert_eq!(z.digest(), x.digest());
+    for tick in 0..(40 * HZ) {
+        let (a, b, c) = (x.step(&[]), y.step(&[]), z.step(&[]));
+        assert_eq!(a.view.digest, b.view.digest, "tick {tick}");
+        assert_eq!(a.view.digest, c.view.digest, "tick {tick}");
+    }
+    assert_eq!(x.snapshot(), z.snapshot());
 }
 
 #[test]
@@ -633,4 +719,56 @@ fn a_queued_warp_move_restarts_the_stuck_order_watch() {
     assert!(first < ordered_at);
     sim.step(&[order(1, 1, Order::MoveWarp { units: vec![ship], to: v(3000, 5000), queue: true })]);
     assert!(born(&sim).is_none_or(|b| b >= ordered_at), "the row of the leg before is gone: {:?}", born(&sim));
+}
+
+#[test]
+fn armada_one_stand_down_holds_a_red_alert_ship_until_a_new_order() {
+    use crate::command::AlertState;
+    use crate::orders::Job;
+
+    let (mut sim, db) = game(Profile::Sta1Classic);
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, 200), AHEAD).unwrap();
+    let units = vec![ship];
+    let alert = order(1, 0, Order::Alert { units: units.clone(), level: AlertState::Red });
+    let attack = order(1, 1, Order::Attack { units: units.clone(), target: enemy });
+    let events = run(&mut sim, vec![alert, attack.clone()], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0);
+
+    let mut stopped = sim.clone();
+    let events = run(&mut stopped, vec![order(1, 2, Order::Stop { units: units.clone() })], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0, "red alert still fires after Stop");
+
+    let events = run(&mut sim, vec![order(1, 2, Order::StandDown { units: units.clone() })], 3 * HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    assert_eq!(sim.unit(ship).unwrap().target, None);
+    assert_eq!(sim.alerts.state(ship), AlertState::Red);
+    assert_eq!(sim.scripted.job(ship), Some(&Job::StandDown));
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.digest(), sim.digest());
+    let bad = order(1, 3, Order::Attack { units: units.clone(), target: EntityId(u32::MAX) });
+    let events = run(&mut restored, vec![bad], 3 * HZ);
+    assert_eq!(fired_by(&events, ship), 0);
+    assert_eq!(restored.scripted.job(ship), Some(&Job::StandDown));
+
+    let mut queued = restored.clone();
+    run(&mut queued, vec![order(1, 4, Order::MoveWarp { units, to: v(0, 1500), queue: true })], 1);
+    assert_eq!(queued.scripted.job(ship), Some(&Job::Warp));
+
+    let events = run(&mut restored, vec![attack], 3 * HZ);
+    assert!(fired_by(&events, ship) > 0);
+    assert!(restored.scripted.job(ship).is_none());
+}
+
+#[test]
+fn stand_down_is_ignored_from_another_seat_or_in_armada_two() {
+    for (profile, player) in [(Profile::Sta1Classic, 2), (Profile::Sta2Classic, 1)] {
+        let (mut sim, db) = game(profile);
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let events = run(&mut sim, vec![order(player, 0, Order::StandDown { units: vec![ship] })], 1);
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+        assert!(sim.scripted.job(ship).is_none());
+    }
 }

@@ -19,8 +19,8 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 use crate::command::{Edit, Subsystem};
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
-use crate::world::{Entity, NEUTRAL};
-use crate::{Sim, SimEvent};
+use crate::world::{Entity, EntityKind, NEUTRAL};
+use crate::{Removal, Sim, SimEvent};
 
 impl Sim {
     /// [`Sim::from_setup`], with the map objects it skipped.
@@ -44,12 +44,30 @@ impl Sim {
             .collect();
         sim.ai_seats.sort();
         sim.ai_seats.dedup();
+        sim.idle_seats = s.players.iter().filter(|p| p.control == crate::setup::Control::Idle).map(|p| p.id).collect();
+        sim.idle_seats.sort();
+        sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
+        sim.automatic_specials = crate::specials::automatic::Teams::from_setup(s);
+        if s.content.profile() == sta_content::Profile::Sta2Classic
+            && let sta_content::MapObjective::CollectLatinum { goal } = s.map.objective
+        {
+            sim.collect_latinum = crate::victory::CollectLatinum::new(goal);
+        }
+        if s.content.profile() == sta_content::Profile::Sta2Classic
+            && let sta_content::MapObjective::Assault { duration, .. } = s.map.objective
+        {
+            sim.assault = Some(crate::victory::Assault { duration, winners: None });
+        }
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
+        sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);
         sim.bounds = Some(s.map.bounds);
+        let ambient_ferengi = !sim.players.is_empty()
+            && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
+        sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -72,15 +90,66 @@ impl Sim {
                 .spawn_unqueued_def(key, owner, o.pos, o.heading)
                 .expect("key resolved to a unit");
             sim.confinement.map_loaded(sim.units.get_mut(id).expect("spawned"));
+            if let Some(state) = o.initial {
+                sim.apply_initial_state(id, state);
+            }
             if let Some(label) = &o.label {
                 sim.labels.insert(id, label.clone());
             }
             placed.push(Some(id));
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
+        sim.spawn_match_flags(s);
+        sim.init_planet_majority(s);
+        sim.init_defended_planets(s);
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         (sim, warnings)
+    }
+
+    /// A map object's stored crew and hull ([`sta_content::InitialState`]) in place of its
+    /// definition's, then the derelict check the original runs on every loaded craft (read
+    /// from the executable, static; measured on Armada I: the stored derelicts load derelict).
+    /// A stored hull of 0 is a unit at health 0, alive until its next hit.
+    fn apply_initial_state(&mut self, id: EntityId, s: sta_content::InitialState) {
+        let Some(u) = self.units.get_mut(id) else { return };
+        if s.max_hull > Fixed::ZERO {
+            u.hull = [s.hull.max(crate::combat::casualty::A1_HEALTH_ZERO).min(s.max_hull), s.max_hull];
+        }
+        if let Some([_, max]) = u.crew {
+            u.crew = Some([s.crew.max(Fixed::ZERO).min(max), max]);
+            self.crew_written(id);
+        }
+    }
+
+    /// The derelict check after a unit's crew was written (a script's `SetCrew`, a map's
+    /// stored crew), where a derelict latch exists: the casualty model's profiles
+    /// (`crew_loss_on_hit`, whose `casualty::step` clears the latch) and Armada I
+    /// (`a1_compat`). Armada I's `SetCrew` runs its `CheckDerelict`, which latches under 1
+    /// crew (emptying the health pool) and clears the latch at 1 or more (read from the
+    /// executable, static; measured on the original: `SetCrew` 0 and 0.5 latch, 5 clears).
+    /// True when this write cleared an Armada I latch.
+    fn crew_written(&mut self, id: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let Some(u) = self.units.get_mut(id) else { return false };
+        let Some(def) = db.unit(u.def) else { return false };
+        let features = db.unit_features(def);
+        if !features.crew_loss_on_hit && !features.a1_compat {
+            return false;
+        }
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+        let latched = crate::combat::casualty::check_derelict(u, &mut ctx);
+        if !features.a1_compat {
+            return false;
+        }
+        if latched {
+            crate::combat::casualty::a1_empty_health(u);
+            self.a1_drop_attacks_on(id);
+        } else if u.crew.is_some_and(|c| c[0] >= Fixed::ONE) && ctx.subsystems.get(id).is_some_and(|r| r.derelict) {
+            crate::combat::casualty::clear_derelict(u, def, &mut ctx);
+            return true;
+        }
+        false
     }
 
     /// Spawn an entity at the definition's starting hull and shield strengths.
@@ -117,11 +186,14 @@ impl Sim {
             heading,
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
+        self.ferengi.register(content, self.units.get(id).expect("spawned"));
         self.events.push(SimEvent::Spawned { id });
         self.wormhole_made(id);
         self.register_lifecycle(id);
         self.default_autonomy(id);
         self.default_alert(id);
+        self.register_fleet_cloak(id);
+        self.register_fleet_perception(id);
         Some(id)
     }
 
@@ -129,18 +201,98 @@ impl Sim {
     pub(crate) fn default_autonomy(&mut self, id: EntityId) {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
-        self.autonomy.spawned(&self.units, id, [a.movement, a.special_weapon]);
+        // Stock Armada II initializes computer craft to high special autonomy
+        // with the default auto-special setup. Store it for craft with a special.
+        let computer_craft = db.profile() == sta_content::Profile::Sta2Classic
+            && self.units.get(id).is_some_and(|unit| {
+                unit.kind == EntityKind::Craft && self.computer_seat(unit.owner)
+                    && db.unit(unit.def).is_some_and(|def| crate::specials::specials_of(db, def).next().is_some())
+            });
+        let special = if computer_craft { 2 } else { a.special_weapon };
+        self.autonomy.spawned(&self.units, id, [a.movement, special]);
     }
 
     /// Take an entity out of the world, with everything kept about it.
     /// `by`: who destroyed it, if anyone. False when there is no such entity.
     ///
     /// Packages that keep a `Table` of their own drop its row here.
+    /// The removal is an explosion ([`Removal::Exploded`]), or [`Removal::Decommissioned`] for a
+    /// unit with a decommission order under way.
     pub fn despawn(&mut self, id: EntityId, by: Option<EntityId>) -> bool {
+        let cause = self.destruction_cause(id);
+        self.despawn_as(id, by, cause)
+    }
+
+    /// [`Sim::despawn`] for a removal that is not a destruction of its own
+    /// ([`Removal::Removed`]): a script's removal call, or what goes with its holder.
+    pub fn despawn_removed(&mut self, id: EntityId) -> bool {
+        self.despawn_as(id, None, Removal::Removed)
+    }
+
+    pub(crate) fn despawn_into_black_hole(&mut self, id: EntityId, centre: Vec3) -> bool {
+        self.despawn_as(id, None, Removal::BlackHole { centre })
+    }
+
+    fn remove_all_objects(&mut self) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        if db.profile() == sta_content::Profile::Native { return false; }
+        let removals: Vec<_> = self.units.iter().filter(|u| {
+            !u.flags.contains(UnitFlags::DYING) && db.name(u.def) != Some("dlight")
+        }).map(|u| u.id).collect();
+        for id in removals {
+            self.despawn_removed(id);
+        }
+        true
+    }
+
+    fn remove_all_craft(&mut self, include_starbases: bool, owner: Option<PlayerId>) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        if db.profile() == sta_content::Profile::Native { return false; }
+        let craft: Vec<_> = self.units.iter().filter_map(|u| {
+            let def = db.unit(u.def)?;
+            let planet = db.profile().is_armada2() && def.planet_role == Some(sta_content::PlanetRole::Producer);
+            (!u.flags.contains(UnitFlags::DYING) && owner.is_none_or(|owner| owner == u.owner)
+                && (include_starbases || !def.is_starbase)
+                && (planet || matches!(u.kind, EntityKind::Craft | EntityKind::Station))).then_some((u.id, planet))
+        }).collect();
+        for (id, planet) in craft {
+            if planet {
+                self.neutralize_scripted_planet(id);
+            } else {
+                self.despawn_removed(id);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn finish_replaced_builder(&mut self, id: EntityId) {
+        let vanish = self.units.get(id).and_then(|unit| self.content.as_deref().and_then(|db| {
+            db.unit(unit.def).filter(|def| db.is_single_use_yard(def)).map(|def| def.yard_vanish)
+        }));
+        match vanish {
+            Some(0) => { self.despawn_as(id, None, Removal::YardFragmented); }
+            Some(1) => { self.despawn_as(id, None, Removal::YardDisassembled); }
+            _ => { self.retire(id); }
+        }
+    }
+
+    /// How a unit destroyed now leaves: decommissioned while its order runs (the original
+    /// skips the hull pieces then; read from the executable, static), else exploded.
+    fn destruction_cause(&self, id: EntityId) -> Removal {
+        if self.recycles.job_of(id).is_some() { Removal::Decommissioned } else { Removal::Exploded }
+    }
+
+    fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
+        if cause == Removal::Exploded {
+            self.release_self_destruct(id);
+            if let Some(killer) = by {
+                self.credit_rank_kill(id, killer);
+            }
+        }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
             || self.production.has_upgrade_pods(id, &self.units, self.content.as_deref());
-        let removed = self.remove_entity(id, Some(by));
+        let removed = self.remove_entity(id, Some((by, cause)));
         if removed && researched {
             self.refresh_ship_upgrades();
         }
@@ -154,14 +306,28 @@ impl Sim {
         self.remove_entity(id, None)
     }
 
-    fn remove_entity(&mut self, id: EntityId, destroyed_by: Option<Option<EntityId>>) -> bool {
+    fn remove_entity(&mut self, id: EntityId, destroyed: Option<(Option<EntityId>, Removal)>) -> bool {
+        if let (Some(unit), Some(db)) = (self.units.get(id), self.content.as_deref())
+            && unit.kind == crate::world::EntityKind::Station && !unit.is_unfinished()
+            && db.unit(unit.def).is_some_and(|def| def.fleet_policy.keep_footprint)
+            && let Some(bounds) = crate::production::site::obstacle_bounds(db, unit.def, unit.pos)
+            && !self.fleet_ops4.rules.retained_footprints.contains(&bounds)
+        {
+            self.fleet_ops4.rules.retained_footprints.push(bounds);
+        }
         if self.units.remove(id).is_none() {
             return false;
         }
+        self.weapons.forget_unit(id);
+        self.automatic_specials.forget(id);
+        self.ranks.remove(id);
+        self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.confinement.remove(id);
         self.perception.remove(id);
         self.autonomy.remove(id);
+        self.attack_modes.remove(id);
+        self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);
         self.engagement.remove(id);
@@ -170,8 +336,16 @@ impl Sim {
         self.production.remove_rally_entity(id);
         self.production.remove_weld_site(id);
         self.production.clear_officer_upgrades(id);
+        // A pod that loses its station explodes (read from the executable, static), whatever
+        // took the station.
         for pod in self.production.remove_research_entity(id) {
-            self.remove_entity(pod, destroyed_by);
+            if self.units.get(pod).and_then(|u| self.content.as_deref()?.unit(u.def))
+                .is_some_and(|def| def.fleet_policy.keep_research)
+            {
+                continue;
+            }
+            let cause = self.destruction_cause(pod);
+            self.remove_entity(pod, destroyed.map(|(by, _)| (by, cause)));
         }
         self.start_effects.remove(id);
         self.replacements.remove(id);
@@ -179,6 +353,7 @@ impl Sim {
         self.specials.a2.remove_entity(id);
         self.remove_federation_entity(id);
         self.subsystems.remove(id);
+        self.black_hole_drift.remove(id);
         self.zero_shield_holds.remove(id);
         self.attrs.remove(id);
         self.colonies.remove_entity(id);
@@ -192,9 +367,11 @@ impl Sim {
         self.alerts.remove(id);
         self.dying.remove(id);
         self.leave_group(id);
-        self.wormhole_links.removed(id);
-        if let Some(by) = destroyed_by {
-            self.events.push(SimEvent::Destroyed { id, by });
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
+        self.wormhole_links.removed(id, a1);
+        self.remove_wormhole_actor(id);
+        if let Some((by, cause)) = destroyed {
+            self.events.push(SimEvent::Destroyed { id, by, cause });
         }
         true
     }
@@ -207,7 +384,7 @@ impl Sim {
         }
         if let Some(ok) = self.apply_switch_edit(e) {
             if ok && let Edit::CanRecrew(id, false) = e {
-                self.recrew.cancel(*id, self.tick);
+                self.recrew.cancel(*id, self.clock);
             }
             return ok;
         }
@@ -226,9 +403,53 @@ impl Sim {
                 self.events.push(SimEvent::ScriptSpawned { request, id });
                 true
             }
+            Edit::A1ReplaceRequest { request, old, odf } => {
+                if from != PlayerId::SCRIPT {
+                    return false;
+                }
+                let Some(unit) = self.units.get(old).filter(|u| !u.flags.contains(UnitFlags::DYING)) else { return false };
+                let Some(id) = self.spawn_def(odf, unit.owner, unit.pos, unit.heading) else { return false };
+                self.despawn_removed(old);
+                self.events.push(SimEvent::ScriptSpawned { request, id });
+                true
+            }
             Edit::Kill(id) => self.despawn(id, None),
+            Edit::A1Destroy { id, system } => self.a1_script_destroy(id, system),
+            Edit::ShowTradesTo(to) => {
+                if self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {
+                    self.economy.show_trades_to(to);
+                }
+                true
+            }
+            Edit::SpecialWeaponPolicy(team, policy) => self.edit_special_weapon_policy(team, policy),
+            Edit::A1MapLight { ref label, enabled } => {
+                if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+                    || !crate::valid_map_light_label(label)
+                {
+                    return false;
+                }
+                if enabled {
+                    self.disabled_map_lights.remove(label);
+                } else {
+                    self.disabled_map_lights.insert(label.clone());
+                }
+                true
+            }
+            Edit::Remove(id) => self.despawn_removed(id),
+            Edit::RemoveAllObjects => self.remove_all_objects(),
+            Edit::RemoveAllCraft { include_starbases, owner } => self.remove_all_craft(include_starbases, owner),
+            Edit::LoadTradeCargo(id, resource) => self.load_script_trade_cargo(id, resource),
+            Edit::ScriptPause(on) => {
+                self.script_paused = on;
+                true
+            }
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
+            Edit::FleetCeaseFire(until) => {
+                if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) { return false; }
+                self.fleet_ops4.rules.cease_fire_until = until;
+                true
+            }
             Edit::SetRelation { from, to, relation } => {
                 let seat = |p: PlayerId| self.players.iter().any(|s| s.0 == p);
                 if from == to || !seat(from) || !seat(to) {
@@ -263,17 +484,14 @@ impl Sim {
             }
             Edit::ForceOntoMap { id, enabled } => self.units.get(id).is_some_and(|u| self.confinement.set(u, enabled)),
             Edit::Damage(id, amount) => {
+                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 // Straight to the hull, past the shields; lethal unless immortal.
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
+                let floor = crate::combat::damage::hull_floor(u, stock_a2);
                 let before = u.hull[0];
-                u.hull[0] = (u.hull[0] - amount).max(floor).min(u.hull[0]);
+                u.hull[0] = (before - amount).max(floor).min(before);
                 let taken = before - u.hull[0];
                 if u.hull[0] <= Fixed::ZERO {
                     // Under `dying_phase` a script's lethal damage starts the dying phase
@@ -281,20 +499,17 @@ impl Sim {
                     return self.kill_by_damage(id);
                 }
                 if taken > Fixed::ZERO && let Some(db) = self.content.as_deref() {
-                    self.recrew.note_damage(&self.units, db, id, Fixed::ZERO, taken, self.tick);
+                    self.recrew.note_damage(&self.units, db, id, Fixed::ZERO, taken, self.clock);
                 }
                 true
             }
             Edit::Hull(id, to) => {
+                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
-                u.hull[0] = to.max(floor).min(u.hull[1]);
+                let floor = crate::combat::damage::hull_floor(u, stock_a2);
+                u.hull[0] = if stock_a2 && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
                     return self.despawn(id, None);
                 }
@@ -341,6 +556,8 @@ impl Sim {
             Edit::Alert(id, to) => self.edit_alert(id, to),
             Edit::MissionSwitch(which, on) => self.edit_mission_switch(which, on),
             Edit::Wormhole(w) => self.edit_wormhole(w),
+            Edit::Region(crate::command::RegionEdit::Remove(i)) => self.region_states.remove(&self.regions, i),
+            Edit::Region(crate::command::RegionEdit::Move(i, to)) => self.region_states.move_to(&self.regions, i, to),
             Edit::Present(ref p) => {
                 if matches!(p, crate::present::Presentation::Cineractive { on: false, .. }) {
                     self.reset_all_impulse();
@@ -363,19 +580,24 @@ impl Sim {
             Edit::MaxOfficers(player, value) => self.players.iter().any(|(id, _)| *id == player) && self.economy.edit_officer_limit(player, value),
             Edit::TeamCrew(player, value) => self.players.iter().any(|(id, _)| *id == player) && self.economy.edit_team_crew(player, value),
             Edit::UnitCrew(id, value) => {
-                let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)) else {
+                let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)) else {
                     return false;
                 };
-                let Some([now, max]) = u.crew else { return false };
-                // Cap: the current maximum crew (read from the executable, static).
-                let _ = now;
+                let planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                    .and_then(|db| db.unit(u.def)).filter(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
+                let max = if let Some([_, max]) = u.crew {
+                    max
+                } else if let Some(def) = planet {
+                    def.maximum_crew.unwrap_or(def.crew).max(Fixed::ZERO)
+                } else {
+                    return false;
+                };
                 u.crew = Some([value.max(Fixed::ZERO).min(max), max]);
-                // Then the derelict check, only where the casualty model runs
-                // (`crew_loss_on_hit`): `casualty::step` is what clears the latch.
-                let casualty = self.content.as_deref().is_some_and(|db| db.unit(u.def).is_some_and(|d| db.unit_features(d).crew_loss_on_hit));
-                if casualty {
-                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
-                    crate::combat::casualty::check_derelict(u, &mut ctx);
+                // Armada I: a `SetCrew` that re-crews a derelict leaves its order Stop; the
+                // derelict keeps its order while latched, and a transport that re-crews it
+                // keeps it too (measured on the original, three runs each).
+                if self.crew_written(id) {
+                    self.stop_order(id);
                 }
                 true
             }
@@ -465,6 +687,7 @@ mod tests {
             pos,
             heading: (Fixed::ONE, Fixed::ZERO),
             label: None,
+            initial: None,
         }
     }
 
@@ -668,7 +891,7 @@ mod tests {
             151,
             SimEvent::Destroyed {
                 id: EntityId(3),
-                by: None
+                by: None, cause: crate::Removal::Exploded
             }
         )));
         assert!(
@@ -707,7 +930,7 @@ mod tests {
             [
                 SimEvent::Destroyed {
                     id: EntityId(2),
-                    by: None
+                    by: None, cause: crate::Removal::Exploded
                 },
                 SimEvent::Spawned { id: EntityId(3) }
             ]
@@ -721,7 +944,7 @@ mod tests {
             [
                 SimEvent::Destroyed {
                     id: EntityId(1),
-                    by: None
+                    by: None, cause: crate::Removal::Exploded
                 },
                 SimEvent::Spawned { id: EntityId(4) }
             ]

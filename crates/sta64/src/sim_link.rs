@@ -60,6 +60,7 @@ pub struct SimLink {
     seq: u32,
     /// Computer players of this game (`sta_ai`), thinking after every tick.
     controllers: SyncCell<Vec<Box<dyn Controller>>>,
+    mission_journal: bool,
     /// Commands the controllers have sent, for the log.
     controller_commands: u64,
     /// The game so far as a replay, when something asked for one (the playtest
@@ -103,7 +104,7 @@ impl SimLink {
         let nodes = source.node_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
-        SimLink { source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
     }
 
     /// Commands submitted and not yet taken by a tick, in submission order (UI-55: a save keeps them).
@@ -190,8 +191,7 @@ impl SimLink {
         self.refresh_lifted();
     }
 
-    /// Log every tick into `replay` (a [`Replay::new`] header of the game's
-    /// setup; the link adds tick 0's digest and the rest as it steps).
+    /// Write the initial digest into a new replay and journal future orders and digests.
     pub fn with_replay(mut self, mut replay: Replay) -> SimLink {
         replay.digests.push((self.curr.tick, self.curr.digest));
         replay.end_tick = self.curr.tick;
@@ -214,6 +214,11 @@ impl SimLink {
     /// (D3: controllers run on the host and are never rerun by replays).
     pub fn with_controllers(mut self, controllers: Vec<Box<dyn Controller>>) -> SimLink {
         self.controllers = SyncCell::new(controllers);
+        self
+    }
+
+    pub(crate) fn with_mission_journal(mut self, mission: bool) -> Self {
+        self.mission_journal = mission;
         self
     }
 
@@ -327,6 +332,16 @@ impl SimLink {
         if self.observer || self.mcp_controls(self.player) {
             return;
         }
+        self.submit_local(kind);
+    }
+
+    pub(crate) fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {
+        if !self.observer {
+            self.submit_local(CommandKind::MissionReply(reply));
+        }
+    }
+
+    fn submit_local(&mut self, kind: CommandKind) {
         let cmd = Command { player: self.player, seq: self.seq, kind };
         self.seq += 1;
         self.in_flight.push(cmd.clone());
@@ -351,7 +366,12 @@ impl SimLink {
     /// position and XZ heading, as floats for rendering. `None` once gone.
     pub fn interpolate(&self, id: EntityId, alpha: f32) -> Option<([f32; 3], [f32; 2])> {
         let now = self.curr.unit(id)?;
-        let then = self.prev.unit(id).unwrap_or(now);
+        // Snap between linked gates or from off-map holding into an exit spline.
+        let moved_gate = self.curr.transit(id).is_some_and(|current| match self.prev.transit(id) {
+            Some(previous) => previous.gate != current.gate,
+            None => self.prev.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit)),
+        });
+        let then = self.prev.unit(id).filter(|_| !moved_gate).unwrap_or(now);
         let pos = Vec3::from(then.pos.to_f32()).lerp(Vec3::from(now.pos.to_f32()), alpha);
         let h = |u: &sta_sim::UnitView| Vec2::new(u.heading.0.to_f32(), u.heading.1.to_f32());
         let heading = h(then).lerp(h(now), alpha).normalize_or(h(now));
@@ -397,7 +417,8 @@ impl SimLink {
         self.systems = self.source.get().system_view();
         self.impulse_caps = self.source.get().impulse_caps();
         if let Some(log) = &mut self.log {
-            log.log_step(before, &batch, out.view.tick, out.view.digest, DEFAULT_DIGEST_EVERY);
+            let interval = if self.mission_journal { 1 } else { DEFAULT_DIGEST_EVERY };
+            log.log_step(before, &batch, out.view.tick, out.view.digest, interval);
         }
         // While lifted, the new shown `prev` is the old shown `curr`: no second copy.
         let old_shown = self.lifted.take().map(|l| l.1);
@@ -505,8 +526,10 @@ impl OrderKind {
     pub fn of(order: &Order) -> Option<OrderKind> {
         Some(match order {
             Order::Move { .. } => OrderKind::Move,
-            Order::Stop { .. } => OrderKind::Stop,
-            Order::Attack { .. } => OrderKind::Attack,
+            Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
+            // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
+            // read from the executable, static).
+            Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
             Order::Build { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
             Order::Special { .. } => OrderKind::Special,
@@ -575,6 +598,13 @@ pub struct StopScriptSound {
     pub id: u32,
 }
 
+/// Fades the script stream `id` out over `secs` and then stops it (a finished or unknown id is ignored).
+#[derive(Message, Debug, Clone, Copy)]
+pub struct FadeScriptSound {
+    pub id: u32,
+    pub secs: f32,
+}
+
 /// A request to cut what plays on one bus (a mission's `Media:stopSounds()`).
 #[derive(Message, Debug, Clone, Copy)]
 pub struct StopSounds {
@@ -594,14 +624,15 @@ impl Plugin for SimLinkPlugin {
             .add_message::<StopSounds>()
             .add_message::<PlayScriptSound>()
             .add_message::<StopScriptSound>()
+            .add_message::<FadeScriptSound>()
             .init_resource::<AnimClock>()
             .init_resource::<CommandQueue>()
             .init_resource::<Selection>()
             .init_resource::<SimEntities>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
-            .add_systems(Update, drop_dying_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
-            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(crate::editor::play_mode));
+            .add_systems(Update, drop_unselectable_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+            .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(not(resource_exists::<crate::frontend::deployment::Deployment>)).run_if(crate::editor::play_mode));
     }
 }
 
@@ -615,6 +646,7 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
+    (mut admirals_log, content): (Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>, Option<Res<ContentRes>>),
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
@@ -624,6 +656,11 @@ fn step_sim(
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
         let Some(mut events) = link.tick() else { break };
         clock.ticked();
+        if let (Some(log), Some(content)) = (&mut admirals_log, &content)
+            && log.has_current()
+        {
+            log.observe(&link.prev, link.real_curr(), &events, &content.0);
+        }
         // A unit the script removed with a removal call raises no death effect, sound, notice or
         // music weight, at any tick of the mission (the script itself still sees the event). A
         // destruction the script causes on purpose, or any other kill, is delivered as it is.
@@ -638,8 +675,8 @@ fn step_sim(
     clock.end_frame();
 }
 
-/// A unit in its dying phase (the sim's `dying_phase` switch, stock Armada II profile only) leaves the local
-/// selection and the control groups.
+/// A unit that becomes unselectable leaves the local selection. A unit in its
+/// dying phase also leaves the control groups.
 ///
 /// Grades: a selected unit leaves the local selection when it starts to die (read from the executable, static;
 /// measured once: the selected craft is deselected on the tick its hull reaches zero). INTERIM, STA64's own
@@ -655,11 +692,12 @@ fn step_sim(
 /// (declared gap: the pick paths in `input/` do not test the flag themselves, and the orders they issue in that
 /// frame name a dying unit, which the sim refuses). The test `the_prune_runs_after_the_input_and_before_the_interface`
 /// pins the placement.
-fn drop_dying_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
+fn drop_unselectable_from_selection(link: Res<SimLink>, mut selection: ResMut<Selection>, groups: Option<ResMut<crate::input::select::ControlGroups>>) {
     let view = link.curr();
     // Touch a resource mutably only when something goes: change detection of the selection must stay quiet.
-    if selection.0.iter().any(|id| is_dying(view, *id)) {
-        prune_dying(view, &mut selection.0);
+    let unavailable = |id| view.unit(id).is_some_and(|unit| !crate::input::select::selectable(unit));
+    if selection.0.iter().copied().any(unavailable) {
+        selection.0.retain(|id| !unavailable(*id));
     }
     if let Some(mut groups) = groups
         && groups.groups.iter().flatten().any(|id| is_dying(view, *id))
@@ -704,7 +742,7 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
             }
         }
         if next != original && view.unit(next).is_some_and(|u| u.owner == player
-            && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+            && crate::input::select::selectable(u)
             && u.hull[0] > sta_sim::Fixed::ZERO)
         {
             *selected = next;

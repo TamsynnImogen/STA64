@@ -19,6 +19,10 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::snapshot::{FORMAT_VERSION, PRE_GROUPS_FORMAT, SnapshotError};
 use sta_sim::{Sim, SimEvent, WorldSource};
 
+#[path = "fixtures/empty_snapshot_sections.rs"]
+mod empty_snapshot_sections;
+use empty_snapshot_sections::{AFTER_FORMAT_59, FROM_EMPTY_MOVE_MODE_TO_FORMAT_59, before_move_mode};
+
 fn fx(n: i32) -> Fixed {
     Fixed::from_int(n)
 }
@@ -514,9 +518,14 @@ fn corrupt_groups_snapshot_records_are_refused() {
     let _b = spawn(&mut sim, "fx_cruiser", 0, v(100, 0), ahead);
     let bytes = sim.snapshot();
     // Base without the trailing 2-byte empty GroupsRec ([1, 0]) and the 1-byte weapon-research
-    // cutoff after it (format 62), then the 2-byte empty alert fire targets (format 63)
-    // and the 4-byte empty wormhole links (format 64).
-    let prefix = &bytes[..bytes.len() - 9];
+    // cutoff after it (format 62), then the 2-byte empty alert fire targets (format 63),
+    // the 4-byte empty wormhole links (format 64), the 1-byte empty idle seats (format 65),
+    // the 2-byte empty region state (format 66), the 4-byte empty wormhole transit (format 69)
+    // the 2-byte empty latinum tally (format 71), the 3-byte empty asteroid belts (format 72)
+    // the empty dock motions (1 byte) and command policy (4 bytes) of format 73, the 3-byte
+    // script pause (format 74) and the 9 bytes of empty records formats 75 to 78 append
+    // (cannon progress and colony beams, ranks, Fleet Operations state and match rules).
+    let prefix = &bytes[..bytes.len() - 38];
 
     // Format 59 loads cleanly with no groups.
     let mut v59 = prefix.to_vec();
@@ -526,15 +535,17 @@ fn corrupt_groups_snapshot_records_are_refused() {
     assert_eq!(back.snapshot(), bytes);
 
     // Unknown GroupsRec version (3) is refused.
-    let mut bad_ver = prefix.to_vec();
-    bad_ver.extend_from_slice(&[3, 0, 0]);
-    assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
+    let mut bad_ver = bytes.clone();
+    bad_ver[prefix.len()] = 3;
+    assert!(matches!(Sim::from_snapshot(&bad_ver, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(why)) if why.contains("group")));
 
     // Non-empty MoveModeRec in the current format is refused.
-    let mut bad_mm = bytes[..bytes.len() - 20].to_vec();
+    let mut bad_mm = bytes[..bytes.len() - 49].to_vec();
     bad_mm.extend_from_slice(&[1, 1, 1, 0]); // MoveModeRec: version 1, 1 row (unit 1, Formation)
-    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0]); // beams..groups, cutoff, alert fire targets, wormhole links
-    assert!(matches!(Sim::from_snapshot(&bad_mm, Some(Arc::clone(&db))), Err(SnapshotError::Corrupt(_))));
+    bad_mm.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0, 2, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0]); // beams..groups, cutoff, alert fire targets, wormhole links, idle seats, region state, transit, latinum
+    bad_mm.extend_from_slice(&bytes[bytes.len() - 20..]); // belts, dock motions, command policy, script pause, formats 75 to 78
+    let refused = Sim::from_snapshot(&bad_mm, Some(Arc::clone(&db)));
+    assert!(matches!(&refused, Err(SnapshotError::Corrupt(why)) if why.contains("move")), "{:?}", refused.err());
 }
 
 #[test]
@@ -589,11 +600,11 @@ fn format_59_snapshot_with_valid_move_mode_row_loads_without_groups_and_steps_on
     sim.step(&[mv(0, &[a], v(0, 2000), None)]);
     let bytes = sim.snapshot();
     // Build a format 59 snapshot whose format-52 MoveModeRec has a valid row `(a, MoveMode::Group)`.
-    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60, 20 in format 64).
-    let mut v59 = bytes[..bytes.len() - 20].to_vec();
+    // Prefix ends before MoveModeRec (13 empty tail bytes in format 60, 49 in format 78).
+    let mut v59 = bytes[..bytes.len() - 49].to_vec();
     v59[4..6].copy_from_slice(&PRE_GROUPS_FORMAT.to_le_bytes());
     v59.extend_from_slice(&[1, 1, a.0 as u8, 1]); // MoveModeRec: version 1, 1 row (a, Group)
-    v59.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]); // beams, dying, ramps, warp_on, flights
+    v59.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]); // beams, dying, ramps, warp_on, flights
 
     let mut loaded = Sim::from_snapshot(&v59, Some(Arc::clone(&db))).expect("format 59 loads");
     assert!(loaded.groups().is_empty(), "interim move-mode rows are discarded on load");

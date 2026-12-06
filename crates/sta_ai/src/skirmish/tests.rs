@@ -74,6 +74,44 @@ fn start(sim: &mut Sim, setup: &GameSetup) {
     sim.step(&batch);
 }
 
+#[test]
+fn saved_skirmish_planners_continue_issuing_the_same_orders() {
+    let registry = Registry::builtin();
+    for name in [SKIRMISH_EASY, SKIRMISH, SKIRMISH_HARD] {
+        let setup = setup(7, sta_content::fake::db());
+        let mut live = registry.create_for_seat(name, &setup, P0).unwrap();
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let mut events = Vec::new();
+        for _ in 0..900 {
+            let mut commands = Vec::new();
+            live.think(&sim.view(), &events, &mut commands);
+            events = sim.step(&commands).events;
+        }
+        let saved = live.save_state().unwrap();
+        let mut restored = registry.create_for_seat(name, &setup, P0).unwrap();
+        assert_ne!(restored.save_state().unwrap(), saved, "{name} never advanced");
+        restored.restore_state(&saved).unwrap();
+        assert_eq!(restored.save_state().unwrap(), saved);
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(setup.content.clone())).unwrap();
+        let mut restored_events = events.clone();
+        let mut sent = 0;
+        for _ in 0..900 {
+            let mut expected = Vec::new();
+            let mut actual = Vec::new();
+            live.think(&sim.view(), &events, &mut expected);
+            restored.think(&loaded.view(), &restored_events, &mut actual);
+            assert_eq!(actual, expected, "{name}, tick {}", sim.tick);
+            sent += actual.len();
+            events = sim.step(&expected).events;
+            restored_events = loaded.step(&actual).events;
+            assert_eq!(events, restored_events);
+            assert_eq!(sim.digest(), loaded.digest());
+        }
+        assert!(sent > 0, "{name} issued no orders after loading");
+    }
+}
+
 struct Run {
     /// Tick the game was over at, if it was.
     won_at: Option<Tick>,
@@ -227,6 +265,61 @@ fn config_reads_the_map() {
 }
 
 #[test]
+fn asteroid_scenery_is_not_a_mining_destination() {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in fake.units() { builder = builder.unit(unit.clone()); }
+    // Roots builds asteroid-belt scenery on the latinum nebula class.
+    let scenery = sta_content::UnitDef::new("fx_scenery", "latinum");
+    let mut ore = sta_content::UnitDef::new("fx_ore", "asteroid");
+    ore.resource = Some(2);
+    assert!(!EntityKind::mineable_def(&scenery));
+    assert!(EntityKind::mineable_def(&ore));
+    let mut s = setup(1, builder.unit(scenery).unit(ore).build().unwrap());
+    let map = Arc::make_mut(&mut s.map);
+    let placed = |odf: &str, x: i32| sta_content::MapObject {
+        odf: odf.into(), owner: None,
+        pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    };
+    let ore_at = placed("fx_ore", 2_000);
+    map.objects.extend([placed("fx_scenery", 1_000), ore_at.clone()]);
+    let config = SkirmishConfig::from_setup(&s, P0).unwrap();
+    assert_eq!(config.nodes.len(), 2, "the original moon and the ore asteroid");
+    assert!(config.nodes.contains(&ore_at.pos));
+}
+
+#[test]
+fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
+    let fake = sta_content::fake::db();
+    let mut db = ContentDb::builder().profile(sta_content::Profile::Fo4);
+    for weapon in fake.weapons() { db = db.weapon(weapon.clone()); }
+    for def in fake.units() {
+        let mut def = def.clone();
+        if def.odf == "fx_station" { def.radius = Fixed::from_int(120); }
+        db = db.unit(def);
+    }
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.radius = Fixed::from_int(30);
+    let mut setup = setup(7, db.unit(rig).build().unwrap());
+    let map = Arc::make_mut(&mut setup.map);
+    let place = |odf: &str, x: i32| sta_content::MapObject {
+        odf: odf.into(), owner: Some(0), pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    };
+    map.objects = vec![place("fx_rig", -350), place("fx_station", 0)];
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.home = Vec3::ZERO;
+    let ai = SkirmishController::new(cfg);
+    let sim = Sim::from_setup(&setup);
+    let view = sim.view();
+    let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+    let product = setup.content.key("fx_station").unwrap();
+    assert_eq!(ai.construction_site(&view, builder, product), Some((1, ai.site(1))));
+}
+
+#[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();
     let mut rig = sta_content::UnitDef::new("fx_rig", "craft");
@@ -250,6 +343,7 @@ fn welding_rigs_are_skipped_until_the_building_flag_clears() {
         home: Vec3::ZERO,
         enemy_starts: Vec::new(),
         nodes: Vec::new(),
+        map: None,
         seed: 1,
         params: Params::default(),
     };
@@ -357,6 +451,7 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
         home: Vec3::ZERO,
         enemy_starts: Vec::new(),
         nodes: Vec::new(),
+        map: None,
         seed: 1,
         params: Params::default(),
     };
@@ -543,7 +638,7 @@ fn empty_aip_builds_one_armed_ship_producer_after_mining() {
     let key = |name| db.key(name).unwrap();
     let mut cfg = SkirmishConfig {
         player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
-        enemy_starts: Vec::new(), nodes: Vec::new(), seed: 1, params: Params::default(),
+        enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
     };
     cfg.params.miners = 1;
     let me = PlayerView {
@@ -734,6 +829,7 @@ fn fo4_aip_counts_promoted_craft_by_distance_below_grid() {
             home: Vec3::ZERO,
             enemy_starts: Vec::new(),
             nodes: Vec::new(),
+            map: None,
             seed: 1,
             params: Params::default(),
         };

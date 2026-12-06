@@ -61,7 +61,7 @@ fn signed(r: &mut Reader, key: &str) -> Option<Fixed> {
 
 /// `key` with its table rows (`"name" value`). `None` when the key is absent.
 /// A row that is not a quoted name and a number warns and is skipped.
-fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
+pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
     r.odf.raw(key)?;
     let base = signed(r, key).unwrap_or(Fixed::ZERO);
     let mut rows = Vec::new();
@@ -84,6 +84,26 @@ fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
 /// As [`lookup`], kept only when the key has rows.
 fn rows_only(r: &mut Reader, key: &str) -> Option<Lookup> {
     if r.odf.has_rows(key) { lookup(r, key).filter(|l| !l.rows.is_empty()) } else { None }
+}
+
+fn uni_ordnance(r: &mut Reader) -> Option<Box<crate::def::UniOrdnanceDef>> {
+    let damage_mode = r.odf.i64("damageMode").and_then(|mode| i32::try_from(mode).ok()).unwrap_or(0);
+    let rolls = r.odf.i64("affectedSystems").unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
+    if damage_mode == 0 && rolls == 0 { return None; }
+    let effects = ["disableWeapons", "disableEngines", "disableShields", "disableLifeSupport", "disableSensors",
+        "drainCrew", "drainShield", "drainSpecialEnergy", "drainHull", "extraWeapon", "boarding"].map(|name| {
+        (lookup(r, &format!("{name}Percent")).unwrap_or_default(), lookup(r, &format!("{name}Time")).unwrap_or_default())
+    });
+    Some(Box::new(crate::def::UniOrdnanceDef {
+        damage_mode,
+        rolls,
+        effects,
+        drain_rates: ["drainCrewRate", "drainShieldRate", "drainSpecialEnergyRate", "drainHullRate"].map(|key| r.fixed(key)),
+        extra_weapon: r.text("extraWeapon").map(|name| stem(&name)).filter(|name| !name.is_empty() && name != "null"),
+        extra_timer_reset: r.flag("extraWeaponTimerReset").unwrap_or(true),
+        boarding_rate: r.fixed("boardingRate"),
+        boarding_subtract: r.flag("boardingCrewSubtract").unwrap_or(false),
+    }))
 }
 
 /// Interned rows of one weapon lookup table.
@@ -205,6 +225,7 @@ fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
     });
     ShotLook {
         sprite: o.text("sprite"),
+        geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
         radius: look_num(o, "Radius"),
         length: look_num(o, "Length"),
@@ -226,10 +247,12 @@ pub fn weapon_def(name: &str, odf: &Odf, ordnance: Option<&Odf>, warnings: &mut 
 /// Decode only for an A1-provenance load. Generic A2 launch classes are not
 /// enough to identify these specials; the ordnance class is authoritative.
 pub(crate) fn weapon_def_with_a1(name: &str, odf: &Odf, ordnance: Option<&Odf>, a1: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
-    weapon_def_for_profile(name, odf, ordnance, a1, false, warnings)
+    weapon_def_for_profile(name, odf, ordnance, crate::Profile::Native, a1, warnings)
 }
 
-pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Odf>, a1: bool, a2: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
+pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
+    let a1 = profile == crate::Profile::Sta1Classic || a1_compat;
+    let a2 = profile.is_armada2() && !a1_compat;
     let file = format!("{}.odf", stem(name));
     let own = odf.class_label().unwrap_or("").trim().to_ascii_lowercase();
     let ord_class = ordnance.and_then(|o| o.class_label()).map(|c| c.trim().to_ascii_lowercase());
@@ -248,6 +271,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.replace = crate::lifecycle::replace_def(odf);
 
     let mut r = Reader { odf, file: &file, warnings };
+    d.ammunition_cost = crate::ammunition::read_costs(&mut r);
+    d.custom_arc = crate::fire_arcs::CustomArc::read(&mut r);
+    d.resupply_filter = (own == "resupplyweapon").then(|| crate::ammunition::TargetFilter::read(&mut r));
     d.range = r.fixed("range");
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
@@ -265,10 +291,67 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // gives none (point defence). Overrides the ordnance's `lifespan`.
     let own_duration = r.num("STA64_duration").filter(|s| *s >= 0.0).map(sta_core::seconds_to_ticks);
     d.disable_weapons = r.flag("disableWeapons").unwrap_or(true);
+    d.preserve_status = profile == crate::Profile::FleetOps4 && r.flag("preserveStatus") == Some(true);
+    if profile == crate::Profile::FleetOps4 {
+        d.fleet_policy = crate::def::FleetWeaponPolicy {
+            override_subsystem: r.flag("overrideSubSystem") == Some(true),
+            override_cease_fire: r.flag("overrideCeaseFire") == Some(true),
+            terrain_only: own == "cannonimp" && r.flag("targetTerrainOnly") == Some(true),
+            shift_hardpoint: own == "cannonimp" && r.flag("HardpointShift") == Some(true),
+            single_selection: r.flag("showInMultiSelect") == Some(false),
+            display_range: r.flag("showRange") == Some(true),
+            visible_range: r.num("visibleRange").filter(|v| *v > 0.0).map(Fixed::from_f64),
+            ..Default::default()
+        };
+    }
+    if profile == crate::Profile::FleetOps4 && own == "replaceweapon" {
+        d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
+        d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
+    }
+    if profile == crate::Profile::FleetOps4 && own == "cloakingdeviceimp" {
+        d.fleet_cloak = Some(fleet_cloak(&mut r));
+    }
     d.decloak_on_hit = r.flag("decloakOnHit").unwrap_or(false);
     d.initial_shot_delay_modifier = r.num("initialShotDelayModifier").map(Fixed::from_f64);
     d.ignore_shot_delay_effects = r.flag("ignoreShotDelayEffects").unwrap_or(false);
     d.ordnance_defence = own == "ordnancedefenseweapon";
+    if kind == WeaponKind::Projectile {
+        d.ordnance_name = r.text("ordName").map(|name| name.trim().to_ascii_lowercase());
+    }
+    if d.ordnance_defence {
+        d.ordnance_defence_targets = lookup(&mut r, "validTargets");
+    }
+    if own == "cannonimp" {
+        if profile == crate::Profile::FleetOps4 && ["baseTargets", "maxExtraTargets", "usePrimaryTarget", "targetLoop", "targetSelf", "autoTargetClosest", "hitMode", "hitInvalid", "hitCloaked"]
+            .into_iter().any(|key| odf.raw(key).is_some())
+        {
+            let mode = |name| odf.i64(name).and_then(|v| u8::try_from(v).ok()).unwrap_or(0);
+            d.cannon_targets = Some(crate::def::CannonTargets {
+                base: odf.i64("baseTargets").and_then(|v| i32::try_from(v).ok()).unwrap_or(1),
+                extra: odf.i64("maxExtraTargets").and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+                primary: r.flag("usePrimaryTarget").unwrap_or(true), repeat_targets: r.flag("targetLoop").unwrap_or(false),
+                self_target: r.flag("targetSelf").unwrap_or(false), closest: r.flag("autoTargetClosest").unwrap_or(false),
+                relation: mode("hitMode"), invalid: mode("hitInvalid"), cloaked: mode("hitCloaked"),
+            });
+        }
+        let mut delays = Vec::new();
+        for (expected, (index, _)) in numbered(odf, "shotdelay").into_iter().enumerate() {
+            if expected != index as usize {
+                break;
+            }
+            delays.push(r.ticks(&format!("shotDelay{index}")));
+        }
+        if !delays.is_empty() {
+            let repeat_at = r.num("saveFireCyclePoint").and_then(|n| {
+                (n.is_finite() && n >= 0.0 && n < delays.len() as f64).then_some(n as usize)
+            }).unwrap_or(0);
+            d.cannon_cycle = Some(crate::def::CannonCycleDef {
+                delays,
+                repeat_at,
+                ready_idle_reset: r.ticks("shotCycleResetTime"),
+            });
+        }
+    }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
     d.base = weapon_base(&mut r);
 
@@ -297,6 +380,33 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
 
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file: &file, warnings };
+        let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
+        if profile == crate::Profile::FleetOps4 {
+            d.fleet_policy.suppress_retaliation = o.flag("registerTargetHit") == Some(false);
+            d.hull_impact = impact(&mut o, "explosionHit");
+            d.shield_impact = impact(&mut o, "explosionShieldHit");
+        }
+        let stock_artillery = matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic)
+            && d.base.targets.location == Some(true) && d.base.special != Some(true);
+        if class == "artillery" && (stock_artillery || d.fleet_policy.terrain_only) {
+            // The native ArtilleryClass reads the shockwave name and radius from the ordnance (static).
+            d.ground_ordnance = Some(crate::def::GroundOrdnance {
+                explosion: impact(&mut o, "objectName").unwrap_or_else(|| "xartil".to_owned()),
+                radius: o.num("blastRadius").map_or(Fixed::from_int(100), Fixed::from_f64).max(Fixed::ZERO),
+                blast: None,
+                life: if stock_artillery { o.ticks("lifeSpan") } else { 0 },
+            });
+            if d.fleet_policy.terrain_only && odf.raw("specialEnergyCost").is_none() {
+                d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
+            }
+        }
+        if profile == crate::Profile::FleetOps4 && matches!(class.as_str(), "unitorpedo" | "unibeam") {
+            d.uni_ordnance = uni_ordnance(&mut o);
+        }
+        if profile == crate::Profile::FleetOps4 && class == "cloakdetector" {
+            d.fleet_cloak_reveal = o.ticks("specialValue");
+        }
         d.damage = o.fixed("damageBase");
         ordnance_base(&mut o, &mut d.base);
         let loss = crate::def::OrdnanceCrewLoss {
@@ -309,6 +419,18 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             // SIM-30: read from data (A2 colonizer pod ordnance: 100 and 150).
             let party_size = o.num("partySize").filter(|n| *n >= 0.0).unwrap_or(100.0);
             d.colonize = Some(crate::def::ColonizePodDef { party_size: Fixed::from_f64(party_size), orbit_range: o.fixed("orbitRange") });
+        }
+        if profile == crate::Profile::Sta2Classic && !a1_compat && ord_class.as_deref() == Some("colonybm") {
+            let seconds = o.num("transferTime").filter(|&value| value > 0.0).unwrap_or(4.0);
+            let amount = ord.i64("transferAmount").unwrap_or(100).clamp(1, 1_000_000) as u32;
+            let transfer_ticks = sta_core::seconds_to_ticks(seconds).max(1);
+            let duration = own_duration.unwrap_or_else(|| o.ticks("lifespan"));
+            let energy_cost = if odf.raw("specialEnergyCost").is_some() {
+                d.energy_cost
+            } else {
+                o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100))
+            };
+            d.colonize_beam = Some(crate::def::ColonizeBeamDef { amount, transfer_ticks, duration, energy_cost });
         }
         d.damage_variance = o.fixed("damageVariance");
         d.fx = o.text("shotGeometry").or_else(|| o.text("sprite"));
@@ -357,6 +479,34 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         if d.a1_special.is_none() {
             d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, &file, warnings);
+            if profile == crate::Profile::FleetOps4 && d.base.special == Some(true) {
+                let mut launch = Reader { odf, file: &file, warnings };
+                d.a2_special = fleet_special(&mut launch, &own).or(d.a2_special);
+                if d.ground_ordnance.is_some() && let Some(ord) = ordnance {
+                    d.a2_special = Some(A2SpecialDef {
+                        target: A2Target::Point,
+                        effect: A2Effect::FleetOps(crate::def::FleetSpecial {
+                            kind: crate::def::FleetSpecialKind::TerrainArtillery,
+                            cost: crate::resources::KEYS.map(|key| launch.fixed(&format!("{key}Cost"))),
+                            crew_cost: launch.fixed("crewCost"),
+                        }),
+                        duration: 0, flight: ord.f32("lifeSpan").map_or(0, |t| sta_core::seconds_to_ticks(f64::from(t))),
+                        max_targets: 1, hit_condition: 0, projectile: true,
+                    });
+                }
+                if let Some(rule) = d.a2_special.as_mut().filter(|rule| matches!(rule.effect,
+                    A2Effect::FleetOps(crate::def::FleetSpecial { kind: crate::def::FleetSpecialKind::Sabotage { .. }, .. })))
+                {
+                    rule.projectile = ordnance.is_some() && kind == WeaponKind::Projectile;
+                    rule.flight = d.duration;
+                }
+                if matches!(d.a2_special.map(|rule| rule.effect), Some(A2Effect::RestoreShields(_)))
+                    && let Some(odf) = ordnance && let Some(amount) = odf.f32("shieldAmount")
+                    && let Some(rule) = &mut d.a2_special
+                {
+                    rule.effect = A2Effect::RestoreShields(Fixed::from_f64(f64::from(amount.max(0.0))));
+                }
+            }
             if let Some(special) = d.a2_special.filter(|s| s.effect.sustained_beam()) {
                 d.kind = WeaponKind::Beam;
                 d.duration = special.flight;
@@ -400,6 +550,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         if (d.a1_special.is_some() || d.a2_special.is_some())
             && odf.raw("specialEnergyCost").is_none()
+            && !matches!(d.a2_special.map(|rule| rule.effect), Some(A2Effect::FleetOps(_)))
             && let Some(ord) = ordnance
         {
             let mut o = Reader { odf: ord, file: &file, warnings };
@@ -407,6 +558,37 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
     }
     (d, arc)
+}
+
+fn fleet_special(r: &mut Reader, class: &str) -> Option<A2SpecialDef> {
+    use crate::def::{FleetSpecial, FleetSpecialKind as Kind};
+    let default = |r: &mut Reader, key, value| r.num(key).map_or_else(|| Fixed::from_f64(value), Fixed::from_f64);
+    let (kind, target, duration) = match class {
+        "sleeperagent" => (Kind::Sleeper { award_xp: r.flag("ownerGainsXP").unwrap_or(false) }, A2Target::Immediate,
+            r.num("duration").map_or(sta_core::TICK_HZ as u64, sta_core::seconds_to_ticks)),
+        "agentsaboteur" => (Kind::Sabotage { probability: default(r, "destructionProbability", 1.0),
+            award_xp: r.flag("ownerGainsXP").unwrap_or(false) }, A2Target::Immediate, 0),
+        "ramweapon" => (Kind::Ram { probability: default(r, "successChance", 1.0) }, A2Target::Entity, 0),
+        "detectorweapon" => {
+            let mut color = r.odf.list("MarkColor").into_iter().map(|value| value.parse::<f64>().ok()
+                .filter(|value| value.is_finite()).map_or(Fixed::ONE, |value| Fixed::from_f64(value.clamp(0.0, 1.0))));
+            let color = std::array::from_fn(|_| color.next().unwrap_or(Fixed::ONE));
+            (Kind::Detector { radius: default(r, "MarkRadius", 20.0), shrink: default(r, "MarkShrink", 0.05), color },
+                A2Target::Immediate, r.num("MarkTime").map_or(5 * sta_core::TICK_HZ as u64, sta_core::seconds_to_ticks))
+        }
+        "repairweapon" => (Kind::Repair, A2Target::Immediate, r.ticks("standbyTime")),
+        "cloakingdevicecontrol" => (Kind::CloakControl(fleet_cloak(r)), A2Target::Immediate, 0),
+        _ => return None,
+    };
+    let cost = crate::resources::KEYS.map(|key| r.fixed(&format!("{key}Cost")));
+    Some(A2SpecialDef { target, effect: A2Effect::FleetOps(FleetSpecial { kind, cost, crew_cost: r.fixed("crewCost") }),
+        duration, flight: 0, max_targets: 1, hit_condition: 0, projectile: false })
+}
+
+fn fleet_cloak(r: &mut Reader) -> crate::def::FleetCloak {
+    crate::def::FleetCloak { initial: r.flag("initialCloak").unwrap_or(false), phase: r.flag("phaseCloak").unwrap_or(false),
+        disable_shields: r.flag("disableShield").unwrap_or(true), shield_delay: r.ticks("decloakShieldDelay"),
+        disable_weapons: r.flag("disableWeapons").unwrap_or(true), drain: r.fixed("energyDrainRate") }
 }
 
 fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, file: &str, warnings: &mut Vec<Warning>) -> Option<A2SpecialDef> {
@@ -502,7 +684,9 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::Plasma if !a1 => {
                 // The ordnance initializer adds disableTime to the caster's
                 // weapon timer. disableWeapon is the one-based weapon slot.
-                // Read from the executable, static.
+                // The Armada I executable reads neither key, so its plasma
+                // cannon only does ordnance damage. Read from the
+                // executables, static.
                 let mount = ord.i64("disableWeapon").and_then(|n| u32::try_from(n).ok())
                     .and_then(|n| n.checked_sub(1));
                 let delay = o.ticks("disableTime");
@@ -549,7 +733,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
             | A2Effect::TranswarpGate | A2Effect::TranswarpDrive | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
-            | A2Effect::HoloGenerator | A2Effect::Stock(_) => {}
+            | A2Effect::HoloGenerator | A2Effect::Stock(_) | A2Effect::FleetOps(_) => {}
         }
     }
     if matches!(effect, A2Effect::Stock(crate::stock_special::StockSpecial::Beam { .. })) {
@@ -754,6 +938,28 @@ mod look_tests {
     }
 
     #[test]
+    fn the_shot_geometry_is_kept_apart_from_the_sprite() {
+        let l = look("antimine", "shotGeometry = \"mine.sod\"\nSprite = \"sp\"\n");
+        assert_eq!((l.geometry.as_deref(), l.sprite.as_deref()), (Some("mine.sod"), Some("sp")));
+        assert_eq!(look("antimine", "Sprite = \"sp\"\n").geometry, None);
+        // An included base file's model reaches the ordnance; the ordnance's own key overrides it.
+        let files = |name: &str| match name.trim_end_matches(".odf") {
+            "w" => Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned()),
+            "base" => Some("shotGeometry = \"base.sod\"\n".to_owned()),
+            "o" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\n".to_owned()),
+            "o2" => Some("#include \"base.odf\"\nclassLabel = \"temporal\"\nshotGeometry = \"own.sod\"\n".to_owned()),
+            _ => None,
+        };
+        let w = sta_odf::resolve("w", &mut |n| files(n)).unwrap();
+        let geometry = |ord: &str| {
+            let o = sta_odf::resolve(ord, &mut |n| files(n)).unwrap();
+            weapon_def("w", &w, Some(&o), &mut Vec::new()).0.look.geometry
+        };
+        assert_eq!(geometry("o").as_deref(), Some("base.sod"));
+        assert_eq!(geometry("o2").as_deref(), Some("own.sod"));
+    }
+
+    #[test]
     fn beam_classes_default_the_travel_time_fraction() {
         assert_eq!(look("phaser", "").travel_time_fraction, Some(0.1));
         assert_eq!(look("pdlbeam", "travelTimeFraction = 0.01\n").travel_time_fraction, Some(0.01));
@@ -801,6 +1007,21 @@ mod look_tests {
     }
 
     #[test]
+    fn stock_colony_beam_leaves_the_existing_weapon_fields_for_legacy_snapshots() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"launcher\"\n".to_owned())).unwrap();
+        let ordnance = sta_odf::resolve("beam", &mut |_| Some(
+            "classLabel = \"colonybm\"\nlifeSpan = 3\ntransferTime = 2\ntransferAmount = 80\nspecialEnergyCost = 40\n".to_owned()
+        )).unwrap();
+        let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+        let stock = read(crate::Profile::Sta2Classic);
+        let roots = read(crate::Profile::Fo4);
+        let beam = stock.colonize_beam.unwrap();
+        assert_eq!((beam.amount, beam.transfer_ticks, beam.duration, beam.energy_cost), (80, 60, 90, Fixed::from_int(40)));
+        assert_eq!((stock.kind, stock.duration, stock.energy_cost), (roots.kind, roots.duration, roots.energy_cost));
+        assert!(roots.colonize_beam.is_none());
+    }
+
+    #[test]
     fn shared_area_special_reads_ordnance_cost_and_effect_in_both_games() {
         let launcher = sta_odf::resolve("gmyotron", &mut |_| Some(
             "classLabel = \"areamissile\"\nspecial = 1\nordName = \"myotron\"\nmaxTargets = 4\nhitCondition = 2\nrange = 400\n".to_owned()
@@ -809,7 +1030,7 @@ mod look_tests {
             "classLabel = \"myotron\"\nspecialEnergyCost = 1000\nspecialValue = 15\nlifeSpan = 10\n".to_owned()
         )).unwrap();
         let mut warnings = Vec::new();
-        let a2 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), false, true, &mut warnings).0;
+        let a2 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta2Classic, false, &mut warnings).0;
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(a2.energy_cost, Fixed::from_int(1000));
         assert_eq!(a2.a1_special, None);
@@ -822,7 +1043,7 @@ mod look_tests {
             hit_condition: 2,
             projectile: true,
         }));
-        let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), true, false, &mut Vec::new()).0;
+        let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
         assert_eq!(a1.a2_special, a2.a2_special);
         assert_eq!(a1.energy_cost, a2.energy_cost);
     }
@@ -836,7 +1057,8 @@ mod look_tests {
             "classLabel = \"micro\"\nspecialEnergyDelay = 4\nspecialEnergyDrainRate = 40\nDrainTime = 5\nDrainRate = 100\naffectedSystem = 7\n".to_owned()
         )).unwrap();
         for (a1, seconds, system, rate) in [(true, 4.0, 9, 10), (false, 5.0, 7, 20)] {
-            let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), a1, !a1, &mut Vec::new());
+            let profile = if a1 { crate::Profile::Sta1Classic } else { crate::Profile::Sta2Classic };
+            let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new());
             let rule = weapon.a2_special.unwrap();
             assert_eq!(rule.duration, sta_core::seconds_to_ticks(seconds));
             assert_eq!(rule.effect, A2Effect::MicroDrain { system, per_second: Fixed::from_int(rate) });
@@ -851,8 +1073,22 @@ mod look_tests {
         let ordnance = sta_odf::resolve("wcover", &mut |_| Some(
             "classLabel = \"warpcoreoverload\"\nspecialEnergyCost = 600\nspecialValue = 25\n".to_owned()
         )).unwrap();
-        let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), false, true, &mut Vec::new()).0;
+        let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), crate::Profile::Sta2Classic, false, &mut Vec::new()).0;
         assert_eq!(weapon.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload));
         assert_eq!(weapon.energy_cost, Fixed::from_int(600));
+    }
+
+    #[test]
+    fn only_armada_ii_plasma_cannons_delay_a_caster_weapon() {
+        let launch = sta_odf::resolve("w", &mut |_| Some(
+            "classLabel = \"launcher\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n".to_owned()
+        )).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some(
+            "classLabel = \"plasmacannon\"\ndisableWeapon = 2\ndisableTime = 3\n".to_owned()
+        )).unwrap();
+        let effect = |profile| weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
+            .0.a2_special.map(|s| s.effect);
+        assert_eq!(effect(crate::Profile::Sta2Classic), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
+        assert_eq!(effect(crate::Profile::Sta1Classic), Some(A2Effect::Plasma));
     }
 }

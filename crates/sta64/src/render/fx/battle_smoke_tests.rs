@@ -291,7 +291,7 @@ impl Battle {
         for (id, from, until) in [(1u32, at::FIRE, at::TORPEDO_HIT), (2, at::SECOND_TORPEDO, at::SECOND_TORPEDO_ENDS)] {
             if (from..until).contains(&tick) {
                 let z = (tick - from) as f64 * 25.0;
-                rows.push(ShotRow { id, shooter: EntityId(1), weapon: self.torpedo, target: EntityId(2), pos: sta_sim::Vec3 { x: fx(0.0), y: Fixed::ZERO, z: fx(z) }, heading: (Fixed::ZERO, Fixed::ONE) });
+                rows.push(ShotRow { id, shooter: EntityId(1), weapon: self.torpedo, target: EntityId(2), pos: sta_sim::Vec3 { x: fx(0.0), y: Fixed::ZERO, z: fx(z) }, heading: (Fixed::ZERO, Fixed::ONE), heading_y: Fixed::ZERO });
             }
         }
         v.shot_rows = rows;
@@ -343,7 +343,7 @@ fn timeline(db: &ContentDb) -> String {
         format!("{{ at: {}, event: {{ ShieldsDown: {{ id: 2, facing: 0 }} }} }},", at::SHIELDS_DOWN),
         format!("{{ at: {}, event: {{ Dying: {{ id: 3, by: 1 }} }} }},", at::DYING),
         // The removal by weapons: the scripted source's own removal names no killer, this event does (the hull pieces).
-        format!("{{ at: {}, event: {{ Destroyed: {{ id: 3, by: 1 }} }} }},", at::DESTROYED),
+        format!("{{ at: {}, event: {{ Destroyed: {{ id: 3, by: 1, cause: \"Exploded\" }} }} }},", at::DESTROYED),
     ]
     .concat();
     format!(

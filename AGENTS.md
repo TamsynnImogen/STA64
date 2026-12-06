@@ -227,6 +227,16 @@ issue and PR (`Implements D7`). Do not add a feature the "Not in v1" list
 excludes. If a decision is wrong or blocks you, comment on your issue and
 stop; changing a decision is a PR to that file approved by Tammy and Cedric.
 
+## Modder's handbook
+
+[docs/handbook/](docs/handbook/README.md) is the modder-facing site (Astro Starlight, GitHub Pages).
+
+- A change that affects what modders can do or how (file formats, keys, loading, the Lua API, HUD or menu config, ADR 0004 decisions) updates the matching page under `docs/handbook/src/content/docs/` in the same PR.
+- Pages list the code they document in `sources:` frontmatter: `grep -rn "<path you changed>" docs/handbook/src/content/docs`.
+- A new modding surface gets a page, or a stub with a TODO line.
+- Data-driven reference tables are edited at their data source (for example `docs/data/odf_keys.csv`), not in the page.
+- Clean-room rules apply to the handbook: no stock names, values, counts or lookup names; examples use invented names.
+
 ## Research and game files
 
 Recorded as [ADR 0003](docs/adr/0003-clean-room-content-policy.md); the rules below are the operative wording.

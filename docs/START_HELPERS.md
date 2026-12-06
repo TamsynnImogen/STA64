@@ -1,8 +1,16 @@
 # Start helpers: hidden pods and faction objects
 
-Playtest report (Cedric, 2026-11-12, Roots with the Fleet Ops HUD, Federation):
-grey squares round the start that can be selected, named "AI Pod",
-"Species 8472 Starting Pod" and "Federation Faction" (hull 100, shields 100).
+Status: the hiding and the lifecycle are implemented. Hidden units are not
+selectable and not in any player's visible set (`EntityKind::hidden`, sim
+view); `invalidAsTarget` units are skipped by automatic targeting
+(`sta_sim/src/combat/targeting.rs`, `weapons.rs`); the start-helper lifecycle
+(expiry, instant replacement) is SIM-28, `crates/sta_sim/src/start_effects.rs`.
+Still open: the unit-cap pods with `requiredOfficers` are not run, and what the
+originals do with these objects at run time is not measured.
+
+Playtest report (2026-11-12, Roots with the Fleet Ops HUD): grey squares round
+the start that could be selected, named after the engine's helper pods and the
+race's faction object.
 
 ## Where they come from
 
@@ -10,11 +18,11 @@ Evidence grade: read from data (Roots, FO 4.0, FO 3.x, Dominion War, stock A2,
 STA2 Classic and Armada I race ODFs; the per-ODF survey is kept outside the
 repository).
 
-Roots' race ODFs list engine helpers among their `standardUnits` (`all_ai_pod`,
-`all_start` or a race's own start pod, and a `<race>_effectsS` faction object).
-FO 4.0, FO 3.x and Dominion War list at least their `<race>_effectsS`. Stock
-A2, STA2 Classic and Armada I list none. `all_start` is every race's generic
-start pod, not a Species 8472 unit, although it keeps that unit's display name.
+Roots' race ODFs list engine helpers among their `standardUnits` (an AI pod,
+a generic or race-specific start pod, and a per-race faction object). FO 4.0,
+FO 3.x and Dominion War list at least the faction object. Stock A2, STA2
+Classic and Armada I list none. The generic start pod is every race's, although
+it keeps one race's display name.
 
 Before #375 (UI-18 follow-up, merged 2026-11-12: "honour authored craft
 names, HUD colours and standard starts") `Races::loadout` kept only craft and
@@ -55,27 +63,28 @@ still draws everything. The helpers stay in `WorldView::units` and in the sim:
 missions find them by id (though `canPlayerSee` / `A2.IsVisibleToTeam` now
 answer false for them; what the original answers is unmeasured), the sim's
 tech tree counts them, and the skirmish AI takes its own units from `units`
-so their tech-tree role (Roots `tech1.tt`: `fbase.odf 1 fed_effectsS.odf`)
+so their tech-tree role (a starbase that requires the faction object)
 holds for it too. Sim state, digest and snapshot are unchanged; AI decisions
 on installed FO/Roots/DW content can change, because enemy helpers left the
 AI's visible set (an AI could target an invincible enemy pod before).
 
-`hidden = 1` is not "never drawn" in general: FO/DW effects such as
-`effect_missilestormL` (`u_ball_obj`, model `effect_mstorm`) are hidden and
-clearly visual. None reach the sim yet (only replace/spawn weapons create
-them). When SIM-28 lands, drawing should follow the object's model and
-class, and `hidden` keep meaning "not selectable, not on the minimap".
+`hidden = 1` is not "never drawn" in general: some FO/DW effect objects are
+hidden and clearly visual. Drawing should follow the object's model and class,
+and `hidden` keep meaning "not selectable, not on the minimap".
 
-Not handled here: the sim does not read `invalidAsTarget`, so ships can still
-auto-fire at an enemy helper near its base.
+`invalidAsTarget` is read: units that have it are never picked by automatic
+targeting. An explicit attack order on one is not refused (unmeasured).
 
-## Left for SIM-28 (needs SIM-27, unmerged)
+## SIM-28: what is and is not done
 
-`autoExpireTime`, instant replace weapons (`replacementInstantPlayer/AI/
-Derelict`, `replacementInstantDelay`, `replacementMode`, conditions, random
-weights, `requiredOfficers`), `lifeTimer` of `u_ball_obj` effects, the moon
-reveal, and the 8472 starting ships spawned by `8472start` (a Species 8472
-seat today starts without its corvette and active/passive ships).
+Done (`start_effects.rs`): `autoExpireTime` / `lifeTimer` expiry of hidden
+objects and instant replace weapons (`replacementInstantPlayer/AI/Derelict`,
+`replacementInstantDelay`, `replacementMode`, conditions, random weights).
+
+Not done: weapons with `requiredOfficers` (listed as unsupported; removing the
+faction object would drop a tech-tree requirement and what the original does
+is not measured), the moon reveal, and the extra starting ships some races
+spawn through a start helper (such a seat starts without them today).
 
 What the originals do with these objects at run time is not measured; the
 measurement plan is kept outside the repository.

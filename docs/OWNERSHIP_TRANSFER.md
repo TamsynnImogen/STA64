@@ -1,5 +1,7 @@
 # Deterministic ownership transfer (SIM-19)
 
+Status: implemented in `crates/sta_sim/src/ownership.rs` and `production/transfer.rs`; the completion contract below is what the code does. Open: research attachments (pods that move with a captured station), colony capture and population, ownership weapon hooks beyond `team_change_weapons`, and full native victory parity. The sections after the completion contract are the incremental design history; where they disagree with it, it wins.
+
 ## Completion contract (current represented state)
 
 This section supersedes the incremental guards below. It is the implementation
@@ -36,7 +38,7 @@ contract recorded before the completion pass changes Core.
   a craft: it has no crew, cannot be boarded, and is deleted with its rig when the rig
   changes owner. Core's weld child is the same unfinished station. What the old owner
   gets back follows the producer's pay mode (deferred: the item in progress is
-  forfeited; pay on queue, Roots `queueInstantDeduct = 1`: queued items are refunded to
+  forfeited; pay on queue, as Roots' per-producer key sets it: queued items are refunded to
   the old owner), as the bullets above say. The research attachments (pods that move
   with a captured station) need a pod entity model and stay out until that exists.
 - An accepted configured-seat loss of a Craft/Station is an elimination candidate at
@@ -57,6 +59,9 @@ dedicated content tests for the crew contribution; `sta_sim/src/{world,ownership
 lib,victory}.rs`, production/economy helpers and dedicated ownership tests; and
 the narrow client context/HUD mining and producer eligibility checks. No native
 data, dependency, Lua wrapper, new resource slot or platform branch is added.
+A planet that colonization or an empty population hands over (SIM-30) does not
+keep its former owner as the perceived one, unlike a plain transfer (#1437).
+
 Colonization, population/crew recruitment, orbital mining, multi-resource nodes,
 research attachments and ownership weapon hooks are not currently represented;
 they must remain visible limitations rather than fabricated transfer effects.
@@ -76,9 +81,8 @@ are superseded by the completion contract.
 The source-audit and implementation proposal was recorded before core edits
 in merged #257. The cargo prerequisite is merged in #258.
 At audit time, `Edit::Team` existed but `Sim::apply_edit` rejected it. The longer installed A2
-mission probe records rejected transfers in Invasion at tick 1440 and The
-Cavalry at tick 720. `Entity.player = ...` already queues that edit; adding an
-A2.SetRealTeam wrapper alone would conceal the missing simulation operation.
+mission probe recorded rejected transfers in two stock missions. `Entity.player = ...` already queues that edit; adding a
+team-change wrapper alone would conceal the missing simulation operation.
 LUA-05 remains incomplete; its existence-query milestone is in PR #254.
 
 Implement one simulation operation used by desktop, Android, missions, bench,
@@ -89,7 +93,7 @@ assimilation weapons or the entire native capture system by implication.
 
 ## Source evidence
 
-The owned, pinned A2 reference shows that SetRealTeam dispatches a virtual
+The owned, pinned A2 reference shows that the real-team setter dispatches a virtual
 ownership swap on a live object. The ordinary swap clears old-team state,
 sets the new team through class-specific methods, then issues the same stop
 command used by the native Stop wrapper. This also happens for a same-team
@@ -99,12 +103,12 @@ Observed class-specific work includes AI fleet/formation removal, old/new
 team and technology accounting, producer build-queue cleanup, construction
 rig cleanup of an in-progress child, and shipyard launch/rally cleanup.
 Research stations also propagate a swap to attached research objects.
-SetPerceivedTeam is a distinct operation. These findings establish work that
+Setting the perceived team is a distinct operation. These findings establish work that
 must be considered; they do not establish every refund, timing or side effect.
 No native addresses, layouts, assembly or game assets belong in this document.
 
 The original GOG A1 executable is the primary A1 reference. Its named
-SetRealTeam and GetDilithiumOnFreighter exports are available for the remaining
+team-setter and cargo-getter exports are available for the remaining
 cross-profile checks; A2 findings must not silently become A1 or FO defaults.
 
 The owned A2FOExtensions A2FOTeamChangeWeapons module observes completed native
@@ -244,9 +248,9 @@ assignment or queued command shapes:
   including multiple transfers within a command batch and neutral ownership.
 - Same-build replay event/digest equality, snapshots continuing mid-activity,
   explicit old-version acceptance/rejection, and stable old wire tags.
-- The existing installed Invasion and Cavalry cases no longer reject Team
-  while their other diagnostics remain visible. Blockade.forceOntoMap is a
-  separate missing capability and must not be hidden by this work.
+- The installed mission cases that used to reject Team no longer do, while
+  their other diagnostics remain visible. A separate missing script
+  capability must not be hidden by this work.
 
 Run focused tests, shared regressions, strict Clippy and the required workspace
 check with the repository's low-priority/two-job policy. Request the full OS
@@ -298,16 +302,15 @@ until their remaining gates are met.
 
 ## Guarded-stage installed probe evidence
 
-The optional 1800-tick startup sweep on guarded-stage source e9f55fe reaches
-all 36 external ports and resolves all 36 installed maps without packaging
-failures. It still fails overall with two diagnostics: Blockade's existing
-forceOntoMap Lua error and Invasion's Team request at tick 1440. The Cavalry's
-previous tick-720 Team rejection is absent. This is startup/command evidence,
+The optional 1800-tick startup sweep on the guarded-stage source reached
+every external port and resolved every installed map without packaging
+failures. It still failed overall with two diagnostics: one existing Lua error
+and one Team request. The other mission's earlier Team rejection was absent. This is startup/command evidence,
 not campaign completion, native runtime acceptance or working AIP behavior.
 
-The rejected Invasion target is the Regula III planet. The after-step
-diagnostic identifies pb_clssh with class planet, Resource kind, neutral
-owner, full positive hull, no construction progress and resource metadata 0.
+The rejected target was a planet. The after-step diagnostic identified it
+with class planet, Resource kind, neutral owner, full positive hull, no
+construction progress and resource metadata 0.
 The current model represents it as a neutral deposit. Do not bypass the
 resource guards for this map or ODF. Distinguishing colonizable worlds and
 colony ownership from neutral deposits needs its own native-backed model;
@@ -464,7 +467,7 @@ is inferred from static paths.
 
 A2FOExtensions supplies another distinct layer: its producer-event subscriber
 credits four additional currencies on cancellation/deletion/clear events.
-Those are Tritanium, Supply, Credits and Collective Connections, not the four
+Those are four extension-defined currencies, not the four
 stock resource slots modeled by the current Economy. Do not reinterpret its
 event-description comments as stock monetary credits. This stage neither
 implements that additional ledger nor silently drops a positive unsupported
@@ -534,9 +537,8 @@ ARM64 checks. An APK artifact remains separate from Waydroid/device acceptance.
 
 ### Implementation checks
 
-Eight new active-queue tests pass. The complete ownership focus reports 26
-passes, and six shared crate suites report 565 passes, zero failures and ten
-ignored tests. Existing install-gated early returns are not installed-game
+The new active-queue tests pass, as do the complete ownership focus and the
+shared crate suites. Existing install-gated early returns are not installed-game
 validation. The genuine original v8 mining fixture retains its baseline
 continuation. Tests cover real multi-job queues and both charging modes at
 zero, partial and pre-completion times, exact four-currency accounting,

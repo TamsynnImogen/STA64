@@ -51,15 +51,6 @@ impl MissionSwitches {
         *self == Self::default()
     }
 
-    pub(crate) fn set(&mut self, which: MissionSwitch, on: bool) {
-        match which {
-            MissionSwitch::AllowWarp => self.allow_warp = on,
-            MissionSwitch::CollisionPrevention => self.collision_prevention = on,
-            MissionSwitch::ObstacleAvoidance => self.obstacle_avoidance = on,
-            MissionSwitch::PathPlanning => self.path_planning = Some(on),
-        }
-    }
-
     /// Nothing is hashed at the default.
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         if self.is_default() {
@@ -103,7 +94,14 @@ impl SwitchesRec {
 impl Sim {
     /// `Edit::MissionSwitch`: always accepted.
     pub(crate) fn edit_mission_switch(&mut self, which: MissionSwitch, on: bool) -> bool {
-        self.mission_switches.set(which, on);
+        match which {
+            MissionSwitch::AllowWarp => self.mission_switches.allow_warp = on,
+            MissionSwitch::CollisionPrevention => self.mission_switches.collision_prevention = on,
+            MissionSwitch::ObstacleAvoidance => self.mission_switches.obstacle_avoidance = on,
+            MissionSwitch::PathPlanning => self.mission_switches.path_planning = Some(on),
+            MissionSwitch::FerengiTrade => self.ferengi.policy.can_trade = on,
+            MissionSwitch::FerengiSteal => self.ferengi.policy.can_steal = on,
+        }
         true
     }
 

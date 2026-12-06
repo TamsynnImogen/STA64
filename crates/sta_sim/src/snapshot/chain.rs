@@ -24,9 +24,46 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns (header plus forty-four records).
-pub(super) const LEN: usize = 45;
+/// Number of segments [`split`] returns, including the header.
+pub(super) const LEN: usize = 76;
 pub(super) const GROUPS: usize = 41;
+pub(super) const IDLE_SEATS: usize = 45;
+pub(super) const REGION_STATES: usize = 46;
+pub(super) const WORMHOLE_TRANSIT: usize = 47;
+pub(super) const LATINUM_TRADED: usize = 48;
+pub(super) const BELTS: usize = 49;
+pub(crate) const DIRECTORS_CUT: usize = 34;
+pub(crate) const MOVE_MODE: usize = 35;
+pub(crate) const BEAMS: usize = 36;
+pub(crate) const DYING: usize = 37;
+pub(crate) const WARP_RAMP: usize = 38;
+pub(crate) const WARP_ALLOWED: usize = 39;
+pub(crate) const FLIGHTS: usize = 40;
+pub(crate) const UPGRADED_ORDNANCE: usize = 42;
+pub(crate) const ALERT_AIM: usize = 43;
+pub(crate) const WORMHOLE_LINKS: usize = 44;
+pub(crate) const REPAIR_MOTIONS: usize = 50;
+pub(crate) const SCRIPT_PAUSE: usize = 52;
+pub(crate) const RANKS: usize = 54;
+pub(crate) const FLEET_OPS: usize = 55;
+pub(crate) const FLEET_MATCH: usize = 56;
+pub(crate) const AMMUNITION: usize = 57;
+pub(crate) const WORMHOLE_DELETE: usize = 58;
+pub(crate) const WORMHOLE_EXPIRY: usize = 59;
+pub(crate) const WORMHOLE_STUFF: usize = 60;
+pub(crate) const COLONY_FLIGHTS: usize = 61;
+pub(crate) const FERENGI_POLICY: usize = 62;
+pub(crate) const COLLECT_LATINUM: usize = 63;
+pub(crate) const CAPTURE_FLAG: usize = 64;
+pub(crate) const PLANET_MAJORITY: usize = 65;
+pub(crate) const DEFEND_PLANET: usize = 66;
+pub(crate) const ASSAULT: usize = 67;
+pub(crate) const TRADE_DISPLAY: usize = 68;
+pub(crate) const A1_DAMAGE_REMAINDERS: usize = 71;
+pub(crate) const BLACK_HOLE_DRIFT: usize = 72;
+pub(crate) const STOCK_MINE_FLIGHT: usize = 73;
+pub(crate) const MISSILE_HEADING_Y: usize = 74;
+pub(crate) const DILITHIUM_CAPS: usize = 75;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -35,7 +72,7 @@ fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>)
 }
 
 /// The header, then each record's bytes in file order.
-pub(super) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut out = vec![bytes[..HEADER].to_vec()];
     let mut rest = &bytes[HEADER..];
     cut::<Provenance>(&mut rest, &mut out);
@@ -82,6 +119,37 @@ pub(super) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<u32>(&mut rest, &mut out);
     cut::<AlertAimRec>(&mut rest, &mut out);
     cut::<crate::wormholes::links::WormholeLinksRec>(&mut rest, &mut out);
+    cut::<Vec<PlayerId>>(&mut rest, &mut out);
+    cut::<crate::regions::state::RegionStatesRec>(&mut rest, &mut out);
+    cut::<crate::wormholes::transit::TransitsRec>(&mut rest, &mut out);
+    cut::<crate::economy::trade::LatinumTradedRec>(&mut rest, &mut out);
+    cut::<crate::belts::BeltsRec>(&mut rest, &mut out);
+    cut::<crate::repair::DockMotionsRec>(&mut rest, &mut out);
+    cut::<CommandPolicyRec>(&mut rest, &mut out);
+    cut::<(bool, u64, Vec<crate::command::Command>)>(&mut rest, &mut out);
+    cut::<AlphaParityRec>(&mut rest, &mut out);
+    cut::<crate::ranks::RankProgressRec>(&mut rest, &mut out);
+    cut::<FleetOpsRec>(&mut rest, &mut out);
+    cut::<crate::fleet_ops4::MatchState>(&mut rest, &mut out);
+    cut::<crate::combat::ammunition::Record>(&mut rest, &mut out);
+    cut::<Vec<EntityId>>(&mut rest, &mut out);
+    cut::<Vec<EntityId>>(&mut rest, &mut out);
+    cut::<Vec<crate::wormholes::transit::StuffedCraft>>(&mut rest, &mut out);
+    cut::<crate::colony::Flights>(&mut rest, &mut out);
+    cut::<crate::ferengi::Policy>(&mut rest, &mut out);
+    cut::<Option<crate::victory::CollectLatinum>>(&mut rest, &mut out);
+    cut::<Vec<crate::capture_flag::Flag>>(&mut rest, &mut out);
+    cut::<Option<crate::victory::PlanetMajority>>(&mut rest, &mut out);
+    cut::<Vec<(PlayerId, Option<EntityId>)>>(&mut rest, &mut out);
+    cut::<Option<crate::victory::Assault>>(&mut rest, &mut out);
+    cut::<crate::economy::trade::TradeDisplayRec>(&mut rest, &mut out);
+    cut::<Vec<String>>(&mut rest, &mut out);
+    cut::<crate::specials::automatic::Record>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, Vec3)>>(&mut rest, &mut out);
+    cut::<Vec<(u64, crate::specials::a1::MineMotion)>>(&mut rest, &mut out);
+    cut::<Vec<(u32, Fixed)>>(&mut rest, &mut out);
+    cut::<Vec<(PlayerId, Fixed)>>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out
@@ -96,15 +164,22 @@ pub(super) fn enc<T: Serialize>(record: &T) -> Vec<u8> {
 }
 
 /// `bytes` with record `index` replaced.
-pub(super) fn with(bytes: &[u8], index: usize, record: Vec<u8>) -> Vec<u8> {
+pub(crate) fn with(bytes: &[u8], index: usize, record: Vec<u8>) -> Vec<u8> {
     let mut segments = split(bytes);
     segments[index] = record;
     join(&segments)
 }
 
 /// `bytes` cut before record `index`.
-pub(super) fn before(bytes: &[u8], index: usize) -> Vec<u8> {
+pub(crate) fn before(bytes: &[u8], index: usize) -> Vec<u8> {
     join(&split(bytes)[..index])
+}
+
+/// The same snapshot prefix written before the given record existed.
+pub(crate) fn legacy(bytes: &[u8], index: usize, format: u16) -> Vec<u8> {
+    let mut out = before(bytes, index);
+    out[4..6].copy_from_slice(&format.to_le_bytes());
+    out
 }
 
 /// The error text of a rejected load.

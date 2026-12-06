@@ -1,30 +1,40 @@
 # Map confinement and off-map mission control (SIM-22)
 
+Status: **implemented** (SIM-22). Map confinement is enforced in the shared
+simulation: geometry in `crates/sta_sim/src/boundary.rs`, per-actor flag state
+and policy in `boundary/state.rs`, the privileged `Edit::ForceOntoMap`
+command, movement, kinematics and avoidance hooks in `movement.rs`,
+`kinematics.rs` and `avoid.rs`, a saved boundary record in the snapshot and a
+digest term; content rules (`STA64_mapConfinement*` ODF keys, class-family
+tables) in `crates/sta_content/src/confinement.rs`; and the Lua side
+(`Entity.forceOntoMap`, the `SetForceOntoMap` control) in `crates/sta_mission/src/api`.
+Confinement stays off for native definitions unless authored. The text below is
+the audit record and the contracts it was built to; where it says "proposed",
+"not implemented" or names a snapshot version, the code has moved on (the
+snapshot format number is now `snapshot::FORMAT_VERSION`).
+
 ## Status and trigger
 
-This is a staged proposal and native-audit record for issue #287. The first
-implementation stage is the pure geometry operation specified below. Entity
-state, new edits, defaults, movement integration and the Lua property remain
-gated on their separate policy decisions. Deliver the integrated simulation
-seam before its LUA-05 adapter; pure geometry alone does not fix Blockade.
+This is the native-audit record and first-stage contract for issue #287. It
+began as a staged proposal; all stages are now implemented (see the status
+below). Stage 1 is the pure geometry operation specified further down; entity
+state, the edit, defaults, movement integration and the Lua property followed
+under [MAP_CONFINEMENT_INTEGRATION.md](MAP_CONFINEMENT_INTEGRATION.md) and
+[MAP_CONFINEMENT_CORE.md](MAP_CONFINEMENT_CORE.md).
 
-The next proposed state/authoring/movement/persistence contract is in
-[MAP_CONFINEMENT_INTEGRATION.md](MAP_CONFINEMENT_INTEGRATION.md). Its remaining
-gates precede any entity integration or source freeze.
-
-The longer installed campaign probe fails on Blockade's unsupported
-Entity.forceOntoMap property. The external port has five true assignments and
-one false assignment, alongside real orders. A fake property that only stores
-a Lua boolean would hide the error without implementing its effects. The
-30-tick startup sweep passing does not resolve this later failure.
+A stock campaign mission assigns the Lua property `Entity.forceOntoMap` to
+real units alongside real orders. A fake property that only stores a Lua
+boolean would hide the missing effects, which is why the setter and the
+movement rules were built together.
 
 Keep one shared simulation for desktop and Android. Preserve the December 2026
 desktop alpha priority; this proposal adds no release gate or completion date.
 No reference executable, extension project or original game data is modified.
 
-## Implemented source baseline
+## Source baseline at the time of the audit
 
-MapDef holds bounds; Sim stores them as setup metadata and uses them for build
+(Superseded: movement now enforces the bounds, the Lua setter exists, and
+there is a saved boundary record.) MapDef holds bounds; Sim stores them as setup metadata and uses them for build
 sites. Movement and kinematics do not currently enforce those bounds. SIM-21
 has now merged unit/solid avoidance and separation; integrate with its actual
 current order rather than replacing it. Current Lua Entity has no supported
@@ -39,7 +49,7 @@ implementation already exists.
 
 ## Private static reference findings
 
-Pinned original GOG A1 is the primary A1 reference. Stock A2's named map and
+Pinned original GOG A1 is the primary A1 reference. Stock A2's map loader and
 the owned FO host corroborate the A2/FO paths. The owned FleetOps recovery's
 serialized-field string catalogue and A2FO's A1 map-bounds conversion are
 secondary evidence. Private hashes, type identity and bounded excerpts stay
@@ -93,7 +103,7 @@ a typed object test, not evidence of a raw eight-byte BZN header tag. FO's
 inspected object Load has the same zero-mode recompute/nonzero-mode preserve
 branches. A1 instead uses a separate global gate around the serialized force
 read, and its inspected Load tail lacks the A2 raw-X/Z recomputation. Paired
-header read/write paths identify that A1 gate as `missionSave`; all 49 original
+header read/write paths identify that A1 gate as `missionSave`; all original
 installed A1 maps have the corresponding metadata boolean true. The existing
 A2FO A1-map parser corroborates the front-matter order. `saveGameDesc` alone
 does not identify a file as a saved game: it also occurs in those maps. FO's
@@ -224,17 +234,15 @@ atomically against an identical baseline tick. Test override/inheritance/zero,
 invalid numeric diagnostics and content/digest differences. Verify snapshot and
 same-build replay continuation, old fixtures and malformed input rejection.
 
-Stage 1 local verification on 2026-11-10, with main `dd6db8a` merged forward:
-all five geometry tests pass; the scoped `sta_core`, `sta_odf`, `sta_bzn`,
-`sta_content`, `sta_sim` and `sta_mission` suites report 559 passes, zero
-failures and ten ignored external-install probes. The genuine version-8 Native
+Stage 1 local verification on 2026-11-10: all five geometry tests passed, as
+did the scoped `sta_core`, `sta_odf`, `sta_bzn`, `sta_content`, `sta_sim` and
+`sta_mission` suites (external-install probes ignored). The genuine version-8 Native
 mining fixture continuation passes. Strict simulation/mission all-targets
 Clippy, workspace all-targets checking and formatting/diff checks pass. Offline
 workspace lock regeneration changes zero packages. An independent design and
 source/test review found no blocking defect. This is shared host validation;
 branch-specific full desktop CI and Android APK validation remain separate.
 
-After the shared seam merges, add the Lua adapter with actual movement tests
-and rerun the longer Blockade probe. Preserve other diagnostics, including
-Invasion's unresolved colonizable-world transfer. Full campaigns, native game
+The Lua adapter followed the shared seam, with movement tests. Other
+diagnostics stay visible. Full campaigns, native game
 runtime, desktop visuals and Waydroid/device acceptance remain separate gates.

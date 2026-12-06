@@ -216,6 +216,13 @@ pub struct Races {
     boarding: Vec<(String, RaceBoarding)>,
     /// Race keys that explicitly disable trading (`canTrade = 0`).
     trade_denied: Vec<String>,
+    collect_latinum_denied: Vec<String>,
+    ctf_denied: Vec<String>,
+    colonize_denied: Vec<String>,
+    ctf_units: Vec<(String, Vec<String>)>,
+    /// Race keys that explicitly opt out of Fleet Operations experience.
+    xp_denied: Vec<String>,
+    gift_denied: Vec<(String, u8)>,
     /// Legacy profiles and loaded catalogues are authoritative. Only a bare
     /// native/fake database may infer its choices from unit definitions.
     authoritative: bool,
@@ -253,7 +260,7 @@ fn compat_start(vfs: &sta_vfs::Vfs) -> [i64; 3] {
     for (layer, source) in vfs.resolve_all("RTS_CFG.h").into_iter().rev() {
         let Some(index) = vfs.layer_index(layer) else { continue };
         let Ok(bytes) = vfs.read_from(index, source) else { continue };
-        let header = sta_assets::cfg_h::CfgH::parse(&String::from_utf8_lossy(&bytes));
+        let header = sta_assets::cfg_h::CfgH::parse(&crate::strings::decode_text(&bytes));
         for (key, amount) in keys.into_iter().zip(&mut amounts) {
             let value = header.i64(key).or_else(|| header.f32(key)
                 .filter(|n| n.is_finite() && *n >= 0.0)
@@ -309,13 +316,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
         }
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -339,6 +346,12 @@ impl Races {
         let mut mining_rates: Vec<(String, Fixed)> = Vec::new();
         let mut boarding_rules: Vec<(String, RaceBoarding)> = Vec::new();
         let mut trade_denied: Vec<String> = Vec::new();
+        let mut collect_latinum_denied = Vec::new();
+        let mut ctf_denied = Vec::new();
+        let mut colonize_denied = Vec::new();
+        let mut ctf_units = Vec::new();
+        let mut xp_denied = Vec::new();
+        let mut gift_denied = Vec::new();
         for i in entries {
             let Some(file) = list.str(&format!("race{i}")) else {
                 continue;
@@ -367,8 +380,13 @@ impl Races {
                         let amount = compat?[index];
                         Some(if mode == "lots" { (3 * amount + 1) / 2 } else { amount })
                     };
-                    let stock = |mode: &str, k: &str, fallback: Option<usize>| {
-                        let key = format!("{mode}{k}");
+                    let stock = |mode: &str, slot: usize| {
+                        let key = crate::resources::odf_key(&o, slot, mode, "");
+                        let fallback = match slot {
+                            crate::resources::DILITHIUM => Some(1),
+                            crate::resources::METAL => Some(2),
+                            _ => None,
+                        };
                         o.i64(&key).or_else(|| grant(mode, &key, fallback?)).unwrap_or(0).max(0)
                     };
                     let mut crew = |mode: &str| {
@@ -386,12 +404,15 @@ impl Races {
                         warnings.push(Warning::new(format!("{s}.odf"), "instantActionSlot must be a nonnegative integer"));
                     }
                     interfaces.push(o.raw("interfaceconfiguration").is_some());
-                    if o.raw("crewaccumulationrate").is_some() {
+                    // Armada I gives a race without the key 3 crew per second (read from the
+                    // executable, static).
+                    let a1 = profile == Profile::Sta1Classic;
+                    if a1 || o.raw("crewaccumulationrate").is_some() {
                         let num = |k: &str, default: f32| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
                         crew_rates.push((
                             name.clone(),
                             RaceCrew {
-                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", 0.0)).min(1.0e6)),
+                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 { 3.0 } else { 0.0 })).min(1.0e6)),
                                 planet_modifier: Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3)),
                             },
                         ));
@@ -414,6 +435,29 @@ impl Races {
                             Some(true) => {}
                             None => warnings.push(Warning::new(format!("{s}.odf"), "canTrade must be a flag; trading remains enabled")),
                         }
+                    }
+                    if o.bool("canPlayCollectLatinum") == Some(false) {
+                        collect_latinum_denied.push(name.clone());
+                    }
+                    if o.bool("canPlayCaptureTheFlag") == Some(false) {
+                        ctf_denied.push(name.clone());
+                    }
+                    if o.bool("canPlayColonizePlanets") == Some(false) {
+                        colonize_denied.push(name.clone());
+                    }
+                    let flag_units = numbered(&o, "ctfunits");
+                    if !flag_units.is_empty() {
+                        ctf_units.push((s.clone(), flag_units));
+                    }
+                    if o.bool("canGainXP") == Some(false) {
+                        xp_denied.push(name.clone());
+                    }
+                    if profile == Profile::FleetOps4 {
+                        let keys = ["allowGiveDilithium", "allowGiveLatinum", "allowGiveMetal", "allowGiveBiomatter", "allowGiveCrew"];
+                        let mask = keys.iter().enumerate().fold(0, |mask, (slot, key)| {
+                            if o.bool(key) == Some(false) { mask | (1 << slot) } else { mask }
+                        });
+                        if mask != 0 { gift_denied.push((name.clone(), mask)); }
                     }
                     // CON-51: the race's factor on mining income, only when authored (absent: not measured).
                     if let Some(v) = crate::orbital_income::read_nonneg(&format!("{s}.odf"), &o, "miningRateModifier", &mut warnings) {
@@ -486,18 +530,8 @@ impl Races {
                             .collect(),
                         standard_units: numbered(&o, "standardunits"),
                         minimal_units: numbered(&o, "minimalunits"),
-                        stock: [
-                            stock("normal", "dilithium", Some(1)),
-                            stock("normal", "latinum", None),
-                            stock("normal", "metal", Some(2)),
-                            stock("normal", "biomatter", None),
-                        ],
-                        lots_stock: [
-                            stock("lots", "dilithium", Some(1)),
-                            stock("lots", "latinum", None),
-                            stock("lots", "metal", Some(2)),
-                            stock("lots", "biomatter", None),
-                        ],
+                        stock: std::array::from_fn(|slot| stock("normal", slot)),
+                        lots_stock: std::array::from_fn(|slot| stock("lots", slot)),
                         normal_crew,
                         lots_crew,
                     });
@@ -527,11 +561,15 @@ impl Races {
         repair_rules.dedup_by(|a, b| a.0 == b.0);
         trade_denied.sort();
         trade_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, mining: mining_rates, authoritative }, warnings)
+        collect_latinum_denied.sort();
+        collect_latinum_denied.dedup();
+        xp_denied.sort();
+        xp_denied.dedup();
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, gift_denied, mining: mining_rates, authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), mining: Vec::new(), authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -571,6 +609,33 @@ impl Races {
     /// Race keys whose ODF explicitly sets `canTrade = 0`; all other races trade.
     pub fn trade_denied_races(&self) -> impl Iterator<Item = &str> {
         self.trade_denied.iter().map(String::as_str)
+    }
+
+    /// Stock Armada II races can opt out of the Collect Latinum game type.
+    pub fn can_play_collect_latinum(&self, name: &str) -> bool {
+        !self.collect_latinum_denied.iter().any(|race| race.eq_ignore_ascii_case(name))
+    }
+
+    /// The game modes that limit the playable races in the installed race data.
+    pub fn can_play_objective(&self, name: &str, objective: &crate::MapObjective) -> bool {
+        match objective {
+            crate::MapObjective::ToTheDeath | crate::MapObjective::Assault { .. } => true,
+            crate::MapObjective::CollectLatinum { .. } => self.can_play_collect_latinum(name),
+            crate::MapObjective::CaptureTheFlag => !self.ctf_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
+            crate::MapObjective::ColonizePlanets | crate::MapObjective::DefendPlanet => !self.colonize_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
+        }
+    }
+
+    /// Race-specific starting forces authored for Capture the Flag.
+    pub fn ctf_units(&self, name: &str) -> Option<&[String]> {
+        let race = self.get_playable(name).or_else(|| self.get(name))?;
+        self.ctf_units.iter().find(|(stem, _)| *stem == race.stem).map(|(_, units)| units.as_slice())
+    }
+
+    pub(crate) fn gift_denied(&self) -> &[(String, u8)] { &self.gift_denied }
+
+    pub(crate) fn xp_denied_races(&self) -> &[String] {
+        &self.xp_denied
     }
 
     /// The races that set any boarding key, by lower-case key, in race order.

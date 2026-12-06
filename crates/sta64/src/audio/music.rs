@@ -276,7 +276,7 @@ pub fn threat_weight(ev: &SimEvent, local: PlayerId, owner: &dyn Fn(EntityId) ->
         SimEvent::Fired { shooter, target: Target::None | Target::Point(_), .. } if mine(*shooter) => 0.25,
         SimEvent::Hit { target, by, .. } if hostile(*target, *by) => 1.0,
         SimEvent::ShieldsDown { id, .. } if mine(*id) => 1.0,
-        SimEvent::Destroyed { id, by } => match by {
+        SimEvent::Destroyed { id, by, .. } => match by {
             Some(b) if hostile(*id, *b) => 3.0,
             None if mine(*id) => 3.0,
             _ => 0.0,
@@ -323,12 +323,19 @@ fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Conte
     ctx.set_if_neq(want);
 }
 
-fn sync_director(ctx: Res<Context>, cfg: Res<MusicConfig>, cine: Option<Res<crate::ui::presentation::CineractiveState>>, mut st: ResMut<MusicState>) {
+fn sync_director(
+    ctx: Res<Context>,
+    cfg: Res<MusicConfig>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
+    mut st: ResMut<MusicState>,
+) {
     if cfg.is_changed() {
         st.director.set_config(cfg.clone());
     }
     st.director.set_context(*ctx);
-    st.director.set_hold(crate::ui::presentation::cutscene_running(cine));
+    // Also held while the cutscene's own music fades out, so the two do not overlap (INTERIM, not measured).
+    st.director.set_hold(crate::ui::presentation::cutscene_running(cine) || sounds.is_some_and(|s| s.music_fading()));
 }
 
 fn run_music(
@@ -591,10 +598,10 @@ mod tests {
         assert_eq!(w(hit(11, 1)), 1.0);
         assert_eq!(w(hit(1, 2)), 0.0, "friendly fire");
         assert_eq!(w(hit(11, 12)), 0.0, "others fighting each other");
-        assert_eq!(w(SimEvent::Destroyed { id: id(1), by: Some(id(11)) }), 3.0);
-        assert_eq!(w(SimEvent::Destroyed { id: id(11), by: Some(id(1)) }), 3.0);
-        assert_eq!(w(SimEvent::Destroyed { id: id(1), by: None }), 3.0);
-        assert_eq!(w(SimEvent::Destroyed { id: id(11), by: None }), 0.0);
+        assert_eq!(w(SimEvent::Destroyed { id: id(1), by: Some(id(11)), cause: sta_sim::Removal::Exploded }), 3.0);
+        assert_eq!(w(SimEvent::Destroyed { id: id(11), by: Some(id(1)), cause: sta_sim::Removal::Exploded }), 3.0);
+        assert_eq!(w(SimEvent::Destroyed { id: id(1), by: None, cause: sta_sim::Removal::Exploded }), 3.0);
+        assert_eq!(w(SimEvent::Destroyed { id: id(11), by: None, cause: sta_sim::Removal::Exploded }), 0.0);
         assert_eq!(w(SimEvent::ShieldsDown { id: id(1), facing: 0 }), 1.0);
         assert_eq!(w(SimEvent::ShieldsDown { id: id(11), facing: 0 }), 0.0);
         let fired = |s: u32, t: Target| SimEvent::Fired { shooter: id(s), weapon: ContentKey::NONE, hardpoint: 0, target: t };

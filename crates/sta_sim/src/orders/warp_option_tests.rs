@@ -209,7 +209,8 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     let s = spawn(&mut sim, "st_seer", 1, v(0, 0));
     sim.step(&[warp_move(s)]);
     let bytes = sim.snapshot();
-    assert_eq!(bytes[bytes.len() - 12], 0, "the option's byte, before the empty flights and groups records, the weapon-research cutoff, the alert fire targets and the wormhole links: off");
+    use crate::snapshot::chain;
+    assert_eq!(chain::split(&bytes)[chain::WARP_ALLOWED], [0]);
     let mut back = Sim::from_snapshot(&bytes, Some(Arc::clone(&db))).unwrap();
     assert!(back.match_warp_off());
     assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes.clone()));
@@ -218,23 +219,21 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     // the format before the option is the same bytes without it: warp is allowed there
     let on = game(&db, true);
     let current = on.snapshot();
-    assert_eq!(current[current.len() - 12], 1);
-    let mut old = current[..current.len() - 12].to_vec();
-    old[4..6].copy_from_slice(&PRE_WARP_OPTION_FORMAT.to_le_bytes());
-    let loaded = Sim::from_snapshot(&old, Some(Arc::clone(&db))).expect("the previous format loads");
+    assert_eq!(chain::split(&current)[chain::WARP_ALLOWED], [1]);
+    let old = chain::legacy(&current, chain::WARP_ALLOWED, PRE_WARP_OPTION_FORMAT);
+    let mut loaded = Sim::from_snapshot(&old, Some(Arc::clone(&db))).expect("the previous format loads");
+    loaded.idle_seats.clone_from(&on.idle_seats);
     assert!(!loaded.match_warp_off());
     assert_eq!((loaded.digest(), loaded.snapshot()), (on.digest(), current.clone()), "and is written back in the current format");
 
     // the byte is mandatory in its format, the reserved number between the two is no format,
     // and the option cannot be off for content it does not count for
-    assert!(Sim::from_snapshot(&current[..current.len() - 12], Some(Arc::clone(&db))).is_err());
+    assert!(Sim::from_snapshot(&chain::before(&current, chain::WARP_ALLOWED), Some(Arc::clone(&db))).is_err());
     let mut reserved = current.clone();
     reserved[4..6].copy_from_slice(&57u16.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&reserved, Some(Arc::clone(&db))).err(), Some(SnapshotError::FormatVersion { found: 57 }));
     let other = self::db(Profile::Fo4, true);
-    let mut forged = game(&other, true).snapshot();
-    let at = forged.len() - 12;
-    forged[at] = 0;
+    let forged = chain::with(&game(&other, true).snapshot(), chain::WARP_ALLOWED, vec![0]);
     match Sim::from_snapshot(&forged, Some(other)) {
         Err(SnapshotError::Corrupt(why)) => assert!(why.contains("warp option"), "{why}"),
         other => panic!("{:?}", other.map(|_| "loaded")),
@@ -242,7 +241,7 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
 }
 
 #[test]
-fn a_replay_records_the_option_and_plays_back_and_the_format_before_it_is_refused() {
+fn a_replay_records_the_option_and_plays_back_from_supported_formats() {
     let db = db(Profile::Sta2Classic, true);
     let record = |allow: bool| {
         let mut rec = Recorder::with_interval(&setup(&db, options(allow)), 5);
@@ -276,11 +275,13 @@ fn a_replay_records_the_option_and_plays_back_and_the_format_before_it_is_refuse
     wrong.options.allow_warp = true;
     assert!(wrong.play(Arc::clone(&db)).is_err());
 
-    // a replay of the format before the option is refused by its number, not read as damaged
-    let mut old = bytes.clone();
-    let previous = crate::replay::FORMAT_VERSION - 1;
-    old[4..6].copy_from_slice(&previous.to_le_bytes());
+    let previous = crate::replay::PRE_MISSION_REPLIES_FORMAT;
+    let mut old = crate::replay::encode_legacy(off, previous);
+    assert_eq!(Replay::decode(&old).unwrap().play(Arc::clone(&db)).unwrap().digest(), back.play(Arc::clone(&db)).unwrap().digest());
+
+    let refused = previous - 1;
+    old[4..6].copy_from_slice(&refused.to_le_bytes());
     let e = Replay::decode(&old).unwrap_err();
-    assert_eq!(e, ReplayError::FormatVersion { found: previous });
+    assert_eq!(e, ReplayError::FormatVersion { found: refused });
     assert!(e.to_string().contains("older"), "{e}");
 }

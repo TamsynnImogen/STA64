@@ -46,10 +46,110 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
+use crate::command::AttackMode;
 use crate::kinematics::Plan;
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
+
+/// Aim along a pass, an orbit or a succession of lobes. This uses the normal
+/// fixed-point movement controller and keeps its waypoints outside the hulls.
+fn pattern_aim(
+    mode: AttackMode,
+    ship: &Entity,
+    target: &Entity,
+    radial: (Fixed, Fixed),
+    distance: Fixed,
+    range: Fixed,
+    clearance: Fixed,
+) -> Vec3 {
+    let (x, z) = if distance > Fixed::ZERO {
+        (radial.0 / distance, radial.1 / distance)
+    } else {
+        (-ship.heading.0, -ship.heading.1)
+    };
+    let near = clearance + Fixed::from_int(20);
+    let orbit = (range * Fixed::from_f64(0.65)).max(near);
+    let lead = (orbit / Fixed::from_int(2)).max(Fixed::from_int(40));
+    let (radius, tangent) = match mode {
+        AttackMode::FlyBy => {
+            let along = ship.heading.0 * x + ship.heading.1 * z;
+            if along > Fixed::ZERO && distance < orbit {
+                (orbit, lead)
+            } else {
+                (near, lead)
+            }
+        }
+        AttackMode::Circle => (orbit, lead),
+        AttackMode::Cloverleaf => {
+            // A lobe curves out on one side of the current quadrant and back
+            // in on the other. Each crossing advances through the next lobe.
+            let lobe = (x * x - z * z).abs();
+            (near + (orbit - near) * lobe, lead)
+        }
+    };
+    Vec3 {
+        x: target.pos.x + x * radius - z * tangent,
+        z: target.pos.z + z * radius + x * tangent,
+        y: target.pos.y,
+    }
+}
+
+// Armada II uses the target's bounding sphere for lobe size, the attacker's scan
+// range to limit it, and an orbit around the target if the lobes would run off-map.
+// Read from the executable, static. Steering uses STA64's regular movement controller.
+pub(super) fn cloverleaf_aim(
+    ship: &Entity,
+    target: Vec3,
+    target_radius: Fixed,
+    weapon_range: Fixed,
+    scan_range: Fixed,
+    modifier: Fixed,
+    bounds: Option<(Vec3, Vec3)>,
+) -> Vec3 {
+    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
+    let radius = (diagonal_radius * modifier).min(weapon_range)
+        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
+        .max(Fixed::from_int(50));
+    let offset = (radius + diagonal_radius) / Fixed::from_f64(1.42);
+    let extent = radius * Fixed::from_int(2) + offset;
+    let (dx, dz) = (ship.pos.x - target.x, ship.pos.z - target.z);
+    let left = dx < Fixed::ZERO;
+    let north = dz > Fixed::ZERO;
+    let near_edge = bounds.is_some_and(|(lo, hi)| {
+        (if left { target.x - extent < lo.x } else { target.x + extent > hi.x })
+            || (if north { target.z + extent > hi.z } else { target.z - extent < lo.z })
+    });
+    let (centre, radius, angle) = if near_edge {
+        (target, offset, crate::kinematics::pi() / Fixed::from_int(6))
+    } else {
+        let (hx, hz) = ship.heading;
+        let inside = dx.abs() < offset && dz.abs() < offset;
+        // Inside the centre square, heading decides when pursuit switches to the next lobe.
+        let (left, north) = match (left, north) {
+            (true, true) if inside && hx > hz => (true, false),
+            (true, false) if inside && hz > -hx => (false, false),
+            (false, false) if inside && hx > hz => (false, true),
+            (false, true) if inside && hz < -hx => (true, true),
+            quadrant => quadrant,
+        };
+        let centre = Vec3 {
+            x: target.x + if left { -offset } else { offset },
+            z: target.z + if north { offset } else { -offset },
+            y: ship.pos.y,
+        };
+        (centre, radius, -crate::kinematics::pi() / Fixed::from_int(6))
+    };
+    let radial = (ship.pos.x - centre.x, ship.pos.z - centre.z);
+    let radial = if radial == (Fixed::ZERO, Fixed::ZERO) { (-ship.heading.0, -ship.heading.1) } else { crate::world::unit_heading(radial) };
+    let (x, z) = crate::kinematics::rotate_by(radial, angle);
+    let mut aim = Vec3 { x: centre.x + x * radius, z: centre.z + z * radius, y: ship.pos.y };
+    if let Some((lo, hi)) = bounds {
+        aim.x = aim.x.clamp(lo.x, hi.x);
+        aim.z = aim.z.clamp(lo.z, hi.z);
+    }
+    aim
+}
 
 /// Phase of a craft in [`Warp`].
 pub(crate) const IN_WARP: u8 = 1;
@@ -398,6 +498,11 @@ pub(crate) fn warp_leg(unit: &Entity, goal: Vec3) -> (Fixed, bool) {
     (distance, aligned)
 }
 
+/// Whether an armed craft's definition offers Armada II combat patterns.
+pub fn can_set_attack_mode(db: &ContentDb, def: &UnitDef) -> bool {
+    !def.attack_modes_off && attack_range(db, def).is_some()
+}
+
 impl Sim {
     /// The gates a craft's own state puts on warp this tick, for entering and for staying
     /// (#1102): its engines system is on and has its share of hit points
@@ -414,7 +519,9 @@ impl Sim {
         if !def.map_or(db.features(), |d| db.unit_features(d)).warp_gates {
             return true;
         }
-        if u.flags.contains(crate::view::UnitFlags::ENGINES_OFF) {
+        if u.flags.contains(crate::view::UnitFlags::ENGINES_OFF)
+            || db.profile() == sta_content::Profile::Sta2Classic && self.specials.gravity_slow(u.id, self.clock).is_some()
+        {
             return false;
         }
         let hit_points = def.map_or(Fixed::ZERO, |d| d.system_hit_points[ENGINES]);
@@ -448,7 +555,7 @@ impl Sim {
             if self.warp_shape_on(u) {
                 // no ramp: not begun yet, or loaded from a snapshot that stored none
                 let phase = if phase == WARP_OUT { WarpPhase::Leaving } else { WarpPhase::AtWarp };
-                return Some(WarpRow { id, phase, ramp_start: self.tick, ramp_len: 0, stretch });
+                return Some(WarpRow { id, phase, ramp_start: self.clock, ramp_len: 0, stretch });
             }
             let leaving = phase == WARP_OUT;
             let (len, done) = crate::kinematics::warp_ramp(&u.stats, u.speed, !leaving);
@@ -459,13 +566,45 @@ impl Sim {
             } else {
                 (WarpPhase::AtWarp, len)
             };
-            Some(WarpRow { id, phase, ramp_start: self.tick.saturating_sub(u64::from(started)), ramp_len: len, stretch })
+            Some(WarpRow { id, phase, ramp_start: self.clock.saturating_sub(u64::from(started)), ramp_len: len, stretch })
         }).collect()
     }
 
     /// Set the course of every craft with an attack target and say how it
     /// steps this tick (ascending id). Runs before the movement step.
     /// `caps`: the nebula speed caps of this tick (ascending id).
+    pub(crate) fn hash_attack_modes(&self, h: &mut Fnv) {
+        if !self.attack_modes.is_empty() {
+            h.str("attack-modes");
+            h.u64(self.attack_modes.len() as u64);
+            for (id, mode) in self.attack_modes.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(*mode as u64);
+            }
+        }
+    }
+
+    pub fn attack_mode(&self, id: EntityId) -> Option<AttackMode> {
+        self.attack_modes.get(id).copied()
+    }
+
+    pub(crate) fn order_attack_mode(&mut self, player: sta_core::PlayerId, ids: &[EntityId], mode: AttackMode) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        let mut accepted = false;
+        for &id in ids {
+            if self.units.get(id).is_some_and(|unit| {
+                unit.kind == EntityKind::Craft && unit.mobile() && unit.hull[0] > Fixed::ZERO
+                    && unit.progress.is_none_or(|progress| progress >= Fixed::ONE)
+                    && (!player.is_player() || unit.owner == player)
+                    && db.unit(unit.def).is_some_and(|def| can_set_attack_mode(db, def))
+            }) {
+                self.attack_modes.insert(id, mode);
+                accepted = true;
+            }
+        }
+        accepted
+    }
+
     pub(crate) fn steer_attackers(&mut self, gravity: &GravityWells, caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, Plan)> {
         let Some(db) = self.content.clone() else { return Vec::new() };
         let f = db.features();
@@ -481,9 +620,12 @@ impl Sim {
         // is not established.) Seatless sims (bench, legacy) are omniscient, as
         // their views are.
         let seats = !self.players.is_empty();
-        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.tick) };
+        let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         for (id, tid) in attacks {
+            if db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
+                continue;
+            }
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };
             let cloaked = !seats && t.flags.contains(crate::view::UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner);
             let visible = !seats || seen.iter().find(|(p, _)| *p == u.owner).is_some_and(|(_, ids)| ids.binary_search(&tid).is_ok());
@@ -575,6 +717,19 @@ impl Sim {
             } else {
                 self.approach_warp.remove(id);
             }
+            let goal = if !closer && phase.is_none() && combat > Fixed::ZERO {
+                self.attack_mode(id).map_or(goal, |mode| {
+                    plan.face = None;
+                    plan.cap = Some(combat);
+                    Some(if mode == AttackMode::Cloverleaf && db.profile() == sta_content::Profile::Sta2Classic {
+                        cloverleaf_aim(u, t.pos, r_t, range, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+                    } else {
+                        pattern_aim(mode, u, t, (dx, dz), centre, range, r_own + r_t)
+                    })
+                })
+            } else {
+                goal
+            };
             if let Some(u) = self.units.get_mut(id) {
                 u.target = goal;
             }

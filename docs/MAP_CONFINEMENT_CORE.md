@@ -1,6 +1,19 @@
 # Shared map-confinement core contract
 
-Final pre-code integration contract under SIM-22/#287. It refines the
+Status: **implemented** (SIM-22). Map confinement is enforced in the shared
+simulation: geometry in `crates/sta_sim/src/boundary.rs`, per-actor flag state
+and policy in `boundary/state.rs`, the privileged `Edit::ForceOntoMap`
+command, movement, kinematics and avoidance hooks in `movement.rs`,
+`kinematics.rs` and `avoid.rs`, a saved boundary record in the snapshot and a
+digest term; content rules (`STA64_mapConfinement*` ODF keys, class-family
+tables) in `crates/sta_content/src/confinement.rs`; and the Lua side
+(`Entity.forceOntoMap`, the `SetForceOntoMap` control) in `crates/sta_mission/src/api`.
+Confinement stays off for native definitions unless authored. The text below is
+the audit record and the contracts it was built to; where it says "proposed",
+"not implemented" or names a snapshot version, the code has moved on (the
+snapshot format number is now `snapshot::FORMAT_VERSION`).
+
+Integration contract under SIM-22/#287 (implemented; see "Implemented core and verification"). It refines the
 [geometry audit](MAP_CONFINEMENT.md) and
 [integration proposal](MAP_CONFINEMENT_INTEGRATION.md) using the closed
 factory-input, lifecycle and geometry gates. No Lua adapter belongs in this
@@ -39,8 +52,8 @@ the frozen old decoder. Header rewriting creates negative cases only.
 Use the canonical class tables and five STA64-owned ODF keys from the
 integration proposal. Native capability defaults off. Known represented legacy
 classes default on; unsupported legacy labels get an explicit diagnostic and
-no invented spatial policy. The bounded A2FO source search does not establish
-factory mappings for buildyard/fighter/moon/asteroid. Other source aliases
+no invented spatial policy. The bounded A2FO source search did not establish
+factory mappings for several further legacy class labels. Other source aliases
 must not be treated as enabled native registrations without their own evidence.
 
 Add a small override group to `UnitDef`. Parse it from the already resolved
@@ -147,8 +160,7 @@ projection inset.
 Use integer square roots for boundary-circle contacts with outward rounding,
 exact high/low products for segment comparisons and an overflow-aware distance
 key. Checked arithmetic failure does not prove a free segment. The private
-prototype passed 17 fixtures and independent checks of 34,986 segments and
-10,081 products; a short-leg rounding rejection was corrected before selection.
+prototype passed its fixtures and independent segment and product checks; a short-leg rounding rejection was corrected before selection.
 These are geometry checks, not integrated simulation proof.
 
 If no checked legal contact is available, use temporary hold/retry steering and
@@ -215,12 +227,12 @@ current birth paths and resets weld completion. Movement constrains resolved
 active/queued targets after the complete command batch and after late writers.
 Checked alternate detours/contacts and temporary holds preserve logical orders.
 Position projection excludes the actor's own solid by source ID; a regression
-reproduced an erroneous x=300 contact instead of x=399.9 before this correction.
+reproduced an erroneous contact before this correction.
 Other actors and the existing own-station exemption retain their normal roles.
 
 Forty new focused tests cover policy/overrides, geometry, shared state and
 movement, production/rally/weld lifecycle, strict snapshots and replay commands.
-The six shared crate suites report 673 passes, zero failures and 10 ignored.
+The six shared crate suites passed.
 Install-gated tests without their environment are not installed-corpus proof.
 Workspace all-target checking and an Android ARM64 client-library check through
 cargo-ndk/NDK 29 API 26 pass. The library check is not an APK or runtime result.
@@ -235,7 +247,7 @@ tag-20 recording replays under STAR1/seam1 and is rejected by the hash-pinned ol
 reader. The frozen old snapshot reader rejects actual STAS10 outputs and their
 negative header-only 8/9 downgrades, including an empty boundary row list.
 Source, linked-library, input and output fingerprints are preserved privately in
-`STA64-artifacts/probes/SIM-22-core-validation`.
+a private artifacts directory.
 
 Native capability remains off unless authored. Enabled legacy rules intentionally
 change content hashes; arbitrary old legacy saves are not migrated by substituting

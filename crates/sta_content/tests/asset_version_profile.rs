@@ -1,5 +1,4 @@
-//! CON-43: profile detection by `AssetVersion`, the host base `Data/info.ini`
-//! and `Data/packages.ini` (docs/FO_PROFILE_DETECTION.md, amended 2026-11-12).
+//! Profile selection by `AssetVersion` and the legacy install heuristics.
 //! Synthetic fixtures only; the installed-content checks are in
 //! `profile_install.rs`.
 
@@ -57,25 +56,42 @@ fn layer_names(vfs: &Vfs) -> Vec<&str> {
     vfs.layers().iter().map(|l| l.name.as_str()).collect()
 }
 
-// Step 3: AssetVersion in the mod's own info.ini.
-
 #[test]
-fn asset_version_threshold_selects_the_roots_lineage() {
-    for (value, roots) in [("50000", true), ("50001", true), ("60000", true), ("49999", false), ("30205", false), ("0", false)] {
+fn asset_version_selects_each_behaviour_range() {
+    for (value, expected) in [
+        (10_000, Profile::Sta1Classic),
+        (19_999, Profile::Sta1Classic),
+        (20_000, Profile::Sta2Classic),
+        (29_999, Profile::Sta2Classic),
+        (30_000, Profile::Fo3),
+        (30_205, Profile::Fo3),
+        (39_999, Profile::Fo3),
+        (40_000, Profile::FleetOps4),
+        (49_999, Profile::FleetOps4),
+        (50_000, Profile::Fo4),
+        (59_999, Profile::Fo4),
+        (60_000, Profile::Native),
+        (u32::MAX, Profile::Native),
+    ] {
         let t = Tmp::new();
-        t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
         mod_with(&t, "M", &format!("[mod]\nName=Some Mod\nstandalone=1\nAssetVersion={value}\n"));
         let d = t.detect(Some("M"));
-        if roots {
-            assert_eq!(d.profile, Profile::Fo4, "{value}");
-            assert_eq!(d.step, DetectStep::AssetVersion, "{value}");
-            assert_eq!(d.file.as_deref(), Some(t.0.join("Data/Mods/M/info.ini").as_path()));
-            assert_eq!(d.detail, format!("AssetVersion = {value}"));
-            assert!(d.warnings.is_empty(), "{value}: {:?}", d.warnings);
-        } else {
-            assert_ne!(d.profile, Profile::Fo4, "{value} is not the Roots lineage");
-            assert_ne!(d.step, DetectStep::AssetVersion, "{value}");
-        }
+        assert_eq!((d.profile, d.step), (expected, DetectStep::AssetVersion), "{value}");
+        assert_eq!(d.file.as_deref(), Some(t.0.join("Data/Mods/M/info.ini").as_path()));
+        assert_eq!(d.detail, format!("AssetVersion = {value}"));
+        assert!(d.warnings.is_empty(), "{value}: {:?}", d.warnings);
+    }
+}
+
+#[test]
+fn values_below_the_first_range_allow_fallback() {
+    let t = Tmp::new();
+    t.zfs();
+    for value in [0, 9999] {
+        t.file("Data/info.ini", format!("[mod]\nAssetVersion={value}\n"));
+        let d = t.detect(None);
+        assert_eq!((d.profile, d.step), (Profile::Sta1Classic, DetectStep::Zfs));
+        assert!(d.warnings.is_empty());
     }
 }
 
@@ -105,12 +121,17 @@ fn a_child_inherits_the_asset_version_of_its_mod_parent_and_the_top_most_value_d
     assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::AssetVersion));
     assert!(d.file.unwrap().ends_with("Parent/info.ini"), "the layer that states it");
 
-    // A child that states an older value does not select the lineage by itself.
     mod_with(&t, "Old", "[mod]\nName=Old\nParentMod=Parent\nAssetVersion=30205\n");
-    assert_ne!(t.detect(Some("Old")).step, DetectStep::AssetVersion);
-}
+    let d = t.detect(Some("Old"));
+    assert_eq!((d.profile, d.step), (Profile::Fo3, DetectStep::AssetVersion));
+    assert!(d.file.unwrap().ends_with("Old/info.ini"));
+    assert!(d.warnings.is_empty());
 
-// Step 1 and the ZFS rule keep their place.
+    mod_with(&t, "Child", "[mod]\nParentMod=Parent\nAssetVersion=broken\n");
+    let d = t.detect(Some("Child"));
+    assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::AssetVersion));
+    assert_eq!(d.warnings.len(), 1);
+}
 
 #[test]
 fn explicit_profile_beats_asset_version() {
@@ -127,30 +148,36 @@ fn explicit_profile_beats_asset_version() {
         assert_eq!((d.profile, d.step), (expected, DetectStep::Explicit), "{profile} in manifest.toml");
         assert!(d.file.unwrap().ends_with("manifest.toml"));
     }
-    // A Data-layer explicit profile beats a mod's AssetVersion as well.
     let t = Tmp::new();
     t.file("Data/info.ini", "[mod]\nProfile=Sta2Classic\n");
+    t.file("Data/manifest.toml", "[mod]\nid = \"base\"\nprofile = \"sta2classic\"\n");
     mod_with(&t, "M", "[mod]\nAssetVersion=50000\n");
-    assert_eq!(t.detect(Some("M")).profile, Profile::Sta2Classic);
+    let d = t.detect(Some("M"));
+    assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::AssetVersion));
+    assert!(d.warnings.is_empty());
+
+    t.file("Data/Mods/M/manifest.toml", "[mod]\nid = \"m\"\nprofile = \"fleetops4\"\n");
+    mod_with(&t, "M", "[mod]\nProfile=sta1classic\nAssetVersion=40000\n");
+    let d = t.detect(Some("M"));
+    assert_eq!((d.profile, d.step), (Profile::FleetOps4, DetectStep::Explicit));
+    assert!(d.warnings.is_empty());
 }
 
 #[test]
-fn a_zfs_archive_still_wins_over_every_new_step() {
+fn zfs_is_a_fallback_when_the_mount_does_not_declare_a_profile() {
     let t = Tmp::new();
     t.zfs();
-    t.file("Data/info.ini", ROOTS_BASE);
     t.file("Data/packages.ini", "[FleetOps]\nVersion=3.2.7\n");
-    mod_with(&t, "M", "[mod]\nAssetVersion=50000\n");
-    for m in [None, Some("M")] {
-        let d = t.detect(m);
-        assert_eq!((d.profile, d.step), (Profile::Sta1Classic, DetectStep::Zfs), "{m:?}");
-    }
-    // ... and an explicit Profile still wins over the ZFS rule.
-    mod_with(&t, "M", "[mod]\nAssetVersion=50000\nProfile=Native\n");
-    assert_eq!(t.detect(Some("M")).profile, Profile::Native);
+    let d = t.detect(None);
+    assert_eq!((d.profile, d.step), (Profile::Sta1Classic, DetectStep::Zfs));
+
+    t.file("Data/info.ini", ROOTS_BASE);
+    mod_with(&t, "M", "[mod]\nAssetVersion=60000\n");
+    let d = t.detect(Some("M"));
+    assert_eq!((d.profile, d.step), (Profile::Native, DetectStep::AssetVersion));
 }
 
-// Step 4: the host's base Data/info.ini, identity only.
+// Host installation fallbacks.
 
 #[test]
 fn host_base_info_names_roots_for_a_mod_without_asset_version_and_is_not_mounted() {
@@ -188,47 +215,80 @@ fn host_base_info_not_naming_fo_changes_nothing() {
 }
 
 #[test]
-fn a_stated_old_asset_version_under_a_roots_host_is_not_roots() {
+fn fo3_declared_under_a_roots_host_works_in_standalone_and_layered_mods() {
     let t = Tmp::new();
-    t.file("Data/info.ini", "[mod]\nName=Fleet Operations: Roots\n");
+    t.file("Data/info.ini", ROOTS_BASE);
     t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
-    mod_with(&t, "Old", "[mod]\nName=Designed For FO 3.2.5\nstandalone=1\nAssetVersion=30205\n");
-    let d = t.detect(Some("Old"));
-    assert_ne!(d.profile, Profile::Fo4, "a mod designed for FO 3.x is not a Roots mod");
-    assert_ne!(d.step, DetectStep::HostBaseInfo);
-    assert!(d.warnings.is_empty(), "no Roots lineage, so nothing is stale: {:?}", d.warnings);
+    for standalone in [0, 1] {
+        mod_with(&t, "Old", &format!("[mod]\nAssetVersion=30205\nstandalone={standalone}\n"));
+        let vfs = t.mount(Some("Old"));
+        let d = Profile::detect_with_source(&vfs);
+        assert_eq!((d.profile, d.step), (Profile::Fo3, DetectStep::AssetVersion));
+        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        assert_eq!(db.profile(), Profile::Fo3);
+    }
 }
 
 #[test]
-fn an_old_asset_version_on_a_mod_loading_as_roots_warns_and_still_loads() {
-    // An add-on over a Roots base whose Data names Fleet Operations: the mounted Data layer
-    // makes the load Roots (existing name heuristic); the mod's own old value warns.
+fn armada_i_can_opt_into_features_at_mod_and_odf_level() {
     let t = Tmp::new();
-    t.file("Data/info.ini", "[mod]\nName=Fleet Operations: Roots\n");
-    t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
-    mod_with(&t, "Old", "[mod]\nName=Designed For FO 3.2.5\nAssetVersion=30205\n");
-    let vfs = t.mount(Some("Old"));
-    let d = Profile::detect_with_source(&vfs);
-    assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::Heuristic));
-    assert_eq!(d.warnings.len(), 1, "{:?}", d.warnings);
-    assert!(d.warnings[0].message.contains("30205") && d.warnings[0].message.contains("older"), "{:?}", d.warnings[0]);
-    assert!(std::path::Path::new(&d.warnings[0].file).ends_with("Old/info.ini"));
-
-    // The warning reaches ContentDb::load; the load itself succeeds.
+    mod_with(&t, "M", "[mod]\nAssetVersion=10000\n[Features]\npoint_defense_cycles=1\n");
+    t.file("Data/Mods/M/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\nFeature_directional_shields=1\nFeature_point_defense_cycles=0\n");
+    let vfs = t.mount(Some("M"));
     let (index, _) = OdfIndex::build(&vfs);
-    let (db, warnings) = ContentDb::load(&vfs, &index).unwrap();
-    assert_eq!(db.profile(), Profile::Fo4);
-    assert!(warnings.iter().any(|w| w.message.contains("AssetVersion 30205")), "{warnings:?}");
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), Profile::Sta1Classic);
+    assert!(db.features().a1_compat && db.features().point_defense_cycles);
+    assert!(!db.features().directional_shields);
+    let ship = db.unit(db.key("ship").unwrap()).unwrap();
+    let features = db.unit_features(ship);
+    assert!(features.a1_compat && features.directional_shields);
+    assert!(!features.point_defense_cycles);
+}
 
-    // No warning at or above the lineage, and none outside it.
-    mod_with(&t, "Old", "[mod]\nAssetVersion=50000\n");
-    assert!(t.detect(Some("Old")).warnings.is_empty());
-    let plain = Tmp::new();
-    plain.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
-    mod_with(&plain, "Old", "[mod]\nAssetVersion=30205\n");
-    let d = plain.detect(Some("Old"));
-    assert_eq!(d.profile, Profile::Sta2Classic);
-    assert!(d.warnings.is_empty(), "an old AssetVersion on a non-Roots load is not stale");
+#[test]
+fn a_packed_mod_selects_its_profile_and_feature_overrides() {
+    use sta_vfs::sta_write::{Compression, Content, pack};
+
+    let t = Tmp::new();
+    t.file("Data/info.ini", ROOTS_BASE);
+    let archive = pack(
+        vec![("info.ini".into(), Content::Data(b"[mod]\nAssetVersion=40000\n[Features]\nwreckage=1\n".to_vec()))],
+        Compression::Auto,
+    )
+    .unwrap();
+    t.file("Data/Mods/M/packed.sta", archive);
+    let vfs = t.mount(Some("M"));
+    let d = Profile::detect_with_source(&vfs);
+    assert_eq!((d.profile, d.step), (Profile::FleetOps4, DetectStep::AssetVersion));
+    assert!(d.file.unwrap().ends_with("M/packed.sta"));
+    let (index, _) = OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert!(db.features().wreckage);
+
+    mod_with(&t, "M", "[mod]\nAssetVersion=20000\n");
+    assert_eq!(t.detect(Some("M")).profile, Profile::Sta2Classic);
+}
+
+#[test]
+fn changing_from_fleet_operations_4_to_jan_b_changes_the_content_hash() {
+    let t = Tmp::new();
+    t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
+    let load = |version| {
+        t.file("Data/info.ini", format!("[mod]\nAssetVersion={version}\n"));
+        let vfs = t.mount(None);
+        let (index, _) = OdfIndex::build(&vfs);
+        ContentDb::load(&vfs, &index).unwrap().0
+    };
+    let fo4 = load(40_000);
+    let jan_b = load(50_000);
+    assert_eq!((fo4.lineage(), jan_b.lineage()), ("fleetops4", "fo4"));
+    assert!(!fo4.features().attack_opportunity_fire && jan_b.features().attack_opportunity_fire);
+    assert!(fo4.features().assist_on_ally_fire && !jan_b.features().assist_on_ally_fire);
+    assert_ne!(fo4.hash(), jan_b.hash());
+    assert_eq!(fo4.hash(), load(40_101).hash());
 }
 
 #[test]
@@ -245,9 +305,16 @@ fn host_data_is_only_taken_from_a_folder_named_data() {
 fn an_older_asset_version_with_an_explicit_roots_profile_warns_but_loads() {
     let t = Tmp::new();
     mod_with(&t, "M", "[mod]\nstandalone=1\nProfile=fo4\nAssetVersion=30205\n");
-    let d = t.detect(Some("M"));
+    let vfs = t.mount(Some("M"));
+    let d = Profile::detect_with_source(&vfs);
     assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::Explicit));
     assert_eq!(d.warnings.len(), 1);
+    assert!(d.warnings[0].message.contains("AssetVersion 30205"));
+    assert!(d.warnings[0].message.contains("Fleet Operations 3") && d.warnings[0].message.contains("Jan_B"));
+    let (index, _) = OdfIndex::build(&vfs);
+    let (db, warnings) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), Profile::Fo4);
+    assert!(warnings.iter().any(|w| w.message == d.warnings[0].message));
 }
 
 #[test]
@@ -269,7 +336,7 @@ fn a_malformed_asset_version_is_ignored_with_a_warning() {
     }
 }
 
-// Step 5: packages.ini (CON-44: a 3.x version selects the FO 3.2.7 lineage).
+// packages.ini (CON-44: a 3.x version selects the FO 3.2.7 lineage).
 
 #[test]
 fn packages_ini_version_3_selects_the_fo3_lineage() {
@@ -308,7 +375,7 @@ fn only_a_major_of_3_selects_fo3_and_the_steps_before_it_still_win() {
     assert_eq!(t.detect(Some("E")).profile, Profile::Sta2Classic);
     mod_with(&t, "R", "[mod]\nAssetVersion=50000\n");
     assert_eq!(t.detect(Some("R")).profile, Profile::Fo4);
-    // The name matcher of the base Data/info.ini (step 4) is ahead of it.
+    // The name matcher of the base Data/info.ini is ahead of packages.ini.
     t.file("Data/info.ini", "[mod]\nName=Fleet Operations: Roots\n");
     mod_with(&t, "P", "[mod]\nName=Plain\nstandalone=1\n");
     assert_eq!(t.detect(Some("P")).profile, Profile::Fo4);

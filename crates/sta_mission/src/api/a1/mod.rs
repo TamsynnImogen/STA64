@@ -48,6 +48,7 @@ use super::entity_ref::{SpawnHandle, SpawnStatus};
 use super::{Shared, to_vec3};
 
 mod hold;
+pub(super) use hold::replay_spawn_orders;
 #[cfg(test)]
 mod lua30_tests;
 mod objects;
@@ -57,6 +58,8 @@ mod presentation;
 mod replace_object;
 mod seams;
 mod subsystems;
+mod proximity;
+mod regions;
 mod teams;
 mod warp;
 mod wormholes;
@@ -349,6 +352,16 @@ impl Env {
             .alive(id)
             .cloned()
             .ok_or_else(|| mlua::Error::runtime(format!("A1.{name}: object {} is not alive", id.0)))
+    }
+
+    /// The unit an order names: `None` for a handle that names nothing live, which the engine's
+    /// order calls ignore. A `BuildObject` token not spawned yet raises.
+    pub fn ordered(&self, name: &'static str, id: EntityId) -> mlua::Result<Option<sta_sim::view::UnitView>> {
+        let found = self.ctx.borrow().alive(id).cloned();
+        if found.is_none() {
+            self.ctx.borrow().dead_handle("A1", name, id)?;
+        }
+        Ok(found)
     }
 
     pub fn team(&self, name: &str, number: i64) -> mlua::Result<PlayerId> {

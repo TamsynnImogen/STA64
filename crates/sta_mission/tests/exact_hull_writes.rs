@@ -23,6 +23,7 @@ fn scene() -> (GameSetup, Sim, Arc<ContentDb>, [EntityId; 3]) {
             pos: Vec3::from_f32([x as f32, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: Some(label.into()),
+            initial: None,
         })
         .collect();
     let setup = GameSetup {
@@ -284,7 +285,6 @@ fn malformed_health_writes_error_without_commands_or_world_changes() {
             function() A2.SetCurrentHealth(unit_id, math.huge) end,
             function() A2.SetCurrentHealth(unit_id, -math.huge) end,
             function() A2.SetCurrentHealth(unit_id, 0/0) end,
-            function() A2.SetCurrentHealth(99999, 10) end,
             function() unit.hull = math.huge end,
             function() unit.hull = 0/0 end
         }
@@ -322,7 +322,7 @@ fn malformed_health_writes_error_without_commands_or_world_changes() {
     assert!(dying_rt.errors().is_empty(), "{:?}", dying_rt.errors());
     assert!(
         dying_rt
-            .eval::<bool>("return not pcall(function() A2.SetCurrentHealth(unit_id, 100) end)")
+            .eval::<bool>("return pcall(function() A2.SetCurrentHealth(unit_id, 100); A2.SetCurrentHealth(99999, 10) end)")
             .unwrap()
     );
     assert!(dying_rt.take_commands().is_empty());

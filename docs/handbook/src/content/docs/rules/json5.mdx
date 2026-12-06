@@ -1,0 +1,85 @@
+---
+title: JSON5 content
+description: Write unit and weapon definitions as JSON5 with the same keys as ODFs.
+status: partial
+sources:
+  - crates/sta_content/src/json5.rs
+  - docs/CONTENT_JSON5.md
+adr:
+  - "0004 D1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+JSON5 is JSON with comments, unquoted keys and trailing commas. A JSON5 content
+file has **no data model of its own**: each entry is an ODF written in JSON5,
+with the same keys and units, and it goes through the same loader as installed
+ODFs. Class handling and profile rules therefore cannot drift between the two.
+
+:::caution
+The loader exists and is tested, and it is what the repository's own synthetic
+test content uses. This page could not confirm that the game picks up a
+`content.json5` from a mod folder at run time. Until that is confirmed, treat
+JSON5 content as a developer format, and ship ODFs for players.
+:::
+
+## Examples
+
+```json5 title="content.json5"
+{
+  // classLabel: the class label your install uses for that kind of object (left out here).
+  profile: "native",             // native | fo4 | sta2classic | sta1classic
+  features: { fire_arcs: true }, // like info.ini [Features], over the profile
+  odf: {
+    mymod_beam:     { classLabel: "…", wpnName: "Beam", ordName: "mymod_beam_ord", range: 600, shotDelay: 1.5 },
+    mymod_beam_ord: { classLabel: "…", damageBase: 20, lifespan: 0.5 },
+    mymod_ship: {
+      classLabel: "…", unitName: "Ship", basename: "mymod_hull",
+      maxHealth: 800, maxShields: 400, shieldRate: 15,
+      weapon1: "mymod_beam", weaponHardPoints1: ["hp01", "hp02"],
+    },
+  },
+}
+```
+
+Rules:
+
+- `odf` maps an ODF name to an object of ODF keys, written exactly as in the
+  ODF. Values keep the ODF's units: seconds for `shotDelay`, `lifespan` and
+  `buildTime`, per second for `shieldRate`, radians for `fireArc`.
+- Numbers are written as numbers, strings quoted, `true` and `false` become `1`
+  and `0`, and an array becomes space-separated words (`["hp01", "hp02"]` is
+  `"hp01" "hp02"`).
+- An entry can inherit another with `"#include": "name.odf"` (or a list of
+  names). The keys after it override.
+- What an entry is (unit, weapon or other) follows from its keys as for
+  installed ODFs. Ordnance and physics ODFs are found by `ordName` and
+  `physicsFile`.
+- An unknown top-level key is an error. ODF keys are not checked, as in ODFs;
+  anything the ODF loader would warn about comes back as a warning.
+
+## Reference
+
+Keys that exist only in STA64, in the style of an ODF key. The ODF loader
+reads them, so ODFs and JSON5 agree:
+
+| Key | On | Meaning |
+|---|---|---|
+| `STA64_fireArc<N>` | unit | Half-width in radians of the fire arc of weapon slot `N` on this unit only; wins over the weapon's own arc |
+| `STA64_duration` | weapon | Seconds the weapon stays active when its ordnance gives no `lifespan` (point defence) |
+| `STA64_queueLimit` | station | Total jobs in its build queue, including the one being built. Absent: the profile's default |
+| `STA64_planetRole` | planet units | `none`, `background` or `producer`; overrides the profile's role |
+| `STA64_mapConfinement` and related keys | unit | Map confinement settings; see [Maps](../../maps/) |
+
+The `sta64` column of `docs/data/odf_keys.csv` says which keys the loader reads.
+The [ODF page](../odf/) renders it.
+
+### Native maps
+
+A map can be written as JSON5 too: the engine's map structure, with plain
+numbers where the simulation uses fixed-point, and enums as externally tagged
+objects. This is the native save format for editor-made maps (the repository's map
+writer); whether the in-game editor already saves it was not checked. See
+[Maps](../../maps/).

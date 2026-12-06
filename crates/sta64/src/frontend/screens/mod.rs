@@ -26,7 +26,7 @@ mod data;
 mod mod_actions;
 mod mod_manager;
 pub mod frame;
-mod preview;
+pub(crate) mod preview;
 mod presets;
 pub mod stock;
 #[cfg(test)]
@@ -55,6 +55,7 @@ pub enum Screen {
     /// Pick an installed BZN/SOL to open in the map editor.
     MapEditorPicker,
     Settings,
+    SettingsPage(OptionsPage),
     ModSelect,
     /// A campaign's mission list (UI-25, `frontend::campaign`).
     Missions,
@@ -70,6 +71,28 @@ pub enum Screen {
     JoinGame,
     /// The room: seat table, chat, launch (UI-11).
     Lobby,
+}
+
+/// The pages opened from frontend Options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OptionsPage {
+    Sound,
+    Game,
+    Graphics,
+    Controls,
+}
+
+impl OptionsPage {
+    pub(crate) const ALL: [Self; 4] = [Self::Sound, Self::Game, Self::Graphics, Self::Controls];
+
+    pub(crate) fn title(self) -> String {
+        crate::ui::i18n::tr(match self {
+            Self::Sound => "Sound",
+            Self::Game => "Game",
+            Self::Graphics => "Graphics",
+            Self::Controls => "Controls",
+        })
+    }
 }
 
 /// The screen map select returns to: Game Setup for Instant Action, the lobby for a host
@@ -115,7 +138,7 @@ pub fn reveal(offset: f32, index: usize, count: usize, row_h: f32, view_h: f32) 
 }
 
 /// A game setup column that a click steps through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Col {
     Control,
     Race,
@@ -198,6 +221,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<ScreensConfig>()
             .init_resource::<Settings>()
             .init_resource::<crate::ui::profile::UiPreference>()
+            .init_resource::<preview::PreviewCache>()
             .init_resource::<SelectedMod>()
             .init_resource::<ActiveMod>()
             .init_resource::<Browse>()
@@ -206,7 +230,6 @@ impl Plugin for ScreensPlugin {
             .init_resource::<ListScroll>()
             .init_resource::<EditorMapPicker>()
             .init_resource::<stock::StockBox>()
-            .init_resource::<stock::OptionsTab>()
             .init_resource::<stock::Refocus>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<MouseWheel>()
@@ -224,7 +247,7 @@ impl Plugin for ScreensPlugin {
             .add_systems(OnEnter(Screen::MapEditorPicker), (open_list, load_editor_maps).chain())
             .add_systems(
                 Update,
-                (fit_scale, stock::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, stock::track_tab, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, crate::frontend::lobby::restore_focus).chain())
+                (fit_scale, stock::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, crate::frontend::lobby::restore_focus).chain())
                     .chain()
                     .in_set(GameSet::Ui)
                     .after(crate::ui::profile::ProfileSync)
@@ -237,13 +260,25 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::WidgetPaint)
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(AppState::FrontEnd)))
-            .init_resource::<crate::frontend::campaign::shell_art::ShellArt>()
-            .add_systems(Update, (crate::frontend::campaign::shell_art::load_art, crate::frontend::campaign::shell_art::sync_backdrop)
+            .init_resource::<crate::frontend::shell_art::ShellArt>()
+            .add_systems(Update, (crate::frontend::shell_art::load_art, crate::frontend::shell_art::sync_dropdown_skins)
+                .chain()
+                .in_set(GameSet::Ui)
+                .after(rebuild)
+                .before(crate::ui::theme::KitSet)
+                .run_if(in_state(AppState::FrontEnd)))
+            .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::fit_backdrops, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .after(crate::frontend::campaign::rebuild)
+                .after(crate::frontend::lobby::rebuild)
+                .after(stock::paint_main_menu)
                 .run_if(in_state(AppState::FrontEnd)))
+            .add_systems(Update, stock::a2_options::play_sound_preview
+                .in_set(GameSet::Ui)
+                .after(crate::ui::theme::KitSet)
+                .run_if(in_state(Screen::SettingsPage(OptionsPage::Sound))))
             .add_systems(Update, preview::sync_preview
                 .in_set(GameSet::Ui)
                 .after(rebuild)
@@ -323,6 +358,15 @@ fn on_keys(
             && let Some((e, _)) = acts.iter().find(|(_, act)| **act == Act::CloseAdvanced(false))
         {
             clicks.write(ButtonClicked(e));
+        }
+        return;
+    }
+    if matches!(screen.get(), Screen::Settings | Screen::SettingsPage(_)) {
+        let back = if matches!(screen.get(), Screen::SettingsPage(_)) { Screen::Settings } else { Screen::Main };
+        if keys.just_pressed(KeyCode::Escape)
+            && let Some((entity, _)) = acts.iter().find(|(_, act)| **act == Act::Goto(back))
+        {
+            clicks.write(ButtonClicked(entity));
         }
         return;
     }
@@ -418,7 +462,7 @@ fn track_scroll(mut boxes: Query<(&ScrollBox, &ComputedNode, &mut ScrollPosition
     }
 }
 
-fn menu_random() -> u64 {
+pub(crate) fn menu_random() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
     crate::clock::splitmix64(now)
 }
@@ -428,7 +472,7 @@ pub(crate) fn on_buttons(
     mut clicks: MessageReader<ButtonClicked>,
     acts: Query<&Act>,
     mut next: ResMut<NextState<Screen>>,
-    data: Res<ScreenData>,
+    mut data: ResMut<ScreenData>,
     draft: Option<ResMut<SetupDraft>>,
     mut browse: ResMut<Browse>,
     mut selected: ResMut<SelectedMod>,
@@ -440,7 +484,7 @@ pub(crate) fn on_buttons(
     mut notices: Option<ResMut<Messages<crate::ui::notices::Notice>>>,
     launch_options: Res<ModLaunchOptions>,
     flow: Option<Res<crate::game::flow::FlowConfig>>,
-    (mut open_editor, picker): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>),
+    (mut open_editor, picker, mounted): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>, Option<Res<crate::viewer::Mounted>>),
 ) {
     use crate::ui::notices::{Notice, Severity};
     let Some(mut draft) = draft else { return };
@@ -460,7 +504,15 @@ pub(crate) fn on_buttons(
                 }
             }
             Act::PickMap => {
+                if let Some(mount) = &mounted
+                    && let Some(row) = data.maps.iter().position(|map| crate::game::random_map::seed(&map.def.name).is_some())
+                {
+                    let (index, _) = sta_content::OdfIndex::build(&mount.0);
+                    let map = crate::game::random_map::preview(&mount.0, &index, &data.content, menu_random() as u32);
+                    data.maps[row] = MapEntry::new(map);
+                }
                 browse.map = draft.map;
+                browse.lobby_maps = false;
                 *map_return = MapReturn::default();
                 next.set(Screen::MapSelect);
             }
@@ -498,7 +550,11 @@ pub(crate) fn on_buttons(
             Act::CreateModShortcut | Act::VisitModWebsite => {}
             Act::Cycle(row, Col::Control) => draft.cycle_control(row),
             Act::Cycle(row, Col::Race) => draft.cycle_race(&data, row),
-            Act::Cycle(row, Col::Team) => draft.cycle_team(row),
+            Act::Cycle(row, Col::Team) => {
+                if !draft.assault_lock(&data, row).is_some_and(|lock| lock.team.is_some()) {
+                    draft.cycle_team(row);
+                }
+            }
             Act::CycleResources => draft.cycle_resources(),
             Act::CycleOfficerLimit => draft.cycle_officer_limit(&data),
             Act::ToggleDirectorsCut if data.content.profile() == sta_content::Profile::Sta1Classic => {
@@ -511,7 +567,11 @@ pub(crate) fn on_buttons(
             Act::ToggleWarp => {}
             Act::CycleMatchSpeed => draft.speed = draft.speed.next(),
             Act::CycleFog => draft.fog = draft.fog.next(),
-            Act::ToggleRandomPlacement => draft.toggle_placement(),
+            Act::ToggleRandomPlacement => {
+                if !data.maps.get(draft.map).is_some_and(|map| matches!(map.def.objective, sta_content::MapObjective::Assault { .. })) {
+                    draft.toggle_placement();
+                }
+            }
             Act::TogglePreview => draft.preview_visible = !draft.preview_visible,
             Act::CycleStartMarkers => draft.cycle_start_markers(),
             Act::SaveSetup | Act::LoadSetup => {
@@ -560,7 +620,7 @@ pub(crate) fn on_buttons(
             }
             Act::Launch => {
                 let mut launch = draft.clone();
-                let random_side = data.races().len() > 1 && launch.seats.iter().any(|seat| seat.race == data::RANDOM_SIDE);
+                let random_side = data.races_for_map(launch.map).len() > 1 && launch.seats.iter().any(|seat| seat.race == data::RANDOM_SIDE);
                 if launch.random_placement || random_side {
                     launch.seed = menu_random();
                 }
@@ -606,6 +666,7 @@ fn on_settings(
     window_size_fields: Query<(), With<view::WindowSizeSelect>>,
     msaa_fields: Query<(), With<view::MsaaSelect>>,
     hud_fit_fields: Query<(), With<view::HudFitSelect>>,
+    render_scale_fields: Query<(), With<view::RenderScaleSelect>>,
     windowed_fields: Query<(), With<view::WindowedMode>>,
     mut settings: ResMut<Settings>,
     mut ui_preference: ResMut<crate::ui::profile::UiPreference>,
@@ -642,6 +703,9 @@ fn on_settings(
         if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::ui::hud::stock::layout::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
         }
+        if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::render::render_scale::RenderScale::ALL.get(c.index) {
+            settings.render_scale = scale;
+        }
         if window_size_fields.get(c.entity).is_ok()
             && let Some(&size) = WindowSize::ALL.get(c.index)
         {
@@ -667,12 +731,12 @@ fn rebuild(
     (scroll, editor_picker): (Res<ListScroll>, Res<EditorMapPicker>),
     config: Res<ScreensConfig>,
     stock_box: Res<stock::StockBox>,
-    options: (Res<stock::OptionsTab>, Res<stock::controls::ControlsDraft>, Res<stock::controls::ControlsRender>),
+    options: (Res<stock::controls::ControlsDraft>, Res<stock::controls::ControlsRender>),
     strings: Option<Res<crate::ui::i18n::Strings>>,
-    campaigns: Option<Res<crate::frontend::campaign::Campaigns>>,
+    (campaigns, log): (Option<Res<crate::frontend::campaign::Campaigns>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
 ) {
     let (settings, graphics) = presentation;
-    let (options_tab, controls, controls_render) = options;
+    let (controls, controls_render) = options;
     let (selected, active_mod) = mod_state;
     let Some(draft) = draft else { return };
     if !(screen.is_changed() || graphics.as_ref().is_some_and(|g| g.is_changed()) || campaigns.as_ref().is_some_and(|c| c.is_changed()) || draft.is_changed() || browse.is_changed() || editor_picker.is_changed() || selected.is_changed() || active_mod.is_changed() || data.is_changed() || theme.is_changed() || stock_box.is_changed() || config.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed()) {
@@ -681,6 +745,6 @@ fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, options_tab: options_tab.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected };
+    let ctx = view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll, layout: config.layout, stock_box: stock_box.0, graphics: graphics.as_deref(), campaigns: campaigns.as_deref(), editor_maps: &editor_picker.maps, editor_map_selected: editor_picker.selected, admirals_log: log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_last) };
     view::spawn(&mut commands, *screen.get(), &ctx, camera.map(|c| c.0));
 }

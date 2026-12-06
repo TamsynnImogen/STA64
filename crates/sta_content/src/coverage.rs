@@ -33,6 +33,11 @@ use crate::layered;
 /// by rendering and audio helpers through wrappers may be missing, which
 /// shows as "not understood" rather than hiding a gap.
 pub const READ_ODF_KEYS: &[&str] = &[
+    "maxphotontorpedoes", "photontorpedorate", "photontorpedorechargemode", "photontorpedocost",
+    "maxquantumtorpedoes", "quantumtorpedorate", "quantumtorpedorechargemode", "quantumtorpedocost",
+    "maxshuttlecraft", "shuttlecraftrate", "shuttlecraftrechargemode", "shuttlecraftcost",
+    "torpedoresupply", "torpedoresupplyrange", "canresupplyself", "resupplyvalidtargets", "resupplytargettype",
+    "firearcmode", "firearcyaw", "firearcpitch", "firearcyawangle", "firearcpitchangle", "firearcangle", "firearccenter", "firearcwidth",
     // Race ODFs (`name`, race.rs) and miners (`miner`, unit.rs).
     "name", "miner",
     // Unit voice and ambient sounds (unit.rs `sounds`).
@@ -40,7 +45,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "addon", "adddilithium", "addlatinum", "addmetal", "addbiomatter", "addcrew", "alwaysactiveplayer", "alwaysactiveai", "onetimemode", "atmospheretexturename", "avoidme", "buildhardpoint", "canattack", "classlabel",
     "constructionchunks", "curhealth", "dont_load_sod", "effectradius", "effecttimer",
     "energydrainrate", "fieldradius", "firearc", "fire_arcs", "forwardaccel", "groundtexturename",
-    "impulsespeed", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
+    "impulsespeed", "infinite", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
     "maxspecialenergy", "minasteroids", "minimappanelarea", "nolatinum", "numberofraces",
     "numberofworkerbees", "orbitingspeed", "ordname", "physicsfile", "possiblecraftnames", "podhardpoints", "isupgrade",
     "preferredposition", "queueinstantdeduct", "radius", "rotationspeed", "scalesod", "shotdelay",
@@ -63,7 +68,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "wormholeid", "lifetime", "saucerformation", "fusedclass", "multireqclass0", "multireqclass1",
     "multireqmin0", "multireqmin1", "initialdistance", "finaldistance", "targetrange", "omegatype",
     "boardingdelay", "boardinginterval", "boardingsize", "firemodifier", "repairmodifier",
-    "turnmodifier", "damagemodifier", "speedmodifier", "hitmodifier",
+    "turnmodifier", "damagemodifier", "speedmodifier", "hitmodifier", "disableweapon", "disabletime",
     // CON-55: unit stat keys (typed; applied by SIM-74).
     "intrinsicvalue", "criticalhitpercent", "hulltargethardpoints", "criticaltargethardpoints",
     "enginestargethardpoints", "weaponstargethardpoints", "shieldgeneratortargethardpoints",
@@ -75,6 +80,8 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "percentnebulawarn", "dockingspeedfactor", "decommissionvalue", "ainame",
     // SIM-65: read by the path planner.
     "addtoplanner",
+    // The ranged object affector (#1354): kind, factors and interval.
+    "affectortype", "timebetween", "damagefactor", "rangefactor", "percentreduction",
     // SIM-74: the crew-status reload multipliers (race ODF).
     "weaponyellow", "weaponred",
     // SIM-75: nebula effects (`disablesensors`, `hidecontents` read, not applied yet).

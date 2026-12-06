@@ -294,3 +294,73 @@ fn the_view_carries_warp_rows_for_an_attack_approach_sorted_by_id() {
     assert_eq!(back.view().warp_of(early), Some(&row));
     assert_eq!(back.digest(), sim.digest());
 }
+
+#[test]
+fn explicit_combat_patterns_steer_and_survive_reload() {
+    use crate::command::AttackMode;
+    let mut aims = Vec::new();
+    for mode in [AttackMode::FlyBy, AttackMode::Circle, AttackMode::Cloverleaf] {
+        let mut sim = sim(db(Profile::Sta2Classic, Some(1100)));
+        let db = sim.content.clone().unwrap();
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+        let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+        let units = vec![ship];
+        let step = sim.step(&[
+            cmd(1, Order::AttackMode { units: units.clone(), mode }),
+            cmd(2, Order::Attack { units, target }),
+        ]);
+        assert!(!step.events.iter().any(|event| matches!(event, crate::SimEvent::Rejected { .. })));
+        let aim = sim.units.get(ship).unwrap().target.expect("pattern waypoint");
+        assert!(!aims.contains(&aim), "{mode:?} takes a distinct path");
+        aims.push(aim);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.attack_mode(ship), Some(mode));
+        for _ in 0..120 {
+            sim.step(&[]);
+            restored.step(&[]);
+        }
+        assert_eq!(sim.digest(), restored.digest());
+        assert_ne!(sim.units.get(ship).unwrap().pos, Vec3::ZERO);
+    }
+}
+
+#[test]
+fn cloverleaf_uses_target_size_and_attacker_scan_range() {
+    use crate::movement::approach::cloverleaf_aim;
+    use crate::world::{Entity, EntityKind};
+
+    let db = db(Profile::Sta2Classic, None);
+    let def = db.unit(db.key("st_seer").unwrap()).unwrap();
+    let ship = Entity::new(EntityKind::Craft, def.key, PlayerId(1), v(-150, 150), AHEAD, def.movement);
+    let aim = |radius, scan, modifier| {
+        cloverleaf_aim(&ship, Vec3::ZERO, n(radius), n(400), n(scan), n(modifier), None)
+    };
+    assert_ne!(aim(60, 1200, 1), aim(100, 1200, 1), "target's sphere sets the lobe size");
+    assert_ne!(aim(100, 1200, 1), aim(100, 260, 1), "limited sensors shrink the lobe");
+    assert_ne!(aim(100, 1200, 1), aim(100, 1200, 2), "the radius multiplier can be tuned");
+    assert_eq!(aim(100, 30, 1), aim(100, 150, 1), "small scans hit the same minimum orbit");
+}
+
+#[test]
+fn cloverleaf_switches_to_a_contained_circle_only_toward_the_map_edge() {
+    use crate::movement::approach::cloverleaf_aim;
+    use crate::world::{Entity, EntityKind};
+
+    let db = db(Profile::Sta2Classic, None);
+    let def = db.unit(db.key("st_seer").unwrap()).unwrap();
+    let target = v(200, 0);
+    let bounds = Some((v(-500, -500), v(500, 500)));
+    let mut ship = Entity::new(EntityKind::Craft, def.key, PlayerId(1), v(335, 100), AHEAD, def.movement);
+    let aim = |ship: &Entity, bounds| cloverleaf_aim(ship, target, n(90), n(400), n(1200), Fixed::ONE, bounds);
+    let fallback = aim(&ship, bounds);
+    assert_ne!(fallback, aim(&ship, None));
+    let offset = (90.0 * 1.42 + 90.0 * 1.42) / 1.42;
+    let (gap_x, gap_z) = (fallback.x - target.x, fallback.z - target.z);
+    let gap = (gap_x * gap_x + gap_z * gap_z).sqrt().to_f32();
+    assert!((gap - offset).abs() < 0.1, "near-edge pursuit circles the target");
+    assert!(fallback.x <= n(500) && fallback.z <= n(500));
+
+    ship.pos.x = n(60);
+    assert_eq!(aim(&ship, bounds), aim(&ship, None), "the farther side still has room for lobes");
+}

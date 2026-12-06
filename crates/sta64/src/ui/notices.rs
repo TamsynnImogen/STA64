@@ -319,6 +319,7 @@ fn events_to_notices(
     link: Option<Res<SimLink>>,
     db: Option<Res<ContentRes>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    strings: Option<Res<super::i18n::Strings>>,
     mut out: MessageWriter<Notice>,
 ) {
     // A cineractive shows no log: what the script does during it (replacing the
@@ -334,7 +335,33 @@ fn events_to_notices(
         Some((u.owner, name_of(db.as_deref(), u)))
     };
     for m in events.read() {
-        if let Some(n) = notice_for(&m.0, link.player(), lookup) {
+        let me = link.player();
+        let objective_notice = match m.0 {
+            SimEvent::DefendedPlanetLost { owner } if owner == me =>
+                Some((Severity::Bad, "EVENTS_FAILED_DEFEND_PLANET", "You have failed to defend your planet.")),
+            SimEvent::FlagCaptured { owner, .. } if owner == me =>
+                Some((Severity::Bad, "EVENTS_FLAG_CAPTURED", "Your flag was captured!")),
+            SimEvent::FlagCaptured { by, .. } if by == me =>
+                Some((Severity::Good, "EVENTS_FLAG_CAPTURED_ENEMY", "You captured an enemy flag!")),
+            SimEvent::FlagCaptured { .. } =>
+                Some((Severity::Info, "EVENTS_FLAG_CAPTURED_GENERIC", "A flag was captured!")),
+            SimEvent::FlagRecovered { owner } if owner == me =>
+                Some((Severity::Good, "EVENTS_FLAG_RETURNED", "Your flag was returned.")),
+            SimEvent::FlagRecovered { .. } =>
+                Some((Severity::Info, "EVENTS_FLAG_RETURNED_GENERIC", "A flag was returned.")),
+            SimEvent::FlagTowChanged { owner, towing: true, .. } if owner == me =>
+                Some((Severity::Warn, "GT_Flag_Being_Towed", "Your flag is being towed!")),
+            SimEvent::FlagTowChanged { tug, towing: true, .. } if tug == me =>
+                Some((Severity::Good, "EVENTS_FLAG_RETURN_TO_BASE", "Return the enemy flag to your starbase.")),
+            SimEvent::FlagTowChanged { tug, towing: false, .. } if tug == me =>
+                Some((Severity::Warn, "EVENTS_FLAG_DROPPED_ENEMY", "You dropped an enemy flag.")),
+            _ => None,
+        };
+        if let Some((severity, key, fallback)) = objective_notice {
+            let text = strings.as_deref().map(|table| table.game_text(key))
+                .filter(|text| *text != key).unwrap_or(fallback);
+            out.write(Notice::new(severity, text));
+        } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
     }
@@ -1065,9 +1092,9 @@ mod tests {
         let mine = |_| Some((me, "Cruiser".to_string()));
         let theirs = |_| Some((PlayerId(2), "Cruiser".to_string()));
         let id = sta_sim::EntityId(5);
-        let n = notice_for(&SimEvent::Destroyed { id, by: None }, me, mine).unwrap();
+        let n = notice_for(&SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }, me, mine).unwrap();
         assert_eq!((n.severity, n.text.as_str()), (Severity::Bad, "Cruiser destroyed"));
-        let n = notice_for(&SimEvent::Destroyed { id, by: None }, me, theirs).unwrap();
+        let n = notice_for(&SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }, me, theirs).unwrap();
         assert_eq!(n.text, "Enemy Cruiser destroyed");
         assert!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, theirs).is_none());
         assert_eq!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, mine).unwrap().severity, Severity::Warn);

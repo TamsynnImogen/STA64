@@ -20,7 +20,9 @@ use crate::ui::hud::{
     model::{Act, Look, Page, TargetMode, UnitOrder},
     panels::GridCell,
 };
-use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, theme::click};
+use super::super::info::StockBar;
+use crate::ui::hud::panels::GroupTile;
+use crate::ui::{gui_sprites::{GuiActive, GuiImage}, profile::UiProfile, sprite_font::SpriteText, theme::click};
 
 /// An authored sheet in Armada I's key family, on the 640 x 480 canvas.
 const CFG: &str = "\
@@ -61,6 +63,22 @@ speedSingleButtonArea = 10 6 24 20
 speedSeparatorArea = 10 6 6 30
 speedSingleButtonGap = 5
 speedSeparator = \"sep_sprite\"
+infoMultiShipIcon_0 = 20 10 44 40
+infoMultiShipIcon_1 = 70 10 44 40
+infoMultiShipIcon_2 = 120 10 44 40
+infoMultiShipIcon_3 = 170 10 44 40
+infoMultiShipIcon_4 = 20 58 44 40
+infoMultiShipIcon_5 = 70 58 44 40
+infoMultiShipIcon_6 = 120 58 44 40
+infoMultiShipIcon_7 = 170 58 44 40
+infoMultiShieldBar = \"multi_shield\"
+infoMultiShieldBarArea = 1 2 40 3
+infoMultiEnergyBar = \"multi_energy\"
+infoMultiEnergyBarArea = 1 35 40 3
+infoMultiEnergyBarColor = 1 0 1
+infoMultiCrewDot = \"multi_dot\"
+infoMultiCrewDotArea = 38 30 4 4
+infoMultiWireframeIconArea = 3 4 32 30
 ";
 
 /// Authored slots: not the install's numbers.
@@ -72,7 +90,9 @@ int BUTTON_LOCATION_ORDERS = 12;
 int BUTTON_LOCATION_ORDER_SCOUT = 2;
 int BUTTON_LOCATION_ORDER_SEARCH_AND_DESTROY = 3;
 int BUTTON_LOCATION_ORDER_PATROL = 4;
+int BUTTON_LOCATION_ORDER_STAND_DOWN = 5;
 int BUTTON_LOCATION_ORDER_RED_ALERT = 6;
+int BUTTON_LOCATION_ORDER_GUARD = 9;
 int BUTTON_LOCATION_BACK = 8;
 int BUTTON_LOCATION_CANCEL = 7;
 int BUTTON_LOCATION_BUILD = 1;
@@ -256,7 +276,8 @@ fn orders_page_has_its_slots_and_locks_what_the_sim_cannot_take() {
     let at = |slot: usize| b.iter().find(|b| b.cell == slot - 1).cloned();
     assert_eq!(at(2).unwrap().act, Act::Order(UnitOrder::Scout));
     assert_eq!(at(2).unwrap().look, Look::Ready);
-    assert_eq!(at(4).unwrap().look, Look::Locked, "patrol has no HUD pick yet");
+    assert_eq!((at(4).unwrap().act, at(4).unwrap().look), (Act::Target(TargetMode::Patrol), Look::Ready));
+    assert_eq!((at(9).unwrap().act, at(9).unwrap().look), (Act::Target(TargetMode::Guard), Look::Ready));
     assert_eq!((at(6).unwrap().act, at(6).unwrap().look), (Act::Alert(AlertState::Red), Look::Ready));
     assert_eq!(at(8).unwrap().act, Act::Back);
     assert_eq!(at(7), None, "cancel belongs to the build page");
@@ -305,14 +326,23 @@ fn clicking_slots_issues_orders_through_the_shared_path_and_pages() {
 }
 
 #[test]
-fn a_locked_slot_issues_nothing() {
+fn stand_down_button_and_shortcut_issue_the_same_order() {
     let mut app = app(4.0 / 3.0);
-    let orders = cell(&mut app, |a| *a == Act::OpenOrders);
-    press(&mut app, orders);
-    let patrol = cell(&mut app, |a| *a == Act::Order(UnitOrder::Unavailable));
-    press(&mut app, patrol);
-    assert!(app.world().resource::<CommandQueue>().0.is_empty());
-    assert_eq!(app.world().resource::<HudState>().page, Page::Orders);
+    app.insert_resource(feed(&a1_db()))
+        .init_resource::<crate::input::keys::KeyBindings>();
+    app.update();
+    let slot = cell(&mut app, |a| *a == Act::Order(UnitOrder::StandDown));
+    press(&mut app, slot);
+    let clicked = std::mem::take(&mut app.world_mut().resource_mut::<CommandQueue>().0);
+    assert_eq!(clicked, [CommandKind::Order(Order::StandDown { units: vec![EntityId(1)] })]);
+
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ShiftRight);
+        keys.press(KeyCode::KeyS);
+    }
+    app.update();
+    assert_eq!(app.world().resource::<CommandQueue>().0, clicked);
 }
 
 #[test]
@@ -368,6 +398,26 @@ fn changing_energy_and_crew_patches_in_place_and_keeps_the_buttons() {
     app.update();
     assert_eq!(buttons(&mut app), before, "the buttons are not respawned when energy or crew change");
     assert_eq!(crew_text(&mut app), ["89/100"], "the crew readout is patched in place");
+}
+
+/// #1501: the CREW label is centred both ways in its authored rectangle, not started at its left edge.
+#[test]
+fn the_crew_label_is_centred_in_its_cfg_rectangle() {
+    use crate::ui::sprite_font::SpriteTextStyle;
+    use crate::ui::stock_font::{HAlign, VAlign};
+    for aspect in [4.0 / 3.0, 16.0 / 9.0] {
+        let mut app = app(aspect);
+        Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[0].crew =
+            Some([Fixed::from_int(90), Fixed::from_int(100)]);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut texts = world.query::<(&crate::ui::sprite_font::SpriteText, &SpriteTextStyle)>();
+        let place = texts.iter(world).find(|(t, _)| t.text == "CREW").expect("the label").1.place.expect("placed");
+        assert_eq!((place.h, place.v), (HAlign::Centre, VAlign::Centre), "{aspect}");
+        // The rectangle is the sheet's own (30 x 11 units), at the HUD's one scale: not narrowed.
+        assert!((place.rect.x / place.rect.y - 30.0 / 11.0).abs() < 0.01, "{aspect}: {:?}", place.rect);
+    }
 }
 
 /// The authored crew label colour and the compatibility renderer's green amount.
@@ -634,17 +684,63 @@ fn a2_special_feed(effect: A2Effect, target: A2Target, button_slot: Option<u8>) 
     feed(&db)
 }
 
+/// Authored craft: `sd_first` mounts a self-destruct as its first special, `sd_second` as its
+/// second (behind a rail special), `plain` none; `sd_base` is a station mounting one.
+fn self_destruct_feed(selected: &[u32]) -> HudFeed {
+    let special = |name: &str, effect: A2Effect, slot: Option<u8>| {
+        let mut w = WeaponDef::new(name, "special", WeaponKind::Beam);
+        w.a2_special = Some(A2SpecialDef { target: A2Target::Immediate, effect, duration: 30, flight: 0, max_targets: 1, hit_condition: 0, projectile: false });
+        w.raw = sta_odf::resolve(&format!("{name}.odf"), &mut |_| Some(slot.map_or(String::new(), |n| format!("buttonSlot = {n}\n")))).unwrap().into();
+        w
+    };
+    let unit = |name: &str, class: &str, mounts: &[&str]| {
+        let mut u = UnitDef::new(name, class);
+        u.hardpoints = mounts.iter().map(|m| Hardpoint { weapon: DefRef::new(*m), node: String::new(), arc: None }).collect();
+        u
+    };
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+        .weapon(special("sd", A2Effect::SelfDestruct(Fixed::from_int(60)), Some(0)))
+        .weapon(special("myo", A2Effect::Myotron, Some(1)))
+        .unit(unit("sd_first", "craft", &["sd"]))
+        .unit(unit("sd_second", "craft", &["myo", "sd"]))
+        .unit(unit("plain", "craft", &[]))
+        .unit(unit("sd_base", "starbase", &["sd"]))
+        .build().unwrap());
+    let view_unit = |id: u32, def: &str| UnitView {
+        id: EntityId(id), def: db.key(def).unwrap(), owner: PlayerId(1), pos: sta_sim::Vec3::from_f32([id as f32 * 100.0, 0.0, 0.0]),
+        heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None,
+        energy: None, autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
+    };
+    let view = sta_sim::WorldView {
+        units: vec![view_unit(1, "sd_first"), view_unit(2, "sd_second"), view_unit(3, "plain"), view_unit(4, "sd_base")],
+        players: vec![PlayerView { crew: None, id: PlayerId(1), team: TeamId(1), resources: Vec::new(), officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new() }],
+        ..Default::default()
+    };
+    HudFeed { view: Arc::new(view), player: PlayerId(1), selected: selected.iter().map(|&id| EntityId(id)).collect(), content: Some(db), ..Default::default() }
+}
+
 #[test]
-fn self_destruct_control_uses_its_immediate_special_slot() {
-    let feed = a2_special_feed(A2Effect::SelfDestruct(Fixed::from_int(60)), A2Target::Immediate, None);
+fn self_destruct_toggles_every_unit_that_mounts_one_at_its_own_slot() {
     let slots = ButtonSlots::from_header("int BUTTON_LOCATION_ORDER_SELF_DESTRUCT = 2;").0;
-    let button = control::buttons(&feed, Page::Orders, &slots, None).into_iter()
-        .find(|b| b.cell == 1).expect("self destruct control");
-    assert_eq!(button.act, Act::Special(0));
-    assert_eq!(button.look, Look::Ready);
+    let self_destruct = |feed: &HudFeed| control::buttons(feed, Page::Orders, &slots, None).into_iter().find(|b| b.cell == 1);
+
+    let mixed = self_destruct_feed(&[1, 2, 3]);
+    let button = self_destruct(&mixed).expect("a mixed selection has the control");
+    assert_eq!((button.act.clone(), button.look), (Act::SelfDestruct, Look::Ready));
     assert_eq!(button.sprite_names, ["b_gselfdes"]);
-    assert!(matches!(crate::ui::hud::model::command(&feed, &button.act),
-        Some((CommandKind::Order(Order::Special { slot: 0, target: sta_sim::command::Target::None, .. }), _))));
+    let sent = crate::ui::hud::model::press_commands(&mixed, &button.act);
+    let orders: Vec<_> = sent.iter().map(|(kind, _)| match kind {
+        CommandKind::Order(Order::Special { units, slot, target: sta_sim::command::Target::None }) => (units.clone(), *slot),
+        other => panic!("{other:?}"),
+    }).collect();
+    assert_eq!(orders, [(vec![EntityId(1)], 0), (vec![EntityId(2)], 1)], "one order per slot, the plain craft left out");
+
+    assert_eq!(self_destruct(&self_destruct_feed(&[3])), None, "nobody mounts one: no control");
+    let base = self_destruct_feed(&[4]);
+    assert_eq!(self_destruct(&base).map(|b| (b.act, b.look)), Some((Act::SelfDestruct, Look::Ready)), "a station mounting one has it");
+    assert!(matches!(crate::ui::hud::model::press_commands(&base, &Act::SelfDestruct).as_slice(),
+        [(CommandKind::Order(Order::Special { slot: 0, .. }), units)] if units == &[EntityId(4)]));
+    assert!(speed::buttons(&self_destruct_feed(&[1]), None).is_empty(), "the self-destruct stays off the speed rail");
 }
 
 #[test]
@@ -714,6 +810,7 @@ fn rail_app(f: HudFeed) -> App {
         .insert_resource(Selection(vec![EntityId(1)]))
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<crate::input::keys::KeyBindings>()
         .add_plugins(HudPlugin);
     app.world_mut().resource_mut::<StockState>().slots = Some(ButtonSlots::from_header(HEADER).0);
     app.update();
@@ -748,8 +845,8 @@ fn the_rail_shows_transport_for_a_crewed_selection_with_the_game_art() {
     assert_eq!(t.sprite_names, ["b_transport"]);
     assert_eq!(t.look, Look::Ready);
     assert_eq!(t.cell, speed::RAIL_BASE + 6);
-    // Crew at or below the carrier floor: shown, disabled (the sim would drop the order).
-    assert_eq!(speed::buttons(&rail_feed(Some(8)), None)[0].look, Look::Locked);
+    assert_eq!(speed::buttons(&rail_feed(Some(8)), None)[0].look, Look::Ready);
+    assert_eq!(speed::buttons(&rail_feed(Some(0)), None)[0].look, Look::Locked);
     // No crew in the view, someone else's unit selected, nothing selected: no button.
     assert!(speed::buttons(&rail_feed(None), None).is_empty());
     let mut other = rail_feed(Some(40));
@@ -789,12 +886,48 @@ fn pressing_the_rail_button_arms_the_pick_and_the_click_issues_one_transport_ord
     let f = app.world().resource::<HudFeed>().clone();
     let (orders, _) = crate::ui::hud::target_order(&f, TargetMode::Transport, Some(EntityId(2)), None).expect("an enemy ship is a valid pick");
     assert!(matches!(orders.as_slice(), [Order::Transport { units, target: EntityId(2), attack: false }] if units == &[EntityId(1)]), "{orders:?}");
-    // Disabled: no pick is armed, nothing is sent.
+    // Crew below the floor can aim. A pick still cannot issue an order.
     let mut low = rail_app(rail_feed(Some(8)));
     let t = cell(&mut low, |a| *a == Act::Target(TargetMode::Transport));
     press(&mut low, t);
-    assert_eq!(low.world().resource::<HudState>().targeting, None);
+    assert_eq!(low.world().resource::<HudState>().targeting, Some(TargetMode::Transport));
+    let f = low.world().resource::<HudFeed>();
+    assert!(crate::ui::hud::target_order(f, TargetMode::Transport, Some(EntityId(2)), None).is_none());
     assert!(low.world().resource::<CommandQueue>().0.is_empty());
+
+    let mut empty = rail_app(rail_feed(Some(0)));
+    let t = cell(&mut empty, |a| *a == Act::Target(TargetMode::Transport));
+    press(&mut empty, t);
+    assert_eq!(empty.world().resource::<HudState>().targeting, None);
+}
+
+#[test]
+fn transport_shortcut_aims_and_stops_like_the_rail_button() {
+    let mut app = rail_app(rail_feed(Some(8)));
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyT);
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Transport));
+
+    let mut feed = app.world_mut().resource_mut::<HudFeed>();
+    Arc::make_mut(&mut feed.view).transport_rows.push((EntityId(1), EntityId(2)));
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(KeyCode::KeyT);
+    keys.press(KeyCode::KeyT);
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().targeting, None);
+    assert_eq!(app.world().resource::<CommandQueue>().0,
+        [CommandKind::Order(Order::StopTransport { units: vec![EntityId(1)] })]);
+}
+
+#[test]
+fn gemini_copies_cannot_send_or_receive_transport() {
+    let mut feed = rail_feed(Some(40));
+    Arc::make_mut(&mut feed.view).a1_specials.copies = vec![EntityId(1)];
+    assert_eq!(speed::buttons(&feed, None)[0].look, Look::Locked);
+
+    Arc::make_mut(&mut feed.view).a1_specials.copies = vec![EntityId(2)];
+    assert_eq!(speed::buttons(&feed, None)[0].look, Look::Ready);
+    assert!(crate::ui::hud::target_order(&feed, TargetMode::Transport, Some(EntityId(2)), None).is_none());
 }
 
 const ALERT_HEADER: &str = "int BUTTON_LOCATION_ORDERS = 12;\nint BUTTON_LOCATION_ORDER_GREEN_ALERT = 4;\n\
@@ -852,4 +985,134 @@ fn alert_buttons_send_the_order_and_light_the_level_in_the_view() {
     app.update();
     app.update();
     assert_eq!(lit(&mut app), [AlertState::Yellow]);
+}
+
+/// `count` fixture cruisers, all selected; the first has special energy and a crew, the others
+/// neither.
+fn group_feed(count: u32) -> HudFeed {
+    let db = Arc::new(sta_content::fake::db());
+    let units: Vec<String> = (1..=count)
+        .map(|id| format!("{{ id: {id}, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{{ at: 0, pos: {{ x: {id}00, y: 0, z: 0 }} }}] }}"))
+        .collect();
+    let mut source = ScriptedSource::from_json5(&format!("{{ units: [{}] }}", units.join(",")), &db).unwrap();
+    let mut view = (*source.step(&[]).view).clone();
+    for unit in &mut view.units {
+        (unit.energy, unit.crew) = if unit.id == EntityId(1) {
+            (Some([30, 120].map(Fixed::from_int)), Some([9, 10].map(Fixed::from_int)))
+        } else {
+            (None, None)
+        };
+    }
+    HudFeed { view: Arc::new(view), player: PlayerId(1), selected: (1..=count).map(EntityId).collect(), content: Some(db), ..Default::default() }
+}
+
+fn group_app(count: u32) -> App {
+    let mut app = rail_app(group_feed(count));
+    app.world_mut().resource_mut::<Selection>().0 = (1..=count).map(EntityId).collect();
+    app
+}
+
+/// The tiles by unit id.
+fn tiles(app: &mut App) -> Vec<(u32, Entity)> {
+    let mut found: Vec<_> = app.world_mut().query::<(&GroupTile, Entity)>().iter(app.world()).map(|(t, e)| (t.0.0, e)).collect();
+    found.sort_unstable();
+    found
+}
+
+/// A tile's drawn sprites and its live bars, from all its descendants.
+fn parts(app: &mut App, tile: Entity) -> (Vec<(String, R)>, Vec<(StockBar, Val)>) {
+    let (mut images, mut bars) = (Vec::new(), Vec::new());
+    let mut stack = vec![tile];
+    while let Some(entity) = stack.pop() {
+        let world = app.world();
+        if let (Some(image), Some(n)) = (world.get::<GuiImage>(entity), world.get::<Node>(entity))
+            && let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) = (n.left, n.top, n.width, n.height)
+        {
+            images.push((image.names.first().cloned().unwrap_or_default(), R::new(x, y, w, h)));
+        }
+        if let (Some(bar), Some(n)) = (world.get::<StockBar>(entity), world.get::<Node>(entity)) {
+            bars.push((*bar, n.width));
+        }
+        stack.extend(world.get::<Children>(entity).into_iter().flat_map(|c| c.iter()));
+    }
+    (images, bars)
+}
+
+#[test]
+fn a_group_draws_one_tile_per_unit_at_the_sheet_keys() {
+    let mut app = group_app(2);
+    let layout = StockLayout::for_aspect(&layout_cfg(), 4.0 / 3.0);
+    let panel = layout.panel("info").unwrap();
+    let origin = Vec2::new(panel.x, panel.y);
+    let tiles = tiles(&mut app);
+    assert_eq!(tiles.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2]);
+    for (slot, &(_, tile)) in tiles.iter().enumerate() {
+        let cell = layout.at(origin, &format!("infoMultiShipIcon_{slot}")).unwrap();
+        let n = app.world().get::<Node>(tile).unwrap();
+        assert_eq!((n.left, n.top, n.width, n.height), (Val::Px(cell.x), Val::Px(cell.y), Val::Px(cell.w), Val::Px(cell.h)));
+    }
+    let (images, bars) = parts(&mut app, tiles[0].1);
+    let at = |name: &str| images.iter().find(|(n, _)| n == name).map(|i| i.1);
+    // Parts sit at their authored offsets from the tile's corner.
+    let s = layout.scale;
+    for (name, x, y) in [("multi_shield", 1.0, 2.0), ("multi_energy", 1.0, 35.0), ("multi_dot", 38.0, 30.0)] {
+        let r = at(name).unwrap_or_else(|| panic!("{name} missing: {images:?}"));
+        // The bar's fill image sits at the corner of its own track.
+        let r = images.iter().filter(|(n, _)| n == name).map(|i| i.1).find(|r| r.x > 0.0).unwrap_or(r);
+        assert!((r.x - x * s).abs() <= 1.0 && (r.y - y * s).abs() <= 1.0, "{name}: {r:?} at scale {s}");
+    }
+    let wire = images.iter().filter(|(_, r)| (r.w - 32.0 * s).abs() <= 1.0 && (r.h - 30.0 * s).abs() <= 1.0).count();
+    assert_eq!(wire, 5, "the five wireframe layers: {images:?}");
+    assert!(bars.iter().any(|(b, _)| matches!(b, StockBar::GroupEnergy(EntityId(1), _))));
+    // The unit without special energy or crew has neither bar nor dot.
+    let (images, bars) = parts(&mut app, tiles[1].1);
+    assert!(images.iter().any(|(n, _)| n == "multi_shield"));
+    assert!(!images.iter().any(|(n, _)| n == "multi_energy" || n == "multi_dot"), "{images:?}");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(app.world_mut().query::<&SpriteText>().iter(app.world()).filter(|t| t.text.contains("fx_") || t.text.contains('/')).count(), 0, "tiles carry no captions");
+}
+
+#[test]
+fn a_group_larger_than_the_panel_fills_the_first_eight_tiles() {
+    let mut app = group_app(11);
+    assert_eq!(tiles(&mut app).iter().map(|t| t.0).collect::<Vec<_>>(), (1..=8).collect::<Vec<_>>());
+}
+
+#[test]
+fn group_bars_follow_the_units_and_a_tile_click_narrows_the_selection() {
+    let mut app = group_app(3);
+    let tile = tiles(&mut app)[0].1;
+    let fraction = |app: &mut App, energy: bool| {
+        parts(app, tile).1.into_iter().find_map(|(bar, width)| match (bar, width) {
+            (StockBar::GroupEnergy(_, w), Val::Px(now)) if energy => Some(now / w),
+            (StockBar::Group(_, w) | StockBar::GroupShield(_, w), Val::Px(now)) if !energy => Some(now / w),
+            _ => None,
+        }).unwrap()
+    };
+    assert_eq!(fraction(&mut app, true), 0.25);
+    let mut view = (*app.world().resource::<HudFeed>().view).clone();
+    view.units[0].energy = Some([90, 120].map(Fixed::from_int));
+    view.units[0].shields = [[Fixed::ZERO; 2]; 4];
+    view.units[0].hull = [50, 100].map(Fixed::from_int);
+    app.world_mut().resource_mut::<HudFeed>().view = Arc::new(view);
+    app.update();
+    app.update();
+    let tile = tiles(&mut app)[0].1;
+    let fraction = |app: &mut App| parts(app, tile).1;
+    for (bar, width) in fraction(&mut app) {
+        let want = match bar {
+            StockBar::GroupEnergy(_, w) => 0.75 * w,
+            StockBar::Group(_, w) => 0.5 * w,
+            _ => panic!("an unexpected bar"),
+        };
+        assert_eq!(width, Val::Px(want));
+    }
+
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+    press(&mut app, tile);
+    assert_eq!(app.world().resource::<Selection>().0, [EntityId(2), EntityId(3)], "Shift takes the unit out");
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+    let tile = tiles(&mut app).into_iter().find(|t| t.0 == 3).unwrap().1;
+    press(&mut app, tile);
+    assert_eq!(app.world().resource::<Selection>().0, [EntityId(3)], "a plain click keeps only it");
 }

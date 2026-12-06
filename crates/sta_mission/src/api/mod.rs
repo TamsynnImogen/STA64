@@ -56,7 +56,10 @@ use sta_sim::SimEvent;
 
 mod a1;
 mod a2;
+pub(crate) use a2::awaiting_player as awaits_presentation;
+pub(crate) use a2::awaiting_enter;
 mod alert;
+mod strategic_base;
 pub(crate) use a2::team_strength;
 mod entity;
 mod edit_feedback;
@@ -98,6 +101,11 @@ pub(crate) fn fire_text_input(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>)
 pub(crate) fn process_spawns(ctx: &mut Ctx) {
     spawn::process(ctx);
     camera_intent::process(ctx);
+}
+
+pub(crate) fn replay_spawn_orders(lua: &Lua) {
+    a1::replay_spawn_orders(lua);
+    a2::replay_spawn_orders(lua);
 }
 
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
@@ -173,6 +181,10 @@ pub struct MissionConfig {
     pub content: Option<Arc<ContentDb>>,
     /// Map labels by entity (`sim.labels`), for `EntityFinder` and `label`.
     pub labels: BTreeMap<EntityId, String>,
+    /// The map's labelled nebulae and asteroid fields, for `A1.GetHandle`.
+    pub region_labels: Vec<sta_content::RegionLabel>,
+    /// Authored shapes and kinds for labelled region queries.
+    pub regions: Vec<sta_content::Region>,
     /// The map's named paths in file order, `(label, points)`, for `A2.paths` (CON-47).
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     /// The map's bounds, `(min, max)`, for `IsShipAliveAndOffMap`; `None` when the
@@ -223,8 +235,12 @@ pub(crate) struct Ctx {
     pub seat: PlayerId,
     pub player_numbering: PlayerNumbering,
     pub seed: u64,
+    pub save_enabled: bool,
+    pub chat_disabled: bool,
     pub content: Option<Arc<ContentDb>>,
     pub labels: BTreeMap<EntityId, String>,
+    pub region_labels: Vec<sta_content::RegionLabel>,
+    pub regions: Vec<sta_content::Region>,
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     pub view: WorldView,
@@ -263,6 +279,8 @@ pub(crate) struct Ctx {
     pub mission_end: Option<MissionEnd>,
     /// Latched once the end has happened.
     pub ended: Option<bool>,
+    /// Why the latched end is a held-back win ([`crate::runtime::MissionEndState::HeldWin`]).
+    pub held_win: Option<String>,
     /// Set only when the host accepts an explicit forced mission end.
     pub(crate) mission_end_forced: bool,
     /// Every object id the view has shown, so a handle that never existed can
@@ -280,7 +298,7 @@ pub(crate) struct Ctx {
     pub label_gaps: label_gap::LabelGaps,
     pub ai_requests_taken: usize,
     pub playback: Playback,
-    /// The view tick each object last fired a weapon (`A1.InAttackMode`).
+    /// The game clock tick each object last fired a weapon (`A1.InAttackMode`).
     pub last_fired: BTreeMap<EntityId, u64>,
     /// Presentation requests a script made with a start delay (a fade's `delay`), by the view
     /// tick they are due: queued as `Edit::Present` at the first update on or after it (LUA-17).
@@ -343,6 +361,8 @@ impl Ctx {
             seed,
             content: cfg.content,
             labels: cfg.labels,
+            region_labels: cfg.region_labels,
+            regions: cfg.regions,
             paths: cfg.paths,
             map_bounds: cfg.map_bounds,
             label_gaps: label_gap::LabelGaps::default(),
@@ -350,6 +370,8 @@ impl Ctx {
             events: Vec::new(),
             commands: Vec::new(),
             seq: BTreeMap::new(),
+            save_enabled: true,
+            chat_disabled: false,
             spawns: spawn::SpawnStore::default(),
             edit_feedback: edit_feedback::Store::default(),
             camera: camera_intent::Store::default(),
@@ -372,6 +394,7 @@ impl Ctx {
             ai_requests: Vec::new(),
             mission_end: None,
             ended: None,
+            held_win: None,
             mission_end_forced: false,
             seen,
             fresh: BTreeSet::new(),
@@ -387,6 +410,14 @@ impl Ctx {
 
     pub fn unit(&self, id: EntityId) -> Option<&UnitView> {
         self.view.unit(id)
+    }
+
+    /// Whether the map's nebula `index` is still there for a script: not removed in the view and no
+    /// removal of it queued this tick (#1485).
+    pub fn region_present(&self, index: u32) -> bool {
+        let removed = self.view.region_rows.binary_search_by_key(&index, |r| r.0).is_ok_and(|i| self.view.region_rows[i].1.removed);
+        let queued = self.commands.iter().any(|c| matches!(c.kind, CommandKind::Edit(Edit::Region(sta_sim::command::RegionEdit::Remove(i))) if i == index));
+        !removed && !queued
     }
 
     /// Alive: in the view and not dying.
@@ -495,8 +526,8 @@ impl Ctx {
     /// The units `viewer` sees as a script reads them, ascending id: `WorldView::visible_to`,
     /// except that a unit of a seat that does not share sight with `viewer` is left out in
     /// the tick after it first appeared (sensors have not scanned it yet). STA64's own
-    /// one-tick rule, not measured in the original. Every script visibility read goes through
-    /// here, so they agree within a tick.
+    /// one-tick rule, not measured in the original. This is the allied view; the Armada II
+    /// script sight queries read [`Ctx::scanned_ids`].
     pub fn visible_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
         self.view
             .visible_to(viewer)
@@ -512,6 +543,27 @@ impl Ctx {
             .visible_to(viewer)
             .iter()
             .any(|u| u.id == id && (!self.fresh.contains(&id) || self.shares_sight(viewer, u.owner)))
+    }
+
+    /// The units `viewer`'s own scan holds as an Armada II script sight query reads them,
+    /// ascending id: `WorldView::scanned_by`, so a confirmed ally's sight does not count (read
+    /// from the executable, static). Another seat's unit is left out in the tick after it first
+    /// appeared, as in [`Ctx::visible_ids`].
+    pub fn scanned_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
+        self.view
+            .scanned_by(viewer)
+            .into_iter()
+            .filter(|u| !self.fresh.contains(&u.id) || viewer == u.owner)
+            .map(|u| u.id)
+            .collect()
+    }
+
+    /// Whether `viewer`'s own scan holds `id` (see [`Ctx::scanned_ids`]).
+    pub fn scans(&self, viewer: PlayerId, id: EntityId) -> bool {
+        self.view
+            .scanned_by(viewer)
+            .iter()
+            .any(|u| u.id == id && (!self.fresh.contains(&id) || viewer == u.owner))
     }
 
     /// How `from` stands toward `to`: script override, else the view.

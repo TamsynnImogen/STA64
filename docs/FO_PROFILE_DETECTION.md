@@ -1,12 +1,56 @@
-# Fleet Operations identity on the base Data layer
+# Behaviour profiles and Fleet Operations detection
 
-> **Which order is in force.** The precedence list in this CON-31 contract
-> is the original. It has been amended (2026-11-12, approved by Tammy): the
-> order that applies is the five-step list in
-> [ADR 0006](adr/0006-fo-profile-detection-order.md), implemented by CON-43. The original text below is kept
-> for its history; where the two differ, the amendment wins. The CON-31
-> exclusion of `AssetVersion` no longer applies; `[modules]` lists are not
-> read at all (the extensions are native; Tammy, 2026-11-12).
+Status: implemented in `crates/sta_content/src/profile.rs` (CON-31, CON-43,
+CON-44, the AssetVersion ranges of ADR 0006's 2026-12-03 amendment). The
+sections after "Behaviour profiles" are the history of the decision and are
+kept as written; the top section is current.
+
+## Behaviour profiles
+
+STA64 uses `AssetVersion` in the `[Mod]` section of `info.ini` to choose
+default rules when engine behaviours differ.
+
+| AssetVersion | Behaviour profile | Explicit profile key |
+| --- | --- | --- |
+| 10000–19999 | Star Trek Armada I | `sta1classic` |
+| 20000–29999 | Star Trek Armada II | `sta2classic` |
+| 30000–39999 | Fleet Operations 3 | `fo3` |
+| 40000–49999 | Fleet Operations 4 | `fleetops4` |
+| 50000–59999 | Jan_B Engine Edits (Roots) | `janb` |
+| 60000 and above | STA64 | `native` |
+
+For example, `AssetVersion=30205` selects Fleet Operations 3. The packaged
+Fleet Ops 4.0 mod for Roots declares `50000` and therefore selects Jan_B
+Engine Edits. Existing explicit `Profile=fo4` and `Profile=fo` declarations
+also select Jan_B, as they did before the split.
+
+The [AssetVersion registry](asset-version-reservations.toml) records reserved
+targets for the historical Fleet Operations releases and the GOG editions of
+Armada I and II. Install metadata can declare these targets in `info.ini`.
+
+Profile declarations are checked from the active mod down through its mounted
+parents and base game. Within one layer, `manifest.toml`'s `profile` comes
+first, then `[Mod] Profile`, then `[Mod] AssetVersion`. A loose `info.ini`
+takes priority over one packaged in a root `.sta`. If an explicit profile
+and an assigned AssetVersion range disagree within that layer, the explicit
+profile wins with a load warning. Missing and unassigned values let detection
+continue. Malformed numbers warn and are skipped. When no layer declares a
+profile, STA64 falls back to the Armada I archive signature and the existing
+host and layout heuristics.
+
+Mods can enable implemented features under any profile with `[Features]`
+in `info.ini` or `Feature_<name>` keys in an ODF. Per-ODF settings override mod
+settings. For example, an Armada I mod can set `point_defense_cycles=1` under
+`[Features]` and `Feature_directional_shields=1` for an individual ship.
+
+Fleet Operations 4 shares the established Fleet Operations defaults. Its
+attack approach, opportunity fire, construction-ship fire and ally assistance
+use the existing Armada II rules pending comparison with an independent
+Fleet Operations 4 runtime. The Jan_B profile selects the current Roots
+rules for those conflicts, including its separate repair and selection rules.
+
+The remaining sections record the history of detection before the range
+scheme. The precedence above follows the latest [ADR 0006 amendment](adr/0006-fo-profile-detection-order.md#amendment-2026-12-03-behaviour-profile-ranges).
 
 ## Pre-implementation contract (CON-31)
 
@@ -82,7 +126,7 @@ than testing only the enum returned by `detect`.
 
 Reproduce the installed Roots before/after detection and compare the final
 automatic content with an explicitly forced Fo4 load of the same unchanged
-VFS. Keep the 117 observed content warnings visible; do not attribute old
+VFS. Keep the observed content warnings visible; do not attribute old
 warnings to this condition move or claim full content validity. Preserve
 input metadata hashes, record the selected source and distinguish this Rust
 loader proof from native runtime, visuals, hooks or complete mod acceptance.
@@ -107,9 +151,8 @@ focused tests passed, covering base/mod names, inheritance, explicit profiles,
 A1 archive precedence, old hints/fallbacks and actual `ContentDb::load` feature
 resolution with mod/ODF zero overrides. No matcher or default table changed.
 
-After integration onto main `8fb9b0b`, the six shared consumer suites
-reported 642 passes, no failures and twelve ignored tests, including genuine
-original v8 continuation and the existing Native fake identity. Some
+After integration onto main, the six shared consumer suites passed, including
+genuine original v8 continuation and the existing Native fake identity. Some
 install-gated tests return early without configured inputs; the total is not
 complete installed-content acceptance. Strict six-crate all-target Clippy,
 workspace all-target compilation, the Android ARM64 client-library check
@@ -118,17 +161,14 @@ offline lock refresh passed. Independent read-only source/test review found
 no concrete defect.
 
 A preserved pre-fix executable of our own Rust content probe reproduced
-Sta2Classic detection for Roots. Its profile source blob is identical to the
-original main audit baseline. On that original baseline, the corrected
-automatic load matched both forced-Fo4 loads, including the preserved
-pre-fix reference (`32b49bb1c39f7f56`).
+Sta2Classic detection for Roots. On that baseline, the corrected automatic
+load matched both forced-Fo4 loads.
 
 Newly merged content/confinement metadata intentionally changes content
 identity. The final updated-main check therefore uses its own forced-Fo4
-reference: automatic and forced loading both select Fo4, load 660 units/1151
-definitions and produce hash `c6e79d90d1253700`. Feature bits and all 117
-warning records are equal. The old and new baseline hashes are not asserted
-equal. Warnings remain visible; no complete-mod-validity claim is made.
+reference: automatic and forced loading both select Fo4 and produce the same
+hash, feature bits and warning records. The old and new baseline hashes are
+not asserted equal. Warnings remain visible; no complete-mod-validity claim is made.
 A1 and stock A2 controls still select Sta1Classic and Sta2Classic.
 
 The selected Roots `info.ini` and ODF archive hashes are unchanged across

@@ -286,7 +286,8 @@ pub(super) fn spawn_impacts(
     sprites: Option<Res<super::stock_shots::ShotSprites>>,
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
-    mut logged: Local<bool>,
+    // One parameter: the system is at Bevy's limit of sixteen.
+    (mut logged, link): (Local<bool>, Option<Res<crate::sim_link::SimLink>>),
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -298,6 +299,16 @@ pub(super) fn spawn_impacts(
     let stock_hits = super::stock_hull_hits::stock_hull_hits(profile.as_deref(), effects.as_deref());
     for SimMsg(ev) in msgs.read() {
         match ev {
+            SimEvent::GroundImpact { weapon, at } => {
+                let Some(db) = content.as_ref().map(|c| &*c.0) else { continue };
+                let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref()) else { continue };
+                if let (Some(queue), Some(definition)) = (explosions.as_mut(), db.explosions().explosion(&ground.explosion))
+                    && let Some(request) = super::stock_explosions::with_definition(db, definition, EntityId::NONE,
+                        to_bevy(at.to_f32()), Vec3::Z, ground.radius.to_f32(), clock.now() * TICK_HZ as f64)
+                {
+                    queue.0.push(request);
+                }
+            }
             SimEvent::Dying { id, .. } => {
                 dying.0.insert(*id);
             }
@@ -344,7 +355,27 @@ pub(super) fn spawn_impacts(
                     b.seed = Vec3::splat(rand(*target, tick, 0, 20));
                     cmds.spawn((b, a, t));
                 }
-                if hull.to_f32() > 0.0 && stock_hits {
+                // The hit that flashes the shield instead (`a1_flash`) leaves no spark. A unit gone with this hit is
+                // judged as it was before it.
+                let flashes = !ripple && content.as_ref().zip(link.as_ref()).is_some_and(|(c, link)| {
+                    let now = link.curr().unit(*target).map(|u| (link.curr(), u, hull.to_f32()));
+                    let seen = now.or_else(|| link.prev().unit(*target).map(|u| (link.prev(), u, 0.0)));
+                    seen.is_some_and(|(view, u, taken)| super::stock_shield_hits::a1_flash(&c.0, view, u, *weapon, taken))
+                });
+                let authored_fx = content.as_ref().and_then(|c| {
+                    let db = &*c.0;
+                    let gun = db.weapon(*weapon)?;
+                    let impact = if *shield > sta_sim::Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }?;
+                    let definition = db.explosions().explosion(impact)?;
+                    let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
+                    let radius = gun.look.radius.unwrap_or(8.0).max(1.0);
+                    super::stock_explosions::with_definition(db, definition, *target, spot, dir, radius, clock.now() * TICK_HZ as f64)
+                });
+                if let (Some(queue), Some(request)) = (explosions.as_mut(), authored_fx) {
+                    queue.0.push(request);
+                    continue;
+                }
+                if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
                         && let (Some(store), Some(sprites)) = (store.as_mut(), sprites.as_ref())
@@ -355,7 +386,7 @@ pub(super) fn spawn_impacts(
                         let local = super::stock_flares::to_local(s.heading, spot - s.pos);
                         super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, s.radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);
                     }
-                } else if hull.to_f32() > 0.0 {
+                } else if hull.to_f32() > 0.0 && !stock_hits {
                     let size = (s.radius * 0.14).max(4.0);
                     for i in 0..HIT_SPARKS {
                         cmds.spawn(spark(*target, tick, i, at, dir, size, s));
@@ -395,13 +426,22 @@ pub(super) fn spawn_impacts(
                     Transform::from_translation(s.pos),
                 ));
             }
-            SimEvent::Destroyed { id, .. } => {
+            SimEvent::Destroyed { id, by, cause } => {
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
+                if matches!(cause, sta_sim::Removal::YardFragmented | sta_sim::Removal::YardDisassembled | sta_sim::Removal::BlackHole { .. }) { continue; }
                 let p = s.pos;
+                let born = clock.now() * TICK_HZ as f64;
+                let self_destruct = |db: &sta_content::ContentDb, def| {
+                    let view = link.as_ref()?.prev();
+                    super::stock_explosions::self_destruct_radius(db, view, db.unit(def)?, *id, *by)
+                };
                 if stock
                     && let (Some(queue), Some(content), Some(def)) = (explosions.as_mut(), content.as_ref(), s.def)
-                    && let Some(req) = super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, clock.now() * TICK_HZ as f64)
+                    && let Some(req) = match self_destruct(&content.0, def) {
+                        Some(radius) => super::stock_explosions::self_destruct_request(&content.0, def, *id, p, s.heading, radius, born),
+                        None => super::stock_explosions::request(&content.0, def, *id, p, s.heading, s.radius, born),
+                    }
                 {
                     queue.0.push(req);
                     continue;
@@ -579,31 +619,25 @@ pub struct ShieldHull {
 
 impl ShieldHull {
     pub(crate) fn from_model(model: &Model, (lo, hi): ([f32; 3], [f32; 3])) -> Option<Self> {
-        let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
-        if !(lo.is_finite() && hi.is_finite()) {
-            return None;
-        }
-        let centre = (lo + hi) * 0.5;
-        let half = ((hi - lo) * 0.5).max(Vec3::splat(1e-3));
-        let mut extent: f32 = 0.0;
-        for (i, node) in model.nodes.iter().enumerate() {
-            let Some(mesh) = node.mesh() else { continue };
-            let to_model = model.model_transform(i);
-            for &vertex in &mesh.positions {
-                let normalized = (Vec3::from(to_model.transform_point(vertex)) - centre) / half;
-                extent = extent.max(normalized.length_squared());
-            }
-        }
-        (extent > 0.0 && extent.is_finite()).then(|| Self {
-            centre: to_bevy(centre.to_array()),
-            axes: half * extent.sqrt(),
-        })
+        let points = model.nodes.iter().enumerate().filter_map(|(i, node)| {
+            let mesh = node.mesh()?;
+            let transform = model.model_transform(i);
+            Some(mesh.positions.iter().map(move |&p| transform.transform_point(p)))
+        }).flatten();
+        let hull = sta_assets::a2fmt::math::Ellipsoid::fit(lo, hi, points)?;
+        Some(Self { centre: to_bevy(hull.centre), axes: Vec3::from(hull.axes) })
+    }
+
+    /// Both originals default to a half-unit pad when the ODF omits `shieldPad`.
+    pub(crate) fn placed(self, scale: f32, pad: Option<f32>, default_padding: bool) -> Self {
+        self.scaled(scale, if default_padding { pad } else { pad.or(Some(0.0)) })
     }
 
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
-        let axes = self.axes * scale;
-        let pad = pad.unwrap_or(0.5);
-        Self { centre: self.centre * scale, axes: axes * (1.0 + pad / axes.max_element()).max(1e-3) }
+        use sta_assets::a2fmt::math::Ellipsoid;
+        let hull = Ellipsoid { centre: self.centre.to_array(), axes: self.axes.to_array() };
+        let hull = hull.scaled(scale, pad.unwrap_or(Ellipsoid::DEFAULT_SHIELD_PAD));
+        Self { centre: Vec3::from(hull.centre), axes: Vec3::from(hull.axes) }
     }
 }
 
@@ -825,6 +859,14 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_default_shield_padding_adds_half_a_unit_to_the_longest_axis() {
+        let hull = ShieldHull { centre: Vec3::X, axes: Vec3::new(10.0, 5.0, 20.0) };
+        assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
+        assert!((hull.placed(2.0, None, true).axes.z - 40.5).abs() < 0.0001);
+        assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
+    }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};
     use bevy::time::TimeUpdateStrategy;

@@ -73,6 +73,44 @@ impl Default for Matrix34 {
     }
 }
 
+/// Axis-aligned shield in model space. Fitting normalizes the bounds, then
+/// expands all three semi-axes by the greatest normalized vertex distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipsoid {
+    pub centre: [f32; 3],
+    pub axes: [f32; 3],
+}
+
+impl Ellipsoid {
+    pub const DEFAULT_SHIELD_PAD: f32 = 0.5;
+
+    pub fn fit(lo: [f32; 3], hi: [f32; 3], points: impl Iterator<Item = [f32; 3]>) -> Option<Self> {
+        if !lo.into_iter().chain(hi).all(f32::is_finite) {
+            return None;
+        }
+        let centre: [f32; 3] = core::array::from_fn(|i| (lo[i] + hi[i]) * 0.5);
+        let half: [f32; 3] = core::array::from_fn(|i| ((hi[i] - lo[i]) * 0.5).max(1e-3));
+        let mut extent = 0.0f32;
+        for point in points {
+            let [x, y, z] = core::array::from_fn(|i| (point[i] - centre[i]) / half[i]);
+            extent = extent.max(x * x + y * y + z * z);
+        }
+        if !(extent > 0.0 && extent.is_finite()) {
+            return None;
+        }
+        let stretch = libm::sqrtf(extent);
+        Some(Self { centre, axes: half.map(|axis| axis * stretch) })
+    }
+
+    /// Apply `ScaleSOD` and an absolute pad on the longest semi-axis.
+    pub fn scaled(self, scale: f32, pad: f32) -> Self {
+        let axes = self.axes.map(|axis| axis * scale);
+        let longest = axes.into_iter().fold(0.0f32, f32::max);
+        let stretch = (1.0 + pad / longest).max(1e-3);
+        Self { centre: self.centre.map(|axis| axis * scale), axes: axes.map(|axis| axis * stretch) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

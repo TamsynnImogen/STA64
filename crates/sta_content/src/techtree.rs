@@ -15,18 +15,16 @@
 //! A `.tt` entry's prerequisites become one [`Requirement`] of
 //! [`Condition::Have`]s, so there is a single evaluator ([`TechTree::availability`]).
 //!
-//! How the XML is read (inferred from the installed files; the game's own
-//! code was not consulted):
+//! How the XML is read (from installed data and the original team requirement evaluator):
 //!
-//! - Requirements of an object without a `logicGroups` attribute must all
-//!   hold. Requirements sharing a `logicGroups` value form one group whose
+//! - Ungrouped requirements of an object are alternatives. Requirements sharing a `logicGroups` value form one group whose
 //!   members must all hold; if an object has any groups, at least one group
 //!   must hold. So distinct groups are alternatives (a shared "dummy" object
 //!   unlocks when any race's upgrade exists) and one group is a plain AND.
 //! - A requirement's conditions all hold together. `race="x"` on a
 //!   requirement is a condition too: the player must be race `x`.
 //! - `<obj>` needs the named ODF owned (`mustNotHave="true"` inverts it),
-//!   `<ally race=…>` needs an ally of that race, `<capList>` names a
+//!   `<ally>` and `<enemy>` test one other team and its holdings, `<capList>` names a
 //!   `<capacitylist>`: it holds while the owned members' `capValue`s, each
 //!   times its count, sum to less than `maxCapValue`. `<cap/>` with no list
 //!   is a unique-research cap: the object itself counts against its own
@@ -48,6 +46,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{ContentDb, Warning};
 
+mod custom_eval;
+pub use custom_eval::Expression as TechExpression;
+
 /// Lower-cased ODF stem: `"FBase.odf"` -> `"fbase"`.
 pub fn stem(name: &str) -> String {
     let n = name.trim().rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
@@ -63,22 +64,41 @@ pub enum Condition {
     /// The player owns (or is building, as the caller counts) the ODF.
     /// `must_not`: it must not.
     Have { odf: String, must_not: bool },
-    /// The player has an ally of this race.
-    Ally(String),
+    /// One other team must satisfy all of these conditions.
+    OtherTeam(TeamRequirement),
     /// The player is this race.
     Race(String),
     /// Unique research: the object counts against its own cap.
-    Unique { max: i64, tooltip: String, tooltip_reached: String, tooltip_over: String },
+    Unique { max: i64, count_constructions: bool, tooltip: String, tooltip_reached: String, tooltip_over: String },
     /// A named [`CapacityList`] still has room.
-    CapList(String),
+    CapList { name: String, context: Option<String> },
+}
+
+/// A Fleet Operations `<ally>` or `<enemy>` requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamRequirement {
+    pub ally: bool,
+    pub race: Option<String>,
+    /// Required ODF stems and their `mustNotHave` flags.
+    pub objects: Vec<(String, bool)>,
+}
+
+impl TeamRequirement {
+    /// Check the holdings of a single qualifying team.
+    pub fn matches_objects(&self, has: impl Fn(&str) -> bool) -> bool {
+        self.objects.iter().all(|(odf, must_not)| has(odf) != *must_not)
+    }
 }
 
 /// A set of conditions that hold together.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Requirement {
     /// `logicGroups`; requirements of one group form an AND, groups are ORed.
-    pub group: Option<u32>,
+    pub groups: Vec<u32>,
     pub hide_unavailable: bool,
+    pub id: Option<i32>,
+    /// Zero requires every condition. Race is a separate mandatory filter.
+    pub minimum_conditions: i64,
     pub conditions: Vec<Condition>,
 }
 
@@ -87,11 +107,28 @@ pub struct Requirement {
 pub struct CapacityList {
     pub name: String,
     pub max: i64,
+    pub count_constructions: bool,
     pub tooltip: String,
     pub tooltip_reached: String,
     pub tooltip_over: String,
     /// `(odf, capValue)` in file order.
     pub members: Vec<(String, i64)>,
+}
+
+impl CapacityList {
+    fn allows(&self, state: &dyn TechState, context: &str) -> bool {
+        let weighted = |name: &str, value: i64| {
+            let count = owned_for_cap(state, name, self.count_constructions) + i64::from(name == context);
+            count.saturating_mul(value)
+        };
+        let mut total = self.members.iter().filter(|(_, weight)| *weight < 0)
+            .map(|(name, weight)| weighted(name, *weight)).fold(0i64, i64::saturating_add);
+        for (name, weight) in self.members.iter().filter(|(_, weight)| *weight > 0) {
+            total = total.saturating_add(weighted(name, *weight));
+            if total > self.max { return false; }
+        }
+        true
+    }
 }
 
 /// One buildable thing's gate.
@@ -108,6 +145,7 @@ pub struct TechEntry {
     /// Default true.
     pub dependency_build_possible: bool,
     pub requirements: Vec<Requirement>,
+    pub custom_eval: Option<TechExpression>,
 }
 
 impl TechEntry {
@@ -135,10 +173,21 @@ pub trait TechState {
     /// Count against a capacity list. Replacement can project the holdings
     /// after its source retires while other requirements see the live state.
     fn capacity_count(&self, odf: &str) -> u32 { self.count(odf) }
+    /// In-progress builds counted by a capacity list that includes construction.
+    fn construction_count(&self, _odf: &str) -> u32 { 0 }
     /// The player's race (lower-case, e.g. `borg`, `unitedfederation`).
     fn race(&self) -> &str;
     /// Whether the player has an ally of this race.
     fn has_ally(&self, race: &str) -> bool;
+    /// Whether one live other team meets the full requirement.
+    fn has_other_team(&self, requirement: &TeamRequirement) -> bool {
+        requirement.ally && requirement.objects.is_empty()
+            && requirement.race.as_deref().is_some_and(|race| self.has_ally(race))
+    }
+}
+
+fn owned_for_cap(state: &dyn TechState, odf: &str, count_constructions: bool) -> i64 {
+    i64::from(state.capacity_count(odf)) + if count_constructions { i64::from(state.construction_count(odf)) } else { 0 }
 }
 
 /// A [`TechState`] held as plain data.
@@ -190,6 +239,8 @@ pub enum Unmet {
     Forbidden(String),
     /// Needs an ally of this race.
     NoAlly(String),
+    /// Needs an enemy of this race with the required holdings.
+    NoEnemy(String),
     /// Only this race can build it.
     WrongRace(String),
     /// A capacity list is full.
@@ -277,13 +328,8 @@ impl TechTree {
         let mut cycle = None;
         match load(name, 0) {
             Some(text) => {
-                if name.to_ascii_lowercase().ends_with(".xml") {
-                    tree.files.push(name.to_owned());
-                    parse_xml(name, &text, &mut tree, &mut warnings);
-                } else {
-                    let mut stack = vec![(name.to_ascii_lowercase(), 0)];
-                    apply_tt(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut cycle);
-                }
+                let mut stack = vec![(tech_file_key(name), 0)];
+                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut cycle);
             }
             None => warnings.push(Warning::new(name, "not found")),
         }
@@ -339,7 +385,7 @@ impl TechTree {
                 if !all.is_empty() {
                     let (layer, source) = *all.get(version)?;
                     let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
-                    return Some(String::from_utf8_lossy(&bytes).into_owned());
+                    return Some(crate::strings::decode_text(&bytes));
                 }
             }
             None
@@ -420,39 +466,35 @@ impl TechTree {
         }
         let mut unmet = Vec::new();
         let mut hidden = false;
-        let mut groups: BTreeMap<u32, Vec<&Requirement>> = BTreeMap::new();
-        for r in &entry.requirements {
-            match r.group {
-                Some(g) => groups.entry(g).or_default().push(r),
-                None => {
-                    let u = self.unmet_of(r, &me, state, check_capacity);
-                    hidden |= r.hide_unavailable && !u.is_empty();
-                    unmet.extend(u);
-                }
+        let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
+        let mut groups: BTreeMap<u32, Vec<Unmet>> = BTreeMap::new();
+        let mut results = BTreeMap::new();
+        for requirement in &entry.requirements {
+            if has_groups && requirement.groups.is_empty() {
+                continue;
             }
+            let missing = self.unmet_of(requirement, &me, state, check_capacity);
+            if !has_groups && entry.custom_eval.is_none() && missing.is_empty() {
+                return Availability::Available;
+            }
+            if entry.custom_eval.is_some() && let Some(id) = requirement.id {
+                results.entry(id).or_insert(missing.is_empty());
+            }
+            hidden |= requirement.hide_unavailable && !missing.is_empty();
+            for &group in &requirement.groups {
+                groups.entry(group).or_default().extend(missing.iter().cloned());
+            }
+            unmet.extend(missing);
         }
-        if !groups.is_empty() {
-            let mut group_unmet = Vec::new();
-            let mut group_hidden = false;
-            let mut any_holds = false;
-            for rs in groups.values() {
-                let mut u = Vec::new();
-                let mut h = false;
-                for r in rs {
-                    let m = self.unmet_of(r, &me, state, check_capacity);
-                    h |= r.hide_unavailable && !m.is_empty();
-                    u.extend(m);
-                }
-                if u.is_empty() {
-                    any_holds = true;
-                    break;
-                }
-                group_hidden |= h;
-                group_unmet.extend(u);
+        if groups.values().any(Vec::is_empty) {
+            return Availability::Available;
+        }
+        if !has_groups && let Some(expression) = &entry.custom_eval {
+            if expression.evaluate(|id| results.get(&id).copied().unwrap_or(false)) {
+                return Availability::Available;
             }
-            if !any_holds {
-                hidden |= group_hidden;
-                unmet.extend(group_unmet);
+            if unmet.is_empty() {
+                unmet.push(Unmet::Unobtainable(me));
             }
         }
         unmet.dedup();
@@ -497,6 +539,18 @@ impl TechTree {
         self.availability_for_builder_with_capacity(db, odf, builder, state, ai, true)
     }
 
+    /// The AI's runtime build gate. Armada II AIPs can skip the technology check
+    /// when choosing their requested units (read from the executable, static).
+    /// The caller still enforces the producer's build list and the order's cost.
+    pub fn allows_ai_build(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, plan_race: Option<&str>) -> bool {
+        self.availability_for_builder(db, odf, builder, state, true).is_available()
+            || plan_race.is_some_and(|race| {
+                let name = stem(odf);
+                !name.starts_with("edit_") && db.instant_action_skips_tech(race, &name)
+                    && self.capacity_available_for(db, &name, state)
+            })
+    }
+
     /// The replacement tech test, with capacity handled separately against
     /// projected post-replacement holdings.
     pub fn availability_for_builder_without_capacity(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, ai: bool) -> Availability {
@@ -527,22 +581,40 @@ impl TechTree {
     /// grouped requirement passes if any group has capacity available.
     pub fn capacity_available_for(&self, db: &ContentDb, odf: &str, state: &dyn TechState) -> bool {
         let me = stem(odf);
-        let full = |name: &str| self.caps.get(name).is_some_and(|list| {
-            let used = list.members.iter().map(|(o, v)| v.saturating_mul(i64::from(state.capacity_count(o))))
-                .fold(0i64, i64::saturating_add);
-            used >= list.max
-        });
+        let full = |condition: &&Condition| match condition {
+            Condition::CapList { name, context } => self.caps.get(name)
+                .is_some_and(|list| !list.allows(state, context.as_deref().unwrap_or(&me))),
+            _ => false,
+        };
         if let Some(entry) = self.entries.get(&me) {
+            let has_groups = entry.requirements.iter().any(|r| !r.groups.is_empty());
             let mut groups: BTreeMap<u32, bool> = BTreeMap::new();
+            let mut results = BTreeMap::new();
+            let mut ungrouped_available = entry.requirements.is_empty();
             for requirement in &entry.requirements {
-                let blocked = requirement.conditions.iter().any(|c| matches!(c, Condition::CapList(name) if full(name)));
-                if let Some(group) = requirement.group {
+                let missing = requirement.conditions.iter().filter(full).count();
+                let condition_count = requirement.conditions.iter().filter(|c| !matches!(c, Condition::Race(_))).count();
+                let blocked = if requirement.minimum_conditions == 0 {
+                    missing > 0
+                } else {
+                    condition_count > 0 && ((condition_count - missing) as i64) < requirement.minimum_conditions
+                };
+                ungrouped_available |= requirement.groups.is_empty() && !blocked;
+                if entry.custom_eval.is_some() && let Some(id) = requirement.id {
+                    results.entry(id).or_insert(!blocked);
+                }
+                for &group in &requirement.groups {
                     *groups.entry(group).or_insert(false) |= blocked;
-                } else if blocked {
-                    return false;
                 }
             }
-            if !groups.is_empty() && groups.values().all(|blocked| *blocked) {
+            let available = if has_groups {
+                groups.values().any(|blocked| !blocked)
+            } else if let Some(expression) = &entry.custom_eval {
+                expression.evaluate(|id| results.get(&id).copied().unwrap_or(false))
+            } else {
+                ungrouped_available
+            };
+            if !available {
                 return false;
             }
         }
@@ -604,7 +676,10 @@ impl TechTree {
 
     fn unmet_of(&self, r: &Requirement, me: &str, state: &dyn TechState, check_capacity: bool) -> Vec<Unmet> {
         let mut out = Vec::new();
+        let mut conditions = 0i64;
+        let mut wrong_race = false;
         for c in &r.conditions {
+            if !matches!(c, Condition::Race(_)) { conditions += 1; }
             match c {
                 Condition::Have { odf, must_not } => {
                     let has = state.count(odf) > 0;
@@ -616,32 +691,38 @@ impl TechTree {
                         out.push(Unmet::Missing(odf.clone()));
                     }
                 }
-                Condition::Ally(race) => {
-                    if !state.has_ally(race) {
-                        out.push(Unmet::NoAlly(race.clone()));
+                Condition::OtherTeam(requirement) => {
+                    if !state.has_other_team(requirement) {
+                        let race = requirement.race.clone().unwrap_or_default();
+                        out.push(if requirement.ally { Unmet::NoAlly(race) } else { Unmet::NoEnemy(race) });
                     }
                 }
                 Condition::Race(race) => {
                     if state.race() != race {
+                        wrong_race = true;
                         out.push(Unmet::WrongRace(race.clone()));
                     }
                 }
-                Condition::Unique { max, .. } => {
-                    if i64::from(state.count(me)) >= *max {
+                Condition::Unique { max, count_constructions, .. } => {
+                    if owned_for_cap(state, me, *count_constructions) >= *max {
                         out.push(Unmet::AlreadyResearched);
                     }
                 }
-                Condition::CapList(name) => {
+                Condition::CapList { name, context } => {
                     if !check_capacity { continue; }
                     // An undefined list was warned about at load; it imposes no limit.
                     if let Some(list) = self.caps.get(name) {
-                        let used: i64 = list.members.iter().map(|(o, v)| v * i64::from(state.capacity_count(o))).sum();
-                        if used >= list.max {
+                        if !list.allows(state, context.as_deref().unwrap_or(me)) {
                             out.push(Unmet::CapacityFull(name.clone()));
                         }
                     }
                 }
             }
+        }
+        if !wrong_race && r.minimum_conditions != 0 && (conditions == 0 || conditions - out.len() as i64 >= r.minimum_conditions) {
+            out.clear();
+        } else if !wrong_race && r.minimum_conditions > conditions && out.is_empty() {
+            out.push(Unmet::Unobtainable(me.to_owned()));
         }
         out
     }
@@ -650,7 +731,7 @@ impl TechTree {
         let mut missing = BTreeSet::new();
         for e in self.entries.values() {
             for c in e.requirements.iter().flat_map(|r| &r.conditions) {
-                if let Condition::CapList(n) = c
+                if let Condition::CapList { name: n, .. } = c
                     && !self.caps.contains_key(n)
                 {
                     missing.insert((e.odf.clone(), n.clone()));
@@ -723,27 +804,8 @@ fn apply_tt(
             let rest = rest.trim_start();
             if let Some(inc) = rest.strip_prefix("include") {
                 let inc = inc.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
-                let key = inc.rsplit(['/', '\\']).next().unwrap_or(inc).to_ascii_lowercase();
-                // A file including its own name inherits the copy below it.
-                let target = if key == own_key { version + 1 } else { 0 };
-                if stack.contains(&(key.clone(), target)) {
-                    let mut chain: Vec<String> = stack.iter().map(|(k, _)| k.clone()).collect();
-                    chain.push(key);
-                    let chain = chain.join(" -> ");
-                    warnings.push(Warning::new(name, format!("include loop: {chain}")));
-                    cycle.get_or_insert(chain);
-                } else {
-                    match load(inc, target) {
-                        Some(t) => {
-                            stack.push((key, target));
-                            apply_tt(inc, target, &t, load, tree, stack, warnings, cycle);
-                            stack.pop();
-                        }
-                        // The last copy including itself: nothing below to inherit.
-                        None if target > 0 => {}
-                        None => warnings.push(Warning::new(name, format!("include not found: {inc}"))),
-                    }
-                }
+                let target = if tech_file_key(inc) == own_key { version + 1 } else { 0 };
+                apply_include(name, inc, target, load, tree, stack, warnings, cycle);
             }
             // Any other `#` line is a comment.
             continue;
@@ -770,9 +832,8 @@ fn apply_tt(
         }
         let requirements = if n > 0 && !deps.is_empty() {
             vec![Requirement {
-                group: None,
-                hide_unavailable: false,
                 conditions: deps.into_iter().map(|odf| Condition::Have { odf, must_not: false }).collect(),
+                ..Default::default()
             }]
         } else {
             Vec::new()
@@ -780,8 +841,48 @@ fn apply_tt(
         tree.sources.insert(key.clone(), TtSource { file: name.to_owned(), version, line: line_no + 1 });
         tree.entries.insert(
             key.clone(),
-            TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements },
+            TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements, custom_eval: None },
         );
+    }
+}
+
+fn tech_file_key(name: &str) -> String {
+    name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_file(
+    name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
+    if name.to_ascii_lowercase().ends_with(".xml") {
+        tree.files.push(name.to_owned());
+        parse_xml(name, version, text, load, tree, stack, warnings, cycle);
+    } else {
+        apply_tt(name, version, text, load, tree, stack, warnings, cycle);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_include(
+    from: &str, name: &str, version: usize, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
+    let key = tech_file_key(name);
+    if stack.contains(&(key.clone(), version)) {
+        let chain = stack.iter().map(|(name, _)| name.as_str()).chain([key.as_str()]).collect::<Vec<_>>().join(" -> ");
+        warnings.push(Warning::new(from, format!("include loop: {chain}")));
+        cycle.get_or_insert(chain);
+        return;
+    }
+    if let Some(text) = load(name, version) {
+        stack.push((key, version));
+        apply_file(name, version, &text, load, tree, stack, warnings, cycle);
+        stack.pop();
+    } else if version == 0 {
+        warnings.push(Warning::new(from, format!("include not found: {name}")));
     }
 }
 
@@ -798,7 +899,7 @@ struct Node {
 
 impl Node {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
     fn flag(&self, name: &str, default: bool) -> bool {
@@ -949,7 +1050,12 @@ fn parse_document(text: &str) -> XmlResult<Node> {
     Ok(root)
 }
 
-fn parse_xml(name: &str, text: &str, tree: &mut TechTree, warnings: &mut Vec<Warning>) {
+#[allow(clippy::too_many_arguments)]
+fn parse_xml(
+    name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
+    tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
+    cycle: &mut Option<String>,
+) {
     let root = match parse_document(text) {
         Ok(r) => r,
         Err(e) => {
@@ -962,9 +1068,16 @@ fn parse_xml(name: &str, text: &str, tree: &mut TechTree, warnings: &mut Vec<War
         return;
     }
     for child in &root.children {
-        match child.name.as_str() {
+        match child.name.to_ascii_lowercase().as_str() {
             "object" => object(name, child, tree, warnings),
             "capacitylist" => capacity_list(name, child, tree, warnings),
+            "include" => {
+                if let Some(file) = child.attr("File").map(str::trim).filter(|file| !file.is_empty()) {
+                    let target = if tech_file_key(file) == tech_file_key(name) { version + 1 } else { 0 };
+                    apply_include(name, file, target, load, tree, stack, warnings, cycle);
+                }
+            }
+            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, cycle),
             other => warnings.push(Warning::new(name, format!("unknown element <{other}>"))),
         }
     }
@@ -988,18 +1101,22 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     };
     let mut list = CapacityList {
         name: list_name.clone(),
-        max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(0),
+        max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(1),
+        count_constructions: n.flag("countConstructions", true),
         tooltip: n.attr("tooltip").unwrap_or("").to_owned(),
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
         tooltip_over: n.attr("tooltipOver").unwrap_or("").to_owned(),
         members: Vec::new(),
     };
     for m in &n.children {
-        if m.name != "obj" {
+        if !m.name.eq_ignore_ascii_case("obj") {
             warnings.push(Warning::new(name, format!("{list_name}: unknown element <{}>", m.name)));
             continue;
         }
-        list.members.push((stem(&m.text), int_attr(name, m, "capValue", warnings).unwrap_or(1)));
+        let odf = stem(&m.text);
+        if !odf.is_empty() {
+            list.members.push((odf, int_attr(name, m, "capValue", warnings).unwrap_or(1)));
+        }
     }
     if tree.caps.insert(list_name.clone(), list).is_some() {
         warnings.push(Warning::new(name, format!("capacity list {list_name} defined twice, the later wins")));
@@ -1014,34 +1131,54 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     let mut requirements = Vec::new();
     if let Some(race) = n.attr("race") {
         requirements.push(Requirement {
-            group: None,
-            hide_unavailable: false,
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
+            ..Default::default()
         });
     }
     for r in &n.children {
-        if r.name != "requirement" {
+        if !r.name.eq_ignore_ascii_case("requirement") {
             warnings.push(Warning::new(name, format!("{odf}: unknown element <{}>", r.name)));
             continue;
         }
         let mut req = Requirement {
-            group: int_attr(name, r, "logicGroups", warnings).and_then(|g| u32::try_from(g).ok()),
+            groups: r.attr("logicGroups").into_iter().flat_map(|value| value.split(','))
+                .filter_map(|value| {
+                    let group = value.trim().parse::<u32>().ok();
+                    if group.is_none() {
+                        warnings.push(Warning::new(name, format!("{odf}: invalid logic group {value:?}")));
+                    }
+                    group
+                }).collect(),
             hide_unavailable: r.flag("buttonHideUnavailable", false),
+            id: int_attr(name, r, "ID", warnings).and_then(|id| i32::try_from(id).ok()),
+            minimum_conditions: int_attr(name, r, "numSatisfied", warnings).unwrap_or(0),
             conditions: Vec::new(),
         };
         if let Some(race) = r.attr("race") {
             req.conditions.push(Condition::Race(race.trim().to_ascii_lowercase()));
         }
         for c in &r.children {
-            match c.name.as_str() {
+            match c.name.to_ascii_lowercase().as_str() {
                 "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false) }),
-                "ally" => match c.attr("race") {
-                    Some(race) => req.conditions.push(Condition::Ally(race.trim().to_ascii_lowercase())),
-                    None => warnings.push(Warning::new(name, format!("{odf}: <ally> without race"))),
-                },
-                "capList" => req.conditions.push(Condition::CapList(c.text.trim().to_ascii_lowercase())),
+                "ally" | "enemy" => {
+                    let race = c.attr("race").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
+                    let mut objects = Vec::new();
+                    for child in &c.children {
+                        if child.name.eq_ignore_ascii_case("obj") {
+                            objects.push((stem(&child.text), child.flag("mustNotHave", false)));
+                        } else {
+                            warnings.push(Warning::new(name, format!("{odf}: unknown team requirement element <{}>", child.name)));
+                        }
+                    }
+                    req.conditions.push(Condition::OtherTeam(TeamRequirement { ally: c.name.eq_ignore_ascii_case("ally"), race, objects }));
+                }
+                "caplist" => req.conditions.push(Condition::CapList {
+                    name: c.text.trim().to_ascii_lowercase(),
+                    context: c.attr("contextODF").map(stem).filter(|name| !name.is_empty()),
+                }),
                 "cap" => req.conditions.push(Condition::Unique {
                     max: int_attr(name, c, "maxCapValue", warnings).unwrap_or(1),
+                    count_constructions: c.flag("countConstructions", true),
                     tooltip: c.attr("tooltip").unwrap_or("").to_owned(),
                     tooltip_reached: c.attr("tooltipReached").unwrap_or("").to_owned(),
                     tooltip_over: c.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1051,11 +1188,16 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         }
         requirements.push(req);
     }
+    let raw_expression = n.attr("customEval").filter(|v| !v.trim().is_empty());
+    let custom_eval = raw_expression.and_then(|text| TechExpression::parse(text, |id| requirements.iter().any(|req| req.id == Some(id))));
+    let invalid = raw_expression.is_some() && custom_eval.is_none();
+    if invalid { warnings.push(Warning::new(name, format!("{odf}: invalid customEval"))); }
     let entry = TechEntry {
         odf: odf.clone(),
-        withheld: !n.flag("buildPossible", true),
+        withheld: !n.flag("buildPossible", true) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
         dependency_build_possible: n.flag("dependencyBuildPossible", true),
         requirements,
+        custom_eval,
     };
     if tree.entries.insert(odf.clone(), entry).is_some() {
         warnings.push(Warning::new(name, format!("{odf}: listed twice, the later one wins")));
@@ -1066,10 +1208,63 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
 mod tests {
     use super::*;
 
+    #[test]
+    fn fleet_requirement_threshold_keeps_the_race_mandatory() {
+        let xml = r#"<techtree><object ODF="station"><requirement race="test" numSatisfied="2">
+            <obj>first</obj><obj>second</obj><obj>third</obj>
+        </requirement></object></techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(tree.availability("station", &Owned::new("test").with("first", 1).with("third", 1)).is_available());
+        assert!(!tree.availability("station", &Owned::new("test").with("first", 1)).is_available());
+        assert!(!tree.availability("station", &Owned::new("other").with("first", 1).with("third", 1)).is_available());
+    }
+
+    #[test]
+    fn fleet_xml_custom_eval_groups_left_to_right_and_defers_to_logic_groups() {
+        let xml = |expression, group| format!(r#"<techtree><object ODF="station" customEval="{expression}">
+            <requirement ID="1" {group}><obj>first</obj></requirement>
+            <requirement ID="2"><obj>second</obj></requirement>
+            <requirement ID="3"><obj>third</obj></requirement>
+        </object></techtree>"#);
+        let query = |xml: String| {
+            let (tree, warnings) = TechTree::parse("test.xml", &xml);
+            (tree.availability("station", &Owned::new("test").with("first", 1)), warnings)
+        };
+        assert!(!query(xml("1 or 2 AND 3", "")).0.is_available());
+        assert!(query(xml("1 or (2 and 3)", "")).0.is_available());
+        assert!(query(xml("3", r#"logicGroups="7""#)).0.is_available());
+        let (malformed, warnings) = query(xml("1 and (9)", ""));
+        assert_eq!(malformed, Availability::Withheld);
+        assert!(warnings.iter().any(|warning| warning.message.contains("invalid customEval")));
+    }
+
     fn tt(text: &str) -> TechTree {
         let (t, w) = TechTree::parse("t.tt", text);
         assert!(w.is_empty(), "{w:?}");
         t
+    }
+
+    #[test]
+    fn fleet_xml_includes_at_their_position_and_resolves_alternative_groups() {
+        let mut loader = |name: &str, version| match (name, version) {
+            ("tech1.xml", 0) => Some(r#"<techtree><parentInclude/><include File="bonus.tt"/>
+              <object ODF="ship"><requirement><obj>yard_a</obj></requirement><requirement><obj>yard_b</obj></requirement></object>
+              <object ODF="station"><requirement logicGroups="1,2"><obj>core</obj></requirement>
+                <requirement logicGroups="1"><obj>dock</obj></requirement>
+                <requirement logicGroups="2"><obj>lab</obj></requirement></object></techtree>"#.into()),
+            ("tech1.xml", 1) => Some(r#"<techtree><object ODF="from_parent"/></techtree>"#.into()),
+            ("bonus.tt", 0) => Some("from_legacy.odf 0".into()),
+            _ => None,
+        };
+        let (tree, warnings) = TechTree::load_layered("tech1.xml", &mut loader).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let owned = Owned::new("borg").with("yard_b", 1).with("lab", 1);
+        assert!(tree.availability("ship", &owned).is_available());
+        assert!(tree.availability("from_parent", &owned).is_available());
+        assert!(tree.availability("from_legacy", &owned).is_available());
+        assert!(!tree.availability("station", &owned).is_available());
+        assert!(tree.availability("station", &owned.with("core", 1)).is_available());
     }
 
     #[test]
@@ -1262,7 +1457,7 @@ mod tests {
             <capacitylist name="full" maxCapValue="1"><obj>used</obj></capacitylist>
             <capacitylist name="open" maxCapValue="1"><obj>other</obj></capacitylist>
             <object ODF="result">
-                <requirement logicGroups="1"><obj>owned</obj><capList>full</capList></requirement>
+                <requirement logicGroups="1"><obj>owned</obj><capList contextODF="used.odf">full</capList></requirement>
                 <requirement logicGroups="2"><obj>missing</obj><capList>open</capList></requirement>
             </object>
         </techtree>"#;
@@ -1272,6 +1467,42 @@ mod tests {
         assert!(tree.availability_with_capacity("result", &holdings, false).is_available());
         assert!(tree.capacity_available_for(&crate::fake::db(), "result", &holdings));
         assert!(!tree.availability("result", &holdings).is_available());
+    }
+
+    #[test]
+    fn a_capacity_list_applies_allowances_before_weighing_the_requested_unit() {
+        let xml = r#"<techtree>
+            <capacitylist name="combined" maxCapValue="2">
+                <obj capValue="2">heavy</obj><obj capValue="-1">supply</obj>
+            </capacitylist>
+            <object ODF="proxy"><requirement><capList contextODF="Heavy.odf">combined</capList></requirement></object>
+            <object ODF="supply"><requirement><capList>combined</capList></requirement></object>
+        </techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let holdings = Owned::new("test").with("heavy", 1);
+        assert!(!tree.availability("proxy", &holdings).is_available());
+        assert!(tree.availability("supply", &holdings).is_available());
+        assert!(!tree.availability("proxy", &holdings.clone().with("supply", 1)).is_available());
+        assert!(tree.availability("proxy", &holdings.with("supply", 2)).is_available());
+    }
+
+    #[test]
+    fn fleet_ops_accepts_mixed_case_tags_and_defaults_capacity_lists_to_one() {
+        let xml = r#"<techtree>
+            <CAPACITYLIST Name="fleet"><OBJ>ship.odf</OBJ><OBJ/></CAPACITYLIST>
+            <OBJECT ODF="ship"><REQUIREMENT><CapLIST>fleet</CapLIST><OBJ>yard</OBJ></REQUIREMENT></OBJECT>
+        </techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let fleet = tree.capacity_list("fleet").unwrap();
+        assert_eq!(fleet.max, 1);
+        assert_eq!(fleet.members, [("ship".into(), 1)]);
+        let holdings = Owned::new("test");
+        assert!(!tree.availability("ship", &holdings).is_available());
+        let holdings = holdings.with("yard", 1);
+        assert!(tree.availability("ship", &holdings).is_available());
+        assert!(!tree.availability("ship", &holdings.with("ship", 1)).is_available());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
 use crate::app::AppState;
-use crate::frontend::screens::Screen;
+use crate::frontend::screens::{OptionsPage, Screen};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{
@@ -59,8 +59,8 @@ impl ControlsDraft {
                 return None;
             }
         }
-        self.error = None;
-        Some(candidate)
+        self.error = candidate.conflict().map(|(_, _, description)| description);
+        self.error.is_none().then_some(candidate)
     }
 }
 
@@ -72,7 +72,20 @@ fn action_label(action: Action) -> String {
         Action::SelectType => tr("Select same type"),
         Action::Group(n) => trf("Group {0}", &[&(n + 1)]),
         Action::Stop => tr("Stop"),
-        Action::PointDefence => tr("Toggle point defence"),
+        Action::Move => tr("Move"),
+        Action::StandDown => tr("Stand down (Shift on Armada I)"),
+        Action::OrdersMenu => tr("Orders menu (Armada I)"),
+        Action::Repair => tr("Repair"),
+        Action::PriorityRepair => tr("Priority repair (Shift on Armada II)"),
+        Action::Attack => tr("Attack"),
+        Action::Guard => tr("Guard"),
+        Action::Patrol => tr("Patrol"),
+        Action::Scout => tr("Scout (Shift on Armada I)"),
+        Action::Search => tr("Search and destroy"),
+        Action::Transport => tr("Transport"),
+        Action::Colonize => tr("Colonize"),
+        Action::Decommission => tr("Decommission"),
+        Action::PointDefence => tr("Toggle point defence (Shift on Armada I)"),
         Action::Formation(sta_sim::movement::FORM_LINE) => tr("Line formation"),
         Action::Formation(sta_sim::movement::FORM_COLUMN) => tr("Column formation"),
         Action::Formation(_) => tr("Wedge formation"),
@@ -86,6 +99,7 @@ fn action_label(action: Action) -> String {
         Action::GridToggle => tr("Cycle map grid (with reveal modifier)"),
         Action::ToggleTactical => tr("Toggle cinematic view"),
         Action::MoveModeModifier => tr("Move-mode modifier"),
+        Action::BuildMenu => tr("Build menu"),
     }
 }
 
@@ -118,7 +132,7 @@ pub fn update(
     let open = match state.get() {
         AppState::FrontEnd => screen
             .as_deref()
-            .is_some_and(|s| *s.get() == Screen::Settings),
+            .is_some_and(|s| *s.get() == Screen::SettingsPage(OptionsPage::Controls)),
         AppState::InGame => menu
             .as_deref()
             .is_some_and(|m| m.open && m.page == crate::ui::ingame_menu::MenuPage::Options),
@@ -244,18 +258,18 @@ mod tests {
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
         draft.text[0] = "KeyQ".into();
-        draft.text[1] = "KeyR, NotAKey".into();
+        draft.text[1] = "KeyJ, NotAKey".into();
         assert!(draft.validate(&bindings).is_none());
         assert_eq!(bindings, before);
-        assert_eq!(draft.text[1], "KeyR, NotAKey");
+        assert_eq!(draft.text[1], "KeyJ, NotAKey");
         assert!(draft.error.as_ref().unwrap().contains("NotAKey"));
-        draft.text[1] = "KeyR".into();
+        draft.text[1] = "KeyJ".into();
         bindings = draft.validate(&bindings).unwrap();
         assert_eq!(bindings.keys(Action::AddModifier), [KeyCode::KeyQ]);
-        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyR]);
+        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyJ]);
         draft.text[1] = ", ,".into();
         assert!(draft.validate(&bindings).is_none());
-        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyR]);
+        assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyJ]);
     }
 
     #[test]
@@ -266,11 +280,12 @@ mod tests {
         assert_eq!(draft.text.len(), Action::ALL.len());
         draft.text[0] = "KeyQ".into();
         draft.page = 3;
-        draft.text[21] = "KeyH".into();
+        let row = Action::ALL.iter().position(|&action| action == Action::RevealShroud).unwrap();
+        draft.text[row] = "KeyI".into();
         bindings = draft.validate(&bindings).unwrap();
         let saved = bindings.to_text();
         assert_eq!(KeyBindings::from_text(&saved), bindings);
-        assert_eq!(bindings.keys(Action::RevealShroud), [KeyCode::KeyH]);
+        assert_eq!(bindings.keys(Action::RevealShroud), [KeyCode::KeyI]);
         bindings = KeyBindings::default();
         draft.reload(&bindings);
         assert_eq!(draft.page, 0);

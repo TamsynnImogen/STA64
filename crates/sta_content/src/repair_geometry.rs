@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use sta_core::Vec3;
+use sta_core::{Fixed, Vec3};
 
 use crate::Warning;
 use crate::def::UnitDef;
@@ -15,6 +15,33 @@ use crate::launch::{ModelSod, read_sod};
 pub struct RepairAttachment {
     pub origin: Vec3,
     pub axes: [Vec3; 3],
+}
+
+/// Synchronous hull bounds, in unscaled SOD model units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepairBounds {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+pub(crate) fn hull_bounds(sod: &a2fmt::sod::Sod) -> Option<RepairBounds> {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for position in sod.model_vertices() {
+        for (axis, value) in position.into_iter().enumerate() {
+            min[axis] = min[axis].min(value);
+            max[axis] = max[axis].max(value);
+        }
+    }
+    min.into_iter().chain(max).all(representable).then(|| RepairBounds {
+        min: Vec3::from_f32(min),
+        max: Vec3::from_f32(max),
+    })
+}
+
+pub fn scale_position(position: Vec3, scale: Fixed) -> Vec3 {
+    let scale = if scale > Fixed::ZERO { scale } else { Fixed::ONE };
+    Vec3 { x: position.x * scale, y: position.y * scale, z: position.z * scale }
 }
 
 impl RepairAttachment {
@@ -37,12 +64,15 @@ fn representable(v: f32) -> bool {
 pub fn attach<'a>(
     vfs: &sta_vfs::Vfs,
     units: impl Iterator<Item = &'a mut UnitDef>,
+    profile: crate::Profile,
 ) -> Vec<Warning> {
     let mut sods: BTreeMap<String, ModelSod> = BTreeMap::new();
     let mut warnings = Vec::new();
     for unit in units {
         unit.repair_attachment = None;
-        let Some(node) = unit.repair.repair_hardpoint.as_deref() else {
+        let authored = unit.repair.repair_hardpoint.as_deref();
+        let default_node = (profile.is_armada2() && unit.is_repair_facility(profile)).then_some("repair");
+        let Some(node) = authored.or(default_node) else {
             continue;
         };
         let key = unit
@@ -60,13 +90,12 @@ pub fn attach<'a>(
             continue;
         };
         let Some(index) = sod.find(node) else {
-            warnings.push(Warning::new(
-                format!("sod/{key}.sod"),
-                format!(
-                    "{}: repairHardpoint {node} is not in the readable SOD",
-                    unit.odf
-                ),
-            ));
+            if authored.is_some() {
+                warnings.push(Warning::new(
+                    format!("sod/{key}.sod"),
+                    format!("{}: repairHardpoint {node} is not in the readable SOD", unit.odf),
+                ));
+            }
             continue;
         };
         unit.repair_attachment = RepairAttachment::from_sod(sod, index);

@@ -41,7 +41,7 @@ fn db() -> Arc<ContentDb> {
     prop.model = "t_prop".into();
     prop.hull = Fixed::from_int(100);
     prop.system_hit_points = [Fixed::from_int(HP); 5];
-    Arc::new(ContentDb::builder().unit(ship("t_ship", HP)).unit(ship("t_other", 0)).unit(station).unit(moon).unit(prop).build().expect("content"))
+    Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta1Classic).unit(ship("t_ship", HP)).unit(ship("t_other", 0)).unit(station).unit(moon).unit(prop).build().expect("content"))
 }
 
 struct Scene {
@@ -69,7 +69,7 @@ fn scene() -> Scene {
             odf: db.key(odf).expect("odf"),
             player,
             pos: Vec3::from_f32([x, 0.0, z]),
-            heading: (Fixed::ZERO, Fixed::ONE),
+            heading: if seq == 2 { (Fixed::ONE, Fixed::ZERO) } else { (Fixed::ZERO, Fixed::ONE) },
         }),
     };
     let out = sim.step(&[
@@ -103,7 +103,6 @@ fn edits(commands: &[Command]) -> Vec<Edit> {
 
 #[test]
 fn destroy_system_switches_the_system_off_in_the_sim() {
-    let hit = Fixed::from_f64(100_000.0);
     let cases = [
         ("DestroyEngines", Subsystem::Engines),
         ("DestroyLifeSupport", Subsystem::LifeSupport),
@@ -116,7 +115,7 @@ fn destroy_system_switches_the_system_off_in_the_sim() {
         let id = s.ids[1];
         s.rt.eval::<()>(&format!("A1.{name}(b)")).unwrap();
         let commands = s.rt.take_commands();
-        assert_eq!(edits(&commands), vec![Edit::SubsystemDamage(id, sub, hit), Edit::Subsystem(id, sub, false)], "{name}");
+        assert_eq!(edits(&commands), vec![Edit::A1Destroy { id, system: Some(sub) }], "{name}");
         let before = s.sim.subsystem_state(id, sub).unwrap();
         assert!(before.0, "{name}: on before");
         s.sim.step(&commands);
@@ -135,31 +134,31 @@ fn destroy_critical_kills_a_craft_in_the_sim() {
     let mut s = scene();
     s.rt.eval::<()>("A1.DestroyCritical(b)").unwrap();
     let commands = s.rt.take_commands();
-    assert_eq!(edits(&commands), vec![Edit::Damage(s.ids[1], Fixed::from_f64(100_000.0))]);
+    assert_eq!(edits(&commands), vec![Edit::A1Destroy { id: s.ids[1], system: None }]);
     let out = s.sim.step(&commands);
     let gone = out.view.units.iter().find(|u| u.id == s.ids[1]).is_none_or(|u| u.flags.contains(UnitFlags::DYING));
     assert!(gone, "{:?}", out.events);
 }
 
 #[test]
-fn repeated_critical_hits_in_one_tick_queue_one_edit() {
+fn repeated_critical_hits_in_one_tick_only_kill_once() {
     let mut s = scene();
-    let hit = Fixed::from_f64(100_000.0);
     s.rt.eval::<()>("for i = 1, 50 do A1.DestroyCritical(b) end; A1.DestroyCritical(a)").unwrap();
-    let got = edits(&s.rt.take_commands());
-    assert_eq!(got, vec![Edit::Damage(s.ids[1], hit), Edit::Damage(s.ids[0], hit)]);
-    // A new tick (the commands were never stepped, so b is still alive in the view): the set is reset.
-    let out = s.sim.step(&[]);
+    let out = s.sim.step(&s.rt.take_commands());
+    for id in [s.ids[1], s.ids[0]] {
+        assert_eq!(out.events.iter().filter(|e| matches!(e, SimEvent::Dying { id: victim, .. } | SimEvent::Destroyed { id: victim, .. } if *victim == id)).count(), 1);
+    }
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
     let mut later = Vec::new();
     s.rt.think(&out.view, &out.events, &mut later);
-    s.rt.eval::<()>("A1.DestroyCritical(b); A1.DestroyCritical(b)").unwrap();
-    assert_eq!(edits(&s.rt.take_commands()), vec![Edit::Damage(s.ids[1], hit)]);
+    s.rt.eval::<()>("A1.DestroyCritical(b)").unwrap();
+    assert!(s.rt.take_commands().is_empty());
 }
 
 #[test]
-fn a_system_without_hit_points_is_left_alone() {
+fn stock_destruction_switches_off_even_a_system_with_zero_hit_points() {
     let mut s = scene();
-    // `t_other` has no sensor hit points: nothing is queued, no switch-off either.
+    // `t_other` has no sensor points. The native hit still disables its sensor.
     let spawn = Command {
         player: PlayerId::SCRIPT,
         seq: 9,
@@ -175,9 +174,10 @@ fn a_system_without_hit_points_is_left_alone() {
     let mut later = Vec::new();
     s.rt.think(&out.view, &out.events, &mut later);
     s.rt.eval::<()>(&format!("A1.DestroySensors({})", blind.0)).unwrap();
-    assert!(s.rt.take_commands().is_empty());
-    s.rt.eval::<()>(&format!("A1.DestroyEngines({})", blind.0)).unwrap();
-    assert_eq!(s.rt.take_commands().len(), 2, "its engines have hit points");
+    let commands = s.rt.take_commands();
+    assert_eq!(edits(&commands), [Edit::A1Destroy { id: blind, system: Some(Subsystem::Sensors) }]);
+    s.sim.step(&commands);
+    assert_eq!(s.sim.subsystem_state(blind, Subsystem::Sensors), Some((false, Fixed::ZERO)));
 }
 
 #[test]
@@ -206,18 +206,28 @@ fn attack_at_a_point_is_an_attack_point_order_from_the_owner() {
 }
 
 #[test]
+fn ai_attack_at_a_point_uses_the_tactical_order() {
+    let mut s = scene();
+    s.rt.eval::<()>("A1.AI_Attack(a, Vector(1, 2, 3))").unwrap();
+    let commands = s.rt.take_commands();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].player, PlayerId(0));
+    assert_eq!(commands[0].kind, CommandKind::Order(Order::TacticalAttackPoint {
+        units: vec![s.ids[0]], at: Vec3::from_f32([1.0, 2.0, 3.0]),
+    }));
+}
+
+#[test]
 fn replace_object_removes_and_builds_at_the_same_place() {
     let mut s = scene();
     let token: i64 = s.rt.eval("return A1.ReplaceObject(b, 't_other')").unwrap();
     assert!(token >= i64::from(TOKEN_BASE), "a pending handle, got {token}");
     let commands = s.rt.take_commands();
     let got = edits(&commands);
-    assert_eq!(got.len(), 2, "{got:?}");
-    let Edit::SpawnRequest { odf, player, pos, .. } = &got[0] else { panic!("{:?}", got[0]) };
+    assert_eq!(got.len(), 1, "{got:?}");
+    let Edit::A1ReplaceRequest { odf, old, .. } = &got[0] else { panic!("{:?}", got[0]) };
     assert_eq!(*odf, s.db.key("t_other").unwrap());
-    assert_eq!(*player, PlayerId(1));
-    assert_eq!(*pos, Vec3::from_f32([0.0, 0.0, 100.0]));
-    assert_eq!(got[1], Edit::Kill(s.ids[1]));
+    assert_eq!(*old, s.ids[1]);
     // A pending token as the second object of GetAttackLocation raises, it is not silently "absent".
     let err = s.rt.eval::<()>(&format!("A1.GetAttackLocation(a, {token})")).unwrap_err().to_string();
     assert!(err.contains("still being built"), "{err}");
@@ -238,6 +248,8 @@ fn replace_object_removes_and_builds_at_the_same_place() {
     let unit = out.view.units.iter().find(|u| u.id == new).expect("new unit");
     assert_eq!(unit.owner, PlayerId(1));
     assert_eq!(unit.def, s.db.key("t_other").unwrap());
+    assert_eq!(unit.heading, (Fixed::ONE, Fixed::ZERO));
+    assert!(out.view.unit(s.ids[1]).is_none());
     // GetAttackLocation resolves the token in its second argument too: toward the new unit.
     let v: (f64, f64, f64) = s.rt.eval(&format!("local v = A1.GetAttackLocation(a, {token}); return v.x, v.y, v.z")).unwrap();
     assert_eq!(v, (0.0, 0.0, 10.0));
@@ -254,11 +266,15 @@ fn replace_object_of_nothing_returns_zero() {
 #[test]
 fn replace_object_that_cannot_build_keeps_the_old_object() {
     let mut s = scene();
-    // Unknown ODF; and a neutral craft, which the spawn rules refuse to rebuild.
     assert!(s.rt.eval::<()>("A1.ReplaceObject(a, 'no_such_odf')").is_err());
-    let err = s.rt.eval::<()>("A1.ReplaceObject(n, 't_other')").unwrap_err().to_string();
-    assert!(err.contains("neutral"), "{err}");
-    assert!(s.rt.take_commands().is_empty(), "no kill, no spawn");
+    assert!(s.rt.take_commands().is_empty());
+    s.rt.eval::<()>("A1.ReplaceObject(n, 't_other')").unwrap();
+    let out = s.sim.step(&s.rt.take_commands());
+    let replacement = out.events.iter().find_map(|e| match e {
+        SimEvent::ScriptSpawned { id, .. } => out.view.unit(*id),
+        _ => None,
+    }).unwrap();
+    assert_eq!(replacement.owner, NEUTRAL);
 }
 
 #[test]
@@ -274,21 +290,20 @@ fn attack_location_is_the_armada_ii_geometry() {
 
 #[test]
 fn a_station_is_hit_like_a_craft_and_a_prop_is_left_alone() {
-    let hit = Fixed::from_f64(100_000.0);
     // A shipyard (borg5's planitia): the lethal hit, once, and the stock step's loop ends.
     let mut s = scene();
     s.rt.eval::<()>("for i = 1, 5 do A1.DestroyCritical(s) end").unwrap();
     let commands = s.rt.take_commands();
-    assert_eq!(edits(&commands), vec![Edit::Damage(s.ids[2], hit)]);
+    assert_eq!(edits(&commands), vec![Edit::A1Destroy { id: s.ids[2], system: None }; 5]);
     let out = s.sim.step(&commands);
     let gone = out.view.units.iter().find(|u| u.id == s.ids[2]).is_none_or(|u| u.flags.contains(UnitFlags::DYING));
     assert!(gone, "the shipyard dies: {:?}", out.events);
-    // A system call on a station that has hit points for it queues both edits.
+    // Stations also accept targeted system hits.
     let mut s = scene();
     s.rt.eval::<()>("A1.DestroySensors(s)").unwrap();
     assert_eq!(
         edits(&s.rt.take_commands()),
-        vec![Edit::SubsystemDamage(s.ids[2], Subsystem::Sensors, hit), Edit::Subsystem(s.ids[2], Subsystem::Sensors, false)]
+        vec![Edit::A1Destroy { id: s.ids[2], system: Some(Subsystem::Sensors) }]
     );
     // A resource node and a prop with hull are neither Craft nor Station: nothing, for all six calls.
     let spawn = |seq, odf: &str, x: f32| Command {

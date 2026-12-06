@@ -7,9 +7,9 @@ use crate::world::NEUTRAL;
 use crate::WorldSource;
 use sta_content::{NodeIncome, UnitDef};
 
-fn world(income: Option<NodeIncome>) -> sta_content::ContentDb {
+fn world(profile: sta_content::Profile, income: Option<NodeIncome>) -> sta_content::ContentDb {
     let base = sta_content::fake::db();
-    let mut builder = sta_content::ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
     for unit in base.units() {
         builder = builder.unit(unit.clone());
     }
@@ -31,7 +31,7 @@ fn left(sim: &crate::Sim, node: EntityId) -> Option<Fixed> {
 }
 
 fn run_mining(income: Option<NodeIncome>, ticks: u32) -> (crate::Sim, EntityId) {
-    let mut sim = game_with_content(world(income));
+    let mut sim = game_with_content(world(sta_content::Profile::Native, income));
     let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
     spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
     let m = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
@@ -78,6 +78,60 @@ fn an_infinite_node_never_falls() {
     assert!(left(&sim, node).is_none_or(|l| l == Fixed::from_int(200)));
     let got = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources[0];
     assert!(got > Fixed::from_int(200));
+}
+
+#[test]
+fn a_full_armada_one_stock_releases_the_berth_and_retains_the_remaining_cargo() {
+    use crate::command::{Command, CommandKind, TeamOp};
+
+    let profile = sta_content::Profile::Sta1Classic;
+    let rules = sta_content::Rules::from_header("int cfgMaxDilithium = 20;\n").0;
+    let mut sim = game_with_content(world(profile, None).with_rules(rules));
+    let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
+    let player = PlayerId(0);
+    spawn(&mut sim, "fx_station", player, v(0, 0));
+    let freighter = spawn(&mut sim, "fx_miner", player, v(0, 0));
+    assert!(mine(&mut sim, player.0, freighter, node));
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.economy.stock_amount(player, 0), Fixed::from_int(20));
+    let held = sim.economy.cargo(freighter).unwrap();
+    assert!(held > Fixed::ZERO);
+    assert!(sim.economy.docks.get(freighter).is_none());
+
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::TeamPool(player, TeamOp::DilithiumSetA1, Fixed::ZERO)) }]);
+    for _ in 0..100 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.economy.stock_amount(player, 0), Fixed::from_int(20));
+    assert!(sim.economy.cargo(freighter).unwrap() < held);
+}
+
+#[test]
+fn an_inexhaustible_armada_one_moon_delivers_without_depleting() {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder()
+        .profile(sta_content::Profile::Sta1Classic).features(base.features().clone());
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let mut moon = UnitDef::new("fx_inexhaustible", "scrap");
+    moon.resource = Some(0);
+    moon.a1_infinite_moon = true;
+    moon.node_income = Some(NodeIncome { amounts: amounts(200), ..NodeIncome::default() });
+    let mut sim = game_with_content(builder.unit(moon).build().unwrap());
+    let node = spawn(&mut sim, "fx_inexhaustible", NEUTRAL, v(0, 0));
+    spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
+    let freighter = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    assert!(mine(&mut sim, 0, freighter, node));
+    for _ in 0..3000 { sim.step(&[]); }
+
+    assert!(left(&sim, node).is_none_or(|remaining| remaining == Fixed::from_int(200)));
+    assert!(sim.view().player(PlayerId(0)).unwrap().resources[0] > Fixed::from_int(200));
 }
 
 /// The key path: `isInfinite` of the node ODF, read by the content loader, keeps a planet's node

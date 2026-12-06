@@ -43,7 +43,7 @@ fn ids(v: &[u32]) -> Vec<EntityId> {
 /// A world of units 1 to 3, unit 2 in its dying phase, with the given selection and groups.
 fn app_with(selection: &[u32], groups: [&[u32]; 2]) -> App {
     let view = Arc::new(WorldView {
-        units: vec![unit(1, UnitFlags::default()), unit(2, UnitFlags::DYING), unit(3, UnitFlags::default())],
+        units: vec![unit(1, UnitFlags::SELECTABLE), unit(2, UnitFlags::DYING), unit(3, UnitFlags::SELECTABLE)],
         ..Default::default()
     });
     let mut app = App::new();
@@ -64,7 +64,7 @@ fn changes(app: &mut App) -> usize {
 #[test]
 fn a_dying_unit_leaves_the_selection_and_the_groups_without_a_select_voice_trigger() {
     let mut app = app_with(&[1, 2], [&[2, 3], &[1]]);
-    app.world_mut().run_system_once(drop_dying_from_selection).unwrap();
+    app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
     assert_eq!(app.world().resource::<Selection>().0, ids(&[1]));
     let groups = app.world().resource::<ControlGroups>();
     assert_eq!((groups.groups[0].clone(), groups.groups[1].clone()), (ids(&[3]), ids(&[1])));
@@ -72,7 +72,7 @@ fn a_dying_unit_leaves_the_selection_and_the_groups_without_a_select_voice_trigg
     assert_eq!(changes(&mut app), 0);
     // Picked again in a later frame (INTERIM guard), it goes again, still without the message.
     app.world_mut().resource_mut::<Selection>().0 = ids(&[2]);
-    app.world_mut().run_system_once(drop_dying_from_selection).unwrap();
+    app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
     assert!(app.world().resource::<Selection>().0.is_empty());
     assert_eq!(changes(&mut app), 0);
 }
@@ -121,8 +121,36 @@ fn the_prune_runs_after_the_input_and_before_the_interface() {
 fn with_nothing_dying_the_selection_is_left_alone_and_quiet() {
     // Every other profile: no unit is ever flagged dying, so nothing is pruned or announced.
     let mut app = app_with(&[1, 3], [&[1, 3], &[]]);
-    app.world_mut().run_system_once(drop_dying_from_selection).unwrap();
+    app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
     assert_eq!(app.world().resource::<Selection>().0, ids(&[1, 3]));
     assert_eq!(app.world().resource::<ControlGroups>().groups[0], ids(&[1, 3]));
     assert_eq!(changes(&mut app), 0);
+}
+
+
+#[test]
+fn a_craft_held_off_map_leaves_selection_and_snaps_to_its_exit() {
+    use sta_sim::view::{TransitPhase, TransitRow};
+
+    let mut app = app_with(&[1, 3], [&[1], &[]]);
+    let mut held = unit(1, UnitFlags::default());
+    held.pos.x = Fixed::from_int(-10000);
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    link.feed(Arc::new(WorldView { units: vec![held, unit(3, UnitFlags::SELECTABLE)], ..Default::default() }));
+    app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
+    assert_eq!(app.world().resource::<Selection>().0, ids(&[3]));
+    assert_eq!(app.world().resource::<ControlGroups>().groups[0], ids(&[1]));
+    assert_eq!(changes(&mut app), 0);
+
+    let mut ship = unit(1, UnitFlags::SELECTABLE);
+    ship.pos.x = Fixed::from_int(1000);
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    link.feed(Arc::new(WorldView {
+        units: vec![ship],
+        transit_rows: vec![TransitRow {
+            id: EntityId(1), gate: EntityId(4), phase: TransitPhase::Exiting, stretch: Fixed::ONE, pitch: Fixed::ZERO,
+        }],
+        ..Default::default()
+    }));
+    assert_eq!(link.interpolate(EntityId(1), 0.25).unwrap().0, [1000.0, 0.0, 0.0]);
 }

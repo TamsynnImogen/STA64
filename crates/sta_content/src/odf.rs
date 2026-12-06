@@ -96,6 +96,7 @@ pub const WEAPON_CLASSES: &[&str] = &[
     "areamissile",
     "toggleweapon",
     "utilityweapon",
+    "resupplyweapon",
     "replaceweapon",
     "cloakingdevice",
     "cloakingdeviceimp",
@@ -280,11 +281,11 @@ fn queue_instant_deduct(file: &str, odf: &Odf, warnings: &mut Vec<Warning>) -> O
     }
 }
 
-/// The station flag uses a signed decimal prefix: A1 scans an integer,
+/// Stock unit flags use a signed decimal prefix: A1 scans an integer,
 /// A2/FO try Boolean words before their integer conversion. Out-of-range
 /// and no-prefix native edge behavior is outside this bounded reader.
-fn station_flag(file: &str, odf: &Odf, profile: Profile, warnings: &mut Vec<Warning>) -> bool {
-    let Some(raw) = odf.str("is_starbase") else { return false };
+fn unit_flag(file: &str, odf: &Odf, key: &str, profile: Profile, warnings: &mut Vec<Warning>) -> bool {
+    let Some(raw) = odf.str(key) else { return false };
     let value = raw.trim();
     let words = profile != Profile::Sta1Classic;
     if words && value.eq_ignore_ascii_case("true") {
@@ -299,7 +300,7 @@ fn station_flag(file: &str, odf: &Odf, profile: Profile, warnings: &mut Vec<Warn
         return n != 0;
     }
     let expected = if words { "a Boolean or representable signed 32-bit decimal prefix" } else { "a representable signed 32-bit decimal prefix" };
-    warnings.push(Warning::new(file, format!("is_starbase = {raw} is not {expected}; using false")));
+    warnings.push(Warning::new(file, format!("{key} = {raw} is not {expected}; using false")));
     false
 }
 
@@ -315,10 +316,10 @@ pub(crate) fn resolve_for_profile(name: &str, profile: Profile, loader: &mut Loa
 /// duplicate precedence. Stock Armada II 1.1 keeps each file's first
 /// assignment (measured, #1069).
 pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Loader<'_>) -> std::result::Result<Odf, sta_odf::OdfError> {
-    let policy = if profile == Profile::Sta2Classic {
-        sta_odf::LookupPolicy::ExactFirst
-    } else {
-        sta_odf::LookupPolicy::Exact
+    let policy = match profile {
+        Profile::Sta2Classic => sta_odf::LookupPolicy::ExactFirst,
+        Profile::FleetOps4 => sta_odf::LookupPolicy::FirstDefinition,
+        _ => sta_odf::LookupPolicy::Exact,
     };
     sta_odf::resolve_layered_with_policy(name, policy, loader)
 }
@@ -329,26 +330,32 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_a1(profile, mod_overrides, stems, loader, false)
 }
 
-fn self_destruct_blast(name: &str, profile: Profile, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
-    let fireball = match resolve_for_profile(name, profile, loader) {
+fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
+    let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
         Err(error) => {
-            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Self-destruct explosion unavailable: {error}")));
+            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Explosion unavailable: {error}")));
             return None;
         }
     };
-    let shockwave_name = fireball.str("shockwave")?.trim();
-    if shockwave_name.is_empty() || shockwave_name.eq_ignore_ascii_case("null") {
-        return None;
-    }
-    let shockwave = match resolve_for_profile(shockwave_name, profile, loader) {
-        Ok(odf) => odf,
-        Err(error) => {
-            warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Self-destruct shockwave {shockwave_name} unavailable: {error}")));
+    let (shockwave_name, shockwave) = if direct_shockwave
+        && explosion.class_label().is_some_and(|class| class.eq_ignore_ascii_case("shockwavexplode"))
+    {
+        (name.to_owned(), explosion)
+    } else {
+        let shockwave_name = explosion.str("shockwave")?.trim();
+        if shockwave_name.is_empty() || shockwave_name.eq_ignore_ascii_case("null") {
             return None;
         }
+        match resolve_for_profile(shockwave_name, profile, loader) {
+            Ok(odf) => (shockwave_name.to_owned(), odf),
+            Err(error) => {
+                warnings.push(Warning::new(format!("{}.odf", stem(name)), format!("Shockwave {shockwave_name} unavailable: {error}")));
+                return None;
+            }
+        }
     };
-    let file = format!("{}.odf", stem(shockwave_name));
+    let file = format!("{}.odf", stem(&shockwave_name));
     let mut reader = Reader { odf: &shockwave, file: &file, warnings };
     let blast = crate::SelfDestructBlast {
         damage: reader.fixed("damageBase"),
@@ -433,6 +440,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut weapon_arcs = BTreeMap::new();
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
+    let mut weapon_explosions = BTreeSet::new();
     for (s, odf) in &weapons {
         let ord = odf.str("ordName").map(str::trim).filter(|o| !o.is_empty()).and_then(|o| {
             let found = get(o, &mut warnings, loader);
@@ -442,10 +450,14 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             found
         });
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
-            s, odf, ord.as_deref(), profile == Profile::Sta1Classic || a1_module,
-            matches!(profile, Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) && !a1_module,
-            &mut warnings,
+            s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
+        weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
+        if let Some(ground) = &mut def.ground_ordnance {
+            let stock = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
+            ground.blast = explosion_blast(&ground.explosion, profile, stock, loader, &mut warnings);
+            weapon_explosions.insert(ground.explosion.clone());
+        }
         if let Some(replace) = &def.replace {
             for (i, entry) in replace.entries.iter().enumerate() {
                 for (j, class) in entry.classes.iter().enumerate() {
@@ -476,27 +488,18 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             Some(p) => {
                 let found = get(p, &mut warnings, loader);
                 if found.is_none() {
-                    warnings.push(Warning::new(format!("{s}.odf"), format!("physicsFile {p} has no ODF; the unit does not move")));
+                    let message = if profile == Profile::Sta1Classic {
+                        format!("physicsFile {p} has no ODF; using the craft's own physics keys")
+                    } else {
+                        format!("physicsFile {p} has no ODF; the unit does not move")
+                    };
+                    warnings.push(Warning::new(format!("{s}.odf"), message));
                 }
                 found
             }
             None => None,
         };
         let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), profile, &mut warnings);
-        // Director's Cut's Armada I dogfight path integrates with the craft's
-        // ordinary physicsFile. Reuse the shared parser and validity rules,
-        // but keep its fallback/validation diagnostics local to avoid one
-        // warning per craft for absent optional integrator keys.
-        if profile == Profile::Sta1Classic && def.movement.max_speed > Fixed::ZERO
-            && let Some(p) = phys.as_deref()
-        {
-            let mut ignored = Vec::new();
-            def.a1_combat_dynamics = crate::a1_physics::play_dynamics(
-                p,
-                &format!("{}.odf", stem(odf.str("physicsFile").unwrap_or_default())),
-                &mut ignored,
-            );
-        }
         // The explosion ODF a unit names (`fireball`) carries the sound of its death
         // (`explSound`, as stock `fireballexplode` / `rumbleexplode` ODFs set it).
         // Presentation only: sounds are not part of the content digest.
@@ -515,12 +518,6 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // #1153: the explosion definitions the unit names are typed on the database.
         explosion_names.extend(def.fx.explosion.clone());
         explosion_names.extend(def.stats.self_destruct.clone());
-        // CON-52: Armada I's Borg spin keys, from the craft's own physics file.
-        if profile == Profile::Sta1Classic
-            && let Some(p) = phys.as_deref()
-        {
-            def.a1_borg = crate::a1_physics::borg(p, &format!("{}.odf", stem(odf.str("physicsFile").unwrap_or_default())), &mut warnings);
-        }
         // A node's resource: the slot its resource ODF fills (`amtlatinum` on Fleet Ops 4.0's
         // tritanium moon, `amtmetal` on Roots'), else the game's word for it in the text.
         if let Some(text) = odf.str("resource").map(str::trim).filter(|t| !t.is_empty()) {
@@ -532,11 +529,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             // CON-51: the node's income keys, typed here (the sim's use is SIM-72's).
             def.node_income = node.as_ref().and_then(|n| crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, &mut warnings));
         }
-        // Armada I: a moon carries no `resource` key (CON-53); the class and the absent scrap keys mark it.
-        if def.resource.is_none() && profile == Profile::Sta1Classic && crate::resources::is_sta1_moon(odf) {
-            def.resource = Some(crate::resources::DILITHIUM as u8);
-        }
         let file = format!("{s}.odf");
+        // Armada I moons may omit `resource`. `ScrapClass` reads `infinite` as an integer
+        // and the running moon leaves its stock unchanged when set (read from the executable, static).
+        if profile == Profile::Sta1Classic && crate::resources::is_sta1_moon(odf) {
+            def.resource.get_or_insert(crate::resources::DILITHIUM as u8);
+            def.a1_infinite_moon = unit_flag(&file, odf, "infinite", profile, &mut warnings);
+        }
         if let Some(cap) = odf.str("fleetCapFile").map(str::trim).filter(|c| !c.is_empty()) {
             let key = stem(cap);
             if !caps.contains_key(&key) {
@@ -557,7 +556,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.planet_max_population = crate::planet::resolve_max_population(&file, odf, def.planet_role, &mut warnings);
         def.orbit_time = crate::planet::resolve_orbit_time(&file, odf, &def.class.0, &mut warnings);
         def.build.queue_limit = build_queue_limit(&file, odf, &mut warnings);
-        def.is_starbase = station_flag(&file, odf, profile, &mut warnings);
+        def.is_starbase = unit_flag(&file, odf, "is_starbase", profile, &mut warnings);
+        def.is_transwarp_gate = def.class.0 == "sensor" && odf.bool("isTranswarpGate").unwrap_or(false);
         if a1_officers && def.class.0 == "starbase" {
             def.a1_base_officers = Some(crate::A1BaseOfficers {
                 gain: officer_integer(&file, odf, "officerGain", 20, 1_000_000, &mut warnings),
@@ -569,7 +569,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             def.a1_officer_upgrade_gain = Some(officer_integer(&file, odf, "officerGain", 15, 1_000_000, &mut warnings));
         }
         let mut native = Overrides::default();
-        if matches!(profile, Profile::Fo4 | Profile::Native)
+        if matches!(profile, Profile::Fo4 | Profile::FleetOps4 | Profile::Native)
             && let Some(on) = queue_instant_deduct(&file, odf, &mut warnings)
         {
             native.insert("pay_on_queue", on);
@@ -577,6 +577,18 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.features = Some(features_of(&file, odf, &native, &mut warnings));
         // References to ODFs that are not definitions are dropped and listed,
         // so the database always builds.
+        // Build an index into the surviving mount slots for the renderer.
+        if profile == Profile::FleetOps4 {
+            let mut authored = std::mem::take(&mut def.mount_nodes).into_iter().peekable();
+            let mut slot = 0u32;
+            for (n, value) in numbered(odf, "weapon") {
+                let name = stem(value.trim().trim_matches('"').trim());
+                let nodes = authored.next_if(|(index, _)| *index == n).map(|(_, nodes)| nodes);
+                if !weapon_names.contains(&name) { continue; }
+                if let Some(nodes) = nodes { def.mount_nodes.push((slot, nodes)); }
+                slot += 1;
+            }
+        }
         def.hardpoints.retain_mut(|h| {
             let w = stem(&h.weapon.odf);
             if !weapon_names.contains(&w) {
@@ -588,7 +600,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             h.arc = h.arc.or_else(|| weapon_arcs.get(&w).copied().flatten());
             true
         });
-        if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) || a1_module {
+        if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
             let blast_name = if odf.raw("selfDestruct").is_some() {
                 def.stats.self_destruct.clone()
             } else if def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf))) {
@@ -599,7 +611,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             if let Some(name) = blast_name {
                 let key = stem(&name);
                 if !self_destruct_blasts.contains_key(&key) {
-                    let blast = self_destruct_blast(&key, profile, loader, &mut warnings);
+                    let blast = explosion_blast(&key, profile, false, loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
                 }
                 def.self_destruct_blast = self_destruct_blasts[&key];
@@ -614,6 +626,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             *b = DefRef::new(n);
             true
         });
+        if profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+            && let Some(config) = odf.str("moduleConf").filter(|name| !name.trim().is_empty())
+        {
+            def.modules = get(config, &mut warnings, loader)
+                .and_then(|config| crate::modules::BuildModules::read(odf, &config, &def.build.list));
+            if def.modules.is_none() {
+                warnings.push(Warning::new(&file, "moduleConf has no usable module and product catalogue"));
+            }
+        }
         if let Some(name) = def.free_unit.take() {
             let n = stem(&name);
             if unit_names.contains(&n) {
@@ -623,15 +644,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         if def.receives_freight() {
-            const KEYS: [&str; 4] = ["dilithiumTransferRate", "latinumTransferRate", "metalTransferRate", "biomatterTransferRate"];
-            let mut rates = KEYS.map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
+            let keys: [_; crate::resources::SLOTS] = std::array::from_fn(|slot| crate::resources::odf_key(odf, slot, "", "TransferRate"));
+            let mut rates = keys.each_ref().map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
             // Armada I has just the dilithium bank.
             if profile == Profile::Sta1Classic && rates[0].is_none() {
                 rates[0] = Some(Fixed::from_int(15));
             }
             // A Native definition without transfer keys retains its default
             // rates, including the synthetic pack shared with fake::db().
-            if profile != Profile::Native || KEYS.iter().any(|key| odf.raw(key).is_some()) {
+            if profile != Profile::Native || keys.iter().any(|key| odf.raw(key).is_some()) {
                 def.freight_transfer = Some(rates.map(|rate| rate.unwrap_or(Fixed::ZERO)));
             }
         }
@@ -658,7 +679,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let (db, research_warnings) = builder.build()?.with_research_builds_warned();
     warnings.extend(research_warnings);
     let db = db.with_a1_officer_upgrades(a1_officers, &race_upgrades, &mut warnings);
-    let explosions = crate::ExplosionTable::read(explosion_names.iter().map(String::as_str), profile, loader, &mut warnings);
+    let explosions = crate::ExplosionTable::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), profile, loader, &mut warnings);
     let db = db.with_explosions(explosions);
     Ok((db, warnings))
 }
@@ -699,6 +720,7 @@ pub(crate) fn fleet_cap_list(name: &str, odf: &Odf, warnings: &mut Vec<Warning>)
     }
     let text = |key: &str| odf.str(key).map(|t| t.trim().trim_matches('"').to_owned()).unwrap_or_default();
     crate::CapacityList {
+        count_constructions: false,
         name: name.to_owned(),
         max: int("maxCap", warnings).unwrap_or(i64::MAX),
         tooltip: text("capTooltip"),
@@ -713,6 +735,30 @@ mod tests {
     use super::*;
     use crate::def::WeaponKind;
     use std::collections::HashMap;
+
+    #[test]
+    fn stock_artillery_resolves_an_explosion_that_is_itself_a_shockwave() {
+        let files = [
+            ("gun.odf", "classLabel = \"cannon\"\nordName = \"round\"\ntargetLocation = 1\nrange = 650\n"),
+            ("round.odf", "classLabel = \"artillery\"\nobjectName = \"wave\"\nblastRadius = 95\nlifeSpan = 4\nshotSpeed = 250\n"),
+            ("wave.odf", "classLabel = \"shockwavexplode\"\ndamageBase = 70\nradiusFactor = 1.5\nrate = 40\n"),
+        ];
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &["gun".into()], &mut |name, _| {
+                files.iter().find(|(file, _)| name.eq_ignore_ascii_case(file)).map(|(_, body)| (*body).to_owned())
+            }).unwrap();
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let weapon = db.weapon(db.key("gun").unwrap()).unwrap();
+            let ground = weapon.ground_ordnance.as_ref().unwrap();
+            assert_eq!(ground.explosion, "wave");
+            assert_eq!(ground.radius, Fixed::from_int(95));
+            assert_eq!(ground.life, sta_core::seconds_to_ticks(4.0));
+            let blast = ground.blast.unwrap();
+            assert_eq!(blast.damage, Fixed::from_int(70));
+            assert_eq!(blast.radius_factor, Fixed::from_f64(1.5));
+            assert_eq!(blast.rate, Fixed::from_int(40));
+        }
+    }
 
     #[test]
     fn self_destruct_blast_resolves_default_override_and_explicit_null() {
@@ -808,6 +854,31 @@ mod tests {
     }
 
     #[test]
+    fn early_fleet_operations_resource_keys_reach_the_same_stock_slots() {
+        let files = [
+            ("races.odf", "race0 = \"test\"\n"),
+            ("test.odf", "name = \"test\"\nnormalTritan = 2\nnormalSupply = 4\nlotsTritan = 6\nlotsSupply = 9\n"),
+            ("miner.odf", "classLabel = \"freighter\"\ntritanCost = 13\nsupplyCost = 3\nmaxTritan = 40\n"),
+            ("dock.odf", "classLabel = \"mining\"\nfreighterName = \"miner\"\nresourcesCanHandle = \"tritan\"\ntritanTransferRate = 30\n"),
+            ("moon.odf", "classLabel = \"scrap\"\nresource = \"deposit\"\n"),
+            ("deposit.odf", "amtTritan = 1200\nisInfinite = 1\n"),
+        ];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
+        let (db, _) = load_with(Profile::Sta2Classic, &Overrides::default(), &["miner".into(), "dock".into(), "moon".into()], &mut { read }).unwrap();
+        let (races, _) = crate::Races::load_with_profile(Profile::Sta2Classic, &mut { read });
+        let race = races.get("test").unwrap();
+        assert_eq!(race.stock, [0, 2, 0, 4]);
+        assert_eq!(race.lots_stock, [0, 6, 0, 9]);
+        let def = |name| db.unit(db.key(name).unwrap()).unwrap();
+        assert_eq!(def("miner").build.cost, [0, 13, 0, 3].map(Fixed::from_int));
+        assert_eq!(def("miner").max_latinum, Some(Fixed::from_int(40)));
+        assert_eq!(def("dock").freight_transfer, Some([0, 30, 0, 0].map(Fixed::from_int)));
+        assert_eq!(def("dock").station_mining.unwrap().can_handle, Some([false, true, false, false]));
+        assert_eq!(def("moon").resource, Some(1));
+        assert_eq!(def("moon").node_income.unwrap().amounts[1], Some(Fixed::from_int(1200)));
+    }
+
+    #[test]
     fn explosion_sound_comes_from_the_fireball_odf() {
         let files = [
             ("ship.odf", "classLabel = \"craft\"\nunitName = \"Ship\"\nfireball = \"boom\"\n"),
@@ -825,6 +896,23 @@ mod tests {
         assert_eq!(explode("quiet"), None);
         assert_eq!(explode("lost"), None);
         assert!(warnings.iter().any(|w| w.file == "lost.odf" && w.message.contains("fireball") && w.message.contains("nowhere.odf")), "{warnings:?}");
+    }
+
+    /// #1433: `explosionChunks = 0` switches a unit's hull pieces off, also through its parent ODF; absent, they stay on.
+    #[test]
+    fn explosion_chunks_off_is_read_and_inherited() {
+        let files = [
+            ("plain.odf", "classLabel = \"craft\"\nunitName = \"Plain\"\n"),
+            ("off.odf", "classLabel = \"craft\"\nunitName = \"Off\"\nexplosionChunks = 0\n"),
+            ("child.odf", "#include \"off.odf\"\nunitName = \"Child\"\n"),
+            ("on.odf", "classLabel = \"craft\"\nunitName = \"On\"\nexplosionChunks = 1\n"),
+        ];
+        let stems: Vec<String> = ["plain", "off", "child", "on"].map(String::from).to_vec();
+        let (db, _) = load_with(Profile::Fo3, &Overrides::default(), &stems, &mut |name, _| {
+            files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let off = |n: &str| db.unit(db.key(n).unwrap()).unwrap().fx.no_explosion_chunks;
+        assert!(!off("plain") && off("off") && off("child") && !off("on"));
     }
 
     #[test]

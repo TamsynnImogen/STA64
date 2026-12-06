@@ -199,7 +199,11 @@ fn run_sfx(
     let mut want: Vec<(String, SimVec3)> = Vec::new();
     for SimMsg(ev) in msgs.read() {
         match ev {
-            SimEvent::Fired { shooter, weapon, .. } => {
+            SimEvent::RankPromoted { owner, .. } if me == Some(*owner) => {
+                // The clean Fleet Ops hook plays its promotion cue for the local team (static).
+                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui });
+            }
+            SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
                     continue;
                 };
@@ -207,19 +211,41 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
-            SimEvent::Hit { target, shield, at, .. } => {
+            SimEvent::GroundImpact { weapon, at } => {
+                if let Some(sound) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
+                    .and_then(|ground| db.explosions().explosion(&ground.explosion))
+                    .and_then(|definition| definition.sound.clone())
+                {
+                    want.push((sound, *at));
+                }
+            }
+            SimEvent::Hit { target, weapon, shield, at, .. } => {
                 let names = &cfg.names;
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
-                    want.push((name.clone(), *at));
+                    let authored = db.weapon(*weapon).and_then(|w| {
+                        if *shield > Fixed::ZERO { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
+                    }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_ref());
+                    want.push((authored.unwrap_or(name).clone(), *at));
                 }
             }
-            SimEvent::Destroyed { id, .. } => {
+            SimEvent::Destroyed { id, cause, .. } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
                 let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
                 if let Some(name) = db.unit(def).and_then(|u| u.sounds.explode.clone())
                     && sees(*id, owner)
                 {
                     want.push((name, pos));
+                }
+            }
+            // #1481: an Armada I gate's own sound as it opens or closes, at the gate; none when its
+            // definition names none.
+            SimEvent::WormholeOpening { gate } | SimEvent::WormholeClosing { gate } => {
+                let Some(&(pos, def, owner)) = st.seen.get(gate) else { continue };
+                let key = if matches!(ev, SimEvent::WormholeOpening { .. }) { "openSound" } else { "closeSound" };
+                if let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty())
+                    && sees(*gate, owner)
+                {
+                    want.push((name.to_owned(), pos));
                 }
             }
             SimEvent::Built { .. } if cutscene => {}
@@ -414,6 +440,34 @@ mod tests {
         let (mut app, log) = scene(&tl, Some(PlayerId(0)));
         let n = run(&mut app, &log, 16).len();
         assert_eq!(n, SfxConfig::default().max_per_name);
+    }
+
+    /// #1552: an Armada I gate sounds its definition's `openSound` and `closeSound` where it
+    /// stands, and nothing for a key it does not have.
+    #[test]
+    fn a_wormhole_gate_sounds_its_own_open_and_close_sounds() {
+        let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 0, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] }],
+                      events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }, { at: 8, event: { WormholeClosing: { gate: 1 } } }] }"#;
+        let gate = |keys: &str| {
+            let db = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            for w in db.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in db.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_station" {
+                    u.raw = Arc::new(sta_odf::resolve("gate.odf", &mut |_| Some(keys.to_owned())).unwrap());
+                }
+                b = b.unit(u);
+            }
+            b.build().unwrap()
+        };
+        let at = Some([3.0, 0.0, 4.0]);
+        let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\ncloseSound = \"fx_close\"\n"), tl, Some(PlayerId(0)));
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)]);
+        let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\n"), tl, Some(PlayerId(0)));
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key");
     }
 
     #[test]

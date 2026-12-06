@@ -37,7 +37,9 @@ fn builder(u: &Entity, db: &ContentDb) -> bool {
         && (matches!(u.kind, EntityKind::Station | EntityKind::Craft)
             || db.unit(u.def).is_some_and(EntityKind::producer_def))
         && u.progress.is_none_or(|p| p >= sta_core::Fixed::ONE)
-        && db.unit(u.def).is_some_and(|d| !d.build.list.is_empty())
+        && db.unit(u.def).is_some_and(|d| {
+            !d.build.list.is_empty() || d.trade_station.is_some()
+        })
 }
 
 fn valid_target(at: Target, units: &Entities) -> bool {
@@ -121,6 +123,17 @@ impl Rallies {
 
     pub(super) fn remove_builder(&mut self, id: EntityId) {
         self.targets.remove(id);
+    }
+
+    pub(super) fn replace_entity(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if builder(new, db) && let Some(rally) = self.targets.remove(old) {
+            self.targets.insert(new.id, rally);
+        }
+        for (_, rally) in self.targets.iter_mut() {
+            if rally.at == Target::Entity(old) {
+                rally.at = Target::Entity(new.id);
+            }
+        }
     }
 
     pub(super) fn remove_entity(&mut self, id: EntityId) {

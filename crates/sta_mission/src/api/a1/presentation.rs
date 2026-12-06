@@ -240,7 +240,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                     args.push(Arg::Position(sta_core::Vec3 { x: fix(x), y: fix(y), z: fix(z) }));
                     continue;
                 }
-                e.unit("CineractiveShot", *id)?;
+                if e.ctx.borrow().unit(*id).is_none() {
+                    e.ctx.borrow().dead_handle("A1", "CineractiveShot", *id)?;
+                    // The original resets Done and leaves the previous tracks running.
+                    e.call("CineractiveShot", vec![Arg::Entity(sta_core::EntityId::NONE)])?;
+                    return Ok(Value::Nil);
+                }
             }
             args.extend(value.arg());
         }
@@ -288,7 +293,9 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let active = u32::try_from(a[0].int()).is_ok_and(|id| e.st.borrow().sounds_active.contains(&id));
         Ok(Value::Boolean(!active))
     })?)?;
-    table.set("MinimapMessage", plain_call(lua, env, "MinimapMessage", &["iif", "sifi"])?)?;
+    // `(object, radius, step seconds)` or `(path, radius, step seconds, point)`. A dead or
+    // unbuilt object pings nothing (read from the executable, static).
+    table.set("MinimapMessage", plain_call(lua, env, "MinimapMessage", &["Hif", "sifi"])?)?;
     table.set("GridVisible", plain_call(lua, env, "GridVisible", &["b"])?)?;
     table.set("RemoveBillboardEffect", plain_call(lua, env, "RemoveBillboardEffect", &["i"])?)?;
     table.set("FadeRemove", plain_call(lua, env, "FadeRemove", &[""])?)?;

@@ -107,7 +107,7 @@ pub fn ghost_site_with_context(
                 sta_sim::world::EntityKind::of_def(def) != sta_sim::world::EntityKind::Projectile
             })
         })
-        .map(|unit| site::unit_bounds(db, unit.def, unit.pos));
+        .filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos));
     let reserved = pending
         .iter()
         .map(|site| site::unit_bounds(db, site.def, site.pos));
@@ -117,7 +117,8 @@ pub fn ghost_site_with_context(
         site::unit_bounds(db, what, at),
         others
             .chain(reserved)
-            .chain(regions.iter().filter_map(site::region_bounds)),
+            .chain(regions.iter().filter_map(site::region_bounds))
+            .chain(view.retained_footprints.iter().copied()),
     );
     GhostSite {
         at,

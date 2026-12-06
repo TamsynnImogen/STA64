@@ -171,38 +171,55 @@ pub(super) fn default_mine_node(c: &Ctx, actor: &EntityRef) -> Option<EntityRef>
     current.chain(pending).min_by_key(|(key, _)| *key).map(|(_, node)| node)
 }
 
+/// [`queue_spawn_any_class`] with the rule of `Entity.add` on what the neutral owner may hold.
 pub(super) fn queue_spawn(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3) -> Result<EntityRef, &'static str> {
+    queue_spawn_facing(c, odf, owner, pos, (Fixed::ZERO, Fixed::ONE))
+}
+
+pub(super) fn queue_spawn_facing(
+    c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed),
+) -> Result<EntityRef, &'static str> {
+    // Neutral is the owner of what no team plays: resources and the map's
+    // fixtures (props: gates, wormholes, background objects), as the core
+    // classifies them (explicit resource metadata counts as a resource). Craft
+    // and stations need a player: a neutral one would have no one to order it.
+    if owner == NEUTRAL
+        && c.content.as_ref().and_then(|content| content.unit(odf)).is_some_and(|def| {
+            matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station | EntityKind::Projectile)
+                && def.resource.is_none()
+        })
+    {
+        return Err("Entity.add neutral ownership requires a resource or a prop definition");
+    }
+    queue_spawn_at(c, odf, owner, pos, heading, None)
+}
+
+/// Queue a spawn for a player or the neutral owner, whatever the definition's class. Armada I's
+/// `BuildObject` puts story craft and stations on team 0 (read from data).
+pub(super) fn queue_spawn_any_class(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3) -> Result<EntityRef, &'static str> {
+    queue_spawn_at(c, odf, owner, pos, (Fixed::ZERO, Fixed::ONE), None)
+}
+
+pub(super) fn queue_replacement(c: &mut Ctx, odf: ContentKey, old: EntityId) -> Result<EntityRef, &'static str> {
+    let unit = c.alive(old).ok_or("replacement requires a live object")?;
+    queue_spawn_at(c, odf, unit.owner, c.placed(old, unit.pos), unit.heading, Some(old))
+}
+
+fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed), replace: Option<EntityId>) -> Result<EntityRef, &'static str> {
     if !owner.is_player() && owner != NEUTRAL {
         return Err("Entity.add requires a player slot 0..7 or the neutral owner");
     }
     let content = c.content.as_ref().ok_or("Entity.add requires content")?;
     let def = content.unit(odf).ok_or("Entity.add requires a unit definition")?;
-    // Neutral is the owner of what no team plays: resources and the map's
-    // fixtures (props: gates, wormholes, background objects), as the core
-    // classifies them (explicit resource metadata counts as a resource). Craft
-    // and stations need a player: a neutral one would have no one to order it.
-    // (Armada I missions build team-0 gates, LUA-17; read from data.)
-    if owner == NEUTRAL
-        && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station | EntityKind::Projectile)
-        && def.resource.is_none()
-    {
-        return Err("Entity.add neutral ownership requires a resource or a prop definition");
-    }
-    let heading = (Fixed::ZERO, Fixed::ONE);
     // This is request data for getters, not a unit inserted in the world.
     // Its NONE id must never be emitted in a command or exposed as a real ID.
     let hint = sta_sim::world::Entity::from_def(def, content.features(), owner, pos, heading).view();
     let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
-    let seq = c.try_push(
-        PlayerId::SCRIPT,
-        CommandKind::Edit(Edit::SpawnRequest {
-            request,
-            odf,
-            player: owner,
-            pos,
-            heading,
-        }),
-    )?;
+    let edit = match replace {
+        Some(old) => Edit::A1ReplaceRequest { request, old, odf },
+        None => Edit::SpawnRequest { request, odf, player: owner, pos, heading },
+    };
+    let seq = c.try_push(PlayerId::SCRIPT, CommandKind::Edit(edit))?;
     // MMM scripts replace a unit with `Entity.remove(u) ; Entity.add(u.odf, owner, u.position)` and
     // go on to find it by its map label. The label belongs to the place the unit held, so the
     // replacement takes it (rule inferred from a shipped Roots mission, not measured on the original).
@@ -210,15 +227,16 @@ pub(super) fn queue_spawn(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Ve
         let (dx, dz) = (f64::from(a.x.to_f32()) - f64::from(b.x.to_f32()), f64::from(a.z.to_f32()) - f64::from(b.z.to_f32()));
         dx * dx + dz * dz < REPLACE_RADIUS_SQ
     };
-    let inherit_label = c
-        .spawns
-        .removed
-        .iter()
-        .position(|(_, def, who, at, _)| *def == odf && *who == owner && near(*at, pos))
-        .map(|i| {
-            let (old, _, _, _, label) = c.spawns.removed.remove(i);
-            (old, label)
-        });
+    let inherit_label = if replace.is_none() {
+        c.spawns.removed.iter()
+            .position(|(_, def, who, at, _)| *def == odf && *who == owner && near(*at, pos))
+            .map(|i| {
+                let (old, _, _, _, label) = c.spawns.removed.remove(i);
+                (old, label)
+            })
+    } else {
+        None
+    };
     let handle = Rc::new(SpawnHandle {
         request,
         seq,
@@ -239,7 +257,7 @@ pub(super) fn drain(c: &mut Ctx) -> Vec<Command> {
         if command.player != PlayerId::SCRIPT {
             continue;
         }
-        let CommandKind::Edit(Edit::SpawnRequest { request, .. }) = &command.kind else {
+        let CommandKind::Edit(Edit::SpawnRequest { request, .. } | Edit::A1ReplaceRequest { request, .. }) = &command.kind else {
             continue;
         };
         if let Some(handle) = c.spawns.outstanding.get(request)
@@ -375,7 +393,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
     match action {
         EntityAction::Remove => {
             let row = c.alive(id).and_then(|u| c.labels.get(&id).map(|l| (id, u.def, u.owner, u.pos, l.clone())));
-            let queued = edit(c, Edit::Kill(id));
+            let queued = edit(c, Edit::Remove(id));
             if queued {
                 c.spawns.killed.insert(id);
                 note_removed(c, id);

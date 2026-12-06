@@ -7,10 +7,11 @@
 //! [`Grade::Arranged`], by evidence:
 //!
 //! - **Mission list.** The stock `do_missionSelect` is a dialog of one row per mission
-//!   with O.K. and Cancel at its foot (Refit `ui/MENUS.md`); it names no coordinates and
-//!   the install carries none, so the list's window is ours: a rows column on the left,
-//!   what the picked mission is on the right, the foot row at the stock bottom-row
-//!   height (y 560, the measured bound Game Setup uses).
+//!   with confirmation at the left and Cancel at the right (read from the executable).
+//!   STA64 adds the selected mission details and moves the controls to its full-screen footer;
+//!   under a stock look the list is the narrow modal ([`slot_region`]) and OK starts the mission
+//!   directly, with no briefing screen (the user's statement for Fleet Operations Roots; the
+//!   other games were not measured).
 //! - **Briefing and debrief.** Armada II has none: a won mission shows no screen of its
 //!   own (`do_success_mission` only advances the counter; the Admiral's Log comes up after
 //!   a win and its Done returns to Single Player), measured by Refit's bench. Both screens
@@ -44,6 +45,7 @@ pub enum CSlot {
     DebTitle,
     DebResult,
     DebText,
+    DebLog,
     DebList,
     DebRetry,
     DebNext,
@@ -59,15 +61,60 @@ pub fn region(slot: CSlot) -> Region {
         CSlot::ListTitle | CSlot::BriefTitle | CSlot::DebTitle => a(0.0, 0.0, 800.0, 30.0),
         CSlot::ListRows => a(40.0, 50.0, 360.0, 440.0),
         CSlot::ListDetails => a(430.0, 50.0, 330.0, 440.0),
-        CSlot::ListBack | CSlot::BriefBack | CSlot::DebList => a(24.0, 560.0, 200.0, 34.0),
-        CSlot::ListPlay | CSlot::BriefStart | CSlot::DebNext => a(576.0, 560.0, 200.0, 34.0),
+        CSlot::ListPlay | CSlot::BriefBack | CSlot::DebList => a(24.0, 560.0, 200.0, 34.0),
+        CSlot::ListBack | CSlot::BriefStart | CSlot::DebNext => a(576.0, 560.0, 200.0, 34.0),
         CSlot::BriefText => a(40.0, 50.0, 720.0, 310.0),
         CSlot::BriefGoals => a(40.0, 370.0, 720.0, 170.0),
         CSlot::DebResult => a(40.0, 50.0, 720.0, 60.0),
-        CSlot::DebText => a(40.0, 120.0, 720.0, 410.0),
+        CSlot::DebText => a(40.0, 120.0, 720.0, 370.0),
+        CSlot::DebLog => a(300.0, 515.0, 200.0, 34.0),
         CSlot::DebRetry | CSlot::ListConvert => a(300.0, 560.0, 200.0, 34.0),
         CSlot::ListStatus => a(40.0, 494.0, 720.0, 24.0),
         CSlot::ListReplace => a(576.0, 520.0, 200.0, 34.0),
+    }
+}
+
+/// The mission list's regions under a stock look: a narrow modal, centred in the box, one
+/// button per mission with OK left and Cancel right. The conversion's line and buttons and
+/// the picked mission's state text sit between the rows and the buttons, so they stay reachable.
+/// [`Grade::Arranged`]; the picture behind it is centred to match (`shell_art::sync_backdrop`).
+fn modal_region(slot: CSlot) -> Option<Region> {
+    Some(match slot {
+        CSlot::ListTitle => a(240.0, 40.0, 320.0, 30.0),
+        CSlot::ListRows => a(240.0, 76.0, 320.0, 270.0),
+        CSlot::ListDetails => a(240.0, 352.0, 320.0, 90.0),
+        CSlot::ListStatus => a(240.0, 446.0, 320.0, 22.0),
+        CSlot::ListConvert => a(240.0, 472.0, 320.0, 28.0),
+        CSlot::ListReplace => a(240.0, 504.0, 320.0, 28.0),
+        CSlot::ListPlay => a(240.0, 540.0, 150.0, 30.0),
+        CSlot::ListBack => a(410.0, 540.0, 150.0, 30.0),
+        _ => return None,
+    })
+}
+
+/// The region of `slot`, in the stock modal's arrangement when `modal` (mission list only).
+pub fn slot_region(modal: bool, slot: CSlot) -> Region {
+    modal.then(|| modal_region(slot)).flatten().unwrap_or_else(|| region(slot))
+}
+
+/// What the mission list's confirm button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// Open STA64's briefing screen (kit layout).
+    Briefing,
+    /// Start the mission at once (stock look: OK goes straight to loading).
+    Start,
+    /// The button is shown disabled.
+    Off,
+}
+
+/// The confirm button's action for a mission that is `startable` (ready) or `open` (not locked).
+pub fn confirm(modal: bool, startable: bool, open: bool) -> Confirm {
+    match (modal, startable, open) {
+        (true, true, _) => Confirm::Start,
+        (true, false, _) => Confirm::Off,
+        (false, _, true) => Confirm::Briefing,
+        (false, _, false) => Confirm::Off,
     }
 }
 
@@ -92,5 +139,51 @@ pub fn slots_of(screen: crate::frontend::screens::Screen) -> &'static [CSlot] {
         Screen::Briefing => &[CSlot::BriefTitle, CSlot::BriefText, CSlot::BriefGoals, CSlot::BriefBack, CSlot::BriefStart],
         Screen::Debrief => &[CSlot::DebTitle, CSlot::DebResult, CSlot::DebText, CSlot::DebList, CSlot::DebRetry, CSlot::DebNext],
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod modal_tests {
+    use super::*;
+
+    const LIST: [CSlot; 8] = [CSlot::ListTitle, CSlot::ListRows, CSlot::ListDetails, CSlot::ListStatus, CSlot::ListConvert, CSlot::ListReplace, CSlot::ListPlay, CSlot::ListBack];
+
+    #[test]
+    fn modal_is_narrow_centred_and_inside_the_design_screen() {
+        for slot in LIST {
+            let r = slot_region(true, slot);
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 800.0 && r.y + r.h <= 600.0, "{slot:?}");
+            assert!(r.w <= 320.0, "{slot:?} is narrow");
+        }
+        let (ok, cancel) = (slot_region(true, CSlot::ListPlay), slot_region(true, CSlot::ListBack));
+        assert!(ok.x < cancel.x, "OK left, Cancel right");
+        assert_eq!((ok.x + cancel.x + cancel.w) / 2.0, 400.0, "buttons centred");
+        let rows = slot_region(true, CSlot::ListRows);
+        assert_eq!(rows.x + rows.w / 2.0, 400.0);
+    }
+
+    #[test]
+    fn modal_regions_do_not_overlap() {
+        for (i, &x) in LIST.iter().enumerate() {
+            for &y in &LIST[i + 1..] {
+                let (a, b) = (slot_region(true, x), slot_region(true, y));
+                let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                assert!(apart, "{x:?} overlaps {y:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn kit_layout_keeps_its_regions() {
+        assert_eq!(slot_region(false, CSlot::ListRows), region(CSlot::ListRows));
+    }
+
+    #[test]
+    fn stock_ok_starts_directly_and_the_kit_goes_through_the_briefing() {
+        assert_eq!(confirm(true, true, true), Confirm::Start);
+        assert_eq!(confirm(true, false, true), Confirm::Off, "a blocked mission cannot start");
+        assert_eq!(confirm(false, true, true), Confirm::Briefing);
+        assert_eq!(confirm(false, false, true), Confirm::Briefing, "the kit shows a blocked briefing as before");
+        assert_eq!(confirm(false, false, false), Confirm::Off);
     }
 }

@@ -19,7 +19,8 @@
 //!   starbase runs the same gate). Idle assist ([`Sim::assist_gate`], read by
 //!   `targeting::assist_idle`): green skips the unit; yellow assists as red
 //!   does (assist includes the unit's own hit and fire). The separate pursue
-//!   branch is AI-team and red only (TODO: not split out; assist already covers it). Alert has
+//!   branch is AI-team and red only (TODO: not split out; assist already covers it;
+//!   implemented for Armada I, see `alert::a1`). Alert has
 //!   no effect on shields, recharge, energy or point defence.
 //! - **Last enemy hit**: the tick of the last hit the unit took from an enemy
 //!   (the victim's own view of the attacker's owner is Enemy; any damage;
@@ -379,7 +380,7 @@ impl Sim {
     /// (`weapons` reads [`Alerts::opportunity`] directly; this is the test seam.)
     #[cfg(test)]
     pub(crate) fn opportunity_fire_allowed(&self, id: EntityId) -> bool {
-        self.alerts.opportunity(id, self.tick, self.armada1()) != Opportunity::No
+        self.alerts.opportunity(id, self.clock, self.armada1()) != Opportunity::No
     }
 
     /// Idle-assist gate: true for a green unit (red and yellow assist alike).
@@ -391,12 +392,14 @@ impl Sim {
     /// victim's owner; own, allied and neutral hits do not count).
     pub(crate) fn record_enemy_hits(&mut self, from: usize) {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-        let tick = self.tick;
+        let tick = self.clock;
         let mut stamps = Vec::new();
         // A hit whose shooter is already gone from the world (removed before this
         // pass) is not stamped: whether the original stamps it is not established (TODO).
         for e in &self.events[from..] {
-            if let SimEvent::Hit { target, by, .. } = *e
+            if let SimEvent::Hit { target, by, weapon, .. } = *e
+                && !self.content.as_deref().and_then(|db| db.weapon(weapon))
+                    .is_some_and(|w| w.fleet_policy.suppress_retaliation)
                 && target != by
                 && let (Some(v), Some(a)) = (self.units.get(target), self.units.get(by))
                 && dip.is_enemy(v.owner, a.owner)
@@ -423,8 +426,8 @@ impl Sim {
         }
     }
 
-    /// A unit a yard finished starts at its producer's alert level.
-    pub(crate) fn inherit_builder_alert(&mut self, from: usize) {
+    /// A completed unit takes the producer's alert and both autonomy settings.
+    pub(crate) fn inherit_builder_ai(&mut self, from: usize, free_units: Vec<(EntityId, EntityId)>) {
         let built: Vec<(EntityId, EntityId)> = self.events[from..]
             .iter()
             .filter_map(|e| match e {
@@ -432,9 +435,12 @@ impl Sim {
                 _ => None,
             })
             .collect();
-        for (builder, id) in built {
+        for (builder, id) in built.into_iter().chain(free_units) {
             if self.units.get(id).is_some() {
                 self.alerts.set(id, self.alerts.state(builder));
+                if self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) {
+                    self.autonomy.copy_to(builder, id);
+                }
             }
         }
     }
@@ -448,7 +454,7 @@ impl Sim {
             EntityKind::Station => true,
             _ => return,
         };
-        let (team, tick) = (t.owner, self.tick);
+        let (team, tick) = (t.owner, self.clock);
         let mut counted: Vec<(u8, u8)> = Vec::new();
         {
             let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);

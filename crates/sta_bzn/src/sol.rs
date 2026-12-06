@@ -456,6 +456,8 @@ impl SolMap {
                     initial_position: Some(o.pos),
                     transform: o.transform,
                     light_colour: None,
+                    a1_state: None,
+                    a2_references: None,
                 })
                 .collect(),
             ..Default::default()

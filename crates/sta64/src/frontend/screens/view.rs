@@ -13,6 +13,7 @@ use super::data::{ActiveMod, Browse, ScreenData, SeatControl, SelectedMod, Setti
 use super::data::WindowSize;
 use super::{Col, ListScroll, Screen};
 use crate::app::AppState;
+use crate::frontend::shell_art::ShellButton;
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, UiButton, WidgetState, button, disabled_button, dropdown, kit_panel, label, list, slider, toggle};
 
@@ -77,6 +78,10 @@ pub struct WindowSizeSelect;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct MsaaSelect;
 
+/// The Graphics tab's 3D render scale choice (#1141).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct RenderScaleSelect;
+
 /// The Graphics tab's stock HUD layout choice (centred or stretched).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct HudFitSelect;
@@ -113,12 +118,35 @@ pub const LIST_MAX_VH: f32 = 55.0;
 
 /// A [`list`] in a [`ScrollBox`] that scrolls to `scroll`.
 fn scroll_list(theme: &Theme, rows: &[&str], picked: Option<usize>, scroll: f32, marker: impl Component) -> impl Bundle {
+    bounded_list(theme, rows, picked, scroll, marker, Val::Vh(LIST_MAX_VH), false)
+}
+
+pub(super) fn bounded_list(theme: &Theme, rows: &[&str], picked: Option<usize>, scroll: f32, marker: impl Component, limit: Val, fill: bool) -> impl Bundle {
     (
         ScrollBox { selected: picked, count: rows.len(), row_h: theme.list_row_h },
-        Node { flex_direction: FlexDirection::Column, max_height: Val::Vh(LIST_MAX_VH), overflow: Overflow::scroll_y(), ..default() },
+        Node {
+            flex_direction: FlexDirection::Column,
+            width: if fill { Val::Percent(100.0) } else { Val::Auto },
+            height: if fill { limit } else { Val::Auto },
+            max_height: limit,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
         ScrollPosition(Vec2::new(0.0, scroll)),
         children![(list(theme, rows, picked), marker)],
     )
+}
+
+impl Ctx<'_> {
+    /// The look of a stock profile: their themes ([`UiProfile::theme`](crate::ui::profile::UiProfile::theme))
+    /// set no capitals; LCARS and Armada I keep them.
+    pub(super) fn stock_look(&self) -> bool {
+        !self.theme.caps_buttons
+    }
+
+    pub(super) fn armada_ii(&self) -> bool {
+        self.data.content.profile() == sta_content::Profile::Sta2Classic
+    }
 }
 
 /// What a screen is drawn from.
@@ -136,18 +164,19 @@ pub struct Ctx<'a> {
     pub layout: super::stock::ScreenLayout,
     /// The box the stock screens are laid out in, logical px.
     pub stock_box: Vec2,
-    /// The options screen's selected tab.
-    pub options_tab: usize,
     pub graphics: Option<&'a super::stock::GraphicsInfo>,
     /// The installed campaigns (UI-25), for Single Player's cards.
     pub campaigns: Option<&'a crate::frontend::campaign::Campaigns>,
     pub editor_maps: &'a [String],
     pub editor_map_selected: usize,
+    pub admirals_log: bool,
 }
 
 /// Spawn `screen`; `camera` is the UI camera when the host has one of its own.
 pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<Entity>) {
-    if ctx.layout == super::stock::ScreenLayout::Stock && super::stock::covers(screen) {
+    if ctx.layout == super::stock::ScreenLayout::Stock
+        && (super::stock::covers(screen) || (screen == Screen::MapSelect && ctx.armada_ii() && !ctx.browse.lobby_maps))
+    {
         return super::stock::spawn(commands, screen, ctx, camera);
     }
     match screen {
@@ -158,6 +187,7 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
         Screen::MapSelect => frame(commands, ctx, screen, camera, &tr("Select map"), 760.0, map_select(ctx)),
         Screen::MapEditorPicker => frame(commands, ctx, screen, camera, &tr("Map editor"), 760.0, editor_map_select(ctx)),
         Screen::Settings => frame(commands, ctx, screen, camera, &tr("Options"), 760.0, settings(ctx)),
+        Screen::SettingsPage(_) => super::stock::spawn(commands, screen, ctx, camera),
         Screen::ModSelect => super::mod_manager::spawn(commands, ctx, camera),
         // Drawn by `frontend::campaign` (UI-25) and `frontend::lobby` (UI-11), which have their own systems.
         Screen::Missions | Screen::Briefing | Screen::Debrief | Screen::Multiplayer | Screen::HostGame | Screen::JoinGame | Screen::Lobby => {}
@@ -210,6 +240,7 @@ fn main_menu(ctx: &Ctx) -> impl Bundle {
 }
 
 fn single_player(ctx: &Ctx) -> impl Bundle {
+    let has_log = ctx.admirals_log;
     let t = ctx.theme.clone();
     let cards: Vec<Option<(String, bool)>> = (0..4).map(|i| crate::frontend::campaign::card(ctx.campaigns, i)).collect();
     let w = 520.0;
@@ -228,6 +259,9 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
                     p.spawn(disabled_button(&t, &tr(name), w));
                 }
             }
+        }
+        if has_log {
+            p.spawn((button(&t, &tr("Admiral’s Log"), w), crate::ui::admirals_log::OpenLog::Last));
         }
         p.spawn((button(&t, &tr("Load game"), w), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
         p.spawn((button(&t, &tr("Previous menu"), w), Act::Goto(Screen::Main)));
@@ -410,21 +444,35 @@ pub(crate) fn directors_caption(ctx: &Ctx) -> Option<String> {
     })
 }
 
+pub(super) fn map_choices(ctx: &Ctx) -> (Vec<String>, Option<usize>) {
+    let titles: Vec<String> = ctx.data.maps.iter()
+        .filter(|map| !ctx.browse.lobby_maps || crate::game::random_map::seed(&map.def.name).is_none())
+        .map(|m| {
+            let title = format!("{}  ({} players)", m.title(), m.slots());
+            if let Some(goal) = m.objective_label(ctx.strings) {
+                format!("{title}  ·  {goal}")
+            } else {
+                title
+            }
+        }).collect();
+    let picked = titles.len().checked_sub(1).map(|last| ctx.browse.map.min(last));
+    (titles, picked)
+}
+
 fn map_select(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
-    let titles: Vec<String> = ctx.data.maps.iter().map(|m| format!("{}  ({} players)", m.title(), m.slots())).collect();
+    let (titles, picked) = map_choices(ctx);
     let scroll = ctx.scroll.offset;
-    let picked = (!titles.is_empty()).then_some(ctx.browse.map.min(titles.len() - 1));
     content(ctx.theme, move |p| {
-        let rows: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let rows: Vec<_> = titles.iter().map(String::as_str).collect();
         p.spawn(scroll_list(&t, &rows, picked, scroll, MapList));
         p.spawn(row(t.gap)).with_children(|r| {
             if picked.is_some() {
-                r.spawn((button(&t, &tr("Select map"), 220.0), Act::TakeMap));
+                r.spawn((button(&t, &tr("Select map"), 220.0), ShellButton::SmallLeft, Act::TakeMap));
             } else {
-                r.spawn(disabled_button(&t, &tr("Select map"), 220.0));
+                r.spawn((disabled_button(&t, &tr("Select map"), 220.0), ShellButton::SmallLeft));
             }
-            r.spawn((button(&t, &tr("Cancel"), 220.0), Act::Goto(Screen::Setup)));
+            r.spawn((button(&t, &tr("Cancel"), 220.0), ShellButton::SmallRight, Act::Goto(Screen::Setup)));
         });
     })
 }

@@ -10,17 +10,123 @@
 //!   has no craft or station left, it gets one [`SimEvent::PlayerEliminated`]
 //!   and joins the eliminated set for good.
 //! - The game is over when at most one team has seats left that are not
-//!   eliminated, and at least one seat has been eliminated ([`Victory::over`]).
+//!   eliminated, and at least one seat has been eliminated.
 //!   The seam has no game-over event, so [`Sim::winners`] is the query.
 //! - Commands from eliminated seats are rejected.
 //!
-//! `GameOptions` has no victory-condition field yet, so this is the only rule.
+//! Stock Armada II's Collect Latinum maps also end when a team's combined
+//! available Latinum reaches the amount in its map metadata.
+//! Colonize Planets maps end when a team owns a majority of the playable
+//! planets present at map load.
+
+use std::collections::BTreeMap;
 
 use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv};
 use serde::{Deserialize, Serialize};
 use crate::relations::Diplomacy;
-use sta_core::PlayerId;
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId};
+
+/// The set of planets the match started with and its first majority result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanetMajority {
+    planets: Vec<EntityId>,
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl PlanetMajority {
+    pub fn required(&self) -> usize {
+        self.planets.len() / 2 + 1
+    }
+
+    pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
+        sim.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            && self.planets.windows(2).all(|pair| pair[0] < pair[1])
+            && self.planets.iter().all(|id| *id != EntityId::NONE && *id < sim.units.next_id())
+            && self.winners.as_ref().is_none_or(|winners| {
+                !winners.is_empty() && winners.windows(2).all(|pair| pair[0] < pair[1])
+                    && winners.iter().all(|p| sim.players.iter().any(|(id, _)| p == id))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("colonize planets");
+        h.u64(self.planets.len() as u64);
+        for planet in &self.planets {
+            h.u64(u64::from(planet.0));
+        }
+        let winners = self.winners.as_deref().unwrap_or_default();
+        h.u64(winners.len() as u64);
+        for winner in winners {
+            h.u64(u64::from(winner.0));
+        }
+    }
+}
+
+/// Armada II Assault. Team 0 survives the deadline or wins through elimination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assault {
+    pub duration: Fixed,
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl Assault {
+    pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
+        self.duration >= Fixed::ZERO
+            && sim.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            && self.winners.as_ref().is_none_or(|winners| {
+                self.duration > Fixed::ZERO && !winners.is_empty()
+                    && winners.windows(2).all(|pair| pair[0] < pair[1])
+                    && winners.iter().all(|p| sim.players.contains(&(*p, TeamId(0))))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("assault");
+        h.u64(self.duration.to_bits() as u64);
+        let winners = self.winners.as_deref().unwrap_or_default();
+        h.u64(winners.len() as u64);
+        for winner in winners {
+            h.u64(u64::from(winner.0));
+        }
+    }
+}
+
+/// A map-authored Collect Latinum game. The first result is permanent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectLatinum {
+    pub goal: Fixed,
+    /// All active seats on the qualifying teams, sorted by seat id.
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl CollectLatinum {
+    pub(crate) fn new(goal: Fixed) -> Option<Self> {
+        (goal > Fixed::ZERO).then_some(Self { goal, winners: None })
+    }
+
+    pub(crate) fn valid(&self, players: &[(PlayerId, TeamId)]) -> bool {
+        self.goal > Fixed::ZERO
+            && self.winners.as_ref().is_none_or(|winners| {
+                !winners.is_empty()
+                    && winners.windows(2).all(|w| w[0] < w[1])
+                    && winners.iter().all(|p| players.iter().any(|(id, _)| p == id))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("collect latinum");
+        h.u64(self.goal.to_bits() as u64);
+        if let Some(winners) = &self.winners {
+            h.u64(winners.len() as u64);
+            for player in winners {
+                h.u64(u64::from(player.0));
+            }
+        } else {
+            h.u64(0);
+        }
+    }
+}
 
 /// The eliminated seats, ascending id. In the digest once non-empty.
 #[derive(Debug, Clone, Default)]
@@ -48,10 +154,16 @@ impl Victory {
     }
 
     /// Whether `p` still owns a craft or a station.
-    fn has_assets(units: &Entities, p: PlayerId, previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>) -> bool {
-        units
-            .iter()
-            .any(|u| previous(u).unwrap_or(u.owner) == p && matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+    fn has_assets(
+        units: &Entities, db: Option<&sta_content::ContentDb>, p: PlayerId,
+        previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>,
+    ) -> bool {
+        units.iter().any(|u| Self::counts_as_asset(db, u) && previous(u).unwrap_or(u.owner) == p)
+    }
+
+    pub(crate) fn counts_as_asset(db: Option<&sta_content::ContentDb>, unit: &crate::world::Entity) -> bool {
+        matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+            && !db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.excluded_from_victory)
     }
 
     /// Eliminate those of `lost` (seats that lost a unit this tick) that have
@@ -59,6 +171,7 @@ impl Victory {
     pub(crate) fn step(
         &mut self,
         units: &Entities,
+        db: Option<&sta_content::ContentDb>,
         lost: &mut Vec<PlayerId>,
         events: &mut Vec<SimEvent>,
         previous: impl Fn(&crate::world::Entity) -> Option<PlayerId>,
@@ -66,12 +179,17 @@ impl Victory {
         lost.sort();
         lost.dedup();
         for &p in lost.iter() {
-            if self.is_eliminated(p) || Self::has_assets(units, p, &previous) {
+            if self.is_eliminated(p) || Self::has_assets(units, db, p, &previous) {
                 continue;
             }
-            let at = self.eliminated.binary_search(&p).unwrap_err();
-            self.eliminated.insert(at, p);
-            events.push(SimEvent::PlayerEliminated { player: p });
+            self.eliminate(p, events);
+        }
+    }
+
+    pub(crate) fn eliminate(&mut self, player: PlayerId, events: &mut Vec<SimEvent>) {
+        if let Err(at) = self.eliminated.binary_search(&player) {
+            self.eliminated.insert(at, player);
+            events.push(SimEvent::PlayerEliminated { player });
         }
     }
 
@@ -119,7 +237,90 @@ impl crate::Sim {
 
     /// The winning seats once only one team is left, else `None`.
     pub fn winners(&self) -> Option<Vec<PlayerId>> {
+        if let Some(winners) = self.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
+        if let Some(winners) = self.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
+        if let Some(winners) = self.assault.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
+    }
+
+    pub(crate) fn check_assault(&mut self) {
+        let Some(mode) = self.assault.as_mut().filter(|mode| mode.winners.is_none() && mode.duration > Fixed::ZERO) else { return };
+        let elapsed = i128::from(self.clock.saturating_add(1)) * i128::from(Fixed::ONE.to_bits());
+        let deadline = i128::from(mode.duration.to_bits()) * i128::from(TICK_HZ);
+        if elapsed <= deadline || self.victory.winners(Diplomacy::new(&self.players, &self.relations)).is_some() {
+            return;
+        }
+        let winners: Vec<_> = self.players.iter().filter_map(|&(p, team)| {
+            (team == TeamId(0) && !self.victory.is_eliminated(p) && self.idle_seats.binary_search(&p).is_err()).then_some(p)
+        }).collect();
+        if !winners.is_empty() {
+            mode.winners = Some(winners);
+        }
+    }
+
+    pub(crate) fn eliminate_objective_fleet(&mut self, player: PlayerId) {
+        let fleet: Vec<_> = self.units.iter().filter(|u| {
+            u.owner == player && matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+        }).map(|u| u.id).collect();
+        for id in fleet {
+            self.despawn(id, None);
+        }
+        self.victory.eliminate(player, &mut self.events);
+    }
+
+    pub(crate) fn init_planet_majority(&mut self, setup: &crate::setup::GameSetup) {
+        if setup.content.profile() == sta_content::Profile::Sta2Classic
+            && setup.map.objective == sta_content::MapObjective::ColonizePlanets
+        {
+            let planets = self.units.iter().filter(|unit| {
+                setup.content.unit(unit.def).is_some_and(|def| def.planet_colonizable)
+            }).map(|unit| unit.id).collect();
+            self.planet_majority = Some(PlanetMajority { planets, winners: None });
+        }
+    }
+
+    pub(crate) fn check_planet_majority(&mut self) {
+        let Some(mode) = self.planet_majority.as_mut().filter(|mode| mode.winners.is_none()) else { return };
+        let mut totals = BTreeMap::<TeamId, usize>::new();
+        for planet in mode.planets.iter().filter_map(|&id| self.units.get(id))
+            .filter(|unit| !unit.flags.contains(crate::view::UnitFlags::DYING))
+        {
+            let Some((_, team)) = self.players.iter().find(|&&(p, _)| p == planet.owner) else { continue };
+            if self.victory.is_eliminated(planet.owner) { continue; }
+            let count = totals.entry(*team).or_default();
+            *count += 1;
+            if *count >= mode.required() {
+                mode.winners = Some(self.players.iter().filter_map(|&(p, t)| {
+                    (t == *team && !self.victory.is_eliminated(p)).then_some(p)
+                }).collect());
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn check_collect_latinum(&mut self) {
+        let Some(mode) = self.collect_latinum.as_mut().filter(|mode| mode.winners.is_none()) else { return };
+        let active = |player: PlayerId| {
+            !self.victory.is_eliminated(player) && self.idle_seats.binary_search(&player).is_err()
+        };
+        let mut totals = BTreeMap::<TeamId, i128>::new();
+        for &(player, team) in self.players.iter().filter(|(p, _)| active(*p)) {
+            let stock = self.economy.latinum_stock(player);
+            *totals.entry(team).or_default() += i128::from(stock.to_bits());
+        }
+        let goal = i128::from(mode.goal.to_bits());
+        let winners: Vec<_> = self.players.iter().filter_map(|&(player, team)| {
+            (active(player) && totals.get(&team).is_some_and(|&stock| stock >= goal)).then_some(player)
+        }).collect();
+        if !winners.is_empty() {
+            mode.winners = Some(winners);
+        }
     }
 }
 

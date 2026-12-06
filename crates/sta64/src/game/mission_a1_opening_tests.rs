@@ -1,4 +1,4 @@
-//! Install-gated (`STA64_TEST_A1_INSTALL`, needs `python3` and `objdump`): the opening of
+//! Install-gated (`STA64_TEST_A1_INSTALL`): the opening of
 //! Armada I Federation 1, converted on this machine and driven headless from the screens with no
 //! input, asserting the order and timing a player sees: sounds, cineractive, fades, camera, and
 //! the hand-over to the RTS view with the HUD, after the voice line has ended.
@@ -15,6 +15,7 @@ use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
 use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog, ScriptSounds};
 use bevy::time::TimeUpdateStrategy;
 use sta_sim::present::Presentation;
+use std::sync::Arc;
 use std::time::Duration;
 
 const HZ: f64 = sta_core::TICK_HZ as f64;
@@ -243,6 +244,24 @@ fn install_gated_a1_fed5_opening_looks_at_its_sun() {
     let focus = run.app.world().resource::<CinematicCamera>().target.expect("the shot holds the camera").focus;
     assert!(last.locked && focus.distance(place) < 1.0, "the camera looks at the sun: {focus:?} / {place:?}");
     assert!(!run.started.is_empty(), "the opening's first sound plays");
+}
+
+#[test]
+fn installed_a1_campaign_host_passes_labelled_lights_to_missions() {
+    use sta_mission::campaign::{CampaignBook, MissionHost};
+    use sta_mission::map_labels::{LabelKind, read_map_label_gaps};
+
+    let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else { return };
+    let vfs = Arc::new(sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap());
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let book = CampaignBook::load_vfs(&vfs);
+    let (campaign, mission, light) = book.campaigns.iter()
+        .flat_map(|c| c.missions.iter().map(move |m| (c, m)))
+        .find_map(|(c, m)| read_map_label_gaps(&vfs, &index, &m.bzn, &Default::default())
+            .into_iter().find(|gap| gap.kind == LabelKind::Light).map(|light| (c, m, light)))
+        .expect("the mounted campaign has a labelled directional light");
+    let host = ClientHost::new(vfs);
+    assert!(host.map_label_gaps(campaign, mission, &Default::default()).contains(&light));
 }
 
 /// Install-gated: Armada I Federation 3, past its opening, with the transporter driven the way the speed rail's

@@ -77,6 +77,16 @@ pub struct AttrsView {
     /// can draw the slot the sim assigned.
     #[serde(default)]
     pub group_targets: Vec<(EntityId, sta_core::Vec3)>,
+    /// Latinum each team's cargo ships unloaded at each team's stations, `(from, to, amount)`
+    /// ascending (#1445, `GetLatinumTraded`); rows above zero only.
+    #[serde(default)]
+    pub latinum_traded: Vec<(PlayerId, PlayerId, Fixed)>,
+    /// Explicit combat patterns, sorted by unit ID.
+    #[serde(default)]
+    pub attack_modes: Vec<(EntityId, crate::command::AttackMode)>,
+    /// Units committed to finish a priority repair, sorted by unit ID.
+    #[serde(default)]
+    pub priority_repairs: Vec<EntityId>,
 }
 
 /// One seat's derived team numbers.
@@ -95,6 +105,9 @@ pub struct SeatView {
     /// seat), so a host can tell a placed loadout from a bare seat. Derived from state each tick; not saved.
     #[serde(default)]
     pub officer_base: Option<Fixed>,
+    /// The Armada I team's resolved dilithium limit (from the map or the install).
+    #[serde(default)]
+    pub dilithium_cap: Option<Fixed>,
 }
 
 /// The wire form of [`Attrs`] (snapshot suffix, format 22).
@@ -150,6 +163,9 @@ impl Attrs {
             match_warp_off: false,
             move_modes: Vec::new(),
             group_targets: Vec::new(),
+            latinum_traded: Vec::new(),
+            attack_modes: Vec::new(),
+            priority_repairs: Vec::new(),
         }
     }
 
@@ -211,6 +227,7 @@ impl crate::Sim {
                     self.economy.officer_base(player)
                 },
                 officer_base: self.economy.officer_base(player),
+                dilithium_cap: self.content.as_deref().and_then(|db| self.economy.a1_dilithium_cap(db, player)),
             })
             .collect()
     }
@@ -278,7 +295,11 @@ impl crate::Sim {
     }
 
     pub(crate) fn edit_unit_race(&mut self, id: EntityId, race: &str) -> bool {
-        let Some(race) = self.known_race(race).filter(|_| self.script_unit(id).is_some()) else { return false };
+        let producer_planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            .and_then(|db| db.unit(self.units.get(id)?.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
+        let live_planet = producer_planet && self.units.get(id).is_some_and(|u| u.hull[0] > Fixed::ZERO
+            && !u.flags.contains(crate::view::UnitFlags::DYING));
+        let Some(race) = self.known_race(race).filter(|_| live_planet || self.script_unit(id).is_some()) else { return false };
         self.attrs.set_race(id, &race);
         true
     }

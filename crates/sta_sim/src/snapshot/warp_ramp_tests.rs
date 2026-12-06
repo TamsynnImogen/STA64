@@ -95,6 +95,8 @@ fn the_format_before_the_record_loads_without_ramps() {
     let old = as_previous_format(&stored.snapshot());
     let mut back = Sim::from_snapshot(&old, content.clone()).expect("the previous format loads");
     assert_eq!((back.approach_warp.phase(s), back.approach_warp.ramp(s)), (Some(IN_WARP), None));
+    // That format has no idle seats either.
+    back.idle_seats.clone_from(&stored.idle_seats);
     assert_eq!(back.snapshot(), stored.snapshot(), "written back in the current format");
     let warp = back.unit(s).unwrap().stats.warp_speed;
     for tick in 0..sta_core::TICK_HZ {

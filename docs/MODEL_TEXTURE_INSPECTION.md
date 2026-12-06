@@ -1,5 +1,7 @@
 # Read-only model texture inspection
 
+Status: implemented. The `model_textures` example is `crates/sta_assets/examples/model_textures.rs`; the sections below are the original contract plus the checks that were run.
+
 ## Pre-implementation contract (EDT-11)
 
 The user's [STA Viewer](https://github.com/TamsynnImogen/OpenSourced-Space-RTS)
@@ -18,11 +20,11 @@ are recorded in [the reference audit](REFERENCE_SPACE_RTS.md).
 
 | Area | Decision for STA64 |
 |---|---|
-| ODF duplicates, includes and asset links | Duplicate diagnostics already implemented; effective ODF link inspection is independently proposed in PR #314. Keep STA64's shared layered resolver. |
-| A1 maps | Header investigation already led to strict A1 parsing and typed import; selected-map/start integration is pending in PR #302. Retain original-game validation rather than heuristic scans or template copying. |
+| ODF duplicates, includes and asset links | Duplicate diagnostics already implemented; effective ODF link inspection is merged (EDT-10, #314). Keep STA64's shared layered resolver. |
+| A1 maps | Header investigation already led to strict A1 parsing and typed import; selected-map/start integration is merged (#302). Retain original-game validation rather than heuristic scans or template copying. |
 | Model materials | Implement this explicit six-role texture report using shared SOD/M3D loaders and VFS lookup. |
 | Hierarchy inspector | `SceneHierarchy`, `rebuild_scene_hierarchy` and `draw_hierarchy_node` in reference `src/features/details_panel.rs` offer a future selectable-node inspector. No hierarchy UI is added here; visibility/render behaviour needs separate acceptance. |
-| Camera orientation | Reference `src/features/navi_cube.rs` offers face/edge/corner snapping. STA64 already has orbit/pan/zoom and EDT-01 owns planned canonical views; preserve that package rather than duplicate it. |
+| Camera orientation | Reference `src/features/navi_cube.rs` offers face/edge/corner snapping. STA64 already has orbit/pan/zoom and EDT-01 owns canonical views; preserve that package rather than duplicate it. |
 | OBJ/MTL export and MS3D/MAX import | Authoring candidates requiring independent axis/winding, hierarchy, material and animation tests. Not prerequisites for the desktop alpha. |
 | FPQ, mod loading and runtime rules | Existing STA64 shared parsers and mod-chain lookup are richer. Keep them; the prototype supplies no authoritative simulation, Android or networking policy. |
 
@@ -43,7 +45,7 @@ cargo run -p sta_assets --example model_textures -- --root <asset-root> <model>
 The first form uses `Vfs::mount_install`, including the existing mod-parent
 chain and archive precedence. `--root` explicitly mounts a single asset tree
 through `Vfs::push_dir`; it does not guess an installation or parent chain.
-This also permits inspecting loose A2 trees before independent PR #304 merges.
+This also permits inspecting loose A2 trees (original loose-file mounting is also merged, CON-29, #304).
 `--help` exits 0; `--` terminates options for option-like paths. Invalid options
 or argument counts, mount failures, missing models, unsupported model formats
 and model-load failures exit 2 with a clear diagnostic, never a panic.
@@ -104,19 +106,14 @@ child/parent/base priority, within-layer format preference, argument parsing
 and missing/unsupported/corrupt model errors. The registered example runs in
 the existing core CI test command; no new workflow or dependency is needed.
 
-Local asset/format suites reported 147 passes, no failures and two ignored
-tests, including the six example tests. Some installed-content tests return
-early without their environment configured; that count is not full installed
-content validation. Scoped strict all-target Clippy, workspace all-target
-compilation, formatting/diff checks and an unchanged offline lock refresh
-passed.
+Some installed-content tests return early without their environment
+configured; a passing run is not full installed content validation. Scoped
+strict all-target Clippy and workspace all-target compilation passed.
 
-A separate headless process check exercised 12 CLI controls, including actual
+A separate headless process check exercised the CLI controls, including actual
 0/1/2 exit codes, a synthetic valid SOD, a found but deliberately undecodable
-texture, and a non-UTF-8 argument error. Four read-only local model samples
-covered A1, A2, Fleet Operations and M3D. The first three resolved their
-28/28/8 explicit references respectively; the M3D sample reported four missing
-references with advisory exit 0. All four selected model hashes stayed equal.
+texture, and a non-UTF-8 argument error. Read-only runs over local model
+samples from several games and an M3D kept all selected model hashes equal.
 Private logs and input identities are retained outside the source tree; no
 game models are distributed as fixtures. These checks establish inspection
 behaviour only, with no rendering, Android runtime or complete-mod claim.

@@ -1,5 +1,7 @@
 # Wireframes and selection gauges
 
+Status: implemented. Stock wireframe layers use linear sampling (`ui/hud/stock/info.rs`, `GuiImageSampling::Linear`); selection gauges and the `selectionGaugeHeight` / `selectionGaugeGap` keys are in `ui/hud/stock/mod.rs`. The text below is the design contract.
+
 User reference correction after #383. Implements D1/D2/D5/D11. This is client
 presentation only; no simulation, save, network or content-digest change.
 
@@ -10,8 +12,8 @@ page and resolved-art cache keys so shared texture pages cannot change other
 buttons or sprite fonts. Do not mutate original art or scale the whole HUD.
 
 World gauges currently scale thickness with the model's selection sphere and
-sit near its origin, which puts wide station bars across the hull. Stock A2
-instead projects the eight model-bounds corners and uses the resulting screen
+sit near its origin, which puts wide station bars across the hull. The stock
+behaviour instead projects the eight model-bounds corners and uses the resulting screen
 rectangle: gauge height is a small integer, the shield gauge sits that height
 plus 2 px above the rectangle top and the hull gauge that height minus 2 px
 (read from the executable, static; not original-game execution or general FO
@@ -45,15 +47,9 @@ stay intact; December desktop alpha remains the priority.
 
 ## Verification
 
-The current client suite passes468 tests (one existing ignored), including
-sampler/cache isolation, bare status numbers and live colour changes, CFG
-overrides/reset, bounds conversion, zoom/rotation/scaling, immediate camera
-updates and existing overlay destruction/selection cleanup. Two windowless
-NVIDIA captures measure both bars at2 pixels with a2-pixel gap; partial fill
-widths shrink from103/52 to40/20 pixels at the farther camera. The initial
-depth-occlusion failure is retained privately alongside the corrected probe.
-Seven mounted Classic/FO4 HUD captures pass, including low and other-unit hover.
-Strict client/all-target Clippy, workspace/all-target and NDK29/API26 ARM64
-client-library checks pass. Optimized build/manual evidence follows in the PR
-and artifact receipt. ARM64 compilation is not APK/device validation.
-This is scoped rendering evidence, not full original-game visual parity.
+The client tests cover sampler/cache isolation, bare status numbers and live
+colour changes, CFG overrides/reset, bounds conversion, zoom/rotation/scaling,
+immediate camera updates and overlay cleanup. Windowless captures measured both
+bars at 2 pixels with a 2-pixel gap, and partial fill widths shrink at a farther
+camera. This is scoped rendering evidence, not full original-game visual
+parity. ARM64 compilation is not APK/device validation.

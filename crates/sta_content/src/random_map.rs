@@ -31,17 +31,12 @@
 //!   is within 2,000 (or the clearance, when larger) of the object's own
 //!   sphere. When every draw fails the thing is left out.
 //!
-//! # What differs from the original
+//! # Generator choices
 //!
-//! - Arithmetic is in whole units (determinism rule 1), where the original
-//!   uses floats. A seed gives the same map on every peer and platform, but
-//!   not the map Armada II itself makes for that seed.
-//! - The sideways wander of a belt follows a normal distribution. The
-//!   original reads it from a table; here it is the sum of four draws.
-//! - The original also asks the object's class whether a place suits it. What
-//!   the classes answer is not read; here every class accepts every place.
-//! - The original retries the second wormhole of a pair without limit. Here
-//!   it gives up after [`PAIR_TRIES`] placements.
+//! - [`stock::generate`] uses the original's floating coordinate rounding and
+//!   Gaussian table, tests class footprints, and models vertical field stacks.
+//! - The configurable table generator uses whole units, approximates Gaussian
+//!   wander with four draws, and limits the second wormhole to [`PAIR_TRIES`].
 //! - Sky, starfield, ambient light, the two lights and the map height are the
 //!   stock multiplayer maps' (read from data), as the generator sets none.
 //!
@@ -58,12 +53,13 @@
 //! - **Every required resource is on the map.** After the resource phase a
 //!   required type with no node gets one more placement.
 
-use sta_bzn::{Map, MapObject, MapPath, StartLoc};
+use sta_bzn::{A2ObjectReferences, Map, MapObject, MapPath, StartLoc};
 
 use crate::map::{Conversion, OdfLookup};
 use crate::{ContentDb, MapDef};
 
 pub mod table;
+pub mod stock;
 pub use table::{Table, TableError};
 use table::Variant;
 
@@ -95,6 +91,7 @@ const PLACE_MARGIN: i32 = 1200;
 const START_CLEARANCE: i64 = 2000;
 const OBJECT_GAP: i64 = 300;
 const PLACE_TRIES: u32 = 5000;
+const MAP_HEIGHT: f32 = 2500.0;
 
 /// The game's integer random sequence: a 32-bit linear step (the product
 /// wraps before the modulus is taken) and a result reduced to the bound.
@@ -170,9 +167,19 @@ impl Sequence {
 pub trait Classes {
     /// Bounding radius of the object in units, zero when unknown.
     fn radius(&mut self, odf: &str) -> i32;
+
+    /// The radius before the integer generator rounds it.
+    fn radius_float(&mut self, odf: &str) -> f32 {
+        self.radius(odf) as f32
+    }
     /// Whether a nebula is a large one (`ScaleSOD` above 1): its fill is 500
     /// apart, a small one's 160.
     fn large_nebula(&mut self, odf: &str) -> bool;
+
+    /// The asteroid field radius that sets the spacing of its vertical stack.
+    fn asteroid_field_radius(&mut self, _odf: &str) -> f32 {
+        200.0
+    }
 }
 
 /// Sizes of the stock objects for callers without content (tests, tools):
@@ -198,10 +205,18 @@ pub struct ContentClasses<'a, 'b> {
 
 impl Classes for ContentClasses<'_, '_> {
     fn radius(&mut self, odf: &str) -> i32 {
-        self.db.key(odf).and_then(|k| self.db.unit(k)).map_or(0, |u| u.radius.to_f32().max(0.0) as i32)
+        self.radius_float(odf) as i32
+    }
+
+    fn radius_float(&mut self, odf: &str) -> f32 {
+        self.db.key(odf).and_then(|k| self.db.unit(k)).map_or(0.0, |u| u.radius.to_f32().max(0.0))
     }
     fn large_nebula(&mut self, odf: &str) -> bool {
         (self.odfs)(odf).and_then(|o| o.f32("ScaleSOD")).is_none_or(|s| s > 1.0)
+    }
+
+    fn asteroid_field_radius(&mut self, odf: &str) -> f32 {
+        (self.odfs)(odf).map_or(200.0, |o| crate::map::field_radius(&o))
     }
 }
 
@@ -254,6 +269,8 @@ impl Generator<'_> {
             initial_position: Some([x, y, z]),
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z],
             light_colour: None,
+            a1_state: None,
+            a2_references: None,
         });
     }
 
@@ -359,9 +376,13 @@ impl Generator<'_> {
             for _ in 0..PAIR_TRIES {
                 let Some(second) = self.place(WORMHOLE, 300) else { break };
                 if distance2(first, second) >= square(500) {
-                    // Partners are consecutive objects.
+                    let first_index = self.objects.len();
                     self.add(WORMHOLE, first);
                     self.add(WORMHOLE, second);
+                    let a = (first_index + 1) as u32;
+                    let b = a + 1;
+                    self.objects[first_index].a2_references = Some(A2ObjectReferences { object: a, payload: Some(b) });
+                    self.objects[first_index + 1].a2_references = Some(A2ObjectReferences { object: b, payload: Some(a) });
                     break;
                 }
             }
@@ -470,17 +491,19 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
     g.belts();
     g.nebulae();
 
-    let size = extent as f32;
+    assemble(seed, set, extent as f32, g.starts.into_iter().map(point).collect(), g.objects, g.paths)
+}
+
+fn assemble(seed: u32, set: &str, size: f32, starts: Vec<[f32; 3]>, mut objects: Vec<MapObject>, paths: Vec<MapPath>) -> Map {
     let centre = [size / 2.0, 0.0, size / 2.0];
     let loc = |pos: [f32; 3], kind: &str| StartLoc { pos, kind: kind.to_owned(), team: -1, race: String::new() };
     // Entry 0 is the neutral slot; a stock map has nine entries.
     let mut start_locs = vec![loc(centre, "empty")];
-    start_locs.extend(g.starts.iter().map(|&s| loc(point(s), "player")));
+    start_locs.extend(starts.iter().map(|&start| loc(start, "player")));
     start_locs.resize(9, loc(centre, ""));
     // Two lights, as every stock multiplayer map has: one from above and
     // ahead, one from below and behind.
     let h = std::f32::consts::FRAC_1_SQRT_2;
-    let mut objects = g.objects;
     for (n, front) in [[0.0, -h, h], [0.0, h, -h]].into_iter().enumerate() {
         let up = [0.0, front[2], -front[1]];
         objects.push(MapObject {
@@ -492,6 +515,8 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
             initial_position: Some(centre),
             transform: [1.0, 0.0, 0.0, up[0], up[1], up[2], front[0], front[1], front[2], centre[0], centre[1], centre[2]],
             light_colour: None,
+            a1_state: None,
+            a2_references: None,
         });
     }
     Map {
@@ -502,18 +527,20 @@ pub fn generate_with(seed: u32, players: u8, table: &Table, set: Option<&str>, c
         file_name: "RandomMap.bzn".into(),
         tech_tree: "tech1.tt".into(),
         scripts: Vec::new(),
-        min_extent: [0.0, -1250.0, 0.0],
-        size: [size, 2500.0, size],
+        min_extent: [0.0, -MAP_HEIGHT * 0.5, 0.0],
+        size: [size, MAP_HEIGHT, size],
         ambient: [64.0 / 255.0; 3],
         background: "mbg02.sod".into(),
         starfield_odf: "ststars.odf".into(),
         tech_tree_file: "tech1.tt".into(),
         race: "federation".into(),
-        start_count: g.starts.len() as i32,
+        latinum_goal: None,
+        defend_time: None,
+        start_count: starts.len() as i32,
         start_locs,
         team_colours: Vec::new(),
         objects,
-        paths: g.paths,
+        paths,
         a1: None,
     }
 }

@@ -32,12 +32,12 @@ pub(super) fn spawn(
     station: EntityId,
     confinement: &mut crate::boundary::state::Confinement,
     events: &mut Vec<SimEvent>,
-) {
-    let Some(s) = units.get(station) else { return };
+) -> Option<EntityId> {
+    let s = units.get(station)?;
     let (owner, pos, heading, def) = (s.owner, s.pos, s.heading, s.def);
-    let Some(sdef) = db.unit(def) else { return };
-    let Some(name) = sdef.free_unit.as_deref() else { return };
-    let Some(free) = db.key(name).and_then(|k| db.unit(k)) else { return };
+    let sdef = db.unit(def)?;
+    let name = sdef.free_unit.as_deref()?;
+    let free = db.key(name).and_then(|k| db.unit(k))?;
     let (at, face) = match sdef.dock.as_ref().filter(|d| d.node.is_some()) {
         Some(d) => {
             let (ox, oz) = super::launch::turn(heading, d.offset);
@@ -58,4 +58,5 @@ pub(super) fn spawn(
     }
     eco.start_free_miner(db, units, station, id);
     events.push(SimEvent::Spawned { id });
+    Some(id)
 }

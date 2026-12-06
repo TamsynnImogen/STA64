@@ -29,7 +29,7 @@ impl Sim {
     /// Returns false when the beam must be removed. Target and source state is
     /// rechecked each tick because either can change while the beam is active.
     pub(super) fn step_a2_channel(&mut self, db: &ContentDb, channel: &mut Channel) -> bool {
-        if self.tick >= channel.until || channel.source == channel.target {
+        if self.clock >= channel.until || channel.source == channel.target {
             return false;
         }
         let Some(source) = self.units.get(channel.source).cloned() else {
@@ -44,17 +44,21 @@ impl Sim {
         let Some((_, w, rule)) = weapon_at_with(db, source_def, channel.slot, self.specials.assimilated(source.id)) else {
             return false;
         };
+        let reach = match rule.effect {
+            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => tow * Fixed::from_int(5) / Fixed::from_int(2),
+            _ => w.range,
+        };
         if w.key != channel.weapon
             || channel.holding != matches!(rule.effect, A2Effect::HoldingBeam { .. })
             || source.owner != channel.owner
             || source.hull[0] <= Fixed::ZERO
             || source.is_unfinished()
             || source.flags.contains(UnitFlags::WEAPONS_OFF)
-            || self.specials.stasis(channel.source, self.tick)
-            || self.specials.stasis(channel.target, self.tick)
+            || self.specials.stasis(channel.source, self.clock)
+            || self.specials.stasis(channel.target, self.clock)
             || self
                 .specials
-                .a2_held(channel.source, Subsystem::Weapons, self.tick)
+                .a2_held(channel.source, Subsystem::Weapons, self.clock)
             || !target_ok(
                 db,
                 w,
@@ -62,7 +66,9 @@ impl Sim {
                 &source,
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
+                reach,
             )
+            || self.assimilation_refused(rule, channel.target)
         {
             return false;
         }
@@ -75,7 +81,7 @@ impl Sim {
                 if !self.a2_channel_energy(channel.source, w.energy_cost / per_tick) {
                     return false;
                 }
-                if self.tick >= channel.next_pulse {
+                if self.clock >= channel.next_pulse {
                     let available = source.crew.map_or(Fixed::ZERO, |c| {
                         (c[0] - Fixed::from_int(5)).max(Fixed::ZERO)
                     });
@@ -89,7 +95,7 @@ impl Sim {
                         self.resolve_party(
                             db,
                             Party {
-                                arrive: self.tick,
+                                arrive: self.clock,
                                 seq: 0,
                                 target: channel.target,
                                 size,
@@ -100,7 +106,7 @@ impl Sim {
                             },
                         );
                     }
-                    channel.next_pulse = self.tick.saturating_add(interval.max(1));
+                    channel.next_pulse = self.clock.saturating_add(interval.max(1));
                 }
             }
             A2Effect::AutoAssimilator(rate) => {
@@ -167,7 +173,7 @@ impl Sim {
                 }
             }
             A2Effect::TractorBeam(tow_distance) => {
-                if !self.tractor_target_disabled(w, channel.target) {
+                if !self.tractor_target_disabled(db, w, &source, channel.target) {
                     return false;
                 }
                 let (ahead, distance) = crate::combat::weapons::flat(target.pos, source.pos);

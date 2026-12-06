@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod geometry;
 pub mod bubble;
 pub mod marker;
+pub mod range;
 pub mod extras;
 pub mod readout;
 pub mod systems;
@@ -145,7 +146,7 @@ impl Plugin for OverlaysPlugin {
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient, update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, systems::sync_icons, count)
+                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient, update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
@@ -213,15 +214,16 @@ fn sync_overlays(
 ) {
     let mut want: BTreeMap<(EntityId, OverlayKind), Entity> = BTreeMap::new();
     let ReadoutInputs { profile, readout, content, art: bar_art } = inputs;
-    let readout_look = armada2_look(profile.as_deref());
+    let bubble_look = armada2_look(profile.as_deref());
+    let readout_look = readout::bars_look(profile.as_deref());
+    let damage_bars = readout::damage_bars(profile.as_deref());
     let cutscene = crate::ui::presentation::cutscene_running(cine);
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
     };
-    // The Armada I marker also shows under the hovered unit, selected or not, except while a
-    // cineractive runs: hover tracking goes on then and ships sweeping under the resting cursor
-    // would flicker markers. Only this overlay is gated; hover for the HUD is unchanged. A
-    // selection kept through the cutscene keeps its marker.
+    // The Armada I marker also shows under the hovered unit, selected or not. While a cineractive
+    // runs there is no marker and no bar, hovered or selected (measured on Armada I). Only the
+    // overlays are gated: the selection is kept, and hover for the HUD is unchanged.
     if art.art.is_some()
         && !cutscene
         && let Some(id) = hovered.as_ref().and_then(|h| h.0)
@@ -236,8 +238,10 @@ fn sync_overlays(
         }
         // The Armada II look shows the selection as the bubble (see [`bubble`]) instead of the team
         // annulus.
-        if !readout_look {
+        if !bubble_look && !cutscene {
             want.insert((*id, OverlayKind::Ring), root);
+        }
+        if !readout_look && !cutscene {
             want.insert((*id, OverlayKind::HullBar), root);
             if link.curr().unit(*id).and_then(shield_share).is_some() {
                 want.insert((*id, OverlayKind::ShieldBar), root);
@@ -250,15 +254,19 @@ fn sync_overlays(
     // Armada II: bars are a hover readout, not a permanent overlay (see [`readout`]). Selection alone
     // shows none, and the team annulus gives way to the selection bubble.
     // Interim: none while a cineractive runs (not established for the original).
-    if readout_look && !cutscene && readout.bars_up() {
-        let candidates: BTreeSet<EntityId> = selection.0.iter().copied().chain(readout.unit).collect();
+    if readout_look && !cutscene && (readout.bars_up() || damage_bars) {
+        let mut candidates: BTreeSet<EntityId> = selection.0.iter().copied().chain(readout.unit).collect();
+        if damage_bars {
+            candidates.extend(ents.0.keys().copied());
+        }
         for id in candidates {
             let (Some(&root), Some(u)) = (ents.0.get(&id), link.curr().unit(id)) else { continue };
             if units.get(root).is_err() {
                 continue;
             }
             let selected = selection.0.contains(&id);
-            if !readout::shows(&readout, id, u.owner, selected, readout::is_starbase(content.as_deref(), u.def)) {
+            let shown = readout::shows(&readout, id, u.owner, selected, readout::is_starbase(content.as_deref(), u.def));
+            if !shown && !(damage_bars && readout::damaged(u)) {
                 continue;
             }
             let [shield, hull, energy] = readout::shares(u);
@@ -388,7 +396,8 @@ fn update_bars(
             _ => continue,
         };
         let Some(share) = share else { continue };
-        let f = readout.fade;
+        // Bars that are up without the hover (damage bars) are at full brightness.
+        let f = if readout.bars_up() { readout.fade } else { 1.0 };
         let colour = match o.kind {
             OverlayKind::ShieldBar => readout::shield_colour(share, f),
             OverlayKind::HullBar => readout::hull_colour(share, f),
@@ -713,7 +722,7 @@ mod tests {
 
     #[test]
     fn the_other_looks_keep_their_permanent_bars() {
-        for profile in [None, Some(UiProfile::Lcars), Some(UiProfile::Armada1), Some(UiProfile::FleetOps)] {
+        for profile in [None, Some(UiProfile::Lcars), Some(UiProfile::Armada1)] {
             let mut app = rig(MIXED);
             app.update();
             if let Some(p) = profile {
@@ -727,6 +736,36 @@ mod tests {
             sync(&mut app);
             assert_eq!(bar_units(&mut app).len(), 2, "{profile:?}: the fade does not matter");
         }
+    }
+
+    const DAMAGED: &str = "{ units: [
+        { id: 1, owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+        { id: 2, owner: 0, hull: 100, hull_now: 40, rails: [{ at: 0, pos: { x: 9, y: 0, z: 0 } }] },
+        { id: 3, owner: 1, hull: 100, hull_now: 90, rails: [{ at: 0, pos: { x: 18, y: 0, z: 0 } }] },
+    ] }";
+
+    #[test]
+    fn roots_shows_bars_over_damaged_units_and_over_the_hovered_one() {
+        let mut app = rig(DAMAGED);
+        app.update();
+        app.world_mut().insert_resource(UiProfile::FleetOps);
+        // Nothing hovered, nothing selected: the damaged units alone, undamaged unit 1 none.
+        sync(&mut app);
+        assert_eq!(bar_units(&mut app), vec![(EntityId(2), OverlayKind::HullBar), (EntityId(3), OverlayKind::HullBar)]);
+        // Hovering the undamaged unit past the threshold adds its bars.
+        hover(&mut app, Some((1, 0)), 0.6);
+        sync(&mut app);
+        assert_eq!(bar_units(&mut app).len(), 3);
+        // Selection alone adds none.
+        hover(&mut app, None, 0.0);
+        select(&mut app, &[1]);
+        sync(&mut app);
+        assert_eq!(bar_units(&mut app), vec![(EntityId(2), OverlayKind::HullBar), (EntityId(3), OverlayKind::HullBar)]);
+        // Armada II keeps hover-only bars: damage alone shows none.
+        app.world_mut().insert_resource(UiProfile::Armada2);
+        select(&mut app, &[]);
+        sync(&mut app);
+        assert!(bar_units(&mut app).is_empty());
     }
 
     fn give_marker_art(app: &mut App) {
@@ -768,18 +807,22 @@ mod tests {
     }
 
     #[test]
-    fn no_hover_marker_during_a_cineractive_but_a_kept_selection_keeps_its_marker() {
+    fn a_cineractive_hides_markers_and_bars_and_keeps_the_selection() {
         let mut app = rig(TWO);
         app.update();
         select(&mut app, &[1]);
         give_marker_art(&mut app);
         app.world_mut().insert_resource(HoveredUnit(Some(EntityId(2))));
+        sync(&mut app);
+        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)]);
         app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
         sync(&mut app);
-        assert_eq!(markers(&mut app), vec![EntityId(1)], "selected only: no hover marker in a cutscene");
+        assert_eq!(counts_now(&mut app), OverlayCounts::default(), "no marker and no bars, selected or hovered");
+        assert!(bar_units(&mut app).is_empty());
         app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
         sync(&mut app);
-        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "hover marker is back when it ends");
+        assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "back when it ends");
+        assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
     }
 
     #[test]

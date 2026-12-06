@@ -6,7 +6,7 @@ use sta_content::{
 };
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use crate::command::{Command, CommandKind, Order, Subsystem, Target};
+use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
 use crate::event::SimEvent;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
@@ -256,6 +256,64 @@ fn ion_storm_spawns_its_authored_object_then_damages_and_expires() {
     }
     assert!(!sim.view().units.iter().any(|u| u.def == storm));
     assert!(sim.view().unit(target).unwrap().hull[0] < fixed(200));
+}
+
+#[test]
+fn a_raised_nebula_holds_the_craft_inside_it() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let mut raise = special("raise_gas", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::Nebula, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Immediate, false);
+    raise.stock_object = Some("gas_fixture".into());
+    let mut gas = crate::nebula::tests::nebula("gas_fixture", "craft_speed_coefficient = 1\ndisableShields = 1\n");
+    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 5 });
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["raise_gas"])).unit(ship("target", &[])).unit(gas)
+        .weapon(raise).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let near = spawn(&mut sim, "target", 1, 40);
+    let far = spawn(&mut sim, "target", 1, 400);
+    assert!(sim.nebula_contents().is_empty());
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    for _ in 0..3 { sim.step(&[]); }
+    let inside = sim.nebula_contents();
+    assert!(inside.contains(caster) && inside.contains(near));
+    assert!(!inside.contains(far));
+}
+
+#[test]
+fn tech_assimilation_refuses_a_target_that_may_not_be_decommissioned() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut sample = special("sample", A2Effect::Damage, A2Target::Entity, false);
+    sample.assimilatable = Some("sample_pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["sample"])).weapon(beam).weapon(sample)
+        .build().unwrap();
+    let switch = |target, allowed| Command {
+        player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Edit(Edit::Decommissionable(target, allowed)),
+    };
+    // Switched off before the cast: it does not fire. Switched off mid-beam: nothing is taken.
+    for mid_beam in [false, true] {
+        let mut sim = setup(db.clone());
+        let carrier = spawn(&mut sim, "carrier", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        if !mid_beam {
+            sim.step(&[switch(target, false)]);
+        }
+        let out = sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+        assert_eq!(out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), mid_beam);
+        if mid_beam {
+            sim.step(&[switch(target, false)]);
+        }
+        for _ in 0..4 { sim.step(&[]); }
+        assert!(sim.view().a1_specials.assimilated.is_empty(), "mid_beam {mid_beam}");
+    }
 }
 
 #[test]
@@ -537,17 +595,20 @@ fn a2_energy_recharge_caps_the_target_and_self_destruct_can_cancel() {
     let bytes = sim.snapshot();
     let mut restored = Sim::from_snapshot(&bytes, sim.content.clone()).unwrap();
     let mut destroyed = 0;
-    for _ in 0..8 {
+    let mut dying = 0;
+    for _ in 0..(8 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS) {
         let a = sim.step(&[]);
         let b = restored.step(&[]);
         assert_eq!(a.events, b.events);
         assert_eq!(a.view.digest, b.view.digest);
+        dying += a.events.iter().filter(|event| matches!(event, SimEvent::Dying { id, .. } if *id == caster)).count();
         destroyed += a
             .events
             .iter()
-            .filter(|e| matches!(e, SimEvent::Destroyed { id, .. } if *id == caster))
+            .filter(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::Removal::Exploded, .. } if *id == caster))
             .count();
     }
+    assert_eq!(dying, 1);
     assert_eq!(destroyed, 1);
     assert!(sim.view().unit(caster).is_none());
 }
@@ -576,15 +637,16 @@ fn a2_holding_beam_boards_and_releases_a_live_target() {
 }
 
 #[test]
-fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
+fn a2_self_destruct_blast_survives_save() {
     let mut sim = world();
     let caster = spawn(&mut sim, "caster", 0, 0);
     let near = spawn(&mut sim, "target", 1, 75);
     let far = spawn(&mut sim, "target", 1, 175);
     sim.step(&[cast(0, caster, 3, Target::None)]);
+    let limit = 8 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS;
     while sim.view().unit(caster).is_some() {
         sim.step(&[]);
-        assert!(sim.view().tick < 12);
+        assert!(sim.view().tick <= limit);
     }
     let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(200));
@@ -594,24 +656,112 @@ fn a2_self_destruct_blast_expands_hits_once_and_survives_save() {
         assert_eq!(a.view.digest, b.view.digest);
         assert_eq!(a.events, b.events);
     }
-    assert_eq!(sim.view().unit(near).unwrap().hull[0], fixed(160));
+    assert!(sim.view().unit(near).unwrap().hull[0] < fixed(200));
     assert_eq!(sim.view().unit(far).unwrap().hull[0], fixed(200));
 }
 
-/// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
-/// The stock special weapons added three things the pass reads (#1471): a seat's intel on
-/// another seat's craft, a jammed sensor system's override range, and an allied cloak aura. Each
-/// is changed here with nothing else the pass reads changing (no craft moves), so a memo filled
-/// before the effect would answer with the old sight if its inputs left the effect out.
+/// A slow shockwave in both games: its ring grows at twice `rate` and every tick hurts each craft
+/// it has reached by `damageBase x (1 - d / ring) / TICK_HZ`, own units included, so a unit's
+/// whole loss is the integral `D x [(T - d/v) - (d/v) ln(T v / d)]` (v = 2 rate, T = max / v).
 #[test]
-fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
+fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let mut caster = ship("caster", &["destruct"]);
+        caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
+            damage: fixed(40),
+            radius_factor: fixed(2),
+            rate: fixed(10),
+        });
+        let mut target = ship("target", &[]);
+        target.hull = fixed(1000);
+        let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
+        destruct.energy_cost = Fixed::ZERO;
+        destruct.a2_special.as_mut().unwrap().duration = 1;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(caster).unit(target).weapon(destruct).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        // Max radius 400, so these sit at 0.3, 0.6, 0.9 and 1.1 of it.
+        let at = [120, 240, 360, 440];
+        let enemies = at.map(|x| spawn(&mut sim, "target", 1, x));
+        let friend = spawn(&mut sim, "target", 0, -120);
+        sim.step(&[cast(0, caster, 0, Target::None)]);
+        let dying = sim.step(&[]);
+        assert!(dying.events.iter().any(|e| matches!(e, SimEvent::Dying { id, by: Some(by) } if *id == caster && *by == caster)));
+        let end = sim.dying_ends(caster).expect("the countdown begins the death phase");
+        assert_eq!(end, 1 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        while sim.view().unit(caster).is_some() {
+            let original = sim.step(&[]);
+            let loaded = restored.step(&[]);
+            assert_eq!(original.events, loaded.events);
+            assert_eq!(original.view.digest, loaded.view.digest);
+            assert!(original.view.tick <= end + 1);
+            assert!(original.events.iter().all(|e| !matches!(e, SimEvent::Hit { by, .. } if *by == caster)));
+        }
+        let start = sim.view().tick;
+        assert_eq!(start, end + 1);
+        let mut first_hit = None;
+        for _ in 0..(21 * sta_core::TICK_HZ) {
+            let out = sim.step(&[]);
+            if first_hit.is_none() && out.events.iter().any(|e| matches!(e, SimEvent::Hit { target, .. } if *target == enemies[0])) {
+                first_hit = Some(out.view.tick - start);
+            }
+        }
+        let lost = |id| (fixed(1000) - sim.view().unit(id).unwrap().hull[0]).to_f32() as f64;
+        let losses = enemies.map(lost);
+        // The integral `40 x [(T - d/v) - (d/v) ln(T v / d)]` with v = 20 and T = 20, worked out
+        // for the three distances inside the radius.
+        let expected = [271.05, 74.80, 4.14];
+        for (i, &d) in at.iter().enumerate().take(3) {
+            let want = expected[i];
+            assert!((losses[i] - want).abs() <= want * 0.03 + 0.5, "{profile:?}: at {d} lost {} not {want}", losses[i]);
+        }
+        assert!(losses[0] > losses[1] && losses[1] > losses[2] && losses[2] > 0.0, "{profile:?}: {losses:?}");
+        assert_eq!(losses[3], 0.0, "{profile:?}: beyond the max radius");
+        assert!((lost(friend) - losses[0]).abs() < 1e-6, "{profile:?}: own units take the same");
+        // The ring reaches 120 after 6 s at 20 units per second.
+        let first = first_hit.unwrap();
+        let six = 6 * u64::from(sta_core::TICK_HZ);
+        assert!((six - 1..=six + 1).contains(&first), "{profile:?}: first hit after {first} ticks");
+    }
+}
+
+#[test]
+fn self_destruct_toggles_per_unit_at_each_units_own_slot() {
+    let db = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+        .unit(ship("first", &["destruct"]))
+        .unit(ship("second", &["inhibitor", "destruct"]))
+        .weapon(special("destruct", A2Effect::SelfDestruct(fixed(120)), A2Target::Immediate, false))
+        .weapon(special("inhibitor", A2Effect::Myotron, A2Target::Immediate, true))
+        .build().unwrap();
+    let mut sim = setup(db);
+    let first = spawn(&mut sim, "first", 0, 0);
+    let second = spawn(&mut sim, "second", 0, 300);
+    // One press of a mixed selection: one order per slot, each unit at its own.
+    let out = sim.step(&[cast(0, first, 0, Target::None), cast(0, second, 1, Target::None)]);
+    assert!(super::a1_special_active(&out.view, first, 0));
+    assert!(super::a1_special_active(&out.view, second, 1));
+    // The next press cancels each running countdown on its own unit.
+    let out = sim.step(&[cast(0, first, 0, Target::None)]);
+    assert!(!super::a1_special_active(&out.view, first, 0));
+    assert!(super::a1_special_active(&out.view, second, 1));
+}
+
+/// The sensor memo (#1017) is exact only while its inputs hold everything the sensor pass reads.
+/// The stock special weapons added two things the pass reads (#1471): a seat's intel on
+/// another seat's craft and a jammed sensor system's override range. Each is changed here with
+/// nothing else the pass reads changing (no craft moves), so a memo filled before the effect
+/// would answer with the old sight if its inputs left the effect out.
+#[test]
+fn the_sensor_memo_follows_intel_and_jamming() {
     use crate::relations::Diplomacy;
-    use crate::sensors::{Memo, Sight, compute, compute_memo};
-    use sta_content::stock_special::{Aura, StockSpecial};
-    let fresh = |sim: &Sim| -> Sight {
+    use crate::sensors::{Memo, Passes, compute, compute_memo};
+    use sta_content::stock_special::StockSpecial;
+    let fresh = |sim: &Sim| -> Passes {
         compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
     };
-    let memoised = |memo: &mut Memo, sim: &Sim| -> Sight {
+    let memoised = |memo: &mut Memo, sim: &Sim| -> Passes {
         compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick)
     };
     let check = |sim: &mut Sim, cast: Command, what: &str| {
@@ -641,14 +791,92 @@ fn the_sensor_memo_follows_intel_jamming_and_cloak_auras() {
     let target = spawn(&mut sim, "target", 1, 75);
     sim.step(&[]);
     check(&mut sim, cast(0, caster, 1, Target::Entity(target)), "jamming");
+}
 
-    // A cloak aura: the enemy seat no longer sees the craft inside it.
-    let aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+/// The cloak aura acts only on allied craft that are already cloaked: inside it, a cloaked
+/// craft whose device holds its weapons off fires, and firing does not end its cloak. It hides
+/// no craft. Read from the executable, static.
+#[test]
+fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = fixed(200);
+    gun.refire = 1;
+    let mut device = WeaponDef::new("cloak", "cloakingdeviceimp", WeaponKind::Beam);
+    device.effect_ticks = 1;
+    device.disable_weapons = true;
+    let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+    aura.energy_cost = Fixed::ZERO;
+    aura.range = fixed(300);
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(ship("cloaker", &["aura"])).unit(ship("target", &[])).weapon(aura).build().unwrap();
+        .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+        .weapon(gun).weapon(device).weapon(aura).build().unwrap();
     let mut sim = setup(db);
     let cloaker = spawn(&mut sim, "cloaker", 0, 0);
-    spawn(&mut sim, "target", 1, 100);
-    sim.step(&[]);
-    check(&mut sim, cast(0, cloaker, 0, Target::None), "cloak aura");
+    let booster = spawn(&mut sim, "booster", 0, -50);
+    spawn(&mut sim, "target", 1, 150);
+    let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on: true }) };
+    let fired = |sim: &mut Sim, first: &[Command], ticks: u32| {
+        let mut shots = 0;
+        for tick in 0..ticks {
+            let out = sim.step(if tick == 0 { first } else { &[] });
+            shots += out.events.iter().filter(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == cloaker)).count();
+        }
+        shots
+    };
+    let seen_by_enemy = |sim: &Sim, id| sim.view().visible_to(PlayerId(1)).iter().any(|u| u.id == id);
+
+    assert_eq!(fired(&mut sim, &[cloak], 6), 0, "cloaked, its device holds its weapons off");
+    assert_eq!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Cloaked));
+    assert!(fired(&mut sim, &[cast(0, booster, 0, Target::None)], 6) > 0, "inside the aura it fires");
+    assert_eq!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Cloaked), "and stays cloaked");
+    assert!(seen_by_enemy(&sim, booster), "the aura hides no craft");
+    assert!(!seen_by_enemy(&sim, cloaker));
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..4 {
+        assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
+    }
+    assert_eq!(fired(&mut sim, &[cast(0, booster, 0, Target::None)], 6), 0, "the aura switched off: weapons held off again");
+}
+
+/// A weapon-enhancer aura multiplies the damage of an allied craft's phaser and torpedo
+/// classes only; other ordnance classes keep theirs. Read from the executable, static.
+#[test]
+fn a_weapon_aura_multiplies_only_its_ordnance_classes() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let hull_lost = |class: &str, aura_on: bool| {
+        let mut gun = WeaponDef::new("gun", class, WeaponKind::Beam);
+        gun.range = fixed(200);
+        gun.refire = 10_000;
+        gun.damage = fixed(10);
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura {
+            effect: Aura::Weapons { damage: fixed(2), range: Fixed::ONE }, interval: 1,
+        }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic)
+            .unit(ship("shooter", &["gun"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+            .weapon(gun).weapon(aura).build().unwrap();
+        let mut sim = setup(db);
+        let booster = spawn(&mut sim, "booster", 0, -350);
+        if aura_on {
+            sim.step(&[cast(0, booster, 0, Target::None)]);
+            sim.units.get_mut(booster).unwrap().pos = pos(-50);
+        }
+        spawn(&mut sim, "shooter", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 150);
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        fixed(200) - sim.view().unit(target).unwrap().hull[0]
+    };
+    for class in ["phaser", "photontorpedo", "shieldremovingtorpedo"] {
+        let plain = hull_lost(class, false);
+        assert!(plain > Fixed::ZERO, "{class}");
+        assert_eq!(hull_lost(class, true), plain * fixed(2), "{class}");
+    }
+    let plain = hull_lost("pulse", false);
+    assert!(plain > Fixed::ZERO);
+    assert_eq!(hull_lost("pulse", true), plain, "another class keeps its damage");
 }

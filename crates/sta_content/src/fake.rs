@@ -59,6 +59,7 @@ pub fn db() -> ContentDb {
     torpedo.shot_speed = n(400);
     torpedo.fire_sound = Some("fx_torpedo_fire".into());
     torpedo.fx = Some("fx_torpedo_glow".into());
+    torpedo.ordnance_name = Some("fx_torpedo_ord".into());
 
     let mut pd = WeaponDef::new("fx_pd", "pphaser", WeaponKind::PointDefence);
     pd.range = n(250);
@@ -228,6 +229,7 @@ pub fn two_bases() -> MapDef {
         pos: v(0, 0, 0),
         heading: (Fixed::ZERO, Fixed::ONE),
         label: Some("moon".into()),
+        initial: None,
     }];
     map.regions = vec![
         Region {

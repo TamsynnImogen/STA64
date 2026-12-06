@@ -1,12 +1,9 @@
 //! Armada I's physics keys for the movement model (CON-52).
 //!
-//! Under the effective Armada I profile, mobile units carry integrator values
-//! from their resolved `physicsFile`. Dogfighting may fall back to the shared
-//! play-physics file where a craft file has no usable dynamics. Keys absent
-//! from either file take the executable's loader defaults (read from the
-//! executable, static). The shared block warns and stays off when unusable;
-//! unusable per-craft blocks are simply absent so the caller can use that
-//! shared fallback. Nothing here is read or hashed under another profile.
+//! Armada I reads each key from the resolved craft ODF first, then its
+//! `physicsFile`, then the loader's default (native executable, static).
+//! Dogfighting can use the shared play-physics block when the craft's own
+//! integrator cannot be used.
 
 use sta_core::Fixed;
 use sta_odf::Odf;
@@ -73,27 +70,34 @@ const DEFAULTS: [(&str, f64); 14] = [
     ("impulseSpeed", -1.0),
 ];
 
-fn key(r: &mut Reader<'_>, name: &str) -> Fixed {
+fn key(num: &mut impl FnMut(&str) -> Option<f64>, name: &str) -> Fixed {
     let default = DEFAULTS.iter().find(|(k, _)| *k == name).map_or(0.0, |(_, v)| *v);
-    Fixed::from_f64(r.num(name).unwrap_or(default))
+    Fixed::from_f64(num(name).unwrap_or(default))
 }
 
 /// The dynamics block of an ODF named `file`, or `None` when it is not usable.
 /// Validation is shared by the common play file and per-craft physics files.
 pub(crate) fn play_dynamics(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> Option<A1Dynamics> {
     let mut r = Reader { odf, file, warnings };
-    let d = A1Dynamics {
-        impulse_speed: key(&mut r, "impulseSpeed"),
-        front_back_inertia: key(&mut r, "frontBackInertia"),
-        max_reverse_speed: key(&mut r, "maxReverseSpeed"),
-        turn_radius: key(&mut r, "turnRadius"),
-        veloc_coeff_still: key(&mut r, "velocCoeffStill"),
-        veloc_when_coeff_half: key(&mut r, "velocWhenCoeffHalf"),
-        braccel_control_stiffness: key(&mut r, "braccelControlStiffness"),
-        yaw_angle_coeff: key(&mut r, "sy_yawAngleCoeff"),
-        yaw_veloc_coeff: key(&mut r, "sy_yawVelocCoeff"),
-        roll_rotation_speed: key(&mut r, "rollRotationSpeed"),
-    };
+    validate_dynamics(read_dynamics(|name| r.num(name)), file, warnings)
+}
+
+fn read_dynamics(mut num: impl FnMut(&str) -> Option<f64>) -> A1Dynamics {
+    A1Dynamics {
+        impulse_speed: key(&mut num, "impulseSpeed"),
+        front_back_inertia: key(&mut num, "frontBackInertia"),
+        max_reverse_speed: key(&mut num, "maxReverseSpeed"),
+        turn_radius: key(&mut num, "turnRadius"),
+        veloc_coeff_still: key(&mut num, "velocCoeffStill"),
+        veloc_when_coeff_half: key(&mut num, "velocWhenCoeffHalf"),
+        braccel_control_stiffness: key(&mut num, "braccelControlStiffness"),
+        yaw_angle_coeff: key(&mut num, "sy_yawAngleCoeff"),
+        yaw_veloc_coeff: key(&mut num, "sy_yawVelocCoeff"),
+        roll_rotation_speed: key(&mut num, "rollRotationSpeed"),
+    }
+}
+
+fn validate_dynamics(d: A1Dynamics, file: &str, warnings: &mut Vec<Warning>) -> Option<A1Dynamics> {
     if d.roll_rotation_speed <= Fixed::ZERO {
         // The loader's default is negative: the model then applies no turn-rate lag.
         warnings.push(Warning::new(file, "rollRotationSpeed is absent or not positive; the turn rate follows the command without lag"));
@@ -112,18 +116,39 @@ pub(crate) fn play_dynamics(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) 
     Some(d)
 }
 
-/// The Borg keys of a craft's own physics ODF: `Some` when `borgPhysics` is
-/// set to a non-zero number.
-pub(crate) fn borg(phys: &Odf, file: &str, warnings: &mut Vec<Warning>) -> Option<A1Borg> {
-    let mut r = Reader { odf: phys, file, warnings };
-    if r.num("borgPhysics").unwrap_or(0.0) == 0.0 {
+/// Resolve the ordinary flight limits and both Armada I integrator blocks
+/// from the same pair of files. A present zero overrides the fallback.
+pub(crate) fn craft_physics(
+    ship: &Odf, physics: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>,
+) -> (crate::MoveStats, Option<A1Dynamics>, Option<A1Borg>) {
+    let physics_file = format!("{}.odf", crate::odf::stem(ship.str("physicsFile").unwrap_or_default()));
+    let read = |key: &str, warnings: &mut Vec<Warning>| {
+        if ship.raw(key).is_some() {
+            Reader { odf: ship, file, warnings }.num(key)
+        } else {
+            Reader { odf: physics?, file: &physics_file, warnings }.num(key)
+        }
+    };
+    let movement = crate::unit::movement_from_keys(|key| read(key, warnings), true);
+    // A craft can use the common play block when its own dynamics are absent.
+    let mut optional = Vec::new();
+    let dynamics = (movement.max_speed > Fixed::ZERO)
+        .then(|| read_dynamics(|key| read(key, &mut optional)))
+        .and_then(|d| validate_dynamics(d, file, &mut optional));
+    let borg = read_borg(|key| read(key, warnings));
+    (movement, dynamics, borg)
+}
+
+/// `borgPhysics` enables the authored spin controls.
+fn read_borg(mut num: impl FnMut(&str) -> Option<f64>) -> Option<A1Borg> {
+    if num("borgPhysics").unwrap_or(0.0) == 0.0 {
         return None;
     }
     Some(A1Borg {
-        max_rotation_speed: key(&mut r, "maxRotationSpeed"),
-        rotation_acceleration: key(&mut r, "rotationAcceleration"),
-        rotation_stiffness: key(&mut r, "rotationStiffness"),
-        too_slow_to_turn: key(&mut r, "tooSlowToTurn"),
+        max_rotation_speed: key(&mut num, "maxRotationSpeed"),
+        rotation_acceleration: key(&mut num, "rotationAcceleration"),
+        rotation_stiffness: key(&mut num, "rotationStiffness"),
+        too_slow_to_turn: key(&mut num, "tooSlowToTurn"),
     })
 }
 

@@ -36,6 +36,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::service::{alive, surface};
 use crate::Sim;
+use crate::view::UnitFlags;
 use crate::world::EntityKind;
 
 /// Seconds between an idle repair ship's looks for work (S).
@@ -73,6 +74,10 @@ impl Sim {
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
+            // Clean Fleet Operations 4 and Roots reject a cloaked repair ship
+            // in both the repair eligibility and target search callbacks (S).
+            && !(matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                && s.flags.contains(UnitFlags::CLOAKED))
             && t.kind == EntityKind::Craft
             && alive(t)
             && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(s.owner, t.owner)
@@ -103,7 +108,7 @@ impl Sim {
 
     /// Idle repair ships look for work on their own (see the module docs).
     pub(crate) fn auto_repair(&mut self) {
-        if !self.tick.is_multiple_of(u64::from(AUTO_REPAIR_SECS * sta_core::TICK_HZ)) {
+        if !self.clock.is_multiple_of(u64::from(AUTO_REPAIR_SECS * sta_core::TICK_HZ)) {
             return;
         }
         let Some(db) = self.content.clone() else { return };

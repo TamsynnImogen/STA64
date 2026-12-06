@@ -35,6 +35,19 @@ pub struct Dropdown {
     pub max_rows: usize,
 }
 
+/// Optional mounted artwork for a field and the rows of its open list.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DropdownSkin {
+    pub closed: [Option<Handle<Image>>; 3],
+    pub row: Option<Handle<Image>>,
+    pub highlighted_row: Option<Handle<Image>>,
+    pub embedded_arrow: bool,
+}
+
+/// Marks the image owned by the dropdown painter.
+#[derive(Component)]
+pub(super) struct DropdownSkinImage;
+
 impl Dropdown {
     pub fn value(&self) -> Option<&str> {
         self.options.get(self.selected).map(String::as_str)
@@ -76,7 +89,7 @@ fn row_h(theme: &Theme) -> f32 {
 }
 
 /// A dropdown `w` wide over `options`, showing `selected`.
-pub fn dropdown(theme: &Theme, options: &[&str], selected: usize, w: f32) -> impl Bundle {
+pub fn dropdown<'a>(theme: &'a Theme, options: &[&str], selected: usize, w: f32) -> impl Bundle + use<'a> {
     let selected = selected.min(options.len().saturating_sub(1));
     let shown = options.get(selected).copied().unwrap_or("").to_owned();
     let r = theme.corners.min(theme.button_h / 2.0);
@@ -299,7 +312,7 @@ fn spawn_popup(commands: &mut Commands, theme: &Theme, owner: Entity, d: &Dropdo
             },
             BackgroundColor(Color::NONE),
             ChildOf(popup),
-            children![kit_text(theme, s.clone(), theme.text_size, theme.text)],
+            children![(DropdownLabel, kit_text(theme, s.clone(), theme.text_size, theme.text))],
         ));
     }
 }
@@ -323,28 +336,72 @@ pub(super) fn hover_highlight(
     }
 }
 
+fn paint_skin(
+    commands: &mut Commands,
+    entity: Entity,
+    current: Option<Mut<ImageNode>>,
+    supplied: bool,
+    wanted: Option<&Handle<Image>>,
+) -> bool {
+    if current.is_some() && !supplied {
+        return false;
+    }
+    if let Some(wanted) = wanted {
+        if let Some(mut node) = current {
+            if node.image != *wanted {
+                node.image = wanted.clone();
+            }
+        } else {
+            commands.entity(entity).insert((
+                DropdownSkinImage,
+                ImageNode { image: wanted.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() },
+            ));
+        }
+        true
+    } else {
+        if supplied {
+            commands.entity(entity).remove::<(ImageNode, DropdownSkinImage)>();
+        }
+        false
+    }
+}
+
 /// Fields and rows take their colours from the state, the highlight and the theme.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn paint(
+    mut commands: Commands,
     theme: Res<Theme>,
-    mut fields: Query<(&Dropdown, &WidgetState, &Children, &mut BackgroundColor, &mut BorderColor), Without<DropdownOption>>,
+    mut fields: Query<(Entity, &Dropdown, &WidgetState, &Children, &mut BackgroundColor, &mut BorderColor,
+        Option<&DropdownSkin>, Option<&mut ImageNode>, Has<DropdownSkinImage>), (Without<DropdownOption>, Without<DropdownArrow>)>,
     mut labels: Query<&mut SpriteText, With<DropdownLabel>>,
-    mut arrows: Query<&mut BorderColor, (With<DropdownArrow>, Without<Dropdown>)>,
-    mut rows: Query<(&DropdownOption, &WidgetState, &ChildOf, &mut BackgroundColor), Without<Dropdown>>,
-    popups: Query<&DropdownPopup>,
-    owners: Query<&Dropdown>,
+    mut arrows: Query<&mut BorderColor, (With<DropdownArrow>, Without<Dropdown>, Without<DropdownPopup>)>,
+    mut rows: Query<(Entity, &DropdownOption, &WidgetState, &ChildOf, &Children, &mut BackgroundColor,
+        Option<&mut ImageNode>, Has<DropdownSkinImage>), Without<Dropdown>>,
+    mut popups: Query<(&DropdownPopup, &mut BackgroundColor, &mut BorderColor), (Without<Dropdown>, Without<DropdownOption>, Without<DropdownArrow>)>,
+    owners: Query<(&Dropdown, Option<&DropdownSkin>)>,
 ) {
-    for (d, state, kids, mut bg, mut border) in &mut fields {
+    for (e, d, state, kids, mut bg, mut border, skin, image, supplied) in &mut fields {
         let base = if d.open { WidgetState::Hovered } else { *state };
-        let want = state_colour(&theme, base, None);
+        let art = skin.and_then(|skin| {
+            let index = match state {
+                WidgetState::Disabled => return None,
+                _ if d.open || *state == WidgetState::Pressed => 2,
+                WidgetState::Hovered => 1,
+                _ => 0,
+            };
+            skin.closed[index].as_ref().or(skin.closed[0].as_ref())
+        });
+        let painted = paint_skin(&mut commands, e, image, supplied, art);
+        let want = if painted { Color::NONE } else { state_colour(&theme, base, None) };
         if bg.0 != want {
             bg.0 = want;
         }
-        let edge = if d.open { theme.accent } else { theme.accent2 };
+        let edge = if painted { Color::NONE } else if d.open { theme.accent } else { theme.accent2 };
         if border.top != edge {
             *border = BorderColor::all(edge);
         }
         let ink = if *state == WidgetState::Disabled { theme.text_off } else { theme.kit_text_on };
+        let arrow = if painted && skin.is_some_and(|skin| skin.embedded_arrow) { Color::NONE } else { ink };
         for kid in kids.iter() {
             if let Ok(mut t) = labels.get_mut(kid)
                 && t.color != ink
@@ -352,17 +409,45 @@ pub(super) fn paint(
                 t.color = ink;
             }
             if let Ok(mut a) = arrows.get_mut(kid)
-                && a.top != ink
+                && a.top != arrow
             {
-                *a = BorderColor::all(ink);
+                *a = BorderColor::all(arrow);
             }
         }
     }
-    for (DropdownOption(i), state, parent, mut bg) in &mut rows {
-        let Some(d) = popups.get(parent.parent()).ok().and_then(|p| owners.get(p.owner).ok()) else { continue };
-        let want = row_colour(&theme, *state, d.highlight == *i, *i);
+    for (popup, mut bg, mut edge) in &mut popups {
+        let painted = owners.get(popup.owner).is_ok_and(|(_, skin)| skin.is_some_and(|skin| skin.row.is_some()));
+        let color = if painted { Color::NONE } else { theme.panel };
+        if bg.0 != color {
+            bg.0 = color;
+        }
+        let border = if painted { Color::NONE } else { theme.accent2 };
+        if edge.top != border {
+            *edge = BorderColor::all(border);
+        }
+    }
+    for (entity, DropdownOption(i), state, parent, kids, mut bg, image, supplied) in &mut rows {
+        let Some((d, skin)) = popups.get(parent.parent()).ok().and_then(|(p, ..)| owners.get(p.owner).ok()) else { continue };
+        let highlighted = d.highlight == *i;
+        let art = skin.and_then(|skin| {
+            if highlighted {
+                skin.highlighted_row.as_ref().or(skin.row.as_ref())
+            } else {
+                skin.row.as_ref()
+            }
+        });
+        let painted = paint_skin(&mut commands, entity, image, supplied, art);
+        let want = if painted { Color::NONE } else { row_colour(&theme, *state, highlighted, *i) };
         if bg.0 != want {
             bg.0 = want;
+        }
+        let ink = if painted { theme.text_on } else { theme.text };
+        for kid in kids.iter() {
+            if let Ok(mut text) = labels.get_mut(kid)
+                && text.color != ink
+            {
+                text.color = ink;
+            }
         }
     }
 }

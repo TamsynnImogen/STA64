@@ -7,8 +7,9 @@
 //!   only the type byte; the original's upper bits are not a stable field-name
 //!   hash);
 //! - the native class payload between placements (CON-40) is not written, except
-//!   a light's colour record shape (CON-41) so the colour survives, and the
-//!   reference a payload opens with (a wormhole's partner, #1480);
+//!   a light's colour record shape (CON-41), the reference a payload opens with (a
+//!   wormhole's partner, #1480), a craft's crew and health
+//!   ([`super::A1CraftState`]) and an asteroid field's belt binding (#1482) so they survive;
 //! - the header is the original's form: CRLF lines, the 128-byte description as
 //!   256 lower-case hex digits.
 //!
@@ -19,6 +20,7 @@
 //! write fails with [`WriteError::A1NotExact`] rather than drift.
 
 use super::MapData;
+use super::body::TEAM_SHAPE;
 use crate::write::WriteError;
 use crate::{Map, MapObject};
 
@@ -150,9 +152,44 @@ fn light(o: &mut Out, colour: [f32; 3], pos: [f32; 3]) {
     o.rec(2, &name);
 }
 
+/// A craft's crew and health ([`super::A1CraftState`]) in the record shape the reader takes
+/// them from: the craft's `curShieldDelay`, `curCrew`, `m_nameIndex`, then the game-object
+/// block with the other fields at their stock defaults (zero, false, an empty name and race,
+/// `aiProcess` true, `perceivedTeam` the object's team).
+fn craft_state(o: &mut Out, s: super::A1CraftState, team: i32, pos: [f32; 3]) {
+    o.float(0.0);
+    o.float(s.crew);
+    o.int(0);
+    o.vec3(pos);
+    // `velMag` and `velMagInv` as a light writes them (see `light`).
+    o.float(0.0);
+    o.float(f32::from_bits(0x7149_F2CA));
+    for _ in 0..3 {
+        o.vec3([0.0; 3]);
+    }
+    o.rec(2, &[0; 32]);
+    o.boolean(false);
+    o.int(0);
+    o.int(0);
+    o.boolean(false);
+    o.float(s.health_ratio);
+    o.float(s.health_ratio * s.max_health);
+    o.float(s.max_health);
+    for _ in 0..3 {
+        o.float(0.0);
+    }
+    o.boolean(true);
+    o.int(team);
+    o.rec(2, &[0; 64]);
+}
+
 pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError> {
     let n = map.objects.len();
-    if data.object_refs.len() != n || data.initial_positions.len() != n || (!data.payload_refs.is_empty() && data.payload_refs.len() != n) {
+    if data.object_refs.len() != n
+        || data.initial_positions.len() != n
+        || (!data.payload_refs.is_empty() && data.payload_refs.len() != n)
+        || (!data.belt_bindings.is_empty() && data.belt_bindings.len() != n)
+    {
         return Err(WriteError::A1NotExact);
     }
     let (src_min, src_max) = data.source_bounds;
@@ -216,9 +253,21 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
             obj,
             data.object_refs[i],
             data.payload_refs.get(i).copied().flatten(),
+            data.belt_bindings.get(i).and_then(Option::as_ref),
             data.initial_positions[i],
             &source_point,
         )?;
+    }
+
+    // The team table, when the map has one: nine blocks, the colours closing each (`team_block`).
+    let teams = data.team_values.len();
+    if teams != map.team_colours.len() || (teams != 0 && teams != 9) {
+        return Err(WriteError::A1NotExact);
+    }
+    for (values, colours) in data.team_values.iter().zip(&map.team_colours) {
+        for (kind, v) in TEAM_SHAPE.into_iter().zip(values.iter().chain(colours)) {
+            o.word(kind as u8, *v);
+        }
     }
 
     o.text(2, "mission class", &map.mission_type, 40)?;
@@ -276,12 +325,14 @@ pub(crate) fn write_map(map: &Map, data: &MapData) -> Result<Vec<u8>, WriteError
     Ok(o.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_object(
     o: &mut Out,
     index: usize,
     obj: &MapObject,
     reference: u32,
     payload_ref: Option<u32>,
+    belt: Option<&crate::a1::BeltBinding>,
     initial: [f32; 3],
     source_point: &dyn Fn([f32; 3]) -> Result<[f32; 3], WriteError>,
 ) -> Result<(), WriteError> {
@@ -308,9 +359,26 @@ fn write_object(
     if let Some(r) = payload_ref {
         o.word(8, r);
     }
+    // An asteroid field's belt binding (#1482) is written as it was read, alone, like the reference.
+    if let Some(b) = belt {
+        finite("belt binding", &[b.offset[0], b.offset[1], b.offset[2], b.closest_t, b.time, b.speed])?;
+        o.boolean(true);
+        o.vec3(b.offset);
+        o.float(b.closest_t);
+        o.float(b.time);
+        o.float(b.speed);
+        o.int(i32::try_from(b.label.len()).map_err(|_| WriteError::TooLong { field: "belt label", len: b.label.len(), max: i32::MAX as usize })?);
+        if !b.label.is_empty() {
+            o.rec(2, b.label.as_bytes());
+        }
+    }
     if let Some(colour) = obj.light_colour {
         finite("light colour", &colour)?;
         light(o, colour, source_point(initial)?);
+    }
+    if let Some(state) = obj.a1_state {
+        finite("craft state", &[state.crew, state.health_ratio, state.max_health])?;
+        craft_state(o, state, obj.team, at);
     }
     Ok(())
 }
@@ -349,10 +417,15 @@ mod tests {
                         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, p[0], p[1], p[2],
                     ],
                     light_colour: light,
+                    a1_state: None,
+                    a2_references: None,
                 }
             };
         let objects = vec![
-            object("bcruiser", -7, [1000.0, 10.0, 2000.5], 1, "Flagship", None),
+            MapObject {
+                a1_state: Some(crate::a1::A1CraftState { crew: 0.0, health_ratio: 0.0, max_health: 6000.0 }),
+                ..object("bcruiser", -7, [1000.0, 10.0, 2000.5], 1, "Flagship", None)
+            },
             object(
                 "dlight",
                 9,
@@ -397,6 +470,7 @@ mod tests {
             background: "bg.sod".into(),
             starfield_odf: String::new(),
             objects,
+            team_colours: (0..9).map(|n| [n + 10, n]).collect(),
             a1: Some(MapData {
                 header,
                 terrain_name: "terrain".into(),
@@ -406,11 +480,18 @@ mod tests {
                 object_refs: vec![0x1111, 0x2222, 0x3333],
                 // The third object's payload opens with a reference to the first (a partner).
                 payload_refs: vec![None, None, Some(0x1111)],
+                // The first object is bound to a belt path (an asteroid field's payload, #1482).
+                belt_bindings: vec![
+                    Some(crate::a1::BeltBinding { label: "belt".into(), offset: [-12.5, 0.0, 3.25], closest_t: 1.5, time: 1.5, speed: 0.08 }),
+                    None,
+                    None,
+                ],
                 initial_positions: vec![
                     [1000.0, 10.0, 2000.5],
                     [1500.0, 38.5, 1500.0],
                     [2500.0, 0.0, 3000.0],
                 ],
+                team_values: (0..9u32).map(|n| [(100.0 + n as f32).to_bits(), 5000f32.to_bits(), 40 + n, (200.0 + n as f32).to_bits(), 900f32.to_bits()]).collect(),
                 mission_title,
                 mission_reference: 0xABCD,
                 paths,
@@ -438,6 +519,28 @@ mod tests {
             bytes
         );
         assert!(bytes.starts_with(b"version [1] =\r\n2051\r\nsaveGameDesc = 54657374"));
+    }
+
+    #[test]
+    fn the_team_table_survives() {
+        let m = sample(false);
+        let bytes = crate::write::write(&m).unwrap();
+        let back = crate::parse(&bytes).unwrap();
+        assert_eq!(back.team_colours, m.team_colours);
+        let starts = crate::a1::team_starts(&bytes);
+        assert_eq!(starts.len(), 8);
+        assert_eq!((starts[0].dilithium, starts[0].crew, starts[0].officers), (101.0, 201.0, 41));
+        // A map without a table is written without one.
+        let mut none = sample(false);
+        none.team_colours.clear();
+        none.a1.as_mut().unwrap().team_values.clear();
+        let bytes = crate::write::write(&none).unwrap();
+        assert_eq!(crate::parse(&bytes).unwrap(), none);
+        assert!(crate::a1::team_starts(&bytes).is_empty());
+        // Half a table is refused.
+        let mut half = sample(false);
+        half.team_colours.pop();
+        assert_eq!(crate::write::write(&half), Err(WriteError::A1NotExact));
     }
 
     #[test]
@@ -627,6 +730,10 @@ mod tests {
             }
             let ((oh, orecs), (nh, nrecs)) = (records(&original), records(&bytes));
             header_equal += (oh == nh) as usize;
+            if crate::a1::team_table(&original) != crate::a1::team_table(&bytes) {
+                failed.push(format!("{}: team table differs", p.display()));
+                continue;
+            }
             let (a, b) = (comparable(&orecs), comparable(&nrecs));
             if a == b {
                 equal_records += 1;

@@ -28,7 +28,7 @@ pub struct ProgressProbe {
     pub ticks: u64,
     pub ended: Option<bool>,
     /// The script asked for an end that depends on an object that never
-    /// existed (LUA-13): neither a win nor a loss, and why.
+    /// existed (LUA-13): a loss not taken, or a win marked `won, held back`, and why.
     pub end_blocked: Option<String>,
     pub errors: Vec<String>,
     pub rules: u32,
@@ -202,6 +202,18 @@ fn read(rt: &crate::runtime::MissionRuntime, p: &mut ProgressProbe) {
 /// Run one mission up to `ticks` ticks and describe how far it got. `standin`
 /// runs the [`StandInHost`] after every tick.
 pub fn probe_mission(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, ticks: u64, standin: bool) -> ProgressProbe {
+    probe_mission_observed(host, book, campaign, index, ticks, standin, |_| {})
+}
+
+fn probe_mission_observed(
+    host: &VfsHost,
+    book: &CampaignBook,
+    campaign: &str,
+    index: usize,
+    ticks: u64,
+    standin: bool,
+    mut observe: impl FnMut(MissionTick<'_>),
+) -> ProgressProbe {
     let m = &book.campaigns.iter().find(|c| c.id == campaign).expect("campaign in book").missions[index];
     let mut p = ProgressProbe { campaign: campaign.to_owned(), index, bzn: m.bzn.clone(), ..Default::default() };
     let mut open = book.clone();
@@ -218,7 +230,7 @@ pub fn probe_mission(host: &VfsHost, book: &CampaignBook, campaign: &str, index:
             let mut ended = None;
             let mut first_objective = None;
             for _ in 0..ticks {
-                ended = a.tick();
+                ended = a.tick_observed(&mut observe);
                 if let Some(h) = hosted.as_mut() {
                     h.after_tick(a);
                 }
@@ -234,9 +246,12 @@ pub fn probe_mission(host: &VfsHost, book: &CampaignBook, campaign: &str, index:
             p.objectives = a.runtime().objectives().len();
             p.first_objective_tick = first_objective;
             p.reports = hosted.map_or(0, |h| h.reports.len());
-            if let crate::runtime::MissionEndState::Blocked(why) = a.runtime().mission_end(a.sim().tick) {
-                p.end_blocked = Some(why);
-            }
+            p.end_blocked = match a.runtime().mission_end(a.sim().tick) {
+                crate::runtime::MissionEndState::Blocked(why) => Some(why),
+                // Ended for the player, still listed with the ends that rest on a gap.
+                crate::runtime::MissionEndState::HeldWin(why) => Some(format!("won, held back: {why}")),
+                _ => None,
+            };
             Ok((a.sim().tick, ended.map(|o| o.won)))
         }
     }));
@@ -261,12 +276,24 @@ pub fn probe_mission(host: &VfsHost, book: &CampaignBook, campaign: &str, index:
 
 /// Probe every mission of `book` that resolves to a Lua script.
 pub fn probe_book(host: &VfsHost, book: &CampaignBook, ticks: u64, standin: bool, only: Option<&str>) -> Vec<ProgressProbe> {
+    probe_book_observed(host, book, ticks, standin, only, |_, _| {})
+}
+
+/// Probe the book with a callback for the commands and digest of each tick.
+pub fn probe_book_observed(
+    host: &VfsHost,
+    book: &CampaignBook,
+    ticks: u64,
+    standin: bool,
+    only: Option<&str>,
+    mut observe: impl FnMut(&str, MissionTick<'_>),
+) -> Vec<ProgressProbe> {
     let mut out = Vec::new();
     for c in &book.campaigns {
         for m in &c.missions {
             let wanted = only.is_none_or(|o| m.bzn.to_ascii_lowercase().starts_with(&o.to_ascii_lowercase()));
             if wanted && matches!(m.script, MissionScript::Lua { .. }) {
-                out.push(probe_mission(host, book, &c.id, m.index, ticks, standin));
+                out.push(probe_mission_observed(host, book, &c.id, m.index, ticks, standin, |tick| observe(&m.bzn, tick)));
             }
         }
     }

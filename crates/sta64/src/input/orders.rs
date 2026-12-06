@@ -40,7 +40,7 @@ pub fn order(
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
+    (pointer, hud): (Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>),
     local: Option<Res<crate::render::units::LocalPlayer>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
@@ -51,29 +51,31 @@ pub fn order(
     if own.is_empty() {
         return;
     }
-    if bindings.just_pressed(Action::Stop, &keys) {
+    let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+    if bindings.game_just_pressed(Action::Stop, profile, &keys) {
         for id in &own {
             targets.0.remove(id);
         }
         queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop });
     }
-    let form = Action::ALL.into_iter().find_map(|a| match a {
-        Action::Formation(kind) if bindings.just_pressed(a, &keys) => Some(kind),
+    // The build page owns the function keys: an item's key must not also set a formation.
+    let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
+    let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
+        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) => Some(kind),
         _ => None,
-    }).filter(|_| profile.as_deref() != Some(&crate::ui::profile::UiProfile::Armada1));
+    });
     if let Some(kind) = form {
         queue.0.push(CommandKind::Order(Order::Formation { units: own.clone(), kind }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation });
     }
-    if !buttons.just_pressed(MouseButton::Right) {
+    if !buttons.just_pressed(MouseButton::Right) || !crate::ui::hud::map_input_free(pointer, hud) {
         return;
     }
     let Some(AimState { cursor, ray, .. }) = aim.0 else { return };
     let me = link.player();
     let view = link.curr();
-    // Right-click on a resource or an enemy gives a context order; on
-    // anything else it moves.
+    // A unit or resource under the pointer may give a contextual order.
     if let Some(order) = unit_under_where(cursor, ray, &units, |t| pickable(view, local.as_deref().and_then(|l| l.0), t))
         .and_then(|t| super::context::context_order(content.as_deref().map(|c| &*c.0), view, me, &own, t))
     {
@@ -166,6 +168,21 @@ pub(crate) fn group_move_mode(
     })
 }
 
+/// Whether every craft of `units` can warp: its warp speed (the script's override when the view carries
+/// one, else the definition's) is above zero. One craft that cannot makes the whole move a plain one, as the
+/// sim's group record does (`min_warp_speed` is zero when any member cannot warp). INTERIM: the original's
+/// rule for a mixed selection is not established. A view without content, or a craft the content does not
+/// know, counts as able (the same stance as [`crate::sim_link::warp_allowed`]). The cursor and the order read
+/// this one answer.
+pub(crate) fn movers_can_warp(content: Option<&sta_content::ContentDb>, view: &sta_sim::WorldView, units: &[EntityId]) -> bool {
+    let Some(db) = content else { return true };
+    units.iter().all(|&id| {
+        let Some(u) = view.unit(id) else { return true };
+        let speed = view.attrs.warp.binary_search_by_key(&id, |(i, _)| *i).ok().map(|i| view.attrs.warp[i].1);
+        speed.or_else(|| db.unit(u.def).map(|d| d.movement.warp_speed)).is_none_or(|v| v > sta_sim::Fixed::ZERO)
+    })
+}
+
 /// Where a ground order goes.
 pub(crate) struct OrderOut<'a> {
     pub queue: &'a mut CommandQueue,
@@ -199,6 +216,7 @@ pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
     let Some(target) = at.on_plane(centre_y) else { return };
     let to = SimVec3::from_f32(target.to_array());
     let units: Vec<EntityId> = picked.iter().map(|p| p.0).collect();
+    let warp = warp && movers_can_warp(content, view, &units);
     // INTERIM: the waypoint line of each ship ends at the order point; the view does not yet carry the slot the
     // group gave each member.
     if !shift {
@@ -714,6 +732,37 @@ mod tests {
         assert!(!minimap_plain(&keys, None));
     }
 
+    /// A selection with a craft that cannot warp (warp speed zero) gets the plain move from the minimap
+    /// click and the Alt click alike, and the helper the cursor reads says so; with warp speed above zero it
+    /// is the warp move (#1599).
+    #[test]
+    fn a_craft_that_cannot_warp_is_given_a_plain_move() {
+        use sta_sim::command::Command;
+        use sta_sim::{Fixed, TickOutput, WorldSource, WorldView};
+        struct Frozen(std::sync::Arc<WorldView>);
+        impl WorldSource for Frozen {
+            fn step(&mut self, _: &[Command]) -> TickOutput {
+                TickOutput { view: self.0.clone(), events: vec![] }
+            }
+            fn view(&self) -> std::sync::Arc<WorldView> {
+                self.0.clone()
+            }
+        }
+        for (speed, warps) in [(Fixed::ZERO, false), (Fixed::from_int(300), true)] {
+            let (mut app, [a, ..]) = radar_app();
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            view.attrs.warp = vec![(a, speed)];
+            let db = std::sync::Arc::new(sta_content::fake::db());
+            assert_eq!(movers_can_warp(Some(&db), &view, &[a]), warps);
+            app.insert_resource(ContentRes(db));
+            app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+            let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
+            let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
+            assert_eq!(cmds, [CommandKind::Order(want)], "warp speed {speed:?}");
+        }
+    }
+
     /// Warp off, by the content's own switch or by the mission switch the view carries: no path gives a
     /// warp move. The minimap's click and the main view's Alt click give the plain move; with warp on they
     /// give the warp move as before (#1102).
@@ -786,6 +835,21 @@ mod tests {
         }
     }
 
+    /// `db` with warp speed on every unit definition (the fake content authors none, and a craft that cannot
+    /// warp gets the plain move, #1599).
+    fn able_to_warp(db: &sta_content::ContentDb) -> sta_content::ContentDb {
+        let mut builder = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for unit in db.units() {
+            let mut unit = unit.clone();
+            unit.movement.warp_speed = Fixed::from_int(300);
+            builder = builder.unit(unit);
+        }
+        for weapon in db.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        builder.build().unwrap()
+    }
+
     /// A shift-queued minimap click (a queued warp move) appends its leg: the sim is run, and the ship still visits the
     /// legs it had before, in order, then the new one.
     #[test]
@@ -822,7 +886,7 @@ mod tests {
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
             .init_resource::<crate::ui::presentation::CineractiveState>()
-            .insert_resource(ContentRes(db))
+            .insert_resource(ContentRes(std::sync::Arc::new(able_to_warp(&db))))
             .insert_resource(Selection(vec![a]))
             .insert_resource(SimLink::new(Box::new(read), Box::new(LocalRouter::new()), PlayerId(0)))
             .add_systems(Update, radar_order);

@@ -166,6 +166,10 @@ impl GuiImage {
 #[derive(Component)]
 pub(crate) struct GuiImageFallbackColor(Color);
 
+/// An authored crop in texture pixels for a single static picture.
+#[derive(Component)]
+pub(crate) struct GuiAtlasCrop(pub [f32; 4]);
+
 fn table_path(name: &str) -> Option<String> {
     let path = sta_vfs::normalize(name);
     let path = path.strip_prefix("sprites/").unwrap_or(&path);
@@ -404,7 +408,7 @@ pub fn paint(
         (With<UiButton>, Without<GuiImage>),
     >,
     mut panels: Query<
-        (Entity, &GuiImage, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>),
+        (Entity, &GuiImage, Option<&GuiAtlasCrop>, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>),
         Without<GuiButton>,
     >,
     mut labels: Query<&mut Visibility, With<GuiButtonLabel>>,
@@ -422,7 +426,7 @@ pub fn paint(
                 }
             }
         }
-        for (entity, _, image, background, fallback) in &mut panels {
+        for (entity, _, _, image, background, fallback) in &mut panels {
             if image.is_some() {
                 commands.entity(entity).remove::<ImageNode>();
             }
@@ -504,35 +508,53 @@ pub fn paint(
             } else {
                 commands.entity(entity).insert(node);
             }
-            if let Some(mut background) = background {
+            if let Some(mut background) = background
+                && background.0 != Color::NONE
+            {
                 background.0 = Color::NONE;
             }
         } else if image.is_some() {
             commands.entity(entity).remove::<ImageNode>();
         }
         if let Some(children) = children {
+            let want = if found.is_some() && !button.keep_label { Visibility::Hidden } else { Visibility::Inherited };
             for child in children.iter() {
-                if let Ok(mut visibility) = labels.get_mut(child) {
-                    *visibility = if found.is_some() && !button.keep_label {
-                        Visibility::Hidden
-                    } else {
-                        Visibility::Inherited
-                    };
+                if let Ok(mut visibility) = labels.get_mut(child)
+                    && *visibility != want
+                {
+                    *visibility = want;
                 }
             }
         }
     }
-    for (entity, panel, image, background, fallback) in &mut panels {
+    for (entity, panel, atlas_crop, image, background, fallback) in &mut panels {
         let source = match panel.source {
             GuiImageSource::Gui if has_sources => Some((GuiImageSource::Gui, None)),
             GuiImageSource::SharedSprites if mounted.is_some() =>
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
         };
-        let found = source.and_then(|(source, table)| art(
-            &panel.names, panel.frame, source, true, panel.sampling, table,
-            &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats,
-        ));
+        let found = if let Some(atlas_crop) = atlas_crop {
+            mounted.as_ref().and_then(|mounted| {
+                let name = panel.names.first()?;
+                let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref())
+                    .into_iter().next().unwrap_or_else(|| Sprite {
+                        name: name.clone(), texture: name.clone(), rect: atlas_crop.0,
+                        reference: [None; 2], material: String::new(), skip: Skip::Unset, anims: Vec::new(),
+                        origin: None, cursor: false, chromakey: false, snap_to_pixel: false,
+                        tile_u: false, other_flags: Vec::new(),
+                    });
+                sprite.rect = atlas_crop.0;
+                sprite.reference = [None; 2];
+                let (handle, size) = page(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats)?;
+                Some((handle, crop(&sprite, size)?))
+            })
+        } else {
+            source.and_then(|(source, table)| art(
+                &panel.names, panel.frame, source, true, panel.sampling, table,
+                &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats,
+            ))
+        };
         if let Some((handle, rect)) = found {
             let node = ImageNode { image: handle, rect: Some(rect), color: panel.color, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
             if let Some(mut image) = image {
@@ -546,13 +568,17 @@ pub fn paint(
                 if fallback.is_none() {
                     commands.entity(entity).insert(GuiImageFallbackColor(background.0));
                 }
-                background.0 = Color::NONE;
+                if background.0 != Color::NONE {
+                    background.0 = Color::NONE;
+                }
             }
         } else {
             if image.is_some() {
                 commands.entity(entity).remove::<ImageNode>();
             }
-            if let (Some(mut background), Some(fallback)) = (background, fallback) {
+            if let (Some(mut background), Some(fallback)) = (background, fallback)
+                && background.0 != fallback.0
+            {
                 background.0 = fallback.0;
             }
         }

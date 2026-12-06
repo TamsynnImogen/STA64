@@ -205,6 +205,8 @@ pub struct RepairDef {
     /// `repairsShields` (FO/Roots repair ships): the beam also restores shields. `None` when
     /// absent.
     pub repairs_shields: Option<bool>,
+    /// Fleet Operations 4 research project which opens this yard to allies.
+    pub allied_upgrade: Option<String>,
     /// SIM-45: `recyclesInPlace` (a unit decommissioned where it stands).
     pub recycles_in_place: Option<bool>,
     /// SIM-45: `decommissionFacility` (a yard that takes decommissioned ships).
@@ -217,6 +219,14 @@ pub struct RepairDef {
     pub recycle_amounts: Option<[Fixed; 4]>,
     /// SIM-45 (FO/Roots): `recycleTime`, seconds.
     pub recycle_time: Option<Fixed>,
+    /// A station with the `recycler` command flag and a positive `recycleExchangeRate`.
+    pub recycle_exchange_rate: Option<Fixed>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FerengiRole {
+    Trader,
+    Scavenger,
 }
 
 /// Where a hardpoint can aim, relative to the unit's heading, without
@@ -233,10 +243,32 @@ pub struct FireArc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hardpoint {
     pub weapon: DefRef,
-    /// Model node the shots leave from (names only; resolved client-side).
+    /// Primary model node the shots leave from.
     pub node: String,
     /// `None`: fires all round, or [`Features::fire_arcs`](crate::Features) is off.
     pub arc: Option<FireArc>,
+}
+
+/// A wormhole gate's (`wormhole_obj`) transit keys (#1481): how it opens and closes and how a
+/// craft flies into it. Each `None` where the file has none (or a negative value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WormholeTransitDef {
+    /// `AnimationTime`, seconds from closed to open and back.
+    pub animation_time: Option<Fixed>,
+    /// `ClosedScale`, `OpenScale`: the model's uniform scale closed and open.
+    pub closed_scale: Option<Fixed>,
+    pub open_scale: Option<Fixed>,
+    /// `SpeedEffectRange`, `MaxSpeedFactor`: where a craft starts to speed up, and the factor
+    /// at the centre.
+    pub speed_effect_range: Option<Fixed>,
+    pub max_speed_factor: Option<Fixed>,
+    /// `ScaleEffectRange`, `MaxScaleFactor`: where a craft starts to stretch, and the stretch at
+    /// the centre.
+    pub scale_effect_range: Option<Fixed>,
+    pub max_scale_factor: Option<Fixed>,
+    /// `moveBelowCombatArea`: whether the gate hangs below the combat area. The engine's gate
+    /// classes set it where the file has none (read from the executable, static).
+    pub move_below_combat_area: Option<bool>,
 }
 
 /// Where a finished unit leaves its builder (SIM-16), in the builder's own
@@ -254,6 +286,13 @@ pub struct LaunchPoint {
     /// The model node (`buildHardpoint`) that gave `offset` and `dir`;
     /// `None`: the stated fallback (builder centre, facing ahead).
     pub node: Option<String>,
+}
+
+/// A stock shield collision ellipsoid after model scale and padding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShieldGeometry {
+    pub centre: sta_core::Vec3,
+    pub axes: sta_core::Vec3,
 }
 
 /// What building a thing costs and what it can build.
@@ -331,6 +370,10 @@ pub struct FxRefs {
     pub explosion: Option<String>,
     /// Damage effects, lightest first.
     pub damage: Vec<String>,
+    /// `explosionChunks = 0` (Fleet Operations 3.x and Roots, inherited from the parent ODF; absent:
+    /// on): no hull pieces when the unit explodes. Read from the hook DLL, static (#1433); the
+    /// client applies it under those profiles only.
+    pub no_explosion_chunks: bool,
 }
 
 /// A thing that can exist in the world: craft, station, yard, resource, moon.
@@ -395,13 +438,38 @@ pub struct SelfDestructBlast {
     pub rate: Fixed,
 }
 
+/// Fleet Operations class flags with stock behavior as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FleetUnitPolicy {
+    pub ignore_interface: bool,
+    pub ignored_target: bool,
+    pub neutral_appearance: bool,
+    pub excluded_from_victory: bool,
+    pub keep_research: bool,
+    pub lock_queue: bool,
+    pub no_footprint: bool,
+    pub keep_footprint: bool,
+    pub gift_allowed: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub ammunition: crate::ammunition::Config,
+    pub fleet_policy: FleetUnitPolicy,
+    pub overlay_model: Option<String>,
+    pub mount_nodes: Vec<(u32, Vec<String>)>,
+    pub fighter: Option<FighterDef>,
+    pub yard_vanish: u8,
+    pub yard_research: bool,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     /// ODF name without extension; the definition's name in the database.
     pub odf: String,
     pub class: ClassLabel,
+    /// Experience awarded by this class and its Fleet Operations 4 rank.
+    pub rank: Option<RankDef>,
+    /// The Fleet Operations 4 construction yard's authored module catalogue.
+    pub modules: Option<crate::modules::BuildModules>,
     /// Resolved legacy `is_starbase` ODF flag, default false. This is
     /// independent of the simulation's actor kind or producer behavior.
     pub is_starbase: bool,
@@ -429,6 +497,8 @@ pub struct UnitDef {
     /// `maxPopulation` word, 0 unpopulated, 1 sparse, 2 light, 3 medium, 4 heavy
     /// (read from the executable, static). Zero for other roles.
     pub planet_max_population: u8,
+    /// Weapon named by the zero-based `cleansingWeaponIndex` of a colony ship.
+    pub cleansing_weapon: Option<String>,
     /// `canHaveOrbitalStation` of the resource node a planet names (`resource =`,
     /// e.g. `ResourcePlanet.odf`): an orbital station may be built in its orbit
     /// (SIM-62). False for moons, rocks and everything without the key.
@@ -456,6 +526,10 @@ pub struct UnitDef {
     pub trade_station: Option<TradeStationDef>,
     /// Cargo capacity for `cargo_ship` class units.
     pub trade_cargo_capacity: Option<Fixed>,
+    /// The stock Armada II neutral trader or scavenger process, from its ODF.
+    pub ferengi_role: Option<FerengiRole>,
+    /// `combat = 0`: the craft offers no Armada II combat patterns.
+    pub attack_modes_off: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -500,8 +574,9 @@ pub struct UnitDef {
     pub casualty: CasualtyDef,
     /// Authored repair metadata only; no profile or runtime policy is implied.
     pub repair: RepairDef,
-    /// Raw composed SOD transform of the authored repair node, when readable.
+    /// Raw composed SOD transform of the repair node, when readable.
     pub repair_attachment: Option<crate::repair_geometry::RepairAttachment>,
+    pub repair_bounds: Option<crate::repair_geometry::RepairBounds>,
     pub research_slots: Vec<ResearchSlot>,
     pub research_build: Vec<ResearchBuildSlot>,
     /// Station upgrade pods use the station origin instead of an external slot.
@@ -510,6 +585,12 @@ pub struct UnitDef {
     /// Sensor range, units.
     pub sensor: Fixed,
     pub hardpoints: Vec<Hardpoint>,
+    /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
+    pub mine_aim: Option<sta_core::Vec3>,
+    /// Scaled model offsets for stock torpedo launch, by weapon mount index.
+    pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
+    /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
+    pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
@@ -525,6 +606,10 @@ pub struct UnitDef {
     pub dock: Option<LaunchPoint>,
     /// Model node named `gate` on a station with a wormhole-generator weapon.
     pub transwarp_gate: Option<LaunchPoint>,
+    /// A sensor array marked `isTranswarpGate` for Armada I mission searches.
+    pub is_transwarp_gate: bool,
+    /// A wormhole gate's transit keys (#1481); all `None` for any other class.
+    pub wormhole_transit: WormholeTransitDef,
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
     /// not read, the unit takes no room.
     pub radius: Fixed,
@@ -542,6 +627,9 @@ pub struct UnitDef {
     pub miner_off: bool,
     /// Hold size (`maxdilithium`); zero: not set, the consumer's default.
     pub max_dilithium: Fixed,
+    /// Authored hold limits on Armada II freighters, including Fleet Operations' tritanium.
+    pub max_latinum: Option<Fixed>,
+    pub max_metal: Option<Fixed>,
     /// Armada II Collector hold capacity for extracted biomatter.
     pub max_biomatter: Option<Fixed>,
     /// Units mined per second (`miningRate`); zero: not set.
@@ -554,6 +642,8 @@ pub struct UnitDef {
     /// Resource id a node gives (`resource`, text: latinum 1, metal or
     /// tritanium 2, biomatter 3, anything else 0); `None` when not set.
     pub resource: Option<u8>,
+    /// Armada I's `infinite` flag on a resource moon.
+    pub a1_infinite_moon: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -566,6 +656,8 @@ pub struct UnitDef {
     /// What a `nebula_obj` does to the craft inside it (SIM-75); `None` for
     /// every other class.
     pub nebula_effects: Option<NebulaEffects>,
+    /// Armada I map black-hole gravity and capture parameters.
+    pub black_hole: Option<BlackHoleDef>,
     pub special_hazard: Option<crate::stock_special::Hazard>,
     /// `avoidMe = 1`: other units steer around and keep out of this one
     /// (moons and balls in Fleet Operations, SIM-21).
@@ -588,6 +680,13 @@ pub struct UnitDef {
     /// only: SIM-74 applies them.
     pub stats: UnitStatsDef,
     pub raw: Arc<sta_odf::Odf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FighterDef {
+    pub carriers: Lookup,
+    pub operation_range: Fixed,
+    pub clears_fog: bool,
 }
 
 /// Craft and object stat keys (CON-55), each `None` (a list: empty) when the
@@ -717,6 +816,18 @@ pub struct NebulaEffects {
 }
 
 impl UnitDef {
+    /// Armada II's yard model animates on dock/undock unless the ODF opts out.
+    pub fn animates_repair(&self, profile: crate::Profile) -> bool {
+        profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()
+            && self.raw.bool("repairAnimation") != Some(false)
+    }
+
+    /// Legacy ShipyardClass enables repairs by default. An authored flag
+    /// overrides that default, including on other station classes.
+    pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
+        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native && self.class.0 == "shipyard")
+    }
+
     /// Armada II creates a freighter transfer interface for these classes.
     pub fn receives_freight(&self) -> bool {
         matches!(self.class.0.as_str(), "starbase" | "mining" | "trading_station")
@@ -759,9 +870,18 @@ impl UnitDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         UnitDef {
+            ammunition: crate::ammunition::Config::default(),
+            fighter: None,
+            yard_vanish: 0,
+            yard_research: false,
+            fleet_policy: FleetUnitPolicy::default(),
+            overlay_model: None,
+            mount_nodes: Vec::new(),
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
+            rank: None,
+            modules: None,
             is_starbase: false,
             a1_base_officers: None,
             a1_officer_upgrade_gain: None,
@@ -769,6 +889,7 @@ impl UnitDef {
             planet_crew_gain: 0,
             planet_crew_modifier: None,
             planet_colonizable: false,
+            cleansing_weapon: None,
             planet_civilian_population_modifier: Fixed::ZERO,
             planet_max_population: 0,
             can_have_orbital_station: false,
@@ -779,6 +900,8 @@ impl UnitDef {
             station_mining: None,
             trade_station: None,
             trade_cargo_capacity: None,
+            ferengi_role: None,
+            attack_modes_off: false,
             node_income: None,
             race: String::new(),
             model: String::new(),
@@ -800,17 +923,23 @@ impl UnitDef {
             casualty: CasualtyDef::default(),
             repair: RepairDef::default(),
             repair_attachment: None,
+            repair_bounds: None,
             research_slots: Vec::new(),
             research_build: Vec::new(),
             research_station_upgrade: false,
             system_upgrade: None,
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
+            mine_aim: None,
+            torpedo_origins: Vec::new(),
+            shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
             free_unit: None,
             dock: None,
             transwarp_gate: None,
+            is_transwarp_gate: false,
+            wormhole_transit: WormholeTransitDef::default(),
             radius: Fixed::ZERO,
             sounds: SoundRefs::default(),
             fx: FxRefs::default(),
@@ -819,15 +948,19 @@ impl UnitDef {
             miner: false,
             miner_off: false,
             max_dilithium: Fixed::ZERO,
+            max_latinum: None,
+            max_metal: None,
             max_biomatter: None,
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
             resource: None,
+            a1_infinite_moon: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,
             nebula_effects: None,
+            black_hole: None,
             special_hazard: None,
             avoid_me: false,
             hidden: false,
@@ -838,6 +971,13 @@ impl UnitDef {
             raw: Arc::new(raw),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlackHoleDef {
+    pub radius: Fixed,
+    pub event_radius: Fixed,
+    pub force: Fixed,
 }
 
 /// How a weapon delivers damage.
@@ -914,9 +1054,42 @@ pub enum A2Effect {
     TractorBeam(Fixed),
     DeathChant { fire: Fixed, repair: Fixed, turn: Fixed, damage: Fixed, speed: Fixed, hit: Fixed },
     Stock(crate::stock_special::StockSpecial),
+    FleetOps(FleetSpecial),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FleetSpecial {
+    pub kind: FleetSpecialKind,
+    pub cost: [Fixed; 4],
+    pub crew_cost: Fixed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FleetSpecialKind {
+    Sleeper { award_xp: bool },
+    Sabotage { probability: Fixed, award_xp: bool },
+    Ram { probability: Fixed },
+    Detector { radius: Fixed, shrink: Fixed, color: [Fixed; 3] },
+    Repair,
+    CloakControl(FleetCloak),
+    TerrainArtillery,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FleetCloak {
+    pub initial: bool,
+    pub phase: bool,
+    pub disable_shields: bool,
+    pub shield_delay: Tick,
+    pub disable_weapons: bool,
+    pub drain: Fixed,
 }
 
 impl A2Effect {
+    pub fn is_ram(self) -> bool {
+        matches!(self, Self::FleetOps(FleetSpecial { kind: FleetSpecialKind::Ram { .. }, .. }))
+    }
+
     pub fn sustained_beam(self) -> bool {
         matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator(_) | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_)
             | Self::Stock(crate::stock_special::StockSpecial::Beam { .. }))
@@ -952,9 +1125,40 @@ pub enum FederationWeaponDef {
     Integrate { combined: String, parts: [String; 2] },
 }
 
+/// Authored Fleet Operations overrides. Disabled flags preserve stock behavior.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FleetWeaponPolicy {
+    pub override_subsystem: bool,
+    pub override_cease_fire: bool,
+    pub suppress_retaliation: bool,
+    pub terrain_only: bool,
+    pub shift_hardpoint: bool,
+    pub single_selection: bool,
+    pub display_range: bool,
+    pub visible_range: Option<Fixed>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroundOrdnance {
+    pub explosion: String,
+    pub radius: Fixed,
+    pub blast: Option<SelfDestructBlast>,
+    /// Maximum time for a stock artillery shot to reach its aim.
+    pub life: Tick,
+}
+
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
+    pub ammunition_cost: crate::ammunition::Amounts,
+    pub resupply_filter: Option<crate::ammunition::TargetFilter>,
+    pub custom_arc: Option<crate::fire_arcs::CustomArc>,
+    pub fleet_policy: FleetWeaponPolicy,
+    pub ground_ordnance: Option<GroundOrdnance>,
+    pub replacement_keeps_log: bool,
+    pub replacement_log_creation: u8,
+    pub hull_impact: Option<String>,
+    pub shield_impact: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     pub odf: String,
@@ -1007,6 +1211,17 @@ pub struct WeaponDef {
     /// The weapon's own class is `ordnancedefenseweapon` (FO's point-defence
     /// class, as opposed to `pointdefenselaser`).
     pub ordnance_defence: bool,
+    /// In-flight ordnance class name from `ordName`, for Fleet Ops target lookups.
+    pub ordnance_name: Option<String>,
+    /// `validTargets` on a Fleet Operations ordnance-defence weapon.
+    pub ordnance_defence_targets: Option<Lookup>,
+    /// Indexed reloads used by a Fleet Operations CannonImp mount.
+    pub cannon_cycle: Option<CannonCycleDef>,
+    pub cannon_targets: Option<CannonTargets>,
+    pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    pub fleet_cloak: Option<FleetCloak>,
+    pub fleet_cloak_reveal: Tick,
+    pub preserve_status: bool,
     /// `activateOnTeamChange` (an FO mod key, default 0): the weapon's special
     /// is engaged for its new owner after a completed team change (SIM-29).
     pub activate_on_team_change: bool,
@@ -1027,6 +1242,7 @@ pub struct WeaponDef {
     /// The colonizer pod this weapon launches (SIM-30): set when the ordnance's
     /// class is `ColonizerPod`; `None` for every other weapon.
     pub colonize: Option<ColonizePodDef>,
+    pub colonize_beam: Option<ColonizeBeamDef>,
     /// The weapon and ordnance base keys both stock games read (CON-54).
     /// Typed only: the sim rules that apply them are SIM-73.
     pub base: WeaponBaseDef,
@@ -1050,6 +1266,9 @@ pub struct ShotScale {
 pub struct ShotLook {
     /// `Sprite`: the sprite's name in the sprite tables (any ordnance class).
     pub sprite: Option<String>,
+    /// `shotGeometry`: the SOD model an ordnance is drawn with (mines, the shield disruptor's shot, the stasis
+    /// field). Kept apart from `Sprite`, which [`WeaponDef::fx`] folds it together with.
+    pub geometry: Option<String>,
     /// `spriteDuration`: when above 0 and the sprite is animated, it replaces the length of
     /// the sprite's first animation channel. The sprite is shared between shots, so which
     /// class wins when several name it is INTERIM: class load order not determined.
@@ -1122,6 +1341,39 @@ pub struct Lookup {
     /// Shared between the weapons whose tables are equal: Fleet Operations
     /// repeats the same few tables over millions of rows.
     pub rows: LookupRows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CannonCycleDef {
+    pub delays: Vec<Tick>,
+    pub repeat_at: usize,
+    pub ready_idle_reset: Tick,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CannonTargets {
+    pub base: i32,
+    pub extra: u32,
+    pub primary: bool,
+    pub repeat_targets: bool,
+    pub self_target: bool,
+    pub closest: bool,
+    pub relation: u8,
+    pub invalid: u8,
+    pub cloaked: u8,
+}
+
+/// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UniOrdnanceDef {
+    pub damage_mode: i32,
+    pub rolls: u16,
+    pub effects: [(Lookup, Lookup); 11],
+    pub drain_rates: [Fixed; 4],
+    pub extra_weapon: Option<String>,
+    pub extra_timer_reset: bool,
+    pub boarding_rate: Fixed,
+    pub boarding_subtract: bool,
 }
 
 /// The rows of a [`Lookup`]: `(name, value)` in file order.
@@ -1241,6 +1493,32 @@ pub struct ColonizePodDef {
     pub party_size: Fixed,
     /// `orbitRange`: the colonize range of the ship, from the planet surface.
     pub orbit_range: Fixed,
+}
+
+/// How many civilians the beam transfers over its authored transfer time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColonizeBeamDef {
+    pub amount: u32,
+    pub transfer_ticks: Tick,
+    pub duration: Tick,
+    pub energy_cost: Fixed,
+}
+
+/// Fleet Operations 4 experience rules for a craft class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankDef {
+    pub level: i32,
+    pub worth_xp: Fixed,
+    pub promotion: Option<PromotionDef>,
+}
+
+/// The next authored class and the signed changes applied when it is reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromotionDef {
+    pub odf: String,
+    pub required_xp: Fixed,
+    pub stock: [Fixed; crate::resources::SLOTS],
+    pub crew: Fixed,
 }
 
 /// What a hit of this ordnance does to the target's crew (SIM-39): its
@@ -1365,6 +1643,9 @@ impl WeaponDef {
         let mut raw = sta_odf::Odf::default();
         raw.name = odf.to_owned();
         WeaponDef {
+            ammunition_cost: [Fixed::ZERO; 3],
+            resupply_filter: None,
+            custom_arc: None,
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
@@ -1392,6 +1673,20 @@ impl WeaponDef {
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,
+            ordnance_name: None,
+            ordnance_defence_targets: None,
+            cannon_cycle: None,
+            cannon_targets: None,
+            uni_ordnance: None,
+            fleet_cloak: None,
+            fleet_cloak_reveal: 0,
+            fleet_policy: FleetWeaponPolicy::default(),
+            ground_ordnance: None,
+            replacement_keeps_log: false,
+            replacement_log_creation: 0,
+            hull_impact: None,
+            shield_impact: None,
+            preserve_status: false,
             activate_on_team_change: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
@@ -1399,6 +1694,7 @@ impl WeaponDef {
             resource: None,
             replace: None,
             colonize: None,
+            colonize_beam: None,
             base: WeaponBaseDef::default(),
             raw: Arc::new(raw),
         }

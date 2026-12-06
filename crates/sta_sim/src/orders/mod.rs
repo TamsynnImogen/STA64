@@ -4,7 +4,7 @@
 //!
 //! Each order is a row per craft ([`Job`]); a new move, stop, attack, build or
 //! mine order, or any scripted order, replaces it. Rules read from
-//! Armada2.exe 1.1 (static; nothing is measured):
+//! Armada2.exe 1.1 (static; measured where a rule says so):
 //!
 //! - **Patrol.** A path with type 2 loops: the craft starts at the path's first
 //!   point (not the nearest), flies each leg at impulse speed and from the last
@@ -15,6 +15,12 @@
 //!   not taken (assist is part of the idle state). Each leg is a new move
 //!   target, so the stuck-order watch (`watchdog`) restarts its row per leg; a
 //!   leg the watch ends ends the patrol (STA64's own safety net).
+//!   The player's PATROL command is this order, one per craft, looping between
+//!   where the craft was ordered and the point picked. On Armada I that is the
+//!   whole rule (#1474; measured on the original): no halt and no pursuit at any
+//!   alert level; at green no fire and no flight, at yellow fire at attackers
+//!   only, at red at any enemy in reach. The Armada II halt at red alert is not
+//!   modelled.
 //! - **Search and destroy.** Red alert; fight the best enemy (`targeting`) the
 //!   craft's sensors show within `max(scan range, weapon range)`, closing in
 //!   by the attack approach; with none, fly to a random point of the map, a new
@@ -32,9 +38,18 @@
 //!   range, approach and fight it, take the next after it dies, and stop when
 //!   none is seen. Not an attack-move. Low autonomy's end state (the engine
 //!   probably holds) is not measured; every autonomy stops here.
-//! - **Attack at a point** (`AttackPoint`): fly to within weapon range minus 50
-//!   of the point firing nothing, then stop. Artillery fire at the point is not
-//!   modelled.
+//! - **Attack at a point** (`AttackPoint`; also the player's armed Attack on open
+//!   space, #1151): fly to within weapon range minus 50 of the point at combat
+//!   speed (stock), firing nothing, then stop; idle, the craft then fires at
+//!   what is in range. Measured on stock Armada II (it stopped at the distance an
+//!   attack on a unit stops at, and only then fired at an enemy it had passed
+//!   within range). A
+//!   craft that cannot attack drops the order. A stock artillery mount
+//!   continues to fire at a visible point while the order is active (static).
+//! - **Armada I point attacks.** Both orders can fire on enemies within range
+//!   during approach. The direct order stops at regular weapon range, less an
+//!   approach buffer measured from the craft's surface. The AI order can use
+//!   special weapon range and searches for enemies at arrival (static).
 //! - **Warp move.** `GO_WARP` asks for warp when the goal is more than 800
 //!   (`cfgTOO_CLOSE_TO_WARP`) away and then is a plain move; STA64 warps like an
 //!   attack approach does (aligned, above 0.9 of impulse speed, out at the
@@ -52,6 +67,7 @@
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
 mod guard;
+pub use guard::can_guard;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
@@ -80,6 +96,21 @@ fn too_close_to_warp(sim: &Sim) -> Fixed {
     sim.content.as_deref().map_or(sta_content::ApproachRules::DEFAULT_TOO_CLOSE_TO_WARP, |db| db.rules().approach().too_close_to_warp)
 }
 
+/// Armada I's tactical approach includes the special weapon group (static executable).
+fn a1_tactical_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3) -> bool {
+    let Some(def) = db.unit(unit.def) else { return true };
+    let regular = approach::attack_range(db, def).unwrap_or(Fixed::ZERO);
+    let special = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+        .filter(|weapon| weapon.base.special == Some(true) || crate::specials::is_special(weapon))
+        .map(|weapon| weapon.range).max().unwrap_or(Fixed::ZERO);
+    a1_point_distance(unit.pos, at, def.radius) <= regular.max(special) - Fixed::from_int(50)
+}
+
+fn a1_point_distance(from: Vec3, at: Vec3, radius: Fixed) -> Fixed {
+    let (x, y, z) = (at.x - from.x, at.y - from.y, at.z - from.z);
+    (x * x + y * y + z * z).sqrt() - radius
+}
+
 /// Scout cells and radius step.
 const CELL: i32 = 500;
 
@@ -96,6 +127,9 @@ pub enum Job {
     Warp,
     /// Appended (LUA-39): see [`guard`](self::guard).
     Guard { ward: EntityId },
+    /// Armada I Stand Down, until another task replaces it.
+    StandDown,
+    TacticalAttackPoint { at: Vec3 },
 }
 
 /// Every craft's scripted order, ascending id.
@@ -111,16 +145,42 @@ impl Scripted {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
     }
+    pub(crate) fn replace_actor(&mut self, old: EntityId, new: EntityId) {
+        if let Some(job) = self.rows.remove(old) {
+            self.rows.insert(new, job);
+        }
+        for (_, job) in self.rows.iter_mut() {
+            if let Job::Guard { ward } = job && *ward == old {
+                *ward = new;
+            }
+        }
+    }
     pub fn job(&self, id: EntityId) -> Option<&Job> {
         self.rows.get(id)
     }
     pub(crate) fn is_warp(&self, id: EntityId) -> bool {
         matches!(self.rows.get(id), Some(Job::Warp))
     }
-    /// The crafts that fire nothing this tick (scouts, a craft on its way to
-    /// an attack point).
+    pub(crate) fn stand_down(&mut self, id: EntityId) {
+        self.rows.insert(id, Job::StandDown);
+    }
+    /// Craft whose current task suppresses autonomous fire.
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
-        self.rows.iter().filter(|(_, j)| matches!(j, Job::Scout { .. } | Job::AttackPoint { .. })).map(|(id, _)| id).collect()
+        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::Scout { .. } | Job::StandDown).then_some(id)).collect()
+    }
+    /// Direct point attacks supply the position separately from entity targets.
+    pub(crate) fn attack_points(&self) -> Vec<(EntityId, Vec3)> {
+        self.rows.iter().filter_map(|(id, job)| match job {
+            Job::AttackPoint { at } => Some((id, *at)),
+            _ => None,
+        }).collect()
+    }
+    /// Every guard with its ward, ascending guard id.
+    pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
+        self.rows.iter().filter_map(|(id, j)| match j {
+            Job::Guard { ward } => Some((id, *ward)),
+            _ => None,
+        }).collect()
     }
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
         self.rows.iter().map(|(id, j)| (id, j.clone())).collect()
@@ -180,7 +240,12 @@ impl Scripted {
                     h.u64(5);
                     v3(h, at);
                 }
+                Job::TacticalAttackPoint { at } => {
+                    h.u64(9);
+                    v3(h, at);
+                }
                 Job::Warp => h.u64(6),
+                Job::StandDown => h.u64(8),
                 Job::Guard { ward } => {
                     h.u64(7);
                     h.u64(ward.0 as u64);
@@ -199,13 +264,16 @@ impl Sim {
     /// Drop the scripted orders of `ids` (a new ordinary order replaces them).
     /// Only crafts `player` may order lose theirs (any, for scripts and the bench).
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
-        if self.scripted.is_empty() {
+        let ramming = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+            && self.specials.has_fleet_ram();
+        if self.scripted.is_empty() && !ramming {
             return;
         }
         for &id in ids {
             if !self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
                 continue;
             }
+            if ramming { self.specials.cancel_fleet_ram(id); }
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);
             }
@@ -235,6 +303,7 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Guard { units, .. } => units,
             _ => return false,
@@ -242,6 +311,12 @@ impl Sim {
         let ids = self.scripted_takers(player, units);
         let ids = match order {
             Order::Guard { ward, .. } => self.guard_takers(player, ids, *ward),
+            // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
+            // what it was doing.
+            Order::AttackPoint { .. } | Order::TacticalAttackPoint { .. } => match self.content.clone() {
+                Some(db) => ids.into_iter().filter(|&id| crate::combat::weapons::takes_attack_order(&db, &self.units, player, id)).collect(),
+                None => ids,
+            },
             _ => ids,
         };
         if ids.is_empty() || matches!(order, Order::Patrol { points, .. } if points.is_empty()) {
@@ -302,10 +377,15 @@ impl Sim {
                     self.scripted.rows.insert(id, Job::AttackAny);
                 }
             }
-            Order::AttackPoint { at, .. } => {
+            Order::AttackPoint { at, .. } | Order::TacticalAttackPoint { at, .. } => {
+                let job = if matches!(order, Order::TacticalAttackPoint { .. }) {
+                    Job::TacticalAttackPoint { at: *at }
+                } else {
+                    Job::AttackPoint { at: *at }
+                };
                 for &id in &ids {
                     self.set_target(id, Some(*at));
-                    self.scripted.rows.insert(id, Job::AttackPoint { at: *at });
+                    self.scripted.rows.insert(id, job.clone());
                 }
             }
             // Not queued (the queued one was appended above): the course is replaced.
@@ -339,6 +419,9 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
+                if player.is_player() && self.armada1() {
+                    self.order_alert(player, &ids, crate::command::AlertState::Red);
+                }
                 for &id in &ids {
                     self.set_target(id, None);
                     self.scripted.rows.insert(id, Job::Guard { ward: *ward });
@@ -349,23 +432,28 @@ impl Sim {
         true
     }
 
+    pub(crate) fn replace_job_for_queued_move(&mut self, player: PlayerId, ids: &[EntityId]) {
+        if self.scripted.is_empty() { return; }
+        let replaced: Vec<_> = ids.iter().copied()
+            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)))
+            .collect();
+        self.clear_scripted(player, &replaced);
+    }
+
     /// A queued warp move appends: STA64's own rule (#1173). In the original a new move
     /// order replaces the course for warp and plain moves alike (read from the executable,
     /// static; not measured; one profile only).
     ///
     /// It is appended as a queued plain move is (`move_group`): a craft that is flying or
     /// attacking keeps what it is doing and its earlier legs and gets `to` as its last leg;
-    /// an idle craft starts for `to` at once. Nothing is cancelled, but a patrol, which
-    /// never ends, is replaced, as a queued plain move does.
+    /// an idle craft starts for `to` at once. A queued move replaces Patrol and Stand Down.
     ///
     /// Warp is a property of the craft's whole course ([`Job::Warp`] ends when no leg is
     /// left), not of one leg: from this order on the craft warps on every leg that is far
     /// and aligned enough, the ones queued before it included. A craft that has another
     /// scripted order keeps it and flies the appended leg as a plain one.
     fn append_warp_move(&mut self, player: PlayerId, ids: &[EntityId], to: Vec3) {
-        let patrols: Vec<EntityId> =
-            ids.iter().copied().filter(|id| matches!(self.scripted.job(*id), Some(Job::Patrol { .. }))).collect();
-        self.clear_scripted(player, &patrols);
+        self.replace_job_for_queued_move(player, ids);
         for &id in ids {
             // As every re-issued order: the stuck-order watch starts afresh, so what it
             // counted on the legs before cannot end the order and drop the new leg.
@@ -441,12 +529,14 @@ impl Sim {
         if self.scripted.is_empty() {
             return;
         }
+        let ids: Vec<EntityId> = self.scripted.rows.iter().filter_map(|(id, job)| (!matches!(job, Job::StandDown)).then_some(id)).collect();
+        if ids.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
+        let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let (players, rel) = (self.players.clone(), self.relations.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel);
         let seats = !self.players.is_empty();
-        let visibility = if seats { crate::sensors::compute(&self.units, Some(&db), dip, &self.specials, &self.subsystems, self.tick) } else { Vec::new() };
-        let ids: Vec<EntityId> = self.scripted.rows.iter().map(|(id, _)| id).collect();
+        let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
         for id in ids {
             let Some(u) = self.units.get(id) else {
                 self.scripted.remove(id);
@@ -456,6 +546,7 @@ impl Sim {
             let (pos, owner, has_target) = (u.pos, u.owner, u.target.is_some());
             let idle_course = self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
             match job {
+                Job::StandDown => {}
                 Job::Patrol { points, leg } => {
                     let n = points.len();
                     let attacking = self.weapons.attack_of(id).is_some();
@@ -477,28 +568,53 @@ impl Sim {
                         self.approach_warp.end(id);
                     }
                 }
+                Job::TacticalAttackPoint { at } if has_target && !a1_tactical_point_reached(&db, u, at) => {}
                 Job::AttackPoint { at } => {
-                    let reach = db.unit(u.def).and_then(|d| approach::attack_range(&db, d)).unwrap_or(Fixed::ZERO);
-                    if flat(pos, at) <= (reach - Fixed::from_int(50)).max(Fixed::ZERO) || !has_target {
+                    let Some(def) = db.unit(u.def) else {
                         self.set_target(id, None);
                         self.scripted.remove(id);
+                        continue;
+                    };
+                    // A direct ground attack approaches until a location mount can fire.
+                    let artillery_range = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+                        .filter(|weapon| crate::combat::weapons::regular_artillery(weapon))
+                        .map(|weapon| weapon.range).max();
+                    let reach = artillery_range.or_else(|| approach::attack_range(&db, def)).unwrap_or(Fixed::ZERO);
+                    let buffer = Fixed::from_int(50);
+                    let reached = if armada_one && artillery_range.is_none() {
+                        a1_point_distance(pos, at, def.radius) <= reach - buffer
+                    } else {
+                        flat(pos, at) <= (reach - buffer).max(Fixed::ZERO)
+                    };
+                    if reached || !has_target {
+                        self.set_target(id, None);
+                        // The native attack process keeps the firing task while a point is in artillery range.
+                        if artillery_range.is_none() || !reached {
+                            self.scripted.remove(id);
+                        }
                     }
                 }
-                Job::SearchAndDestroy | Job::AttackAny => {
+                Job::SearchAndDestroy | Job::AttackAny | Job::TacticalAttackPoint { .. } => {
                     let Some(def) = db.unit(u.def) else { continue };
                     let reach = def.sensor.max(approach::attack_range(&db, def).unwrap_or(Fixed::ZERO));
                     if !dip.is_seat(owner) {
                         continue;
                     }
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
-                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches));
+                    let derelicts = targeting::Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts);
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
                     let pick = current.or_else(|| targeting::best(&db, u, reach, self.units.iter().filter(|t| ok(t))).map(|t| t.id));
                     match pick {
-                        Some(t) => self.weapons.set_attack(id, t),
+                        Some(t) => {
+                            if matches!(job, Job::TacticalAttackPoint { .. }) {
+                                self.scripted.rows.insert(id, Job::AttackAny);
+                            }
+                            self.weapons.set_attack(id, t);
+                        }
                         None => {
                             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
-                            if matches!(job, Job::AttackAny) {
+                            if !matches!(job, Job::SearchAndDestroy) {
                                 self.set_target(id, None);
                                 self.scripted.remove(id);
                             } else if !has_target && let Some(p) = self.random_map_point(pos.y) {
@@ -554,6 +670,28 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Plans for the crafts flying to an attack point this tick (ascending id): at combat speed, on
+    /// content whose attack approach is capped at it from the start (`attack_combat_speed`). Measured on
+    /// stock Armada II: a destroyer ordered to attack open space flew there at its combat speed
+    /// without warping. INTERIM, not measured: a point beyond the warp distance is flown at combat
+    /// speed too.
+    pub(crate) fn attack_point_plans(&self) -> Vec<(EntityId, Plan)> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        if self.scripted.is_empty() || !db.features().attack_combat_speed {
+            return Vec::new();
+        }
+        self.scripted
+            .rows
+            .iter()
+            .filter(|(_, j)| matches!(j, Job::AttackPoint { .. }))
+            .filter_map(|(id, _)| {
+                let u = self.units.get(id)?;
+                let combat = u.stats.combat_speed;
+                (u.target.is_some() && u.kind == EntityKind::Craft && combat > Fixed::ZERO).then_some((id, Plan { cap: Some(combat), ..Plan::default() }))
+            })
+            .collect()
     }
 
     /// Plans for the warp moves of this tick (ascending id).

@@ -70,7 +70,56 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// alert rule changes.
 /// 37 appends `Edit::Wormhole`, tag 49, carries the map's wormhole partners in `MapDef`
 /// (`wormhole_links`) and uses snapshot format 64 for the Armada I wormhole links (#1480).
-pub const PROTOCOL_VERSION: u16 = 37;
+/// 38 carries the crew and hull a map stores for a placed unit in `MapDef`'s objects
+/// (`MapObject::initial`, #1484) and marks the Armada I derelict rule changes.
+/// 39 uses snapshot format 65 for the idle seats and marks the Armada I idle rule for computer
+/// seats and the hiding-nebula fire rule (#1483).
+/// 40 appends `Edit::Region`, tag 50, carries the map's nebula labels in `MapDef`
+/// (`region_labels`) and uses snapshot format 66 for the moved and removed nebulae (#1485).
+/// 42 marks the self-destruct shockwave rule change (#1475): a ring at twice the shockwave rate
+/// that hurts every tick with a falloff by distance. (41 is reserved for another change.)
+/// 43 uses snapshot format 69 for the Armada I wormhole transit (#1481) and marks its rule
+/// changes (craft fly through a gate over several seconds, followers and attackers go through
+/// after their leader or target, moves route through pairs).
+/// 46 uses snapshot format 71 for the latinum tally of cargo ships (#1445), which the digest
+/// covers. (44 and 45 are reserved for other changes.)
+/// 48 appends `Edit::Remove`, tag 51, a script's removal call, and puts the cause of a removal on
+/// `SimEvent::Destroyed` (#1433). (47 was set aside for another change.)
+/// 50 carries the map's Armada I asteroid belts in `MapDef` (`belt_paths`, `belts`) and uses snapshot
+/// format 72 for them (#1482).
+/// 51 marks the Armada I wormhole path rule changes (#1552: the dive keeps moving forward, a gate
+/// hangs below the combat area, the climb-out mirrors the nose the craft arrived with). (49 is another
+/// change's number.)
+/// 52 appends `Order::StopTransport`, Order tag 25, and marks the Armada I transporter rule changes
+/// (#1551).
+/// 53 uses snapshot format 73 and appends priority repair, attack patterns and resource exchange.
+/// 54 appends `Edit::ScriptPause`, tag 52, and uses snapshot format 74 for the script pause (#1576).
+/// 55 appends Stand Down, changes alpha combat rules and uses snapshot format 75.
+/// 56 uses snapshot format 76 for Fleet Operations experience and promotions.
+/// 57 uses snapshot format 77 for Fleet Operations carriers, yards, and cannon target history.
+/// 58 adds Fleet Operations gifts and a cease-fire edit, and uses snapshot format 78 for
+/// retained footprints, cease-fire timing, and replacement log identity.
+/// 59 uses snapshot format 79 for ammunition and resupply state, and adds custom fire-arc rules.
+/// 60 adds Armada II wormhole deletion and mission cleanup edits.
+/// 61 adds Armada II scripted cargo loading and wormhole expiry.
+/// 62 adds recorded mission presentation replies and queued wormhole exits.
+/// 63 adds Armada I scripted destruction, replacement and lights and Armada II cargo commands and trade display.
+/// 64 adds the Armada I tactical point attack.
+/// 65 adds stock team automatic special weapon policy and its snapshot state.
+/// 66 uses snapshot format 93 for Armada I hit location damage.
+/// 67 adds Armada II black-hole captures and uses snapshot format 94 for drift.
+/// 68 uses snapshot format 95 for stock anti-matter mine flight.
+/// 69 uses snapshot format 96 for stock gravity mines and hero destruction timing.
+/// 70 uses snapshot format 97 for stock destruction sequences.
+/// 71 matches Armada II's automatic special weapon scores for additional classes.
+/// 72 adds automatic target selection for a mining order with a null target.
+/// 73 uses snapshot format 98 for stock mine shield collision geometry.
+/// 74 uses snapshot format 99 for vertical stock torpedo flight.
+/// 75 integrates Armada I black-hole drift and uses the native capture radius.
+/// 76 applies stock Armada II planet and nebula cover to beams in flight.
+/// 77 uses snapshot format 100 for inexhaustible Armada I moons.
+/// 78 adds the Armada I dilithium team operations and uses snapshot format 101.
+pub const PROTOCOL_VERSION: u16 = 78;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1786,6 +1835,20 @@ mod tests {
         }
     }
 
+    /// `Edit::Region`, Edit tag 50 (protocol 40): the golden covers it.
+    fn region_sample(seq: u32) -> Command {
+        Command {
+            player: PlayerId::SCRIPT,
+            seq,
+            kind: CommandKind::Edit(Edit::Region(sta_sim::command::RegionEdit::Remove(7))),
+        }
+    }
+
+    /// `Edit::ScriptPause`, Edit tag 52 (protocol 54): the golden covers it.
+    fn script_pause_sample(seq: u32) -> Command {
+        Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::ScriptPause(true)) }
+    }
+
     /// `Order::Transport`, Order tag 18 (protocol 11): the golden covers it.
     fn transport_sample(player: u8, seq: u32) -> Command {
         Command {
@@ -1793,6 +1856,11 @@ mod tests {
             seq,
             kind: CommandKind::Order(Order::Transport { units: vec![EntityId(4)], target: EntityId(9), attack: false }),
         }
+    }
+
+    /// `Order::StopTransport`, Order tag 25 (protocol 52): the golden covers it.
+    fn stop_transport_sample(player: u8, seq: u32) -> Command {
+        Command { player: PlayerId(player), seq, kind: CommandKind::Order(Order::StopTransport { units: vec![EntityId(4)] }) }
     }
 
     /// `Order::Recrew`, Order tag 19 (protocol 12): the golden covers it.
@@ -1885,6 +1953,7 @@ mod tests {
                 transport_sample(2, 2),
                 recrew_sample(2, 3),
                 guard_sample(2, 4),
+                stop_transport_sample(2, 5),
                 edit(0),
                 text(PlayerId::SCRIPT.0, 1, ""),
                 team_pool_edit(2),
@@ -1894,6 +1963,16 @@ mod tests {
                 mission_switch_sample(6),
                 resource_grant_sample(7),
                 wormhole_sample(8),
+                region_sample(9),
+                script_pause_sample(10),
+                Command {
+                    player: PlayerId::SCRIPT,
+                    seq: 11,
+                    kind: CommandKind::Edit(Edit::SpecialWeaponPolicy(
+                        PlayerId(2),
+                        sta_sim::command::SpecialWeaponPolicy::Interval(sta_core::Fixed::from_int(3)),
+                    )),
+                },
             ],
             schedule: vec![
                 Scheduled {
@@ -2203,7 +2282,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 37);
+        assert_eq!(PROTOCOL_VERSION, 78);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2211,9 +2290,9 @@ mod tests {
         );
     }
 
-    /// Pinned with protocol 37 (#1480's wormhole links): the header carries the number,
+    /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 15875914408166272734;
+    const GOLDEN: u64 = 0xbfda_e473_c37f_60b8;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2243,6 +2322,7 @@ mod tests {
             (22, Order::Alert { units: vec![EntityId(4)], level: sta_sim::command::AlertState::Green }),
             (23, Order::Trade { units: vec![EntityId(4)], action: sta_sim::command::TradeAction::Destination(EntityId(9)) }),
             (24, Order::CancelBuild { builder: EntityId(5), slot: 1, job: sta_sim::command::BuildQueueId(11) }),
+            (25, Order::StopTransport { units: vec![EntityId(4)] }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

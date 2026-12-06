@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
-use sta_sim::command::{AlertState, CommandKind, Edit, Order};
+use sta_sim::command::{AlertState, CommandKind, Edit, Order, TradeAction, TradeResource};
 use sta_sim::view::{Relation, UnitView};
 
 use super::dll_objects;
@@ -61,6 +61,9 @@ const CMD_ATTACK: i64 = 6;
 const CMD_MINE: i64 = 21;
 const CMD_GUARD: i64 = 23;
 const CMD_BUILD: i64 = 25;
+const CMD_TRADE_SOURCE: i64 = 34;
+const CMD_TRADE_DESTINATION: i64 = 35;
+const CMD_TRADE_LOAD: i64 = 37;
 /// Highest `AiCommand` value.
 const CMD_LAST: i64 = 56;
 
@@ -313,23 +316,15 @@ pub(super) fn def(
             if let P::Handle(id) = v
                 && let Some(why) = dll_objects::token_problem(lua, id.0)
             {
+                if name == "GetImpulseSpeed" && dll_objects::pending_spawn(lua, id.0).is_some() {
+                    continue;
+                }
                 env.ctx.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
                 return Err(mlua::Error::runtime(format!("A2.{name}: {why} (handle {})", id.0)));
             }
         }
         f(lua, &env, overload, &values)
     })
-}
-
-/// A bound call with no seam: arguments are validated, then it raises and is counted.
-fn raising(
-    lua: &Lua,
-    env: &Env,
-    name: &'static str,
-    specs: &'static [&'static str],
-    why: &'static str,
-) -> mlua::Result<Function> {
-    def(lua, env, name, specs, move |_, e, _, _| Err(e.gap(name, why)))
 }
 
 pub(super) fn nothing() -> mlua::Result<Value> {
@@ -505,6 +500,18 @@ fn command_arg(name: &str, what: &P) -> mlua::Result<i64> {
     }
 }
 
+fn cargo_route(e: &Env, name: &str, ship: &UnitView, station: &UnitView, action: TradeAction) -> mlua::Result<Value> {
+    let valid = {
+        let c = e.ctx.borrow();
+        c.def(ship).is_some_and(|d| d.class.0 == "cargo_ship")
+            && c.def(station).is_some_and(|d| d.trade_station.is_some())
+    };
+    if valid {
+        e.order(name, ship.id, |units| Order::Trade { units, action })?;
+    }
+    nothing()
+}
+
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     let env = Env { ctx: ctx.clone() };
 
@@ -629,9 +636,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let from = e.ctx.borrow().placed(unit.id, unit.pos);
         let dir = (to.x - from.x, to.z - from.z);
         if dir == (Fixed::ZERO, Fixed::ZERO) {
-            // The engine builds a facing from a zero-length direction (not finite);
-            // STA64 keeps the facing and counts the call.
-            e.ctx.borrow_mut().unsupported("A2.PointAt: the unit is at the target (the engine's facing is not finite there)");
+            if ov == 0 {
+                // A unit at the path's point, as after `SetPosition` to the same path: the engine
+                // aims from the model's centre, which lies a little off the point, so the unit
+                // takes a facing along that offset and plays on (measured). STA64 has no model
+                // centre: the unit keeps its facing, and the call counts as carried out.
+                return nothing();
+            }
+            // Pointed at itself: the engine's facing and location are no longer finite there
+            // (measured); STA64 keeps the facing and counts the call.
+            e.ctx.borrow_mut().unsupported("A2.PointAt: the unit is pointed at itself (the engine's facing is not finite there)");
             return nothing();
         }
         let heading = dir;
@@ -669,8 +683,16 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // The unit's current impulse speed: what a call queued this tick set (or a team change or
     // cineractive end queued after it reset), else the view's override, else the class value;
     // 0 when the unit is not a live craft, as the engine answers.
-    table.set("GetImpulseSpeed", def(lua, &env, "GetImpulseSpeed", &["h"], |_, e, _, a| {
-        let Some(unit) = e.alive_craft(a[0].id()) else { return Ok(Value::Number(0.0)) };
+    table.set("GetImpulseSpeed", def(lua, &env, "GetImpulseSpeed", &["h"], |lua, e, _, a| {
+        let id = a[0].id();
+        let Some(unit) = e.alive_craft(id) else {
+            let pending = super::dll_objects::pending_spawn(lua, id.0);
+            let c = e.ctx.borrow();
+            let speed = pending.as_ref().and_then(|handle| c.def(&handle.hint))
+                .filter(|def| sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Craft)
+                .map_or(Fixed::ZERO, |def| def.movement.max_speed);
+            return Ok(Value::Number(f64::from(speed.to_f32())));
+        };
         let c = e.ctx.borrow();
         let Some(class) = c.def(&unit).map(|d| d.movement.max_speed) else {
             return Err(e.gap("GetImpulseSpeed", "the unit has no content definition"));
@@ -707,8 +729,23 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Queries.
     table.set("GetNearestEnemy", def(lua, &env, "GetNearestEnemy", &["hf"], |_, e, _, a| nearest_enemy(e, a))?)?;
     table.set("GetAttackLocation", def(lua, &env, "GetAttackLocation", &["hh"], |lua, e, _, a| attack_location(e, lua, a))?)?;
-    table.set("GetMainEnemyBaseLocation", raising(lua, &env, "GetMainEnemyBaseLocation", &["i"], "the AI team's strategic map (its main enemy base) is not in the world view")?)?;
-    table.set("AttackMainEnemyBase", raising(lua, &env, "AttackMainEnemyBase", &["hb"], "the AI team's strategic map (its main enemy base) is not in the world view")?)?;
+    table.set("GetMainEnemyBaseLocation", def(lua, &env, "GetMainEnemyBaseLocation", &["i"], |lua, e, _, a| {
+        let owner = e.team("GetMainEnemyBaseLocation", a[0].int())?;
+        let at = {
+            let c = e.ctx.borrow();
+            crate::api::strategic_base::main_enemy_base(&c, owner, false)
+        };
+        let Some(at) = at else { return Err(e.gap("GetMainEnemyBaseLocation", "no map bounds")); };
+        Ok(Value::Table(vector(lua, pos_f64(at))?))
+    })?)?;
+    table.set("AttackMainEnemyBase", def(lua, &env, "AttackMainEnemyBase", &["hb"], |_, e, _, a| {
+        let Some(unit) = e.alive_craft(a[0].id()) else { return nothing() };
+        let at = crate::api::strategic_base::main_enemy_base(&e.ctx.borrow(), unit.owner, false);
+        if let Some(at) = at {
+            e.order("AttackMainEnemyBase", unit.id, |units| Order::AttackPoint { units, at })?;
+        }
+        nothing()
+    })?)?;
     table.set("GetAllyStationAttacks", def(lua, &env, "GetAllyStationAttacks", &["ii"], |_, e, _, a| {
         Ok(Value::Integer(crate::api::alert::ally_attacks(&e.ctx.borrow(), a[0].int(), a[1].int(), true)))
     })?)?;
@@ -758,6 +795,10 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             CMD_MINE => {
                 e.order("SetCommandWhatWhoVO", unit.id, |units| Order::Mine { units, node: target.id })?;
             }
+            CMD_TRADE_SOURCE | CMD_TRADE_DESTINATION => {
+                let action = if what == CMD_TRADE_SOURCE { TradeAction::Source(target.id) } else { TradeAction::Destination(target.id) };
+                return cargo_route(e, "SetCommandWhatWhoVO", &unit, &target, action);
+            }
             other => {
                 let why = format!("{} toward an object has no order in the sim seam", command_name(other));
                 return Err(e.gap("SetCommandWhatWhoVO", &why));
@@ -767,11 +808,14 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     })?)?;
     table.set("SetCommandWhatWhoParamVO", def(lua, &env, "SetCommandWhatWhoParamVO", &["hihib"], |_, e, _, a| {
         let what = command_arg("SetCommandWhatWhoParamVO", &a[1])?;
-        if e.alive(a[0].id()).is_none() || e.alive(a[2].id()).is_none() {
-            return nothing();
-        }
+        let (Some(unit), Some(target)) = (e.alive(a[0].id()), e.alive(a[2].id())) else { return nothing() };
         if what == CMD_GUARD {
-            return guard(e, "SetCommandWhatWhoParamVO", a[0].id(), a[2].id());
+            return guard(e, "SetCommandWhatWhoParamVO", unit.id, target.id);
+        }
+        if what == CMD_TRADE_LOAD {
+            let Some(resource) = i32::try_from(a[3].int()).ok().and_then(TradeResource::from_native) else { return nothing() };
+            let action = TradeAction::LoadAt { station: target.id, resource };
+            return cargo_route(e, "SetCommandWhatWhoParamVO", &unit, &target, action);
         }
         let why = format!("{} with a parameter has no order in the sim seam", command_name(what));
         Err(e.gap("SetCommandWhatWhoParamVO", &why))

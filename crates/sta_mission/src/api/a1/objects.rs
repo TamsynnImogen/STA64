@@ -1,23 +1,20 @@
-//! Armada I object calls: handles, queries over the mission view, counts and
-//! nearest searches, shields, switches, flags and creation.
+//! Armada I object calls: handles, queries over the mission view, counts,
+//! shields, switches, flags and creation (the proximity searches are in
+//! `proximity.rs`).
 //!
-//! Argument meanings that are not evidence-backed (the extra `int` of the
-//! nearest searches, the `bool` of `RemoveAllCraft`, the team-or-relation
-//! reading of the third argument of the `...Near...` searches) are taken as
-//! documented in each function's comment and listed in README.md as not
-//! measured.
+//! The `bool` of `CountVisibleUnits` is documented as unmeasured in README.md.
 
 use mlua::{Lua, Table, Value};
-use sta_core::{EntityId, Fixed};
-use sta_sim::command::{AlertState, Edit, Subsystem};
+use sta_core::{EntityId, Fixed, Vec3};
+use sta_sim::command::{AlertState, Edit, RegionEdit, Subsystem};
 use sta_sim::present::Presentation;
-use sta_sim::view::{Relation, UnitView};
+use sta_sim::view::UnitView;
 
-use super::{A, Env, Flag, TOKEN_BASE, alias, def};
-use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, dist, pos_f64, vector};
+use super::{A, Env, Flag, TOKEN_BASE, alias, def, regions};
+use crate::api::{ABSENT_AMOUNT, Ctx, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, dist, pos_f64, vector};
 
 pub(super) use crate::api::search::stem;
-use crate::api::search::{Query, near, odf_ok};
+use crate::api::search::{Query, Seen, near, odf_ok};
 
 /// The ODF filter of an argument: nil or empty matches every unit.
 fn filter(a: &A) -> Option<&str> {
@@ -25,11 +22,6 @@ fn filter(a: &A) -> Option<&str> {
         A::Str(s) => Some(s),
         _ => None,
     }
-}
-
-/// The A2 station classification; its errors (unclassified class) propagate.
-fn station(is_station: &mlua::Function, id: EntityId) -> mlua::Result<bool> {
-    is_station.call::<bool>(i64::from(id.0)).map_err(super::rename_error)
 }
 
 fn handle_value(id: Option<EntityId>) -> Value {
@@ -44,31 +36,48 @@ fn shield_fraction(unit: &UnitView) -> f64 {
     if max > 0.0 { now / max } else { 0.0 }
 }
 
+fn object_location(c: &crate::api::Ctx, id: EntityId) -> Option<Vec3> {
+    c.alive(id).map(|unit| unit.pos).or_else(|| regions::location(c, id))
+}
+
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
-    // The same operation as the A2 binding.
     // The original removes silently (see `replace_object`): the call is listed as a scripted removal.
-    let remove = alias(lua, env, a2, "RemoveObject")?;
-    let env_remove = env.clone();
-    table.set(
-        "RemoveObject",
-        lua.create_function(move |_, args: mlua::MultiValue| {
-            let id = match args.front() {
-                Some(Value::Integer(n)) => u32::try_from(*n).ok().map(|raw| env_remove.token(raw).and_then(Result::ok).unwrap_or(EntityId(raw))),
-                _ => None,
-            };
-            let out: mlua::MultiValue = remove.call(args)?;
-            if let Some(id) = id {
-                crate::api::spawn::note_removed(&mut env_remove.ctx.borrow_mut(), id);
+    // A handle naming nothing live is a no-op (read from the executable, static; measured on the
+    // original for 0); a nebula's handle removes the nebula (#1485).
+    table.set("RemoveObject", def(lua, env, "RemoveObject", &["h"], |_, e, _, a| {
+        let id = a[0].id();
+        if let Some(region) = regions::index(id) {
+            if regions::editable(&e.ctx.borrow(), id, region) {
+                e.edit("RemoveObject", Edit::Region(RegionEdit::Remove(region)))?;
             }
-            Ok(out)
-        })?,
-    )?;
+            return Ok(Value::Nil);
+        }
+        if e.ctx.borrow().alive(id).is_none() {
+            e.ctx.borrow().dead_handle("A1", "RemoveObject", id)?;
+            return Ok(Value::Nil);
+        }
+        e.edit("RemoveObject", Edit::Remove(id))?;
+        crate::api::spawn::note_removed(&mut e.ctx.borrow_mut(), id);
+        Ok(Value::Nil)
+    })?)?;
     table.set("CraftCannotDie", alias(lua, env, a2, "CraftCannotDie")?)?;
-    table.set("IsAlive", alias(lua, env, a2, "IsAlive")?)?;
     table.set("IsCompromised", alias(lua, env, a2, "IsCompromised")?)?;
     table.set("IsDerelict", alias(lua, env, a2, "IsDerelict")?)?;
-    table.set("Exists", alias(lua, env, a2, "Exists")?)?;
-    table.set("DoesNotExist", alias(lua, env, a2, "DoesNotExist")?)?;
+    // A nebula's handle exists until the nebula is removed (#1485).
+    for (name, there) in [("IsAlive", true), ("Exists", true), ("DoesNotExist", false)] {
+        let unit = alias(lua, env, a2, name)?;
+        let env_exists = env.clone();
+        table.set(name, lua.create_function(move |_, args: mlua::MultiValue| {
+            let region = match args.front() {
+                Some(Value::Integer(n)) if args.len() == 1 => u32::try_from(*n).ok().and_then(|raw| regions::present(&env_exists.ctx.borrow(), EntityId(raw))),
+                _ => None,
+            };
+            match region {
+                Some(present) => Ok(mlua::MultiValue::from_vec(vec![Value::Boolean(present == there)])),
+                None => unit.call::<mlua::MultiValue>(args),
+            }
+        })?)?;
+    }
     table.set("Cloak", alias(lua, env, a2, "Cloak")?)?;
     table.set("Decloak", alias(lua, env, a2, "Decloak")?)?;
     // No separate immediate-cloak seam: the same cloak order.
@@ -76,7 +85,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("DisableWeapons", alias(lua, env, a2, "DisableWeapons")?)?;
     table.set("DisableEngines", alias(lua, env, a2, "DisableEngines")?)?;
     table.set("SetSpecialEnergy", alias(lua, env, a2, "SetSpecialEnergy")?)?;
-    table.set("IsVisibleToTeam", alias(lua, env, a2, "IsVisibleToTeam")?)?;
+    // The allied view: Armada I's own rule is not established (its executable is not read).
+    let shared = lua.create_table()?;
+    shared.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::sees)?)?;
+    table.set("IsVisibleToTeam", alias(lua, env, &shared, "IsVisibleToTeam")?)?;
     table.set("UnderAttack", alias(lua, env, a2, "UnderAttack")?)?;
     for name in ["IsRedAlert", "IsYellowAlert", "IsGreenAlert"] {
         table.set(name, alias(lua, env, a2, name)?)?;
@@ -85,14 +97,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("GetHandle", def(lua, env, "GetHandle", &["s"], |_, e, _, a| {
         let mut c = e.ctx.borrow_mut();
         let wanted = a[0].text();
-        let id = c
-            .labels
-            .iter()
-            .find(|(_, l)| l.as_str() == wanted)
-            .or_else(|| c.labels.iter().find(|(_, l)| l.eq_ignore_ascii_case(wanted)))
-            .map(|(id, _)| *id);
+        // The original compares labels exactly, case included, and takes the first match of its one
+        // object list (read from the executable, static); here the units come first, then the map's
+        // nebulae in map order (#1485).
+        let id = c.labels.iter().find(|(_, l)| l.as_str() == wanted).map(|(id, _)| *id).or_else(|| regions::find(&c, wanted));
         // LUA-25: a label the map has and the load did not create is a handle gap.
-        let id = id.or_else(|| c.note_unresolved_label("A1", wanted, true));
+        let id = id.or_else(|| c.note_unresolved_label("A1", wanted));
         Ok(handle_value(id))
     })?)?;
 
@@ -126,8 +136,8 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let p = if ov == 0 {
             // A handle naming nothing live: the engine's constant zero vector (LUA-21).
             let c = e.ctx.borrow();
-            match c.alive(a[0].id()) {
-                Some(u) => u.pos,
+            match object_location(&c, a[0].id()) {
+                Some(p) => p,
                 None => {
                     c.dead_handle("A1", "GetLocation", a[0].id())?;
                     return Ok(Value::Table(vector(lua, ABSENT_PATH_LOCATION)?));
@@ -148,10 +158,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         // An object naming nothing live, on either side: the engine answers 1e30 (LUA-21).
         // Both handles are judged, first then second, before answering: a pending token or a
         // tainted handle in either slot is raised on or noted.
-        let from = e.ctx.borrow().alive(a[0].id()).map(|u| pos_f64(u.pos));
+        let from = object_location(&e.ctx.borrow(), a[0].id()).map(pos_f64);
         let to = if ov == 0 {
-            let to = e.ctx.borrow().alive(a[1].id()).map(|u| pos_f64(u.pos));
             let c = e.ctx.borrow();
+            let to = object_location(&c, a[1].id()).map(pos_f64);
             if from.is_none() {
                 c.dead_handle("A1", "GetDistance", a[0].id())?;
             }
@@ -210,129 +220,27 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Integer(n as i64))
     })?)?;
 
-    // `CountUnitsNearObject(object, radius, team, odf)`; the third argument is
-    // read as a team (-1: any), as in CountUnits (not measured). The centre
-    // object itself is not counted.
-    table.set("CountUnitsNearObject", def(lua, env, "CountUnitsNearObject", &["hfiS"], |_, e, _, a| {
-        let owner = e.team_filter("CountUnitsNearObject", a[2].int())?;
-        let centre = e.unit("CountUnitsNearObject", a[0].id())?;
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(centre.pos), radius: a[1].num(), owner, odf: filter(&a[3]), exclude: centre.id, seen_by: None, unfinished_named: false };
-        Ok(Value::Integer(near(&c, &q).len() as i64))
-    })?)?;
-
-    // `CountUnitsNearPoint(path, radius, team, odf, int)`: around the path's
-    // first point; the trailing int is not measured and ignored.
-    table.set("CountUnitsNearPoint", def(lua, env, "CountUnitsNearPoint", &["sfiSi"], |lua, e, _, a| {
-        let owner = e.team_filter("CountUnitsNearPoint", a[2].int())?;
-        let point = e.path_point(lua, "CountUnitsNearPoint", a[0].text(), 0)?;
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(point), radius: a[1].num(), owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: None, unfinished_named: false };
-        Ok(Value::Integer(near(&c, &q).len() as i64))
-    })?)?;
-
     // `CountVisibleUnits(observer, team, bool, odf)`: units of `team` that
     // `observer` can see; the bool is not measured and ignored.
     table.set("CountVisibleUnits", def(lua, env, "CountVisibleUnits", &["iibS"], |_, e, _, a| {
         let observer = e.team("CountVisibleUnits", a[0].int())?;
         let owner = e.team_filter("CountVisibleUnits", a[1].int())?;
         let c = e.ctx.borrow();
-        let q = Query { center: (0.0, 0.0, 0.0), radius: f64::INFINITY, owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: Some(observer), unfinished_named: false };
+        let q = Query { center: (0.0, 0.0, 0.0), radius: f64::INFINITY, owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: Some(Seen::Shared(observer)), unfinished_named: false };
         Ok(Value::Integer(near(&c, &q).len() as i64))
     })?)?;
 
-    // Units near the object that its owner can see (reading not measured).
-    table.set("CountVisibleUnitsNearObject", def(lua, env, "CountVisibleUnitsNearObject", &["hfibS"], |_, e, _, a| {
-        let owner = e.team_filter("CountVisibleUnitsNearObject", a[2].int())?;
-        let centre = e.unit("CountVisibleUnitsNearObject", a[0].id())?;
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(centre.pos), radius: a[1].num(), owner, odf: filter(&a[4]), exclude: centre.id, seen_by: Some(centre.owner), unfinished_named: false };
-        Ok(Value::Integer(near(&c, &q).len() as i64))
-    })?)?;
-
-    // `GetNearestEnemy(object, radius)`: nearest live unit whose owner is an
-    // enemy of the object's owner; 0 when none.
-    table.set("GetNearestEnemy", def(lua, env, "GetNearestEnemy", &["hf"], |_, e, _, a| {
-        let me = e.unit("GetNearestEnemy", a[0].id())?;
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(me.pos), radius: a[1].num(), owner: None, odf: None, exclude: me.id, seen_by: None, unfinished_named: false };
-        let found = near(&c, &q).into_iter().find(|u| c.relation(me.owner, u.owner) == Relation::Enemy);
-        Ok(handle_value(found.map(|u| u.id)))
-    })?)?;
-
-    // `GetNearestStarbase(object, team)`: nearest live station of `team`
-    // (-1: any), by the A2 station classification; the second argument's
-    // reading as a team is not measured.
-    let is_station: mlua::Function = a2.get("IsStation")?;
-    let is_station_all = is_station.clone();
-    table.set("GetNearestStarbase", def(lua, env, "GetNearestStarbase", &["hi"], move |_, e, _, a| {
-        let me = e.unit("GetNearestStarbase", a[0].id())?;
-        let owner = e.team_filter("GetNearestStarbase", a[1].int())?;
-        let candidates: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-                let q = Query { center: pos_f64(me.pos), radius: f64::INFINITY, owner, odf: None, exclude: me.id, seen_by: None, unfinished_named: false };
-            near(&c, &q).into_iter().map(|u| u.id).collect()
-        };
-        for id in candidates {
-            if station(&is_station, id)? {
-                return Ok(handle_value(Some(id)));
-            }
-        }
-        Ok(handle_value(None))
-    })?)?;
-
-    // `GetNearestObjectNearMe(object, radius, team, odf, int, bool)`. The int
-    // (always -1 in the stock DLLs) and the bool (always false) are not measured.
-    table.set("GetNearestObjectNearMe", def(lua, env, "GetNearestObjectNearMe", &["hfiSib"], |_, e, _, a| {
-        let owner = e.team_filter("GetNearestObjectNearMe", a[2].int())?;
-        let me = e.unit("GetNearestObjectNearMe", a[0].id())?;
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(me.pos), radius: a[1].num(), owner, odf: filter(&a[3]), exclude: me.id, seen_by: None, unfinished_named: false };
-        Ok(handle_value(near(&c, &q).first().map(|u| u.id)))
-    })?)?;
-
-    table.set("GetNearestObjectNearPosition", def(lua, env, "GetNearestObjectNearPosition", &["vfiSibi"], |_, e, _, a| {
-        let owner = e.team_filter("GetNearestObjectNearPosition", a[2].int())?;
-        let A::Vec(p) = &a[0] else { unreachable!("spec v") };
-        let c = e.ctx.borrow();
-        let q = Query { center: pos_f64(*p), radius: a[1].num(), owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: None, unfinished_named: false };
-        Ok(handle_value(near(&c, &q).first().map(|u| u.id)))
-    })?)?;
+    super::proximity::install(lua, env, a2, table)?;
 
     table.set("RemoveAllObjects", def(lua, env, "RemoveAllObjects", &[""], |_, e, _, _| {
-        let ids: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-            c.view.units.iter().filter(|u| c.alive(u.id).is_some()).map(|u| u.id).collect()
-        };
-        for id in ids {
-            e.edit("RemoveAllObjects", Edit::Kill(id))?;
-        }
+        e.edit("RemoveAllObjects", Edit::RemoveAllObjects)?;
         Ok(Value::Nil)
     })?)?;
 
-    // `RemoveAllCraft(bool, team)`: every live non-station unit of `team`
-    // (-1: any). The bool is not measured and ignored.
-    table.set("RemoveAllCraft", def(lua, env, "RemoveAllCraft", &["bi"], move |_, e, _, a| {
+    // The first argument includes classes marked is_starbase (read from the executable, static).
+    table.set("RemoveAllCraft", def(lua, env, "RemoveAllCraft", &["bi"], |_, e, _, a| {
         let owner = e.team_filter("RemoveAllCraft", a[1].int())?;
-        let candidates: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-            c.view
-                .units
-                .iter()
-                .filter(|u| c.alive(u.id).is_some() && owner.is_none_or(|o| u.owner == o))
-                .map(|u| u.id)
-                .collect()
-        };
-        // Craft are what is not a station, by the same classification as GetNearestStarbase.
-        let mut ids = Vec::new();
-        for id in candidates {
-            if !station(&is_station_all, id)? {
-                ids.push(id);
-            }
-        }
-        for id in ids {
-            e.edit("RemoveAllCraft", Edit::Kill(id))?;
-        }
+        e.edit("RemoveAllCraft", Edit::RemoveAllCraft { include_starbases: a[0].boolean(), owner })?;
         Ok(Value::Nil)
     })?)?;
 
@@ -384,7 +292,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                 .as_ref()
                 .and_then(|db| db.key(stem(odf)))
                 .ok_or_else(|| mlua::Error::runtime(format!("A1.BuildObject: unknown ODF '{odf}'")))?;
-            crate::api::spawn::queue_spawn(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
+            crate::api::spawn::queue_spawn_any_class(&mut c, key, owner, pos).map_err(mlua::Error::runtime)?
         };
         let crate::api::entity_ref::EntityRef::Spawn(spawn) = handle else {
             return Err(mlua::Error::runtime("A1.BuildObject: spawn was not queued"));
@@ -402,7 +310,9 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // 0x20 and 0x400; their meaning is not measured) and have no effect.
     table.set("CreateSpecialFlag", def(lua, env, "CreateSpecialFlag", &["hs"], |_, e, _, a| {
         let id = a[0].id();
-        e.unit("CreateSpecialFlag", id)?;
+        if !flag_destination(&e.ctx.borrow(), id) {
+            return Ok(Value::Integer(0));
+        }
         let mut st = e.st.borrow_mut();
         st.next_flag += 1;
         let flag = st.next_flag;
@@ -411,48 +321,77 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
     table.set("RestrictSpecialFlag", def(lua, env, "RestrictSpecialFlag", &["ii", "iii"], |_, e, _, a| {
         let mut st = e.st.borrow_mut();
-        let flag = st.flags.get_mut(&(a[0].int() as u32)).ok_or_else(|| mlua::Error::runtime("A1.RestrictSpecialFlag: unknown flag"))?;
-        flag.restrictions |= a[1].int();
+        if let Some(flag) = flag_mut(&mut st, a[0].int()) {
+            flag.restrictions |= a[1].int();
+        }
         Ok(Value::Nil)
     })?)?;
     table.set("ClearRestrictions", def(lua, env, "ClearRestrictions", &["i"], |_, e, _, a| {
         let mut st = e.st.borrow_mut();
-        let flag = st.flags.get_mut(&(a[0].int() as u32)).ok_or_else(|| mlua::Error::runtime("A1.ClearRestrictions: unknown flag"))?;
-        flag.restrictions = 0;
+        if let Some(flag) = flag_mut(&mut st, a[0].int()) {
+            flag.restrictions = 0;
+        }
         Ok(Value::Nil)
     })?)?;
-    // The unit carrying the flag, and the owners of that unit.
+    // The original uses null handles and team -1 for an unassigned flag.
     table.set("GetLocationOfFlag", def(lua, env, "GetLocationOfFlag", &["i"], |_, e, _, a| {
-        let unit = e.st.borrow().flags.get(&(a[0].int() as u32)).map(|f| f.unit)
-            .ok_or_else(|| mlua::Error::runtime("A1.GetLocationOfFlag: unknown flag"))?;
-        e.unit("GetLocationOfFlag", unit)?;
-        Ok(handle_value(Some(unit)))
+        let unit = flag_carrier(e, a[0].int()).filter(|&id| e.ctx.borrow().unit(id).is_some());
+        Ok(handle_value(unit))
     })?)?;
-    table.set("GetRealTeamOfFlag", def(lua, env, "GetRealTeamOfFlag", &["i"], |_, e, _, a| flag_team(e, "GetRealTeamOfFlag", a[0].int(), false))?)?;
-    table.set("GetPercievedTeamOfFlag", def(lua, env, "GetPercievedTeamOfFlag", &["i"], |_, e, _, a| flag_team(e, "GetPercievedTeamOfFlag", a[0].int(), true))?)?;
+    table.set("GetRealTeamOfFlag", def(lua, env, "GetRealTeamOfFlag", &["i"], |_, e, _, a| Ok(flag_team(e, a[0].int(), false)))?)?;
+    table.set("GetPercievedTeamOfFlag", def(lua, env, "GetPercievedTeamOfFlag", &["i"], |_, e, _, a| Ok(flag_team(e, a[0].int(), true)))?)?;
+    table.set("IsRaceOfFlag", def(lua, env, "IsRaceOfFlag", &["is"], |_, e, _, a| {
+        let c = e.ctx.borrow();
+        let matches = flag_carrier(e, a[0].int()).and_then(|id| c.unit(id)).is_some_and(|u| {
+            c.view.attrs.races.binary_search_by_key(&u.id, |(id, _)| *id).ok()
+                .map(|i| c.view.attrs.races[i].1.as_str())
+                .or_else(|| c.def(u).map(|def| def.race.as_str())) == Some(a[1].text())
+        });
+        Ok(Value::Boolean(matches))
+    })?)?;
+    table.set("TransferFlag", def(lua, env, "TransferFlag", &["ih"], |_, e, _, a| {
+        let to = a[1].id();
+        let c = e.ctx.borrow();
+        if flag_destination(&c, to)
+            && let Some(flag) = flag_mut(&mut e.st.borrow_mut(), a[0].int())
+            && c.unit(flag.unit).is_some()
+        {
+            flag.unit = to;
+        }
+        Ok(Value::Nil)
+    })?)?;
     Ok(())
 }
 
-fn flag_team(e: &Env, name: &str, flag: i64, perceived: bool) -> mlua::Result<Value> {
-    let unit = e
-        .st
-        .borrow()
-        .flags
-        .get(&(flag as u32))
-        .map(|f| f.unit)
-        .ok_or_else(|| mlua::Error::runtime(format!("A1.{name}: unknown flag")))?;
+fn flag_mut(state: &mut super::State, id: i64) -> Option<&mut Flag> {
+    state.flags.get_mut(&u32::try_from(id).ok()?)
+}
+
+fn flag_carrier(e: &Env, id: i64) -> Option<EntityId> {
+    e.st.borrow().flags.get(&u32::try_from(id).ok()?).map(|flag| flag.unit)
+}
+
+fn flag_destination(c: &Ctx, id: EntityId) -> bool {
+    use sta_sim::world::EntityKind;
+    c.alive(id).is_some_and(|u| {
+        c.def(u).is_none_or(|def| matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station))
+    }) && !crate::api::special_forces::removed_this_tick(c, id)
+}
+
+fn flag_team(e: &Env, flag: i64, perceived: bool) -> Value {
     let c = e.ctx.borrow();
-    c.alive(unit)
-        .and_then(|u| if perceived { c.view.perceived_owner(unit) } else { Some(u.owner) })
-        .and_then(|owner| c.player_numbering.encode(owner))
-        .map(|n| Value::Integer(i64::from(n)))
-        .ok_or_else(|| mlua::Error::runtime(format!("A1.{name}: the flag's unit is not alive")))
+    let team = flag_carrier(e, flag).and_then(|id| c.unit(id))
+        .and_then(|u| if perceived { c.view.perceived_owner(u.id) } else { Some(u.owner) })
+        .and_then(|owner| c.player_numbering.encode(owner));
+    Value::Integer(team.map_or(-1, i64::from))
 }
 
 fn alert(lua: &Lua, env: &Env, name: &'static str, state: AlertState) -> mlua::Result<mlua::Function> {
     def(lua, env, name, &["h"], move |_, e, _, a| {
         let id = a[0].id();
-        e.unit(name, id)?;
+        if e.ordered(name, id)?.is_none() {
+            return Ok(Value::Nil);
+        }
         // Only a craft or station holds an alert (the sim rejects the rest).
         if crate::api::alert::holds_alert(&e.ctx.borrow(), id) {
             e.edit(name, Edit::Alert(id, state))?;

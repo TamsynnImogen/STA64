@@ -1,0 +1,85 @@
+//! The planner's mutable state at the end of a tick. Setup and preset tuning
+//! are rebuilt by the registry before the save is restored.
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey,
+    Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
+};
+
+const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct State {
+    rng: u64,
+    seq: u32,
+    sent: BTreeMap<u32, Sent>,
+    queued: BTreeMap<EntityId, Vec<(u32, ContentKey)>>,
+    rig_jobs: BTreeMap<EntityId, (ContentKey, Tick, Vec3)>,
+    sites_used: usize,
+    orders: BTreeMap<EntityId, OrderKey>,
+    nodes: BTreeMap<EntityId, (Vec3, u8)>,
+    mining: BTreeMap<EntityId, EntityId>,
+    waves: Vec<Wave>,
+    wave_size: usize,
+    next_wave: usize,
+    pd_attacked: BTreeMap<EntityId, (Tick, EntityId)>,
+    pd_on: BTreeSet<EntityId>,
+    distress: Option<distress::Distress>,
+}
+
+impl Controller for SkirmishController {
+    fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
+        self.think_as(view, events, out, Think::Full);
+    }
+
+    fn save_state(&self) -> Option<ControllerState> {
+        let state = State {
+            rng: self.rng,
+            seq: self.seq,
+            sent: self.sent.clone(),
+            queued: self.queued.clone(),
+            rig_jobs: self.rig_jobs.clone(),
+            sites_used: self.sites_used,
+            orders: self.orders.clone(),
+            nodes: self.nodes.clone(),
+            mining: self.mining.clone(),
+            waves: self.waves.clone(),
+            wave_size: self.wave_size,
+            next_wave: self.next_wave,
+            pd_attacked: self.pd_attacked.clone(),
+            pd_on: self.pd_on.clone(),
+            distress: self.distress.clone(),
+        };
+        let data = postcard::to_allocvec(&state).ok()?;
+        Some(ControllerState { version: VERSION, data })
+    }
+
+    fn restore_state(&mut self, stored: &ControllerState) -> Result<(), String> {
+        if stored.version != VERSION {
+            return Err(format!("skirmish AI state version {} is unsupported", stored.version));
+        }
+        let (state, tail): (State, _) = postcard::take_from_bytes(&stored.data)
+            .map_err(|err| format!("invalid skirmish AI state: {err}"))?;
+        if !tail.is_empty() || state.next_wave == 0 || state.next_wave > state.wave_size {
+            return Err("invalid skirmish AI state".into());
+        }
+        self.rng = state.rng;
+        self.seq = state.seq;
+        self.sent = state.sent;
+        self.queued = state.queued;
+        self.rig_jobs = state.rig_jobs;
+        self.sites_used = state.sites_used;
+        self.orders = state.orders;
+        self.nodes = state.nodes;
+        self.mining = state.mining;
+        self.waves = state.waves;
+        self.wave_size = state.wave_size;
+        self.next_wave = state.next_wave;
+        self.pd_attacked = state.pd_attacked;
+        self.pd_on = state.pd_on;
+        self.distress = state.distress;
+        Ok(())
+    }
+}

@@ -7,13 +7,11 @@
 //! through the sim's command queue, so the handle is a pending token until the
 //! spawn receipt one tick later. As for `A2` (see `a2/dll_objects.rs`), a void
 //! order, setter or camera call named in [`HELD`] that is given a still-pending
-//! token is held and replayed, in call order, by the first `A1` call after the
+//! token is held and replayed, in call order, when the host delivers the
 //! receipt; a failed spawn drops it. While anything is held, later calls of that list
 //! (and cineractive start/end/offset) are held behind it, so the order of the script's
-//! calls is kept. Queries still raise until the receipt is in. The replay runs on the
-//! next `A1` call: converted scripts make one every tick (their rule conditions poll), so
-//! in practice it is one tick late; a script that makes no further `A1` call never
-//! releases what is held. Argument errors of a held call show in `unsupported()` when it
+//! calls is kept. Queries still raise until the receipt is in.
+//! Argument errors of a held call show in `unsupported()` when it
 //! is replayed, not at the call site.
 
 use std::cell::RefCell;
@@ -25,12 +23,12 @@ use super::Env;
 use crate::api::special_forces;
 use crate::api::entity_ref::SpawnStatus;
 
-/// Void calls whose first argument is an object, held while it is a pending spawn.
+/// Void calls taking object arguments, held while an object is a pending spawn.
 const HELD: &[&str] = &[
     "AI_Attack",
     "AddTransporterEffect",
-    "AllowMultipleSpecialWeaponFire",
     "Attack",
+    "AttackMainEnemyBase",
     "CineractiveShot",
     "Cloak",
     "CraftCannotDie",
@@ -62,6 +60,7 @@ const HELD: &[&str] = &[
     "SetGreenAlert",
     "SetPosition",
     "SetRace",
+    "SetRealTeam",
     "SetRedAlert",
     "SetShieldPercent",
     "SetSpecialForcesFlag",
@@ -70,14 +69,11 @@ const HELD: &[&str] = &[
     "SetYellowAlert",
     "Special_Attack",
     "Stop",
+    "TransferFlag",
 ];
 
 /// Gated calls that `A1` takes from the `A2` binding, which gates them itself.
-const ALIASED: &[&str] = &["AI_Attack", "Cloak", "Decloak", "ImmediateCloak"];
-
-/// Gated calls whose A1 version is not a per-craft order: `AttackMainEnemyBase(team, bool)` takes a
-/// team number first (A2's `AttackMainEnemyBase(craft, bool)` stays gated in the A2 binding).
-const A1_UNGATED: &[&str] = &["AttackMainEnemyBase"];
+const ALIASED: &[&str] = &["Cloak", "Decloak", "ImmediateCloak"];
 
 /// Calls that keep their place behind held calls: while anything is held, these are held
 /// too, so a later order or the end of a cineractive does not overtake an earlier held call.
@@ -114,7 +110,19 @@ struct Held {
     args: Vec<Value>,
 }
 
-fn replay(env: &Env, held: &Rc<RefCell<Vec<Held>>>) {
+struct HoldQueue {
+    env: Env,
+    calls: RefCell<Vec<Held>>,
+}
+
+pub(in crate::api) fn replay_spawn_orders(lua: &Lua) {
+    let queue = lua.app_data_ref::<Rc<HoldQueue>>().map(|queue| queue.clone());
+    if let Some(queue) = queue {
+        replay(&queue.env, &queue.calls);
+    }
+}
+
+fn replay(env: &Env, held: &RefCell<Vec<Held>>) {
     if held.borrow().is_empty() {
         return;
     }
@@ -140,7 +148,8 @@ fn replay(env: &Env, held: &Rc<RefCell<Vec<Held>>>) {
 
 /// Wrap every function of the `A1` table (after all modules installed it).
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
-    let held: Rc<RefCell<Vec<Held>>> = Rc::default();
+    let held = Rc::new(HoldQueue { env: env.clone(), calls: RefCell::default() });
+    lua.set_app_data(held.clone());
     let entries: Vec<(String, Function)> = table
         .pairs::<String, Value>()
         .filter_map(Result::ok)
@@ -151,27 +160,26 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         .collect();
     for (name, inner) in entries {
         // Script orders do nothing on a craft without the special-forces flag (LUA-28). Only the
-        // calls bound here: the aliased ones (`AI_Attack`, `Cloak`, `Decloak`, `ImmediateCloak`) meet the gate in
+        // calls bound here: the aliased ones (`Cloak`, `Decloak`, `ImmediateCloak`) meet the gate in
         // the `A2` binding they call. The gate sits inside the held-call wrapper, so a held
         // order meets it when it is replayed.
-        let inner = match special_forces::GATED.iter().find(|g| **g == name && !ALIASED.contains(g) && !A1_UNGATED.contains(g)) {
+        let inner = match special_forces::GATED.iter().find(|g| **g == name && !ALIASED.contains(g)) {
             Some(gated) => {
                 let resolver = env.clone();
                 special_forces::gate(lua, &env.ctx, gated, move |raw| resolver.token(raw).and_then(Result::ok), inner)?
             }
             None => inner,
         };
-        let (env, held) = (env.clone(), held.clone());
+        let held = held.clone();
         let holds = HELD.contains(&name.as_str());
         let label = name.clone();
         table.set(
             name,
             lua.create_function(move |_, args: MultiValue| {
-                replay(&env, &held);
-                let queued = !held.borrow().is_empty();
+                let queued = !held.calls.borrow().is_empty();
                 let ordered = holds || KEEP_ORDER.contains(&label.as_str());
-                if ordered && (queued || (holds && args.iter().any(|v| tok(&env, v) == Tok::Pending))) {
-                    held.borrow_mut().push(Held { name: label.clone(), inner: inner.clone(), args: args.into_iter().collect() });
+                if ordered && (queued || (holds && args.iter().any(|v| tok(&held.env, v) == Tok::Pending))) {
+                    held.calls.borrow_mut().push(Held { name: label.clone(), inner: inner.clone(), args: args.into_iter().collect() });
                     return Ok(MultiValue::new());
                 }
                 inner.call::<MultiValue>(args)

@@ -313,6 +313,7 @@ struct Parts<'a> {
     save_blocked: bool,
     /// A networked match: Load is off (it would leave the session).
     networked: bool,
+    admirals_log: bool,
 }
 
 fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
@@ -349,6 +350,11 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     button(p, t, MenuSlot::Quit, b, &tr("Quit to desktop"), MenuAct::AskQuit);
                     if parts.mission && parts.armada1 {
                         button(p, t, MenuSlot::Objectives, b, &tr("Objectives"), MenuAct::Objectives);
+                    } else if parts.admirals_log {
+                        put(p, MenuSlot::Objectives, b, (
+                            kit_button(t, &tr("View Admiral’s Log"), rect(MenuSlot::Objectives, b).width()),
+                            crate::ui::admirals_log::OpenLog::Current,
+                        ));
                     }
                 }
                 MenuPage::Options => {
@@ -420,7 +426,7 @@ fn rebuild(
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     availability: Option<Res<crate::save::SaveAvailability>>,
-    net: Option<Res<NetworkedMatch>>,
+    (net, admirals_log): (Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
     if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || report_changed) {
@@ -433,7 +439,7 @@ fn rebuild(
         return;
     }
     let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
-    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some() };
+    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some(), admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_current) };
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
@@ -449,15 +455,19 @@ fn keys_and_requests(
     hud: Option<ResMut<crate::ui::hud::HudState>>,
     drag: Option<ResMut<crate::input::select::Drag>>,
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
 ) {
     let asked = requests.read().count() > 0;
     // Esc belongs to the Save or Load screen while it is over the menu (UI-56).
-    if screen.is_some_and(|s| s.open) {
+    if screen.is_some_and(|s| s.open)
+        || admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open)
+    {
         return;
     }
-    let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.just_pressed(Action::GameMenu, k),
-        None => k.just_pressed(KeyCode::Escape),
+    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| match bindings.as_deref() {
+        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, k),
+        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Escape),
     });
     if menu.open {
         if pressed {
@@ -468,6 +478,12 @@ fn keys_and_requests(
                 menu.page = MenuPage::Main;
             }
         }
+        return;
+    }
+    // While a HUD command is armed, Esc belongs to its cancel action.
+    if !asked && keys.as_deref().is_some_and(|k| k.just_pressed(KeyCode::Escape))
+        && hud.as_deref().is_some_and(|h| h.placing.is_some() || h.targeting.is_some())
+    {
         return;
     }
     // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu; a mission ends by its script.
@@ -550,8 +566,8 @@ fn pause_key(
         return;
     }
     let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.just_pressed(Action::PauseGame, k),
-        None => k.just_pressed(KeyCode::Pause),
+        Some(b) => b.game_just_pressed(Action::PauseGame, sta_content::Profile::Native, k),
+        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Pause),
     });
     if pressed {
         paused.0 = !paused.0;
@@ -585,7 +601,7 @@ fn apply_volumes(settings: Res<Settings>, volumes: Option<ResMut<crate::audio::V
         return;
     }
     let level = |n: f32| (n / 100.0).clamp(0.0, 1.0);
-    let want = crate::audio::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ..*v };
+    let want = crate::audio::Volumes { master: level(settings.master), music: level(settings.music), sfx: level(settings.effects), voice: level(settings.voice), ui: level(settings.button_volume) };
     if *v != want {
         *v = want;
     }

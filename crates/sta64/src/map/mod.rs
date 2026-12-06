@@ -8,6 +8,8 @@
 //! Controls: left click/drag select, right click move, Space stop, Left/Right
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
+mod sky;
+
 use crate::clock::AnimClock;
 use crate::game::flow::ActiveMatch;
 use crate::render::model_scene::{self, PartCache, SpawnCtx, to_bevy};
@@ -80,6 +82,7 @@ pub struct MapSeat(pub Option<u8>);
 
 /// The sim's content, loaded once per mount: the database and the ODF index its
 /// map conversions resolve scenery through.
+#[derive(Clone)]
 pub(crate) struct SimContent {
     pub(crate) db: Arc<ContentDb>,
     pub(crate) index: Arc<OdfIndex>,
@@ -264,6 +267,24 @@ pub(crate) fn resource_pick_radius(r: f32) -> f32 {
     if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
 }
 
+pub(crate) fn match_map_path(vfs: &sta_vfs::Vfs, name: &str) -> String {
+    let bzn = format!("bzn/{name}.bzn");
+    if vfs.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
+}
+
+fn read_match_map(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring: bool,
+) -> Result<(sta_bzn::Map, Option<Vec<u8>>), String> {
+    if !authoring && content.profile() == sta_content::Profile::Sta2Classic
+        && let Some(seed) = crate::game::random_map::seed(name)
+    {
+        return Ok((crate::game::random_map::generate(vfs, index, content, seed)?, None));
+    }
+    let bytes = crate::editor::read_map(vfs, path)?;
+    let map = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
+    Ok((map, Some(bytes)))
+}
+
 /// What the sim is made from: the BZN converted to a `MapDef` (CON-07), a `GameSetup`
 /// over it and the mount's content, and the sim from that (`Sim::from_setup`).
 pub(crate) struct SimSide {
@@ -283,6 +304,27 @@ pub(crate) struct SimSide {
 pub(crate) struct MissionSide {
     pub(crate) handle: crate::game::mission_host::MissionHandle,
     pub(crate) local: Option<crate::game::LocalRace>,
+}
+
+/// Parsed layout and authoritative match state, prepared without touching render ECS or the GPU.
+pub(crate) struct PreparedMatch {
+    pub(crate) map: sta_bzn::Map,
+    pub(crate) bytes: Option<Vec<u8>>,
+    side: SimSide,
+}
+
+pub(crate) fn prepare_match(
+    vfs: &sta_vfs::Vfs, name: &str, path: &str, cached: &SimContent, selected: &ActiveMatch,
+    mission: Option<&crate::game::mission_host::MissionLaunch>,
+) -> Result<PreparedMatch, String> {
+    let (map, bytes) = read_match_map(vfs, name, path, &cached.index, &cached.db, false)?;
+    let content = with_map_tech_tree(cached.db.clone(), vfs, &map.tech_tree_file, name, false);
+    let side = if let Some(launch) = mission {
+        build_mission_sim(&map, name, &content, &cached.index, vfs, &cached.races, launch)
+    } else {
+        instant_action_side(&map, name, content, &cached.index, vfs, &cached.races, selected)
+    };
+    Ok(PreparedMatch { map, bytes, side })
 }
 
 /// The content with the tech tree the map names for its game: the mount's default tree when the map
@@ -371,6 +413,16 @@ pub(crate) fn build_sim(
     SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
 }
 
+fn instant_action_side(
+    map: &sta_bzn::Map, name: &str, content: Arc<ContentDb>, index: &OdfIndex, vfs: &sta_vfs::Vfs,
+    races: &sta_content::Races, active: &ActiveMatch,
+) -> SimSide {
+    let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
+    let mut side = build_instant_action(converted.map, content, races, active);
+    side.warnings.extend(converted.warnings);
+    side
+}
+
 /// The setup screen already resolved every participant, team and option.
 fn build_instant_action(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Races, selected: &ActiveMatch) -> SimSide {
     let setup = GameSetup { map: Arc::new(map), content, ..selected.setup.clone() };
@@ -385,6 +437,45 @@ fn build_instant_action(map: MapDef, content: Arc<ContentDb>, races: &sta_conten
         summary: format!("instant action: {} map seats, {}", setup.players.len(), selected.local.map_or_else(|| "observing".into(), |id| format!("playing seat {}", id.0))),
     }));
     SimSide { setup, sim, warnings, controllers, skirmish, mission: None }
+}
+
+/// The sim of a windowed `--scene` match (docs/TESTBENCH.md "Scenes"): one idle seat per
+/// `Team=` the scene's `[Object.*]` name (no sim-made starting forces, like a mission's
+/// own map, not a skirmish's), the lowest team human, then the scene's objects and
+/// `Attack=` orders placed on top (`Bench::from_sim`, the headless bench's own scene
+/// builder, so the two agree digest for digest; no AI controller, the scene's orders are
+/// the only ones queued). `map` is the map view's own BZN conversion (`MapObjects=`
+/// already applied by the caller), not a second one.
+fn build_scene_sim(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Races, launch: &crate::game::scene_launch::SceneLaunch) -> Result<SimSide, String> {
+    let teams: std::collections::BTreeSet<u8> = launch.scene.objects.iter().filter(|o| o.team > 0).map(|o| o.team as u8).collect();
+    let local_team = *teams.iter().min().ok_or("the scene has no [Object.*] with a Team > 0 to play")?;
+    let race_of = |team: u8| -> String {
+        launch
+            .scene
+            .objects
+            .iter()
+            .filter(|o| o.team as u8 == team)
+            .find_map(|o| content.key(&o.odf).and_then(|k| content.unit(k)).map(|def| def.race.clone()).filter(|r| !r.is_empty()))
+            .unwrap_or_else(|| "federation".to_owned())
+    };
+    let players: Vec<PlayerSetup> = teams
+        .iter()
+        .map(|&t| PlayerSetup { id: PlayerId(t), team: TeamId(t), race: race_of(t), control: if t == local_team { Control::Human } else { Control::Idle } })
+        .collect();
+    let setup = GameSetup { seed: launch.scene.scene.seed.unwrap_or(1), map: Arc::new(map), content: content.clone(), players, options: GameOptions::default() };
+    let (sim, warnings) = Sim::from_setup_with_warnings(&setup);
+    let run_cfg = Arc::new(sta_bench::run::RunConfig { content: content.clone(), aliases: Default::default(), maps: Default::default(), scene_dir: Default::default(), scenario_dir: Default::default(), data_dir: Default::default() });
+    let mut bench = sta_bench::run::Bench::from_sim(run_cfg, &launch.scene, sim)?;
+    // Flushes the immortal/engines/weapons edits and the `Attack=` orders the scene's
+    // objects queued (tick 0 -> 1); the match then runs at the wall clock as usual.
+    bench.advance();
+    let race = setup.players.iter().find(|p| p.id == PlayerId(local_team)).map_or("federation", |p| p.race.as_str());
+    let skirmish = Some(Ok(crate::game::Seats {
+        players: setup.players.clone(),
+        local: crate::game::local_race(races, race),
+        summary: format!("scene: {} seats over {}, playing seat {local_team}", setup.players.len(), launch.map_name),
+    }));
+    Ok(SimSide { setup, sim: bench.sim, warnings, controllers: Vec::new(), skirmish, mission: None })
 }
 
 /// The seats of a map: every owner and start slot, and the one the client plays.
@@ -495,17 +586,34 @@ pub const BACKGROUND_LAYER: usize = 1;
 pub struct BackgroundCamera;
 
 /// The main (scene) camera, for queries that want the one camera the player moves.
-pub type MainCamera = (With<Camera3d>, Without<BackgroundCamera>, Without<crate::render::action_camera::ActionCamera>);
+pub type MainCamera = (
+    With<Camera3d>,
+    Without<BackgroundCamera>,
+    Without<crate::render::action_camera::ActionCamera>,
+    Without<crate::ui::bridge_scene::view::BridgeCamera>,
+    Without<crate::frontend::loading::LoadingCamera>,
+);
 
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
 pub(crate) struct Sky;
 
+#[derive(Component)]
+struct BackgroundCube(String);
+
 /// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
-/// map, drawn before the scene.
+/// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
-struct BackgroundObject;
+pub(crate) struct BackgroundObject;
+
+/// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
+/// shroud and the fog laid over them wherever those cover the ground behind (measured on the
+/// original). Drawn by the background camera, they get exactly that from the layers it draws after
+/// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
+pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
+    profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
+}
 
 /// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -521,6 +629,59 @@ struct FpsText;
 /// The map's lights: 0 the key, 1 the fill. Aimed by the map's `dlight` objects.
 #[derive(Component)]
 struct MapLight(usize);
+
+struct AuthoredLight {
+    label: String,
+    direction: Vec3,
+    colour: Color,
+}
+
+#[derive(Resource)]
+struct ArmadaOneLights(Vec<AuthoredLight>);
+
+type MapLightQuery<'w, 's> = Query<'w, 's, (&'static MapLight, &'static mut MapLightSource, &'static mut Transform, &'static mut DirectionalLight), Without<Orbit>>;
+
+fn aim_map_light(
+    slot: usize,
+    map_has_lights: bool,
+    authored: Option<&AuthoredLight>,
+    source: &mut MapLightSource,
+    transform: &mut Transform,
+    light: &mut DirectionalLight,
+) {
+    let dark = map_has_lights && authored.is_none();
+    source.0 = map_has_lights;
+    light.illuminance = if dark { 0.0 } else if slot == 0 { 6000.0 } else { 1500.0 };
+    if let Some(authored) = authored {
+        let direction = authored.direction;
+        let up = if direction.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        *transform = Transform::IDENTITY.looking_to(direction, up);
+        light.color = authored.colour;
+    } else {
+        let from = if slot == 0 { Vec3::new(3.0, 5.0, 4.0) } else { Vec3::new(-4.0, -2.0, -3.0) };
+        *transform = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+        light.color = if dark { Color::BLACK } else { Color::WHITE };
+    }
+}
+
+fn follow_map_lights(
+    authored: Option<Res<ArmadaOneLights>>,
+    sim: Option<Res<crate::sim_link::SimLink>>,
+    mut lights: MapLightQuery,
+    mut last: Local<Vec<String>>,
+) {
+    let Some(authored) = authored else { last.clear(); return; };
+    let disabled = sim.as_ref().map_or(&[][..], |link| link.curr().disabled_map_lights.as_slice());
+    if !authored.is_changed() && disabled == last.as_slice() {
+        return;
+    }
+    last.clear();
+    last.extend_from_slice(disabled);
+    let enabled = authored.0.iter().filter(|light| disabled.binary_search(&light.label).is_err());
+    for (slot, mut source, mut transform, mut light) in &mut lights {
+        aim_map_light(slot.0, !authored.0.is_empty(), enabled.clone().nth(slot.0), &mut source, &mut transform, &mut light);
+    }
+}
 
 /// An asteroid field's root (its rocks are its descendants); the performance run hides it.
 #[derive(Component)]
@@ -570,13 +731,14 @@ type MapState<'w> = (
     Option<Res<'w, crate::render::profile::ProfileEffects>>,
     crate::game::net_match::NetBuild<'w>,
     Option<Res<'w, crate::mcp::AuthorizedSeat>>,
+    Option<Res<'w, crate::game::scene_launch::SceneLaunch>>,
 );
 
 /// The ambient light and the two map lights, as one system parameter.
 type Lighting<'w, 's> = (
     ResMut<'w, crate::render::strategic::Silhouettes>,
     ResMut<'w, GlobalAmbientLight>,
-    Query<'w, 's, (&'static MapLight, &'static mut MapLightSource, &'static mut Transform, &'static mut DirectionalLight), Without<Orbit>>,
+    MapLightQuery<'w, 's>,
 );
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -604,6 +766,7 @@ impl Plugin for MapPlugin {
             })
             .add_plugins(crate::render::planet::PlanetPlugin)
             .add_plugins(crate::render::quality::QualityPlugin)
+            .add_plugins(crate::render::render_scale::RenderScalePlugin)
             .add_plugins(crate::render::rock::RockPlugin)
             .add_plugins(crate::render::nebula::NebulaPlugin)
             // ADR 0009: the sprite nodes' shared look materials and colour slots; adopts every sprite node.
@@ -624,6 +787,8 @@ impl Plugin for MapPlugin {
         } else {
             app.add_systems(Startup, setup);
         }
+        app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
+        app.add_systems(Update, follow_map_lights.after(MapRebuild).after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
         app.add_systems(
                 Update,
                 (
@@ -632,9 +797,11 @@ impl Plugin for MapPlugin {
                             .or_else(resource_exists::<crate::sim_link::SimHeld>)
                             .or_else(not(crate::editor::play_mode)),
                     ),
-                    input,
+                    input.run_if(crate::ui::ingame_menu::menu_closed)
+                        .run_if(crate::cheats::input::game_input_free)
+                        .run_if(not(crate::ui::presentation::cutscene_running)),
                     rebuild.in_set(MapRebuild),
-                    crate::render::stock::nebula::switch,
+                    (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
                     crate::input::camera_tactical::update
@@ -654,7 +821,7 @@ impl Plugin for MapPlugin {
                     pause_spin,
                     spin,
                     crate::render::spin::turn,
-                    sky_follows_camera,
+                    (sky::apply_script_background, sky_follows_camera).chain(),
                     hud,
                     hud_toggle,
                     fps,
@@ -693,6 +860,7 @@ pub(crate) fn clear_match(
     entities.0.clear();
     commands.remove_resource::<crate::render::fog::FogState>();
     commands.remove_resource::<crate::render::fog_objects::FogRegions>();
+    commands.remove_resource::<ArmadaOneLights>();
     commands.insert_resource(crate::input::camera_tactical::TacticalView::default());
     commands.remove_resource::<crate::ui::hud::instance_names::InstanceNames>();
     // The playtest capture's record of how the match began (a networked match does not write one).
@@ -753,8 +921,10 @@ fn setup(mut commands: Commands) {
                 clear_color: ClearColorConfig::None,
                 ..default()
             },
-            // The nebulae's march stops at the scene's depth.
-            bevy::core_pipeline::prepass::DepthPrepass,
+            // The nebulae's march stops at the scene's depth: a depth prepass while gas is drawn.
+            crate::render::quality::GasDepthPrepass,
+            // Drawn at the render scale (#1141): both cameras into one picture when it is below 1.
+            crate::render::render_scale::SceneScaled::default(),
             projection.clone(),
             Transform::from_xyz(0.0, 3000.0, 6000.0).looking_at(Vec3::ZERO, Vec3::Y),
             Orbit {
@@ -770,6 +940,7 @@ fn setup(mut commands: Commands) {
             BackgroundCamera,
             Camera3d::default(),
             Camera { order: 0, ..default() },
+            crate::render::render_scale::SceneScaled::default(),
             projection,
             RenderLayers::from_layers(&[BACKGROUND_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
         ));
@@ -832,13 +1003,13 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>) {
+fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
     }
     // A match stays on its map: the browser's keys are the map viewer's.
-    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none();
+    let browsing = skirmish.is_none() && instant.is_none() && editor_map.is_none() && seat.is_none_or(|seat| seat.0.is_none());
     let step = [
         (KeyCode::ArrowRight, 1),
         (KeyCode::ArrowLeft, -1),
@@ -853,7 +1024,8 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
         browser.index = (browser.index as isize + s).rem_euclid(n) as usize;
         browser.dirty = true;
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
+    if crate::input::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -898,14 +1070,17 @@ fn radar_camera(
     feed.camera = Some(out);
 }
 
-/// WASD and the window edges move the camera's focus over the map plane; the
-/// focus stays over the map and the zoom within its size.
+/// The window edges and camera keys move the focus over the map plane.
+/// The browser uses WASD; a match or editor playtest uses the arrows.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     limits: Res<CameraLimits>,
+    settings: Option<Res<crate::frontend::screens::Settings>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
     // A script's camera shot may sit outside the player's overview heights.
@@ -918,19 +1093,29 @@ fn pan_keys(
             if c.y <= b { 1.0 } else if c.y >= ht - b { -1.0 } else { 0.0 },
         ))
     });
+    let pan = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
+        [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowRight, KeyCode::ArrowLeft]
+    } else {
+        [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
+    };
+    // Keep the existing camera rate at the default slider value of 50.
+    let rate = |percent: f32| 0.4 + 0.008 * percent.clamp(0.0, 100.0);
+    let mouse_rate = settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
+    let keyboard_rate = settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
+    let keyboard_pan = crate::input::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
         let mut d = Vec3::ZERO;
-        for (k, v) in [(KeyCode::KeyW, fwd), (KeyCode::KeyS, -fwd), (KeyCode::KeyD, right), (KeyCode::KeyA, -right)] {
-            if keys.pressed(k) {
-                d += v;
+        for (k, v) in pan.into_iter().zip([fwd, -fwd, right, -right]) {
+            if keyboard_pan && keys.pressed(k) {
+                d += v * keyboard_rate;
             }
         }
         if let Some(e) = edge {
-            d += right * e.x + fwd * e.y;
+            d += (right * e.x + fwd * e.y) * mouse_rate;
         }
-        let step = d * o.dist * 0.8 * time.delta_secs();
+        let step = d * o.dist * time.delta_secs();
         o.focus += step;
         o.focus = o.focus.clamp(limits.lo, limits.hi);
         o.dist = if scripted { o.dist.clamp(50.0, limits.max_dist) } else { limits.clamp_dist(o.dist, o.pitch, o.focus.y) };
@@ -1028,11 +1213,13 @@ fn rebuild(
     tables: Res<SpriteTables>,
     teams: Res<TeamColours>,
     mut orbit: Query<&mut Orbit>,
-    (state, editing_map): (MapState, Option<Res<crate::editor::EditorLoad>>),
+    (state, editing_map, mut deployment): (
+        MapState, Option<Res<crate::editor::EditorLoad>>, Option<ResMut<crate::frontend::deployment::Deployment>>,
+    ),
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
-    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat) = state;
+    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch) = state;
     let gas_volumes = crate::render::stock::nebula::volumetric(profile.as_deref(), profile_effects.as_deref());
     if !browser.dirty {
         return;
@@ -1054,34 +1241,34 @@ fn rebuild(
         browser.info = "No maps under bzn/".into();
         return;
     };
+    let mut prepared_side = None;
+    let mut read_match_map = |vfs: &sta_vfs::Vfs, name: &str, path: &str, index: &OdfIndex, content: &ContentDb, authoring| {
+        match deployment.as_mut().and_then(|d| d.take_map(path)) {
+            Some(Ok(prepared)) => {
+                prepared_side = Some(prepared.side);
+                Ok((prepared.map, prepared.bytes))
+            }
+            Some(Err(error)) => Err(error),
+            None => self::read_match_map(vfs, name, path, index, content, authoring),
+        }
+    };
     let header = format!("{name}  ({}/{})", browser.index + 1, browser.maps.len());
     let authoring = editor_path.is_some();
-    let path = editor_path.unwrap_or_else(|| {
-        let bzn = format!("bzn/{name}.bzn");
-        if vfs.0.resolve(&bzn).is_some() { bzn } else { format!("bzn/{name}.sol") }
-    });
-    let bytes = match crate::editor::read_map(&vfs.0, &path) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            catalogue.report("Cannot open map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
-    let map = match sta_bzn::parse(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            catalogue.report("Cannot read map", &format!("{path}: {e}"));
-            browser.info = format!("{header}\n{e}");
-            return;
-        }
-    };
+    let path = editor_path.unwrap_or_else(|| match_map_path(&vfs.0, &name));
     // The sim's side: the mount's content, the map converted to a `MapDef`, a
     // `GameSetup` and the sim from it.
     let (content, index, races) = match catalogue.content(&vfs.0) {
         Ok(c) => (c.db.clone(), c.index.clone(), c.races.clone()),
         Err(e) => {
             browser.info = format!("{header}\ncontent: {e}");
+            return;
+        }
+    };
+    let (mut map, source_bytes) = match read_match_map(&vfs.0, &name, &path, &index, &content, authoring) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            catalogue.report("Cannot load map", &format!("{path}: {error}"));
+            browser.info = format!("{header}\n{error}");
             return;
         }
     };
@@ -1094,7 +1281,10 @@ fn rebuild(
     }
     // The game plays with the tech tree its map names (`techTreeFilename`); a tree the install lacks
     // leaves the default one, with a log line.
-    let content = with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some());
+    let content = prepared_side.as_ref().map_or_else(
+        || with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some()),
+        |side| side.setup.content.clone(),
+    );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
@@ -1113,17 +1303,30 @@ fn rebuild(
         }
         None => None,
     };
-    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } = match (side, mission_launch.as_deref(), instant.as_deref()) {
-        (Some(side), _, _) => side,
-        (None, Some(launch), _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
-        (None, None, Some(active)) => {
-            let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
-            let mut side = build_instant_action(converted.map, content.clone(), &races, active);
-            side.warnings.extend(converted.warnings);
-            side
-        }
-        (None, None, None) => build_sim(&map, &name, &content, &index, &vfs.0, seat.0, skirmish_cfg.as_deref().map(|c| (c, &*races))),
-    };
+    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } =
+        match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
+            (Some(side), _, _, _) => side,
+            (None, Some(launch), _, _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
+            (None, None, Some(active), _) => instant_action_side(&map, &name, content.clone(), &index, &vfs.0, &races, active),
+            (None, None, None, Some(launch)) => {
+                if launch.scene.map_objects() == sta_bench::parse::scene::MapObjects::Strip {
+                    map.objects.clear();
+                }
+                let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
+                match build_scene_sim(converted.map, content.clone(), &races, launch) {
+                    Ok(mut side) => {
+                        side.warnings.extend(converted.warnings);
+                        side
+                    }
+                    Err(e) => {
+                        warn!("--scene: {e}");
+                        browser.info = format!("{header}\n--scene: {e}");
+                        return;
+                    }
+                }
+            }
+            (None, None, None, None) => build_sim(&map, &name, &content, &index, &vfs.0, seat.0, skirmish_cfg.as_deref().map(|c| (c, &*races))),
+        };
     if let Some(report) = &catalogue.report {
         report.record_all(&format!("Map {name}"), sim_warnings.iter().map(ToString::to_string));
     }
@@ -1166,7 +1369,9 @@ fn rebuild(
     // HUD reads them). A map without names gives an empty table.
     let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of(&map, sim.labels.iter().map(|(id, l)| (id, l.as_str())));
     let mut placed = Placed::of(&sim);
-    if authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)) {
+    if let Some(bytes) = source_bytes
+        && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
+    {
         let mut source_placements = Placed::of(&sim);
         let ids = map.objects.iter().enumerate().filter_map(|(index, object)| {
             let key = content.key(&object.odf)?;
@@ -1252,11 +1457,13 @@ fn rebuild(
         Transform::IDENTITY, Visibility::default())).id();
     let (mut drawn, mut no_model, mut no_odf, mut tris, mut planets, mut rocks) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut missing: Vec<String> = Vec::new();
-    let mut map_lights: Vec<(Vec3, Option<[f32; 3]>)> = Vec::new();
+    let mut map_lights = Vec::new();
     let mut nebulae = 0usize;
     let mut units = 0usize;
     // Cache each class's recipe lookup, including misses, together with its radius and centres.
-    type NebulaClass = (Option<sta_surface::nebula::NebulaRecipe>, f32, Vec<[f32; 3]>);
+    // With each centre's map region (#1485: a mission may move or remove it).
+    type NebulaClass = (Option<sta_surface::nebula::NebulaRecipe>, f32, Vec<[f32; 3]>, Vec<Option<u32>>);
+    let mut regions_taken = vec![false; map_def.regions.len()];
     let mut gas = std::collections::BTreeMap::<String, NebulaClass>::new();
     let mut stock_nebulae = Vec::new();
     let mut hidden = 0usize;
@@ -1277,11 +1484,22 @@ fn rebuild(
         if odf.i64("hidden").unwrap_or(0) != 0 {
             if o.odf.to_ascii_lowercase().contains("light") {
                 let f = [o.transform[6], o.transform[7], -o.transform[8]];
-                map_lights.push((Vec3::from(f).normalize_or(Vec3::NEG_Y), o.light_colour));
+                let colour = o.light_colour.map(|[r, g, b]| Color::srgb(r, g, b)).unwrap_or(Color::WHITE);
+                map_lights.push(AuthoredLight {
+                    label: o.label.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_owned(),
+                    direction: Vec3::from(f).normalize_or(Vec3::NEG_Y),
+                    colour,
+                });
             }
             hidden += 1;
             continue;
         }
+        // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
+        let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
+            crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::Nebula, &o.odf, o.transform[9], o.transform[11])
+        } else {
+            None
+        };
         // Gather each class's recipe once, independent of the current render profile.
         let gas_class = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj") || c.eq_ignore_ascii_case("latinum"));
         let has_gas = if gas_class {
@@ -1289,10 +1507,11 @@ fn rebuild(
             let entry = gas.entry(key.clone()).or_insert_with(|| {
                 let latinum = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("latinum"));
                 let radius = if latinum { FIELD_RADIUS } else { crate::ui::radar_layers::nebula_radius(odf) };
-                (crate::render::nebula::recipe(&vfs.0, &key), radius, Vec::new())
+                (crate::render::nebula::recipe(&vfs.0, &key), radius, Vec::new(), Vec::new())
             });
             if entry.0.is_some() {
                 entry.2.push([o.transform[9], o.transform[10], -o.transform[11]]);
+                entry.3.push(region);
                 // The gas masking finds its nebula's region by place: made here when the map declares none.
                 fog_regions.region_or_add(sta_content::RegionKind::Nebula, o.transform[9], o.transform[11], entry.1);
                 if gas_volumes { nebulae += 1; }
@@ -1311,7 +1530,7 @@ fn rebuild(
                 let c = hue / hue.max_element().max(1e-3);
                 let start = odf.f32("glow_falloff_start").unwrap_or(60.0) * 8.0;
                 let reach = start + odf.f32("glow_falloff_range").unwrap_or(60.0) * 8.0;
-                commands.spawn((
+                let light = commands.spawn((
                     PointLight {
                         color: Color::srgb(c.x, c.y, c.z),
                         intensity: 1.4 * strength * crate::render::planet::KEY_LUX * 4.0 * std::f32::consts::PI * start * start,
@@ -1321,7 +1540,10 @@ fn rebuild(
                     },
                     Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),
                     ChildOf(root),
-                ));
+                )).id();
+                if let Some(r) = region {
+                    commands.entity(light).insert(crate::render::stock::nebula::MapRegion(r));
+                }
             }
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {
@@ -1337,6 +1559,9 @@ fn rebuild(
             let orbit = odf.f32("orbitingSpeed").unwrap_or(0.0).to_radians();
             let tumble = odf.f32("rotationSpeed").unwrap_or(0.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
+            // An Armada I field bound to a belt moves with the sim (#1482).
+            let belt = crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::AsteroidField, &o.odf, o.transform[9], o.transform[11])
+                .filter(|r| map_def.belts.iter().any(|b| b.region == *r));
             let field = commands
                 .spawn((
                     to_bevy(&Matrix34 { m: o.transform }),
@@ -1346,6 +1571,9 @@ fn rebuild(
                     Spin { axis: Vec3::Y, speed: orbit },
                 ))
                 .id();
+            if let Some(region) = belt {
+                commands.entity(field).insert(crate::render::belts::BeltField(region));
+            }
             for _ in 0..count {
                 let name = ROCKS[(rng.next() * ROCKS.len() as f32) as usize % ROCKS.len()];
                 let Some((path, model)) = catalogue.model(&vfs.0, name) else { continue };
@@ -1453,13 +1681,16 @@ fn rebuild(
         };
         let entity = commands.spawn((tf, if has_gas && gas_volumes { Visibility::Hidden } else { Visibility::Inherited }, ChildOf(parent))).id();
         if has_gas { stock_nebulae.push(entity); }
-        if background_obj {
+        if background_obj || odf.class_label().is_some_and(|c| planet_under_the_layers(content.profile(), c)) {
             commands.entity(entity).insert(BackgroundObject);
         }
         // A stock nebula drawn as billboards: its puffs fade near and behind others.
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             let radius = crate::ui::radar_layers::nebula_radius(odf);
             commands.entity(entity).insert(crate::render::nebula::NebulaBoards { radius });
+            if let Some(r) = region {
+                commands.entity(entity).insert(crate::render::stock::nebula::MapRegion(r));
+            }
         }
         let units_before = units;
         let mut is_sim_object = false;
@@ -1540,55 +1771,26 @@ fn rebuild(
         drawn += 1;
     }
 
-    // Skybox: the BackgroundArt cube SOD, or six prefix faces, unlit, about the camera.
-    let mut sky_note = String::from("none");
-    if !map.background.is_empty() {
-        sky_note = format!("{} (not found)", map.background);
-        let cube = if map.background.to_ascii_lowercase().ends_with(".sod") { catalogue.model(&vfs.0, &map.background) } else { None };
-        if cube.is_none() {
-            let prefix = map.background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
-            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(1500.0)), Visibility::default())).id();
-            let mut loader = Loader {
-                vfs: &vfs.0,
-                cache: &mut cache,
-                images: &mut images,
-                formats,
-            };
-            let faces = crate::render::space::sky_faces(&mut commands, &mut meshes, &mut materials, &mut loader, &prefix, sky);
-            sky_note = format!("{prefix} ({faces}/6 faces)");
-        }
-        if let Some((path, model)) = cube {
-            let radius = model
-                .bounds()
-                .map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).length() * 0.5)
-                .filter(|r| *r > 0.0)
-                .unwrap_or(1.0);
-            let sky = commands.spawn((Sky, Transform::from_scale(Vec3::splat(150_000.0 / radius)), Visibility::default())).id();
-            let mut ctx = SpawnCtx {
-                commands: &mut commands,
-                meshes: &mut meshes,
-                materials: &mut materials,
-                textures: Loader {
-                    vfs: &vfs.0,
-                    cache: &mut cache,
-                    images: &mut images,
-                    formats,
-                },
-                team: Color::WHITE,
-                borg: false,
-                sprites: &tables.0,
-                damaged: false,
-                normal_maps: false,
-                parts: Some(&mut parts),
-                model_key: format!("sky:{path}"),
-                unlit: true,
-                scale: 1.0,
-                diffuse_tint: false,
-            };
-            model_scene::spawn(&mut ctx, &model, sky);
-            sky_note = path;
-        }
-    }
+    let sky_note = if map.background.is_empty() {
+        String::from("none")
+    } else {
+        sky::spawn_background(&map.background, &mut catalogue, &mut SpawnCtx {
+            commands: &mut commands,
+            meshes: &mut meshes,
+            materials: &mut materials,
+            textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+            team: Color::WHITE,
+            borg: false,
+            sprites: &tables.0,
+            damaged: false,
+            normal_maps: false,
+            parts: Some(&mut parts),
+            model_key: String::new(),
+            unlit: true,
+            scale: 1.0,
+            diffuse_tint: false,
+        }).1
+    };
 
     // Starfield: the map's starfield ODF, `<sprite> = count` and `<sprite>.scale`.
     let mut star_note = format!("{} (not found)", map.starfield_odf);
@@ -1612,7 +1814,7 @@ fn rebuild(
             images: &mut images,
             formats,
         };
-        let n = crate::render::space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, 100_000.0, stars);
+        let n = crate::render::space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars);
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }
 
@@ -1620,29 +1822,28 @@ fn rebuild(
     // per-object visibility states (#1144).
     commands.insert_resource(fog_regions);
     // Nebula fields, one per class with a recipe.
-    let gas: Vec<_> = gas.into_values().filter_map(|(recipe, radius, pos)| recipe.filter(|_| !pos.is_empty()).map(|recipe| (recipe, radius, pos))).collect();
+    let (gas, gas_regions): (Vec<_>, Vec<_>) = gas
+        .into_values()
+        .filter_map(|(recipe, radius, pos, regions)| recipe.filter(|_| !pos.is_empty()).map(|recipe| ((recipe, radius, pos), regions)))
+        .unzip();
     let classes = if gas_volumes { gas.len() } else { 0 };
     if !gas.is_empty() {
         // The chained profile system prepares fields for an initial Refit load or a later switch.
         commands.entity(root).insert(crate::render::stock::nebula::MapNebulae {
-            gas, boards: stock_nebulae, fields: Vec::new(), volumetric: false,
+            gas, gas_regions, boards: stock_nebulae, fields: Vec::new(), volumetric: false,
         });
     }
 
     // Lights: the map's dlights if it has them, else the defaults.
     for (ml, mut source, mut tf, mut light) in &mut lights {
-        source.0 = map_lights.get(ml.0).is_some();
-        match map_lights.get(ml.0) {
-            Some((dir, colour)) => {
-                *tf = Transform::IDENTITY.looking_to(*dir, if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
-                light.color = colour.map(|c| Color::srgb(c[0], c[1], c[2])).unwrap_or(Color::WHITE);
-            }
-            None => {
-                let from = if ml.0 == 0 { Vec3::new(3.0, 5.0, 4.0) } else { Vec3::new(-4.0, -2.0, -3.0) };
-                *tf = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
-                light.color = Color::WHITE;
-            }
-        }
+        let authored = map_lights.get(ml.0);
+        aim_map_light(ml.0, authored.is_some(), authored, &mut source, &mut tf, &mut light);
+    }
+    let map_light_count = map_lights.len();
+    if content.profile() == sta_content::Profile::Sta1Classic {
+        commands.insert_resource(ArmadaOneLights(map_lights));
+    } else {
+        commands.remove_resource::<ArmadaOneLights>();
     }
 
     // Frame the playable area (SOD space: mirror Z).
@@ -1727,6 +1928,7 @@ fn rebuild(
         },
         None => {
             let link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), seat_player.unwrap_or(PlayerId::BENCH)).with_controllers(controllers)
+                .with_mission_journal(is_mission)
                 .with_match_fog_lifted(instant.as_ref().is_some_and(|active| active.fog.lifted().0));
             let link = if instant.as_ref().is_some_and(|active| active.local.is_none()) { link.with_observer() } else { link };
             let authorized = instant.as_ref().and_then(|active| active.mcp_seat).or(mcp_seat.map(|cli| cli.0))
@@ -1764,7 +1966,7 @@ fn rebuild(
         nebulae,
         classes,
         hidden,
-        map_lights.len(),
+        map_light_count,
         no_model,
         no_odf,
         tris
@@ -1831,15 +2033,19 @@ fn fps(
     }
 }
 
-fn hud(browser: Res<MapBrowser>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, mut q: Query<&mut Text, With<MapHud>>) {
+fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>, mut q: Query<&mut Text, With<MapHud>>) {
     if !browser.is_changed() {
         return;
     }
-    let keys = if skirmish.is_some() || instant.is_some() { "" } else { "Left/Right map  PgUp/PgDn x10  " };
+    let camera = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
+        "arrow keys pan  Home reset"
+    } else {
+        "Left/Right map  PgUp/PgDn x10  WASD pan  R reset"
+    };
     for mut t in &mut q {
         t.0 = format!(
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move  Space stop\n\
-             {keys}Tab icons  WASD pan  middle-drag orbit  wheel zoom  R reset  F11 hide this",
+             {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this",
             env!("CARGO_PKG_VERSION"),
             browser.mount_summary,
             browser.info
@@ -2206,6 +2412,31 @@ mod tests {
         assert_eq!(s.iter().filter(|p| p.control == Control::Human).count(), 1);
         assert_eq!(s[5].control, Control::Human);
         assert_eq!(s[2].team, TeamId(2));
+    }
+
+    /// A windowed `--scene` match (docs/TESTBENCH.md "Scenes"): one idle seat per `Team=` in
+    /// the scene's `[Object.*]`, the lowest playing (its race taken from its own objects'
+    /// ODF, not a fallback), the scene's objects in the sim, and `skirmish: Some(Ok(_))` so
+    /// it plays like a match (object linking, camera focus, capture arm all key off it).
+    #[test]
+    fn build_scene_sim_plays_the_scenes_lowest_team_with_its_objects_and_orders() {
+        use sta_sim::WorldSource;
+        let content = Arc::new(sta_content::fake::db());
+        let (races, _) = sta_content::Races::load_with(&mut |_, _| None);
+        let text = "[Scene]\nSeed=3\n\n\
+            [Object.a]\nOdf=fx_cruiser\nTeam=2\nX=0\nY=0\nZ=0\n\n\
+            [Object.b]\nOdf=fx_frigate\nTeam=1\nX=50\nY=0\nZ=0\nAttack=a\n";
+        let scene = sta_bench::parse::SceneFile::parse(text).unwrap();
+        let launch = crate::game::scene_launch::SceneLaunch { scene, map_name: "x".into() };
+        let side = build_scene_sim(MapDef::empty(), content, &races, &launch).unwrap();
+
+        assert_eq!(side.setup.players.len(), 2);
+        let local = side.setup.players.iter().find(|p| p.control == Control::Human).expect("a local seat");
+        assert_eq!(local.id, PlayerId(1), "the lowest Team= plays");
+        assert_eq!(local.race, "fx", "the local seat's race comes from its own objects' ODF");
+        assert_eq!(side.setup.players.iter().find(|p| p.id == PlayerId(2)).unwrap().control, Control::Idle);
+        assert_eq!(side.sim.view().units.len(), 2, "the scene's two objects are in the sim");
+        assert!(matches!(side.skirmish, Some(Ok(_))), "a scene plays like a match");
     }
 
     /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`, empty for none): the map

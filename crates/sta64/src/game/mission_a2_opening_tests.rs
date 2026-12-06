@@ -1,4 +1,4 @@
-//! Install-gated (`STA64_TEST_A2_INSTALL`, needs `python3` and `objdump`): the opening of an
+//! Install-gated (`STA64_TEST_A2_INSTALL`): the opening of an
 //! Armada II campaign mission (`STA64_TEST_A2_BZN`, default the first Klingon mission), converted on
 //! this machine and driven headless from the screens with no input. It writes a per-frame trace of
 //! what the host does (presentation requests, sounds started and stopped, fade, cineractive, camera)
@@ -12,7 +12,7 @@ use super::*;
 use crate::audio::{AudioPlugin, BankResolver, Mixer, NullAudio, Resolver, SoundStarted};
 use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin};
 use crate::sim_link::{PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
-use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog, ScriptSounds};
+use crate::ui::presentation::{CineractiveState, FadeState, PresentationLog, ScriptSounds, Titles};
 use bevy::time::TimeUpdateStrategy;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -158,9 +158,11 @@ pub fn drive(seconds: f64) -> Option<Trace> {
         let w = app.world();
         let hidden = *w.get::<Visibility>(hud).unwrap() == Visibility::Hidden && *w.get::<Visibility>(notices).unwrap() == Visibility::Hidden;
         frames.push(Frame { tick, cine: w.resource::<CineractiveState>().on, playing: w.resource::<ScriptSounds>().playing() });
+        let levels: Vec<_> = w.resource::<Titles>().items.iter().map(|item| (item.id, (item.level() * 100.0).round() as u32)).collect();
+        let briefing = w.resource::<crate::ui::presentation::ObjectivesView>().visible;
         let _ = writeln!(
             text,
-            "F t={:.2} tick={tick} cine={} locked={} hud_hidden={hidden} fade={:.2} playing={:?} eye=({:.0},{:.0},{:.0}) focus=({:.0},{:.0},{:.0})",
+            "F t={:.2} tick={tick} cine={} locked={} hud_hidden={hidden} fade={:.2} playing={:?} title_levels={levels:?} briefing={briefing} eye=({:.0},{:.0},{:.0}) focus=({:.0},{:.0},{:.0})",
             secs(tick),
             w.resource::<CineractiveState>().on,
             w.resource::<CinematicCamera>().locked,

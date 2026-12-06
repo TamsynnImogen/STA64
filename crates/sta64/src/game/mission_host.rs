@@ -21,17 +21,10 @@
 //! events: the sim link already sends them as [`SimMsg`] to UI-30's consumers (titles, fades,
 //! camera, movies).
 //!
-//! **Not replay-safe: the answers to the script.** There is no command kind that carries "movie
-//! done", "message dismissed" or "cineractive skipped" into the command stream (SIM-61 adds it).
-//! Until then [`deliver_reply_host_side`] is the one function that calls the script for them,
-//! outside the command stream: a replay of a game in which the player answered does not carry the
-//! answer, and the script it drives does not run again at all (D3), so only a *live* game depends
-//! on them. The same function reports an audio message finished when the audio layer has played
-//! its clip to the end ([`ScriptReply::SoundDone`]; at once when nothing plays it), so a script
-//! that waits for its message (A1 `IsAudioMessageDone`, A2 `ScriptWaits`) waits for the voice line.
-//! Grade: STA64 behaviour for the A1 opening, checked headless (without the wait the opening
-//! ended during its voice line). The same wait applies to A2 and Fleet Ops messages, which is
-//! *not measured* against the original games.
+//! Movie, audio, message, cineractive and Enter replies are stamped as player commands.
+//! The mission controller receives each reply as a simulation event before running that
+//! tick's callbacks. The audio layer reports `SoundDone` at the end of the clip, or
+//! immediately when the clip cannot play.
 //!
 //! # AI seats and the plans scripts load (AI-06)
 //!
@@ -53,10 +46,7 @@
 //! (LUA-20) reach the seat through the hub, outside the command stream, and are not in a snapshot:
 //! a save taken after a load or a switch loses them (SIM-61's row). A replay never runs the AI at
 //! all (D3), only the commands it recorded. The seats' commands are deterministic for a given game
-//! (same view, same events, same order each run) except for requests the host raises outside the
-//! script's own think (`deliver_reply_host_side`): they wait for the next tick, are applied before
-//! that tick's own requests, and which tick that is depends on the frame the player's answer was
-//! handled in.
+//! for the same view, events, and request order.
 //!
 //! # The mission's end
 //!
@@ -109,6 +99,7 @@ pub struct MissionLaunch {
     pub title: String,
     /// The script's VFS path.
     pub script: String,
+    book_digest: u64,
     reader: ScriptReader,
     seat: (PlayerId, PlayerNumbering),
     /// The map's named paths for `A2.paths`.
@@ -131,21 +122,40 @@ impl MissionLaunch {
     /// The launch of `mission` of `campaign`: it must be reachable and able to run
     /// ([`Campaigns::state`]), and its script resolves through the book's host.
     pub fn new(campaigns: &Campaigns, campaign: &str, mission: usize) -> Result<MissionLaunch, String> {
-        let (c, m) = campaigns.mission(campaign, mission).ok_or_else(|| format!("{campaign} has no mission {mission}"))?;
+        let (_, m) = campaigns.mission(campaign, mission).ok_or_else(|| format!("{campaign} has no mission {mission}"))?;
         match campaigns.state(campaign, mission) {
             MissionState::Ready => {}
             MissionState::Locked => return Err(format!("{} is locked", mission_name(m))),
             MissionState::Blocked(why) => return Err(format!("{} cannot run yet: {why}", mission_name(m))),
         }
+        Self::from_book(campaigns, campaign, mission, campaigns.seed(campaign, mission))
+    }
+
+    pub(crate) fn from_save(campaigns: &Campaigns, identity: &sta_sim::save::MissionIdentity, seed: u64) -> Result<Self, String> {
+        if campaigns.book.digest() != identity.campaign_digest {
+            return Err("the installed campaign list changed".into());
+        }
+        let (campaign, index) = identity.mission.rsplit_once('/').ok_or("the saved mission name is invalid")?;
+        let mission = index.parse().map_err(|_| "the saved mission number is invalid")?;
+        let launch = Self::from_book(campaigns, campaign, mission, seed)?;
+        if launch.script != identity.script_path {
+            return Err("the saved mission's script path changed".into());
+        }
+        Ok(launch)
+    }
+
+    fn from_book(campaigns: &Campaigns, campaign: &str, mission: usize, seed: u64) -> Result<Self, String> {
+        let (c, m) = campaigns.mission(campaign, mission).ok_or_else(|| format!("{campaign} has no mission {mission}"))?;
         let (script, reader) = campaigns.host.script(c, m)?;
         Ok(MissionLaunch {
             campaign: campaign.to_owned(),
             mission,
-            seed: campaigns.seed(campaign, mission),
+            seed,
             bzn: m.bzn.clone(),
             map: m.stem().to_ascii_lowercase(),
             title: mission_name(m),
             script,
+            book_digest: campaigns.book.digest(),
             reader,
             seat: campaigns.host.seat(),
             paths: campaigns.host.map_paths(c, m),
@@ -179,7 +189,33 @@ impl MissionLaunch {
         let runtime = launch_runtime_with_start(&self.script, self.reader.clone(), self.seed, self.seat, setup, sim, self.paths.clone(), self.scenery.clone(), self.start_stock.clone()).map_err(|e| e.to_string())?;
         let hub = sta_ai::MissionAiHub::new(self.aips.clone());
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
-        Ok(MissionHandle { runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })), removals: ScriptRemovals::default() })
+        Ok(MissionHandle {
+            runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })),
+            removals: ScriptRemovals::default(), trace: Arc::default(),
+        })
+    }
+
+    pub(crate) fn identity(&self, handle: &MissionHandle) -> sta_sim::save::MissionIdentity {
+        let (script_hash, converter_version) = handle.with(MissionRuntime::source_identity);
+        sta_sim::save::MissionIdentity {
+            campaign_digest: self.book_digest, mission: format!("{}/{}", self.campaign, self.mission),
+            script_path: self.script.clone(), script_hash, converter_version,
+        }
+    }
+
+    pub(crate) fn activate(&self, commands: &mut Commands, browser: Option<&mut crate::map::MapBrowser>) {
+        if let Some(browser) = browser
+            && !browser.maps.iter().any(|m| m.eq_ignore_ascii_case(&self.map))
+        {
+            browser.maps.push(self.map.clone());
+        }
+        commands.insert_resource(MissionRun {
+            campaign: self.campaign.clone(), mission: self.mission, began: false, outcome: None,
+            close_at: None, leaving: false, errors_seen: 0, blocked: None,
+        });
+        commands.insert_resource(crate::input::camera_cinematic::ScenePaths(self.paths.clone()));
+        commands.insert_resource(self.clone());
+        commands.insert_resource(crate::sim_link::SimHeld);
     }
 
     /// The seat's race for the HUD, music and cfg (`None`: the install does not list it).
@@ -203,6 +239,7 @@ pub struct MissionHandle {
     seats: Arc<Mutex<Seats>>,
     /// Units the script removed with a removal call, for the client's death effects to skip.
     removals: ScriptRemovals,
+    trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
 /// The mission's AI seats and the queue of plan loads between the script and them.
@@ -214,7 +251,20 @@ struct Seats {
 impl MissionHandle {
     /// The controller for [`SimLink::with_controllers`]: the script, then the AI seats.
     pub fn controller(&self) -> Box<dyn Controller> {
-        Box::new(Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone() })
+        Box::new(self.shared_controller())
+    }
+
+    fn shared_controller(&self) -> Shared {
+        Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone(), trace: self.trace.clone() }
+    }
+
+    pub(crate) fn catch_up(&self, sim: Sim, loaded: &sta_sim::save::Loaded, keep_going: impl FnMut() -> bool) -> Result<Sim, String> {
+        let [record] = loaded.controllers.as_slice() else { return Err("the mission's controller trace is missing".into()); };
+        let trace = sta_mission::catch_up::Trace::read(record.version, &record.data)?;
+        let mut controller = self.shared_controller();
+        sta_mission::catch_up::replay(sim, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
+            controller.advance(view, events, commands)
+        }, keep_going)
     }
 
     /// The removal list, for the world to read (see [`ScriptRemovals`]).
@@ -237,10 +287,22 @@ struct Shared {
     rt: Arc<Mutex<MissionRuntime>>,
     seats: Arc<Mutex<Seats>>,
     removals: ScriptRemovals,
+    trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
 impl Controller for Shared {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
+        self.advance(view, events, out);
+    }
+
+    fn save_state(&self) -> Option<sta_sim::setup::ControllerState> {
+        self.trace.lock().ok()?.save()
+    }
+}
+
+impl Shared {
+    fn advance(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) -> Vec<sta_ai::AiRequest> {
+        let first = out.len();
         let mut rt = self.rt.lock().unwrap_or_else(PoisonError::into_inner);
         rt.think(view, events, out);
         // The script ran first, so a plan it loads this tick reaches its seat this tick.
@@ -250,10 +312,12 @@ impl Controller for Shared {
         self.removals.add(rt.take_removed());
         drop(rt);
         let mut seats = self.seats.lock().unwrap_or_else(PoisonError::into_inner);
-        seats.hub.submit_requests(loads);
+        seats.hub.submit_requests(loads.iter().cloned());
         for ai in &mut seats.ai {
             ai.think(view, events, out);
         }
+        self.trace.lock().unwrap_or_else(PoisonError::into_inner).record(view.tick, &out[first..], &loads);
+        loads
     }
 }
 
@@ -283,36 +347,6 @@ pub struct MissionRun {
 pub fn is_fault(error: &str) -> bool {
     !error.contains("simulation rejected")
 }
-
-/// The answers to the script, from the client, and the audio acknowledgement.
-///
-/// **The one place a script is answered outside the command stream** (see the module docs and
-/// SIM-61): a replay does not carry these calls. `A1.` / `A2.MovieDone()` and
-/// `AudioMessageDone(id)` are the report calls of the Armada bindings; a cineractive skip is the
-/// runtime's cancel (`MissionRuntime::skip_cineractive`), a release also sets `Cineractive.active` off.
-pub fn deliver_reply_host_side(rt: &MissionRuntime, reply: &ScriptReply) {
-    let result = match reply {
-        ScriptReply::MovieDone { .. } => rt.eval::<()>(REPORT_MOVIE),
-        ScriptReply::MessageDismissed { id } | ScriptReply::SoundDone { id } => rt.eval_with::<(), _>(REPORT_AUDIO, *id),
-        // The skip key: the script reads `isCineractiveCancel` and ends the cineractive (UI-36).
-        ScriptReply::CineractiveSkipped => {
-            rt.skip_cineractive();
-            Ok(())
-        }
-        // A forced end: the cancel the script may wait on, and the mode off whatever it does.
-        ScriptReply::CineractiveReleased => {
-            rt.release_cineractive();
-            Ok(())
-        }
-        // The enum is non-exhaustive outside this crate; a kind added later gets its arm here.
-    };
-    if let Err(e) = result {
-        warn!("mission: reply {reply:?} not delivered: {e}");
-    }
-}
-
-const REPORT_MOVIE: &str = "for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'MovieDone') if f then pcall(f) end end end";
-const REPORT_AUDIO: &str = "local id = ... for _, n in ipairs({'A1', 'A2'}) do local t = rawget(_G, n) if type(t) == 'table' then local f = rawget(t, 'AudioMessageDone') if f then pcall(f, id) end end end";
 
 // ---------------------------------------------------------------------------
 // Systems
@@ -354,24 +388,13 @@ fn on_start_mission(
             background: String::new(),
         };
     }
-    // The front end lists only multiplayer maps; a mission's map is built by name all the same.
-    if let Some(mut b) = browser
-        && !b.maps.iter().any(|m| m.eq_ignore_ascii_case(&launch.map))
-    {
-        b.maps.push(launch.map.clone());
-    }
+    let mut browser = browser;
+    launch.activate(&mut commands, browser.as_deref_mut());
     if let Some(mut p) = progress {
         p.begin();
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
-    commands.insert_resource(MissionRun { campaign, mission, began: false, outcome: None, close_at: None, leaving: false, errors_seen: 0, blocked: None });
-    // The camera's paths are there before the sim's first tick: the sim runs from the loading
-    // screen, and the script's first shot (`lookFrom(Path)` at tick 1) is consumed long before
-    // `InGame` begins. With no paths yet that shot was dropped and the camera never took it.
-    commands.insert_resource(crate::input::camera_cinematic::ScenePaths(launch.paths.clone()));
-    commands.insert_resource(launch);
-    commands.insert_resource(crate::sim_link::SimHeld);
     next.set(AppState::Loading);
 }
 
@@ -463,35 +486,31 @@ fn open_objectives_panel(
 #[allow(clippy::too_many_arguments)]
 fn run_mission(
     handle: Res<MissionHandle>,
-    link: Res<SimLink>,
+    mut link: ResMut<SimLink>,
     mut run: ResMut<MissionRun>,
     mut replies: ParamSet<(MessageReader<ScriptReply>, MessageWriter<ScriptReply>)>,
     mut view: Option<ResMut<ObjectivesView>>,
     log: Option<Res<MissionMovieLog>>,
     mut leave: MessageWriter<LeaveMatch>,
     mut notices: MessageWriter<Notice>,
-    mut told_blocked: Local<[bool; 2]>,
+    mut told_blocked: Local<bool>,
 ) {
     let tick = link.curr().tick;
     // A new run (its handle was just inserted) tells again.
     if handle.is_added() {
-        *told_blocked = [false; 2];
+        *told_blocked = false;
     }
-    // An end the script asked for that STA64 holds back (it rests on a gap, `sta_mission::api::taint`) is
-    // neither a win nor a loss: the mission goes on. Never silent (#1435): the log has it, the player a notice,
-    // once per run and per kind of end (a script that alternates win and loss calls is not told at every switch).
-    // This is the taint-held end, which never becomes an outcome: it is not the "ended in a loss after unsupported
-    // calls" case below, a decided loss, which gets its own notice when the mission is left; the two cannot both
-    // happen for one end.
+    // A loss the script asked for that STA64 holds back (it rests on a gap, `sta_mission::api::taint`) is
+    // not taken: the mission goes on. Never silent (#1435): the log has it, the player a notice, once per run.
+    // This is the taint-held loss, which never becomes an outcome: it is not the "ended in a loss after
+    // unsupported calls" case below, a decided loss, which gets its own notice when the mission is left.
     if run.outcome.is_none()
+        && !*told_blocked
         && let sta_mission::runtime::MissionEndState::Blocked(why) = handle.with(|rt| rt.mission_end(tick))
     {
-        let kind = usize::from(why.starts_with("FailMission"));
-        if !told_blocked[kind] {
-            warn!("mission: {}: the script's end is held back, the mission goes on ({why})", run.campaign);
-            notices.write(Notice::new(Severity::Warn, "The mission's end was held back because it rests on something STA64 does not do yet; the mission goes on. See the log."));
-            told_blocked[kind] = true;
-        }
+        warn!("mission: {}: the script's loss is held back, the mission goes on ({why})", run.campaign);
+        notices.write(Notice::new(Severity::Warn, "The mission's end was held back because it rests on something STA64 does not do yet; the mission goes on. See the log."));
+        *told_blocked = true;
     }
     // A script that faults may have lost the callback that ends its cineractive: give the player
     // the camera back (the camera, the presentation state and the script hear the same reply).
@@ -509,7 +528,7 @@ fn run_mission(
         replies.p1().write(ScriptReply::CineractiveReleased);
     }
     for r in replies.p0().read() {
-        handle.with(|rt| deliver_reply_host_side(rt, r));
+        link.submit_mission_reply(r.mission_reply());
     }
     if let Some(v) = view.as_mut() {
         let mut want = (**v).clone();
@@ -527,6 +546,10 @@ fn run_mission(
             let why = sta_mission::blocked::summary(&gaps);
             warn!("mission: {} ended in a loss after unsupported calls ({why}): blocked, not counted", run.campaign);
             run.blocked = Some(why);
+        }
+        // A held-back win counts as a win (the player's progress advances); the log keeps why.
+        if let sta_mission::runtime::MissionEndState::HeldWin(why) = handle.with(|rt| rt.mission_end(tick)) {
+            warn!("mission: {}: won on an end that rests on a gap, counted as a win ({why})", run.campaign);
         }
         // The mission is over: nothing it holds outlives it.
         replies.p1().write(ScriptReply::CineractiveReleased);
@@ -629,15 +652,14 @@ impl MissionHost for ClientHost {
         read_map_paths(&self.vfs, &mission.bzn)
     }
 
-    /// Armada I scenery props only: its scripts aim the camera at them (the suns of an opening).
-    /// The other unlabelled kinds are not recorded by the client.
+    /// The scenery handles Armada I scripts use for camera shots and lighting.
     fn map_label_gaps(&self, _: &Campaign, mission: &CampaignMission, carried: &std::collections::BTreeSet<String>) -> Vec<LabelGap> {
         if sta_content::Profile::detect(&self.vfs) != sta_content::Profile::Sta1Classic {
             return Vec::new();
         }
         let (index, _) = sta_content::OdfIndex::build(&self.vfs);
         let mut gaps = read_map_label_gaps(&self.vfs, &index, &mission.bzn, carried);
-        gaps.retain(|g| g.kind == LabelKind::Prop);
+        gaps.retain(|g| matches!(g.kind, LabelKind::Prop | LabelKind::Light));
         gaps
     }
 

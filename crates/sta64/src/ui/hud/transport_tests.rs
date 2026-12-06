@@ -189,9 +189,63 @@ fn pressing_the_button_arms_the_transport_pick_and_queues_nothing_until_the_clic
 
 #[test]
 fn pressing_the_greyed_button_arms_nothing() {
-    for (profile, crew_now) in [(Profile::Sta2Classic, 7), (Profile::Sta1Classic, 7), (Profile::Native, 40)] {
+    for (profile, crew_now) in [(Profile::Sta2Classic, 7), (Profile::Sta1Classic, 0), (Profile::Native, 40)] {
         let mut app = app(profile, crew_now);
         press_transport(&mut app);
         assert_eq!(app.world().resource::<HudState>().targeting, None, "{profile:?} with {crew_now}");
     }
+}
+
+/// Armada I with the given carriers (of 1 and 3) transporting to unit 7 and `selected` selected.
+fn a1_running(selected: &[u32], transporting: &[u32]) -> HudFeed {
+    let mut f = feed_in(Profile::Sta1Classic, selected, |_| {});
+    Arc::make_mut(&mut f.view).transport_rows = transporting.iter().map(|&c| (EntityId(c), EntityId(7))).collect();
+    f
+}
+
+#[test]
+fn armada_one_lights_the_button_only_when_every_selected_unit_transports_and_the_lead_decides_the_press() {
+    let state = |selected: &[u32], on: &[u32]| {
+        let s = commands::rail_transport(&a1_running(selected, on));
+        (s.lit, s.stop.iter().map(|id| id.0).collect::<Vec<_>>())
+    };
+    assert_eq!(state(&[1], &[]), (false, vec![]));
+    assert_eq!(state(&[1], &[1]), (true, vec![1]));
+    assert_eq!(state(&[1, 3], &[1, 3]), (true, vec![1, 3]));
+    assert_eq!(state(&[1, 3], &[1]), (false, vec![1]), "the lead transports: a press stops");
+    assert_eq!(state(&[1, 3], &[3]), (false, vec![]), "only another does: a press arms");
+    let mut other = a1_running(&[1], &[1]);
+    other.content = Some(db(Profile::Sta2Classic));
+    assert!(!commands::rail_transport(&other).lit, "not measured elsewhere");
+}
+
+#[test]
+fn pressing_the_button_while_transporting_stops_the_transport_and_arms_nothing() {
+    let mut app = app(Profile::Sta1Classic, 40);
+    // The view of a running transport; a carrier at the crew floor can still be stopped.
+    for crew_now in [40, 7] {
+        let world = app.world_mut();
+        let mut view = WorldView::clone(world.resource::<SimLink>().curr());
+        view.units[0].crew = crew(crew_now, 50);
+        view.transport_rows = vec![(EntityId(1), EntityId(7))];
+        world.resource_mut::<SimLink>().feed(Arc::new(view));
+        world.resource_mut::<CommandQueue>().0.clear();
+        app.update();
+        app.update();
+        press_transport(&mut app);
+        assert_eq!(app.world().resource::<HudState>().targeting, None, "{crew_now}");
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
+            [CommandKind::Order(Order::StopTransport { units })] if units == &[EntityId(1)]), "{crew_now}");
+    }
+}
+
+#[test]
+fn armada_one_refuses_a_target_out_of_range_at_the_pick() {
+    let range = db(Profile::Sta1Classic).rules().transporter().range.to_f32() as i32;
+    let at = |profile, x: i32| {
+        transport(&feed_in(profile, &[1], move |u| u[2].pos = Vec3::from_f32([x as f32, 0.0, 0.0])), 3).is_some()
+    };
+    assert!(at(Profile::Sta1Classic, range), "centre to centre, the range itself included");
+    assert!(!at(Profile::Sta1Classic, range + 1));
+    assert!(at(Profile::Sta2Classic, range + 1000), "left to the sim");
 }

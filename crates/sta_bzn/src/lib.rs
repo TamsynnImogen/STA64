@@ -69,6 +69,12 @@ pub struct MapObject {
     pub transform: [f32; 12],
     /// Light objects (`dlight`): `lightColorRed/Green/Blue`, text maps only for now.
     pub light_colour: Option<[f32; 3]>,
+    /// Armada I binary maps: the crew and health a placed craft (ships and stations) starts
+    /// with. `None` for every other object and format.
+    pub a1_state: Option<a1::A1CraftState>,
+    /// Pointer records in an Armada II binary object. The first pointer
+    /// after the transform is class-specific.
+    pub a2_references: Option<A2ObjectReferences>,
 }
 
 /// A player start location (`SLPos`, `SLType`, `SLLkTeam`, `SLLkRace` in text
@@ -102,6 +108,10 @@ pub struct Map {
     pub starfield_odf: String,
     pub tech_tree_file: String,
     pub race: String,
+    /// Armada II `MPDLatCollect`: the stock to hold for a Collect Latinum win.
+    pub latinum_goal: Option<f32>,
+    /// Seconds the defenders must survive in Assault (MPDDefTime).
+    pub defend_time: Option<f32>,
     /// `MPDStLoc`: how many start locations a multiplayer map offers.
     pub start_count: i32,
     /// Every start location record, in file order. Entry 0 is the neutral
@@ -117,6 +127,12 @@ pub struct Map {
     pub paths: Vec<MapPath>,
     /// Retained A1-specific source data; absent for existing A2 binary/text maps.
     pub a1: Option<a1::MapData>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A2ObjectReferences {
+    pub object: u32,
+    pub payload: Option<u32>,
 }
 
 pub fn parse(data: &[u8]) -> Result<Map, BznError> {
@@ -162,6 +178,10 @@ struct Rec<'a> {
 }
 
 impl Rec<'_> {
+    fn pointer(&self) -> Option<u32> {
+        (self.kind == 8 && self.data.len() == 4).then(|| u32::from_le_bytes(self.data.try_into().unwrap()))
+    }
+
     fn i32(&self) -> Option<i32> {
         (self.data.len() == 4).then(|| i32::from_le_bytes(self.data.try_into().unwrap()))
     }
@@ -259,6 +279,16 @@ fn parse_binary(recs: &[Rec]) -> Map {
         let first = (vs + 1..recs.len().min(vs + 60)).find(|&k| start_loc(recs, k).is_some());
         if let Some(mut k) = first {
             m.start_count = recs[k - 1].i32().unwrap_or(0);
+            // The MapDetails tail is three bools, defend time, Latinum goal,
+            // officer limit and start count. Older or reduced headers omit it.
+            if let Some(metadata) = k.checked_sub(7).and_then(|start| recs.get(start..k))
+                && metadata.iter().map(|r| (r.kind, r.data.len())).eq([
+                    (1, 1), (1, 1), (1, 1), (5, 4), (5, 4), (4, 4), (4, 4),
+                ])
+            {
+                m.defend_time = Some(f32::from_le_bytes(metadata[3].data.try_into().unwrap()));
+                m.latinum_goal = Some(f32::from_le_bytes(metadata[4].data.try_into().unwrap()));
+            }
             while let Some((loc, next)) = start_loc(recs, k) {
                 m.start_locs.push(loc);
                 k = next;
@@ -299,9 +329,14 @@ fn parse_binary(recs: &[Rec]) -> Map {
             o.label = l.text();
         }
         o.instance_name = instance_name(recs, j + 1);
-        if let Some(t) = recs[j..(j + 6).min(recs.len())].iter().find(|r| r.kind == 11 && r.data.len() == 48) {
+        if let Some((offset, t)) = recs[j..(j + 6).min(recs.len())].iter().enumerate().find(|(_, r)| r.kind == 11 && r.data.len() == 48) {
             let f = t.floats();
             o.transform.copy_from_slice(&f[..12]);
+            let at = j + offset;
+            if let Some(object) = recs.get(at - 1).and_then(Rec::pointer).filter(|&reference| reference != 0) {
+                let payload = recs.get(at + 1).and_then(Rec::pointer);
+                o.a2_references = Some(A2ObjectReferences { object, payload });
+            }
         }
         m.objects.push(o);
         i += 4;
@@ -608,6 +643,8 @@ fn parse_text(text: &str) -> Map {
     m.scripts = [string("MPDScriptFile"), string("MPDRuleFile")].into_iter().filter(|s| !s.is_empty()).collect();
     m.min_extent = after("MPDMinExtent");
     m.size = after("MPDSize");
+    m.defend_time = first("MPDDefTime").and_then(|value| value.parse().ok());
+    m.latinum_goal = first("MPDLatCollect").and_then(|value| value.parse().ok());
     let lines: Vec<&str> = text.lines().map(|l| l.trim()).collect();
     m.start_count = lines
         .iter()
@@ -690,6 +727,8 @@ fn parse_text(text: &str) -> Map {
                 (Some(r), Some(g), Some(b)) => Some([r, g, b].map(|v| v.parse().unwrap_or(1.0))),
                 _ => None,
             },
+            a1_state: None,
+            a2_references: None,
         });
     }
     m.paths = paths::from_fields(&fs);

@@ -93,6 +93,7 @@ fn run_port(with_goals: bool, with_spawns: bool) {
             },
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     let setup = GameSetup {

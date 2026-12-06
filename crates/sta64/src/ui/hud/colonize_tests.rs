@@ -231,7 +231,8 @@ fn stock_a2_colonized_planet_offers_its_authored_shield_build() {
         send(sim, PlayerId::BENCH, CommandKind::Edit(Edit::Spawn {
             odf: key, player: owner, pos, heading: (Fixed::ZERO, Fixed::ONE),
         }));
-        sim.view().units.iter().map(|unit| unit.id).max().unwrap()
+        sim.view().units.iter().find(|unit| unit.def == key && unit.owner == owner)
+            .expect("the requested object was spawned").id
     };
     let planet = spawn(&mut sim, "PB_CLSSM", NEUTRAL, Vec3::ZERO);
     let ship = spawn(&mut sim, "fcolony", PlayerId(0), Vec3::ZERO);

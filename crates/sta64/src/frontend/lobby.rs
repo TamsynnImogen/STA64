@@ -102,11 +102,13 @@ pub struct MapInfo {
     pub digest: u64,
     pub slots: usize,
     pub def: Arc<MapDef>,
+    /// Some game types limit the mount's playable races.
+    races: Option<Vec<String>>,
 }
 
 impl MapInfo {
     pub fn of(entry: &MapEntry) -> MapInfo {
-        MapInfo { name: entry.def.name.clone(), digest: proto::map_digest(&entry.def).unwrap_or(0), slots: entry.slots(), def: entry.def.clone() }
+        MapInfo { name: entry.def.name.clone(), digest: proto::map_digest(&entry.def).unwrap_or(0), slots: entry.slots(), def: entry.def.clone(), races: None }
     }
 }
 
@@ -135,7 +137,15 @@ impl SessionCfg {
             // The content's own lineage, which a snapshot's provenance is checked against (NET-04).
             lineage: data.content.lineage().to_owned(),
             races: data.races(),
-            maps: data.maps.iter().map(MapInfo::of).collect(),
+            maps: data.maps.iter().enumerate()
+                .filter(|(_, map)| crate::game::random_map::seed(&map.def.name).is_none())
+                .map(|(row, map)| {
+                    let mut info = MapInfo::of(map);
+                    if map.def.objective != sta_content::MapObjective::ToTheDeath {
+                        info.races = Some(data.races_for_map(row));
+                    }
+                    info
+                }).collect(),
             seed: None,
         }
     }
@@ -659,7 +669,15 @@ impl Session {
     }
 
     pub fn races(&self) -> &[String] {
-        &self.cfg.races
+        let map = if self.host {
+            self.cfg.maps.get(self.map)
+        } else {
+            self.lobby.as_ref().and_then(|lobby| {
+                self.cfg.map_named(&lobby.map.name).and_then(|row| self.cfg.maps.get(row))
+                    .filter(|map| map.digest == lobby.map.digest)
+            })
+        };
+        map.and_then(|map| map.races.as_deref()).unwrap_or(&self.cfg.races)
     }
 
     pub fn maps(&self) -> &[MapInfo] {
@@ -693,6 +711,13 @@ impl Session {
                 .enumerate()
                 .map(|(i, p)| {
                     let g = self.guests[i].as_ref();
+                    let lock = info.and_then(|map| map.def.assault_start(i as u8));
+                    let race = lock.and_then(|row| row.race.as_ref()).cloned().unwrap_or_else(|| {
+                        if p.kind == Kind::Human { g.map_or_else(|| self.host_race.clone(), |g| g.race.clone()) } else { p.race.clone() }
+                    });
+                    let team = lock.and_then(|row| row.team).unwrap_or_else(|| {
+                        if p.kind == Kind::Human { g.map_or(self.host_team, |g| g.team) } else { p.team }
+                    });
                     SeatView {
                         slot: i as u8,
                         kind: p.kind,
@@ -702,8 +727,8 @@ impl Session {
                             Kind::Computer => "Computer".into(),
                             _ => String::new(),
                         },
-                        race: if p.kind == Kind::Human { g.map_or_else(|| self.host_race.clone(), |g| g.race.clone()) } else { p.race.clone() },
-                        team: if p.kind == Kind::Human { g.map_or(self.host_team, |g| g.team) } else { p.team },
+                        race,
+                        team,
                         ready: match p.kind {
                             Kind::Human => i == 0 || g.is_some_and(|g| g.ready),
                             Kind::Computer => true,
@@ -757,7 +782,7 @@ impl Session {
         if !matches!(self.phase, Phase::Open) {
             return Some("The room is not open.".into());
         }
-        if self.cfg.races.is_empty() {
+        if self.races().is_empty() {
             return Some("The install has no sides to play.".into());
         }
         if self.cfg.maps.get(self.map).is_none() {
@@ -811,11 +836,13 @@ impl Session {
     }
 
     fn race_for_slot(&self, slot: usize) -> String {
-        self.cfg.races.get(slot % self.cfg.races.len().max(1)).cloned().unwrap_or_default()
+        let races = self.races();
+        races.get(slot % races.len().max(1)).cloned().unwrap_or_default()
     }
 
     fn set_map_unchecked(&mut self, index: usize) {
         self.map = index.min(self.cfg.maps.len().saturating_sub(1));
+        let allowed = self.cfg.maps.get(self.map).and_then(|map| map.races.clone());
         let slots = self.slots();
         self.plan.truncate(slots);
         while self.plan.len() < slots {
@@ -829,6 +856,16 @@ impl Session {
         self.host_team = self.host_team.min(slots as u8 - 1);
         for g in self.guests.iter_mut().flatten() {
             g.team = g.team.min(slots as u8 - 1);
+        }
+        if let Some(races) = allowed {
+            let mut valid_races = std::iter::once(&mut self.host_race)
+                .chain(self.plan.iter_mut().map(|p| &mut p.race))
+                .chain(self.guests.iter_mut().flatten().map(|p| &mut p.race));
+            for race in &mut valid_races {
+                if !races.contains(race) {
+                    *race = races.first().cloned().unwrap_or_default();
+                }
+            }
         }
     }
 
@@ -873,7 +910,7 @@ impl Session {
 
     /// Host: the side of a seat it may set (its own, a computer's, an open slot's).
     pub fn set_slot_race(&mut self, slot: usize, race: &str) {
-        let Some(race) = self.cfg.races.iter().find(|r| r.eq_ignore_ascii_case(race)).cloned() else { return };
+        let Some(race) = self.races().iter().find(|r| r.eq_ignore_ascii_case(race)).cloned() else { return };
         if !self.host || slot >= self.plan.len() || self.guests.get(slot).is_some_and(Option::is_some) {
             return;
         }
@@ -994,7 +1031,7 @@ impl Session {
             return;
         }
         let mine = self.guest_view().seats.into_iter().find(|s| s.me);
-        let (race, team) = mine.map_or_else(|| (self.cfg.races.first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
+        let (race, team) = mine.map_or_else(|| (self.races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
         self.send(Destination::Seat(PlayerId(0)), &Message::SeatChoice(SeatChoice { team: TeamId(team), race, ready }));
     }
 
@@ -1219,9 +1256,11 @@ impl Session {
     fn on_choice(&mut self, from: PlayerId, c: SeatChoice) {
         let i = usize::from(from.0);
         let slots = self.slots();
-        let Some(race) = self.cfg.races.iter().find(|r| r.eq_ignore_ascii_case(&c.race)).cloned() else { return };
+        let Some(race) = self.races().iter().find(|r| r.eq_ignore_ascii_case(&c.race)).cloned() else { return };
+        let lock = self.cfg.maps.get(self.map).and_then(|map| map.def.assault_start(from.0));
+        let race = lock.and_then(|row| row.race.as_ref()).cloned().unwrap_or(race);
+        let team = lock.and_then(|row| row.team).unwrap_or_else(|| c.team.0.min(slots as u8 - 1));
         let Some(g) = self.guests[i].as_mut() else { return };
-        let team = c.team.0.min(slots as u8 - 1);
         let before = (g.race.clone(), g.team, g.ready);
         g.race = race;
         g.team = team;
@@ -1722,6 +1761,7 @@ pub fn on_buttons(
                 if let Some(i) = mp.session.as_ref().and_then(|s| s.view().map_index) {
                     browse.map = i;
                 }
+                browse.lobby_maps = true;
                 ret.0 = Screen::Lobby;
                 next.set(Screen::MapSelect);
             }

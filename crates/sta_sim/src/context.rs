@@ -29,11 +29,13 @@
 //! the sim uses (class `freighter`, or `miner 1`). Not modelled: which
 //! resource kinds a miner class can mine (every miner votes Mine on every
 //! resource), a freighter's vote on its drop-off station, and the originals'
-//! colonise, transport and trade votes.
+//! transport vote. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
+//! order the HUD's armed Colonize command gives (the originals' vote, read from the executable, static).
 //!
 //! Repair-other (SIM-41): a repair ship votes Repair on a damaged ship (hull short) of its own
 //! player or a confirmed ally, giving `Order::Repair` with the ship as target; the sim takes
 //! only the repair ships (a ship short only of a system is judged by the sim, not voted on).
+//! A damaged mobile ship also votes Repair when aimed at a friendly repair yard.
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
@@ -45,11 +47,33 @@ use crate::PlayerId;
 
 /// A resource node: a moon, asteroid or latinum field, by its definition.
 fn is_resource(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(EntityKind::mineable_def)
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
 }
 
 fn is_miner(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.mines())
+}
+
+/// A mobile colony ship, as the HUD's armed Colonize command takes it.
+fn is_colonist(db: &ContentDb, d: &sta_content::UnitDef) -> bool {
+    d.movement.max_speed > Fixed::ZERO && crate::colony::is_colony_ship(db, d)
+}
+
+/// The sim's `Order::Colonize` gate on the planet, read from the view: alive, colonizable, no colonizer yet.
+fn colonizable_planet(db: &ContentDb, view: &WorldView, planet: EntityId) -> bool {
+    view.unit(planet).is_some_and(|p| {
+        !p.flags.contains(UnitFlags::DYING)
+            && p.hull[0] > Fixed::ZERO
+            && db.unit(p.def).is_some_and(|d| crate::colony::is_colonizable_planet(db, d))
+            && !view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
+    })
+}
+
+/// A colony ship may take the planet: unowned, its own, or (a ship that can cleanse) a foreign one.
+fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet_owner: PlayerId) -> bool {
+    view.unit(id).and_then(|u| db.unit(u.def).map(|d| (u.owner, d))).is_some_and(|(owner, d)| {
+        is_colonist(db, d) && (planet_owner == crate::world::NEUTRAL || planet_owner == owner || crate::colony::can_cleanse(db, d))
+    })
 }
 
 fn is_cargo_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
@@ -74,12 +98,14 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
     };
     match order {
         Order::Mine { units, .. } => keep(units, &|db, id| is_miner(db, view, id)),
+        Order::Colonize { units, .. } => keep(units, &|db, id| view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| is_colonist(db, d))),
         Order::Trade { units, .. } => keep(units, &|db, id| is_cargo_ship(db, view, id)),
         Order::Attack { units, .. } => keep(units, &|db, id| is_armed(db, view, id)),
         Order::Rally { builders, .. } => builders.clone(),
         Order::Repair { units, yard: Some(t) } if db.is_some_and(|db| view.unit(*t).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft)) => {
             keep(units, &|db, id| is_repair_ship(db, view, id))
         }
+        Order::Repair { units, yard: Some(_) } => keep(units, &|db, id| can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id)),
         Order::Move { units, .. } => units.clone(),
         _ => Vec::new(),
     }
@@ -89,8 +115,44 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
 }
 
+/// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
+pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
+    view.unit(target).is_some_and(|yard| {
+        let Some(def) = db.unit(yard.def) else { return false };
+        let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
+        let friendly = match db.profile() {
+            sta_content::Profile::Sta1Classic => mutual(),
+            sta_content::Profile::FleetOps4 => yard.owner == player || mutual()
+                && view.allied_repair_yards.binary_search(&target).is_ok(),
+            _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
+        };
+        friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
+            && yard.progress.is_none_or(|p| p >= Fixed::ONE)
+            && EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile())
+    })
+}
+
+fn can_dock_for_repairs(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    view.unit(id).is_some_and(|ship| {
+        !ship.flags.contains(UnitFlags::DYING) && !ship.flags.contains(UnitFlags::BUILDING) && !ship.flags.contains(UnitFlags::ENGINES_OFF)
+            && db.unit(ship.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft
+                && def.movement.max_speed > Fixed::ZERO && def.repair.can_shipyard_repair != Some(false))
+    })
+}
+
+fn needs_visible_repairs(view: &WorldView, id: EntityId) -> bool {
+    view.unit(id).is_some_and(|ship| {
+        ship.hull[0] < ship.hull[1]
+            || ship.shields.iter().any(|[now, max]| now < max)
+            || ship.flags.contains(UnitFlags::WEAPONS_OFF)
+            || ship.crew.is_some_and(|[now, max]| {
+                max - now >= Fixed::ONE && view.player(ship.owner).and_then(|p| p.crew).is_some_and(|pool| pool >= Fixed::ONE)
+            })
+    })
+}
+
 /// The clicking player or a confirmed ally of theirs (a stated Ally relation, else the same team).
-fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me {
         return true;
     }
@@ -143,6 +205,7 @@ pub fn rally_builders(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, ow
 enum Vote {
     Trade = 3,
     Mine = 4,
+    Colonize = 5,
     Repair = 6,
     Attack = 7,
 }
@@ -167,7 +230,12 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let enemy = is_enemy(view, me, t.owner);
+    let target_owner = if db.is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) {
+        view.perceived_owner(target).unwrap_or(t.owner)
+    } else {
+        t.owner
+    };
+    let enemy = is_enemy(view, me, target_owner);
     let Some(db) = db else {
         // No content to vote with: an enemy is attacked, as before content.
         return enemy.then(|| Order::Attack { units: own.to_vec(), target });
@@ -176,6 +244,8 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
         && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
     let resource = is_resource(db, view, target);
+    let colonizable = colonizable_planet(db, view, target);
+    let repair_yard = repair_yard_for(db, view, me, target);
     let damaged_friend = is_friend(view, me, t.owner)
         && t.hull[0] < t.hull[1]
         && db.unit(t.def).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft);
@@ -184,9 +254,12 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
         .filter_map(|&id| {
             if resource && is_miner(db, view, id) {
                 Some(Vote::Mine)
+            } else if colonizable && may_colonize(db, view, id, t.owner) {
+                Some(Vote::Colonize)
             } else if enemy && id != target && is_armed(db, view, id) {
                 Some(Vote::Attack)
-            } else if damaged_friend && id != target && is_repair_ship(db, view, id) {
+            } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(view, id))
+                || (damaged_friend && id != target && is_repair_ship(db, view, id)) {
                 Some(Vote::Repair)
             } else if trade_station && id != target && is_cargo_ship(db, view, id) {
                 Some(Vote::Trade)
@@ -198,6 +271,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     Some(match vote {
         Vote::Trade => Order::Trade { units: own.to_vec(), action: TradeAction::Auto(target) },
         Vote::Mine => Order::Mine { units: own.to_vec(), node: target },
+        Vote::Colonize => Order::Colonize { units: own.to_vec(), planet: target },
         Vote::Attack => Order::Attack { units: own.to_vec(), target },
         Vote::Repair => Order::Repair { units: own.to_vec(), yard: Some(target) },
     })

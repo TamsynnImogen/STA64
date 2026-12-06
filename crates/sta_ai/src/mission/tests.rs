@@ -21,6 +21,44 @@ fn setup() -> GameSetup {
     }
 }
 
+#[test]
+fn stock_armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
+    let mut setup = setup();
+    let mut db = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for def in setup.content.units() { db = db.unit(def.clone()); }
+    for def in setup.content.weapons() { db = db.weapon(def.clone()); }
+    setup.content = Arc::new(db.build().unwrap());
+    let hub = MissionAiHub::new(library());
+    let mut ai = hub.controller(&setup, P0);
+    let mut sim = Sim::from_setup(&setup);
+    let point = |x, z| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    let mut spawn = |name, owner, x, z| sim.spawn_def(setup.content.key(name).unwrap(), owner, point(x, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let base = spawn("fx_station", P0, 100, -100);
+    let near = spawn("fx_frigate", P0, 800, 600);
+    let far = spawn("fx_frigate", P0, 1100, -100);
+    let reserved = spawn("fx_frigate", P0, 400, 300);
+    let attacker = spawn("fx_frigate", PlayerId(1), 200, -100);
+    let second = spawn("fx_frigate", PlayerId(1), 250, -100);
+    let mut view = (*sim.view()).clone();
+    view.visibility.clear();
+    view.attrs.special_forces = vec![reserved];
+    let hit = |by| SimEvent::Hit { target: base, by, weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: point(100, -100) };
+    let range = AiRequest::DistressRange(P0, Fixed::from_int(850));
+    hub.submit_requests([AiRequest::Load(P0, "build.aip".into()), AiRequest::Disable(P0), range]);
+    let mut out = Vec::new();
+    view.clock = 10;
+    ai.think(&view, &[hit(attacker)], &mut out);
+    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near] && target == &attacker), "{out:?}");
+    out.clear();
+    view.clock += 10 * u64::from(sta_core::TICK_HZ);
+    ai.think(&view, &[hit(second)], &mut out);
+    assert!(out.is_empty());
+    hub.submit_requests([AiRequest::DistressRange(P0, Fixed::ZERO)]);
+    view.clock += 1;
+    ai.think(&view, &[hit(second)], &mut out);
+    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near, far] && target == &second), "{out:?}");
+}
+
 fn library() -> AipLibrary {
     let files = [
         ("AI/AIPs/Build.aip", "int min_resource_force = 2;\nint min_attack_force = 3;\nint min_defense_force = 1;\n\
@@ -479,4 +517,75 @@ fn a_loaded_but_disabled_seat_still_switches_point_defence_on_when_attacked() {
         mine.iter().all(|c| matches!(&c.kind, CommandKind::Order(Order::Special { .. }))),
         "and nothing else (no build, no wave, no mining): {mine:?}"
     );
+}
+
+/// #1634: a mission seat with a loaded AIP waits until its minimum wave has gathered at the rally
+/// point and then sends it out together. A warship still far from the rally point (fresh from an
+/// outlying yard, as a mission's spread-out base has them) does not count toward the wave and is
+/// not sent at the enemy on its own. Under STA64's own rules and the Roots profile alike.
+#[test]
+fn a_mission_seat_sends_its_wave_together_once_it_has_gathered() {
+    use sta_content::{ContentDb, Profile};
+    use sta_core::EntityId;
+    use sta_sim::command::Order;
+    let files = [("AI/AIPs/wave.aip", "int min_attack_force = 3;\nint max_attack_force = 3;\nint min_defense_force = 0;\n")];
+    let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    let v = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    // Seat 0 starts at x = -4000, the enemy at x = 4000; the rally point lies 900 toward the
+    // enemy (the skirmish AI's rule), and a wave leaves for the enemy's side (x > 0).
+    let rally = (-3100.0f32, 0.0f32);
+    for profile in [Profile::Native, Profile::Fo4] {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            b = b.unit(u.clone());
+        }
+        let mut s = setup();
+        s.content = Arc::new(b.build().unwrap());
+        let db = Arc::clone(&s.content);
+        let library = AipLibrary::load(&names, &mut |n| files.iter().find(|(f, _)| *f == n).map(|(_, t)| (*t).to_owned()));
+        let hub = MissionAiHub::new(library);
+        let mut ai = hub.controller(&s, P0);
+        let mut sim = Sim::from_setup(&s);
+        let ahead = (Fixed::ONE, Fixed::ZERO);
+        let key = |odf: &str| db.key(odf).unwrap();
+        sim.spawn_def(key("fx_station"), P0, v(-4000, 0), ahead).unwrap();
+        sim.spawn_def(key("fx_station"), PlayerId(1), v(4000, 0), ahead).unwrap();
+        let ships = [v(-3150, 60), v(-3050, -60), v(-3100, 2600)].map(|p| sim.spawn_def(key("fx_cruiser"), P0, p, ahead).unwrap());
+        hub.submit_requests([load("wave.aip")]);
+        let mut events = Vec::<SimEvent>::new();
+        // Tick and position of each ship when it was first sent at the enemy.
+        let mut sent: BTreeMap<EntityId, (u64, Vec3)> = BTreeMap::new();
+        for t in 0..3600u64 {
+            let view = sim.view();
+            let mut out = Vec::new();
+            ai.think(&view, &events, &mut out);
+            for c in &out {
+                let units = match &c.kind {
+                    CommandKind::Order(Order::Attack { units, .. }) => units,
+                    CommandKind::Order(Order::Move { units, to, .. }) if to.x > Fixed::ZERO => units,
+                    _ => continue,
+                };
+                for id in units {
+                    let pos = view.units.iter().find(|u| u.id == *id).map(|u| u.pos).unwrap();
+                    sent.entry(*id).or_insert((t, pos));
+                }
+            }
+            events = sim.step(&out).events;
+            if ships.iter().all(|id| sent.contains_key(id)) {
+                break;
+            }
+        }
+        assert!(ships.iter().all(|id| sent.contains_key(id)), "{profile:?}: the wave of three never went out: {sent:?}");
+        let ticks: std::collections::BTreeSet<u64> = ships.iter().map(|id| sent[id].0).collect();
+        assert_eq!(ticks.len(), 1, "{profile:?}: the three leave in the same think, not one by one: {sent:?}");
+        for id in ships {
+            let p = sent[&id].1;
+            let d = (p.x.to_f32() - rally.0).hypot(p.z.to_f32() - rally.1);
+            assert!(d <= 800.0, "{profile:?}: {id:?} was sent at the enemy {d} from the rally point");
+        }
+    }
 }

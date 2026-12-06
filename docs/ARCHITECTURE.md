@@ -1,5 +1,7 @@
 # Architecture
 
+Status: current. Workspace members are listed in the root `Cargo.toml`; `sta64` is the only Bevy crate.
+
 ## Engine choice
 
 Recorded as [ADR 0001](adr/0001-engine-choice.md).
@@ -16,9 +18,10 @@ deterministic lockstep. Two rules keep that from becoming a problem:
    only takes commands and returns state. Bevy reads that state to render and
    interpolate. A Bevy upgrade can never cause a desync, and the sim can run
    in a headless server, a replay verifier or a test.
-2. **Formats and tools do not depend on Bevy.** `sta_vfs`, `sta_odf` and the
-   future `sta_sod`, `sta_tex`, `sta_spr`, `sta_bzn` and `sta_fpq` crates are
-   usable from command-line tools, the asset workbench, and other projects.
+2. **Formats and tools do not depend on Bevy.** `a2fmt`, `sta_vfs`, `sta_fpq`,
+   `sta_odf`, `sta_assets` (SOD, M3D, glTF, textures, sprites), `sta_bzn`,
+   `sta_surface` and `sta_media` are usable from command-line tools
+   (`sta_tools`), the asset workbench, and other projects.
 
 If Bevy ever stops fitting, only the `sta64` crate has to change.
 
@@ -47,7 +50,8 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                           \                             /
                            sta_vfs  (layered, case-insensitive)
                               |
-        sta_odf / sta_sod / sta_tex / sta_spr / sta_bzn / json5 loaders
+        a2fmt / sta_fpq / sta_odf / sta_assets / sta_bzn / sta_surface /
+        sta_media / json5 loaders
                               |
      sta_core (Fixed, Vec3, ids, ticks)   <- shared by everything below
                               |
@@ -64,12 +68,55 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
                      render / UI / audio / input, sim link
 ```
 
+`sta_testkit` (shared test helpers), `sta_tools` (command-line tools) and
+`sta_fontbake` (font baking) sit beside this picture. `sta_mission_convert`
+(mission conversion on the player's machine) sits beside `sta_mission`.
+
 Dependencies only point down this picture, enforced by `Cargo.toml`. The
 format crates (`a2fmt`, `sta_fpq`, `sta_vfs`, `sta_odf`, `sta_bzn`,
 `sta_assets`, `sta_surface`, `sta_media`) do not depend on `sta_core`; `sta_sim` never
 depends on `sta_ai`, `sta_mission` or `sta_net`, which plug in through its
 traits. The seams between these crates are specified in
 [WORKPLAN.md](WORKPLAN.md), "Seams".
+
+## Frontend menus
+
+The stock frontend uses the installed shell's navigation column and
+shell regions for the following screens. STA64's interface keeps
+its own title, match setup and relay controls. Shell artwork is resolved
+from the active install or mod. These references come from static inspection
+of the original executables.
+
+The SOL scene supplies the 3D background. Shell pictures draw between the
+scene and the interactive widgets, with authored alpha where available.
+Opaque legacy pictures are translucent. Buttons use the installed shell
+images for their interaction states and keep the widget kit's labels and
+input. Missing pictures or button images fall back to the scene and
+widget kit.
+
+## Pre-match deployment
+
+Windowed offline launches use the existing `Loading` state and `SimLink`.
+The deployment resource holds the tick loop before the link is created,
+through map readiness, and through any arrival. Leaving `Loading` clears
+input accumulated over the briefing and resets the animation clock's debt
+before gameplay resumes. Neither the deployment director nor its random
+visuals uses the simulation clock or random stream.
+
+The Instant Action setup gives the selected seat and authored race start
+mode to the same loadout resolver that sets up the match. A separate
+render-layer scene reuses the menu SOL importer, camera and departure
+director, and model/texture/part caches. Cosmetic ships have no simulation
+IDs. Arrival lights and flashes attach to the authoritative starting
+entities on the gameplay camera. Their positions come from the map's
+starting grid.
+
+A future native avatar chooser can resolve the seat's loadout before the
+existing map-build request. The legacy Fleet Operations path defers the
+fleet until its in-game replacement mechanics run. A future arrival hook
+can consume the resulting entity IDs when the selection finishes. For
+the presentation settings, mod mount paths and network barrier, see
+[Pre-match deployment](DEPLOYMENT.md).
 
 ## Simulation rules
 
@@ -85,17 +132,20 @@ Recorded as [ADR 0002](adr/0002-deterministic-simulation.md).
 
 ## Content profiles
 
-One engine, several rule profiles chosen by the mounted mod:
+The mounted mod can select a [behaviour profile](FO_PROFILE_DETECTION.md#behaviour-profiles)
+through `AssetVersion` in `info.ini`.
 
 | Profile | Purpose |
 |---|---|
 | `STA64` native | Main showcase. New features and formats start here. |
-| `FO4` | Fleet Operations 4 compatibility. |
+| `fleetops4` | Fleet Operations 4 compatibility. |
+| `fo3` | Fleet Operations 3 compatibility. |
+| `janb` | Jan_B Engine Edits (Roots). |
 | `STA2 Classic` | Stock Armada II behaviour. |
 | `STA1 Classic` | Armada I behaviour (e.g. `wingman`→`craft`, shields-then-death health model, `addon/` ODF layout). |
 
-Legacy profiles exist to keep their content and behaviour working. They are
-not where new native features go.
+Profiles set default rules. Mods can enable implemented features at the mod or
+ODF level.
 
 ## Formats
 
@@ -104,8 +154,8 @@ formats. Where each legacy format came from:
 
 | Origin | Models | Textures |
 |---|---|---|
-| Armada II (stock) | SOD | TGA (`Textures/RGB/`) |
-| Fleet Operations | — | DDS (mostly `Textures/`) |
+| Armada II (stock) | SOD | TGA (RGB texture folder) |
+| Fleet Operations | — | DDS |
 | A2FOExtensions | M3D (Star Trek: Legacy) | — |
 | STA64 native | glTF / GLB | KTX2 (PNG fallback) |
 

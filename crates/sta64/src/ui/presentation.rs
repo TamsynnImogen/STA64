@@ -12,21 +12,18 @@
 //! | `Cineractive { skippable }` | state in [`CineractiveState`]; Space skips a skippable one ([`ScriptReply::CineractiveSkipped`]: the script's cancel), caps release it ([`ScriptReply::CineractiveReleased`]); the camera is `camera_cinematic` (UI-36 shot model) | `cineractiveCancel` (A2) / `switch_camera_shot` (A1) is Space in `Input.map`; no letterbox exists in the original's data or executables, so none is drawn |
 //! | objectives and briefing (host state, not a `Presentation`) | the modal panel of [`ObjectivesView`], toggled with Alt+O | rectangles of `objectivesPanelArea` and the text areas in A2 stock `gui_glob16x12.cfg`, the A1 `gui_glob.cfg` panel; the completed-line tick **not measured** |
 //! | a message box ([`MessageBox`]) | the same panel with an OK button | the original's message display reuses the objectives keys |
-//! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is **not measured** |
-//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame and the clip's rectangle are drawn by [`super::bridge_scene`] while `PlayBridgeMovie` plays (the animated layers are not) | race number 1 to 4 from the stock scripts; what `ShowBridgeOnScreen` selects is **not measured** |
+//! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
+//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame with the cutscene or the `PlayBridgeMovie` clip in its opening is drawn by [`super::bridge_scene`] (the animated layers are not) | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
-//! | `Music`, `StopMusic`, `Effect`, `WaitForKey`, other `Call`s | **not shown** (audio and effects lanes); each kind is listed once in [`Unhandled`] | |
+//! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
+//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
 //! [`PresentationLog`] (opt in by inserting it) records every presentation request with the sim tick it was consumed on, for tests and mission timeline tools.
 //!
-//! **Answers.** The script learns that a movie ended, a message was dismissed or a
-//! cineractive skipped through [`ScriptReply`] messages. There is no command kind to
-//! carry them through the shared command stream (the "presentation done" command the
-//! `WaitForKey` doc names was never added), so the host that runs the mission reads
-//! them and calls the script (A1 `MovieDone()`, `AudioMessageDone(id)`); those calls
-//! are not replay-safe until a seam PR adds the command. Reported in the UI-30 PR.
+//! The mission host stamps [`ScriptReply`] messages as player commands, so a
+//! mission replay can deliver each reply at the recorded tick.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -39,7 +36,7 @@ use sta_sim::present::{Arg, Presentation};
 use crate::app::{AppState, GameSet};
 use crate::game::flow::Flow;
 use crate::media::{MovieFinished, MovieId, mission::Requested};
-use crate::sim_link::{PlayScriptSound, SimLink, SimMsg, StopScriptSound};
+use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::ui::i18n::Strings;
 use crate::ui::notices::{ChatRoot, NoticeRoot};
 use crate::ui::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
@@ -73,7 +70,7 @@ impl BridgeScene {
     }
 }
 
-/// What the bridge calls last said. Nothing draws the bridge backdrop yet; the state is for the
+/// What the bridge calls last said, drawn by [`super::bridge_scene`]; the state is for the
 /// HUD and tests to read.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct BridgeState {
@@ -103,9 +100,9 @@ pub const FADE_Z: i32 = 950;
 
 /// A2's layout space (stock `screenWidth` / `screenHeight` of `gui_glob16x12.cfg`).
 pub const A2_CANVAS: Vec2 = Vec2::new(1600.0, 1200.0);
-/// An A1 title fades in over this many seconds when the script's flag is set (all stock titles set it;
-/// read from the executable, static; the unit of the engine's step is inferred, not measured).
-pub const A1_TITLE_FADE_SECS: f32 = 1.0;
+/// The script title's RGB scale moves by the game's elapsed time per tick.
+/// One second from clear to full colour or back (A1/A2 executables, static).
+const SCRIPT_TITLE_FADE_SECS: f32 = 1.0;
 /// Typed titles (`ShowTitle`, both games) are drawn in this colour, hard-coded in each
 /// executable (read from the executable, static); subtitles are white. Title colour and font should
 /// become profile or mod data (TODO.md).
@@ -183,6 +180,22 @@ pub enum ScriptReply {
     /// (the clip's length, from the audio layer) or could not be played: the script's
     /// `IsAudioMessageDone(id)` reads true from here on.
     SoundDone { id: u32 },
+    /// The player pressed Enter for a script waiting on this id.
+    EnterKeyDone { id: u32 },
+}
+
+impl ScriptReply {
+    pub(crate) fn mission_reply(&self) -> sta_sim::present::MissionReply {
+        use sta_sim::present::MissionReply;
+        match *self {
+            Self::MovieDone { .. } => MissionReply::MovieDone,
+            Self::MessageDismissed { id } => MissionReply::MessageDismissed(id),
+            Self::SoundDone { id } => MissionReply::SoundDone(id),
+            Self::CineractiveSkipped => MissionReply::CineractiveSkipped,
+            Self::CineractiveReleased => MissionReply::CineractiveReleased,
+            Self::EnterKeyDone { id } => MissionReply::EnterKeyDone(id),
+        }
+    }
 }
 
 /// The mission messages (`Presentation::Sound`) that have not ended yet, oldest first. A message
@@ -195,7 +208,15 @@ pub struct ScriptSounds {
     pending: Vec<(u32, String, Option<f32>)>,
     /// The sim tick last seen, to notice a restart in place (the tick going back).
     last_tick: u64,
+    /// The ids of the music tracks (`A2.PlayMusic`) among the messages.
+    music: Vec<u32>,
+    /// Seconds left of the fade-out of the cutscene's music; the ambient music waits for it.
+    fade_left: f32,
 }
+
+/// The fade-out of a script's music track when the opening cutscene ends, in seconds. INTERIM:
+/// the original's rule at that point (cut, fade or let the track finish) is not measured.
+pub const CUTSCENE_MUSIC_FADE_SECS: f32 = 1.5;
 
 impl ScriptSounds {
     /// Notes the sim's tick; true when it went back, which is a restart of the mission in place.
@@ -203,6 +224,23 @@ impl ScriptSounds {
         let back = tick < self.last_tick;
         self.last_tick = tick;
         back
+    }
+
+    /// The cutscene ended: the script music tracks still playing are to fade out over
+    /// [`CUTSCENE_MUSIC_FADE_SECS`] (the ids returned), and the ambient music waits that long.
+    fn end_cutscene(&mut self) -> Vec<u32> {
+        let pending = &self.pending;
+        self.music.retain(|id| pending.iter().any(|p| p.0 == *id));
+        let faded = std::mem::take(&mut self.music);
+        if !faded.is_empty() {
+            self.fade_left = CUTSCENE_MUSIC_FADE_SECS;
+        }
+        faded
+    }
+
+    /// Whether the cutscene's music is still fading out (the ambient music director is held meanwhile).
+    pub fn music_fading(&self) -> bool {
+        self.fade_left > 0.0
     }
 
     /// Whether a script message or track is still playing: the event voices stay silent meanwhile
@@ -312,7 +350,9 @@ pub struct TitleItem {
     pub a1_rect: Option<[f32; 4]>,
     /// An A2 `ShowTitle` / `ShowSubtitle` with a negative x: centred across the screen at `place.at.y`.
     pub centred: bool,
-    /// An A1 title's fade level (RGB scale) when it is held: 0 to 1 over [`A1_TITLE_FADE_SECS`]
+    /// This title follows a stock script's show/remove fade flags.
+    script_fade: bool,
+    /// The fade level (RGB scale) when the title is held: 0 to 1 over [`SCRIPT_TITLE_FADE_SECS`]
     /// while it fades in (the script's flag), then held; `age` counts seconds into the fade in.
     pub age: f32,
     /// Seconds since `RemoveTitle(id, true)` began the fade out, which takes the level down at
@@ -321,9 +361,12 @@ pub struct TitleItem {
 }
 
 impl TitleItem {
-    /// The colour scale of an A1 title now: the fade in's level less what the fade out took.
+    /// The fade-in level less what the fade-out has taken.
     pub fn level(&self) -> f32 {
-        (self.age.min(A1_TITLE_FADE_SECS) / A1_TITLE_FADE_SECS - self.out.unwrap_or(0.0) / A1_TITLE_FADE_SECS).max(0.0)
+        if !self.script_fade {
+            return 1.0;
+        }
+        (self.age.min(SCRIPT_TITLE_FADE_SECS) / SCRIPT_TITLE_FADE_SECS - self.out.unwrap_or(0.0) / SCRIPT_TITLE_FADE_SECS).max(0.0)
     }
 }
 
@@ -370,11 +413,11 @@ impl Titles {
         }
         self.items.retain(|t| t.left.is_none_or(|l| l > 0.0));
         self.dirty |= n != self.items.len();
-        for t in self.items.iter_mut().filter(|t| t.a1_rect.is_some()) {
+        for t in self.items.iter_mut().filter(|t| t.script_fade) {
             if let Some(o) = &mut t.out {
                 *o += dt;
                 self.dirty = true;
-            } else if t.age < A1_TITLE_FADE_SECS {
+            } else if t.age < SCRIPT_TITLE_FADE_SECS {
                 t.age += dt;
                 self.dirty = true;
             }
@@ -460,6 +503,10 @@ impl ObjectivesView {
 #[derive(Resource, Default)]
 struct MessageQueue(VecDeque<MessageBox>);
 
+/// The mission may queue more than one Enter wait.
+#[derive(Resource, Default)]
+struct EnterWaits(VecDeque<u32>);
+
 fn text_of(strings: Option<&Strings>, text: &str) -> String {
     // A string id resolves in the mounted table; anything else is shown as given.
     strings.map_or(text, |s| s.game_text(text)).to_owned()
@@ -483,6 +530,7 @@ fn num(a: &Arg) -> Option<f32> {
 pub(crate) struct MissionSettings<'w> {
     mute: ResMut<'w, crate::audio::SoundMute>,
     view: ResMut<'w, crate::render::cull::ScriptView>,
+    enter: ResMut<'w, EnterWaits>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -504,7 +552,7 @@ pub(crate) fn consume(
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
 ) {
-    let MissionSettings { mute, view } = &mut settings;
+    let MissionSettings { mute, view, enter } = &mut settings;
     for SimMsg(e) in events.read() {
         let SimEvent::Present(p) = e else { continue };
         if let Some(log) = log.as_mut() {
@@ -519,6 +567,7 @@ pub(crate) fn consume(
                 left: seconds.map(|s| s.to_f32()),
                 a1_rect: None,
                 centred: false,
+                script_fade: false,
                 age: 0.0,
                 out: None,
             }),
@@ -557,7 +606,7 @@ pub(crate) fn consume(
                 if let [Arg::Int(id), Arg::Text(text), x, y, secs, _] = args.as_slice()
                     && let (Some(x), Some(y), Some(secs), Ok(id)) = (num(x), num(y), num(secs), u32::try_from(*id))
                 {
-                    titles.add(TitleItem { id, text: text_of(strings.as_deref(), text), subtitle, place: Place { canvas: A2_CANVAS, at: Vec2::new(x, y) }, left: (secs > 0.0).then_some(secs), a1_rect: None, centred: false, age: 0.0, out: None });
+                    titles.add(TitleItem { id, text: text_of(strings.as_deref(), text), subtitle, place: Place { canvas: A2_CANVAS, at: Vec2::new(x, y) }, left: (secs > 0.0).then_some(secs), a1_rect: None, centred: false, script_fade: false, age: 0.0, out: None });
                 } else {
                     unhandled.note(name);
                 }
@@ -571,26 +620,40 @@ pub(crate) fn consume(
                     t.place = Place { canvas: A1_CANVAS, at: Vec2::new(x, y) };
                     if let [_, _, _, Arg::Int(w), Arg::Int(h), flag] = args.as_slice() {
                         t.a1_rect = Some([x, y, *w as f32, *h as f32]);
+                        t.script_fade = true;
                         // The flag: fade in over a second (true) or show at once (false).
-                        t.age = if matches!(flag, Arg::Bool(false)) { A1_TITLE_FADE_SECS } else { 0.0 };
+                        t.age = if matches!(flag, Arg::Bool(false)) { SCRIPT_TITLE_FADE_SECS } else { 0.0 };
                     }
                     titles.dirty = true;
                 } else {
                     unhandled.note(name);
                 }
             }
-            // A2 `ShowTitle(id, x, y, fade)` / `ShowSubtitle`, queued after the typed title with its id:
-            // the canvas place; a negative x is centred (read from the executable, static). The
-            // fade flag and the title font are not applied (not measured); wrapped lines
-            // of a centred title are not re-centred; the title layer is under the fade overlay.
+            // Native A2 shows scale RGB up from zero when the flag is true
+            // and begin at full colour otherwise (OverlayText, executable, static).
             Presentation::Call { name, args } if name == "A2.ShowTitle" || name == "A2.ShowSubtitle" => {
-                if let [Arg::Int(id), x, y, ..] = args.as_slice()
+                if let [Arg::Int(id), x, y, Arg::Bool(fade_in)] = args.as_slice()
                     && let (Some(x), Some(y), Ok(id)) = (num(x), num(y), u32::try_from(*id))
                     && let Some(t) = titles.items.iter_mut().find(|t| t.id == id)
                 {
                     t.centred = x < 0.0;
                     t.place = Place { canvas: A2_CANVAS, at: Vec2::new(x.max(0.0), y) };
+                    t.script_fade = true;
+                    t.age = if *fade_in { 0.0 } else { SCRIPT_TITLE_FADE_SECS };
                     titles.dirty = true;
+                } else {
+                    unhandled.note(name);
+                }
+            }
+            Presentation::Call { name, args } if name == "A2.RemoveTitle" || name == "A2.RemoveSubtitle" => {
+                if let [Arg::Int(id), Arg::Bool(fade_out)] = args.as_slice()
+                    && let Ok(id) = u32::try_from(*id)
+                {
+                    if *fade_out {
+                        titles.fade_out(id);
+                    } else {
+                        titles.remove(id);
+                    }
                 } else {
                     unhandled.note(name);
                 }
@@ -604,9 +667,20 @@ pub(crate) fn consume(
                     unhandled.note(name);
                 }
             }
+            Presentation::Call { name, args } if name == "A2.FadeRemove" && args.is_empty() => {
+                *fade = FadeState::default();
+            }
+            // MapPlugin swaps the background cube while leaving the point stars alone.
+            Presentation::Call { name, args } if name == "A2.Starfield_Load_Background_Geometry"
+                && matches!(args.as_slice(), [Arg::Text(_)]) => {}
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
+            Presentation::Call { name, args } if name == "A2.ClearShroud" && args.is_empty() => {}
+            // The mission runtime owns the input gate and restores it during catch-up.
+            Presentation::Call { name, args } if name == "A2.DisableChat" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
+            // Drawn by the minimap (`radar_ping`).
+            Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
             // (see [`crate::audio::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
@@ -630,6 +704,7 @@ pub(crate) fn consume(
             Presentation::Call { name, args } if name == "A2.PlayMusic" => {
                 if let [Arg::Int(id), Arg::Text(file)] = args.as_slice() && let Ok(id) = u32::try_from(*id) {
                     start_script_sound(id, file, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                    sounds.music.push(id);
                 } else {
                     unhandled.note(name);
                 }
@@ -661,9 +736,7 @@ pub(crate) fn consume(
             Presentation::Effect { kind, .. } => {
                 unhandled.note(&format!("Effect {kind}"));
             }
-            Presentation::WaitForKey { .. } => {
-                unhandled.note("WaitForKey");
-            }
+            Presentation::WaitForKey { id } => enter.0.push_back(*id),
             _ => {
                 unhandled.note("(a request kind newer than this client)");
             }
@@ -689,6 +762,24 @@ fn start_script_sound(
     } else {
         replies.write(ScriptReply::SoundDone { id });
     }
+}
+
+/// When the cutscene ends, the script's music still playing fades out before the ambient music
+/// starts (the director is held while `fade_left` runs; see `audio::music`). INTERIM, original not measured.
+fn fade_cutscene_music(
+    cine: Option<Res<CineractiveState>>,
+    time: Res<Time<Real>>,
+    mut sounds: ResMut<ScriptSounds>,
+    mut fade: MessageWriter<FadeScriptSound>,
+    mut was_running: Local<bool>,
+) {
+    let running = cutscene_running(cine);
+    if std::mem::replace(&mut *was_running, running) && !running {
+        for id in sounds.end_cutscene() {
+            fade.write(FadeScriptSound { id, secs: CUTSCENE_MUSIC_FADE_SECS });
+        }
+    }
+    sounds.fade_left = (sounds.fade_left - time.delta_secs()).max(0.0);
 }
 
 /// Ends the mission messages: the audio layer says how long each clip is when it takes the request
@@ -903,27 +994,26 @@ fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Tit
     for t in &titles.items {
         let size = if t.subtitle { theme.text_size } else { theme.heading_size };
         let p = t.place;
-        let colour = title_colour(t.subtitle);
+        let [r, g, bl] = title_colour(t.subtitle).map(|c| c * t.level());
+        let colour = Color::srgb(r, g, bl);
         if let Some(rect) = t.a1_rect {
             let at = a1_title_at(rect, &t.text);
-            let b = t.level();
-            let [r, g, bl] = title_colour(t.subtitle).map(|c| c * b);
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Vh(at.x / A1_CANVAS.y * 100.0), top: Val::Vh(at.y / A1_CANVAS.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(r, g, bl), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
             ));
             continue;
         }
         if t.centred {
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Percent(0.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, top: Val::Percent(p.at.y / p.canvas.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(colour[0], colour[1], colour[2]), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
             ));
             continue;
         }
         commands.entity(root).with_child((
             Node { position_type: PositionType::Absolute, left: Val::Percent(p.at.x / p.canvas.x * 100.0), top: Val::Percent(p.at.y / p.canvas.y * 100.0), max_width: Val::Percent(80.0), ..default() },
-            children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, Color::srgb(colour[0], colour[1], colour[2]), SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+            children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
         ));
     }
 }
@@ -1100,7 +1190,7 @@ fn draw_panel(
     let stock = art_node.map(|a| a.0);
     let s = strings.as_deref();
     let l = &layout;
-    let [px, py, pw, ph] = l.panel;
+    let [_, _, pw, ph] = l.panel;
     let pct = |v: f32, of: f32| Val::Percent(v / of * 100.0);
     let at = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: pct(r[0], pw), top: pct(r[1], ph), width: pct(r[2], pw), flex_direction: FlexDirection::Column, ..default() };
     // A box on a cfg rectangle, its content kept at the box's left edge and vertically centred.
@@ -1128,7 +1218,8 @@ fn draw_panel(
     let header_colour = l.header_colour.unwrap_or(summary_colour);
     let text_colour = l.text_colour.unwrap_or(theme.text);
     let ok = fixed(s, &l.ok_text, "OK");
-    let frac = if stock.is_some() { op::panel_fractions(l.canvas, l.panel, aspect, fit) } else { [px / l.canvas.0, py / l.canvas.1, pw / l.canvas.0, ph / l.canvas.1] };
+    // The plain fallback sits where the art would: fitted to the window like the cfg's canvas, not stretched across it.
+    let frac = op::panel_fractions(l.canvas, l.panel, aspect, fit);
     let mut panel = commands.spawn((
         PanelRoot,
         Node { position_type: PositionType::Absolute, left: Val::Percent(frac[0] * 100.0), top: Val::Percent(frac[1] * 100.0), width: Val::Percent(frac[2] * 100.0), height: Val::Percent(frac[3] * 100.0), ..default() },
@@ -1269,12 +1360,19 @@ fn ok_pressed(
     keys: Res<ButtonInput<KeyCode>>,
     mut view: ResMut<ObjectivesView>,
     mut queue: ResMut<MessageQueue>,
+    mut enter: ResMut<EnterWaits>,
     mut out: MessageWriter<ScriptReply>,
 ) {
     let clicked = clicks.read().any(|c| buttons.contains(c.0));
-    // Enter closes it too (Refit's `ui/HUD.md`).
+    let pressed_enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
     let open = !queue.0.is_empty() || view.visible;
-    if !(open && (clicked || keys.just_pressed(KeyCode::Enter))) {
+    if !open {
+        if pressed_enter && let Some(id) = enter.0.pop_front() {
+            out.write(ScriptReply::EnterKeyDone { id });
+        }
+        return;
+    }
+    if !clicked && !pressed_enter {
         return;
     }
     if let Some(m) = queue.0.pop_front() {
@@ -1300,6 +1398,7 @@ fn reset_presentation(
     mut movies: ResMut<PendingMovies>,
     mut view: ResMut<ObjectivesView>,
     mut queue: ResMut<MessageQueue>,
+    mut enter: ResMut<EnterWaits>,
     mut sounds: ResMut<ScriptSounds>,
     mut stop: MessageWriter<StopScriptSound>,
     mut mute: ResMut<crate::audio::SoundMute>,
@@ -1311,6 +1410,8 @@ fn reset_presentation(
         stop.write(StopScriptSound { id });
     }
     sounds.last_tick = 0;
+    sounds.music.clear();
+    sounds.fade_left = 0.0;
     titles.items.clear();
     // `Titles::default()` is not dirty, so the layer would keep what it drew.
     titles.dirty = true;
@@ -1318,6 +1419,7 @@ fn reset_presentation(
     *cine = default();
     movies.0.clear();
     *view = default();
+    enter.0.clear();
     queue.0.clear();
 }
 
@@ -1338,6 +1440,7 @@ impl Plugin for PresentationPlugin {
             .init_resource::<ObjectivesView>()
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
+            .init_resource::<EnterWaits>()
             .add_systems(OnEnter(AppState::FrontEnd), (reset_presentation, reset_bridge))
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
@@ -1345,12 +1448,13 @@ impl Plugin for PresentationPlugin {
             .add_message::<MovieFinished>()
             .add_message::<SimMsg>()
             .add_message::<StopScriptSound>()
+            .add_message::<FadeScriptSound>()
             .add_message::<PlayScriptSound>()
             .add_message::<ButtonClicked>()
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>)).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>)).chain().in_set(GameSet::Ui),
             );
     }
 }
@@ -1395,6 +1499,13 @@ mod tests {
     }
 
     #[test]
+    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+        let mut app = app();
+        send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
+    }
+
+    #[test]
     fn titles_use_the_title_colour_and_subtitles_stay_white() {
         assert_eq!(title_colour(false), TITLE_COLOUR);
         assert_eq!(title_colour(true), [1.0; 3]);
@@ -1431,6 +1542,41 @@ mod tests {
         assert!(!t.items[1].centred);
         assert_eq!(t.items[1].place.at, Vec2::new(100.0, 120.0));
         assert_eq!(app.world().resource::<Unhandled>().count("A2.ShowTitle"), 0);
+    }
+
+    #[test]
+    fn native_a2_titles_fade_in_and_fade_out_when_requested() {
+        let mut app = app();
+        frozen(&mut app);
+        send(&mut app, Presentation::Title { id: 1, text: "Caption".into(), subtitle: true, seconds: None });
+        send(&mut app, Presentation::Call {
+            name: "A2.ShowSubtitle".into(),
+            args: vec![Arg::Int(1), Arg::Int(-1), Arg::Int(100), Arg::Bool(true)],
+        });
+        assert_eq!(app.world().resource::<Titles>().items[0].level(), 0.0);
+        step(&mut app, 0.5);
+        assert!((app.world().resource::<Titles>().items[0].level() - 0.5).abs() < 0.001);
+        frozen(&mut app);
+        send(&mut app, Presentation::Call {
+            name: "A2.RemoveSubtitle".into(),
+            args: vec![Arg::Int(1), Arg::Bool(true)],
+        });
+        assert_eq!(app.world().resource::<Titles>().items.len(), 1);
+        step(&mut app, 0.25);
+        assert!((app.world().resource::<Titles>().items[0].level() - 0.25).abs() < 0.001);
+        step(&mut app, 0.3);
+        assert!(app.world().resource::<Titles>().items.is_empty());
+    }
+
+    #[test]
+    fn a2_fade_remove_clears_a_held_fade_without_leaving_the_shot() {
+        let mut app = app();
+        frozen(&mut app);
+        send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+        send(&mut app, Presentation::Fade { out: true, seconds: Fixed::ZERO, rgb: [0; 3] });
+        send(&mut app, Presentation::Call { name: "A2.FadeRemove".into(), args: vec![] });
+        assert_eq!(app.world().resource::<FadeState>().alpha, 0.0);
+        assert!(app.world().resource::<CineractiveState>().on);
     }
 
     #[test]
@@ -1491,6 +1637,29 @@ mod tests {
 
     fn bus_cuts(app: &mut App) -> usize {
         stops(app).len()
+    }
+
+    /// The opening cutscene ends while its music still plays: that track alone fades out (a voice
+    /// line plays on), and the ambient music is held until the fade is over.
+    #[test]
+    fn the_cutscene_music_fades_out_when_the_cutscene_ends() {
+        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        let mut app = app();
+        frozen(&mut app);
+        app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
+        app.world_mut().resource_mut::<CineractiveState>().on = true;
+        start(&mut app, a2_music(1, "clip_t.wav"), "clip_t.wav", 60.0);
+        start(&mut app, Presentation::Sound { id: 2, name: "clip_b.wav".into(), at: None }, "clip_b.wav", 60.0);
+        let fades = |app: &mut App| -> Vec<(u32, f32)> { app.world_mut().resource_mut::<Messages<FadeScriptSound>>().drain().map(|m| (m.id, m.secs)).collect() };
+        assert!(fades(&mut app).is_empty(), "nothing fades while the cutscene runs");
+        assert!(!app.world().resource::<ScriptSounds>().music_fading());
+        app.world_mut().resource_mut::<CineractiveState>().on = false;
+        app.update();
+        assert_eq!(fades(&mut app), [(1, CUTSCENE_MUSIC_FADE_SECS)]);
+        assert!(app.world().resource::<ScriptSounds>().music_fading(), "the ambient music waits for the fade");
+        step(&mut app, CUTSCENE_MUSIC_FADE_SECS + 0.1);
+        assert!(!app.world().resource::<ScriptSounds>().music_fading());
+        assert!(fades(&mut app).is_empty(), "faded once");
     }
 
     #[test]
@@ -1945,6 +2114,25 @@ mod tests {
         app.update();
         assert_eq!(replies(&mut app), [ScriptReply::MessageDismissed { id: 4 }]);
         assert!(app.world().resource::<MessageQueue>().0.is_empty());
+    }
+
+    #[test]
+    fn enter_replies_to_one_wait_at_a_time_after_dismissing_a_message() {
+        let mut app = app();
+        app.world_mut().write_message(MessageBox { id: 4, title: "Orders".into(), text: "Hold.".into() });
+        send(&mut app, Presentation::WaitForKey { id: 7 });
+        send(&mut app, Presentation::WaitForKey { id: 8 });
+        let mut press_enter = || {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset(KeyCode::Enter);
+            keys.press(KeyCode::Enter);
+            app.update();
+            replies(&mut app)
+        };
+        assert_eq!(press_enter(), [ScriptReply::MessageDismissed { id: 4 }]);
+        assert_eq!(press_enter(), [ScriptReply::EnterKeyDone { id: 7 }]);
+        assert_eq!(press_enter(), [ScriptReply::EnterKeyDone { id: 8 }]);
+        assert!(press_enter().is_empty());
     }
 
     #[test]

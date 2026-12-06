@@ -44,7 +44,7 @@ use sta_core::{EntityId, Fixed, PlayerId, Tick};
 use crate::command::Subsystem;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
-use crate::world::{Entities, EntityKind, Fnv, Table};
+use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 use crate::Sim;
 
 /// Empty shield pools held until an absolute tick (exclusive), by unit and facing.
@@ -81,7 +81,7 @@ impl ZeroShieldHolds {
             let pools = if u.shields.directional { 4 } else { 1 };
             // The step increments its tick after damage. A one-tick hold can
             // therefore have `until == tick` in a valid end-of-step snapshot.
-            enabled && u.kind == EntityKind::Craft && row[..pools].iter().any(|&t| t >= tick && t != 0)
+            enabled && matches!(u.kind, EntityKind::Craft | EntityKind::Station) && row[..pools].iter().any(|&t| t >= tick && t != 0)
                 && row[..pools].iter().all(|&t| t == 0 || t >= tick)
                 && row[pools..].iter().all(|&t| t == 0)
         });
@@ -186,6 +186,7 @@ pub(crate) fn apply(
         let (mut shield, mut hull, mut down) = (Fixed::ZERO, Fixed::ZERO, false);
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
+                && !t.flags.contains(crate::view::UnitFlags::DYING)
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
                 && !specials.a2_invulnerable(target, tick) && !specials.phased(db, t)
@@ -196,22 +197,28 @@ pub(crate) fn apply(
                 0
             };
             // SIM-39: the engine's casualty model for ordnance that has it.
-            let model = db.unit(t.def).zip(db.weapon(weapon)).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
-            let floor = if t.flags.contains(UnitFlags::IMMORTAL) { Fixed::ONE } else { Fixed::ZERO };
-            let wanted = match model {
-                Some((def, w)) => {
-                    let bypass = specials.shields_held(target, tick);
+            let def = db.unit(t.def);
+            let model = def.zip(db.weapon(weapon)).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
+            let bypass = specials.shields_held(target, tick) || db.weapon(weapon)
+                .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
+            let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
+            let multiplier = variance_modifiers.binary_search_by_key(&index, |row| row.0)
+                .map_or(Fixed::ONE, |i| variance_modifiers[i].1);
+            let a1_damage = def.filter(|def| a1_health(t, def, db)
+                && (model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
+                .map(|def| super::casualty::armada_one_hit(t, def, model.map(|(_, w)| w), db, ctx, damage, multiplier));
+            let wanted = match (a1_damage, model) {
+                (Some(_), _) => Fixed::ZERO,
+                (None, Some((def, w))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let multiplier = variance_modifiers.binary_search_by_key(&index, |row| row.0)
-                        .map_or(Fixed::ONE, |i| variance_modifiers[i].1);
                     let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier);
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
                 }
-                None => {
-                    if !specials.shields_held(target, tick) {
+                (None, None) => {
+                    if !bypass {
                         let held = t.shields.now[pool];
                         shield = damage.min(held);
                         t.shields.now[pool] = held - shield;
@@ -221,7 +228,7 @@ pub(crate) fn apply(
                 }
             };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
-            if damage > Fixed::ZERO && t.kind == EntityKind::Craft && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
+            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
                 if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold) {
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = def.transport.shield_delay.map_or(
@@ -232,7 +239,9 @@ pub(crate) fn apply(
                     if until > tick { holds.hold(target, pool, until); }
                 }
             }
-            if ctx.colonies.has_row(target) {
+            if let Some(taken) = a1_damage {
+                hull = taken;
+            } else if ctx.colonies.has_row(target) {
                 // SIM-30, a planet with a population row: damage that reaches the
                 // hull costs `0.1 x damage` people and the hull stays, so every hit
                 // of the tick counts in full (read from the executable, static).
@@ -240,11 +249,23 @@ pub(crate) fn apply(
                 ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
                 hull = Fixed::ZERO;
             } else {
-                hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
-                t.hull[0] = t.hull[0] - hull;
-                if t.hull[0] <= Fixed::ZERO {
-                    killed.push((target, Some(by)));
+                match db.unit(t.def).filter(|def| db.unit_features(def).a1_compat && ctx.subsystems.get(target).is_some_and(|r| r.derelict)) {
+                    // #1555: an Armada I derelict dies by the critical location, not by its pool.
+                    Some(def) => {
+                        let (absorbed, critical) = super::casualty::a1_derelict_hit(t, def, db, ctx, wanted);
+                        hull = absorbed;
+                        if critical && floor == Fixed::ZERO {
+                            t.hull[0] = Fixed::ZERO;
+                        }
+                    }
+                    None => {
+                        hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
+                        t.hull[0] = t.hull[0] - hull;
+                    }
                 }
+            }
+            if t.hull[0] <= Fixed::ZERO {
+                killed.push((target, Some(by)));
             }
         }
         events.push(SimEvent::Hit {
@@ -261,6 +282,28 @@ pub(crate) fn apply(
         }
     }
     killed
+}
+
+fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
+    db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
+        && unit.shields.max <= Fixed::ZERO
+        && matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+}
+
+/// Armada II's `GameObject::SetCurHealth` keeps a protected craft at a minimum
+/// of one tenth of its maximum. Other profiles use the existing positive floor.
+pub(crate) fn hull_floor(unit: &crate::world::Entity, stock_a2: bool) -> Fixed {
+    if !unit.flags.contains(UnitFlags::IMMORTAL) {
+        return Fixed::ZERO;
+    }
+    if stock_a2 && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+        return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
+    }
+    Fixed::ONE
+}
+
+pub(super) fn protects_engines(unit: &crate::world::Entity, switches: &crate::switches::SwitchTable) -> bool {
+    matches!(unit.kind, EntityKind::Craft | EntityKind::Station) && unit.flags.contains(UnitFlags::IMMORTAL) && !switches.get(unit.id).derelict_ok
 }
 
 /// The five systems, in the order of `UnitDef::system_hit_points`.
@@ -302,11 +345,12 @@ pub struct SubsystemRow {
 #[derive(Debug, Clone, Default)]
 pub struct Subsystems {
     rows: Table<SubsystemRow>,
+    a1_remainders: Table<Fixed>,
 }
 
 impl Subsystems {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.a1_remainders.is_empty()
     }
 
     pub fn get(&self, id: EntityId) -> Option<SubsystemRow> {
@@ -325,6 +369,19 @@ impl Subsystems {
 
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
+        self.a1_remainders.remove(id);
+    }
+
+    pub(super) fn a1_whole_damage(&mut self, id: EntityId, damage: Fixed) -> Fixed {
+        let previous = self.a1_remainders.get(id).copied().unwrap_or(Fixed::ZERO);
+        let bits = previous.to_bits().saturating_add(damage.to_bits());
+        let remainder = bits % Fixed::ONE.to_bits();
+        if remainder == 0 {
+            self.a1_remainders.remove(id);
+        } else {
+            self.a1_remainders.insert(id, Fixed::from_bits(remainder));
+        }
+        Fixed::from_bits(bits - remainder)
     }
 
     #[cfg(test)]
@@ -344,17 +401,42 @@ impl Subsystems {
     /// `None` for rows out of order, with unknown switch bits or negative damage.
     pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>) -> Option<Subsystems> {
         let valid = rows.iter().all(|(_, r)| r.off & !0b1_1100 == 0 && r.damage.iter().all(|d| *d >= 0) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Subsystems { rows })
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default() })
+    }
+
+    pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
+        self.a1_remainders.iter().map(|(id, value)| (id, *value)).collect()
+    }
+
+    pub(crate) fn restore_a1_remainders(&mut self, rows: Vec<(EntityId, Fixed)>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
+        if !rows.iter().all(|(id, amount)| {
+            *amount > Fixed::ZERO && *amount < Fixed::ONE
+                && db.zip(units.get(*id)).is_some_and(|(db, unit)| db.unit(unit.def).is_some_and(|def| a1_health(unit, def, db)))
+        }) {
+            return None;
+        }
+        self.a1_remainders = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
-        h.str("subsystems-v1");
-        h.u64(self.rows.len() as u64);
-        for (id, r) in self.rows.iter() {
-            h.u64(id.0 as u64);
-            h.u64(u64::from(r.off) | u64::from(r.derelict) << 8);
-            for d in r.damage {
-                h.u64(d as u64);
+        if !self.rows.is_empty() {
+            h.str("subsystems-v1");
+            h.u64(self.rows.len() as u64);
+            for (id, row) in self.rows.iter() {
+                h.u64(id.0 as u64);
+                h.u64(u64::from(row.off) | u64::from(row.derelict) << 8);
+                for d in row.damage {
+                    h.u64(d as u64);
+                }
+            }
+        }
+        if !self.a1_remainders.is_empty() {
+            h.str("armada-one-damage-remainders-v1");
+            h.u64(self.a1_remainders.len() as u64);
+            for (id, amount) in self.a1_remainders.iter() {
+                h.u64(id.0 as u64);
+                h.fixed(*amount);
             }
         }
     }
@@ -422,9 +504,13 @@ impl Sim {
         if !self.live_ship(id) {
             return false;
         }
-        let Some(hp) = self.content.as_deref().and_then(|db| db.unit(self.units.get(id)?.def)).map(|d| d.system_hit_points[n]) else {
-            return false;
-        };
+        let ship = self.units.get(id).expect("live ship");
+        let Some(db) = self.content.as_deref() else { return false };
+        let Some(def) = db.unit(ship.def) else { return false };
+        if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
+            return true;
+        }
+        let hp = def.system_hit_points[n];
         if hp <= Fixed::ZERO {
             return false;
         }
@@ -472,11 +558,11 @@ impl Sim {
             _ => row.off & (1 << n) == 0,
         };
         let held = match sub {
-            Subsystem::Engines => self.specials.engines_held(id, self.tick),
-            Subsystem::Shields => self.specials.shields_held(id, self.tick),
-            _ => self.specials.a2_held(id, sub, self.tick),
+            Subsystem::Engines => self.specials.engines_held(id, self.clock),
+            Subsystem::Shields => self.specials.shields_held(id, self.clock),
+            _ => self.specials.a2_held(id, sub, self.clock),
         };
-        Some((on && !held && !self.specials.stasis(id, self.tick), Fixed::from_bits(row.damage[n])))
+        Some((on && !held && !self.specials.stasis(id, self.clock), Fixed::from_bits(row.damage[n])))
     }
 
     /// Read-only state of the five systems of every unit with damaged or switched-off systems

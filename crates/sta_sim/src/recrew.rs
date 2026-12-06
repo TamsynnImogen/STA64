@@ -56,6 +56,12 @@ impl Recrews {
         self.rows.remove(id);
     }
 
+    pub(crate) fn transfer(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if capable(new, db) && let Some(row) = self.rows.remove(old) {
+            self.rows.insert(new.id, row);
+        }
+    }
+
     /// Switch off while retaining any unexpired hit hold.
     pub(crate) fn cancel(&mut self, id: EntityId, tick: u64) {
         let Some(mut row) = self.rows.remove(id) else {
@@ -69,6 +75,11 @@ impl Recrews {
 
     pub(crate) fn active(&self, id: EntityId) -> bool {
         self.rows.get(id).is_some_and(|r| r.on)
+    }
+
+    /// The stations whose Recrew is switched on, ascending by id.
+    pub(crate) fn active_ids(&self) -> Vec<EntityId> {
+        self.rows.iter().filter(|(_, row)| row.on).map(|(id, _)| id).collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -218,7 +229,7 @@ impl Sim {
                     },
                 );
             } else {
-                self.recrew.cancel(id, self.tick);
+                self.recrew.cancel(id, self.clock);
             }
             any = true;
         }
@@ -246,11 +257,11 @@ impl Sim {
                 continue;
             };
             if self.switches.get(id).recrew == Some(false) {
-                self.recrew.cancel(id, self.tick);
+                self.recrew.cancel(id, self.clock);
                 continue;
             }
             if !row.on {
-                if self.tick >= row.resume_at {
+                if self.clock >= row.resume_at {
                     self.recrew.remove(id);
                 }
                 continue;
@@ -260,10 +271,10 @@ impl Sim {
             }
             let [now, max] = u.crew.expect("capable station has crew");
             if now >= max {
-                self.recrew.cancel(id, self.tick);
+                self.recrew.cancel(id, self.clock);
                 continue;
             }
-            if self.tick < row.resume_at
+            if self.clock < row.resume_at
                 || self
                     .economy
                     .crew_of(row.owner)
@@ -276,7 +287,7 @@ impl Sim {
             if rate <= Fixed::ZERO {
                 continue;
             }
-            let gain = tick_gain(rate, self.tick);
+            let gain = tick_gain(rate, self.clock);
             let gap = i128::from(max.to_bits()) - i128::from(now.to_bits());
             let wanted = Fixed::from_bits(
                 i128::from(gain.to_bits())
@@ -299,7 +310,7 @@ impl Sim {
                     max,
                 ]);
                 if unit.crew.is_some_and(|c| c[0] >= c[1]) {
-                    self.recrew.cancel(id, self.tick);
+                    self.recrew.cancel(id, self.clock);
                 }
             }
         }

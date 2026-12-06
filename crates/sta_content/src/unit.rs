@@ -35,25 +35,32 @@ use crate::Warning;
 pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> MoveStats {
     let Some(ph) = phys else { return MoveStats::STATIC };
     let mut r = Reader { odf: ph, file, warnings };
-    let speed = r.num("impulseSpeed").unwrap_or(0.0);
+    movement_from_keys(|key| r.num(key), false)
+}
+
+pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armada_one: bool) -> MoveStats {
+    let mut speed = num("impulseSpeed").unwrap_or(0.0);
+    if armada_one && speed <= 0.0 {
+        speed = num("maxForwardSpeed").unwrap_or(0.0);
+    }
     if speed <= 0.0 {
         return MoveStats::STATIC;
     }
     let m = MoveStats::from_f32(
         speed as f32,
-        r.num("forwardAccel").unwrap_or(1.0) as f32,
-        r.num("turnOmega").unwrap_or(1.0) as f32,
-        r.num("turnAlpha").unwrap_or(1.0) as f32,
-        r.num("turnOmegaFractionAtRest").unwrap_or(0.2) as f32,
+        num("forwardAccel").unwrap_or(1.0) as f32,
+        num("turnOmega").unwrap_or(1.0) as f32,
+        num("turnAlpha").unwrap_or(1.0) as f32,
+        num("turnOmegaFractionAtRest").unwrap_or(0.2) as f32,
     );
-    let mut m = with_smooth_keys(m, |k| r.num(k));
-    if let Some(v) = r.num("warpSpeed").filter(|v| *v > 0.0) {
+    let mut m = with_smooth_keys(m, &mut num);
+    if let Some(v) = num("warpSpeed").filter(|v| *v > 0.0) {
         m.warp_speed = Fixed::from_f64(v);
     }
     // Armada I's warp-on-move keys (SIM-64); an ODF without `tooCloseForWarp` never asks.
-    if let Some(v) = r.num("tooCloseForWarp").filter(|v| *v > 0.0) {
+    if let Some(v) = num("tooCloseForWarp").filter(|v| *v > 0.0) {
         m.too_close_for_warp = Fixed::from_f64(v);
-        m.heading_close_for_warp = Fixed::from_f64(r.num("headingCloseEnoughForWarp").unwrap_or(0.0).clamp(0.0, 180.0));
+        m.heading_close_for_warp = Fixed::from_f64(num("headingCloseEnoughForWarp").unwrap_or(0.0).clamp(0.0, 180.0));
     }
     m
 }
@@ -112,7 +119,43 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
+    d.ammunition = crate::ammunition::read_craft(&mut r, &d.class.0);
     d.race = r.text("race").unwrap_or_default();
+    if profile == crate::Profile::FleetOps4 {
+        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        d.fleet_policy = FleetUnitPolicy {
+            ignore_interface: r.flag("ignoreInterface") == Some(true),
+            ignored_target: r.flag("ignoredAsTarget") == Some(true),
+            neutral_appearance: r.flag("perceivedNeutral") == Some(true),
+            excluded_from_victory: r.flag("IamGameToTheDeathCondition") == Some(false),
+            keep_research: r.flag("destroyMeWithResearchStation") == Some(false),
+            lock_queue: r.flag("allowBuildQueuePop") == Some(false),
+            no_footprint: r.flag("createFootprint") == Some(false),
+            keep_footprint: r.flag("destroyFootprint") == Some(false),
+            gift_allowed: r.flag("giveIsAllowed"),
+        };
+        d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
+        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+        let required_xp = r.fixed("nextRankXP");
+        let promotion = r.text("nextRankClass").map(|name| stem(&name))
+            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+            .map(|odf| PromotionDef {
+                odf,
+                required_xp,
+                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+                crew: r.fixed("rankUpCrew"),
+            });
+        if level > 0 || worth_xp > Fixed::ZERO {
+            d.rank = Some(RankDef { level, worth_xp, promotion });
+        }
+    }
+    if profile == crate::Profile::Sta2Classic && d.class.0 == "colony" {
+        d.cleansing_weapon = odf.i64("cleansingWeaponIndex")
+            .filter(|&slot| (0..255).contains(&slot))
+            .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
+            .map(|name| stem(&name));
+    }
     if d.class.0 == "trading_station" {
         // Armada II's executable defaults: 15 units/s and ten percent profit.
         let transfer_rate = r.num("cargoTransferRate").unwrap_or(15.0).max(0.0);
@@ -130,6 +173,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             profit_share: Fixed::from_f64(profit_share),
             goods,
         });
+    }
+    if let Some(process) = r.text("aiName") {
+        d.ferengi_role = match d.class.0.as_str() {
+            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
+            _ => None,
+        };
     }
     if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
@@ -156,7 +206,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         None => d.initial_shields.unwrap_or_default(),
     };
     d.shields = ShieldDef { max: max_shields, recharge: r.fixed("shieldRate") / Fixed::from_int(TICK_HZ as i32) };
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3)
+    if profile.is_armada2()
         && max_key.is_none() && current_key.is_none()
     {
         d.shields.max = d.hull;
@@ -235,10 +285,28 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     });
     d.repair.can_shipyard_repair = r.flag("canShipyardRepair");
     d.repair.repairs_shields = r.flag("repairsShields");
+    if class.eq_ignore_ascii_case("shipyard") {
+        d.repair.allied_upgrade = r.text("alliedRepairUpgrade").map(|name| crate::odf::stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
+    }
+    if class.eq_ignore_ascii_case("fighter") {
+        d.fighter = Some(crate::def::FighterDef {
+            carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
+            operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
+            clears_fog: r.flag("clearsFog").or_else(|| r.flag("clearFog")).unwrap_or(true),
+        });
+    }
+    if class.eq_ignore_ascii_case("buildyard") {
+        d.yard_vanish = odf.i64("vanishEffect").and_then(|mode| u8::try_from(mode).ok()).unwrap_or(0);
+    }
+    if class.eq_ignore_ascii_case("pod") {
+        d.yard_research = r.flag("isResearchedByYard") == Some(true);
+    }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
     d.repair.decommission_facility = r.flag("decommissionFacility");
     let fraction = |r: &mut Reader, key: &str| odf.raw(key).map(|_| r.fixed(key).max(Fixed::ZERO).min(Fixed::from_int(1_000)));
+    d.attack_modes_off = r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -251,6 +319,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         }
         d.repair.recycle_amounts = Some(a);
     }
+    if r.flag("recycler") == Some(true) {
+        let rate = r.fixed("recycleExchangeRate");
+        d.repair.recycle_exchange_rate = (rate > Fixed::ZERO).then_some(rate);
+    }
     d.repair.recycle_time = odf.raw("recycleTime").map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");
     d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
@@ -260,10 +332,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         if weapon.is_empty() || weapon.eq_ignore_ascii_case("null") {
             continue;
         }
-        let node = odf
-            .raw(&format!("weaponHardPoints{n}"))
-            .and_then(|h| words(h).into_iter().next())
-            .unwrap_or_else(|| "root".to_owned());
+        let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
+        let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
+        if profile == crate::Profile::FleetOps4 && nodes.len() > 1 {
+            d.mount_nodes.push((n, nodes));
+        }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs
         // only limit a weapon wherever it is mounted (`restrictFireArc`, `fireArc`).
         let arc_key = format!("STA64_fireArc{n}");
@@ -281,7 +354,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         d.hardpoints.push(Hardpoint { weapon: DefRef::new(weapon), node, arc });
     }
 
-    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS).map(|s| r.fixed(&crate::resources::cost_key(s))).collect();
+    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS)
+        .map(|slot| r.fixed(&crate::resources::odf_key(odf, slot, "", "Cost")))
+        .collect();
     while cost.last() == Some(&Fixed::ZERO) {
         cost.pop();
     }
@@ -322,12 +397,26 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         }
     }
     d.avoid_me = odf.bool("avoidMe").unwrap_or(false);
+    if d.class.0 == "wormhole_obj" {
+        let mut key = |k: &str| r.num(k).filter(|v| *v >= 0.0).map(Fixed::from_f64);
+        d.wormhole_transit = crate::WormholeTransitDef {
+            animation_time: key("AnimationTime"),
+            closed_scale: key("ClosedScale"),
+            open_scale: key("OpenScale"),
+            speed_effect_range: key("SpeedEffectRange"),
+            max_speed_factor: key("MaxSpeedFactor"),
+            scale_effect_range: key("ScaleEffectRange"),
+            max_scale_factor: key("MaxScaleFactor"),
+            move_below_combat_area: r.num("moveBelowCombatArea").map(|v| v != 0.0),
+        };
+    }
 
     d.sounds.select = r.text("eventSelect").into_iter().collect();
     d.sounds.ack_move = r.text("eventAcknowledge").into_iter().collect();
     d.sounds.ack_attack = r.text("eventAttack").into_iter().collect();
     d.sounds.ambient = r.text("ambientSound");
     d.fx.explosion = r.text("fireball");
+    d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);
 
     d.special_energy_max = r.fixed("maxSpecialEnergy");
     d.special_energy_rate = r.fixed("specialEnergyRate");
@@ -335,9 +424,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner = miner_key.is_some_and(|v| v != 0.0);
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
-    if matches!(profile, crate::Profile::Sta2Classic | crate::Profile::Fo4 | crate::Profile::Fo3) {
-        let capacity = r.fixed("maxBiomatter");
-        d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
+    if profile.is_armada2() {
+        let mut capacity = |slot| {
+            let value = r.fixed(&crate::resources::odf_key(odf, slot, "max", ""));
+            (value > Fixed::ZERO).then_some(value)
+        };
+        d.max_latinum = capacity(crate::resources::LATINUM);
+        d.max_metal = capacity(crate::resources::METAL);
+        d.max_biomatter = capacity(crate::resources::BIOMATTER);
     }
     d.mining_rate = r.fixed("miningRate");
     d.transfer_rate = r.fixed("dilithiumTransferRate");
@@ -356,6 +450,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
+    if matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) && d.class.0 == "blackhole_obj" {
+        d.black_hole = Some(crate::def::BlackHoleDef {
+            radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
+            event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
+            force: Fixed::from_f64(r.num("GravityForce").unwrap_or(50.0).clamp(0.0, 1_000_000.0)),
+        });
+    }
 
     if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
         let mut reader = Reader { odf, file: &file, warnings };
@@ -366,7 +467,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
     }
     d.stats = stats(odf, &file, warnings);
-    d.movement = movement(phys, &file, warnings);
+    if profile == crate::Profile::Sta1Classic {
+        let (movement, dynamics, borg) = crate::a1_physics::craft_physics(odf, phys, &file, warnings);
+        d.movement = movement;
+        d.a1_combat_dynamics = dynamics;
+        d.a1_borg = borg;
+    } else {
+        d.movement = movement(phys, &file, warnings);
+    }
     d
 }
 
@@ -482,6 +590,41 @@ mod tests {
     }
 
     #[test]
+    fn armada_one_uses_ship_physics_keys_before_the_referenced_file() {
+        let ship = odf("classLabel = \"craft\"
+physicsFile = \"physics.odf\"
+impulseSpeed = 80
+warpSpeed = 0
+turnRadius = 21
+borgPhysics = 1
+");
+        let physics = odf("impulseSpeed = 160
+warpSpeed = 500
+turnRadius = 35
+frontBackInertia = 5
+maxRotationSpeed = 0.5
+");
+        let one = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta1Classic, &mut Vec::new());
+        assert_eq!(one.movement.max_speed, Fixed::from_int(80));
+        assert_eq!(one.movement.warp_speed, Fixed::ZERO);
+        let dynamics = one.a1_combat_dynamics.unwrap();
+        assert_eq!(dynamics.turn_radius, Fixed::from_int(21));
+        assert_eq!(dynamics.front_back_inertia, Fixed::from_int(5));
+        assert_eq!(one.a1_borg.unwrap().max_rotation_speed, Fixed::from_f64(0.5));
+        let two = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta2Classic, &mut Vec::new());
+        assert_eq!(two.movement.max_speed, Fixed::from_int(160));
+        assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
+        assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
+    }
+
+    #[test]
+    fn only_a_zero_combat_key_turns_the_attack_modes_off() {
+        assert!(unit("classLabel = \"craft\"\ncombat = 0\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\ncombat = 1\n").0.attack_modes_off);
+        assert!(!unit("classLabel = \"craft\"\n").0.attack_modes_off);
+    }
+
+    #[test]
     fn stat_keys_absent_stay_unset() {
         let (d, w) = unit("classLabel = \"craft\"\nmaxHealth = 100\n");
         assert_eq!(d.stats, crate::def::UnitStatsDef::default());
@@ -520,6 +663,17 @@ mod tests {
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    #[test]
+    fn a_wormhole_gate_s_transit_keys_are_read_and_other_classes_have_none() {
+        let (d, w) = unit("classLabel = \"wormhole_obj\"\nAnimationTime = 1.5f\nClosedScale = 0.5\nOpenScale = 3\nSpeedEffectRange = 80\nMaxSpeedFactor = 6\nScaleEffectRange = 70\n");
+        assert!(w.is_empty(), "{w:?}");
+        let t = d.wormhole_transit;
+        assert_eq!((t.animation_time, t.closed_scale, t.open_scale), (Some(Fixed::from_f64(1.5)), Some(Fixed::from_f64(0.5)), Some(Fixed::from_int(3))));
+        assert_eq!((t.speed_effect_range, t.max_speed_factor, t.scale_effect_range, t.max_scale_factor), (Some(Fixed::from_int(80)), Some(Fixed::from_int(6)), Some(Fixed::from_int(70)), None));
+        let (craft, _) = unit("classLabel = \"craft\"\nAnimationTime = 1.5\n");
+        assert_eq!(craft.wormhole_transit, crate::WormholeTransitDef::default());
     }
 
     #[test]

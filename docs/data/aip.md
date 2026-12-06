@@ -18,7 +18,7 @@ Preprocessor directives: `#include` ×197, `#define` ×10, `# comment line` ×4
 | `attack_region_priority` | 20 | 29 | 11 |  | int | `1000`, `100`, `3000` |
 | `attack_troops_priority` | 73 | 37 | 12 |  | int | `1000`, `1500`, `0` |
 | `avoid_danger_priority_modifier` | 16 | 10 | 3 |  | int | `10`, `0`, `100` |
-| `checkTechnologyAvailable` | · | 26 | 6 | ✓ | int | `1`, `0` |
+| `checkTechnologyAvailable` | · | 26 | 6 |  | int | `1`, `0` |
 | `danger_diminishment` | 22 | 29 | 1 |  | double | `1`, `0` |
 | `defend_buildings_priority` | 1 | · | · |  | int | `100` |
 | `defend_priority` | 73 | 37 | 12 |  | int | `1000`, `100`, `0` |
@@ -34,7 +34,7 @@ Preprocessor directives: `#include` ×197, `#define` ×10, `# comment line` ×4
 | `ground_unit_threat` | 1 | · | · |  | int | `5` |
 | `human_target_raw_bonus` | 20 | 29 | 1 |  | int | `200`, `0` |
 | `intrinsic_value_bonus` | 54 | 14 | 1 |  | int | `500`, `1000`, `0` |
-| `max_attack_force` | 20 | 30 | 11 |  | int | `1`, `16`, `32` |
+| `max_attack_force` | 20 | 30 | 11 | ✓ | int | `1`, `16`, `32` |
 | `max_building_defense_force` | 1 | · | · |  | int | `1` |
 | `max_danger_raw_bonus` | 20 | 25 | 1 |  | int | `10`, `0` |
 | `max_defense_force` | 20 | 30 | 11 |  | int | `1`, `8`, `2` |
@@ -45,9 +45,9 @@ Preprocessor directives: `#include` ×197, `#define` ×10, `# comment line` ×4
 | `MAX_EVAL_ESCORT` | 14 | 28 | 11 |  | int | `10`, `1000`, `0` |
 | `MAX_EVAL_EXPLORE` | 14 | 28 | 11 |  | int | `10`, `1000`, `0` |
 | `MAX_EVAL_RESOURCE` | 14 | 28 | 11 |  | int | `10`, `1000`, `0` |
-| `MAX_EXEC_ATTACK` | 16 | 28 | 12 | ✓ | int | `1`, `3`, `1000` |
+| `MAX_EXEC_ATTACK` | 16 | 28 | 12 |  | int | `1`, `3`, `1000` |
 | `MAX_EXEC_ATTACK_BASE` | 16 | 28 | 12 |  | int | `1`, `3`, `0` |
-| `MAX_EXEC_DEFEND` | 14 | 28 | 12 | ✓ | int | `2`, `1000`, `0` |
+| `MAX_EXEC_DEFEND` | 14 | 28 | 12 |  | int | `2`, `1000`, `0` |
 | `MAX_EXEC_ESCORT` | 14 | 28 | 12 |  | int | `0`, `1`, `1000` |
 | `MAX_EXEC_EXPLORE` | 14 | 28 | 12 |  | int | `2`, `0`, `1` |
 | `MAX_EXEC_RESOURCE` | 14 | 28 | 12 |  | int | `1`, `0`, `4` |
@@ -58,14 +58,14 @@ Preprocessor directives: `#include` ×197, `#define` ×10, `# comment line` ×4
 | `max_resource_force` | 11 | 6 | · |  | int | `1` |
 | `MAX_SCOUTING` | · | 1 | · |  | int | `2` |
 | `max_threat_raw_bonus` | 20 | 25 | 1 |  | int | `10`, `0` |
-| `min_attack_force` | 73 | 37 | 12 |  | int | `1`, `2`, `4` |
+| `min_attack_force` | 73 | 37 | 12 | ✓ | int | `1`, `2`, `4` |
 | `min_building_defense_force` | 1 | · | · |  | int | `1` |
-| `min_defense_force` | 33 | 26 | 11 |  | int | `1`, `2`, `6` |
+| `min_defense_force` | 33 | 26 | 11 | ✓ | int | `1`, `2`, `6` |
 | `min_escort_force` | 74 | 37 | 12 |  | int | `1`, `0`, `2` |
 | `min_exploration_force` | 74 | 37 | 12 |  | int | `1`, `0`, `2` |
 | `min_matching_force_ratio` | 24 | 29 | 1 |  | double | `0.5`, `1.0`, `0.3` |
 | `min_perimeter_force` | 10 | 24 | 11 |  | int | `1`, `6`, `2` |
-| `min_resource_force` | 64 | 13 | 1 |  | int | `1`, `2`, `0` |
+| `min_resource_force` | 64 | 13 | 1 | ✓ | int | `1`, `2`, `0` |
 | `patrol_one_in_n` | 20 | 29 | 1 |  | int | `10`, `2` |
 | `perimeter_priority` | 23 | 29 | 11 |  | int | `0`, `1000`, `1500` |
 | `persistence_modifier` | 20 | 29 | 1 |  | int | `100`, `0` |

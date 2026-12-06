@@ -1,9 +1,10 @@
 //! Read-only DLL-shaped object queries over the latest mission view.
 
-use mlua::{Lua, MultiValue, Table, Value};
+use mlua::{Function, Lua, MultiValue, Table, Value};
+use sta_core::{EntityId, PlayerId};
 
 use super::objects::{handle, integer};
-use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Shared, dist, pos_f64};
+use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
 
 mod station;
 
@@ -18,8 +19,13 @@ fn odf_stem(name: &str) -> &str {
 
 fn health(lua: &Lua, ctx: &Shared, name: &'static str, max: bool) -> mlua::Result<mlua::Function> {
     let c = ctx.clone();
-    lua.create_function(move |_, args: MultiValue| {
+    lua.create_function(move |lua, args: MultiValue| {
         let id = handle(name, &args, 1)?;
+        // A `BuildObject` handle whose object STA64 has not spawned yet: the original's object
+        // exists from the call on, with the hull its definition gives (#1445).
+        if let Some(hull) = super::dll_objects::pending_hull(lua, id.0) {
+            return Ok((if max { hull.1 } else { hull.0 }).to_f32() as f64);
+        }
         // A handle naming nothing live answers -1 (LUA-21; read from the executable, static).
         let c = c.borrow();
         let Some(u) = c.alive(id) else {
@@ -74,14 +80,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     let c = ctx.clone();
     table.set(
         "IsOdf",
-        lua.create_function(move |_, args: MultiValue| {
+        lua.create_function(move |lua, args: MultiValue| {
             let id = handle("IsOdf", &args, 2)?;
             let Value::String(odf) = &args[1] else {
                 return Err(mlua::Error::runtime("A2.IsOdf requires an ODF string"));
             };
             let odf = odf.to_str()?;
             let c = c.borrow();
-            let Some(unit) = c.alive(id) else { return Ok(false) };
+            let pending = super::dll_objects::pending_spawn(lua, id.0);
+            let Some(unit) = c.alive(id).or_else(|| pending.as_ref().map(|handle| &handle.hint)) else { return Ok(false) };
             if c.def(unit).is_none() {
                 return Err(mlua::Error::runtime(format!(
                     "A2.IsOdf: object {} has no unit definition",
@@ -113,24 +120,28 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             Ok(set.unwrap_or(&def.race).eq_ignore_ascii_case(race.as_ref()))
         })?,
     )?;
-    let c = ctx.clone();
-    table.set(
-        "IsVisibleToTeam",
-        lua.create_function(move |_, args: MultiValue| {
-            let id = handle("IsVisibleToTeam", &args, 2)?;
-            let team = integer("IsVisibleToTeam", &args[1])?;
-            let team = u8::try_from(team)
-                .map_err(|_| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
-            let c = c.borrow();
-            let player = c
-                .player_numbering
-                .decode(team)
-                .filter(|player| player.is_player())
-                .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
-            Ok(c.alive(id).is_some() && c.sees(player, id))
-        })?,
-    )?;
+    // A team's own scan (its units, its sensors, borrowed intel sight), not a confirmed ally's:
+    // read from the executable, static (Armada II).
+    table.set("IsVisibleToTeam", is_visible_to_team(lua, ctx, Ctx::scans)?)?;
     Ok(())
+}
+
+/// `IsVisibleToTeam(object, team)` over the sight `sees` answers from.
+pub(in crate::api) fn is_visible_to_team(lua: &Lua, ctx: &Shared, sees: fn(&Ctx, PlayerId, EntityId) -> bool) -> mlua::Result<Function> {
+    let c = ctx.clone();
+    lua.create_function(move |_, args: MultiValue| {
+        let id = handle("IsVisibleToTeam", &args, 2)?;
+        let team = integer("IsVisibleToTeam", &args[1])?;
+        let team = u8::try_from(team)
+            .map_err(|_| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
+        let c = c.borrow();
+        let player = c
+            .player_numbering
+            .decode(team)
+            .filter(|player| player.is_player())
+            .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
+        Ok(c.alive(id).is_some() && sees(&c, player, id))
+    })
 }
 
 #[cfg(test)]

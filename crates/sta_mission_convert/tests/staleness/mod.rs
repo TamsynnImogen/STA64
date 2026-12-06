@@ -1,4 +1,4 @@
-//! Shared by the staleness tests (`core.rs`, `drl.rs`, `dsl_lift.rs`): the reference is the Python
+//! Shared by the staleness tests (`a1.rs`, `core.rs`, `drl.rs`, `dsl.rs`, `dsl_lift.rs`): the reference is the Python
 //! tools, and the committed expected files carry CPython exception texts, which differ between
 //! CPython versions. So the reference is pinned to one CPython major.minor ([`PINNED`]; the
 //! converter reproduces the reference tools' output byte for byte, exception texts included, so
@@ -8,8 +8,8 @@
 //! - under any other version, or without `python3`, it SKIPS VISIBLY: a line starting with
 //!   `SKIPPED:` on stderr that names the version found and the version required (cargo shows
 //!   stderr of a passing test with `-- --nocapture`);
-//! - with `STA64_REQUIRE_PINNED_PYTHON=1` in the environment a skip is a failure, for a CI job
-//!   that installs the pinned CPython and must not pass without comparing.
+//! - with `STA64_REQUIRE_PINNED_PYTHON=1` in the environment a skip is a failure: the CI job
+//!   `converter staleness` installs the pinned CPython, sets it and so cannot pass without comparing.
 //!
 //! Each expected file names the CPython it was generated with in its first line (its generator
 //! writes the line from the interpreter that runs it). On every platform, with or without
@@ -17,7 +17,8 @@
 //! under another version are refused with a message that says so, before any text is compared.
 //!
 //! The Rust-against-expected comparisons of the same files run on every platform regardless.
-//! When the expected files are regenerated with another CPython, change [`PINNED`] with them.
+//! When the expected files are regenerated with another CPython, change [`PINNED`] with them, and
+//! the `python-version` of the CI job (a test below holds the two together).
 
 use std::process::Command;
 
@@ -115,4 +116,21 @@ fn the_generating_version_is_read_from_the_first_line_only() {
     assert_eq!(generated_with("//! generated with CPython 3.14\r\n//!\r\n"), Some("3.14"));
     assert_eq!(generated_with("== case\n# generated with CPython 3.14\n"), None);
     assert_eq!(generated_with(""), None);
+}
+
+#[test]
+fn the_ci_job_installs_the_pinned_python_and_requires_every_comparison() {
+    let ci = include_str!("../../../../.github/workflows/ci.yml").replace('\r', "");
+    let job = ci.split("\n  converter-staleness:\n").nth(1).expect("the CI job").split("\n  result:\n").next().unwrap();
+    assert!(job.contains(&format!("python-version: \"{PINNED}\"")), "the CI job installs CPython {PINNED}");
+    assert!(job.contains(&format!("{REQUIRE_VAR}: \"1\"")), "the CI job turns a skip into a failure");
+    // every test file that shares this helper is a target of the job
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for entry in std::fs::read_dir(tests).expect("tests folder").flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|x| x == "rs") && std::fs::read_to_string(&path).expect("test source").contains("\nmod staleness;") {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            assert!(job.split_whitespace().collect::<Vec<_>>().windows(2).any(|w| w == ["--test", name.as_str()]), "the CI job runs --test {name}");
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! The stock-layout front end (UI-22): main, single player, Instant Action (game
-//! setup) and options. The main menu follows the user's left-column reference;
-//! the other screens follow the stock arrangement and use the widget kit (UI-21)
-//! in the active profile's look, never the stock art. Replaces
+//! setup) and options. The main page follows the Fleet Ops navigation column.
+//! Other screens use the Armada II shell regions where they fit STA64's controls.
+//! The active mount supplies the optional shell art. Replaces
 //! UI-07's layouts as the default ([`ScreenLayout::Stock`]); map select and mod
 //! select keep UI-07's list screens, and [`ScreenLayout::Plain`] keeps the old
 //! layouts of every screen.
@@ -22,6 +22,7 @@ use bevy::window::PrimaryWindow;
 pub mod layout;
 mod main_menu;
 mod graphics;
+pub(super) mod a2_options;
 pub(crate) mod controls;
 pub use graphics::{GraphicsInfo, GraphicsPart};
 mod screens;
@@ -49,7 +50,7 @@ pub enum ScreenLayout {
 
 /// Whether the stock layout has this screen (the others keep UI-07's).
 pub fn covers(screen: Screen) -> bool {
-    matches!(screen, Screen::Main | Screen::SinglePlayer | Screen::Setup | Screen::Advanced | Screen::Settings)
+    matches!(screen, Screen::Main | Screen::SinglePlayer | Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_))
 }
 
 /// The size of the box the stock screens are laid out in, logical px: the window
@@ -63,7 +64,7 @@ impl Default for StockBox {
     }
 }
 
-/// The options screen's selected tab, kept across rebuilds.
+/// The in-game options panel's selected tab, kept across rebuilds.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct OptionsTab(pub usize);
 
@@ -110,15 +111,22 @@ pub(super) fn on_dropdowns(mut changes: MessageReader<DropdownChanged>, seats: Q
                 }
             }
             Col::Race => {
+                if draft.assault_lock(&data, row).is_some_and(|lock| lock.race.is_some()) { continue; }
                 let race = match c.index.checked_sub(1) {
-                    Some(index) => data.races().get(index).cloned(),
+                    Some(index) => data.races_for_map(draft.map).get(index).cloned(),
                     None => Some(super::data::RANDOM_SIDE.to_owned()),
                 };
                 if let (Some(id), Some(seat)) = (race, draft.seats.get_mut(row)) {
                     seat.race = id;
                 }
             }
-            Col::Team => draft.choose_team(row, c.index),
+            Col::Team => {
+                if c.index >= draft.seats.len() || !draft.assault_lock(&data, row).is_some_and(|lock| lock.team.is_some()) {
+                    draft.choose_team(row, c.index);
+                } else if draft.observer_row() == Some(row) {
+                    draft.set_observing(false);
+                }
+            }
         }
     }
 }

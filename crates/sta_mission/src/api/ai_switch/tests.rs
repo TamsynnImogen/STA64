@@ -148,6 +148,17 @@ fn reset_strategy_cycle_and_the_switches_change_no_other_state() {
 }
 
 #[test]
+fn a2_distress_range_preserves_one_based_team_numbering_and_retains_the_call() {
+    use sta_core::Fixed;
+    use sta_sim::present::Arg;
+    let mut rt = runtime(PlayerNumbering::ArmadaTeams);
+    rt.eval::<()>("A2.SetTeamDistressCallRange(2, 850); A2.SetTeamDistressCallRange(0, 5)").unwrap();
+    assert_eq!(rt.take_ai_requests(), [AiRequest::DistressRange(P1, Fixed::from_int(850))]);
+    assert_eq!(present_calls(&mut rt)[0], ("A2.SetTeamDistressCallRange".into(), vec![Arg::Int(2), Arg::Num(Fixed::from_int(850))]));
+    assert!(rt.unsupported().is_empty());
+}
+
+#[test]
 fn both_games_retain_each_switch_as_a_presentation_call_so_recorded_streams_stay_alike() {
     use sta_sim::present::Arg;
     let mut rt = a2("A2.DisableAllAITeams(); A2.EnableAllAITeams(); A2.EnableTeam(1); A2.DisableTeam(1); A2.SetIsAITeam(1, true)");

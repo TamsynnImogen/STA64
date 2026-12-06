@@ -70,7 +70,7 @@ impl Plugin for InputPlugin {
                     select::select_keys.run_if(not(crate::ui::presentation::cutscene_running)),
                     // Selection decides ownership on press so a map-origin drag can finish over the HUD.
                     select::select.run_if(not(crate::ui::presentation::cutscene_running)),
-                    orders::order.run_if(crate::ui::hud::map_input_free).run_if(not(crate::ui::presentation::cutscene_running)),
+                    orders::order.run_if(not(crate::ui::presentation::cutscene_running)),
                     orders::radar_order,
                     orders::prune_targets,
                     context::cursor,
@@ -86,6 +86,7 @@ impl Plugin for InputPlugin {
                     .distributive_run_if(crate::ui::hud::avatar_choice_closed)
                     .distributive_run_if(crate::cheats::input::game_input_free)
                     .distributive_run_if(crate::editor::play_mode)
+                    .distributive_run_if(not(in_state(crate::app::AppState::Loading)))
                     .after(orders::aim)
                     .after(crate::editor::toggle_key),
             );

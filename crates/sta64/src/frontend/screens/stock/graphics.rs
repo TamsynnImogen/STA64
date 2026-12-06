@@ -51,6 +51,7 @@ pub enum GraphicsPart {
     Resolution,
     AntiAliasing,
     HudLayout,
+    RenderScale,
     Renderer,
     Monitor,
     Toggles,
@@ -65,7 +66,7 @@ fn caption(t: &Theme, text: &str) -> impl Bundle {
     (sprite_text(text, t.small_size, t.text_dim), SpriteTextStyle::role(FontRole::Small).wrap_to_parent(), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
-fn value(t: &Theme, text: &str) -> impl Bundle {
+pub(super) fn value(t: &Theme, text: &str) -> impl Bundle {
     (sprite_text(text, t.small_size, t.text), SpriteTextStyle::role(FontRole::Small).wrap_to_parent(), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
@@ -114,6 +115,49 @@ fn info_row(c: &mut Box_, t: &Theme, part: GraphicsPart, name: &str, shown: &str
             children![value(t, shown)],
         ));
     });
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn resolution(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+    let sizes = WindowSize::ALL.map(|size| tr(size.label()));
+    let refs: Vec<_> = sizes.iter().map(String::as_str).collect();
+    let picked = WindowSize::ALL.iter().position(|&size| size == s.window_size).unwrap_or(0);
+    (dropdown(t, &refs, picked, width), view::WindowSizeSelect)
+}
+
+pub(super) fn anti_aliasing(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+    let picked = match s.msaa {
+        Some(1) => 1,
+        Some(2) => 2,
+        Some(4) => 3,
+        _ => 0,
+    };
+    let choices = [tr("Automatic"), tr("Off"), tr("MSAA 2x"), tr("MSAA 4x")];
+    let refs: Vec<_> = choices.iter().map(String::as_str).collect();
+    (dropdown(t, &refs, picked, width), view::MsaaSelect)
+}
+
+pub(super) fn hud_layout(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+    let fits = crate::ui::hud::stock::layout::HudFit::ALL.map(|fit| trf("HUD layout: {0}", &[&tr(fit.label())]));
+    let refs: Vec<_> = fits.iter().map(String::as_str).collect();
+    let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
+    (dropdown(t, &refs, picked, width), view::HudFitSelect)
+}
+
+pub(super) fn render_scale(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+    use crate::render::render_scale::RenderScale;
+    let scales = RenderScale::ALL.map(|scale| trf("3D scale: {0}", &[&tr(scale.label())]));
+    let refs: Vec<_> = scales.iter().map(String::as_str).collect();
+    let picked = RenderScale::ALL.iter().position(|&scale| scale == s.render_scale).unwrap_or(0);
+    (dropdown(t, &refs, picked, width), view::RenderScaleSelect)
+}
+
+pub(super) fn shadows(s: &Settings, info: &GraphicsInfo) -> bool {
+    if info.quality_active { info.shadows } else { s.shadows.unwrap_or(info.shadows) }
+}
+
+pub(super) fn bloom(s: &Settings, info: &GraphicsInfo) -> bool {
+    if info.post_active { info.bloom } else { s.bloom.unwrap_or(info.bloom) }
 }
 
 /// Populate a Graphics tab. The caller owns its tabs and outer panel.
@@ -181,13 +225,7 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
             ))
             .with_children(|f| {
                 f.spawn(caption(t, &tr("Resolution")));
-                let sizes = WindowSize::ALL.map(|size| tr(size.label()));
-                let size_refs: Vec<_> = sizes.iter().map(String::as_str).collect();
-                let picked = WindowSize::ALL
-                    .iter()
-                    .position(|&size| size == s.window_size)
-                    .unwrap_or(0);
-                f.spawn((dropdown(t, &size_refs, picked, selector_w), view::WindowSizeSelect));
+                f.spawn(resolution(t, s, selector_w));
             });
             r.spawn((
                 GraphicsPart::AntiAliasing,
@@ -200,16 +238,7 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
             ))
             .with_children(|f| {
                 f.spawn(caption(t, &tr("Anti-aliasing")));
-                let picked = match s.msaa {
-                    None => 0,
-                    Some(1) => 1,
-                    Some(2) => 2,
-                    Some(4) => 3,
-                    _ => 0,
-                };
-                let choices = [tr("Automatic"), tr("Off"), tr("MSAA 2x"), tr("MSAA 4x")];
-                let refs: Vec<_> = choices.iter().map(String::as_str).collect();
-                f.spawn((dropdown(t, &refs, picked, selector_w), view::MsaaSelect));
+                f.spawn(anti_aliasing(t, s, selector_w));
             });
         });
 
@@ -218,18 +247,22 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
         if let Some(post_aa) = &info.post_aa {
             c.spawn(caption(t, &trf("{0} post-processing AA overrides MSAA.", &[post_aa])));
         }
-        // One row: the label is part of each choice ("HUD layout: Centred"); the note beside it
-        // says the option has no effect on the LCARS interface.
+        // One row: the label is part of each choice ("HUD layout: Centred", "3D scale: Automatic"); the note
+        // beside the first (where there is room) says it has no effect on the LCARS interface.
         c.spawn((
             GraphicsPart::HudLayout,
             Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), align_items: AlignItems::Center, column_gap: Val::Px(t.gap), ..default() },
         ))
         .with_children(|f| {
-            let fits = crate::ui::hud::stock::layout::HudFit::ALL.map(|fit| trf("HUD layout: {0}", &[&tr(fit.label())]));
-            let refs: Vec<_> = fits.iter().map(String::as_str).collect();
-            let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
-            f.spawn((Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() }, children![(dropdown(t, &refs, picked, selector_w), view::HudFitSelect)]));
-            f.spawn(caption(t, &tr("Stock HUD only")));
+            f.spawn((Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() }, children![hud_layout(t, s, selector_w)]));
+            if wide {
+                f.spawn(caption(t, &tr("Stock HUD only")));
+            }
+            f.spawn((
+                GraphicsPart::RenderScale,
+                Node { width: Val::Px(selector_w), flex_shrink: 0.0, ..default() },
+                children![render_scale(t, s, selector_w)],
+            ));
         });
         info_row(c, t, GraphicsPart::Renderer, &tr("Renderer"), &info.renderer);
         info_row(c, t, GraphicsPart::Monitor, &tr("Game monitor"), &info.monitor);
@@ -261,11 +294,11 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
             });
             r.spawn(column(if wide { t.gap } else { 0.0 })).with_children(|col| {
                 col.spawn((
-                    checkbox(t, &tr("Shadows"), if info.quality_active { info.shadows } else { s.shadows.unwrap_or(info.shadows) }),
+                    checkbox(t, &tr("Shadows"), shadows(s, info)),
                     SettingToggle(SettingKey::Shadows),
                 ));
                 col.spawn((
-                    checkbox(t, &tr("Bloom"), if info.post_active { info.bloom } else { s.bloom.unwrap_or(info.bloom) }),
+                    checkbox(t, &tr("Bloom"), bloom(s, info)),
                     SettingToggle(SettingKey::Bloom),
                 ));
                 col.spawn((
@@ -276,6 +309,10 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
                 col.spawn((
                     checkbox(t, &tr("Cinematic window"), s.cinematic_window),
                     SettingToggle(SettingKey::CinematicWindow),
+                ));
+                col.spawn((
+                    checkbox(t, &tr("Strategic icons when zoomed out"), s.strategic_icons),
+                    SettingToggle(SettingKey::StrategicIcons),
                 ));
             });
         });

@@ -17,7 +17,15 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use crate::view::{UnitFlags, UnitView};
 
-/// Owner of things no player owns (moons, props). Not a player slot, so
+/// Squared distance in raw fixed-point units, saturating beyond the representable range.
+pub(crate) fn distance_squared(a: Vec3, b: Vec3) -> u128 {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter().fold(0u128, |sum, (a, b)| {
+        let delta = u128::from(a.to_bits().abs_diff(b.to_bits()));
+        sum.saturating_add(delta * delta)
+    })
+}
+
+/// Owner of things no player owns (moons, props).
 /// [`PlayerId::is_player`] is false; nobody may order them.
 pub const NEUTRAL: PlayerId = PlayerId(253);
 
@@ -41,14 +49,14 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    /// Shared mining admission. Background planets have no resource interface;
-    /// producer planets require an explicitly resolved resource. Other nodes
-    /// retain their existing SIM-18 policy.
+    /// Shared mining admission. Scenery can use the same classes as harvestable
+    /// nebulae and asteroids. Those two classes need a resource definition.
     pub fn mineable_def(def: &UnitDef) -> bool {
         Self::of_def(def) == Self::Resource
             && match def.planet_role {
                 Some(sta_content::PlanetRole::Background) => false,
                 Some(sta_content::PlanetRole::Producer) => def.resource.is_some(),
+                None if matches!(def.class.0.as_str(), "asteroid" | "latinum") => def.resource.is_some(),
                 None => true,
                 _ => false,
             }
@@ -257,6 +265,11 @@ impl Entity {
         };
         let mut e = Entity::new(kind, def.key, owner, pos, heading, def.movement);
         e.mobile_station = kind == EntityKind::Station && def.allows_station_motion();
+        if def.fleet_policy.ignore_interface
+            && !matches!(def.class.0.as_str(), "asteroidfield" | "background_obj" | "areaeffectobject")
+        {
+            e.flags = e.flags.with(UnitFlags::SELECTABLE, false);
+        }
         e.hull = [def.initial_hull.unwrap_or(def.hull), def.hull];
         e.shields = Shields::full(def.shields.max, features.directional_shields);
         let strength = def.initial_shields.unwrap_or(def.shields.max);

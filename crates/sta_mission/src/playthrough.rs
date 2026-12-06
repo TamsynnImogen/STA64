@@ -295,6 +295,8 @@ impl Plan {
             let r = lua.create_table()?;
             r.set("id", u.id.0)?;
             r.set("odf", host.content.name(u.def).unwrap_or(""))?;
+            r.set("starbase", host.content.unit(u.def).is_some_and(|def| def.is_starbase))?;
+            r.set("special_forces", a.sim().switches(u.id).is_some_and(|switches| switches.special_forces))?;
             r.set("owner", u.owner.0)?;
             r.set("x", f(u.pos.x))?;
             r.set("y", f(u.pos.y))?;
@@ -530,7 +532,7 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
                         ev.push(Event { tick, kind: "spawned", what: format!("p{} {name} #{}", u.owner.0, id.0) });
                     }
                 }
-                SimEvent::Destroyed { id, by } => {
+                SimEvent::Destroyed { id, by, .. } => {
                     let name = |i: &EntityId| owners.get(i).cloned().unwrap_or_else(|| "?".into());
                     let killer = by.as_ref().map_or(String::new(), |b| format!(" by {} #{}", name(b), b.0));
                     ev.push(Event { tick, kind: "destroyed", what: format!("{} #{}{killer}", name(id), id.0) });
@@ -602,10 +604,14 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
             break;
         }
     }
-    if outcome.is_none()
-        && let crate::runtime::MissionEndState::Blocked(why) = a.runtime().mission_end(a.sim().tick)
-    {
-        ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("blocked: {why}") });
+    match a.runtime().mission_end(a.sim().tick) {
+        crate::runtime::MissionEndState::Blocked(why) if outcome.is_none() => {
+            ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("blocked: {why}") });
+        }
+        crate::runtime::MissionEndState::HeldWin(why) => {
+            ev.push(Event { tick: a.sim().tick, kind: "end", what: format!("won, held back: {why}") });
+        }
+        _ => {}
     }
     Ok(Playthrough { events: ev, outcome, ticks: a.sim().tick })
 }

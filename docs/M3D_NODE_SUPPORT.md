@@ -1,5 +1,7 @@
 # CON-08 — Legacy M3D layouts and model nodes
 
+Status: merged. The reader, typed LOD and light nodes, chunk decoders and the `model_info` modes below are in `crates/sta_assets` (`m3d.rs`, `m3d/chunks.rs`, `examples/model_info.rs`). The client shows only the finest LOD branch of a switch (`render/model_scene.rs`); distance-based LOD switching is not implemented (`render/cull.rs` reads the LOD distances and computes the index for culling statistics only). Light playback is not implemented. The first sections are the original contract, kept as written; the last section is the current state.
+
 ## Pre-implementation contract
 
 This package completes the format/inspection gate in WORKPLAN, under M1 issue
@@ -11,8 +13,8 @@ The existing 1.94–2.06 reader is retained. Version 1.93 must use its actual ol
 layout, not merely pass the newer version gate. Two private 1.93 streams parse
 completely with the existing strict SOD reader when only their ten-byte magic
 is normalized in a temporary byte buffer. Their original bytes stay untouched.
-The installed Legacy reader independently accepts `Mad3D_SW`, `Storm3D_SW`
-and `StarTrekDB` before the same version/layout dispatch. This supports reuse
+The installed Legacy reader independently accepts several magic strings
+before the same version/layout dispatch. This supports reuse
 of the existing 1.93 reader in memory; it does not prove all later layouts equal.
 Identify the result as M3D and retain old-layout face winding/material meaning.
 
@@ -27,8 +29,7 @@ the Armada and Legacy light-class policies are identical.
 Preserve type-11 controls as explicit shared LOD nodes. Retain hierarchy and
 child geometry. M1 keeps the existing finest-LOD presentation policy; use typed
 control identity as well as existing geometry/LOD name conventions, and test
-that exactly the chosen branch remains visible. RND-07 owns distance switching,
-cull/fade thresholds and render marks. Native dynamic LOD is not inferred from
+that exactly the chosen branch remains visible. Distance switching, cull/fade thresholds and render marks were assigned to RND-07; only the cull/fade thresholds exist today. Native dynamic LOD is not inferred from
 successful parsing or from a plain-transform fallback.
 
 The shared Model node enum may gain typed LOD and light variants, with narrow
@@ -62,25 +63,17 @@ or executed. The December 2026 desktop alpha target remains unchanged.
 
 ## Stage-one evidence and remaining gate
 
-The initial changes pass 32 asset library tests, three model-info tests and six
-existing texture-inspection tests. Two-crate strict all-target Clippy passes.
-The new synthetic streams cover 1.93, 1.94, 1.96 and 2.06, including every
-truncated prefix, typed fields, hierarchy and winding. These checks are not
-native runtime or visual acceptance.
+Original synthetic streams cover 1.93, 1.94, 1.96 and 2.06, including every
+truncated prefix, typed fields, hierarchy and winding. Results of scans of an
+installed corpus stay outside the repository; none of these checks is native
+runtime or visual acceptance.
 
-The read-only installed scan contains 2,412 paths, including duplicate installs:
-606 complete models parse; 1,790 files under `M3D/chunks/` have separate native
-chunk-material/geometry layouts; 16 `StarTrekDB` 1.0/1.2 files are unsupported.
-All input hashes match before and after. None of the latter files is labelled
-corrupt merely because it is outside the complete-model reader's layout.
-The native Legacy header routine rejects versions below 1.4, so the old
-database files also need separate historical-format evidence.
-
-The native chunk readers use the same magic/version prefix, followed by
-different records. They are not complete scene models. Format/role discovery,
-decoding and the original corpus gate remain open: this stage does not close
-CON-08 or M1. Private input identities and native evidence stay in the preserved
-artifact tree outside the source checkout.
+Complete scene models parse. Files that store chunk materials or chunk geometry
+use separate native layouts after the same magic/version prefix; they are not
+complete scene models and are read by the explicit chunk decoders below. The
+oldest database-format files are refused by the native header routine (versions
+below 1.4), agreeing with the a2fmt gate; they are not corrupt, and no version
+gate is lowered to improve a corpus count.
 
 ## Chunk-format extension contract (before implementation)
 
@@ -115,13 +108,12 @@ Use original synthetic material/geometry streams for each admitted version,
 with/without stored normals, material indices, 32-bit corner records, malformed
 counts/indices and every truncated prefix. Refresh the full installed scan with
 explicit roles, including wrong-role controls and input hashes. None of this
-resolves the separate historical StarTrekDB 1.0/1.2 gate or establishes native
+resolves the separate historical 1.0/1.2 database gate or establishes native
 debris playback, rendered-light parity, or completion of M1.
 
 ### Stored non-finite attribute evidence (before adjustment)
 
-The first explicit-role scan decodes 1,778 chunk files. Twelve remaining paths
-(six distinct exports duplicated in the preserved installs) contain actual
+A few chunk files in the preserved installs contain actual
 stored NaN/Infinity UV floats, not merely a version/header mismatch. Native
 mesh reading stores those floats without a finite-value replacement. The new
 raw chunk API must therefore preserve attribute bit patterns and report them
@@ -131,7 +123,7 @@ validated. This exception applies to the explicit raw chunk data path; the
 existing full-model sanitation policy is unchanged. A future renderer adapter
 must handle these warnings explicitly before uploading unsafe coordinates.
 
-The 16 historical database rejections are now also classified: the installed
+The historical database rejections are classified: the installed
 Legacy header reader independently refuses versions below 1.4, agreeing with
 the existing a2fmt documented engine gate. They remain explicitly refused
 historical files, not newly supported 1.0/1.2 assets or corrupt chunks. No
@@ -151,32 +143,21 @@ warnings separately; unset CI environments are explicitly reported as skipped.
 
 | Context | Implemented data | Current limit |
 | --- | --- | --- |
-| Complete Mad3D scenes | 1.93 old layout; existing 1.94–2.06 geometry/material/hierarchy/animation subset | Existing unsupported animation kinds remain warnings |
-| Legacy SOD containers | Existing 1.4–1.93 reader; original magic and values stay on disk | 1.0/1.2 retain the native version refusal |
-| Type-11 controls | Typed LOD identity and shared finest-branch selection | Dynamic camera-distance switching is RND-07 |
+| Complete scene models | 1.93 old layout; existing 1.94–2.06 geometry/material/hierarchy/animation subset | Existing unsupported animation kinds remain warnings |
+| Legacy SOD containers | Existing 1.4–1.93 reader; original magic and values stay on disk | older versions retain the native version refusal |
+| Type-11 controls | Typed LOD identity and shared finest-branch selection | Dynamic camera-distance switching is not implemented; the client draws the finest branch |
 | Type-2 lights | Authored subtype, RGB and both falloff values; visible in inspector | Exact native light-shader playback is not implemented |
 | Chunk libraries | 2.04–2.06 material names, five texture slots/flags, shader strings, variant count | Libraries are not complete scene models |
 | Chunk geometry | 2.04–2.06 bounds, mesh flags, positions, stored normals, UVs, 32-bit corner bindings and external material indices | Raw inspection; native destruction/variant playback is not implemented |
 
-On merged main `10c82cc` plus this package, the asset suite passes 51 library
-tests, six model-info tests and seven texture-inspection tests. The configured
-installed check reads 2,412 files: 606 scenes, 594 libraries and 1,196 geometry
-variants decode; 16 native historical refusals remain explicit. This includes
-the two preserved Legacy roots and six additional test-mod models. Input bytes
-match before and after every decode. Twelve geometry files report retained
-non-finite UV values; they must not be called safe GPU input.
-
-The independent file/identity receipt also checks existing numbered geometry
-variants against their real material libraries. Two declared names,
-`warp_dampener_root1.m3d` and `warp_dampener_root2.m3d`, are absent in the original
-and copied install (four paths). These are content gaps; no fallback files or
-native variant-selection behavior are invented.
-
-Integrated client tests pass 344 checks with one existing ignored test. Strict
-two-crate all-target Clippy, workspace all-target compilation and API-26 Android
-ARM64 client-library compilation pass. The offline workspace lock refresh is
-unchanged; no dependency is added or upgraded by CON-08. No original executable
-or GUI was run. Library compilation is not APK/device or native visual proof.
+The asset suite, the `model_info` tests and the texture-inspection tests cover
+the table above. The opt-in installed-corpus test reads each file with the
+public readers and compares input bytes before and after. Some geometry files
+in the preserved installs report retained non-finite UV values; they must not be
+called safe GPU input. Declared numbered geometry variants whose material
+library or sibling file is absent in the install are content gaps; no fallback
+files or native variant-selection behaviour are invented. Library compilation
+is not APK/device or native visual proof.
 
 Inspector modes are read-only:
 

@@ -32,6 +32,7 @@ fn craft(name: &str, weapons: &[&str]) -> UnitDef {
     u.hardpoints = weapons.iter().map(|s| mount(s)).collect();
     u.movement = MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3);
     u.hull = Fixed::from_int(200);
+    u.casualty.hull_hit_percent = Some(Fixed::from_int(100));
     u.system_hit_points = [Fixed::from_int(100); 5];
     u.special_energy_max = Fixed::from_int(1000);
     u.sensor = Fixed::from_int(400);
@@ -39,6 +40,10 @@ fn craft(name: &str, weapons: &[&str]) -> UnitDef {
 }
 
 fn world(tech: Option<&str>, cases: &[K]) -> Sim {
+    world_with(tech, cases, Fixed::from_int(6000))
+}
+
+fn world_with(tech: Option<&str>, cases: &[K], shot_speed: Fixed) -> Sim {
     let mut builder = ContentDb::builder()
         .profile(Profile::Sta1Classic)
         .features(Profile::Sta1Classic.features());
@@ -55,7 +60,7 @@ fn world(tech: Option<&str>, cases: &[K]) -> Sim {
             },
         );
         w.range = Fixed::from_int(400);
-        w.shot_speed = Fixed::from_int(6000);
+        w.shot_speed = shot_speed;
         w.energy_cost = Fixed::from_int(60);
         w.refire = 2;
         w.damage = if matches!(kind, K::Mines | K::ChainPulsar) {
@@ -190,6 +195,78 @@ fn mines_wait_for_a_hostile_and_follow_it_only_after_research() {
     assert!(out.view.a1_specials.effects.is_empty());
 }
 
+fn mine_hits(sim: &mut Sim, target: EntityId) -> bool {
+    (0..4).any(|_| {
+        sim.step(&[])
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Hit { target: t, .. } if *t == target))
+    })
+}
+
+/// Lays a mine with nothing in range, then puts `target` beside it.
+fn mine_beside(sim: &mut Sim, caster: EntityId, target: EntityId) -> bool {
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert!(!rejected(&out.events));
+    sim.units.get_mut(target).unwrap().pos = pos(120);
+    mine_hits(sim, target)
+}
+
+#[test]
+fn mines_take_every_owner_but_a_mutual_ally() {
+    use crate::view::Relation;
+    // The neutral owner (no seat), which also holds a mission's derelicts.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let neutral = spawn(&mut sim, "ship", 7, 3000);
+    assert!(mine_beside(&mut sim, caster, neutral));
+
+    // A seat the caster counts as an ally while it counts the caster as an enemy.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let other = spawn(&mut sim, "ship", 2, 3000);
+    sim.relations.set(PlayerId(1), PlayerId(2), Relation::Ally, Relation::Enemy);
+    assert!(mine_beside(&mut sim, caster, other));
+
+    // Allied both ways: never taken.
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let friend = spawn(&mut sim, "ship", 3, 3000);
+    assert!(!mine_beside(&mut sim, caster, friend));
+    assert_eq!(sim.step(&[]).view.a1_specials.effects.len(), 1, "the mine still waits");
+}
+
+#[test]
+fn a_mine_hull_hit_empties_health_and_costs_crew_without_destroying_the_craft() {
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let victim = spawn(&mut sim, "ship", 2, 3000);
+    let unit = sim.units.get_mut(victim).unwrap();
+    unit.hull[0] = Fixed::from_int(5);
+    unit.crew = Some([Fixed::from_int(20); 2]);
+    assert!(mine_beside(&mut sim, caster, victim));
+    let unit = sim.unit(victim).unwrap();
+    assert_eq!(unit.hull[0], crate::combat::casualty::A1_HEALTH_ZERO);
+    assert_eq!(unit.crew.unwrap()[0], Fixed::from_int(19));
+}
+
+#[test]
+fn a_mine_whose_target_is_gone_is_spent() {
+    // A slow mine, so it is still on its way when its target goes.
+    let mut sim = world_with(None, &[K::Mines], Fixed::from_int(30));
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let first = spawn(&mut sim, "ship", 2, 170);
+    let second = spawn(&mut sim, "ship", 2, 3000);
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert!(!rejected(&out.events));
+    let out = sim.step(&[]);
+    assert_eq!(out.view.a1_specials.effects[0].target, Some(first));
+    sim.retire(first);
+    sim.units.get_mut(second).unwrap().pos = pos(60);
+    assert!(!mine_hits(&mut sim, second));
+    assert!(sim.step(&[]).view.a1_specials.effects.is_empty());
+}
+
 #[test]
 fn chain_hits_each_target_once_and_increases_damage() {
     let mut sim = world(None, &[K::ChainPulsar]);
@@ -255,6 +332,30 @@ fn holds_affect_only_enemies_pause_movement_and_survive_saving() {
 }
 
 #[test]
+fn the_view_lists_each_hold_as_a_status_with_its_end() {
+    use crate::specials::{StatusKind as S, StatusView};
+    let mut sim = world(None, &[K::EngineOverload, K::ShieldDisruptor, K::Stasis, K::Reflector]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let enemy = spawn(&mut sim, "gun", 2, 150);
+    let kinds = |v: &[StatusView], unit| v.iter().filter(|s| s.unit == unit).map(|s| (s.kind, s.until.is_some())).collect::<Vec<_>>();
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert_eq!(kinds(&out.view.a1_specials.statuses, enemy), [(S::EnginesDisabled, true)]);
+    sim.step(&[special(caster, 1, Target::None)]);
+    let out = sim.step(&[special(caster, 2, Target::Point(pos(150))), special(caster, 3, Target::None)]);
+    let v = &out.view.a1_specials.statuses;
+    assert_eq!(kinds(v, enemy), [(S::ShieldsDisabled, true), (S::EnginesDisabled, true), (S::Stasis, true)]);
+    assert_eq!(kinds(v, caster), [(S::Reflector, false)], "the reflector lasts while it is on");
+    let stasis = v.iter().find(|s| s.unit == enemy && s.kind == S::Stasis).unwrap();
+    assert!(stasis.until.unwrap() > out.view.tick);
+    // Each ends with its hold.
+    for _ in 0..12 {
+        sim.step(&[]);
+    }
+    let out = sim.step(&[special(caster, 3, Target::None)]);
+    assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
+}
+
+#[test]
 fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     let mut sim = world(None, &[K::EngineeringTeam, K::Gemini]);
     let caster = spawn(&mut sim, "caster", 1, 0);
@@ -284,6 +385,15 @@ fn engineering_repairs_a1_health_and_gemini_spawns_a_timed_copy() {
     assert_eq!(out.view.unit(copy).unwrap().owner, PlayerId(1));
     assert_eq!(out.view.unit(copy).unwrap().hull[0], Fixed::from_int(100));
     assert!(out.view.a1_specials.copies.contains(&copy));
+    assert!(out.view.a1_specials.statuses.iter().any(|s| s.unit == copy && s.kind == crate::specials::StatusKind::Clone && s.until.is_some()));
+    for id in [caster, ally, copy] {
+        let mut crew = [Fixed::from_int(40), Fixed::from_int(50)];
+        if id == caster { crew[0] = crew[1]; }
+        sim.units.get_mut(id).unwrap().crew = Some(crew);
+    }
+    assert!(!sim.apply_transport(PlayerId(1), &[caster], copy, false));
+    assert!(!sim.apply_transport(PlayerId(1), &[copy], caster, false));
+    assert!(sim.apply_transport(PlayerId(1), &[caster], ally, false));
     for _ in 0..8 {
         sim.step(&[]);
     }
@@ -360,4 +470,53 @@ fn nebula_point_defence_uses_the_a1_toggle_even_without_a2_feature_flags() {
             .any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == nebula))
     );
     assert_eq!(sim.weapons.shots_in_flight(), 0);
+}
+
+#[test]
+fn a_special_cast_after_a_script_pause_lasts_its_own_duration() {
+    // #1576: timed specials end on the game clock, which a pause holds; one cast after a pause
+    // is not lengthened by it.
+    let mut sim = world(None, &[K::Gemini]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let ally = spawn(&mut sim, "ship", 3, 130);
+    let script = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::ScriptPause(on)) };
+    sim.step(&[script(true)]);
+    for _ in 0..50 {
+        sim.step(&[]);
+    }
+    sim.step(&[script(false)]);
+    let out = sim.step(&[special(caster, 0, Target::Entity(ally))]);
+    let copy = out.events.iter().find_map(|ev| match ev {
+        SimEvent::Spawned { id } => Some(*id),
+        _ => None,
+    }).unwrap();
+    let status = out.view.a1_specials.statuses.iter().find(|s| s.unit == copy).unwrap();
+    assert!(status.until.unwrap() <= out.view.tick + 8, "the view's end is on its own tick");
+    for _ in 0..8 {
+        sim.step(&[]);
+    }
+    assert!(sim.unit(copy).is_none(), "the copy lasts its duration, not the pause on top");
+}
+
+#[test]
+fn a_special_ordered_during_a_script_pause_takes_effect_after_it() {
+    // #1576, measured on the original: a special weapon ordered in a pause (on the HUD or by a
+    // script) changes nothing until the pause ends, then fires at once.
+    let mut sim = world(None, &[K::Gemini]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let ally = spawn(&mut sim, "ship", 3, 130);
+    let script = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::ScriptPause(on)) };
+    let spawned = |events: &[SimEvent]| events.iter().any(|ev| matches!(ev, SimEvent::Spawned { .. }));
+    sim.step(&[script(true)]);
+    let units = sim.units.len();
+    let out = sim.step(&[special(caster, 0, Target::Entity(ally))]);
+    assert!(!spawned(&out.events) && !rejected(&out.events));
+    for _ in 0..5 {
+        assert!(!spawned(&sim.step(&[]).events), "nothing in the pause");
+    }
+    assert_eq!(sim.units.len(), units);
+    // The order is kept across a save made in the pause.
+    let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+    let out = sim.step(&[script(false)]);
+    assert!(spawned(&out.events), "the copy comes on the first step after the pause");
 }

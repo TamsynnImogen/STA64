@@ -171,7 +171,12 @@ pub fn own_selection(selection: &Selection, link: &SimLink) -> Vec<EntityId> {
 /// original's rule for picking a dying unit is not established; the selection of one ends when its
 /// hull reaches zero, measured once).
 fn is_own(link: &SimLink, id: EntityId) -> bool {
-    link.curr().unit(id).is_some_and(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+    link.curr().unit(id).is_some_and(|u| u.owner == link.player() && selectable(u))
+}
+
+pub(crate) fn selectable(unit: &sta_sim::UnitView) -> bool {
+    let flags = unit.flags;
+    flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && !flags.contains(sta_sim::view::UnitFlags::DYING)
 }
 
 /// Whether `id` is a ship: a craft by its definition's class. Without content
@@ -285,13 +290,12 @@ pub(crate) fn target_seen(view: &sta_sim::WorldView, local: Option<sta_sim::Play
     view.visibility.binary_search_by_key(&player, |v| v.0).is_ok_and(|i| view.visibility[i].1.binary_search(&id).is_ok())
 }
 
-/// [`target_seen`] and not in its dying phase: what a click, a right click, the order cursor and a HUD
-/// target may pick. A dying unit cannot be picked, so a right click on a dying enemy is what a click on
+/// [`target_seen`] and selectable: what a click, right click, order cursor, or HUD target may pick. A dying unit cannot be picked, so a right click on a dying enemy is what a click on
 /// the ground there would be, not an attack. INTERIM: the original's rule for picking or ordering
 /// against a dying unit is not established (the sim ignores such an order, and a hostile unit in its
 /// dying phase is not chosen as a target by the original's AI: read from the executable, static).
 pub(crate) fn pickable(view: &sta_sim::WorldView, local: Option<sta_sim::PlayerId>, id: EntityId) -> bool {
-    target_seen(view, local, id) && !view.unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING))
+    target_seen(view, local, id) && view.unit(id).is_none_or(selectable)
 }
 
 /// The unit under the cursor: a strategic icon, else the nearest sphere on the ray.
@@ -387,7 +391,7 @@ fn damaged(u: &sta_sim::UnitView) -> bool {
 /// Elsewhere (ours; stock's own behaviour is not established): the own ship after the highest-id
 /// selected one, wrapping round.
 fn next_own_ship(link: &SimLink, content: Option<&ContentRes>, current: &[EntityId]) -> Option<EntityId> {
-    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && is_ship(link, content, u.id)).map(|u| u.id).collect();
+    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && selectable(u) && is_ship(link, content, u.id)).map(|u| u.id).collect();
     ships.sort();
     let after = current.iter().copied().max();
     ships.iter().copied().find(|&id| after.is_none_or(|a| id > a)).or_else(|| ships.first().copied())
@@ -411,9 +415,10 @@ pub fn select_keys(
 ) {
     let now = time.elapsed_secs_f64();
     let before = selection.0.clone();
-    if bindings.just_pressed(Action::SelectNextShip, &keys) {
+    let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+    if bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
         let content = content.as_deref();
-        let roots = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Fo4);
+        let roots = matches!(profile, sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4);
         let next = if roots {
             let aim = aim.as_deref().and_then(|a| a.0);
             damaged_on_screen(&link, content, aim.as_ref(), &units)
@@ -425,14 +430,14 @@ pub fn select_keys(
             cap(&mut selection.0, *max);
         }
     }
-    if bindings.just_pressed(Action::SelectType, &keys) {
+    if bindings.game_just_pressed(Action::SelectType, profile, &keys) {
         let defs: Vec<ContentKey> = own_selection(&selection, &link).into_iter().filter_map(|id| def_of(&link, id)).collect();
         if !defs.is_empty() {
             selection.0 = link
                 .curr()
                 .units
                 .iter()
-                .filter(|u| u.owner == link.player() && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && defs.contains(&u.def))
+                .filter(|u| u.owner == link.player() && selectable(u) && defs.contains(&u.def))
                 .map(|u| u.id)
                 .collect();
             cap(&mut selection.0, *max);
@@ -691,7 +696,7 @@ mod tests {
             shields: [[Fixed::ONE; 2]; 4],
             crew: None,
             energy: None, autonomy: None,
-            flags: UnitFlags::default(),
+            flags: UnitFlags::SELECTABLE,
             progress: None,
         }
     }
@@ -1322,7 +1327,7 @@ mod tests {
     fn select_type_key_takes_every_own_unit_of_the_class() {
         let mut app = app();
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);
     }
 
@@ -1346,7 +1351,7 @@ mod tests {
         drag(&mut app, (50.0, 50.0), (350.0, 150.0));
         assert_eq!(sel(&app), [A, B]);
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);
         let link = app.world().resource::<SimLink>();
         assert_eq!(next_own_ship(link, None, &[A]), Some(B));
@@ -1359,7 +1364,7 @@ mod tests {
         drag(&mut app, (50.0, 50.0), (350.0, 150.0));
         assert_eq!(sel(&app), [A], "a box leaves the dying unit out");
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sorted(sel(&app)), [A, F, D], "select-by-type leaves it out");
         let link = app.world().resource::<SimLink>();
         assert_eq!(next_own_ship(link, None, &[A]), Some(C), "next-ship skips it");
@@ -1396,7 +1401,7 @@ mod tests {
         let mut app = app();
         app.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
         click(&mut app, 100.0, 100.0);
-        tap(&mut app, KeyCode::KeyT);
+        tap(&mut app, KeyCode::KeyY);
         assert_eq!(sel(&app), [A]);
         tap(&mut app, KeyCode::KeyQ);
         assert_eq!(sorted(sel(&app)), [A, B, F, D]);

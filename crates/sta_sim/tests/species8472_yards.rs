@@ -56,6 +56,7 @@ fn setup(db: Arc<ContentDb>, objects: &[(&str, Vec3)]) -> GameSetup {
                 pos: *pos,
                 heading: (Fixed::ZERO, Fixed::ONE),
                 label: None,
+                initial: None,
             })
             .collect(),
         ..MapDef::empty()

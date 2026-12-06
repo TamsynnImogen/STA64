@@ -1,6 +1,6 @@
 use sta_core::{Fixed, Vec3};
 
-use super::{contact, distance, legal_target, product};
+use super::{Leg, clear, contact, distance, legal_target, product, visible};
 use crate::boundary::BoundaryVolume;
 use crate::spatial::Solid;
 
@@ -357,4 +357,39 @@ fn exact_products_and_distance_keys_cover_widest_raw_values() {
         z: Fixed::from_bits(i64::MAX),
     };
     assert!(distance(min, max).0);
+}
+
+/// The shortcut for far solids only ever answers where the checked tests answer true:
+/// random legs round random spheres and boxes, near and far, a few touching.
+#[test]
+fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |m: u64| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (s >> 20) % m
+    };
+    let point = |next: &mut dyn FnMut(u64) -> u64| Vec3 {
+        x: Fixed::from_bits(((next(4000) as i64 - 2000) << 32) + next(1 << 32) as i64),
+        y: Fixed::ZERO,
+        z: Fixed::from_bits(((next(4000) as i64 - 2000) << 32) - next(1 << 32) as i64),
+    };
+    let (mut far, mut near) = (0, 0);
+    for _ in 0..200_000 {
+        let (a, b) = (point(&mut next), point(&mut next));
+        let c = point(&mut next);
+        let solid = if next(3) == 0 {
+            let d = point(&mut next);
+            Solid::Box { min: Vec3 { x: c.x.min(d.x), y: Fixed::ZERO, z: c.z.min(d.z) }, max: Vec3 { x: c.x.max(d.x), y: Fixed::ZERO, z: c.z.max(d.z) } }
+        } else {
+            Solid::Sphere { centre: c, radius: Fixed::from_bits(next(800 << 32) as i64) }
+        };
+        let radius = Fixed::from_bits(next(200 << 32) as i64);
+        if Leg::new(a, b, radius).is_some_and(|leg| leg.far(&solid)) {
+            far += 1;
+            assert!(clear(b, &solid, radius) && visible(a, b, &solid, radius), "{a:?} -> {b:?} by {solid:?} at {radius:?}");
+        } else {
+            near += 1;
+        }
+    }
+    assert!(far > 10_000 && near > 10_000, "both kinds tried: {far} far, {near} near");
 }

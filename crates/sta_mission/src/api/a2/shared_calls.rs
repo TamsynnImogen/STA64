@@ -30,22 +30,37 @@ fn arg(name: &str, kind: char, v: &Value) -> mlua::Result<Arg> {
     }
 }
 
-/// `why`: `None` for a presentation hint, else the reason it has no effect
-/// (counted as unsupported).
-fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'static str, why: Option<&'static str>) -> mlua::Result<()> {
+/// Keep a presentation request in the command stream.
+fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'static str) -> mlua::Result<()> {
     let c = ctx.clone();
     table.set(
         name,
         lua.create_function(move |_, args: MultiValue| {
             arity(name, &args, sig.len())?;
             let args = sig.chars().zip(args.iter()).map(|(k, v)| arg(name, k, v)).collect::<mlua::Result<Vec<_>>>()?;
-            submit(&c, name, args)?;
-            if let Some(why) = why {
-                c.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
-            }
-            Ok(())
+            submit(&c, name, args)
         })?,
     )
+}
+
+/// Both switches start enabled and change neutral dispatch or salvage.
+fn ferengi_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
+    use sta_sim::command::{Edit, MissionSwitch};
+    for (name, label, which) in [
+        ("FerengiCanSteal", "A2.FerengiCanSteal", MissionSwitch::FerengiSteal),
+        ("FerengiCanTrade", "A2.FerengiCanTrade", MissionSwitch::FerengiTrade),
+    ] {
+        let c = ctx.clone();
+        table.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                arity(name, &args, 1)?;
+                let on = matches!(boolean(name, &args[0])?, Arg::Bool(true));
+                crate::api::edit_feedback::queue(&mut c.borrow_mut(), label, Edit::MissionSwitch(which, on))
+            })?,
+        )?;
+    }
+    Ok(())
 }
 
 /// The AI switches (LUA-20): validated by the DLL's signature and retained as a presentation call
@@ -53,7 +68,7 @@ fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'stati
 /// (`api::ai_switch`; unlike the calls above they are not counted as unsupported).
 fn ai_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     type Effect = fn(&mut crate::api::Ctx, &[Arg]);
-    let switches: [(&'static str, &'static str, Effect); 6] = [
+    let switches: [(&'static str, &'static str, Effect); 7] = [
         ("DisableAllAITeams", "", |c, _| ai_switch::enable_all(c, false)),
         ("EnableAllAITeams", "", |c, _| ai_switch::enable_all(c, true)),
         ("EnableTeam", "i", |c, a| ai_switch::enable(c, team_arg(c, a), true)),
@@ -63,6 +78,11 @@ fn ai_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
             ai_switch::set_is_ai(c, "A2.SetIsAITeam", team, matches!(a.get(1), Some(Arg::Bool(true))));
         }),
         ("ResetStrategyCycle", "", |c, _| ai_switch::replan(c)),
+        ("SetTeamDistressCallRange", "in", |c, a| {
+            if let (Some(team), Some(Arg::Num(range))) = (team_arg(c, a), a.get(1)) {
+                c.ai_requests.push(sta_ai::AiRequest::DistressRange(team, *range));
+            }
+        }),
     ];
     for (name, sig, effect) in switches {
         let c = ctx.clone();
@@ -87,34 +107,88 @@ fn team_arg(c: &crate::api::Ctx, a: &[Arg]) -> Option<sta_core::PlayerId> {
     }
 }
 
+fn special_weapon_policy(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
+    use sta_sim::command::{Edit, SpecialWeaponPolicy};
+    for (name, kind) in [("SetSpecialWeaponAttackInterval", 'n'), ("AllowMultipleSpecialWeaponFire", 'b')] {
+        let c = ctx.clone();
+        table.set(name, lua.create_function(move |_, args: MultiValue| {
+            arity(name, &args, 2)?;
+            let seat = arg(name, 'i', &args[0])?;
+            let policy = match arg(name, kind, &args[1])? {
+                Arg::Num(value) => SpecialWeaponPolicy::Interval(value),
+                Arg::Bool(value) => SpecialWeaponPolicy::AllowMultiple(value),
+                _ => unreachable!("validated policy"),
+            };
+            let mut context = c.borrow_mut();
+            if let Some(seat) = team_arg(&context, &[seat]) {
+                let label = if kind == 'n' { "A2.SetSpecialWeaponAttackInterval" } else { "A2.AllowMultipleSpecialWeaponFire" };
+                crate::api::edit_feedback::queue(&mut context, label, Edit::SpecialWeaponPolicy(seat, policy))?;
+            }
+            Ok(())
+        })?)?;
+    }
+    Ok(())
+}
+
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
-    call(lua, ctx, table, "MuteSounds", "n", None)?;
-    call(lua, ctx, table, "FadeRemove", "", None)?;
-    call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s", None)?;
-    call(lua, ctx, table, "SetObjectCullingDistance", "n", None)?;
-    call(lua, ctx, table, "RestoreObjectCullingDistance", "", None)?;
+    call(lua, ctx, table, "MuteSounds", "n")?;
+    call(lua, ctx, table, "Starfield_Load_Background_Geometry", "s")?;
+    call(lua, ctx, table, "SetObjectCullingDistance", "n")?;
+    call(lua, ctx, table, "RestoreObjectCullingDistance", "")?;
     // `ObstacleAvoidance` writes a flag that nothing reads (read from the executable, static: LUA-36),
     // so it is an accepted no-op, not a gap. A1's `ObstacleAvoidence` is read there and is not this call.
-    call(lua, ctx, table, "ObstacleAvoidance", "b", None)?;
+    call(lua, ctx, table, "ObstacleAvoidance", "b")?;
     // `PathPlanning`, `CollisionPrevention` and `AllowWarp` are sim edits now (`switch_calls`, LUA-41).
-    for name in ["FerengiCanSteal", "FerengiCanTrade"] {
-        call(lua, ctx, table, name, "b", Some("no global switch in the sim seam"))?;
-    }
+    ferengi_switches(lua, ctx, table)?;
     ai_switches(lua, ctx, table)?;
-    call(lua, ctx, table, "SetClippingDistance", "n", None)?;
-    call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s", None)?;
-    for (name, sig, why) in [
-        ("DisableChat", "b", "chat is not a sim feature"),
-        ("DisableSave", "", "no save lock in the mission API"),
-        ("EnableSave", "", "no save lock in the mission API"),
-        ("EnableWormholeTravel", "ib", "no wormhole travel switch in the sim seam"),
-        ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
-        ("ShowTradesTo", "i", "no trade display in the mission API"),
-        ("SetTeamDistressCallRange", "in", "no AI distress range in the sim seam"),
-        ("ClearShroud", "", "no shroud edit in the sim seam"),
-    ] {
-        call(lua, ctx, table, name, sig, Some(why))?;
+    special_weapon_policy(lua, ctx, table)?;
+    call(lua, ctx, table, "SetClippingDistance", "n")?;
+    call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s")?;
+    call(lua, ctx, table, "ClearShroud", "")?;
+    let c = ctx.clone();
+    table.set("EnableWormholeTravel", lua.create_function(move |_, args: MultiValue| {
+        use sta_sim::command::{Edit, WormholeEdit};
+        let name = "EnableWormholeTravel";
+        arity(name, &args, 2)?;
+        let team = arg(name, 'i', &args[0])?;
+        let on = matches!(boolean(name, &args[1])?, Arg::Bool(true));
+        let mut context = c.borrow_mut();
+        if let Some(team) = team_arg(&context, &[team]) {
+            let edit = Edit::Wormhole(WormholeEdit::Travel(team, on));
+            crate::api::edit_feedback::queue(&mut context, "A2.EnableWormholeTravel", edit)?;
+        }
+        Ok(())
+    })?)?;
+    for (name, enabled) in [("DisableSave", false), ("EnableSave", true)] {
+        let c = ctx.clone();
+        table.set(name, lua.create_function(move |_, args: MultiValue| {
+            arity(name, &args, 0)?;
+            c.borrow_mut().save_enabled = enabled;
+            Ok(())
+        })?)?;
     }
+    let c = ctx.clone();
+    table.set("DisableChat", lua.create_function(move |_, args: MultiValue| {
+        let name = "DisableChat";
+        arity(name, &args, 1)?;
+        let value = boolean(name, &args[0])?;
+        let disabled = value == Arg::Bool(true);
+        submit(&c, name, vec![value])?;
+        c.borrow_mut().chat_disabled = disabled;
+        Ok(())
+    })?)?;
+    let c = ctx.clone();
+    table.set(
+        "ShowTradesTo",
+        lua.create_function(move |_, args: MultiValue| {
+            const NAME: &str = "ShowTradesTo";
+            arity(NAME, &args, 1)?;
+            let Arg::Int(team) = arg(NAME, 'i', &args[0])? else { unreachable!() };
+            // Native teams 2 through 8 have a panel. Any other number hides it.
+            let to = (2..=8).contains(&team).then(|| sta_core::PlayerId((team - 1) as u8));
+            crate::api::edit_feedback::queue(&mut c.borrow_mut(), "A2.ShowTradesTo", sta_sim::command::Edit::ShowTradesTo(to))
+        })?,
+    )?;
     let c = ctx.clone();
     table.set(
         "StopMovie",
@@ -146,6 +220,25 @@ mod tests {
     use crate::runtime::MissionRuntime;
 
     #[test]
+    fn ferengi_switches_queue_edits_in_both_directions() {
+        use sta_sim::command::{CommandKind, Edit, MissionSwitch};
+        for (name, which) in [("FerengiCanSteal", MissionSwitch::FerengiSteal), ("FerengiCanTrade", MissionSwitch::FerengiTrade)] {
+            let mut rt = MissionRuntime::from_source_with("s.lua", "", 1, MissionConfig::default());
+            rt.eval::<()>(&format!("A2.{name}(false)")).unwrap();
+            assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+            rt.eval::<()>(&format!("A2.{name}(true)")).unwrap();
+            assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+            for bad in ["(0)", "()", "(false, false)"] {
+                assert!(rt.eval::<()>(&format!("A2.{name}{bad}")).is_err(), "{name}{bad}");
+            }
+            let commands = rt.take_commands();
+            assert_eq!(commands.len(), 2);
+            assert_eq!(commands[0].kind, CommandKind::Edit(Edit::MissionSwitch(which, false)));
+            assert_eq!(commands[1].kind, CommandKind::Edit(Edit::MissionSwitch(which, true)));
+        }
+    }
+
+    #[test]
     fn calls_are_checked_by_signature_and_counted_when_they_change_state() {
         let mut rt = MissionRuntime::from_source_with("s.lua", "", 1, MissionConfig::default());
         rt.eval::<()>("A2.MuteSounds(5.0); A2.FadeRemove(); A2.ObstacleAvoidance(false); A2.SetRelation(1, 8, 2); A2.CineractiveEnd()")
@@ -157,9 +250,15 @@ mod tests {
         assert_eq!(rt.take_commands().len(), 4, "every valid call retains its request");
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
         assert!(!counted.iter().any(|k| k.contains("ObstacleAvoidance")), "its flag is never read: not a gap (LUA-36)");
-        assert!(rt.eval::<()>("A2.FerengiCanSteal(true)").is_ok());
+        rt.eval::<()>("A2.ClearShroud(); A2.ShowTradesTo(2); A2.ShowTradesTo(-1)").unwrap();
+        let commands = rt.take_commands();
+        assert_eq!(commands.len(), 3);
+        use sta_sim::command::{CommandKind, Edit};
+        assert_eq!(commands[1].kind, CommandKind::Edit(Edit::ShowTradesTo(Some(sta_core::PlayerId(1)))));
+        assert_eq!(commands[2].kind, CommandKind::Edit(Edit::ShowTradesTo(None)));
         let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
-        assert!(counted.iter().any(|k| k.contains("A2.FerengiCanSteal")), "the other global switches stay counted");
+        assert!(!counted.iter().any(|k| k.contains("A2.ClearShroud")));
+        assert!(!counted.iter().any(|k| k.contains("A2.ShowTradesTo")));
         assert!(!counted.iter().any(|k| k.contains("SetRelation")), "SetRelation is a sim edit now");
         assert!(!counted.iter().any(|k| k.contains("MuteSounds")), "a presentation hint is not a gap");
     }

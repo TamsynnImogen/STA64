@@ -10,7 +10,7 @@
 
 use mlua::{Lua, Table, Value};
 use sta_sim::command::{Edit, TeamOp};
-use sta_sim::team_pool::{crew_pool_after, officer_count_after};
+use sta_sim::team_pool::{crew_pool_after, dilithium_after, officer_count_after};
 
 use super::{Env, args_of, def};
 use crate::api::ai_switch;
@@ -18,38 +18,57 @@ use crate::api::ai_switch;
 /// Resource ids in the world view and in `Edit::Cargo`: 0 dilithium.
 const DILITHIUM: u8 = 0;
 
-// A same-tick overwrite of a build charge or refund by an absolute `Edit::Cargo` write: see the
-// module note in `a2/resource_calls.rs`.
+fn dilithium_stock(e: &Env, player: sta_core::PlayerId) -> sta_core::Fixed {
+    let c = e.ctx.borrow();
+    match e.st.borrow().dilithium.get(&player) {
+        Some((t, v)) if *t == c.view.tick => *v,
+        _ => c.view.player(player).and_then(|p| p.resources.get(usize::from(DILITHIUM)))
+            .copied().unwrap_or(sta_core::Fixed::ZERO),
+    }
+}
+
+fn dilithium_cap(e: &Env, player: sta_core::PlayerId) -> Option<sta_core::Fixed> {
+    let c = e.ctx.borrow();
+    c.view.attrs.seats.iter().find(|s| s.player == player).and_then(|s| s.dilithium_cap)
+        .or_else(|| c.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            .and_then(|db| db.rules().legacy_start().max_dilithium)
+            .map(|cap| sta_core::Fixed::from_int(cap as i32)))
+}
+
+fn stock_integer(amount: sta_core::Fixed) -> Value {
+    Value::Integer(amount.to_bits() / (1i64 << 32))
+}
+
 fn dilithium(e: &Env, name: &str, team: i64, n: i64, add: bool) -> mlua::Result<Value> {
     let player = e.team(name, team)?;
     if !player.is_player() {
         return Err(mlua::Error::runtime(format!("A1.{name} requires a player team")));
     }
     let amount = i32::try_from(n).map_err(|_| mlua::Error::runtime(format!("A1.{name} amount out of range")))?;
+    let amount = sta_core::Fixed::from_int(amount);
     let tick = e.ctx.borrow().view.tick;
-    // Writes are absolute and the view is a snapshot: within one tick, build on
-    // the value this call last wrote instead of the stale view.
-    let base = {
-        let c = e.ctx.borrow();
-        match e.st.borrow().dilithium.get(&player) {
-            Some((t, v)) if *t == tick => *v,
-            _ => c
-                .view
-                .player(player)
-                .and_then(|p| p.resources.get(usize::from(DILITHIUM)))
-                .copied()
-                .unwrap_or(sta_core::Fixed::ZERO),
-        }
+    let new = dilithium_after(dilithium_stock(e, player), amount, dilithium_cap(e, player), add);
+    let stock_a1 = e.ctx.borrow().content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+    let edit = if stock_a1 {
+        let op = if add { TeamOp::DilithiumAddA1 } else { TeamOp::DilithiumSetA1 };
+        Edit::TeamPool(player, op, amount)
+    } else {
+        Edit::Cargo(player, DILITHIUM, new)
     };
-    let new = if add { base + sta_core::Fixed::from_int(amount) } else { sta_core::Fixed::from_int(amount) };
-    e.edit(name, Edit::Cargo(player, DILITHIUM, new))?;
+    e.edit(name, edit)?;
     e.st.borrow_mut().dilithium.insert(player, (tick, new));
-    Ok(Value::Integer((new.to_f32() as f64).round() as i64))
+    Ok(stock_integer(new))
 }
 
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     table.set("GetRealTeam", super::alias(lua, env, a2, "GetRealTeam")?)?;
-    table.set("SetRealTeam", super::alias(lua, env, a2, "SetRealTeam")?)?;
+    table.set("SetRealTeam", def(lua, env, "SetRealTeam", &["hi"], |_, e, _, a| {
+        if let Some(unit) = e.ordered("SetRealTeam", a[0].id())? {
+            let to = e.team("SetRealTeam", a[1].int())?;
+            e.edit("SetRealTeam", Edit::Team(unit.id, to))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     table.set("SetPerceivedTeam", super::alias(lua, env, a2, "SetPerceivedTeam")?)?;
 
     table.set("SetRelation", def(lua, env, "SetRelation", &["iii"], |_, e, _, a| {
@@ -72,6 +91,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
     table.set("AddDilithium", def(lua, env, "AddDilithium", &["ii"], |_, e, _, a| {
         dilithium(e, "AddDilithium", a[0].int(), a[1].int(), true)
+    })?)?;
+    table.set("GetDilithium", def(lua, env, "GetDilithium", &["i"], |_, e, _, a| {
+        Ok(stock_integer(dilithium_stock(e, e.team("GetDilithium", a[0].int())?)))
+    })?)?;
+    table.set("GetMaxDilithium", def(lua, env, "GetMaxDilithium", &["i"], |_, e, _, a| {
+        Ok(stock_integer(dilithium_cap(e, e.team("GetMaxDilithium", a[0].int())?).unwrap_or(sta_core::Fixed::ZERO)))
     })?)?;
 
     // The AI switches (LUA-20): requests for the host's AI hub, in call order (`api::ai_switch`).
@@ -162,8 +187,14 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("GetDilithiumOnFreighter", def(lua, env, "GetDilithiumOnFreighter", &["h"], |_, e, _, a| {
-        e.unit("GetDilithiumOnFreighter", a[0].id())?;
-        Err(e.no_data("GetDilithiumOnFreighter", "the world view carries no cargo contents"))
+        let id = a[0].id();
+        let ctx = e.ctx.borrow();
+        if !ctx.alive(id).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "freighter") {
+            return Ok(Value::Number(-1.0));
+        }
+        let amount = ctx.view.mission_cargo.hold(id).filter(|hold| hold.resource == Some(0))
+            .map_or(0.0, |hold| f64::from(hold.amount.to_f32()));
+        Ok(Value::Number(amount))
     })?)?;
     Ok(())
 }

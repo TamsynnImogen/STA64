@@ -13,8 +13,8 @@ use sta_sim::setup::{Control, GameSetup};
 use super::layout::{self, Slot, region};
 use super::*;
 use crate::app::{AppState, configure_sets};
-use crate::frontend::screens::{Act, ScreenRoot, ScreensConfig, ScreensPlugin, StartGame};
-use crate::ui::theme::{Dropdown, DropdownOption, Tab, TabBar, Theme, WidgetState, kit_click};
+use crate::frontend::screens::{Act, OptionsPage, ScreenRoot, ScreensConfig, ScreensPlugin, StartGame};
+use crate::ui::theme::{Dropdown, DropdownOption, Theme, WidgetState, kit_click};
 
 /// What the screens sent out.
 #[derive(Resource, Default)]
@@ -191,7 +191,7 @@ fn check_layout(screen: Screen, want: &[Slot]) {
 fn main_menu_layout_in_every_window_and_scale() {
     check_layout(
         Screen::Main,
-        &[Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit],
+        &[Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainCredits, Slot::MainExit],
     );
 }
 
@@ -466,7 +466,7 @@ fn the_stock_arrangement_holds_in_a_window() {
     // Same controls in the same places as the stock screen, in relative terms: the
     // table's columns left to right, the table left of the map column, the map
     // Preview right of the settings and the bottom row last. The main menu has
-    // a kicker, title and divider above one left-aligned navigation column.
+    // a title and divider above the Fleet Ops navigation column.
     let mut app = app_with(four_races(), Some((3440, 1440)), 1.333);
     go(&mut app, Screen::Setup);
     let at = |app: &App, slot: Slot| node_rect(app, placed_one(app, slot));
@@ -481,13 +481,13 @@ fn the_stock_arrangement_holds_in_a_window() {
     assert!(at(&app, Slot::Preview).max.y <= at(&app, Slot::Launch).min.y);
     let b_scale = app.world().resource::<StockBox>().0.y / 1080.0;
     go(&mut app, Screen::Main);
-    let order = [Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit];
+    let order = [Slot::MainTitle, Slot::MainDivider, Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainOptions, Slot::MainMapEditor, Slot::MainCredits, Slot::MainExit];
     for pair in order.windows(2) {
         assert!(at(&app, pair[0]).max.y <= at(&app, pair[1]).min.y, "{pair:?} overlaps vertically");
     }
     let rows = &order[2..];
     assert!(rows.iter().all(|slot| (at(&app, *slot).min.x - at(&app, rows[0]).min.x).abs() < 0.01));
-    assert!((at(&app, Slot::MainInstantAction).min.y - at(&app, Slot::MainSinglePlayer).min.y - 66.0 * b_scale).abs() < 0.1);
+    assert!((at(&app, Slot::MainInstantAction).min.y - at(&app, Slot::MainSinglePlayer).min.y - (41.0 * 1.2) * b_scale).abs() < 0.1);
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn the_preview_shows_the_start_positions_of_the_picked_map() {
     let scroll = *app.world().resource::<crate::frontend::screens::ListScroll>();
     let ctx = crate::frontend::screens::view::Ctx {
         theme: &theme, data: &data, strings: None, draft: &draft, browse: &browse, settings: &settings, controls: &controls, selected: &selected, active_mod: &active_mod, scroll: &scroll,
-        layout: ScreenLayout::Stock, stock_box: Vec2::new(1440.0, 1080.0), options_tab: 0, graphics: None, campaigns: None, editor_maps: &[], editor_map_selected: 0,
+        layout: ScreenLayout::Stock, stock_box: Vec2::new(1440.0, 1080.0), graphics: None, campaigns: None, editor_maps: &[], editor_map_selected: 0, admirals_log: false,
     };
     let dots = preview_dots(&ctx);
     assert_eq!(dots.len(), data.maps[0].slots());
@@ -654,25 +654,24 @@ fn main_menu_buttons_go_where_they_say() {
 }
 
 #[test]
-fn main_menu_has_nine_art_buttons_with_labels_and_existing_routes() {
+fn main_menu_has_the_fleet_ops_column_and_mod_manager_route() {
     use crate::ui::sprite_font::SpriteText;
-    use crate::ui::gui_sprites::{GuiButton, GuiButtonLabel};
+    use crate::frontend::shell_art::ShellButton;
+    use super::main_menu::MainMenuLabel;
     use crate::ui::theme::UiButton;
 
     let mut app = app();
-    let order = [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainReplayIntro, Slot::MainCredits, Slot::MainExit];
-    let labels = ["SINGLE PLAYER", "INSTANT ACTION", "MULTIPLAYER", "MAP EDITOR", "MOD MANAGER", "OPTIONS", "REPLAY INTRO", "CREDITS", "EXIT"];
+    let order = [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainCredits, Slot::MainExit];
+    let labels = ["SINGLE PLAYER", "INSTANT ACTION", "MULTIPLAYER", "MAP EDITOR", "MOD MANAGER", "OPTIONS", "CREDITS", "EXIT"];
     for (slot, want) in order.into_iter().zip(labels) {
         let entity = placed(&mut app).into_iter().find(|(s, _)| *s == slot).unwrap().1;
         assert!(app.world().get::<UiButton>(entity).is_some(), "{slot:?}");
         assert_eq!(app.world().get::<BackgroundColor>(entity).unwrap().0, super::main_menu::BUTTON_BACK);
-        let art = app.world().get::<GuiButton>(entity).unwrap();
-        assert_eq!(art.names.iter().map(String::as_str).collect::<Vec<_>>(), ["comm_generic_button"]);
-        assert!(art.keep_label);
-        let label = app.world().get::<Children>(entity).unwrap().iter().find(|e| app.world().get::<GuiButtonLabel>(*e).is_some()).unwrap();
+        assert_eq!(app.world().get::<ShellButton>(entity), Some(&ShellButton::Main));
+        let label = app.world().get::<Children>(entity).unwrap().iter().find(|e| app.world().get::<MainMenuLabel>(*e).is_some()).unwrap();
         let text = app.world().get::<SpriteText>(label).unwrap();
         assert_eq!(text.text, want, "{slot:?}");
-        let disabled = matches!(slot, Slot::MainReplayIntro | Slot::MainCredits);
+        let disabled = slot == Slot::MainCredits;
         assert_eq!(*app.world().get::<WidgetState>(entity).unwrap() == WidgetState::Disabled, disabled, "{slot:?}");
         assert_eq!(app.world().get::<Act>(entity).is_some(), !disabled, "{slot:?}");
     }
@@ -713,7 +712,24 @@ fn main_menu_uses_active_mod_display_name_and_wraps_long_names() {
     let style = app.world().get::<SpriteTextStyle>(text).unwrap();
     assert_eq!(style.wrap, Some(region(Slot::MainTitle).px(app.world().resource::<StockBox>().0).width()));
     assert!(app.world().get::<SpriteText>(text).unwrap().size < 68.0);
-    assert_eq!(region(Slot::MainSinglePlayer).rect().min.y, 199.0);
+    assert_eq!(region(Slot::MainSinglePlayer).rect().min.y, 232.0);
+}
+
+#[test]
+fn stock_look_keeps_label_case_and_moves_the_mod_manager_under_options() {
+    use crate::ui::sprite_font::SpriteText;
+
+    let mut app = app();
+    app.world_mut().resource_mut::<Theme>().caps_buttons = false;
+    settle(&mut app);
+    assert!(!placed(&mut app).iter().any(|(s, _)| *s == Slot::MainMods), "no Mod manager on the stock main menu");
+    let single = placed(&mut app).into_iter().find(|(s, _)| *s == Slot::MainSinglePlayer).unwrap().1;
+    let label = app.world().get::<Children>(single).unwrap().iter().find(|e| app.world().get::<main_menu::MainMenuLabel>(*e).is_some()).unwrap();
+    assert_eq!(app.world().get::<SpriteText>(label).unwrap().text, "Single player");
+
+    go(&mut app, Screen::Settings);
+    press(&mut app, Act::PickMod);
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::ModSelect, "reachable from Options");
 }
 
 #[test]
@@ -724,7 +740,7 @@ fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
     let mut app = app();
     let order = focus_order(app.world_mut());
     let slots: Vec<_> = order.iter().map(|e| app.world().get::<Placed>(*e).unwrap().0).collect();
-    assert_eq!(slots, [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainExit]);
+    assert_eq!(slots, [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainOptions, Slot::MainMapEditor, Slot::MainExit, Slot::MainMods]);
     let first = order[0];
     let label = app.world().get::<Children>(first).unwrap().iter().find(|e| app.world().get::<main_menu::MainMenuLabel>(*e).is_some()).unwrap();
     let normal = app.world().get::<SpriteText>(label).unwrap().color;
@@ -745,17 +761,14 @@ fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
 
 #[cfg(not(target_os = "android"))]
 #[test]
-fn options_tabs_switch_and_settings_follow() {
+fn options_pages_open_separately_and_settings_follow() {
     use crate::frontend::screens::{SettingKey, WindowSize, view::{SettingSlider, SettingToggle, WindowSizeSelect}};
     use crate::ui::theme::{Dropdown, DropdownChanged, SliderChanged, ToggleChanged};
     let mut app = app_with(ScreenData::fake(), Some((1100, 700)), 1.0);
     go(&mut app, Screen::Settings);
-    let bar = app.world_mut().query_filtered::<Entity, With<TabBar>>().single(app.world()).unwrap();
-    assert_eq!(app.world().get::<TabBar>(bar).unwrap().selected, 0);
-    let tab2 = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 2).map(|(e, _)| e).unwrap();
-    kit_click(app.world_mut(), tab2);
-    settle(&mut app);
-    assert_eq!(app.world().get::<TabBar>(bar).unwrap().selected, 2);
+    press(&mut app, Act::Goto(Screen::SettingsPage(OptionsPage::Graphics)));
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::SettingsPage(OptionsPage::Graphics));
+    assert!(app.world_mut().query::<&SettingSlider>().iter(app.world()).all(|s| s.0 != SettingKey::MusicVolume));
     let size = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(size).unwrap().selected, 0);
     pick(&mut app, size, 3);
@@ -766,19 +779,44 @@ fn options_tabs_switch_and_settings_follow() {
     app.world_mut().write_message(DropdownChanged { entity: size, index: usize::MAX });
     settle(&mut app);
     assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().window_size, WindowSize::R1600x900);
-    // A slider and a toggle move their settings.
-    let slider = app.world_mut().query::<(Entity, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).map(|(e, _)| e).unwrap();
-    app.world_mut().write_message(SliderChanged { entity: slider, value: 12.0 });
     let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::Vsync).map(|(e, _)| e).unwrap();
     app.world_mut().write_message(ToggleChanged { entity: toggle, on: false });
+    settle(&mut app);
+    press(&mut app, Act::Goto(Screen::Settings));
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::Settings);
+    press(&mut app, Act::Goto(Screen::SettingsPage(OptionsPage::Sound)));
+    let slider = app.world_mut().query::<(Entity, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).map(|(e, _)| e).unwrap();
+    app.world_mut().write_message(SliderChanged { entity: slider, value: 12.0 });
     settle(&mut app);
     let s = app.world().resource::<crate::frontend::screens::Settings>();
     assert_eq!(s.music, 12.0);
     assert!(!s.vsync);
-    go(&mut app, Screen::Main);
-    go(&mut app, Screen::Settings);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let size = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(size).unwrap().selected, 3);
+}
+
+#[test]
+fn armada_ii_game_and_sound_controls_write_independent_settings() {
+    use crate::frontend::screens::{SettingKey, Settings, view::SettingSlider};
+    use crate::ui::theme::SliderChanged;
+    let mut data = ScreenData::fake();
+    data.content = warp_content(sta_content::Profile::Sta2Classic, None);
+    let mut app = app_with(data, Some((1280, 720)), 1.0);
+    let set = |app: &mut App, key, value| {
+        let entity = app.world_mut().query::<(Entity, &SettingSlider)>()
+            .iter(app.world()).find(|(_, item)| item.0 == key).unwrap().0;
+        app.world_mut().write_message(SliderChanged { entity, value });
+        settle(app);
+    };
+    go(&mut app, Screen::SettingsPage(OptionsPage::Game));
+    set(&mut app, SettingKey::MouseScrollSpeed, 27.0);
+    assert_eq!(app.world().resource::<Settings>().number(SettingKey::KeyboardScrollSpeed), Some(50.0));
+    set(&mut app, SettingKey::KeyboardScrollSpeed, 70.0);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Sound));
+    set(&mut app, SettingKey::ButtonVolume, 23.0);
+    let settings = app.world().resource::<Settings>();
+    assert_eq!((settings.scroll_speed, settings.keyboard_scroll_speed, settings.button_volume), (27.0, Some(70.0), 23.0));
 }
 
 /// The Graphics tab's HUD layout dropdown starts centred, writes the setting and survives a rebuild.
@@ -789,12 +827,7 @@ fn hud_layout_dropdown_follows_the_setting() {
     use crate::ui::hud::stock::layout::HudFit;
     use crate::ui::theme::{Dropdown, DropdownChanged};
     let mut app = app_with(ScreenData::fake(), Some((1100, 700)), 1.0);
-    go(&mut app, Screen::Settings);
-    let bar = app.world_mut().query_filtered::<Entity, With<TabBar>>().single(app.world()).unwrap();
-    let tab2 = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 2).map(|(e, _)| e).unwrap();
-    kit_click(app.world_mut(), tab2);
-    settle(&mut app);
-    assert_eq!(app.world().get::<TabBar>(bar).unwrap().selected, 2);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let field = app.world_mut().query_filtered::<Entity, With<HudFitSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0);
     pick(&mut app, field, 1);
@@ -803,9 +836,34 @@ fn hud_layout_dropdown_follows_the_setting() {
     settle(&mut app);
     assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().hud_fit, HudFit::Stretched);
     go(&mut app, Screen::Main);
-    go(&mut app, Screen::Settings);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let field = app.world_mut().query_filtered::<Entity, With<HudFitSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 1);
+}
+
+/// The Graphics tab's 3D resolution dropdown (#1141) starts at Automatic, writes the setting and survives a rebuild,
+/// in the wide and the compact layout.
+#[test]
+fn render_scale_dropdown_follows_the_setting() {
+    use crate::frontend::screens::view::RenderScaleSelect;
+    use crate::render::render_scale::RenderScale;
+    use crate::ui::theme::Dropdown;
+    for profile in [sta_content::Profile::Native, sta_content::Profile::Sta2Classic] {
+        for size in [(1100, 700), (800, 600)] {
+            let mut data = ScreenData::fake();
+            data.content = warp_content(profile, None);
+            let mut app = app_with(data, Some(size), 1.0);
+            go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
+            let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0, "{size:?}");
+            pick(&mut app, field, 3);
+            assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().render_scale, RenderScale::Percent(50));
+            go(&mut app, Screen::Main);
+            go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
+            let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 3, "{size:?}");
+        }
+    }
 }
 
 /// The texts come from the install's own `label.map`: the stock captions on the
@@ -833,17 +891,13 @@ fn captions_come_from_the_installs_label_map() {
 }
 
 #[test]
-fn the_options_tab_survives_a_rebuild() {
+fn the_options_page_survives_a_rebuild() {
     let mut app = app();
-    go(&mut app, Screen::Settings);
-    let tab2 = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 2).map(|(e, _)| e).unwrap();
-    kit_click(app.world_mut(), tab2);
-    settle(&mut app);
-    // A box change (window resize) rebuilds the screen.
+    let graphics = Screen::SettingsPage(OptionsPage::Graphics);
+    go(&mut app, graphics);
     app.world_mut().resource_mut::<StockBox>().0 = Vec2::new(1200.0, 900.0);
     settle(&mut app);
-    let bar = app.world_mut().query_filtered::<Entity, With<TabBar>>().single(app.world()).unwrap();
-    assert_eq!(app.world().get::<TabBar>(bar).unwrap().selected, 2);
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), graphics);
 }
 
 #[test]
@@ -851,10 +905,7 @@ fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
     use crate::input::keys::{Action, KeyBindings};
     use crate::ui::theme::TextField;
     let mut app = app();
-    go(&mut app, Screen::Settings);
-    let tab = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 3).unwrap().0;
-    kit_click(app.world_mut(), tab);
-    settle(&mut app);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Controls));
     let field = |app: &mut App, action| app.world_mut().query::<(Entity, &controls::BindingField)>().iter(app.world()).find(|(_, f)| f.0 == action).unwrap().0;
     let button = |app: &mut App, act| app.world_mut().query::<(Entity, &controls::ControlsAct)>().iter(app.world()).find(|(_, a)| **a == act).unwrap().0;
     let add = field(&mut app, Action::AddModifier);
@@ -869,7 +920,7 @@ fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
         settle(&mut app);
     }
     let reveal = field(&mut app, Action::RevealShroud);
-    app.world_mut().get_mut::<TextField>(reveal).unwrap().text = "KeyH, NotAKey".into();
+    app.world_mut().get_mut::<TextField>(reveal).unwrap().text = "KeyJ, NotAKey".into();
     let apply = button(&mut app, controls::ControlsAct::Apply);
     crate::ui::theme::click(app.world_mut(), apply);
     settle(&mut app);
@@ -878,16 +929,16 @@ fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
     assert_eq!(live.keys(Action::RevealShroud), [KeyCode::KeyV]);
     assert!(app.world().resource::<controls::ControlsDraft>().error.as_ref().unwrap().contains("NotAKey"));
     let reveal = field(&mut app, Action::RevealShroud);
-    app.world_mut().get_mut::<TextField>(reveal).unwrap().text = "KeyH".into();
+    app.world_mut().get_mut::<TextField>(reveal).unwrap().text = "KeyJ".into();
     let apply = button(&mut app, controls::ControlsAct::Apply);
     crate::ui::theme::click(app.world_mut(), apply);
     settle(&mut app);
     let live = app.world().resource::<KeyBindings>();
     assert_eq!(live.keys(Action::AddModifier), [KeyCode::KeyQ]);
-    assert_eq!(live.keys(Action::RevealShroud), [KeyCode::KeyH]);
+    assert_eq!(live.keys(Action::RevealShroud), [KeyCode::KeyJ]);
     assert_eq!(KeyBindings::from_text(&live.to_text()), *live);
     go(&mut app, Screen::Main);
-    go(&mut app, Screen::Settings);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Controls));
     assert_eq!(app.world().resource::<controls::ControlsDraft>().text[0], "KeyQ");
 }
 
@@ -913,10 +964,7 @@ fn graphics_checkboxes_and_multisampling_apply_in_the_shared_panel() {
     use crate::render::{quality::RenderQuality, post::PostFx};
     let mut app = app_with(ScreenData::fake(), Some((1280, 720)), 1.0);
     app.insert_resource(RenderQuality::default()).insert_resource(PostFx::default());
-    go(&mut app, Screen::Settings);
-    let tab = app.world_mut().query::<(Entity, &Tab)>().iter(app.world()).find(|(_, t)| t.0 == 2).unwrap().0;
-    kit_click(app.world_mut(), tab);
-    settle(&mut app);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let windowed = app.world_mut().query_filtered::<Entity, With<WindowedMode>>().single(app.world()).unwrap();
     kit_click(app.world_mut(), windowed);
     settle(&mut app);
@@ -945,7 +993,7 @@ fn bloom_checkbox_shows_live_preset_and_reapplies_an_unchanged_saved_choice() {
     let mut app = app();
     app.insert_resource(PostFx::default());
     app.world_mut().resource_mut::<Settings>().bloom = Some(true);
-    go(&mut app, Screen::Settings);
+    go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     app.world_mut().resource_mut::<PostFx>().bloom = false;
     settle(&mut app);
     let bloom = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::Bloom).unwrap().0;

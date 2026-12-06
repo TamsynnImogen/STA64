@@ -118,6 +118,33 @@ fn toggle_pd(st: EntityId) -> Command {
     )
 }
 
+#[test]
+fn fleet_ops_intercepts_only_listed_ordnance_and_scans_past_the_first_hit() {
+    use sta_content::{Lookup, Profile};
+
+    let fixture = pd_db(false, true);
+    let profile = Profile::FleetOps4;
+    let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+    for unit in fixture.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.kind == sta_content::WeaponKind::Projectile {
+            weapon.ordnance_name = Some("fixture_torpedo".into());
+        }
+        if weapon.ordnance_defence {
+            weapon.ordnance_defence_targets = Some(Lookup {
+                base: Fixed::ZERO,
+                rows: vec![(Arc::from("fixture_torpedo.odf"), Fixed::ONE)].into(),
+            });
+        }
+        builder = builder.weapon(weapon);
+    }
+    let (mut sim, boats, station) = pd_scene(builder.build().unwrap(), 2);
+    let (intercepts, _) = run(&mut sim, boats, station, 0, 200);
+    assert!(intercepts.windows(2).any(|ticks| ticks[0] == ticks[1]), "{intercepts:?}");
+}
+
 /// PD `Fired` ticks and `Hit` ticks on the station over `ticks` ticks, the
 /// PD switched on at tick `on_at` and the boats ordered to attack at 0.
 fn run(sim: &mut Sim, boats: Vec<EntityId>, st: EntityId, on_at: u64, ticks: u64) -> (Vec<u64>, Vec<u64>) {
@@ -165,7 +192,7 @@ fn pd_is_off_until_toggled_and_drains_energy_per_second_then_switches_off() {
 }
 
 #[test]
-fn switching_on_needs_energy_above_cost_on_roots_and_above_zero_on_stock() {
+fn custom_energy_switch_checks_the_debt_timer_rule() {
     for (debt, low, expect) in [(true, 39, false), (true, 40, true), (false, 1, true), (false, 0, false)] {
         let (mut sim, _, st) = pd_scene(pd_db(debt, false), 0);
         sim.step(&[cmd(
@@ -175,6 +202,53 @@ fn switching_on_needs_energy_above_cost_on_roots_and_above_zero_on_stock() {
         sim.step(&[toggle_pd(st)]);
         assert_eq!(sim.weapons.pd_on(st, 1), expect, "debt {debt}, energy {low}");
     }
+}
+
+#[test]
+fn stock_point_defence_waits_for_toggle_and_covers_a_teammate() {
+    use sta_content::Profile;
+
+    let fixture = pd_db(false, false);
+    let mut builder = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for unit in fixture.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for weapon in fixture.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let db = Arc::new(builder.build().unwrap());
+    let station = db.key("fx_station").unwrap();
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let mut teammate = seat(3);
+    teammate.team = TeamId(2);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 7,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: Arc::clone(&db),
+        players: vec![seat(1), seat(2), teammate],
+        options: GameOptions::default(),
+    });
+    let foe = sim.spawn_def(cruiser, PlayerId(1), v(2000, 2000), AHEAD).unwrap();
+    let defender = sim.spawn_def(station, PlayerId(2), v(2000, 2780), AHEAD).unwrap();
+    let ally = sim.spawn_def(cruiser, PlayerId(3), v(2000, 2820), AHEAD).unwrap();
+    let weapon = db.weapon(db.key("fx_pd").unwrap()).unwrap();
+    assert!(!crate::specials::point_defence_has_energy(&db, weapon, Some(Fixed::from_int(39))));
+    assert!(crate::specials::point_defence_has_energy(&db, weapon, Some(Fixed::from_int(40))));
+    sim.step(&[]);
+    assert!(!sim.weapons.pd_on(defender, 1));
+    sim.step(&[toggle_pd(defender)]);
+    assert!(sim.weapons.pd_on(defender, 1));
+
+    let orders = [cmd(PlayerId(1), CommandKind::Order(Order::Attack { units: vec![foe], target: ally }))];
+    sim.step(&orders);
+    let mut intercepted = false;
+    for _ in 0..300 {
+        for event in sim.step(&[]).events {
+            intercepted |= matches!(event, SimEvent::Fired { shooter, hardpoint: 1, .. } if shooter == defender);
+        }
+    }
+    assert!(intercepted, "the defender intercepted a projectile aimed at the other seat");
+    assert!(sim.specials.energy_of(defender).unwrap() < Fixed::from_int(500));
 }
 
 #[test]

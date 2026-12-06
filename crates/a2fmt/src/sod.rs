@@ -63,10 +63,13 @@ const V1_93: f32 = 1.93;
 pub struct TextureMaterialDef {
     pub ident: String,
     pub texture: String,
-    /// Passed to the material's constructor; its meaning is not established.
+    /// An `f32`'s bits: a transparency (opacity = 1 - value), 0 almost everywhere.
+    /// Read from the executable, static.
     pub param: u32,
-    /// Three bytes: two addressing or wrap modes (when both are 2 the engine clears a
-    /// flag of the material) and one more, unexplained.
+    /// Source blend factor, destination blend factor (engine numbering: 1 zero, 2 one,
+    /// 5 source alpha, 6 inverse source alpha) and texture filter. The engine
+    /// alpha-tests (alpha >= 0.5) unless both factors are "one". Read from the
+    /// executable, static.
     pub modes: [u8; 3],
 }
 
@@ -445,6 +448,15 @@ impl Sod {
             }
         }
         m
+    }
+
+    /// Mesh vertices in model space, in SOD node and mesh vertex order.
+    pub fn model_vertices(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
+        self.nodes.iter().enumerate().filter_map(|(i, node)| {
+            let mesh = node.mesh()?;
+            let transform = self.model_transform(i);
+            Some(mesh.positions.iter().map(move |&p| transform.transform_point(p)))
+        }).flatten()
     }
 
     /// Faces of every mesh in a node's subtree.

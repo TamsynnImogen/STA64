@@ -66,7 +66,7 @@ fn content(with_rules: bool) -> Arc<ContentDb> {
     if with_rules {
         rules = rules
             .with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::from_f64(0.2) })
-            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, races: vec![("fx".into(), n(4))] });
+            .with_crew(CrewRules { starting_capacity: Some(250), max_crew: None, clamps_stock: false, races: vec![("fx".into(), n(4))] });
     }
     let db = b
         .weapon(pod)
@@ -133,6 +133,55 @@ fn pop(sim: &Sim, planet: EntityId) -> Fixed {
 
 fn owner(sim: &Sim, id: EntityId) -> PlayerId {
     sim.unit(id).unwrap().owner
+}
+
+#[test]
+fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
+    use sta_content::{Profile, def::ColonizeBeamDef};
+
+    let fixture = content(true);
+    let mut builder = ContentDb::builder().profile(Profile::Sta2Classic);
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.odf == "fx_colbeam" {
+            weapon.colonize_beam = Some(ColonizeBeamDef { amount: 1000, transfer_ticks: 15, duration: 20, energy_cost: n(10) });
+        }
+        builder = builder.weapon(weapon);
+    }
+    let mut ion = WeaponDef::new("fx_ion", "phaser", WeaponKind::Beam);
+    ion.range = n(600);
+    ion.damage = n(3000);
+    ion.refire = 20;
+    ion.duration = 3;
+    builder = builder.weapon(ion);
+    for mut unit in fixture.units().cloned() {
+        if unit.odf == "fx_borg_colony" {
+            unit.cleansing_weapon = Some("fx_ion".into());
+            unit.special_energy_max = n(50);
+            unit.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_ion"), node: "hp02".into(), arc: None });
+        }
+        builder = builder.unit(unit);
+    }
+    let db = Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()));
+    let mut sim = game(Arc::clone(&db));
+    let borg = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let planet = spawn(&mut sim, "fx_pl_h", PlayerId(1), at(2000, 2200));
+    set_pop(&mut sim, planet, 200);
+    assert!(colonize(&mut sim, 0, borg, planet));
+    run(&mut sim, 20);
+    assert_eq!(owner(&sim, planet), NEUTRAL);
+    for _ in 0..100 {
+        run(&mut sim, 1);
+        if pop(&sim, planet) > Fixed::ZERO { break; }
+    }
+    assert!((Fixed::ONE..n(1000)).contains(&pop(&sim, planet)));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(sim.digest(), restored.digest());
+    run(&mut sim, 40);
+    run(&mut restored, 40);
+    assert_eq!(sim.digest(), restored.digest());
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    assert_eq!(pop(&sim, planet), n(1000));
+    assert!(sim.unit(borg).is_some());
 }
 
 fn close(a: Fixed, b: f64, tolerance: f64) {
@@ -627,6 +676,82 @@ fn snapshot_round_trip_mid_colonization_continues_identically() {
     assert!(copy.snapshot() == live.snapshot());
 }
 
+fn stock_pod_content() -> Arc<ContentDb> {
+    let fixture = content(true);
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.odf == "fx_pod" {
+            weapon.shot_speed = n(105);
+        }
+        builder = builder.weapon(weapon);
+    }
+    for mut unit in fixture.units().cloned() {
+        if unit.odf == "fx_colony" {
+            unit.crew = n(200);
+        }
+        builder = builder.unit(unit);
+    }
+    Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()))
+}
+
+#[test]
+fn stock_pods_deliver_in_flight_and_the_ship_descends_after_ownership_changes() {
+    let db = stock_pod_content();
+    let mut sim = game(db.clone());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    assert_eq!(sim.colonies.process(ship).unwrap().colonists_left, n(900));
+    assert_eq!(pop(&sim, planet), Fixed::ZERO, "the launched pod is still in space");
+    run(&mut sim, 30);
+    assert_eq!(pop(&sim, planet), Fixed::ZERO);
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    for _ in 0..3000 {
+        if owner(&sim, planet) == PlayerId(0) { break; }
+        run(&mut sim, 1);
+        run(&mut restored, 1);
+        assert_eq!(sim.digest(), restored.digest());
+    }
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    assert_eq!(sim.unit(planet).unwrap().crew, Some([n(200), n(1000)]));
+    assert!(sim.colonies.flights.is_landing(ship));
+    assert!(sim.unit(ship).is_some(), "ownership changes while the ship still has to reach the surface");
+    assert_eq!(sim.snapshot(), restored.snapshot());
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    for _ in 0..6000 {
+        if sim.unit(ship).is_none() { break; }
+        run(&mut sim, 1);
+        run(&mut restored, 1);
+        assert_eq!(sim.digest(), restored.digest());
+    }
+    assert!(sim.unit(ship).is_none(), "descent finishes");
+    assert_eq!(pop(&sim, planet), n(1000));
+    assert_eq!(restored.snapshot(), sim.snapshot());
+}
+
+#[test]
+fn stock_pods_stop_rolls_back_only_the_people_who_already_landed() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", PlayerId(0), at(0, 0));
+    set_pop(&mut sim, planet, 200);
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    for _ in 0..300 {
+        if pop(&sim, planet) > n(200) && sim.colonies.process(ship).is_some_and(|p| p.colonists_left < n(900)) { break; }
+        run(&mut sim, 1);
+    }
+    assert_eq!(pop(&sim, planet), n(300));
+    assert!(sim.colonies.process(ship).unwrap().colonists_left < n(900));
+    assert!(!sim.colonies.flights.is_empty());
+    assert!(run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![ship] })));
+    assert_eq!(pop(&sim, planet), n(200));
+    assert!(sim.colonies.flights.is_empty());
+    run(&mut sim, 300);
+    assert_eq!(pop(&sim, planet), n(200));
+}
+
 #[test]
 fn a_snapshot_with_a_dangling_colony_row_is_refused() {
     let db = content(true);
@@ -830,4 +955,96 @@ fn a_ship_launching_pods_circles_the_planet_clockwise_while_it_fires() {
         last = Some(u.pos);
     }
     assert!(turned < Fixed::ZERO, "clockwise, got {turned:?}");
+}
+
+/// A planet of player 1 with `people`, and player 0's warship within range of it.
+fn siege(people: i32) -> (Sim, EntityId, EntityId) {
+    let mut sim = game(content(true));
+    let planet = spawn(&mut sim, "fx_pl_m", PlayerId(1), at(0, 0));
+    set_pop(&mut sim, planet, people);
+    let ship = spawn(&mut sim, "fx_frigate", PlayerId(0), at(0, -200));
+    (sim, planet, ship)
+}
+
+fn order_attack(sim: &mut Sim, ship: EntityId, target: EntityId) -> bool {
+    run_cmd(sim, PlayerId(0), CommandKind::Order(Order::Attack { units: vec![ship], target }))
+}
+
+/// Whether anything hits `target` in the next `ticks`.
+fn hit_within(sim: &mut Sim, target: EntityId, ticks: u32) -> bool {
+    (0..ticks).fold(false, |hit, _| {
+        hit | sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Hit { target: t, .. } if *t == target))
+    })
+}
+
+/// Runs until the planet is neutral, then lets shots already under way land.
+fn empty_out(sim: &mut Sim, planet: EntityId) {
+    for _ in 0..20_000 {
+        if owner(sim, planet) == NEUTRAL {
+            run(sim, 300);
+            return;
+        }
+        sim.step(&[]);
+    }
+    panic!("the planet kept its people: {:?}", sim.planet_population(planet));
+}
+
+#[test]
+fn an_emptied_planet_is_neutral_to_everyone_and_no_longer_chosen() {
+    let (mut sim, planet, _) = siege(20);
+    empty_out(&mut sim, planet);
+    assert_eq!((pop(&sim, planet), sim.perceived_owner(planet)), (Fixed::ZERO, Some(NEUTRAL)));
+    assert!(!hit_within(&mut sim, planet, 600));
+}
+
+#[test]
+fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_does_not_fire() {
+    let (mut sim, planet, ship) = siege(20);
+    assert!(order_attack(&mut sim, ship, planet));
+    empty_out(&mut sim, planet);
+    assert_eq!(sim.weapons.attack_of(ship), None);
+    assert!(!hit_within(&mut sim, planet, 600));
+
+    let bytes = sim.snapshot();
+    let mut loaded = Sim::from_snapshot(&bytes, sim.content().cloned()).unwrap();
+    assert_eq!((loaded.digest(), owner(&loaded, planet), pop(&loaded, planet)), (sim.digest(), NEUTRAL, Fixed::ZERO));
+    for _ in 0..90 {
+        sim.step(&[]);
+        loaded.step(&[]);
+        assert_eq!(sim.digest(), loaded.digest());
+    }
+
+    assert!(order_attack(&mut sim, ship, planet));
+    assert!(!hit_within(&mut sim, planet, 600));
+    assert_eq!(sim.weapons.attack_of(ship), Some(planet));
+}
+
+#[test]
+fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
+    let mut producer = planet("producer", 1, 1.0, true, 300);
+    producer.maximum_crew = Some(n(300));
+    let mut station = UnitDef::new("station", "research");
+    station.race = "borg".into();
+    station.hull = n(500);
+    let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .features(sta_content::Profile::Sta2Classic.features())
+        .unit(producer).unit(station).build().unwrap());
+    let mut sim = game(Arc::clone(&db));
+    let planet = spawn(&mut sim, "producer", NEUTRAL, at(0, 0));
+    let station = spawn(&mut sim, "station", PlayerId(1), at(300, 0));
+    for edit in [Edit::UnitCrew(planet, n(20)), Edit::UnitRace(planet, "BORG".into()), Edit::DerelictAllowed(station, true)] {
+        assert!(run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(edit)));
+    }
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!(restored.digest(), sim.digest());
+    assert_eq!(restored.view().unit(planet).unwrap().crew, Some([n(20), n(300)]));
+    assert_eq!(restored.attrs.race(planet), Some("borg"));
+    assert!(restored.switches(station).unwrap().derelict_ok);
+    assert_eq!(restored.planet_population(planet), sim.planet_population(planet));
+
+    assert!(run_cmd(&mut restored, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitCrew(planet, Fixed::ZERO))));
+    assert!(restored.subsystems.get(planet).is_some_and(|row| row.derelict));
+    let empty = Sim::from_snapshot(&restored.snapshot(), Some(db)).unwrap();
+    assert_eq!(empty.digest(), restored.digest());
 }

@@ -173,6 +173,7 @@ pub(crate) fn armed() -> ScreenData {
         pos: SimVec3::from_f32([x, 0.0, z]),
         heading: (sta_sim::Fixed::from_int(h as i32), sta_sim::Fixed::ZERO),
         label: None,
+        initial: None,
     };
     map.objects.extend([ship("fx_cruiser", 0, -300.0, 0.0, 1.0), ship("fx_cruiser", 0, -300.0, 200.0, 1.0), ship("fx_frigate", 1, 500.0, 50.0, -1.0)]);
     let entry = data.maps.iter_mut().find(|m| m.def.name == map.name).expect("the fake map");
@@ -251,6 +252,49 @@ pub(crate) fn start(app: &mut App, setup: GameSetup, speed: MatchSpeed) {
     }
     assert_eq!(state(app), AppState::InGame);
     settle(app, 3);
+}
+
+#[test]
+fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
+    let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else { return };
+    let root = std::path::Path::new(&root);
+    let mount = sta_vfs::Vfs::mount_install(root, None).unwrap();
+    let mut catalogue = crate::map::Catalogue::default();
+    let mut screens = crate::game::flow::front_end_data(&mount, &mut catalogue, Some(root)).unwrap().screens;
+    let row = screens.maps.iter().position(|entry| crate::game::random_map::seed(&entry.def.name).is_some()).unwrap();
+    let mut draft = crate::frontend::screens::SetupDraft::new(&screens);
+    draft.set_map(&screens, row);
+    let mut setup = draft.to_setup(&screens).unwrap();
+    let name = setup.map.name.clone();
+    assert!(name.starts_with("sta64_random_v3_"), "{name}");
+    assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());
+    setup.content = crate::map::with_map_tech_tree(setup.content, &mount, "tech1.tt", &name, false);
+
+    let dir = temp_dir("random-map");
+    let mut a = app(&dir, false);
+    a.world_mut().remove_resource::<MapFiles>();
+    a.insert_resource(Mounted(mount)).insert_resource(screens.clone());
+    start(&mut a, setup, MatchSpeed::Normal);
+    run(&mut a, 5);
+    let digest = a.world().resource::<SimLink>().real_curr().digest;
+    a.world_mut().write_message(SaveMatch { description: "Random map".into(), overwrite: None });
+    a.update();
+    let saved = drain::<SaveOutcome>(&mut a);
+    let [SaveOutcome::Saved { path, .. }] = saved.as_slice() else { panic!("{saved:?}") };
+
+    screens.maps.remove(row);
+    a.insert_resource(screens);
+    a.world_mut().write_message(LoadMatch { path: path.clone() });
+    let mut outcome = Vec::new();
+    for _ in 0..300 {
+        a.update();
+        outcome.extend(drain::<LoadOutcome>(&mut a));
+        if !outcome.is_empty() { break; }
+    }
+    assert!(matches!(outcome.as_slice(), [LoadOutcome::Loaded { tick: 5, .. }]), "{outcome:?}");
+    assert_eq!(a.world().resource::<SimLink>().real_curr().digest, digest);
+    assert_eq!(a.world().resource::<ActiveMatch>().setup.map.name, name);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The scripted orders: a move for everything, a stop, a second move, at fixed ticks.
@@ -623,10 +667,10 @@ fn save_is_not_allowed_where_it_cannot_be_restored_and_says_why() {
     start(&mut a, setup(&data, [ai.clone(), ai]), MatchSpeed::Normal);
     assert_eq!(blocked(&mut a), Some(SaveBlock::Observer));
 
-    // The skirmish AI has not opted in to saving yet (AI-07): the seat is named, with a clear reason.
+    // An unknown controller cannot be reconstructed.
     let files = container::store::list(&dir, None).unwrap().len();
     let mut a = app(&dir, true);
-    start(&mut a, setup(&data, [Control::Human, Control::Ai(sta_ai::SKIRMISH.into())]), MatchSpeed::Normal);
+    start(&mut a, setup(&data, [Control::Human, Control::Ai("unknown".into())]), MatchSpeed::Normal);
     let why = blocked(&mut a);
     assert_eq!(why, Some(SaveBlock::Controller(PlayerId(1))));
     assert!(why.unwrap().to_string().contains("seat 1 cannot be saved yet"));

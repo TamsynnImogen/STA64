@@ -586,7 +586,7 @@ fn log_events(
             resolve_seen(id, &st.seen, now, |id| link.prev().unit(id).or_else(|| curr.unit(id)).map(|u| Seen { class: class_of(u, db), owner: u.owner.0 }))
         });
         match ev {
-            SimEvent::Destroyed { id, by } => {
+            SimEvent::Destroyed { id, by, .. } => {
                 if let Some(Some(s)) = &seen {
                     log.emit("destroyed", json!({"id": id.0, "by": by.map(|b| b.0), "class": s.class, "owner": s.owner}));
                 }

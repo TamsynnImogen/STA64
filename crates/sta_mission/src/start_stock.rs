@@ -12,10 +12,10 @@
 //!
 //! Rule STA64 follows: seat `n` (Armada team `n + 1`) gets its block's dilithium, latinum, metal and
 //! biomatter ("supply" in Fleet Operations) as `Edit::Cargo` (resource ids 0 to 3), its crew as
-//! `Edit::TeamCrew` and its officer limit as `Edit::MaxOfficers`, only while the seat has no crew pool and
+//! `Edit::TeamCrew` (an Armada I crew maximum first, as a raw capacity edit) and its officer limit as
+//! `Edit::MaxOfficers`, only while the seat has no crew pool and
 //! no officer limit yet (a host that placed a loadout is left alone), crew and officer limit only when
-//! the table gives more than 0 (what 0 means for a team is not established, so such a seat stays as it is
-//! today). The table is read in both block shapes (see [`sta_bzn::team_table`]); its values are the start
+//! the table gives more than 0 (except an Armada I crew, below). The table is read in both block shapes (see [`sta_bzn::team_table`]); its values are the start
 //! values, not an addition to the header's `STARTING_*` defaults. Evidence: read from data for every map;
 //! measured for `a2_fed01` (the table's first block equals the stock game's start bar: dilithium,
 //! latinum, metal, crew); the officer limit is read from data only. The biomatter slot: read from the
@@ -33,12 +33,13 @@
 //! measured in the original and not read from its executable; it is STA64's rule, chosen because the
 //! original script calls (read from data) all set or add to a team's stock and none assumes it is empty.
 //!
-//! A table value of 0 for crew or the officer limit is not written (grade: not measured; what a literal 0
-//! means in the original is not established): the seat keeps no crew pool or no officer limit, and in the sim an
-//! unwritten officer limit means no limit, so a seat whose table says 0 is not held back by officers.
+//! A table value of 0 for crew (Armada II family) or the officer limit is not written (grade: not measured;
+//! what a literal 0 means there is not established): the seat keeps no crew pool or no officer limit, and in
+//! the sim an unwritten officer limit means no limit, so a seat whose table says 0 is not held back by officers.
+//! An Armada I crew of 0 is written (see [`from_a1_table`]).
 
 use sta_core::{Fixed, PlayerId};
-use sta_sim::command::{CommandKind, Edit};
+use sta_sim::command::{CommandKind, Edit, TeamOp};
 use sta_sim::view::WorldView;
 use sta_vfs::Vfs;
 
@@ -50,12 +51,17 @@ pub struct SeatStart {
     pub seat: PlayerId,
     /// `None`: not written (a header start carries dilithium only).
     pub dilithium: Option<i32>,
+    /// Maximum dilithium supplied by an Armada I team record.
+    pub max_dilithium: Option<Fixed>,
     pub latinum: Option<i32>,
     pub metal: Option<i32>,
     /// Biomatter (supply).
     pub biomatter: Option<i32>,
-    /// `None` when the table gives 0.
+    /// `None` when the table gives 0 (an Armada I table's 0 is written: an empty
+    /// stock the starbases fill).
     pub crew: Option<i32>,
+    /// The seat's own crew capacity (an Armada I table); `None` keeps the rules'.
+    pub crew_capacity: Option<i32>,
     /// `None` when the table gives 0.
     pub officers: Option<i32>,
     /// `officers` is the cap shown at the start, including the officer gain of the stations the seat owns
@@ -100,11 +106,13 @@ pub fn from_read(bzn: &str, read: Option<std::io::Result<Vec<u8>>>) -> StartStoc
 }
 
 /// [`SeatStart`]s of an Armada I map's team table ([`sta_bzn::a1::team_starts`]): team `n + 1` for seat `n`,
-/// dilithium, crew and officer limit only (the other stocks are not in that table). Crew and officer limit
-/// of 0 are not written, as for the other table.
+/// dilithium, its maximum, crew, crew maximum and officer limit (the other stocks are not in that table). A crew
+/// of 0 is written (the team's crew is a number from the start, and starbases add to it; read from the
+/// executable, static, and measured); a maximum or officer limit of 0 is not.
 ///
-/// Evidence: read from data. Field meaning (dilithium, crew, officer limit): inferred from data agreement
-/// and one player report (see [`sta_bzn::a1::team_starts`]), interim. Seat `n` = team `n + 1` rests on the
+/// Evidence: read from data. Field meaning (dilithium, officer limit): inferred from data agreement
+/// and one player report (see [`sta_bzn::a1::team_starts`]), interim; crew and crew maximum are read from
+/// the executable, static, and measured. Seat `n` = team `n + 1` rests on the
 /// colour table's team order and the converted-mission numbering: not measured.
 ///
 /// Interim rule, officer limit: the record is the cap shown at the start. [`queue`] writes the base as the
@@ -116,7 +124,6 @@ pub fn from_read(bzn: &str, read: Option<std::io::Result<Vec<u8>>>) -> StartStoc
 /// reading inferred; not measured in the running original; a player's observation at the start is the only
 /// run-time evidence. Interim.
 // TODO: measure in the original whether a mission's cap at the start is the record or the record plus the starting stations' gains.
-// TODO: the table's maximum dilithium and maximum crew records are not read (what they bound is not established).
 pub fn from_a1_table(table: &[sta_bzn::a1::A1TeamStart]) -> Vec<SeatStart> {
     table
         .iter()
@@ -124,10 +131,13 @@ pub fn from_a1_table(table: &[sta_bzn::a1::A1TeamStart]) -> Vec<SeatStart> {
         .map(|(n, t)| SeatStart {
             seat: PlayerId(n as u8),
             dilithium: Some(whole(t.dilithium)),
+            max_dilithium: (t.max_dilithium.is_finite() && t.max_dilithium >= 0.0)
+                .then(|| Fixed::from_f64(f64::from(t.max_dilithium.min(LIMIT)))),
             latinum: None,
             metal: None,
             biomatter: None,
-            crew: Some(whole(t.crew)).filter(|&c| c > 0),
+            crew: Some(whole(t.crew)),
+            crew_capacity: Some(whole(t.max_crew)).filter(|&c| c > 0),
             officers: Some(t.officers.clamp(0, LIMIT as i32)).filter(|&o| o > 0),
             officers_include_stations: true,
         })
@@ -151,10 +161,12 @@ pub fn from_table(table: &[sta_bzn::TeamStart]) -> Vec<SeatStart> {
         .map(|(n, t)| SeatStart {
             seat: PlayerId(n as u8),
             dilithium: Some(whole(t.dilithium)),
+            max_dilithium: None,
             latinum: Some(whole(t.latinum)),
             metal: Some(whole(t.metal)),
             biomatter: Some(whole(t.biomatter)),
             crew: Some(whole(t.crew)).filter(|&c| c > 0),
+            crew_capacity: None,
             officers: Some(t.officers.clamp(0, LIMIT as i32)).filter(|&o| o > 0),
             officers_include_stations: false,
         })
@@ -172,7 +184,7 @@ pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = 
     if dilithium.is_none() && crew.is_none() && officers.is_none() {
         return Vec::new();
     }
-    seats.into_iter().map(|seat| SeatStart { seat, dilithium, latinum: None, metal: None, biomatter: None, crew, officers, officers_include_stations: false }).collect()
+    seats.into_iter().map(|seat| SeatStart { seat, dilithium, max_dilithium: None, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false }).collect()
 }
 
 impl StartStock {
@@ -195,11 +207,18 @@ impl SeatStart {
             return Vec::new();
         }
         let mut out = Vec::new();
+        if let Some(cap) = self.max_dilithium {
+            out.push(Edit::TeamPool(self.seat, TeamOp::DilithiumCapacityA1, cap));
+        }
         // Resource ids: 0 dilithium, 1 latinum, 2 metal, 3 biomatter.
         for (res, v) in [(0u8, self.dilithium), (1, self.latinum), (2, self.metal), (3, self.biomatter)] {
             if let Some(v) = v {
                 out.push(Edit::Cargo(self.seat, res, Fixed::from_int(v)));
             }
+        }
+        // Before the stock, so that nothing is clamped to the rules' capacity.
+        if let Some(c) = self.crew_capacity {
+            out.push(Edit::TeamPool(self.seat, TeamOp::CapacityRaw, Fixed::from_int(c)));
         }
         if let Some(c) = self.crew {
             out.push(Edit::TeamCrew(self.seat, Fixed::from_int(c)));
@@ -221,6 +240,9 @@ pub(crate) fn queue(ctx: &mut Ctx, start: StartStock) {
     for mut seat in start.seats {
         let Some(p) = ctx.view.players.iter().find(|p| p.id == seat.seat) else { continue };
         let placed = placed_loadout(&ctx.view, p);
+        if !ctx.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            seat.max_dilithium = None;
+        }
         if seat.officers_include_stations && !placed {
             seat.officers = seat.officers.map(|record| record.saturating_sub(starting_gains(ctx.content.as_deref(), p)).max(0));
         }
@@ -252,6 +274,15 @@ fn starting_gains(content: Option<&sta_content::ContentDb>, p: &sta_sim::view::P
 /// What the sim will hold once `edits` are applied, in `view`: the script's first step reads it.
 pub(crate) fn show(view: &mut WorldView, edits: &[Edit]) {
     for e in edits {
+        if let Edit::TeamPool(player, TeamOp::DilithiumCapacityA1, cap) = *e {
+            match view.attrs.seats.binary_search_by_key(&player, |seat| seat.player) {
+                Ok(i) => view.attrs.seats[i].dilithium_cap = Some(cap),
+                Err(i) => view.attrs.seats.insert(i, sta_sim::attrs::SeatView {
+                    player, dilithium_cap: Some(cap), ..Default::default()
+                }),
+            }
+            continue;
+        }
         let seat = match e {
             Edit::Cargo(p, ..) | Edit::TeamCrew(p, _) | Edit::MaxOfficers(p, _) => *p,
             _ => continue,

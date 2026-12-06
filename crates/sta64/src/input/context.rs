@@ -74,9 +74,9 @@ pub(crate) struct MinimapPointer {
 /// Stationary builders (a yard, a station) give no order on a right-click and so show `c_select`
 /// too; their rally point is set only by the armed Rally command, which shows `c_rally` (rule
 /// stated by a player, 2026-11-22, not measured; Armada I and the Fleet Operations family follow it
-/// until shown otherwise). Armed picks use the HUD's table; where STA64 gives no order the refusal cursor shows
-/// (the original gives attack, patrol and guard on the ground or on own ships; STA64 has no such
-/// order yet, so its present behaviour stays, interim).
+/// until shown otherwise). Armed picks use the HUD's table and the order their click would give: armed Attack
+/// over open space is an attack at that point and over an own unit an attack on it (#1151, measured). Patrol and
+/// guard are not armed modes of STA64 yet.
 pub(crate) fn decide(s: &Situation) -> &'static str {
     use crate::ui::cursor::DEFAULT;
     if s.cutscene {
@@ -106,6 +106,8 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
         Some(Order::Attack { .. }) => "c_attack",
         Some(Order::Mine { .. }) => "c_mining",
         Some(Order::Repair { .. }) => "c_repair",
+        // The armed Colonize command's cursor (read from the executable, static).
+        Some(Order::Colonize { .. }) => "c_colonize",
         // A wormhole is the one target `context_order` answers with a move.
         Some(Order::Move { .. }) => "c_wormin",
         // Alt over a place a selected own craft would be moved to: the warp cursor (read from the
@@ -157,23 +159,25 @@ pub fn cursor(
     let passive = rally_builders(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own);
     // The move `orders::order` would give: units that are not busy building, a point on their mean-height plane.
     let heights: Vec<f32> = own.iter().filter(|_| !passive).filter_map(|&id| link.curr().unit(id)).filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING)).map(|u| u.pos.to_f32()[1]).collect();
+    let movers: Vec<sta_sim::EntityId> = own.iter().copied().filter(|_| !passive).filter(|&id| link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
+    let can_warp = super::orders::movers_can_warp(content.as_deref().map(|c| &*c.0), link.curr(), &movers);
     let moves = !heights.is_empty() && aim.0.is_some_and(|a| plane_hit(a.ray, heights.iter().sum::<f32>() / heights.len() as f32));
     // The minimap's right-click needs no ray, only a point inside the map.
     let minimap = radar.iter().find(|r| r.cursor_over).zip(radar_state.as_deref().and_then(|s| s.map.map(|m| (s, m)))).and_then(|(r, (s, m))| {
         let at = crate::ui::radar::click_at(s, m, r.normalized?, bevy::picking::pointer::PointerButton::Secondary);
         Some(MinimapPointer {
             inside_map: at.inside_map,
-            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
+            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !can_warp || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
             movers: !heights.is_empty(),
         })
     });
     // The armed pick (the HUD's system) writes over this when it is on.
     let over_hud = hud.is_some_and(|h| h.0);
-    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
+    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && can_warp && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
     wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap });
     let want = match icon {
         Some(Order::Attack { .. }) => SystemCursorIcon::Crosshair,
-        Some(Order::Mine { .. }) => SystemCursorIcon::Pointer,
+        Some(Order::Mine { .. } | Order::Colonize { .. }) => SystemCursorIcon::Pointer,
         _ => SystemCursorIcon::Default,
     };
     let want = CursorIcon::from(want);
@@ -236,13 +240,17 @@ mod tests {
         let fake = fake::db();
         let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
         for unit in fake.units() {
-            builder = builder.unit(unit.clone());
+            // The fixture's craft can warp (a craft with no warp speed gets the plain move, #1599).
+            let mut unit = unit.clone();
+            unit.movement.warp_speed = Fixed::from_int(300);
+            builder = builder.unit(unit);
         }
         for weapon in fake.weapons() {
             builder = builder.weapon(weapon.clone());
         }
         let mut rig = UnitDef::new("fx_rig", "constructionrig");
         rig.movement = fake.unit(fake.key("fx_cruiser").unwrap()).unwrap().movement;
+        rig.movement.warp_speed = Fixed::from_int(300);
         rig.build.list = vec![DefRef::new("fx_station")];
         rig.hull = Fixed::from_int(100);
         // A station that builds nothing: no rally, and not busy building.
@@ -342,6 +350,8 @@ mod tests {
         assert_eq!(decide(&situation(Some(&attack))), "c_attack");
         assert_eq!(decide(&situation(Some(&mine))), "c_mining");
         assert_eq!(decide(&situation(Some(&repair))), "c_repair");
+        let colonize = Order::Colonize { units: vec![EntityId(1)], planet: EntityId(2) };
+        assert_eq!(decide(&situation(Some(&colonize))), "c_colonize");
         assert_eq!(decide(&situation(Some(&wormhole))), "c_wormin");
         // Open space, or a unit without a vote (an own ship, a moon for warships): the move cursor.
         assert_eq!(decide(&situation(None)), "c_move");
@@ -385,6 +395,7 @@ mod tests {
         match cmds.first()? {
             CommandKind::Order(Order::Attack { .. }) => Some("c_attack"),
             CommandKind::Order(Order::Mine { .. }) => Some("c_mining"),
+            CommandKind::Order(Order::Colonize { .. }) => Some("c_colonize"),
             CommandKind::Order(Order::Move { .. }) => Some("c_move"),
             CommandKind::Order(Order::MoveWarp { .. }) => Some("c_warp"),
             _ => None,
@@ -430,7 +441,7 @@ mod tests {
             (0, 3000.0, "c_mining"),  // a miner over a moon
             (5, 10000.0, "c_select"), // a stationary yard: no order, no warp
             (6, 13000.0, "c_warp"),   // a mobile rig
-            (9, 19000.0, "c_warp"),   // a station that builds nothing (as the plain click)
+            (9, 19000.0, "c_move"),   // a station that builds nothing: it cannot warp, so the plain move
         ];
         for (select, x, cursor_name) in cases {
             let (mut app, _) = app_as(select, A2);

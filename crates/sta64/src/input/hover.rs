@@ -93,8 +93,7 @@ pub type HoverUnits<'w, 's> = Query<
 /// Fleet Operations family), INTERIM: not read for those, they follow the stock reading. Armada I, STA64's own
 /// content and a mount with no content keep the pick by ray that was there before.
 pub fn follows_original_pick(content: Option<&sta_content::ContentDb>) -> bool {
-    use sta_content::Profile;
-    content.is_some_and(|c| matches!(c.profile(), Profile::Sta2Classic | Profile::Fo3 | Profile::Fo4))
+    content.is_some_and(|c| c.profile().is_armada2())
 }
 
 /// Track the current map hover without changing selection or issuing orders. Where the content follows the

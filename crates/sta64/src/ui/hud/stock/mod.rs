@@ -3,10 +3,13 @@ pub(in crate::ui::hud) mod a1;
 pub(in crate::ui) mod buttons;
 pub(in crate::ui::hud) mod commands;
 mod info;
+mod fire_arc_preview;
+pub(super) use fire_arc_preview::draw as draw_fire_arcs;
 mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
 pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
+pub(super) use info::tint_ammunition;
 mod weapon_icons;
 pub(super) use weapon_icons::update_visibility as update_weapon_icon_visibility;
 pub(super) use weapon_icons::update_tint as update_weapon_icon_tint;
@@ -58,8 +61,9 @@ pub(super) struct StockState {
     info: Option<Info>,
     /// Armada I: the `game_cfg.h` slot map and the extra info values drawn (UI-19).
     slots: Option<ButtonSlots>,
-    a1_shape: Option<a1::info::Shape>,
+    a1_shape: Vec<a1::info::Shape>,
     grid: Vec<Button>,
+    module_grid: Vec<([i32; 4], Button)>,
     page: Page,
     build_page: usize,
     loaded: bool,
@@ -109,23 +113,31 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
     if let Act::NativeFormation(odf) | Act::NativeOrder(odf) = act {
         return native.commands.get(odf);
     }
-    native.get(match act {
-        Act::Target(TargetMode::Move) => "move",
-        Act::Target(TargetMode::Attack) => "attack",
-        Act::Target(TargetMode::Mine) => "harvest",
-        Act::Target(TargetMode::Rally) => "rally",
-        Act::Target(TargetMode::Colonize) => "colonize",
-        Act::Target(TargetMode::Transport) => "transport",
-        Act::Target(TargetMode::TransportAttack) => "capture",
-        Act::Target(TargetMode::Repair) => "repair",
-        Act::Target(TargetMode::Decommission) => "decom",
-        Act::Target(TargetMode::TradeSource) => "START_TRADE",
-        Act::Target(TargetMode::TradeDestination) => "END_TRADE",
-        Act::Stop => "stop",
-        Act::Recrew => "recrew",
-        Act::Cancel(_) => "cancelbuild",
+    let (stem, code) = match act {
+        Act::Target(TargetMode::Move) => ("move", "GO"),
+        Act::Target(TargetMode::Attack) => ("attack", "ATTACK"),
+        Act::Target(TargetMode::Guard) => ("guard", "GUARD"),
+        Act::Target(TargetMode::Patrol) => ("patrol", "PATROL"),
+        Act::Target(TargetMode::Mine) => ("harvest", "MINE"),
+        Act::Target(TargetMode::Rally) => ("rally", "SET_RALLY_POINT"),
+        Act::Target(TargetMode::Colonize) => ("colonize", "COLONIZE"),
+        Act::Target(TargetMode::Transport) => ("transport", "TRANSPORT"),
+        Act::Target(TargetMode::TransportAttack) => ("capture", "TRANSPORT_ATTACK"),
+        Act::Target(TargetMode::Repair) => ("repair", "GET_REPAIR"),
+        Act::Target(TargetMode::RepairOther) => ("repairOther", "REPAIR_OTHER"),
+        Act::Target(TargetMode::Decommission) => ("decom", "DECOMMISSION"),
+        Act::Target(TargetMode::TradeSource) => ("strade", "START_TRADE"),
+        Act::Target(TargetMode::TradeDestination) => ("etrade", "END_TRADE"),
+        Act::Order(model::UnitOrder::Repair) => ("repair", "GET_REPAIR"),
+        Act::Order(model::UnitOrder::PriorityRepair) => ("superrepair", "GET_SUPER_REPAIR"),
+        Act::Order(model::UnitOrder::Scout) => ("scout", "SCOUT"),
+        Act::Order(model::UnitOrder::SearchAndDestroy) => ("sandd", "SEARCH_AND_DESTROY"),
+        Act::Stop => ("stop", "STOP"),
+        Act::Recrew => ("recrew", "RECREW"),
+        Act::Cancel(_) => ("cancelbuild", "CANCEL_BUILD"),
         _ => return None,
-    })
+    };
+    native.get(code).or_else(|| native.get(stem))
 }
 
 fn menu_button(id: u32, name: &str) -> Button {
@@ -159,6 +171,17 @@ fn menu_button(id: u32, name: &str) -> Button {
 /// metadata cannot bypass live Recrew eligibility.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCommands) -> Vec<Button> {
     let mut buttons = model::stock_grid(feed, page);
+    if matches!(page, Page::Modules(_)) {
+        return buttons;
+    }
+    let selected = feed.selected_units();
+    // The Move button is a shared fallback: the stock bar has it only where the install's own command list
+    // names it (read from data; the stock lists do not, a move is the right-click order).
+    buttons.retain(|b| b.act != Act::Target(TargetMode::Move) || native.offers("move"));
+    // The stock repair and decommission commands are immediate. A mod can
+    // give either one a target, in which case it keeps the shared map picker.
+    buttons.retain(|button| !matches!(button.act, Act::Target(TargetMode::Repair | TargetMode::Decommission))
+        || metadata(native, &button.act).and_then(orders::Kind::read).is_none());
     // The stock HUD shows only what the original shows: TRANSPORT only where the install's command data
     // gives it a place (Armada I has none here: it puts it on its speed rail, `a1::speed`); the fallback
     // cell is for STA64's own layout.
@@ -177,7 +200,14 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         ));
     }
     if matches!(page, Page::Top | Page::Native(_)) {
-        let selected = feed.selected_units();
+        for mode in [TargetMode::Guard, TargetMode::Patrol, TargetMode::RepairOther] {
+            let act = Act::Target(mode);
+            if let Some(meta) = metadata(native, &act)
+                && selected.iter().any(|u| super::target_user(feed, mode, u) && orders::source_allowed(feed, meta, u))
+            {
+                buttons.push(model::button(usize::MAX, &meta.button, act, &meta.button));
+            }
+        }
         if selected.iter().any(|unit| feed.cargo_ship(unit)) {
             for mode in [TargetMode::TradeSource, TargetMode::TradeDestination] {
                 let act = Act::Target(mode);
@@ -241,8 +271,16 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         if matches!(page, Page::Build | Page::Formations) {
             return true;
         }
-        let group = metadata(native, &button.act)
+        let record = metadata(native, &button.act);
+        if let Some(meta) = record
+            && !matches!(button.act, Act::NativeOrder(_))
+            && !selected.iter().any(|u| u.owner == feed.player && orders::source_allowed(feed, meta, u))
+        {
+            return false;
+        }
+        let group = record
             .and_then(|m| m.menu.as_deref())
+            .filter(|m| !m.eq_ignore_ascii_case("normal"))
             .and_then(|m| native.menu_id(m));
         match page {
             Page::Native(id) => group == Some(id),
@@ -261,6 +299,10 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     if !matches!(page, Page::Native(_)) {
         for id in groups {
             if let Some(name) = native.menu_name(id) {
+                // The install's own formations menu is the one entry; the shared opener would add a second.
+                if name.eq_ignore_ascii_case("formations") {
+                    buttons.retain(|b| b.act != Act::OpenFormations);
+                }
                 buttons.push(menu_button(id, name));
             }
         }
@@ -295,6 +337,11 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     // preferred position then shared action order; native qsort ties are unspecified.
     buttons.sort_by_key(|b| {
         let meta = metadata(native, &b.act);
+        if meta.is_none()
+            && let Some(key) = menu_opener_key(native, &b.act)
+        {
+            return key;
+        }
         let rank = meta.map_or(9, |m| command_rank(&m.command));
         let position = meta
             .and_then(|m| m.preferred)
@@ -316,6 +363,19 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         });
     }
     buttons
+}
+
+/// Sort key of a menu opener on the stock bar: the orders menu follows the immediate commands and precedes
+/// Transport, the formations opener and any other menu follow Transport, ahead of the special weapons.
+/// INTERIM (not measured; the stock order seen in a playtest of the Roots profile, stated by the user):
+/// no rule from the install's data is known that gives this order.
+fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(u8, (usize, usize))> {
+    match act {
+        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((5, (usize::MAX, 0))),
+        Act::OpenNativeMenu(id) => Some((7, (1, *id as usize))),
+        Act::OpenFormations => Some((7, (0, 0))),
+        _ => None,
+    }
 }
 
 /// Twice the native static command priority (read from the stock A2 command-name
@@ -434,7 +494,8 @@ fn spawn_button(
         colors.disabled = meta.disabled.unwrap_or(colors.disabled);
         colors.active = meta.active.unwrap_or(colors.active);
     }
-    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode));
+    let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode))
+        || b.act == Act::Target(TargetMode::Transport) && feed.is_some_and(|f| super::commands::rail_transport(f).lit);
     let mut tip = Tooltip::new(b.tip.clone());
     if let Some(v) = &b.verbose {
         tip = tip.verbose(v.clone());
@@ -608,13 +669,14 @@ pub(super) fn refresh(
         a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref());
     }
     if !a1 && replaced {
-        buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2));
+        buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2),
+            feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4));
         // #1073: the cinematic window, when the mounted layout declares one (nothing otherwise).
         window::spawn_a2(&mut commands, body, &layout, action.as_deref());
     }
     let now = model::info(&feed);
     let variant = layout.info_variant(&now);
-    let a1_shape = a1.then(|| a1::info::extra(&feed).map(|e| e.shape(&state.info_style))).flatten();
+    let a1_shape = if a1 { a1::info::shapes(&feed, &state.info_style) } else { Vec::new() };
     let structural = state
         .info
         .as_ref()
@@ -661,12 +723,25 @@ pub(super) fn refresh(
         hud.page = Page::Top;
         next = buttons(&feed, hud.page, &state.native);
     }
+    let module_buttons = match hud.page {
+        Page::Modules(page) if !a1 => model::module_yard::authored_buttons(&feed, page),
+        _ => None,
+    };
+    if module_buttons.is_some() {
+        next.retain(|item| !matches!(item.act, Act::ConfigureModules(_)));
+    }
     model::scramble_buttons(&feed, &mut next);
     if state.page != hud.page {
         state.build_page = 0;
     }
     // Active-state changes patch the existing GuiActive components below.
-    let rebuild = changed || structural || state.page != hud.page || state.grid != next || grids.is_empty();
+    let module_state: Vec<_> = module_buttons.iter().flat_map(|buttons| buttons.iter().cloned()).collect();
+    let rebuild = changed || structural || state.page != hud.page || state.grid != next
+        || state.module_grid != module_state || grids.is_empty();
+    let module_rect = |[x, y, w, h]: [i32; 4]| {
+        R::new(layout.hud.x + x as f32 * layout.scale_x, layout.hud.y + y as f32 * layout.scale,
+            w as f32 * layout.scale_x, h as f32 * layout.scale)
+    };
     state.solid = resource_panels(&layout);
     state.solid.extend(layout.panel("minimap"));
     if !a1 {
@@ -696,6 +771,7 @@ pub(super) fn refresh(
         state.build_page = place.page;
         let (paged, pages) = (place.paged, place.pages);
         let shown = place.shown;
+        state.solid.extend(module_state.iter().map(|(rect, _)| module_rect(*rect)));
         state.solid.extend(shown.iter().map(|(i, _)| cells[*i]));
         if paged {
             state.solid.extend_from_slice(&cells[capacity - 2..]);
@@ -720,6 +796,9 @@ pub(super) fn refresh(
                     &hud,
                     Some(&feed),
                 );
+            }
+            for (rect, button) in &module_state {
+                spawn_button(&mut commands, parent, &theme, module_rect(*rect), button, &state.native, &hud, Some(&feed));
             }
             if paged {
                 for (index, delta, label) in [(capacity - 2, -1, "PREV"), (capacity - 1, 1, "NEXT")] {
@@ -753,8 +832,15 @@ pub(super) fn refresh(
     }
     state.solid.retain(|r| r.w > 0.0);
     state.grid = next;
+    state.module_grid = module_state;
     state.page = hud.page;
     state.layout = Some(layout);
+}
+
+/// The Recrew button is lit while the toggle is on for every selected station it would act on.
+/// INTERIM (not established): whether the original lights a mixed selection only when all are on.
+fn recrew_lit(view: &sta_sim::view::WorldView, stations: &[sta_sim::EntityId]) -> bool {
+    !stations.is_empty() && stations.iter().all(|&id| view.is_recrewing(id))
 }
 
 pub(super) fn active(
@@ -768,11 +854,19 @@ pub(super) fn active(
             Act::NativeOrder(odf) => state.native.commands.get(odf)
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
+            Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
             Act::Target(mode) => hud.targeting == Some(*mode),
+            Act::Recrew => recrew_lit(&feed.view, &super::commands::recrew_stations(&feed, &feed.own_selection())),
             // Lit when every selected unit that takes a level is at this one.
             Act::Alert(level) => {
                 let units = super::commands::alert_units(&feed, &feed.own_selection());
                 !units.is_empty() && units.into_iter().all(|id| super::commands::alert_level(&feed, id) == *level)
+            }
+            // Pressed while every selected unit that mounts one counts down (read from the
+            // executable, static).
+            Act::SelfDestruct => {
+                let units = super::commands::self_destruct_units(&feed);
+                !units.is_empty() && units.into_iter().all(|(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot))
             }
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)
@@ -790,6 +884,27 @@ impl StockState {
         let record = self.native.commands.get(odf)?;
         orders::Kind::read(record)?.command(feed, record)
     }
+}
+
+fn selected_feed(feed: &HudFeed, selected: Vec<sta_sim::EntityId>) -> HudFeed {
+    HudFeed { selected, ..feed.clone() }
+}
+
+/// Apply the displayed command's ODF mask to its recipients at issue time.
+pub(super) fn action_feed<'a>(state: Option<&StockState>, feed: &'a HudFeed, act: &Act) -> std::borrow::Cow<'a, HudFeed> {
+    use std::borrow::Cow;
+    let Some(meta) = state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
+        .and_then(|state| metadata(&state.native, act)) else {
+        return Cow::Borrowed(feed);
+    };
+    if meta.source.is_empty() && meta.source_not.is_empty() && !meta.source_any {
+        return Cow::Borrowed(feed);
+    }
+    let selected: Vec<_> = feed.selected_units().into_iter()
+        .filter(|u| u.owner == feed.player && orders::source_allowed(feed, meta, u))
+        .map(|u| u.id)
+        .collect();
+    if selected == feed.selected { Cow::Borrowed(feed) } else { Cow::Owned(selected_feed(feed, selected)) }
 }
 
 pub(super) fn navigate(mut clicks: MessageReader<ButtonClicked>, nav: Query<&StockNav>, mut state: ResMut<StockState>, cheat: Option<Res<crate::cheats::input::CheatInput>>) {
@@ -848,6 +963,7 @@ mod recrew_tests {
             tooltip: Some("GUI_CP_RECREW_TOOLTIP".into()),
             verbose: Some("GUI_CP_RECREW_VTOOLTIP".into()),
             normal: None, hovered: None, pressed: None, disabled: None, active: None,
+            ..Default::default()
         });
         let root = buttons(&feed, Page::Top, &native);
         assert!(root.iter().any(|b| b.act == Act::OpenNativeMenu(0)));
@@ -898,6 +1014,7 @@ mod capture_tests {
             tooltip: Some("GUI_CP_TRANSPORT_ATTACK_TOOLTIP".into()),
             verbose: Some("GUI_CP_TRANSPORT_ATTACK_VTOOLTIP".into()),
             normal: None, hovered: None, pressed: None, disabled: None, active: None,
+            ..Default::default()
         });
         let top = buttons(&feed, Page::Top, &native);
         assert!(top.iter().any(|b| b.act == Act::OpenNativeMenu(0)));

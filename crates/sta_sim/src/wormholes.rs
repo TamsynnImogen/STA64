@@ -1,18 +1,15 @@
 //! Wormhole gates (`classLabel = "wormhole_obj"`): a craft sent onto a gate comes out of its
-//! partner (LUA-17 for Armada I; the stateless interim step for the Armada II family).
+//! partner.
 //!
 //! Rules (read from the Armada I and Armada II executables, static; not measured on the
 //! original):
-//! - **Who has it.** Armada I (`a1_compat`): as before, unchanged. The Armada II family (the Fo4,
-//!   Fo3 and Sta2Classic profiles: stock Armada II, STA2 Classic, Fleet Operations 3.x, and 4.0
-//!   with Roots): the rule below. Native and any other profile: no gate moves anything, as before.
-//! - **Partners (Armada II family).** Only when the map file placed exactly two gates, counted by
-//!   class (`wormhole_obj`, any case) among the labelled entities the map made, are they a pair, in file
-//!   order; with any other number nothing travels, and a gate a script adds joins no pair, until
-//!   LUA-33 reads the maps' partner pointers (file order is not the partner pointers on every
-//!   map). A destroyed or removed map gate ends travel for the rest of the game (the count is
-//!   taken every tick). Grade: pointers read from data; not measured in the original.
-//!   A random map places its gates in linked pairs: one pair travels, several do not.
+//! - **Profiles.** The Armada I compatibility flag selects Armada I rules. The Armada II
+//!   family uses authored map partners. Stock Armada II uses animated queues, while Fleet
+//!   Operations and temporary transwarp endpoints use ring exits.
+//! - **Partners (Armada II family).** A gate uses the partner pointer saved in
+//!   the map. With no pointers, exactly two labelled map gates pair in file
+//!   order. A gate with an explicit null or destroyed partner cannot transport
+//!   craft. A gate a script adds joins no pair.
 //! - **Partners (Armada I).** Each gate names the gate a craft entering it comes out of, kept in
 //!   [`links::WormholeLinks`] (#1480): a new gate pairs with the one left waiting (creation
 //!   order), a map file's partners are written over that, one way, and a script's
@@ -24,38 +21,43 @@
 //!   [`ON_GATE`] of the centre and no further legs queued: a move ordered onto the gate
 //!   entity) enters it; craft passing by, or on an earlier leg of a longer course, do not.
 //!   Any team, any craft. Asked before routing and avoidance replace the target with a detour.
-//!   Only an unqueued last leg travels: queued legs, patrol, escort and follow orders aimed near
-//!   a gate are not carried through, and nothing continues on the far side.
-//! - **Transport.** Once it is within its `tooCloseToTurn` plus [`GATE_REACH`] of the
-//!   centre (the original queues it there and flies it along an entry spline into the
-//!   centre; the spline is not modelled), it is moved to its partner at rest with no
-//!   course (an order onto the gate ends idle on the far side, as the original's). The
-//!   Armada I profile sets it down [`GATE_REACH`] ahead of the partner along the partner's
-//!   facing (not measured). The Armada II family sets it beside the partner's centre, on the
-//!   first free ring spot (the original's transport puts it at the centre, then its exit queue
-//!   carries it out; read from the executable, static; the spline is not modelled). Never on the
-//!   exact centre: a craft parked there would make every later move onto that craft a move onto
-//!   the gate. Never outside the map bounds. When no spot qualifies the craft does not travel and
-//!   keeps its move, so it may come to rest on the gate's centre (rare).
-//!   Gate opening and closing (`AnimationTime`, `ClosedScale`, `OpenScale`, sounds) is
-//!   presentation and not modelled; `DisableTimer` is never armed in either game.
+//!   Armada I also sends a craft through (#1481; read from the executable, static, and measured):
+//!   a follower (the guard order) whose leader goes into a gate takes the same gate, whatever the
+//!   travel switch; an attacker whose target is carried through a gate takes it after the target
+//!   when its team's travel switch is on, the target is more than [`CHASE_FAR`] away and the way
+//!   through the pair is shorter than the straight line; a plain move of such a team goes through
+//!   a pair when that way is shorter. Each resumes its follow, attack or move on the far side.
+//!   INTERIM: the original asks its path planner (cells, edge costs) for the shorter way; STA64
+//!   compares the two distances with the pair's hop costing nothing.
+//! - **Transport.** Stock gates fly ships through entry and exit splines using the gate's
+//!   animation, speed and stretch keys. Armada II uses its own spline geometry, keeps paired
+//!   gates open while their queues are occupied, and picks a clear exit near the craft's heading.
+//!   Read from the executables, static.
 //!
 //! Generated transwarp endpoints carry an explicit temporary pair. Ordinary
 //! map gates and gate goers are still derived from entities and courses.
 
-use sta_content::Profile;
+use std::collections::{BTreeMap, BTreeSet};
+
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::view::UnitFlags;
 
 pub(crate) mod links;
+pub(crate) mod transit;
+
+use transit::{GateAnim, GateParams, GateState, Pending, Phase, Post, Spline, StuffedCraft, Transit};
 
 /// A move whose last point is this close to a gate centre is a move into the gate.
 const ON_GATE: i32 = 5;
-/// How far from the centre a craft is taken in, beyond its `tooCloseToTurn`, and how far
-/// ahead of the exit gate it comes out (the gate's reach; not measured).
+/// How far from the centre the Armada II family takes a craft in, beyond its `tooCloseToTurn`
+/// (the gate's reach; not measured).
 const GATE_REACH: i32 = 75;
+/// An Armada I attacker plans a way to its target only when the target is farther than this, and
+/// has moved more than [`CHASE_MOVED`] since the last plan (read from the executable, static).
+const CHASE_FAR: i32 = 600;
+const CHASE_MOVED: i32 = 500;
 
 /// The least step, in units, between craft set down at one gate (STA64's own choice, not
 /// measured); a craft's step is twice its body radius, not less than this.
@@ -85,7 +87,18 @@ impl Sim {
     /// The map's partners (`MapDef::wormhole_links`) over the creation-order pairing; `placed` is
     /// the entity each map object became.
     pub(crate) fn link_map_wormholes(&mut self, links: &[sta_content::WormholeLink], placed: &[Option<EntityId>]) {
-        let at = |i: u32| placed.get(i as usize).copied().flatten();
+        if links.is_empty() { return; }
+        let Some(db) = self.content.as_deref() else { return };
+        let family = db.profile().is_armada2();
+        let units = &self.units;
+        let at = |i: u32| placed.get(i as usize).copied().flatten().filter(|&id| {
+            units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0 == WORMHOLE_CLASS)
+        });
+        if family {
+            for id in links.iter().flat_map(|l| [Some(l.gate), l.partner]).flatten().filter_map(at) {
+                self.wormhole_links.track(id);
+            }
+        }
         for l in links {
             let Some(gate) = at(l.gate) else { continue };
             let partner = match l.partner {
@@ -99,37 +112,123 @@ impl Sim {
         }
     }
 
-    /// `Edit::Wormhole`: false for an entity that is not an Armada I gate.
+    /// `Edit::Wormhole`: scripted links also accept authored or spawned Armada II gates.
     pub(crate) fn edit_wormhole(&mut self, e: crate::command::WormholeEdit) -> bool {
         use crate::command::WormholeEdit;
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         match e {
-            WormholeEdit::Link(a, b) => self.wormhole_links.link(a, b),
-            WormholeEdit::Team(gate, team) => self.wormhole_links.set_owner(gate, team),
+            WormholeEdit::Link(a, b) if a1 => self.wormhole_links.link(a, b),
+            WormholeEdit::Link(a, b) => self.relink_a2_wormholes(a, b),
+            WormholeEdit::Team(gate, team) => {
+                if !a1 {
+                    if !self.is_live_a2_gate(gate) { return false; }
+                    self.seed_a2_gate_links();
+                    self.wormhole_links.track(gate);
+                }
+                self.wormhole_links.set_owner(gate, team)
+            }
             WormholeEdit::Travel(team, on) => {
                 self.wormhole_links.set_travel(team, on);
                 true
+            }
+            WormholeEdit::DeleteOnTransport(gate, on) => {
+                if !self.is_live_a2_gate(gate) { return false; }
+                self.wormhole_links.set_delete_on_transport(gate, on);
+                true
+            }
+            WormholeEdit::ExpireOnClose(gate) => {
+                if !self.is_live_a2_gate(gate) { return false; }
+                self.wormhole_links.set_expire_on_close(gate);
+                true
+            }
+            WormholeEdit::Stuff(gate, craft) => self.stuff_a2_wormhole(gate, craft),
+        }
+    }
+
+    fn stuff_a2_wormhole(&mut self, gate: EntityId, craft: EntityId) -> bool {
+        use crate::command::{Command, CommandKind, Order};
+        if !self.is_live_a2_gate(gate) || self.wormhole_transit.in_transit(craft) { return false; }
+        let Some(ship) = self.units.get(craft).filter(|u| u.kind == crate::world::EntityKind::Craft
+            && !u.flags.contains(UnitFlags::DYING)) else { return false };
+        let origin = ship.pos;
+        self.apply(&Command { player: sta_core::PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::Stop { units: vec![craft] }) });
+        let Some(ship) = self.units.get_mut(craft) else { return false };
+        let off_map = Fixed::from_int(-10000);
+        ship.pos = Vec3 { x: off_map, y: Fixed::ZERO, z: off_map };
+        ship.target = None;
+        ship.speed = Fixed::ZERO;
+        ship.omega = Fixed::ZERO;
+        self.wormhole_transit.stuffed.push(StuffedCraft { gate, craft, origin });
+        true
+    }
+
+    pub(crate) fn is_a2_gate(&self, id: EntityId) -> bool {
+        self.content.as_deref().is_some_and(|db| {
+            db.profile().is_armada2() && !db.features().a1_compat
+                && self.units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| def.class.0 == WORMHOLE_CLASS)
+        })
+    }
+
+    fn is_live_a2_gate(&self, id: EntityId) -> bool {
+        self.is_a2_gate(id) && self.units.get(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING))
+    }
+
+    fn relink_a2_wormholes(&mut self, a: EntityId, b: EntityId) -> bool {
+        if !self.is_live_a2_gate(a) || !self.is_live_a2_gate(b) { return false; }
+        self.seed_a2_gate_links();
+        self.wormhole_links.track(a);
+        self.wormhole_links.track(b);
+        self.wormhole_links.relink_a2(a, b)
+    }
+
+    fn seed_a2_gate_links(&mut self) {
+        if self.wormhole_links.gates().next().is_none() {
+            // Keep the pair inferred from a legacy map before inserting explicit links.
+            // Temporary transwarp gates keep their own lifecycle.
+            let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
+            for (gate, partner) in self.gate_pairs().into_iter().filter(|(gate, partner)| {
+                gate != partner && !temporary.contains(gate) && !temporary.contains(partner)
+            }) {
+                self.wormhole_links.track(gate);
+                self.wormhole_links.track(partner);
+                self.wormhole_links.set_partner(gate, Some(partner));
             }
         }
     }
 
     /// Live gates in id order, each with its partner, as `(gate, partner)`: Armada I gates by
-    /// their links (an unpaired gate is its own partner); the Armada II family pairs exactly two
-    /// map gates; nothing else does.
-    fn gate_pairs(&self) -> Vec<(EntityId, EntityId)> {
+    /// their links (an unpaired gate is its own partner). Armada II uses map
+    /// links when present and the two-gate fallback otherwise.
+    pub(crate) fn gate_pairs(&self) -> Vec<(EntityId, EntityId)> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let a1 = db.features().a1_compat;
-        let family = matches!(db.profile(), Profile::Fo4 | Profile::Fo3 | Profile::Sta2Classic);
+        let family = db.profile().is_armada2();
         if !a1 && !family {
             return Vec::new();
         }
         let temporary = &self.specials.a2.federation;
-        let mut pairs: Vec<_> = temporary.gate_pairs(self.tick).collect();
+        let mut pairs: Vec<_> = temporary.gate_pairs(self.clock).collect();
         let live = |id: EntityId| self.units.get(id).is_some_and(|e| !e.flags.contains(UnitFlags::DYING));
+        let with_delete_exits = |mut pairs: Vec<(EntityId, EntityId)>| {
+            // An explicitly approached entrance can consume a craft even without a partner.
+            for gate in self.wormhole_links.delete_gates().filter(|&gate| live(gate)) {
+                if !pairs.iter().any(|&(from, _)| from == gate) { pairs.push((gate, gate)); }
+            }
+            pairs.sort_unstable();
+            pairs
+        };
         if a1 {
             // A gate with no live partner sends a craft out of itself (measured on the original).
             pairs.extend(self.wormhole_links.gates().filter(|&(gate, _)| live(gate)).map(|(gate, g)| (gate, g.partner.filter(|&p| live(p)).unwrap_or(gate))));
             pairs.sort_unstable();
             return pairs;
+        }
+        if self.wormhole_links.gates().next().is_some() {
+            pairs.extend(self.wormhole_links.gates().filter_map(|(gate, row)| {
+                let partner = row.partner?;
+                (live(gate) && live(partner)).then_some((gate, partner))
+            }));
+            return with_delete_exits(pairs);
         }
         let gates: Vec<EntityId> = self
             .units
@@ -144,11 +243,10 @@ impl Sim {
         // Armada II family: exactly two map gates are a pair; any other number is not paired
         // until LUA-33 carries the partner pointers.
         if gates.len() != 2 {
-            return pairs;
+            return with_delete_exits(pairs);
         }
         pairs.extend([(gates[0], gates[1]), (gates[1], gates[0])]);
-        pairs.sort_unstable();
-        pairs
+        with_delete_exits(pairs)
     }
 
     /// True when `dest` lies within `ON_GATE` of any paired wormhole gate.
@@ -161,23 +259,25 @@ impl Sim {
 
     /// Craft flying their last leg onto a paired gate: `(craft, gate, partner)`. Asked before
     /// the tick's routing and movement, while the target is still the ordered one.
-    pub(crate) fn wormhole_goers(&self) -> Vec<(EntityId, EntityId, EntityId)> {
-        let pairs = self.gate_pairs();
+    pub(crate) fn wormhole_goers(&self, pairs: &[(EntityId, EntityId)]) -> Vec<(EntityId, EntityId, EntityId)> {
         if pairs.is_empty() {
             return Vec::new();
         }
         let on_gate = Fixed::from_int(ON_GATE);
+        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         let mut out = Vec::new();
         for e in self.units.iter() {
             if e.kind != crate::world::EntityKind::Craft || e.flags.contains(UnitFlags::DYING) {
                 continue;
             }
-            if self.movement.course(e.id).is_some_and(|c| !c.waypoints.is_empty()) {
+            if self.movement.course(e.id).is_some_and(|c| !c.waypoints.is_empty()) || self.wormhole_transit.in_transit(e.id) {
                 continue;
             }
             let Some(goal) = e.target else { continue };
-            for &(gate, partner) in &pairs {
-                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate) {
+            for &(gate, partner) in pairs {
+                if self.units.get(gate).is_some_and(|g| flat_distance(g.pos, goal) <= on_gate)
+                    && (a1 || self.wormhole_links.owner_allows(gate, e.owner))
+                {
                     out.push((e.id, gate, partner));
                     break;
                 }
@@ -186,26 +286,51 @@ impl Sim {
         out
     }
 
-    /// Move each goer that has reached its gate to the gate's partner.
-    pub(crate) fn step_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)]) {
+    pub(crate) fn stock_a2_wormholes(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic && !db.features().a1_compat)
+    }
+
+    /// Move craft along stock gate splines or use the existing transwarp exit.
+    pub(crate) fn step_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], pairs: &[(EntityId, EntityId)]) {
+        if self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
+            self.join_wormholes(goers, false);
+            self.step_transits(pairs, false);
+            self.step_gates();
+            return;
+        }
+        let stock_a2 = self.stock_a2_wormholes();
+        let special: BTreeSet<_> = self.wormhole_links.expiring_gates().chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
+        if stock_a2 || !special.is_empty() || !self.wormhole_transit.is_empty() {
+            if pairs.is_empty() && self.wormhole_transit.is_empty() { return; }
+            let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
+            let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| special.contains(gate) || special.contains(partner))
+                .flat_map(|&(gate, partner)| [gate, partner]).collect();
+            let normal = |gate: EntityId| (stock_a2 && !temporary.contains(&gate)) || scripted.contains(&gate);
+            let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
+            self.join_wormholes(&stock, true);
+            self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
+            self.step_transits(pairs, true);
+            self.step_stuffed_craft(pairs);
+            self.step_ring_exits(&transwarp);
+        } else {
+            self.step_ring_exits(goers);
+        }
+    }
+
+    fn step_ring_exits(&mut self, goers: &[(EntityId, EntityId, EntityId)]) {
         let reach = Fixed::from_int(GATE_REACH);
-        let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
-        let out = if a1 { reach } else { Fixed::ZERO };
         for &(id, gate, partner) in goers {
             let (Some(g), Some(p)) = (self.units.get(gate), self.units.get(partner)) else { continue };
             let (gate_pos, exit) = (g.pos, p.pos);
-            let ahead = p.heading;
             let Some(u) = self.units.get(id) else { continue };
             if u.flags.contains(UnitFlags::DYING) || flat_distance(u.pos, gate_pos) > u.stats.too_close_to_turn + reach {
                 continue;
             }
-            let mut to = Vec3 { x: exit.x + ahead.0 * out, y: exit.y, z: exit.z + ahead.1 * out };
-            if !a1 {
-                match self.free_exit_spot(id, exit) {
-                    Some(spot) => to = spot,
-                    None => continue,
-                }
+            if self.wormhole_links.deletes_on_transport(gate) {
+                self.despawn_removed(id);
+                continue;
             }
+            let Some(to) = self.free_exit_spot(id, exit, None) else { continue };
             if let Some(u) = self.units.get_mut(id) {
                 u.pos = to;
                 u.target = None;
@@ -213,25 +338,502 @@ impl Sim {
                 u.omega = Fixed::ZERO;
             }
             self.movement.clear_waypoints(id);
+            if let Some(post) = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post)
+                && let Some(owner) = self.units.get(id).map(|ship| ship.owner)
+            {
+                self.resume_wormhole_order(id, owner, post);
+            }
         }
     }
 
-    /// The nearest free spot beside `centre` for `id` to be set down, never `centre` itself: the
-    /// first of eight directions per ring, rings one step apart (the original queues craft out one
-    /// at a time; STA64 sets each down at once, so a craft that finds the mouth held stands beside
-    /// it). Free is no other craft within the step and inside the map bounds. `None` when no
-    /// candidate qualifies.
-    fn free_exit_spot(&self, id: EntityId, centre: Vec3) -> Option<Vec3> {
-        let radius2 = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def) * Fixed::from_int(2));
-        let step = radius2.max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP));
+    /// The transit keys of `gate`'s definition.
+    fn gate_params(&self, gate: EntityId) -> GateParams {
+        GateParams::of(
+            self.content.as_deref().and_then(|db| self.units.get(gate).and_then(|g| db.unit(g.def))),
+            self.stock_a2_wormholes(),
+        )
+    }
+
+    /// `gate`'s centre for a craft flying at `plane`: under the plane by the gate's depth, and by
+    /// half the combat area's height for a gate that hangs below it (the craft plane is the
+    /// area's middle).
+    fn gate_centre(&self, gate: EntityId, plane: Fixed) -> Option<Vec3> {
+        let g = self.units.get(gate)?;
+        let params = self.gate_params(gate);
+        let area = self.content.as_deref().map(|db| db.rules().a1_combat_area()).unwrap_or_default();
+        let under = if params.below_area { (area.ceiling - area.floor) / Fixed::from_int(2) } else { Fixed::ZERO };
+        Some(Vec3 { x: g.pos.x, y: plane - under - params.depth, z: g.pos.z })
+    }
+
+    /// Whether `id` turns in yaw only along a wormhole spline (`borgPhysics`).
+    pub(super) fn stays_level(&self, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def)).is_some_and(|d| d.a1_borg.is_some())
+    }
+
+    /// Goers within their arrival tolerance of the entry point join its queue.
+    /// A craft that stops flying toward its gate drops the carried order.
+    fn join_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], a2: bool) {
+        let out = Fixed::from_int(transit::ENTRY_OUT);
+        for &(id, gate, _) in goers {
+            let Some(g) = self.units.get(gate) else { continue };
+            let Some(u) = self.units.get(id) else { continue };
+            let radius = self.full_radius(u.def);
+            let reach = if a2 { (self.full_radius(g.def) + radius) * Fixed::from_int(2) } else { out };
+            if u.flags.contains(UnitFlags::DYING) || (a2 && !u.mobile())
+                || flat_distance(u.pos, g.pos) > u.stats.too_close_to_turn + reach
+            {
+                continue;
+            }
+            let (from, heading, plane) = (u.pos, u.heading, u.pos.y);
+            let centre = if a2 { g.pos } else { self.gate_centre(gate, plane).expect("live gate") };
+            let post = self.wormhole_transit.pending.remove(&id).filter(|p| p.gate == gate).and_then(|p| p.post);
+            let spline = if a2 { Spline::a2_entry(from, heading, centre, radius) } else { Spline::entry(from, heading, centre) };
+            self.wormhole_transit.transits.insert(id, Transit { gate, phase: Phase::Entering, t: Fixed::ZERO, spline, centre, heading, plane, post });
+            if let Some(u) = self.units.get_mut(id) {
+                u.target = None;
+                u.speed = Fixed::ZERO;
+                u.omega = Fixed::ZERO;
+            }
+            self.movement.clear_waypoints(id);
+            if a2 {
+                self.approach_warp.remove(id);
+            }
+        }
+        if self.wormhole_transit.pending.is_empty() { return; }
+        let flying: Vec<(EntityId, EntityId)> = goers.iter().map(|&(id, gate, _)| (id, gate)).collect();
+        self.wormhole_transit.pending.retain(|&id, p| flying.contains(&(id, p.gate)));
+    }
+
+    /// Advance every craft in a queue along its spline; transport at the end of the
+    /// entry spline, the carried order resumed at the end of the exit spline.
+    fn step_transits(&mut self, pairs: &[(EntityId, EntityId)], a2: bool) {
+        if self.wormhole_transit.transits.is_empty() {
+            return;
+        }
+        let partner_of = |gate: EntityId| pairs.iter().find(|p| p.0 == gate).map(|p| p.1);
+        let ids: Vec<EntityId> = self.wormhole_transit.transits.keys().copied().collect();
+        let mut carried = Vec::new();
+        for id in ids {
+            let Some(mut tr) = self.wormhole_transit.transits.get(&id).copied() else { continue };
+            let Some(u) = self.units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)) else {
+                self.wormhole_transit.transits.remove(&id);
+                continue;
+            };
+            let (pos, top) = (u.pos, u.stats.max_speed);
+            // If its gate disappeared, release the ship and put it back at flight height.
+            let partner = if tr.phase == Phase::Entering { partner_of(tr.gate) } else {
+                self.units.get(tr.gate).filter(|g| !g.flags.contains(UnitFlags::DYING)).map(|g| g.id)
+            };
+            let Some(partner) = partner else {
+                self.wormhole_transit.transits.remove(&id);
+                if let Some(u) = self.units.get_mut(id) {
+                    u.pos.y = tr.plane;
+                }
+                continue;
+            };
+            let params = self.gate_params(tr.gate);
+            let speed = top * params.speed_factor(transit::distance(pos, tr.centre));
+            let along = transit::length(tr.spline.tangent(tr.t)).max(Fixed::ONE);
+            let hz = Fixed::from_int(sta_core::TICK_HZ as i32);
+            let progress = speed / hz / along;
+            let progress = if a2 && progress == Fixed::ZERO { (Fixed::ONE / Fixed::from_int(5)) / hz } else { progress };
+            tr.t = tr.t + progress;
+            let mut done = None;
+            let (to, facing) = if tr.t < Fixed::ONE {
+                let tangent = tr.spline.tangent(tr.t);
+                let facing = if tangent.x == Fixed::ZERO && tangent.z == Fixed::ZERO { None } else { Some(crate::world::unit_heading((tangent.x, tangent.z))) };
+                (tr.spline.at(tr.t), facing)
+            } else if tr.phase == Phase::Entering {
+                if a2 && self.wormhole_links.deletes_on_transport(tr.gate) {
+                    self.despawn_removed(id);
+                    continue;
+                }
+                // Transport: at the partner's centre in one tick, into its exit queue.
+                let front = tr.spline.arrival_front(self.stays_level(id));
+                let heading = if front.x == Fixed::ZERO && front.z == Fixed::ZERO { tr.heading } else { crate::world::unit_heading((front.x, front.z)) };
+                let (centre, spline, heading) = if a2 {
+                    let Some(exit) = self.stock_a2_exit(id, partner, tr.plane, heading) else { continue };
+                    exit
+                } else {
+                    let Some(centre) = self.gate_centre(partner, tr.plane) else { continue };
+                    carried.push((id, tr.gate, partner));
+                    (centre, Spline::exit(centre, front, tr.plane), heading)
+                };
+                self.events.push(crate::SimEvent::WormholeTransported { craft: id, from: tr.gate, to: partner });
+                tr = Transit { gate: partner, phase: Phase::Exiting, t: Fixed::ZERO, spline, centre, heading, ..tr };
+                (centre, None)
+            } else {
+                done = Some(tr.post);
+                (tr.spline.p1, Some(tr.heading))
+            };
+            if done.is_some() {
+                self.wormhole_transit.transits.remove(&id);
+            } else {
+                self.wormhole_transit.transits.insert(id, tr);
+            }
+            let Some(u) = self.units.get_mut(id) else { continue };
+            u.pos = to;
+            if let Some(h) = facing {
+                u.heading = h;
+            }
+            u.speed = Fixed::ZERO;
+            u.omega = Fixed::ZERO;
+            let (owner, idle) = (u.owner, u.target.is_none());
+            if let Some(Some(post)) = done
+                && idle
+            {
+                self.resume_wormhole_order(id, owner, post);
+            }
+        }
+        for (craft, gate, partner) in carried {
+            self.chase_through(craft, gate, partner);
+        }
+    }
+
+    fn resume_wormhole_order(&mut self, ship: EntityId, owner: sta_core::PlayerId, post: Post) {
+        use crate::command::{Command, CommandKind, Order};
+        let order = match post {
+            Post::Follow(ward) => Order::Guard { units: vec![ship], ward },
+            Post::Attack(target) => Order::Attack { units: vec![ship], target },
+            Post::Move(to) => Order::move_to(vec![ship], to, false),
+        };
+        self.apply_command(&Command { player: owner, seq: 0, kind: CommandKind::Order(order) });
+    }
+
+    /// Armada I: open a closed gate whose entry queue has a craft, close an open one when both
+    /// ends' queues are empty (each with its partner), and move every opening or closing scale.
+    fn step_gates(&mut self) {
+        let pairs: Vec<(EntityId, EntityId)> = self.wormhole_links.gates().filter(|&(g, _)| self.units.contains(g)).map(|(g, l)| (g, l.partner.filter(|&p| self.units.contains(p)).unwrap_or(g))).collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let queued = |gate: EntityId, phase: Option<Phase>| self.wormhole_transit.transits.values().any(|t| t.gate == gate && phase.is_none_or(|p| t.phase == p));
+        let entering: Vec<bool> = pairs.iter().map(|&(g, _)| queued(g, Some(Phase::Entering))).collect();
+        let busy = |gate: EntityId| queued(gate, None);
+        let busy: Vec<(bool, bool)> = pairs.iter().map(|&(g, p)| (busy(g), busy(p))).collect();
+        let params: Vec<GateParams> = pairs.iter().map(|&(g, _)| self.gate_params(g)).collect();
+        for (&(g, _), p) in pairs.iter().zip(&params) {
+            self.wormhole_transit.gates.entry(g).or_insert(GateAnim { state: GateState::Closed, scale: p.closed });
+        }
+        for (i, &(g, p)) in pairs.iter().enumerate() {
+            let state = self.wormhole_transit.gates[&g].state;
+            let next = match state {
+                GateState::Closed if entering[i] => Some(GateState::Opening),
+                GateState::Open if !busy[i].0 && !busy[i].1 => Some(GateState::Closing),
+                _ => None,
+            };
+            let Some(next) = next else { continue };
+            for end in [g, p] {
+                if let Some(a) = self.wormhole_transit.gates.get_mut(&end) {
+                    a.state = next;
+                }
+            }
+            self.events.push(if next == GateState::Opening { crate::SimEvent::WormholeOpening { gate: g } } else { crate::SimEvent::WormholeClosing { gate: g } });
+        }
+        self.advance_gate_scales(pairs.iter().zip(&params).map(|(&(g, _), &p)| (g, p)));
+    }
+
+    /// For Armada II, an arriving craft can keep a destination open even when
+    /// the destination's authored link points elsewhere or is empty.
+    fn step_stock_a2_gates(&mut self, pairs: impl Iterator<Item = (EntityId, EntityId)>) {
+        let occupied: BTreeSet<_> = self.wormhole_transit.transits.values().map(|t| t.gate)
+            .chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
+        let mut open = occupied.clone();
+        let mut gates: BTreeMap<_, _> = self.wormhole_transit.gates.keys()
+            .filter(|&&gate| self.units.contains(gate))
+            .map(|&gate| (gate, self.gate_params(gate))).collect();
+        for row in &self.wormhole_transit.stuffed {
+            gates.entry(row.gate).or_insert_with(|| self.gate_params(row.gate));
+        }
+        for (gate, partner) in pairs {
+            gates.entry(gate).or_insert_with(|| self.gate_params(gate));
+            gates.entry(partner).or_insert_with(|| self.gate_params(partner));
+            if occupied.contains(&gate) || occupied.contains(&partner) {
+                open.extend([gate, partner]);
+            }
+        }
+        for (&gate, params) in &gates {
+            let anim = self.wormhole_transit.gates.entry(gate).or_insert(GateAnim { state: GateState::Closed, scale: params.closed });
+            let busy = open.contains(&gate);
+            match anim.state {
+                GateState::Closed if busy => {
+                    anim.state = GateState::Opening;
+                    self.events.push(crate::SimEvent::WormholeOpening { gate });
+                }
+                GateState::Open if !busy => {
+                    anim.state = GateState::Closing;
+                    self.events.push(crate::SimEvent::WormholeClosing { gate });
+                }
+                _ => {}
+            }
+        }
+        self.advance_gate_scales(gates);
+    }
+
+    fn step_stuffed_craft(&mut self, pairs: &[(EntityId, EntityId)]) {
+        if self.wormhole_transit.stuffed.is_empty() { return; }
+        let mut busy: BTreeSet<_> = self.wormhole_transit.transits.values().map(|t| t.gate).collect();
+        let mut waiting = Vec::new();
+        for row in std::mem::take(&mut self.wormhole_transit.stuffed) {
+            let Some(ship) = self.units.get(row.craft).filter(|u| !u.flags.contains(UnitFlags::DYING)) else { continue };
+            let empty = !pairs.iter().any(|&(a, b)| a == row.gate && busy.contains(&b))
+                && busy.insert(row.gate);
+            let open = self.wormhole_transit.gates.get(&row.gate).is_some_and(|gate| gate.state == GateState::Open);
+            let plane = row.origin.y;
+            let exit = (empty && open).then(|| self.stock_a2_exit(row.craft, row.gate, plane, ship.heading)).flatten();
+            let Some((centre, spline, heading)) = exit else {
+                waiting.push(row);
+                continue;
+            };
+            let unit = self.units.get_mut(row.craft).expect("live craft");
+            unit.pos = centre;
+            self.wormhole_transit.transits.insert(row.craft, Transit {
+                gate: row.gate, phase: Phase::Exiting, t: Fixed::ZERO, spline, centre, heading, plane, post: None,
+            });
+        }
+        self.wormhole_transit.stuffed = waiting;
+    }
+
+    fn advance_gate_scales(&mut self, gates: impl IntoIterator<Item = (EntityId, GateParams)>) {
+        let mut expired = Vec::new();
+        for (gate, p) in gates {
+            let Some(a) = self.wormhole_transit.gates.get_mut(&gate) else { continue };
+            // Rounded up so the scale arrives within AnimationTime.
+            let step = |closed| (p.open - closed).abs() / p.animation_ticks + Fixed::from_bits(1);
+            let toward = |from: Fixed, to: Fixed, by: Fixed| if from < to { (from + by).min(to) } else { (from - by).max(to) };
+            match a.state {
+                GateState::Opening => {
+                    a.scale = toward(a.scale, p.open, step(p.closed));
+                    if a.scale == p.open {
+                        a.state = GateState::Open;
+                    }
+                }
+                GateState::Closing => {
+                    let expires = self.wormhole_links.expires_on_close(gate);
+                    let closed = if expires { Fixed::ZERO } else { p.closed };
+                    a.scale = toward(a.scale, closed, step(closed));
+                    if a.scale == closed {
+                        a.state = GateState::Closed;
+                        if expires { expired.push(gate); }
+                    }
+                }
+                GateState::Open | GateState::Closed => {}
+            }
+        }
+        for gate in expired {
+            self.despawn_removed(gate);
+        }
+    }
+
+    /// Armada II exits start in the partner's mouth and end at a clear point
+    /// near the arrival heading. Reserve ends for ships already going out.
+    fn stock_a2_exit(&self, id: EntityId, partner: EntityId, plane: Fixed, heading: (Fixed, Fixed)) -> Option<(Vec3, Spline, (Fixed, Fixed))> {
+        let centre = self.units.get(partner)?.pos;
+        let radius = self.full_radius(self.units.get(id)?.def);
+        let tangent = self.gate_params(partner).scale_range.max(radius) + radius;
+        let dist = tangent * Fixed::from_int(2);
+        let on_plane = Vec3 { y: plane, ..centre };
+        let ahead = Vec3 { x: centre.x + heading.0 * dist, z: centre.z + heading.1 * dist, ..on_plane };
+        let to = self.free_exit_spot(id, on_plane, Some(ahead))?;
+        let heading = crate::world::unit_heading((to.x - centre.x, to.z - centre.z));
+        Some((centre, Spline::a2_exit(centre, to, heading, tangent, radius), heading))
+    }
+
+    /// Armada I: send `id` through `gate`, carrying `post` (its order replaced by a move onto the
+    /// gate's centre).
+    fn go_through(&mut self, id: EntityId, gate: EntityId, post: Post) {
+        let Some(owner) = self.units.get(id).map(|u| u.owner) else { return };
+        let Some(g) = self.units.get(gate).map(|g| g.pos) else { return };
+        self.weapons.stop_attack(&self.units, owner, &[id]);
+        self.clear_scripted(owner, &[id]);
+        self.leave_group(id);
+        self.movement.clear_waypoints(id);
+        if let Some(u) = self.units.get_mut(id) {
+            u.target = Some(Vec3 { x: g.x, y: u.pos.y, z: g.z });
+        }
+        self.wormhole_transit.pending.insert(id, Pending { gate, post: Some(post) });
+    }
+
+    /// Armada I: followers (guards) whose leader goes into a gate take the same gate, whatever
+    /// the travel switch. Asked before the tick's goers.
+    pub(crate) fn follow_into_wormholes(&mut self) {
+        if !self.content.as_deref().is_some_and(|db| db.features().a1_compat) || self.wormhole_links.is_empty() {
+            return;
+        }
+        let guards = self.scripted.guards();
+        if guards.is_empty() {
+            return;
+        }
+        let goers = self.wormhole_goers(&self.gate_pairs());
+        let leader_gate = |ward: EntityId| self.wormhole_transit.going_into(ward).or_else(|| goers.iter().find(|g| g.0 == ward).map(|g| g.1));
+        let follow: Vec<(EntityId, EntityId, EntityId)> = guards.into_iter().filter_map(|(id, ward)| leader_gate(ward).map(|gate| (id, gate, ward))).collect();
+        for (id, gate, ward) in follow {
+            self.go_through(id, gate, Post::Follow(ward));
+        }
+    }
+
+    /// The pair `(gate, partner)` whose way from `from` to `to` (hop costing nothing) is the
+    /// shortest, when shorter than the straight line.
+    fn shorter_through(&self, from: Vec3, to: Vec3, permits_entry: impl Fn(EntityId) -> bool) -> Option<(EntityId, EntityId)> {
+        let straight = flat_distance(from, to);
+        self.gate_pairs()
+            .into_iter()
+            .filter(|&(g, p)| g != p && permits_entry(g))
+            .filter_map(|(g, p)| Some(((g, p), flat_distance(from, self.units.get(g)?.pos) + flat_distance(self.units.get(p)?.pos, to))))
+            .filter(|&(_, via)| via < straight)
+            .min_by_key(|&(pair, via)| (via, pair))
+            .map(|(pair, _)| pair)
+    }
+
+    /// Whether `team`'s travel switch lets its craft plan a way through gates.
+    fn may_route_through(&self, team: sta_core::PlayerId) -> bool {
+        self.wormhole_links.travel_on(team)
+    }
+
+    /// Armada I: `craft` came out of `partner` after entering `gate`. Its attackers whose team may
+    /// route through gates, far from it and with the way through shorter, go through after it.
+    fn chase_through(&mut self, craft: EntityId, gate: EntityId, partner: EntityId) {
+        let (Some(target), Some(g), Some(p)) = (self.units.get(craft).map(|u| u.pos), self.units.get(gate).map(|u| u.pos), self.units.get(partner).map(|u| u.pos)) else { return };
+        if flat_distance(g, p) <= Fixed::from_int(CHASE_MOVED) {
+            return;
+        }
+        for id in self.weapons.attackers_of(craft) {
+            let Some(a) = self.units.get(id).filter(|a| a.kind == crate::world::EntityKind::Craft) else { continue };
+            if !self.may_route_through(a.owner) || self.wormhole_transit.in_transit(id) || flat_distance(a.pos, target) <= Fixed::from_int(CHASE_FAR) {
+                continue;
+            }
+            if self.shorter_through(a.pos, target, |_| true).is_some_and(|pair| pair == (gate, partner)) {
+                self.go_through(id, gate, Post::Attack(craft));
+            }
+        }
+    }
+
+    /// After an accepted order: the ordered craft drop the order they carried through a gate;
+    /// a plain move of a team that may route through gates goes through a pair when
+    /// that way is shorter.
+    pub(crate) fn wormholes_after_order(&mut self, player: sta_core::PlayerId, order: &crate::command::Order) {
+        use crate::command::Order;
+        if self.wormhole_transit.is_empty() && self.wormhole_links.is_empty() {
+            return;
+        }
+        let units: &[EntityId] = match order {
+            Order::Move { units, .. }
+            | Order::MoveWarp { units, .. }
+            | Order::Stop { units }
+            | Order::StandDown { units }
+            | Order::Attack { units, .. }
+            | Order::Mine { units, .. }
+            | Order::Patrol { units, .. }
+            | Order::SearchAndDestroy { units }
+            | Order::Scout { units }
+            | Order::AttackAny { units }
+            | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
+            | Order::Guard { units, .. }
+            | Order::Colonize { units, .. }
+            | Order::Transport { units, .. }
+            | Order::Repair { units, .. }
+            | Order::Decommission { units, .. }
+            | Order::Trade { units, .. } => units,
+            Order::Build { builder, .. } => std::slice::from_ref(builder),
+            _ => return,
+        };
+        let ordered: Vec<EntityId> = units.iter().copied().filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player)).collect();
+        for &id in &ordered {
+            self.wormhole_transit.drop_post(id);
+        }
+        let Order::Move { to, queue: false, .. } = order else { return };
+        let Some(db) = self.content.as_deref() else { return };
+        let a1 = db.features().a1_compat;
+        if (!a1 && !db.profile().is_armada2()) || self.is_gate_destination(*to) {
+            return;
+        }
+        for id in ordered {
+            let Some(u) = self.units.get(id).filter(|u| u.kind == crate::world::EntityKind::Craft && u.target.is_some()) else { continue };
+            if !self.may_route_through(u.owner) || self.wormhole_transit.in_transit(id) {
+                continue;
+            }
+            let can_enter = |gate| a1 || (u.mobile() && self.wormhole_links.owner_allows(gate, u.owner));
+            if let Some((gate, _)) = self.shorter_through(u.pos, *to, can_enter) {
+                self.go_through(id, gate, Post::Move(*to));
+            }
+        }
+    }
+
+    pub(crate) fn remove_wormhole_actor(&mut self, id: EntityId) {
+        self.wormhole_transit.removed(id);
+        self.wormhole_transit.stuffed.retain(|row| {
+            if row.craft == id { return false; }
+            if row.gate != id { return true; }
+            if let Some(ship) = self.units.get_mut(row.craft) {
+                ship.pos = row.origin;
+            }
+            false
+        });
+        self.wormhole_transit.pending.retain(|_, pending| pending.gate != id);
+        self.wormhole_transit.transits.retain(|&ship, tr| {
+            if tr.gate != id { return true; }
+            if let Some(u) = self.units.get_mut(ship) {
+                u.pos.y = tr.plane;
+            }
+            false
+        });
+    }
+
+    /// Stock gate scales and craft in a queue, for the view.
+    pub(crate) fn wormhole_view(&self) -> (Vec<crate::view::GateRow>, Vec<crate::view::TransitRow>) {
+        if self.wormhole_transit.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let gates = self.wormhole_transit.gates.iter().map(|(&id, a)| crate::view::GateRow { id, state: a.state, scale: a.scale }).collect();
+        let transits = self
+            .wormhole_transit
+            .transits
+            .iter()
+            .filter_map(|(&id, t)| {
+                let u = self.units.get(id)?;
+                let tangent = t.spline.tangent(t.t.min(Fixed::ONE));
+                let len = transit::length(tangent);
+                let pitch = if len == Fixed::ZERO || self.stays_level(id) { Fixed::ZERO } else { tangent.y / len };
+                let stretch = self.gate_params(t.gate).stretch(transit::distance(u.pos, t.centre));
+                Some(crate::view::TransitRow { id, gate: t.gate, phase: t.phase, stretch, pitch })
+            })
+            .collect();
+        (gates, transits)
+    }
+
+    /// Pick a free endpoint for a stock exit spline or a ring exit.
+    /// When the preferred point is blocked, try eight directions per ring.
+    fn free_exit_spot(&self, id: EntityId, centre: Vec3, preferred: Option<Vec3>) -> Option<Vec3> {
+        let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.body_radius(u.def));
+        let step = (radius * Fixed::from_int(2)).max(Fixed::from_int(MIN_SPACING)).min(Fixed::from_int(MAX_RING_STEP));
         // Unit vectors of eight directions, in thousandths.
         const DIRS: [(i32, i32); 8] = [(1000, 0), (707, 707), (0, 1000), (-707, 707), (-1000, 0), (-707, -707), (0, -1000), (707, -707)];
         let inside = |p: Vec3| self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z);
-        let held = |p: Vec3| {
-            self.units
-                .iter()
-                .any(|o| o.id != id && o.kind == crate::world::EntityKind::Craft && !o.flags.contains(UnitFlags::DYING) && flat_distance(o.pos, p) < step)
+        let free = |p| {
+            use crate::world::EntityKind;
+            inside(p) && !self.units.iter().any(|o| {
+                if o.id == id || o.flags.contains(UnitFlags::DYING) { return false; }
+                if preferred.is_none() {
+                    return o.kind == EntityKind::Craft && flat_distance(o.pos, p) < step;
+                }
+                let gap = radius + self.body_radius(o.def);
+                match o.kind {
+                    EntityKind::Craft => {
+                        let gap = gap.max(Fixed::from_int(MIN_SPACING));
+                        flat_distance(o.pos, p) < gap
+                            || self.wormhole_transit.transits.get(&o.id).is_some_and(|tr| {
+                                tr.phase == Phase::Exiting && flat_distance(tr.spline.p1, p) < gap
+                            })
+                    }
+                    EntityKind::Station => flat_distance(o.pos, p) < gap,
+                    _ => false,
+                }
+            })
         };
+        if let Some(ahead) = preferred.filter(|&p| flat_distance(p, centre) > Fixed::ZERO && free(p)) {
+            return Some(ahead);
+        }
         for k in 1..=EXIT_SPOTS {
             let (ring, dir) = (Fixed::from_int((k - 1) / 8 + 1), DIRS[((k - 1) % 8) as usize]);
             let p = Vec3 {
@@ -239,7 +841,7 @@ impl Sim {
                 y: centre.y,
                 z: centre.z + Fixed::from_int(dir.1) / Fixed::from_int(1000) * ring * step,
             };
-            if inside(p) && !held(p) {
+            if free(p) {
                 return Some(p);
             }
         }

@@ -23,9 +23,9 @@ pub enum PlanetRole {
 const ROLE_KEY: &str = "STA64_planetRole";
 
 fn default_role(profile: Profile, class: &str) -> Option<PlanetRole> {
-    match (profile, class) {
-        (Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3, "planet_obj") => Some(PlanetRole::Background),
-        (Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3, "planet") => Some(PlanetRole::Producer),
+    match class {
+        "planet_obj" if profile == Profile::Sta1Classic || profile.is_armada2() => Some(PlanetRole::Background),
+        "planet" if profile.is_armada2() => Some(PlanetRole::Producer),
         _ => None,
     }
 }
@@ -68,7 +68,7 @@ pub(crate) fn resolve_crew_gain(
     if role != Some(PlanetRole::Producer) {
         return 0;
     }
-    let fallback = if matches!(profile, Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3) { 10_000 } else { 0 };
+    let fallback = if profile.is_armada2() { 10_000 } else { 0 };
     let Some(raw) = odf.str("maxCrewGain") else { return fallback };
     match raw.trim().parse::<i32>() {
         Ok(value) => value,
@@ -114,7 +114,7 @@ pub(crate) fn resolve_civilian_population_modifier(
     if role != Some(PlanetRole::Producer) {
         return Fixed::ZERO;
     }
-    let fallback = if is_a2_family(profile) { Fixed::ONE } else { Fixed::ZERO };
+    let fallback = if profile.is_armada2() { Fixed::ONE } else { Fixed::ZERO };
     read_fixed(file, odf, "civilianPopulationModifier", warnings).unwrap_or(fallback)
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn resolve_colonizable(
     if role != Some(PlanetRole::Producer) {
         return false;
     }
-    let fallback = is_a2_family(profile);
+    let fallback = profile.is_armada2();
     let Some(raw) = odf.raw("isColonizable") else { return fallback };
     odf.bool("isColonizable").unwrap_or_else(|| {
         warnings.push(Warning::new(
@@ -177,10 +177,6 @@ pub(crate) fn resolve_orbit_time(file: &str, odf: &Odf, class: &str, warnings: &
         return None;
     }
     Some(read_fixed(file, odf, "orbitTime", warnings).map_or(Fixed::ZERO, |t| t.max(Fixed::ZERO)))
-}
-
-fn is_a2_family(profile: Profile) -> bool {
-    matches!(profile, Profile::Sta2Classic | Profile::Fo4 | Profile::Fo3)
 }
 
 /// A finite decimal number (stock files use a trailing `f`), clamped so the

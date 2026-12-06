@@ -454,6 +454,17 @@ impl Groups {
         takeover
     }
 
+    pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
+        let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
+        let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");
+        group.members[index].entity = new;
+        group.members.sort_unstable_by_key(|member| member.entity);
+        if group.leader == old {
+            group.leader = new;
+        }
+        group.recompute_pace(units);
+    }
+
     pub(crate) fn to_rec(&self) -> GroupsRec {
         GroupsRec {
             version: 2,
@@ -490,11 +501,6 @@ impl Groups {
                 .collect(),
         };
         postcard::to_allocvec(&rec).expect("v1 groups serialise")
-    }
-
-    #[cfg(test)]
-    pub(crate) fn to_v2_bytes_len(&self) -> usize {
-        postcard::to_allocvec(&self.to_rec()).expect("v2 groups serialise").len()
     }
 
     /// Upgrade a format-60 `GroupsRecV1` (pre-SIM-77) by giving every member
@@ -1361,6 +1367,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
+            Order::GiftUnits { .. } | Order::GiftResource { .. } => return,
             // Handled by `plan_group_move` before targets are written.
             Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders
@@ -1372,9 +1379,13 @@ impl Sim {
             | Order::Rally { .. }
             | Order::Recrew { .. }
             | Order::Alert { .. }
-            | Order::CancelBuild { .. } => return,
+            | Order::AttackMode { .. }
+            | Order::RecycleResources { .. }
+            | Order::CancelBuild { .. }
+            | Order::StopTransport { .. } => return,
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Attack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
@@ -1382,10 +1393,12 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
             | Order::Repair { units, .. }
+            | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
             Order::Build { builder, .. } => std::slice::from_ref(builder),

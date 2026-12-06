@@ -38,6 +38,9 @@ struct RailUnit {
     /// Full hull; the view shows `[hull, hull]`.
     #[serde(default)]
     hull: Fixed,
+    /// Optional current hull for fixture views of a damaged unit; the maximum stays `hull`.
+    #[serde(default)]
+    hull_now: Option<Fixed>,
     /// Optional `[current, maximum]` crew for fixture views.
     #[serde(default)]
     crew: Option<[Fixed; 2]>,
@@ -74,6 +77,7 @@ struct Rail {
     def: ContentKey,
     owner: PlayerId,
     hull: Fixed,
+    hull_now: Fixed,
     crew: Option<[Fixed; 2]>,
     energy: Option<[Fixed; 2]>,
     points: Vec<RailPoint>,
@@ -124,7 +128,7 @@ impl ScriptedSource {
             if u.rails.windows(2).any(|w| w[0].at >= w[1].at) {
                 return Err(format!("unit {}: rail points must have ascending `at`", u.id.0));
             }
-            rails.push(Rail { id: u.id, def, owner: u.owner, hull: u.hull, crew: u.crew, energy: u.energy, points: u.rails, until: u.until });
+            rails.push(Rail { id: u.id, def, owner: u.owner, hull: u.hull, hull_now: u.hull_now.unwrap_or(u.hull), crew: u.crew, energy: u.energy, points: u.rails, until: u.until });
         }
         rails.sort_by_key(|r| r.id);
         if rails.windows(2).any(|w| w[0].id == w[1].id) {
@@ -137,7 +141,7 @@ impl ScriptedSource {
 
     fn view_at(&self, t: Tick) -> WorldView {
         let units = self.rails.iter().filter_map(|r| r.at(t)).collect();
-        WorldView { tick: t, units, ..WorldView::default() }
+        WorldView { tick: t, clock: t, units, ..WorldView::default() }
     }
 
     fn events_at(&self, t: Tick) -> Vec<SimEvent> {
@@ -147,7 +151,7 @@ impl ScriptedSource {
                 out.push(SimEvent::Spawned { id: r.id });
             }
             if r.until == Some(t) {
-                out.push(SimEvent::Destroyed { id: r.id, by: None });
+                out.push(SimEvent::Destroyed { id: r.id, by: None, cause: crate::Removal::Exploded });
             }
         }
         out.extend(self.events.iter().filter(|e| e.at == t).map(|e| e.event.clone()));
@@ -178,7 +182,7 @@ impl Rail {
             None => (p0.pos, None, Fixed::ZERO),
         };
         let heading = p0.heading.or(travel).unwrap_or((Fixed::ZERO, Fixed::ONE));
-        let hull = [self.hull, self.hull];
+        let hull = [self.hull_now, self.hull];
         Some(UnitView {
             id: self.id,
             def: self.def,
@@ -217,8 +221,8 @@ struct LogFile {
 }
 
 // View logs include the derived PD slots and projected model appearance.
-// Player saves and command replays do not store views. +3 adds the warp rows, +4 the beams in flight, +5 the stretch factor of a warp row, +6 the match option `warp allowed` (`attrs.match_warp_off`), +7 the flown shots (`shot_rows`), +8 the assigned group slot targets (`attrs.group_targets`).
-const VIEW_LOG_REV: u32 = SEAM_REV + 8;
+// Player saves and command replays do not store views. +3 adds the warp rows, +4 the beams in flight, +5 the stretch factor of a warp row, +6 the match option `warp allowed` (`attrs.match_warp_off`), +7 the flown shots (`shot_rows`), +8 the assigned group slot targets (`attrs.group_targets`), +9 the moved and removed nebulae (`region_rows`), +10 the Armada I special statuses (`a1_specials.statuses`), +12 the cause of a removal on `SimEvent::Destroyed` (+11 and +13 are other numbers), +14 the moving asteroid fields (`field_centres`), +15 the active transports (`transport_rows`, #1551).
+const VIEW_LOG_REV: u32 = SEAM_REV + 18;
 
 /// A recorded run, replayed as a [`WorldSource`] that ignores commands.
 /// Past the end it repeats the last view with no events.
@@ -341,7 +345,7 @@ mod tests {
         let fired = SimEvent::Fired { shooter: EntityId(1), weapon: beam, hardpoint: 0, target: Target::Entity(EntityId(2)) };
         assert_eq!(log[1], (30, fired));
         assert!(matches!(log[2], (45, SimEvent::Hit { target: EntityId(2), by: EntityId(1), .. })));
-        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None }));
+        assert_eq!(log[3], (60, SimEvent::Destroyed { id: EntityId(2), by: None, cause: crate::Removal::Exploded }));
         // After its `until` the frigate is gone; the cruiser stands at the end.
         let end = s.view();
         assert!(end.unit(EntityId(2)).is_none());

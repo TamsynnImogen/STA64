@@ -1,0 +1,102 @@
+---
+title: Native features and switches
+description: Engine behaviours that STA64 builds in, and how a mod or a single unit turns them on or off.
+status: partial
+sources:
+  - crates/sta_content/src/features.rs
+  - crates/sta_content/src/profile.rs
+  - docs/NATIVE_FEATURES.md
+adr:
+  - "0004 D1"
+  - "0004 D3"
+  - "0004 D5"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Some behaviour in the original games came from runtime patches on top of the
+engine (Fleet Operations and later extensions). STA64 builds these in as native
+rules. Because they were patches, each one is a **switch**: a name that is on
+or off.
+
+Which switches are on by default depends on the **profile**, the rule set the
+mounted content follows (`native`, `fo4`, `fo3`, `fleetops4`, `sta2classic`,
+`sta1classic`). STA64 detects the profile from the mounted content; a mod can
+state it with `Profile=` in `info.ini`. A mod then overrides single switches,
+and a single unit or weapon can override them again.
+
+Order of precedence, last wins: profile defaults, then the mod's `[Features]`
+section of `info.ini` (child over parent), then the `Feature_<name>` keys of one
+ODF.
+
+## Examples
+
+### Turn a switch off for the whole mod
+
+```ini title="info.ini"
+[Features]
+fire_arcs = 0
+wreckage  = 1
+```
+
+Accepted values: `1`, `true`, `yes`, `on` and `0`, `false`, `no`, `off`. A
+name that is not a switch is reported as a warning.
+
+### Switch one unit
+
+```ini title="odf/mymod_turret_ship.odf"
+#include "mymod_cruiser.odf"
+
+Feature_turrets    = 0
+Feature_fire_arcs  = 1
+```
+
+The same keys work on a weapon ODF. The mod-wide set ignores `Feature_` keys;
+they apply to the unit or weapon that carries them. Keys are not case
+sensitive.
+
+:::caution
+Feature keys are an STA64 addition. Armada and Fleet Operations ignore unknown
+keys, so a mod that adds them still loads on the original engine, but the
+behaviour then follows that engine (D3).
+:::
+
+## Reference
+
+All switch names, as written after `Feature_` or in `[Features]`:
+
+| Area | Switches |
+|---|---|
+| Weapons | `weapon_damage_controls`, `point_defense_cycles`, `fire_arcs`, `team_change_weapons`, `pd_energy`, `pd_debt_timer`, `weapon_shot_timing`, `weapon_hit_roll`, `weapon_target_damage`, `weapon_target_masks`, `weapon_cloak_fire`, `crew_weapon_delay`, `beam_damage_at_end`, `ordnance_flight`, `transport_attack_by_weld` |
+| Defence and health | `directional_shields`, `shield_zero_hold`, `crew_loss_on_hit`, `dying_phase`, `a1_compat` |
+| Ship systems | `energy_systems`, `turrets`, `engines_off_drift`, `station_rotation`, `wreckage` |
+| Economy and production | `extra_resources`, `officer_capacity`, `multi_yard_builds`, `construction_rigs`, `upgrade_pods`, `hybrid_yards`, `pay_on_queue` |
+| Species and identity | `breeders`, `collective_xp`, `squadrons`, `craft_identity` |
+| Movement and warp | `warp_gates`, `warp_shape`, `warp_routing` |
+| Command behaviour | `start_fire_hold`, `attack_buffer_roots`, `attack_combat_speed`, `attack_opportunity_fire`, `builder_hold_fire`, `target_score`, `idle_assist`, `assist_high_autonomy_only`, `assist_on_ally_fire` |
+| Sandbox | `cheats` |
+
+{/* TODO: generate from sta_content::profile::FEATURE_NAMES; this grouping was written by hand. */}
+
+Status of the work behind the switches:
+
+- A switch existing in the code does not mean the behaviour is finished.
+  `docs/NATIVE_FEATURES.md` keeps a status per behaviour (`todo`, `wip`,
+  `partial`, `done`). A row marked "switch only" means the switch is parsed but
+  no code reads it yet: this holds today for `weapon_damage_controls`,
+  `energy_systems`, `turrets` (in the simulation), `officer_capacity`,
+  `multi_yard_builds`, `construction_rigs`, `upgrade_pods`, `hybrid_yards`,
+  `collective_xp`, `breeders`, `squadrons`, `station_rotation`, `wreckage` and
+  `craft_identity`. `fire_arcs` is parsed per ODF but the simulation does not
+  read it. The switches `directional_shields`, `team_change_weapons`,
+  `point_defense_cycles`, `pay_on_queue` and `a1_compat` do change behaviour.
+- Native features that are done or in progress according to that file include
+  the mod chain, the FPQ archive reader, Star Trek: Legacy model loading
+  (M3D), Armada II and Fleet Operations BZN maps (partial), pre-match
+  deployment for offline skirmish, and hull customisation. Internet play is
+  planned on a new protocol; wire compatibility with the original multiplayer
+  is not a goal.
+
+The per-profile defaults are pinned by tests in `crates/sta_content/src/profile.rs`.

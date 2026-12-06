@@ -17,13 +17,13 @@
 //! seconds) and `HasTimeElapsed` (mission time at or past N) are not measured.
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
-use sta_core::{EntityId, PlayerId, TICK_HZ};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 use sta_sim::world::EntityKind;
 use sta_sim::view::UnitFlags;
 
-mod derelict;
+pub(crate) mod derelict;
 
-use crate::api::search::{Query, near};
+use crate::api::search::{Query, Seen, near};
 use crate::api::{ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
 
 /// Resource ids in the world view: 0 dilithium, 1 latinum, 2 metal.
@@ -101,9 +101,15 @@ fn team_filter(c: &Ctx, name: &str, n: i64) -> mlua::Result<Option<PlayerId>> {
     if n == -1 { Ok(None) } else { team(c, name, n).map(Some) }
 }
 
-fn alive<'c>(c: &'c Ctx, name: &str, id: EntityId) -> mlua::Result<&'c sta_sim::view::UnitView> {
-    c.alive(id)
-        .ok_or_else(|| mlua::Error::runtime(format!("A2.{name}: object {} is not alive", id.0)))
+/// The object a count is taken around: `None` for a handle that names nothing live, which the
+/// engine counts as 0 (read from the executable, static). A `BuildObject` token not spawned yet
+/// raises.
+fn centre<'c>(c: &'c Ctx, name: &'static str, id: EntityId) -> mlua::Result<Option<&'c sta_sim::view::UnitView>> {
+    let found = c.alive(id);
+    if found.is_none() {
+        c.dead_handle("A2", name, id)?;
+    }
+    Ok(found)
 }
 
 fn time(c: &Ctx) -> f64 {
@@ -172,12 +178,14 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let name = "CountUnitsNearObject";
         let id = handle(name, a, 0)?;
         c.note_query(id, name);
-        let centre = alive(c, name, id)?;
         let odf = text(name, a, 3)?;
+        let radius = num(name, a, 1)?;
+        let owner = team_filter(c, name, int(name, a, 2)?)?;
+        let Some(centre) = centre(c, name, id)? else { return Ok(0) };
         let q = Query {
             center: pos_f64(centre.pos),
-            radius: num(name, a, 1)?,
-            owner: team_filter(c, name, int(name, a, 2)?)?,
+            radius,
+            owner,
             odf: odf.as_deref(),
             exclude: centre.id,
             seen_by: None,
@@ -199,7 +207,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             owner,
             odf: odf.as_deref(),
             exclude: EntityId::NONE,
-            seen_by: Some(observer),
+            seen_by: Some(Seen::OwnScan(observer)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)
@@ -207,16 +215,20 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Units near the object that the object's owner can see (reading not measured).
     table.set("CountVisibleUnitsNearObject", query(lua, ctx, "CountVisibleUnitsNearObject", 5, |c, a| {
         let name = "CountVisibleUnitsNearObject";
-        let centre = alive(c, name, handle(name, a, 0)?)?;
+        let id = handle(name, a, 0)?;
+        c.note_query(id, name);
         boolean(name, a, 3)?;
         let odf = text(name, a, 4)?;
+        let radius = num(name, a, 1)?;
+        let owner = team_filter(c, name, int(name, a, 2)?)?;
+        let Some(centre) = centre(c, name, id)? else { return Ok(0) };
         let q = Query {
             center: pos_f64(centre.pos),
-            radius: num(name, a, 1)?,
-            owner: team_filter(c, name, int(name, a, 2)?)?,
+            radius,
+            owner,
             odf: odf.as_deref(),
             exclude: centre.id,
-            seen_by: Some(centre.owner),
+            seen_by: Some(Seen::OwnScan(centre.owner)),
             unfinished_named: true,
         };
         Ok(near(c, &q).len() as i64)
@@ -344,14 +356,37 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let has_bounds = c.borrow().map_bounds.is_some();
         if has_bounds { known.call::<Value>(args) } else { unknown.call::<Value>(args) }
     })?)?;
-    table.set("IsCargoShipReadyToLoad", no_data_fn(lua, ctx, "IsCargoShipReadyToLoad", "the world view carries no cargo state")?)?;
-    table.set("IsCargoShipFullAndReadyToSend", no_data_fn(lua, ctx, "IsCargoShipFullAndReadyToSend", "the world view carries no cargo state")?)?;
+    for (name, full) in [("IsCargoShipReadyToLoad", false), ("IsCargoShipFullAndReadyToSend", true)] {
+        table.set(name, query(lua, ctx, name, 1, move |c, a| {
+            use sta_sim::command::{CommandKind, Edit};
+            let ship = handle(name, a, 0)?;
+            c.note_query(ship, name);
+            let cargo = &c.view.mission_cargo;
+            if c.alive(ship).is_none() || cargo.stopped_cargo_ships.binary_search(&ship).is_err() {
+                return Ok(false);
+            }
+            let scripted_fill = c.commands.iter().any(|command| {
+                matches!(command.kind, CommandKind::Edit(Edit::LoadTradeCargo(id, _)) if id == ship)
+            });
+            Ok(if full {
+                scripted_fill || cargo.full_resource_holds.binary_search(&ship).is_ok()
+            } else {
+                !scripted_fill && cargo.hold(ship).is_some_and(|hold| hold.amount == Fixed::ZERO)
+            })
+        })?)?;
+    }
 
     // Team stock and trade.
     table.set("GetDilithium", resource(lua, ctx, "GetDilithium", DILITHIUM)?)?;
     table.set("GetLatinum", resource(lua, ctx, "GetLatinum", LATINUM)?)?;
     table.set("GetMetal", resource(lua, ctx, "GetMetal", METAL)?)?;
-    table.set("GetLatinumTraded", no_data_fn(lua, ctx, "GetLatinumTraded", "the world view carries no trade totals")?)?;
+    // `GetLatinumTraded(team, other)`: the latinum `team`'s cargo ships unloaded at `other`'s
+    // stations (#1445; read from the executable, static: the team record's per-team trade tally,
+    // which the unloading adds to). 0 for a number no seat has (no range check in the engine).
+    table.set("GetLatinumTraded", query(lua, ctx, "GetLatinumTraded", 2, |c, a| {
+        let (team, other) = (int("GetLatinumTraded", a, 0)?, int("GetLatinumTraded", a, 1)?);
+        Ok(crate::api::alert::latinum_traded(c, team, other))
+    })?)?;
 
     // Mission time.
     table.set("GetTime", query(lua, ctx, "GetTime", 0, |c, _| Ok(time(c)))?)?;

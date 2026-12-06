@@ -126,6 +126,8 @@ fn build(spec: &Spec) -> Result<Map, String> {
             initial_position: Some(o.pos),
             transform: transform([o.heading[0], 0.0, o.heading[1]], o.pos),
             light_colour: None,
+            a1_state: None,
+            a2_references: None,
         });
     }
     for (n, d) in spec.lights.iter().enumerate() {
@@ -138,6 +140,8 @@ fn build(spec: &Spec) -> Result<Map, String> {
             initial_position: Some(centre),
             transform: transform(*d, centre),
             light_colour: None,
+            a1_state: None,
+            a2_references: None,
         });
     }
     Ok(Map {
@@ -155,6 +159,8 @@ fn build(spec: &Spec) -> Result<Map, String> {
         starfield_odf: spec.starfield.clone(),
         tech_tree_file: spec.tech_tree.clone(),
         race: spec.race.clone(),
+        latinum_goal: None,
+        defend_time: None,
         start_count: spec.starts.len() as i32,
         start_locs,
         objects,

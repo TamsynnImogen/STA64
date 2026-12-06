@@ -779,7 +779,7 @@ fn the_conversion_controls_keep_their_regions_in_every_window_and_scale() {
 // Shell art (#931): authored pictures, generated here
 // ---------------------------------------------------------------------------
 
-use super::shell_art::ShellBackdrop;
+use crate::frontend::shell_art::ShellBackdrop;
 use crate::frontend::screens::stock::StockBoxNode;
 
 /// The single-player picture's colour and the mission list's: authored, distinct from each other.
@@ -824,8 +824,8 @@ fn authored_mount_for(tag: &str, art: bool, ui_profile: &str) -> PathBuf {
     std::fs::write(dir.join("info.ini"), format!("[Mod]\nUiProfile={ui_profile}\n")).unwrap();
     if art {
         // The paths are the code's own constants, so the test cannot drift from them.
-        let single = dir.join(format!("{}.png", super::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE));
-        let list = dir.join(format!("{}.bmp", super::shell_art::STOCK_A2_MISSION_LIST_PICTURE));
+        let single = dir.join(format!("{}.png", crate::frontend::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE));
+        let list = dir.join(format!("{}.bmp", crate::frontend::shell_art::STOCK_A2_MISSION_LIST_PICTURE));
         std::fs::create_dir_all(single.parent().unwrap()).unwrap();
         std::fs::create_dir_all(list.parent().unwrap()).unwrap();
         image::RgbaImage::from_pixel(8, 6, image::Rgba([SINGLE_RGB[0], SINGLE_RGB[1], SINGLE_RGB[2], 255])).save(single).unwrap();
@@ -877,7 +877,22 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
             let first = kids[0];
             assert!(app.world().get::<ShellBackdrop>(first).is_some(), "{name} {screen:?}: under every control of the box ({b:?})");
             let node = app.world().get::<Node>(first).unwrap();
-            assert_eq!((node.width, node.height), (Val::Percent(100.0), Val::Percent(100.0)), "{name} {screen:?}");
+            let alpha = app.world().get::<ImageNode>(first).unwrap().color.alpha();
+            if screen == Screen::Missions {
+                // A list window over the screen: a region of the box, blended as authored.
+                assert_eq!((node.width, node.height), (Val::Percent(47.0), Val::Percent(92.0)), "{name} {screen:?}");
+                assert!(alpha < 1.0);
+            } else {
+                // A backdrop: opaque, at its own 4:3 aspect inside the box, centred, black bars behind.
+                assert_eq!(alpha, 1.0, "{name} {screen:?}");
+                let b = app.world().get::<Node>(b).unwrap();
+                let (Val::Px(bw), Val::Px(bh)) = (b.width, b.height) else { panic!("box size") };
+                let (Val::Percent(w), Val::Percent(h)) = (node.width, node.height) else { panic!("fitted size") };
+                assert!((w * bw / (h * bh) - 4.0 / 3.0).abs() < 0.01, "{name} {screen:?}: {w}% x {h}% of {bw}x{bh}");
+                assert!(w <= 100.0 && h <= 100.0 && (w - 100.0).abs() < 0.01 || (h - 100.0).abs() < 0.01, "{name} {screen:?}: touches two sides");
+                let bars = app.world_mut().query_filtered::<&BackgroundColor, With<crate::frontend::shell_art::ShellBackdropBars>>().iter(app.world()).map(|c| c.0).collect::<Vec<_>>();
+                assert_eq!(bars, vec![Color::BLACK], "{name} {screen:?}");
+            }
             assert!(app.world().get::<Pickable>(first).is_some_and(|p| !p.should_block_lower && !p.is_hoverable), "{name} {screen:?}: a click goes through");
             // The widget theme under the other profile: no picture.
             let mut cs = fixture(true, None);
@@ -899,17 +914,228 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn shell_art_keeps_authored_alpha_and_uses_the_buttons_for_the_current_screen() {
+    use crate::frontend::screens::stock::{Placed, Slot};
+    use crate::frontend::shell_art::{MAIN_PICTURE, SETUP_PICTURE};
+
+    let dir = authored_mount("shell-hybrid", false);
+    let put = |stem: &str, pixels: [[u8; 4]; 2]| {
+        let path = dir.join(format!("{stem}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbaImage::from_raw(2, 1, pixels.into_iter().flatten().collect()).unwrap().save(path).unwrap();
+    };
+    put(MAIN_PICTURE, [[30, 80, 180, 0], [30, 80, 180, 128]]);
+    put(SETUP_PICTURE, [[70, 90, 140, 255]; 2]);
+    put("bitmaps/sharedbuttons/button1", [[255, 0, 255, 255], [19, 24, 35, 255]]);
+    put("bitmaps/sharedbuttons/button1_hoover", [[255, 0, 255, 255], [180, 80, 39, 255]]);
+    put("bitmaps/sharedbuttons/largeright", [[255, 0, 255, 255], [45, 160, 77, 255]]);
+
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    let backdrop = {
+        let mut q = app.world_mut().query_filtered::<&ImageNode, With<ShellBackdrop>>();
+        q.single(app.world()).unwrap().clone()
+    };
+    let data = |app: &App, handle: &Handle<Image>| {
+        app.world().resource::<Assets<Image>>().get(handle).unwrap().data.clone().unwrap()
+    };
+    assert_eq!(backdrop.color.alpha(), 1.0);
+    assert_eq!(data(&app, &backdrop.image), [30, 80, 180, 0, 30, 80, 180, 128]);
+
+    let main = {
+        let mut q = app.world_mut().query::<(Entity, &Placed)>();
+        q.iter(app.world()).find(|(_, p)| p.0 == Slot::MainInstantAction).unwrap().0
+    };
+    let handle = app.world().get::<ImageNode>(main).unwrap().image.clone();
+    assert_eq!(data(&app, &handle), [0, 0, 0, 0, 19, 24, 35, 255]);
+    app.world_mut().entity_mut(main).insert(crate::ui::theme::WidgetState::Hovered);
+    use bevy::ecs::system::RunSystemOnce;
+    app.world_mut().run_system_once(crate::frontend::shell_art::paint_buttons).unwrap();
+    let hovered = app.world().get::<ImageNode>(main).unwrap().image.clone();
+    assert_eq!(data(&app, &hovered), [0, 0, 0, 0, 180, 80, 39, 255]);
+
+    go(&mut app, Screen::Setup);
+    assert_eq!(backdrops(&mut app), vec![(Screen::Setup, [70, 90, 140])]);
+    let handle = {
+        let mut q = app.world_mut().query::<(&Placed, &Children)>();
+        let (_, children) = q.iter(app.world()).find(|(p, _)| p.0 == Slot::Launch).unwrap();
+        app.world().get::<ImageNode>(children[0]).unwrap().image.clone()
+    };
+    assert_eq!(data(&app, &handle), [0, 0, 0, 0, 45, 160, 77, 255]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missing() {
+    use crate::frontend::screens::{Act, OptionsPage, stock::Placed};
+    use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, OPTIONS_PICTURE, SETUP_PICTURE};
+    use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
+
+    let dir = authored_mount("setup-options-art", false);
+    let put_bmp = |stem: &str, pixels| {
+        let path = dir.join(format!("{stem}.bmp"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, pixels).unwrap();
+    };
+    // The magenta pixel is a cutout and the black panel pixel keeps its color.
+    let mut setup = bmp_of(3, 1, [100, 80, 50]);
+    setup[54..60].copy_from_slice(&[255, 0, 255, 0, 0, 0]);
+    put_bmp(SETUP_PICTURE, setup);
+    put_bmp(ADVANCED_PICTURE, bmp_of(2, 1, [55, 95, 150]));
+    put_bmp(OPTIONS_PICTURE, bmp_of(2, 1, [70, 110, 90]));
+    put_bmp("bitmaps/multisetup/buttons/footerbutts/launchnorm", bmp_of(2, 1, [120, 130, 140]));
+    put_bmp("bitmaps/sharedbuttons/middlemedium", bmp_of(2, 1, [30, 40, 50]));
+    put_bmp("bitmaps/sharedbuttons/middlemedium_high", bmp_of(2, 1, [70, 80, 90]));
+    let field_stem = |name| format!("bitmaps/multisetup/buttons/opponentbutts/{name}");
+    for (name, rgb) in [
+        ("racebuttnorm", [50, 60, 70]),
+        ("racebutthilit", [70, 80, 90]),
+        ("raceback", [105, 115, 125]),
+        ("raceglow", [150, 175, 200]),
+    ] {
+        put_bmp(&field_stem(name), bmp_of(2, 1, rgb));
+    }
+
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    let pixels = |app: &App, e: Entity| {
+        let image = app.world().get::<ImageNode>(e).unwrap();
+        app.world().resource::<Assets<Image>>().get(&image.image).unwrap().data.clone().unwrap()
+    };
+    let backdrop = |app: &mut App| {
+        app.world_mut().query_filtered::<Entity, With<ShellBackdrop>>().single(app.world()).unwrap()
+    };
+    let advanced_panel = |app: &mut App| {
+        app.world_mut().query_filtered::<Entity, With<AdvancedBackdrop>>().single(app.world()).unwrap()
+    };
+    let placed = |app: &mut App, slot| {
+        app.world_mut().query::<(Entity, &Placed)>().iter(app.world())
+            .find(|(_, p)| p.0 == slot).unwrap().0
+    };
+    go(&mut app, Screen::Setup);
+    let base = backdrop(&mut app);
+    assert_eq!(pixels(&app, base), [0, 0, 0, 0, 0, 0, 0, 255, 100, 80, 50, 255]);
+    assert!(app.world().get::<ImageNode>(base).unwrap().color.alpha() == 1.0);
+    let launch = placed(&mut app, Slot::Launch);
+    let button = app.world().get::<Children>(launch).unwrap()[0];
+    assert_eq!(pixels(&app, button)[..3], [120, 130, 140]);
+    let side = placed(&mut app, Slot::SeatSide(0));
+    let field = app.world().get::<Children>(side).unwrap()[0];
+    assert_eq!(pixels(&app, field)[..3], [50, 60, 70]);
+    kit_click(app.world_mut(), field);
+    settle(&mut app);
+    assert_eq!(pixels(&app, field)[..3], [70, 80, 90]);
+    let popup = app.world_mut().query::<(Entity, &DropdownPopup)>().single(app.world()).unwrap().0;
+    for row in app.world().get::<Children>(popup).unwrap().iter() {
+        let index = app.world().get::<DropdownOption>(row).unwrap().0;
+        assert_eq!(pixels(&app, row)[..3], if index == 0 { [150, 175, 200] } else { [105, 115, 125] });
+    }
+
+
+    go(&mut app, Screen::Advanced);
+    let base = backdrop(&mut app);
+    let panel = advanced_panel(&mut app);
+    let parent = app.world().get::<ChildOf>(panel).unwrap().parent();
+    let title = placed(&mut app, Slot::AdvancedTitle);
+    let order = app.world().get::<Children>(parent).unwrap();
+    let index = |e| order.iter().position(|child| child == e).unwrap();
+    assert!(index(base) < index(panel) && index(panel) < index(title));
+    assert_eq!(pixels(&app, panel)[..3], [55, 95, 150]);
+    assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, Color::NONE);
+    assert!(app.world().get::<Pickable>(panel).is_some_and(|p| !p.should_block_lower && !p.is_hoverable));
+
+    go(&mut app, Screen::Settings);
+    assert_eq!(backdrops(&mut app), vec![(Screen::Settings, [70, 110, 90])]);
+    let route = Act::Goto(Screen::SettingsPage(OptionsPage::Graphics));
+    let graphics = app.world_mut().query::<(Entity, &Act)>().iter(app.world())
+        .find_map(|(e, act)| (*act == route).then_some(e)).unwrap();
+    assert_eq!(pixels(&app, graphics)[..3], [30, 40, 50]);
+    click(app.world_mut(), graphics);
+    settle(&mut app);
+    assert_eq!(backdrops(&mut app), vec![(Screen::SettingsPage(OptionsPage::Graphics), [70, 110, 90])]);
+
+    go(&mut app, Screen::Advanced);
+    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    settle(&mut app);
+    let panel = advanced_panel(&mut app);
+    assert!(app.world().get::<ImageNode>(panel).is_none());
+    assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, app.world().get::<AdvancedBackdrop>(panel).unwrap().0);
+    assert!(backdrops(&mut app).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The mod family mounts PNG pictures without alpha: every backdrop, Options and its pages included, is opaque.
+#[test]
+fn the_mod_family_options_menu_and_main_menu_draw_an_opaque_picture() {
+    use crate::frontend::screens::OptionsPage;
+    use crate::frontend::shell_art::{MAIN_PICTURE, OPTIONS_PICTURE};
+
+    let dir = authored_mount_for("shell-fo-options", false, "fleetops");
+    for (stem, rgb) in [(MAIN_PICTURE, [20u8, 40, 60]), (OPTIONS_PICTURE, [60, 40, 20])] {
+        let path = dir.join(format!("{stem}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(8, 6, image::Rgb(rgb)).save(path).unwrap();
+    }
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    for (screen, rgb) in [
+        (Screen::Main, [20, 40, 60]),
+        (Screen::Settings, [60, 40, 20]),
+        (Screen::SettingsPage(OptionsPage::Graphics), [60, 40, 20]),
+    ] {
+        go(&mut app, screen);
+        assert_eq!(backdrops(&mut app), vec![(screen, rgb)], "{screen:?}");
+        let alpha = app.world_mut().query_filtered::<&ImageNode, With<ShellBackdrop>>().single(app.world()).unwrap().color.alpha();
+        assert_eq!(alpha, 1.0, "{screen:?}: no scene shows through");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn separate_shell_art_mount_only_overrides_the_requested_menus() {
+    use crate::frontend::shell_art::{OPTIONS_PICTURE, SETUP_PICTURE, ShellArtSource};
+
+    let game = authored_mount("shell-game-mount", true);
+    let art = authored_mount("shell-art-mount", true);
+    let put = |dir: &Path, stem, rgb| {
+        let path = dir.join(format!("{stem}.bmp"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bmp_of(2, 1, rgb)).unwrap();
+    };
+    put(&game, SETUP_PICTURE, [10, 20, 30]);
+    put(&game, OPTIONS_PICTURE, [40, 50, 60]);
+    put(&art, SETUP_PICTURE, [150, 175, 200]);
+    image::RgbaImage::from_pixel(8, 6, image::Rgba([20, 40, 90, 255]))
+        .save(art.join(format!("{}.png", crate::frontend::shell_art::STOCK_A2_SINGLE_PLAYER_PICTURE)))
+        .unwrap();
+    let mut vfs = sta_vfs::Vfs::default();
+    vfs.push_dir("shell".into(), art.clone()).unwrap();
+    let mut app = art_app(&game, false, fixture(true, None), (1600, 1200));
+    app.insert_resource(ShellArtSource(vfs));
+
+    for (screen, rgb) in [
+        (Screen::Setup, [150, 175, 200]),
+        (Screen::Advanced, [150, 175, 200]),
+        (Screen::Settings, [40, 50, 60]),
+        (Screen::SinglePlayer, SINGLE_RGB),
+        (Screen::Setup, [150, 175, 200]),
+    ] {
+        go(&mut app, screen);
+        assert_eq!(backdrops(&mut app), vec![(screen, rgb)]);
+    }
+    std::fs::remove_dir_all(game).unwrap();
+    std::fs::remove_dir_all(art).unwrap();
+}
+
 /// The gate, per profile: the profile the pictures were read for draws them; the mod family draws them as an interim
 /// (not read for that profile: it follows the stock reading; a later reading changes this on purpose); the first game's
 /// stock profile and STA64's own look do not.
 #[test]
 fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod_family_and_not_under_the_first_game_or_the_own_look() {
     use crate::ui::profile::UiProfile;
-    assert!(super::shell_art::drawn_under(Some(&UiProfile::Armada2)));
-    assert!(super::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
-    assert!(!super::shell_art::drawn_under(Some(&UiProfile::Armada1)));
-    assert!(!super::shell_art::drawn_under(Some(&UiProfile::Lcars)));
-    assert!(!super::shell_art::drawn_under(None));
+    assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada2)));
+    assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
+    assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada1)));
+    assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Lcars)));
+    assert!(!crate::frontend::shell_art::drawn_under(None));
     for (tag, profile, drawn) in [("shell-gate-a2", "armada2", true), ("shell-gate-fo", "fleetops", true), ("shell-gate-a1", "armada1", false)] {
         let dir = authored_mount_for(tag, true, profile);
         for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, LIST_RGB)] {
@@ -969,7 +1195,12 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
             node_rect(app, e)
         };
         let r = region_of(&mut app, CSlot::ListConvert);
-        let want = region(CSlot::ListConvert).px(b);
+        // The same arrangement the screen was built with: the stock modal under a stock profile.
+        let modal = {
+            let w = app.world();
+            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::ui::profile::UiProfile>(), c.layout))
+        };
+        let want = layout::slot_region(modal, CSlot::ListConvert).px(b);
         assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
         press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
         assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
@@ -988,4 +1219,16 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
         assert_eq!(backdrops(&mut app).len(), 1, "the screen was rebuilt around the same single picture");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
+    use crate::frontend::screens::stock::ScreenLayout;
+    use crate::ui::profile::UiProfile;
+    assert!(stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Stock));
+    assert!(stock_modal(Some(&UiProfile::FleetOps), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Lcars), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada1), ScreenLayout::Stock));
+    assert!(!stock_modal(None, ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Plain));
 }

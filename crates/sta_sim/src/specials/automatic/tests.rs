@@ -1,0 +1,215 @@
+use std::sync::Arc;
+
+use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, MapDef, WeaponDef, WeaponKind};
+use sta_core::{TeamId, Vec3};
+
+use super::*;
+use crate::command::{AutonomyKind, AutonomyLevel, Command, CommandKind, Edit, Order};
+use crate::setup::{GameOptions, PlayerSetup};
+use crate::{SimEvent, TickOutput, WorldSource};
+
+fn scene(profile: Profile, control: Control, bypass: bool) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_with_effect(profile, control, bypass, A2Effect::Polaron, A2Target::Entity)
+}
+
+fn scene_with_effect(profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
+    weapon.range = Fixed::from_int(360);
+    if !matches!(effect, A2Effect::Regeneration(_)) {
+        weapon.refire = Tick::from(TICK_HZ) * 20;
+    }
+    weapon.a2_special = Some(A2SpecialDef {
+        target,
+        effect,
+        duration: 1,
+        flight: 1,
+        max_targets: 1,
+        hit_condition: if matches!(effect, A2Effect::RestoreShields(_)) { 1 } else { 2 },
+        projectile: false,
+    });
+    let mut user = UnitDef::new("caster", "craft");
+    user.hull = Fixed::from_int(1000);
+    user.sensor = Fixed::from_int(1000);
+    user.special_energy_max = Fixed::from_int(100);
+    if profile == Profile::Sta2Classic {
+        user.shields.max = Fixed::from_int(1000);
+    }
+    user.stats.always_use_special_weapons = Some(bypass);
+    user.hardpoints.push(Hardpoint { weapon: DefRef::new("automatic"), node: "hp01".into(), arc: None });
+    let mut enemy = UnitDef::new("target", "craft");
+    enemy.hull = user.hull;
+    enemy.sensor = user.sensor;
+    enemy.shields = user.shields;
+    let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+        .weapon(weapon).unit(user).unit(enemy).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 905,
+        content: db.clone(),
+        map: Arc::new(MapDef::empty()),
+        options: GameOptions::default(),
+        players: vec![
+            PlayerSetup { id: PlayerId(0), team: TeamId(0), control, race: "test".into() },
+            PlayerSetup { id: PlayerId(1), team: TeamId(1), control: Control::Idle, race: "test".into() },
+        ],
+    });
+    let key = db.key("caster").unwrap();
+    let spawn = |sim: &mut Sim, key, owner, x, z| sim.spawn_def(
+        key, PlayerId(owner), Vec3::from_f32([x, 0.0, z]), (Fixed::ZERO, Fixed::ONE),
+    ).unwrap();
+    let casters = [
+        spawn(&mut sim, key, 0, -100.0, 0.0),
+        spawn(&mut sim, key, 0, 100.0, 0.0),
+    ];
+    let foe = spawn(&mut sim, db.key("target").unwrap(), 1, 0.0, 200.0);
+    (sim, db, casters, foe)
+}
+
+#[test]
+fn shield_inversion_uses_special_energy_reserve_and_enemy_shields() {
+    let (mut sim, db, [ready, low_energy], _) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true,
+        A2Effect::ShieldInversion(Fixed::from_int(50)), A2Target::Entity,
+    );
+    sim.units.get_mut(ready).unwrap().shields.now[0] = Fixed::ZERO;
+    sim.specials.ensure_pool(low_energy, db.unit(db.key("caster").unwrap()).unwrap());
+    *sim.specials.energy_mut(low_energy).unwrap() = Fixed::from_int(29);
+    assert_eq!(casts(&sim.step(&[])), [ready]);
+}
+
+#[test]
+fn regeneration_reacts_to_a_recent_hit_and_stays_active() {
+    let (mut sim, _, [wounded, quiet], _) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true,
+        A2Effect::Regeneration(Fixed::from_int(100)), A2Target::Immediate,
+    );
+    for caster in [wounded, quiet] {
+        sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::from_int(300);
+    }
+    assert!(casts(&sim.step(&[])).is_empty());
+    sim.alerts.stamp(wounded, sim.clock);
+    let out = sim.step(&[]);
+    assert_eq!(casts(&out), [wounded]);
+    for _ in 0..4 {
+        let out = sim.step(&[]);
+        assert!(casts(&out).is_empty());
+        assert!(out.view.a1_specials.active.binary_search(&(wounded, 0)).is_ok());
+    }
+}
+
+#[test]
+fn shield_remodulation_covers_an_ally_with_half_shields_under_fire() {
+    let (mut sim, _, [caster, ally], _) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, A2Effect::Remodulate, A2Target::Entity,
+    );
+    sim.units.get_mut(ally).unwrap().shields.now[0] = Fixed::from_int(500);
+    assert!(casts(&sim.step(&[])).is_empty());
+    sim.alerts.stamp(ally, sim.clock);
+    let result = sim.step(&[]);
+    assert_eq!(casts(&result), [caster]);
+    assert!(result.events.iter().any(|event| matches!(event,
+        SimEvent::Fired { shooter, target: Target::Entity(target), .. } if *shooter == caster && *target == ally)));
+}
+
+#[test]
+fn a_black_hole_creator_waits_until_alone_against_an_enemy_with_more_shields() {
+    let (mut sim, _, [caster, ally], enemy) = scene_with_effect(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true,
+        A2Effect::Stock(sta_content::stock_special::StockSpecial::Singularity {
+            radius: Fixed::from_int(380), growth: 30, shrink: 30,
+        }), A2Target::Immediate,
+    );
+    assert!(casts(&sim.step(&[])).is_empty());
+    assert!(sim.despawn(ally, None));
+    sim.units.get_mut(enemy).unwrap().shields.now[0] = Fixed::from_int(700);
+    assert!(casts(&sim.step(&[])).is_empty());
+    sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::from_int(400);
+    assert_eq!(casts(&sim.step(&[])), [caster]);
+}
+
+#[test]
+fn armada_two_team_selection_favors_a_badly_damaged_caster() {
+    let (mut sim, _, [_, wounded], _) = scene(Profile::Sta2Classic, Control::Ai("skirmish".into()), false);
+    sim.units.get_mut(wounded).unwrap().hull[0] = Fixed::from_int(150);
+    for _ in 0..=DEFAULT_READY + 1 {
+        assert!(casts(&sim.step(&[])).is_empty());
+    }
+    assert_eq!(sim.automatic_specials.get(PlayerId(0)).queued.unwrap().caster, wounded);
+    assert_eq!(casts(&sim.step(&[])), [wounded]);
+}
+
+fn policy(policy: SpecialWeaponPolicy) -> Command {
+    Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::SpecialWeaponPolicy(PlayerId(0), policy)) }
+}
+
+fn casts(out: &TickOutput) -> Vec<EntityId> {
+    out.events.iter().filter_map(|event| match event {
+        SimEvent::Fired { shooter, .. } => Some(*shooter),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn both_stock_games_save_the_pending_team_winner_and_resume_at_the_authored_interval() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let (mut sim, db, casters, _) = scene(profile, Control::Ai("skirmish".into()), false);
+        let interval = policy(SpecialWeaponPolicy::Interval(Fixed::ONE));
+        assert!(casts(&sim.step(&[interval])).is_empty());
+        for _ in 1..=DEFAULT_READY {
+            assert!(casts(&sim.step(&[])).is_empty());
+        }
+        // Editing the interval leaves the running timer alone. Once it
+        // expires both craft claim one team slot, and the winner is saved.
+        assert!(casts(&sim.step(&[])).is_empty());
+        let queued = sim.automatic_specials.get(PlayerId(0)).queued.unwrap();
+        assert_eq!(queued.caster, casters[0]);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        let fire_at = sim.clock;
+        for clock in fire_at..=(fire_at + Tick::from(TICK_HZ) + 2) {
+            let live = sim.step(&[]);
+            let resumed = restored.step(&[]);
+            assert_eq!(resumed.view.digest, live.view.digest, "{profile:?} {clock}");
+            assert_eq!(casts(&resumed), casts(&live));
+            let expected = if clock == fire_at {
+                vec![casters[0]]
+            } else if clock == fire_at + Tick::from(TICK_HZ) + 2 {
+                vec![casters[1]]
+            } else {
+                vec![]
+            };
+            assert_eq!(casts(&live), expected, "{profile:?} {clock}");
+        }
+    }
+}
+
+#[test]
+fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let (mut sim, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), false);
+        assert_eq!(casts(&sim.step(&[policy(SpecialWeaponPolicy::AllowMultiple(true))])), casters);
+        assert!(sim.automatic_specials.get(PlayerId(0)).queued.is_none());
+        let (mut by_class, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), true);
+        assert_eq!(casts(&by_class.step(&[])), casters);
+    }
+}
+
+#[test]
+fn commanded_specials_are_independent_of_cadence_and_a2_autonomy() {
+    let (mut sim, _, casters, foe) = scene(Profile::Sta2Classic, Control::Human, false);
+    let send = |kind| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(kind) };
+    assert!(casts(&sim.step(&[])).is_empty());
+    let explicit = send(Order::Special { units: vec![casters[0]], slot: 0, target: Target::Entity(foe) });
+    assert_eq!(casts(&sim.step(&[explicit])), [casters[0]]);
+    let high = send(Order::Autonomy { units: vec![casters[1]], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High });
+    assert_eq!(casts(&sim.step(&[high])), [casters[1]]);
+}
+
+#[test]
+fn native_difficulty_scales_the_team_timer() {
+    for (name, scale, until) in [("skirmish_easy", Timing::Easy, 300), ("skirmish_hard", Timing::Hard, 37)] {
+        let (sim, _, _, _) = scene(Profile::Sta2Classic, Control::RemoteAi(name.into()), false);
+        let team = sim.automatic_specials.get(PlayerId(0));
+        assert_eq!(team.timing, scale);
+        assert_eq!(team.ready_after, until);
+        assert_eq!(sim.autonomy.levels(sim.units.iter().next().unwrap().id)[1], 2);
+    }
+}

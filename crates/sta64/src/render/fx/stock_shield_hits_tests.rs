@@ -20,6 +20,125 @@ use std::time::Duration;
 // Rules
 // ---------------------------------------------------------------------------------------------
 
+/// Armada I's one pool is in the view's hull and its shields are empty: the colour fraction comes from the hull
+/// there, and from the shields elsewhere.
+#[test]
+fn on_armada_ones_single_pool_the_fraction_is_the_hulls() {
+    let n = |v: i32| Fixed::from_int(v);
+    let u = sta_sim::UnitView {
+        id: sta_sim::EntityId(1),
+        def: sta_core::ContentKey::NONE,
+        owner: PlayerId(1),
+        pos: sta_sim::Vec3 { x: n(0), y: n(0), z: n(0) },
+        heading: (n(0), n(1)),
+        speed: n(0),
+        hull: [n(75), n(100)],
+        shields: [[n(0), n(0)]; 4],
+        crew: None,
+        energy: None,
+        autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE,
+        progress: None,
+    };
+    assert_eq!(view_fraction(&u, true), 0.75);
+    assert_eq!(view_fraction(&u, false), 0.0);
+    let shielded = sta_sim::UnitView { shields: [[n(1), n(4)]; 4], ..u };
+    assert_eq!(view_fraction(&shielded, false), 0.25);
+}
+
+/// An Armada I scene: the single pool (`a1_compat`, no shields in the view) with a chain pulsar, an Engine Overload
+/// and an ordinary torpedo.
+fn armada_one() -> Scene {
+    let special = |odf: &str, class: &str, kind: WeaponKind, sprite: &str, a1: sta_content::A1SpecialKind| {
+        let mut w = weapon(odf, class, kind, ShotLook { life_span: Some(1.0), ..look(sprite) });
+        w.a1_special = Some(sta_content::A1SpecialDef {
+            kind: a1,
+            duration_ticks: 30,
+            flight_ticks: 30,
+            radius: Fixed::from_int(300),
+            limit: 1,
+            bonus_damage: Fixed::from_int(0),
+            reflect_missile: false,
+            reflect_beam: false,
+            reflect_chance: None,
+            hit_condition: 0,
+            shields_returned: Fixed::from_int(0),
+            detect_class: 0,
+        });
+        w
+    };
+    let mut features = sta_content::Features::default();
+    features.a1_compat = true;
+    let db = ContentBuilder::default()
+        .features(features)
+        .weapon(special("w_chain", "chainpulsar", WeaponKind::Projectile, "torpspr", sta_content::A1SpecialKind::ChainPulsar))
+        .weapon(special("w_overload", "phaser", WeaponKind::Beam, "beamspr", sta_content::A1SpecialKind::EngineOverload))
+        .weapon(weapon("w_torp", "photontorpedo", WeaponKind::Projectile, look("torpspr")))
+        .weapon(phaser(1))
+        .weapon({
+            let mut w = weapon("w_torp_ign", "photontorpedo", WeaponKind::Projectile, look("torpspr"));
+            w.base.ignore_shield = Some(true);
+            w
+        })
+        .unit(UnitDef::new("t_ship", "cruiser"))
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .build()
+        .unwrap();
+    Scene { db, pool: [0, 0], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
+}
+
+/// The caps' fractions, and the most impact flares and hull-hit sparks shown at once, over a second.
+fn a1_hits(scene: Scene) -> (Vec<f32>, usize, usize) {
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    let (mut fractions, mut flares, mut sparks) = (Vec::new(), 0, 0);
+    for _ in 0..60 {
+        app.update();
+        let now = caps(&mut app);
+        if now.len() > fractions.len() {
+            fractions = now.iter().map(|c| c.fraction).collect();
+        }
+        flares = flares.max(impact_flares(&mut app));
+        sparks = sparks.max(app.world_mut().query::<&crate::render::fx::stock_flares::Flare>().iter(app.world()).filter(|f| f.kind == crate::render::fx::stock_flares::FlareKind::HullHit).count());
+    }
+    (fractions, flares, sparks)
+}
+
+#[test]
+fn every_hit_on_armada_ones_single_pool_flashes_the_shield_and_leaves_no_spark() {
+    // The target shows 400 of 400 hull: green. A projectile that takes hull, a special beam that takes nothing.
+    assert_eq!(a1_hits(armada_one().hit(20, "w_torp", 0, 10)), (vec![1.0], 0, 0));
+    assert_eq!(a1_hits(armada_one().hit(20, "w_chain", 0, 10)), (vec![1.0], 0, 0));
+    assert_eq!(a1_hits(armada_one().hit(4, "w_overload", 0, 0)), (vec![1.0], 0, 0));
+    // A projectile's cap has the level after its damage, which the view shows.
+    let mut low = armada_one().hit(20, "w_torp", 0, 100);
+    low.hull = Some([100, 400]);
+    assert_eq!(a1_hits(low).0, vec![0.25]);
+}
+
+#[test]
+fn an_armada_one_beam_flashes_with_the_level_from_before_its_damage_and_raises_no_flare() {
+    // The view shows 100 of 400 after the tick in which the beam took 100: the cap has 200 of 400.
+    let mut beam = armada_one().fire(4, "w_phaser").hit(4, "w_phaser", 0, 100);
+    beam.hull = Some([100, 400]);
+    assert_eq!(a1_hits(beam), (vec![0.5], 0, 0));
+}
+
+#[test]
+fn armada_ones_shield_flash_stops_while_the_pool_is_off() {
+    let off = |scene: Scene| assert_eq!(a1_hits(scene).0, Vec::<f32>::new());
+    // A Shield Disruptor holds the shields off: neither a projectile nor a beam flashes.
+    for mut scene in [armada_one().hit(20, "w_torp", 0, 10), armada_one().fire(4, "w_phaser").hit(4, "w_phaser", 0, 10)] {
+        scene.disrupted = true;
+        off(scene);
+    }
+    // An empty pool that the hit took nothing from.
+    let mut empty = armada_one().hit(20, "w_torp", 0, 0);
+    empty.hull = Some([0, 400]);
+    off(empty);
+    // A weapon that ignores shields.
+    off(armada_one().hit(20, "w_torp_ign", 0, 10));
+}
+
 #[test]
 fn the_colour_follows_the_shield_fraction_with_the_gain() {
     // Full shields are green, empty ones red, in between the two; the gain multiplies all of it.
@@ -378,6 +497,10 @@ struct Shielded {
     sides: Option<[[i32; 2]; 4]>,
     /// The sim holds unit 1's beam at unit 2 in the views of these ticks (from, until, weapon).
     held: Option<(u64, u64, ContentKey)>,
+    /// Unit 2's hull (Armada I's single pool) instead of the scripted one.
+    hull: Option<[i32; 2]>,
+    /// A Shield Disruptor holds unit 2's shields off.
+    disrupted: bool,
 }
 
 impl Shielded {
@@ -391,6 +514,14 @@ impl Shielded {
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
             let pools = self.sides.unwrap_or([self.pool; 4]);
             u.shields = pools.map(|p| [Fixed::from_int(p[0]), Fixed::from_int(p[1])]);
+        }
+        for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
+            if let Some(hull) = self.hull {
+                u.hull = hull.map(Fixed::from_int);
+            }
+        }
+        if self.disrupted {
+            v.a1_specials.statuses = vec![sta_sim::specials::StatusView { unit: EntityId(2), kind: sta_sim::specials::StatusKind::ShieldsDisabled, until: None }];
         }
         Arc::new(v)
     }
@@ -420,11 +551,13 @@ struct Scene {
     sides: Option<[[i32; 2]; 4]>,
     /// The ticks (from, until) whose views carry the beam as one the sim holds.
     held: Option<(u64, u64)>,
+    hull: Option<[i32; 2]>,
+    disrupted: bool,
 }
 
 impl Scene {
     fn new(duration: i32) -> Scene {
-        Scene { db: content(duration), pool: [30, 100], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None }
+        Scene { db: content(duration), pool: [30, 100], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
     }
     /// The beam fired at tick 4 lands at the end of its thirty-tick life (`beam_damage_at_end`), which the sim holds it for.
     fn at_end(mut self, duration: i32) -> Scene {
@@ -465,7 +598,7 @@ impl Scene {
             .add_plugins(SimLinkPlugin)
             .insert_resource(ContentRes(Arc::new(self.db.clone())))
             .insert_resource(SpriteTables(Arc::new(SpriteTable::parse(TABLE.as_bytes()))))
-            .insert_resource(SimLink::new(Box::new(Shielded { inner, pool: self.pool, sides: self.sides, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())) }), Box::new(LocalRouter::new()), PlayerId(0)));
+            .insert_resource(SimLink::new(Box::new(Shielded { inner, pool: self.pool, sides: self.sides, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), hull: self.hull, disrupted: self.disrupted }), Box::new(LocalRouter::new()), PlayerId(0)));
         if let Some(p) = profile {
             app.insert_resource(p);
         }

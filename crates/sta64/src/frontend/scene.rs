@@ -252,6 +252,39 @@ impl MenuMap {
         MenuMap::parse(BUILTIN_MAP)
     }
 
+    /// The deployment camera comes from a dedicated SOL. The shipped scene has
+    /// camera markers only, and a mod can supply its own SOL and camera sidecar.
+    pub(crate) fn deployment(vfs: Option<&sta_vfs::Vfs>, content: &ContentDb) -> Self {
+        const PATH: &str = "menu/deployment.sol";
+        let fallback = || {
+            let empty = sta_vfs::Vfs::default();
+            sol::load(&empty, 0, "menu/deployment.lua", include_bytes!("../../assets/deployment.sol"), content)
+                .expect("the built-in deployment SOL parses")
+        };
+        let Some((vfs, layer, source)) = vfs.and_then(|v| v.resolve(PATH).map(|(l, s)| (v, l, s))) else {
+            return fallback();
+        };
+        let mut scene = match vfs.read_from(layer, source).map_err(|e| e.to_string())
+            .and_then(|bytes| sol::load(vfs, layer, "menu/deployment.lua", &bytes, content))
+        {
+            Ok(scene) => scene,
+            Err(error) => {
+                warn!("{PATH}: {error}");
+                return fallback();
+            }
+        };
+        scene.ships.clear();
+        scene
+    }
+
+    pub(crate) fn deployment_ship(&mut self, odf: String, at: Vec3, warp: bool) {
+        let nth = self.ships.len();
+        self.ships.push(ShipDef {
+            name: format!("starting ship {nth}"), odf, group: 0, nth, at, yaw: 0.0, bob: 0.8,
+            phase: nth as f32 * 1.7, warp, locked_at: None, locked_yaw: None, path: None,
+        });
+    }
+
     /// Prefer the highest mount layer, with SOL before INI within that layer.
     pub fn from_vfs(vfs: &sta_vfs::Vfs, content: &ContentDb) -> MenuMap {
         let paths = [
@@ -947,7 +980,7 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
         let heading = (Fixed::from_f64(yaw.sin() as f64), Fixed::from_f64(yaw.cos() as f64));
         lo =sta_sim::Vec3 { x: lo.x.min(pos.x), y: lo.y.min(pos.y), z: lo.z.min(pos.z) };
         hi = sta_sim::Vec3 { x: hi.x.max(pos.x), y: hi.y.max(pos.y), z: hi.z.max(pos.z) };
-        placed.push((i, MapObject { odf, owner: Some(0), pos, heading, label: Some(s.name.clone()) }));
+        placed.push((i, MapObject { odf, owner: Some(0), pos, heading, label: Some(s.name.clone()), initial: None }));
     }
     map.bounds = (lo, hi);
     map.objects = placed.iter().map(|(_, o)| o.clone()).collect();
@@ -959,16 +992,20 @@ pub fn build(menu: &MenuMap, content: &Arc<ContentDb>, base: &MapDef) -> Built {
         options: GameOptions::default(),
     };
     let (sim, _warnings) = Sim::from_setup_with_warnings(&setup);
-    // Each ship finds its entity again by what it was placed as: definition and place.
+    // Map loading can adjust the spawn position. Match each scene ship to its
+    // map label and definition so it keeps its authored animation slot.
     let view = sim.view();
     let mut taken: Vec<EntityId> = Vec::new();
     let mut slots = Vec::new();
     for (ship, o) in &placed {
         let Some(key) = content.key(&o.odf) else { continue };
-        let found = view.units.iter().find(|u| u.def == key && u.pos == o.pos && !taken.contains(&u.id));
-        if let Some(u) = found {
-            taken.push(u.id);
-            slots.push(Slot { ship: *ship, id: u.id });
+        let id = sim.labels.iter().find_map(|(id, label)| {
+            (o.label.as_ref() == Some(label) && !taken.contains(&id)
+                && view.unit(id).is_some_and(|unit| unit.def == key)).then_some(id)
+        });
+        if let Some(id) = id {
+            taken.push(id);
+            slots.push(Slot { ship: *ship, id });
         }
     }
     Built { setup, sim, slots, substituted }
@@ -1176,7 +1213,7 @@ impl Lcg {
 }
 
 /// `n` small quads on a sphere of `radius`, each turned to face the centre, as one mesh.
-fn star_mesh(n: u32, size: f32, seed: u32, radius: f32) -> Mesh {
+pub(super) fn star_mesh(n: u32, size: f32, seed: u32, radius: f32) -> Mesh {
     let mut rng = Lcg(u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let (mut pos, mut idx) = (Vec::new(), Vec::new());
     let half = size * radius * 0.5;
@@ -1600,6 +1637,144 @@ mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn mounted_armada_ii_art_paints_over_the_live_menu_scene() {
+        use bevy::render::{RenderPlugin, view::screenshot::{Screenshot, ScreenshotCaptured}};
+        use bevy::window::ExitCondition;
+        use crate::app::AppState;
+        use crate::frontend::shell_art::{AdvancedBackdrop, OptionsDropdown, OptionsSlider, ShellBackdrop};
+        use crate::frontend::screens::{OptionsPage, Screen, ScreensConfig, ScreensPlugin};
+        use crate::ui::profile::UiProfilePlugin;
+
+        if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let data = crate::game::flow::front_end_data(&vfs, &mut crate::map::Catalogue::default(), Some(&root)).unwrap();
+        let mut app = App::new();
+        app.add_plugins(DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .disable::<bevy::log::LogPlugin>());
+        crate::app::configure_sets(&mut app);
+        let mut image = Image::new_target_texture(1280, 720, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+        image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+        let mut clock = AnimClock::new(crate::clock::ClockMode::Bench { step: 1.0 / 60.0 }, 0);
+        clock.set_paused(true);
+        app.insert_state(AppState::FrontEnd)
+            .insert_resource(clock)
+            .insert_resource(data.scene)
+            .insert_resource(data.screens)
+            .insert_resource(SpriteTables(Arc::new(sta_assets::load_sprite_table(&vfs))))
+            .insert_resource(Mounted(vfs))
+            .insert_resource(FrameTarget(target.clone()))
+            .insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(crate::frontend::screens::stock::StockBox(Vec2::new(1280.0, 720.0)))
+            .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, start: Screen::Setup, ..default() })
+            .add_plugins((crate::sim_link::SimLinkPlugin, UiProfilePlugin, ScreensPlugin))
+            .add_plugins((crate::render::fx::FxMaterialsPlugin, crate::render::fx::specials::SpecialsFxPlugin, crate::render::hulls::HullPlugin, MenuScenePlugin));
+        app.finish();
+        app.cleanup();
+
+        for _ in 0..4 {
+            app.update();
+        }
+        let camera = app.world_mut().query_filtered::<Entity, With<MenuCamera>>().single(app.world()).unwrap();
+        app.world_mut().entity_mut(camera).insert(bevy::ui::IsDefaultUiCamera);
+
+        let capture = |app: &mut App| {
+            let frame = Arc::new(std::sync::Mutex::new(None));
+            let output = frame.clone();
+            app.world_mut().spawn(Screenshot::image(target.clone())).observe(move |shot: On<ScreenshotCaptured>| {
+                *output.lock().unwrap() = Some(shot.image.clone());
+            });
+            for _ in 0..90 {
+                app.update();
+                if let Some(image) = frame.lock().unwrap().take() {
+                    return image.try_into_dynamic().unwrap().to_rgba8();
+                }
+            }
+            panic!("menu frame was not captured");
+        };
+        for (screen, name) in [
+            (Screen::Setup, "instant-action"),
+            (Screen::Advanced, "advanced"),
+            (Screen::MapSelect, "map-select"),
+            (Screen::Settings, "options"),
+            (Screen::SettingsPage(OptionsPage::Sound), "sound"),
+            (Screen::SettingsPage(OptionsPage::Game), "game"),
+            (Screen::SettingsPage(OptionsPage::Graphics), "graphics"),
+            (Screen::SettingsPage(OptionsPage::Controls), "controls"),
+        ] {
+            app.world_mut().resource_mut::<NextState<Screen>>().set(screen);
+            for _ in 0..16 {
+                app.update();
+            }
+            let frame = capture(&mut app);
+            let box_node = app.world_mut().query_filtered::<&ComputedNode, With<crate::frontend::screens::stock::StockBoxNode>>().single(app.world()).unwrap();
+            assert_eq!(box_node.size(), Vec2::new(960.0, 720.0), "{name}");
+            let sliders = app.world_mut().query_filtered::<&ImageNode, With<OptionsSlider>>().iter(app.world()).count();
+            let expected_sliders = match screen {
+                Screen::SettingsPage(OptionsPage::Sound) => 5,
+                Screen::SettingsPage(OptionsPage::Game) => 2,
+                Screen::SettingsPage(OptionsPage::Graphics) => 1,
+                _ => 0,
+            };
+            assert_eq!(sliders, expected_sliders, "{name}: mounted slider tracks");
+            if screen == Screen::SettingsPage(OptionsPage::Graphics) {
+                let mut combos = app.world_mut().query_filtered::<(Entity, &ImageNode), With<OptionsDropdown>>();
+                assert!(combos.iter(app.world()).count() >= 2, "mounted graphics ComboBox images");
+                let field = combos.iter(app.world()).next().unwrap().0;
+                crate::ui::theme::kit_click(app.world_mut(), field);
+                for _ in 0..4 { app.update(); }
+                let mut rows = app.world_mut().query_filtered::<&ImageNode, With<crate::ui::theme::DropdownOption>>();
+                assert!(rows.iter(app.world()).count() > 1, "mounted graphics dropdown rows");
+                crate::ui::theme::kit_key(app.world_mut(), crate::ui::theme::KitKey::code(KeyCode::Escape));
+                app.update();
+            }
+            let layer = app.world_mut().query_filtered::<Entity, With<ShellBackdrop>>().single(app.world()).unwrap();
+            app.world_mut().entity_mut(layer).insert(Visibility::Hidden);
+            let modal = app.world_mut().query_filtered::<Entity, With<AdvancedBackdrop>>().single(app.world()).ok();
+            assert_eq!(modal.is_some(), screen == Screen::Advanced);
+            if let Some(modal) = modal {
+                app.world_mut().entity_mut(modal).insert(Visibility::Hidden);
+            }
+            let without = capture(&mut app);
+            let visible = frame.pixels().zip(without.pixels()).filter(|(a, b)| a != b).count();
+            assert!(visible > 15_000, "{name}: the artwork did not appear over the 3D scene ({visible} pixels)");
+            if screen == Screen::Setup {
+                assert!(frame.pixels().zip(without.pixels()).any(|(with, bare)| {
+                    with.0 == [0, 0, 0, 255] && bare.0[..3].iter().any(|&c| c > 70)
+                }), "black must cover bright pixels in the live scene");
+                app.world_mut().entity_mut(layer).insert(Visibility::Inherited);
+                let field = app.world_mut().query::<(Entity, &crate::frontend::screens::stock::SeatDrop)>()
+                    .iter(app.world()).find_map(|(entity, field)| {
+                        (field.row == 0 && field.col == crate::frontend::screens::Col::Race).then_some(entity)
+                    }).unwrap();
+                assert!(app.world().get::<ImageNode>(field).is_some());
+                crate::ui::theme::kit_click(app.world_mut(), field);
+                for _ in 0..4 {
+                    app.update();
+                }
+                let dropdown = capture(&mut app);
+                let mut rows = app.world_mut().query_filtered::<&ImageNode, With<crate::ui::theme::DropdownOption>>();
+                assert!(rows.iter(app.world()).count() > 1, "rows use the mounted ComboBox art");
+                if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    dropdown.save(std::path::Path::new(&dir).join("dropdown.png")).unwrap();
+                }
+            }
+            if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
+                std::fs::create_dir_all(&dir).unwrap();
+                frame.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+            }
+        }
+    }
 
     fn builtin() -> Arc<MenuMap> {
         Arc::new(MenuMap::builtin())

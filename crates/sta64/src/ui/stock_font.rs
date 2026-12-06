@@ -152,6 +152,7 @@ pub enum VAlign {
 ///   executable, static;
 /// - resource readouts: centred both ways; measured at three sizes, justification read from
 ///   the executable, static;
+/// - Armada I's crew label: centred both ways; measured on two race HUDs at one size;
 /// - objectives text: top left; measured at one size (not wired here).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StockPlace {

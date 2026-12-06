@@ -23,16 +23,51 @@ pub struct WorldView {
     #[serde(default)]
     pub appearance: crate::appearance::AppearanceView,
     pub tick: Tick,
+    /// The game clock (`Sim::clock`): `tick` less the ticks a script had the world paused. The
+    /// view's own tick fields (end ticks, hit stamps, ramp starts) are on `tick`.
+    #[serde(default)]
+    pub clock: Tick,
     /// `Sim::digest` of the state this view shows.
     pub digest: u64,
     /// Ascending id.
     pub units: Vec<UnitView>,
+    #[serde(default)]
+    pub ammunition: AmmunitionView,
+    #[serde(default)]
+    pub mission_cargo: MissionCargoView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
+    #[serde(default)]
+    pub collect_latinum: Option<crate::victory::CollectLatinum>,
+    /// Active Capture the Flag objectives, by owning seat.
+    #[serde(default)]
+    pub match_flags: Vec<(PlayerId, EntityId)>,
+    /// The stock Colonize Planets objective and the result once decided.
+    #[serde(default)]
+    pub planet_majority: Option<crate::victory::PlanetMajority>,
+    /// Defend Planet objectives, in ascending seat order. A start may have no suitable planet.
+    #[serde(default)]
+    pub defended_planets: Vec<(PlayerId, Option<EntityId>)>,
+    /// The Assault deadline and the result if the defenders held.
+    #[serde(default)]
+    pub assault: Option<crate::victory::Assault>,
+    /// Visible while a stock Armada II mission asks for the cargo trade panel.
+    #[serde(default)]
+    pub trade_display: Option<TradeDisplay>,
+    /// Labels of authored map lights disabled by an Armada I mission.
+    #[serde(default)]
+    pub disabled_map_lights: Vec<String>,
+    /// Construction counts for XML technology limits, sorted by player and definition.
+    #[serde(default)]
+    pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,
     /// Per player, the ids it sees (ascending), ascending player. Empty when
     /// the source computes no visibility, in which case the view is omniscient.
     #[serde(default)]
     pub visibility: Vec<(PlayerId, Vec<EntityId>)>,
+    /// As `visibility`, but each seat's own scan only, without its allies' sight
+    /// (`crate::sensors::Passes::own`). Empty means omniscient, as there.
+    #[serde(default)]
+    pub scanned: Vec<(PlayerId, Vec<EntityId>)>,
     /// Temporary base sensor ranges, ascending entity id. Apply the owning
     /// team's research multiplier to these just as for a definition's range.
     #[serde(default)]
@@ -41,6 +76,12 @@ pub struct WorldView {
     /// real owner; this never grants command authority or sensor sharing.
     #[serde(default)]
     pub perceived_owners: Vec<(EntityId, PlayerId)>,
+    #[serde(default)]
+    pub retained_footprints: Vec<crate::production::site::Bounds>,
+    #[serde(default)]
+    pub cease_fire_until: Tick,
+    #[serde(default)]
+    pub refit_log: Vec<RefitRecord>,
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
@@ -51,6 +92,9 @@ pub struct WorldView {
     /// Switched-on point defence, sorted by entity id and `Order::Special` slot.
     #[serde(default)]
     pub active_point_defence: Vec<(EntityId, u8)>,
+    /// Stations whose Recrew toggle is on (`Sim::is_recrewing`), ascending by entity id.
+    #[serde(default)]
+    pub recrewing: Vec<EntityId>,
     #[serde(default)]
     pub a1_specials: crate::specials::SpecialView,
     /// Every craft in warp or dropping out of it (the attack approach and
@@ -66,6 +110,67 @@ pub struct WorldView {
     /// it heads, by shot id. Empty when the switch is off. Derived from the weapons state; no state of its own.
     #[serde(default)]
     pub shot_rows: Vec<ShotRow>,
+    /// The map's nebulae a mission moved or removed (#1485), ascending index into `MapDef::regions`: a
+    /// removed one is drawn nowhere, a moved one at `drawn`. Every other region is as the map placed it.
+    #[serde(default)]
+    pub region_rows: Vec<(u32, crate::regions::RegionState)>,
+    /// Every active transport as `(carrier, target)`, ascending carrier (#1551): the effect on
+    /// both and the carrier's lit button. Derived from the transporter state.
+    #[serde(default)]
+    pub transport_rows: Vec<(EntityId, EntityId)>,
+    /// Armada I wormhole gates' opening state and model scale, ascending id (#1481).
+    #[serde(default)]
+    pub wormhole_gates: Vec<GateRow>,
+    /// Craft in an Armada I wormhole's entry or exit queue, ascending id (#1481).
+    #[serde(default)]
+    pub transit_rows: Vec<TransitRow>,
+    /// The live centres of the Armada I asteroid fields that move along a belt path (#1482), ascending index
+    /// into `MapDef::regions`. Every other region stands where the map placed it.
+    #[serde(default)]
+    pub field_centres: Vec<(u32, Vec3)>,
+    /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
+    #[serde(default)]
+    pub allied_repair_yards: Vec<EntityId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeDisplay {
+    pub to: PlayerId,
+    /// Dilithium, latinum and metal delivered to `to`, indexed by the sender's seat.
+    pub sent: [[Fixed; 3]; PlayerId::MAX_PLAYERS as usize],
+}
+
+/// Cargo and command state used by the stock mission queries, in entity order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MissionCargoView {
+    pub holds: Vec<crate::economy::view::CargoView>,
+    pub stopped_cargo_ships: Vec<EntityId>,
+    pub full_resource_holds: Vec<EntityId>,
+}
+
+impl MissionCargoView {
+    pub fn hold(&self, id: EntityId) -> Option<&crate::economy::view::CargoView> {
+        self.holds.binary_search_by_key(&id, |hold| hold.entity).ok().map(|i| &self.holds[i])
+    }
+}
+
+/// Ammunition is sparse. Units with no authored stores have no row.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AmmunitionView {
+    pub stores: Vec<(EntityId, [[Fixed; 2]; 3])>,
+    pub resupplying: Vec<(EntityId, u8, EntityId)>,
+    pub supplied: Vec<EntityId>,
+}
+
+impl AmmunitionView {
+    pub fn stores_for(&self, id: EntityId) -> Option<[[Fixed; 2]; 3]> {
+        self.stores.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.stores[i].1)
+    }
+
+    pub fn resupply_target(&self, id: EntityId, slot: u8) -> Option<EntityId> {
+        self.resupplying.binary_search_by_key(&(id, slot), |&(provider, mount, _)| (provider, mount))
+            .ok().map(|i| self.resupplying[i].2)
+    }
 }
 
 /// A torpedo in flight under `ordnance_flight`, as the drawing needs it.
@@ -78,8 +183,10 @@ pub struct ShotRow {
     pub target: EntityId,
     /// Where the shot is now (the sim's own place: it leaves its shooter's centre).
     pub pos: Vec3,
-    /// A unit vector in the ground plane: the way it is flying.
+    /// X and Z components of the flight direction.
     pub heading: (Fixed, Fixed),
+    /// Vertical component of the flight direction.
+    pub heading_y: Fixed,
 }
 
 /// A beam whose life has not ended: the sim still holds it, and applies its damage on tick `ends`
@@ -92,6 +199,62 @@ pub struct BeamRow {
     /// The sim tick the beam's hit is applied on (fire tick plus the weapon's `duration`); the view that step
     /// makes has the next tick and no row for the beam.
     pub ends: Tick,
+}
+
+/// An Armada I wormhole gate's opening state (#1481).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GateState {
+    Closed,
+    Opening,
+    Open,
+    Closing,
+}
+
+/// Which spline a craft going through a stock wormhole is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransitPhase {
+    /// From where it joined down into the gate.
+    Entering,
+    /// From the partner's centre out to the plane.
+    Exiting,
+}
+
+/// A stock wormhole gate for the renderer: the scale is the gate model's uniform scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateRow {
+    pub id: EntityId,
+    pub state: GateState,
+    pub scale: Fixed,
+}
+
+/// A craft going through an Armada I wormhole (#1481). The renderer draws it `stretch` times
+/// longer along its forward axis and `1 / stretch` across it, its nose pitched to `pitch` (the
+/// sine of the angle above the plane, negative going down). Its position is the unit's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransitRow {
+    pub id: EntityId,
+    /// The entry gate while entering, the exit gate while exiting.
+    pub gate: EntityId,
+    pub phase: TransitPhase,
+    pub stretch: Fixed,
+    pub pitch: Fixed,
+}
+
+impl WorldView {
+    pub fn construction_count(&self, player: PlayerId, def: ContentKey) -> u32 {
+        self.construction_counts.binary_search_by_key(&(player, def), |&(key, _)| key)
+            .map_or(0, |i| self.construction_counts[i].1)
+    }
+
+    /// `id`'s wormhole transit, if it is in one.
+    pub fn transit(&self, id: EntityId) -> Option<&TransitRow> {
+        self.transit_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.transit_rows[i])
+    }
+
+    /// The gate row of `id`, if it is an Armada I gate.
+    pub fn wormhole_gate(&self, id: EntityId) -> Option<&GateRow> {
+        self.wormhole_gates.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.wormhole_gates[i])
+    }
 }
 
 /// Where a craft is in its warp (SIM-36).
@@ -161,6 +324,10 @@ impl WorldView {
         self.warp_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.warp_rows[i])
     }
 
+    pub fn is_recrewing(&self, id: EntityId) -> bool {
+        self.recrewing.binary_search(&id).is_ok()
+    }
+
     pub fn point_defence_on(&self, id: EntityId, slot: u8) -> bool {
         self.active_point_defence.binary_search(&(id, slot)).is_ok()
     }
@@ -177,11 +344,21 @@ impl WorldView {
     /// team's sensors reach (`crate::sensors`). Everything when the view
     /// carries no visibility data; nothing for a player it does not know.
     pub fn visible_to(&self, player: PlayerId) -> Vec<&UnitView> {
-        if self.visibility.is_empty() {
+        self.listed_for(&self.visibility, player)
+    }
+
+    /// The units `player`'s own scan holds, ascending id: [`Self::visible_to`] without what
+    /// only an ally sees.
+    pub fn scanned_by(&self, player: PlayerId) -> Vec<&UnitView> {
+        self.listed_for(&self.scanned, player)
+    }
+
+    fn listed_for(&self, sight: &[(PlayerId, Vec<EntityId>)], player: PlayerId) -> Vec<&UnitView> {
+        if sight.is_empty() {
             return self.units.iter().collect();
         }
-        match self.visibility.binary_search_by_key(&player, |v| v.0) {
-            Ok(i) => self.visibility[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
+        match sight.binary_search_by_key(&player, |v| v.0) {
+            Ok(i) => sight[i].1.iter().filter_map(|&id| self.unit(id)).collect(),
             Err(_) => Vec::new(),
         }
     }
@@ -241,10 +418,8 @@ impl UnitFlags {
     pub const CLOAKED: UnitFlags = UnitFlags(1);
     pub const DYING: UnitFlags = UnitFlags(1 << 1);
     pub const BUILDING: UnitFlags = UnitFlags(1 << 2);
-    /// A craft is docked at this unit right now (RND-21): a freighter unloading at
-    /// this station. Set on the facility, not on the craft; derived each tick like
-    /// [`UnitFlags::BUILDING`], so a client that joins or loads mid-dock sees it.
-    /// Repair docks at yards are not modelled yet and do not set it.
+    /// A craft is docked at this facility for transfer or repair (RND-21).
+    /// Derived each tick so a client that joins or loads mid-dock sees it.
     pub const DOCKED: UnitFlags = UnitFlags(1 << 3);
     pub const SELECTABLE: UnitFlags = UnitFlags(1 << 4);
     /// Hull never falls below one (bench `Immortal`).
@@ -278,6 +453,18 @@ pub enum Relation {
     Ally,
     Neutral,
     Enemy,
+}
+
+/// A replacement as it appears in the Fleet Operations vessel log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefitRecord {
+    pub source: EntityId,
+    pub vessel: EntityId,
+    pub log_id: EntityId,
+    pub owner: PlayerId,
+    pub definition: ContentKey,
+    pub clock: Tick,
+    pub evolved: bool,
 }
 
 /// One player.

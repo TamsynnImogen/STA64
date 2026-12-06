@@ -84,6 +84,22 @@ pub(super) fn mine(sim: &mut Sim, player: u8, miner: EntityId, node: EntityId) -
         .any(|e| matches!(e, SimEvent::Rejected { .. }))
 }
 
+#[test]
+fn automatic_mining_selects_each_freighters_nearest_live_node() {
+    let mut sim = game();
+    let a = spawn(&mut sim, "fx_miner", PlayerId(0), v(100, 0));
+    let b = spawn(&mut sim, "fx_miner", PlayerId(0), v(900, 0));
+    let left = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let right = spawn(&mut sim, "fx_moon", NEUTRAL, v(1000, 0));
+    let empty = spawn(&mut sim, "fx_moon", NEUTRAL, v(100, 20));
+    sim.economy.nodes.insert(empty, Fixed::ZERO);
+    let order = Order::Mine { units: vec![b, a], node: EntityId::NONE };
+    let out = sim.step(&[cmd(PlayerId(0), 1, CommandKind::Order(order))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert_eq!(sim.economy.miners.get(a).unwrap().node, left);
+    assert_eq!(sim.economy.miners.get(b).unwrap().node, right);
+}
+
 fn stock(sim: &Sim, p: u8, res: usize) -> Fixed {
     let view = sim.view();
     let pv: &PlayerView = view.players.iter().find(|x| x.id == PlayerId(p)).unwrap();
@@ -123,6 +139,29 @@ fn colocated_freighter_earns_450_a_minute() {
     assert_eq!(done, [599, 1199, 1799]);
     assert_eq!(stock(&sim, 0, 0), Fixed::from_int(450));
     assert_eq!(stock(&sim, 1, 0), Fixed::ZERO);
+}
+
+#[test]
+fn a_freighter_unloads_at_its_authored_capacity_for_that_resource() {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for weapon in base.weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_miner" { unit.max_latinum = Some(Fixed::from_int(40)); }
+        if unit.odf == "fx_moon" { unit.resource = Some(1); }
+        builder = builder.unit(unit);
+    }
+    let mut sim = game_with_content(builder.build().unwrap());
+    let at = v(0, 0);
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, at);
+    spawn(&mut sim, "fx_station", PlayerId(0), at);
+    let miner = spawn(&mut sim, "fx_miner", PlayerId(0), at);
+    assert!(mine(&mut sim, 0, miner, moon));
+    assert_eq!(sim.cargo_view()[0].capacity, Fixed::from_int(40));
+    assert_eq!(run(&mut sim, 159), [159]);
+    assert_eq!(stock(&sim, 0, 1), Fixed::from_int(40));
+    assert_eq!(stock(&sim, 0, 0), Fixed::ZERO);
 }
 
 /// The renderer animates the mining cycle from these (RND-29): each phase change is
@@ -641,4 +680,41 @@ fn a_destroyed_transfer_station_does_not_credit_undelivered_cargo() {
     spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
     run(&mut sim, 310);
     assert_eq!(stock(&sim, 0, 0), credited + remaining);
+}
+
+/// Two mirrored seats whose freighters reach one free node on the same tick: which of them works
+/// it first is drawn from the game's seeded stream, so over seeds each seat is served first, and
+/// a seed always gives the same answer. Entity order (seat 0's freighter was made first) does not
+/// decide it.
+#[test]
+fn mirrored_seats_reaching_a_free_node_together_are_served_first_by_seed() {
+    let first_served = |seed: u64| {
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed,
+            map: Arc::new(MapDef::empty()),
+            content: Arc::new(sta_content::fake::db()),
+            players: vec![seat(0, Control::Idle), seat(1, Control::Idle)],
+            options: GameOptions::default(),
+        });
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        spawn(&mut sim, "fx_station", PlayerId(0), v(-1500, 0));
+        spawn(&mut sim, "fx_station", PlayerId(1), v(1500, 0));
+        let a = spawn(&mut sim, "fx_miner", PlayerId(0), v(-600, 0));
+        let b = spawn(&mut sim, "fx_miner", PlayerId(1), v(600, 0));
+        let orders = [(0, a), (1, b)].map(|(p, m)| cmd(PlayerId(p), 1, CommandKind::Order(Order::Mine { units: vec![m], node: moon })));
+        sim.step(&orders);
+        for _ in 0..1800 {
+            for e in sim.step(&[]).events {
+                if let SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Mining, .. } = e {
+                    return Some(if id == a { 0 } else { 1 });
+                }
+            }
+        }
+        None
+    };
+    let firsts: Vec<_> = (1..=12).map(first_served).collect();
+    assert!(firsts.iter().all(Option::is_some), "a freighter starts mining: {firsts:?}");
+    assert!(firsts.contains(&Some(0)) && firsts.contains(&Some(1)), "each seat is served first for some seed: {firsts:?}");
+    assert_eq!(first_served(5), firsts[4], "the same seed serves the same seat first");
 }

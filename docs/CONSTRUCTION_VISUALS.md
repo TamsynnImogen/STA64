@@ -1,5 +1,7 @@
 # Station construction visuals
 
+Status: implemented (`crates/sta64/src/render/{construction,construction_gpu,build_visuals,fx/bees}.rs`; the movement lock is in `sta_sim`). The text keeps its original contract and validation structure; evidence sections are reduced to STA64's own rules, and stock-game numbers and names are not recorded here.
+
 ## Contract (before implementation)
 
 The initial RND-11 candidate changed presentation only. Following live feedback,
@@ -54,38 +56,28 @@ over the remaining simulation progress so logical completion is not delayed.
 
 ## Native evidence and limits
 
-Stock A2 `odf/ships/const.odf` authors six bees, `bot1` through `bot6`, `weldbeam`,
-width 1 and takeoff/welding/closure delays 2/0.5/2 seconds. These are authored
-defaults inherited by constructors, not proof of executable root-class defaults.
-STA64 uses these three timing values as documented fallbacks where absent;
-they remain overrideable in the constructor ODF. The recovered **A1** class
-loader defaults the beam sprite to `phaser` and reads other fields from its
-class template; this does not prove an A2 executable default. A2's mounted ODFs
-explicitly author `weldbeam`.
+A mod's constructor ODFs author the bee count, hardpoint names, beam sprite
+and the three timing values; STA64 documents fallbacks where a key is absent
+and a mod may override each. The beam sprite and timings an original engine
+uses as class defaults are not established by the data an install carries, so
+nothing here claims them.
 
-Armada 1 construction bees (read from recovered code, static; the pseudocode
-and addresses are kept outside the repository) show home/exit, travel, timed
-welding, return and closure states, with movement at 80 world units per second.
-The A2FOExtensions animation module defers the production-end animation until
-every bee has returned; this does not extend logical station construction time.
-These are static source findings, not native runtime acceptance or proof of
-identical A2/FO behavior.
+Construction bees in the originals show home/exit, travel, timed welding,
+return and closure states (read from the executable, static; the findings stay
+outside the repository). The A2FOExtensions animation module defers the
+production-end animation until every bee has returned; this does not extend
+logical station construction time. These are static source findings, not
+native runtime acceptance or proof of identical behaviour across the games.
 
-The recovered corpus matches the A1 executable and does not match either local
-A2 executable, so its offsets must not be applied to A2. No original game
-executable was run. The user requested the movement lock; the inspected
-binaries have not established A2 movement admission or cancellation refund
-behavior. The FleetOpsHook cancel-build path adjusts a pending-item counter and
-forwards cancellation to native code; this does not establish the forwarded
-refund rule, and the bounded construction search did not establish bee hover or
-weld movement rules. Historical patched-host notes are not clean A2 evidence.
+No original game executable was run. The movement lock was requested by the
+user; the inspected binaries have not established original movement admission
+or cancellation refund behaviour, bee hover distance or weld movement rules.
+Historical patched-host notes are not clean evidence.
 
-A recovered class initialiser copies three class fields into the bee's takeoff,
-welding and closure timers, and the building effect selects a mesh triangle
-corner through an ordinal and transforms its position; neither establishes the
-boundary policy above. Stock `Sprites/weapon.spr` defines `weldbeam` with
-`tex1x4` animation and `xspark`/`xspark01` with `tex4x4` animation. The new path
-must use the mounted mod's sprite table, not replace those authored textures.
+The building effect selects a mesh triangle corner through an ordinal and
+transforms its position; this does not establish the boundary policy above.
+The effect uses the mounted mod's sprite table and its authored beam and spark
+animation textures; it does not replace them.
 
 ## Verification gates
 
@@ -94,18 +86,18 @@ targets, independent instances and cleanup; ODF overrides/zero values,
 hardpoint transforms, waiting/travel/welding/return phases, paused/replayed
 animation and simultaneous constructors. Existing cloak and Sabre rendering
 checks must continue passing. Build an optimized desktop candidate for a manual
-Classic Federation station build, including cancellation and a second build.
+station build with a Classic mod, including cancellation and a second build.
 No Android APK or device support is established by these presentation changes.
 
 ## Mod overrides
 
 Keep the worker-bee fields in the constructor's ODF (or its inherited
-constructor base file). For example, the values requested for a six-bee ship:
+constructor base file). For example, with illustrative values:
 
 ```odf
-numberOfWorkerBees = 6
-workerBeeHardpoints = "bot1" "bot2" "bot3" "bot4" "bot5" "bot6"
-weldingBeamSprite = "weldbeam"
+numberOfWorkerBees = 2
+workerBeeHardpoints = "bee_a" "bee_b"
+weldingBeamSprite = "<beam sprite in the mod's sprite table>"
 weldingBeamWidth = 1.0
 timeUntilTakeoff = 2.0
 timeWelding = 0.5
@@ -126,7 +118,7 @@ graphics adapter, but creates no window and sends no desktop input:
 ```sh
 STA64_GPU_TESTS=1 STA64_CONSTRUCTION_TESTS=1 \
 STA64_TEST_INSTALL="<install root>" STA64_TEST_MOD="<active mod>" \
-STA64_TEST_MODEL=fbase STA64_GPU_OUT="<new output directory>" \
+STA64_TEST_MODEL=<station model name> STA64_GPU_OUT="<new output directory>" \
 cargo test -p sta64 --lib --jobs 2 \
   installed_station_reveals_opaque_chunks_offscreen -- --nocapture --test-threads=1
 ```
@@ -140,87 +132,53 @@ Sabre rendering checks remain separate.
 
 ## Validation (2026-11-11)
 
-### Live feedback follow-up (contract before changes)
+### Live feedback follow-up
 
 The first live candidate was rejected: bees hovered too close to the hull for
 the beam to be visible, and chunks appeared before welding had taken effect.
-Increase the default stand-off to 15 world units, outward from the station
-centre; `STA64_workerBeeStandOff` on the constructor ODF can override it.
-This minimum beam clearance is STA64 presentation policy, not a recovered native
-beam-length default. Native worker positioning uses a radius-derived offset;
-the previous fixed 3-unit gap did not provide adequate clearance.
+The default stand-off is 15 world units, outward from the station centre;
+`STA64_workerBeeStandOff` on the constructor ODF overrides it. This minimum
+beam clearance is STA64 presentation policy, not a recovered native default.
 
-For constructors with active bees, hold geometry at zero until a bee completes
-its first authored `timeWelding` interval, then rebase visual progress over the
+For constructors with active bees, geometry stays at zero until a bee completes
+its first `timeWelding` interval, then visual progress is rebased over the
 remaining simulation progress. This prevents an initial jump while keeping
 logical completion at the existing simulation tick. Constructors without bees
 retain progress-based chunk reveal. Completion always restores the full model,
 including exceptionally short jobs that finish before bee arrival.
 
-The user also requires the constructor to stop and refuse movement once station
-welding starts. The approach to a chosen construction site is still mobile;
-Stop/cancellation and completion release the lock. Use the existing active weld
-record rather than adding save/wire state. Enforce this in shared simulation,
-including queued orders and already-running movement, with desktop/Android
-using the same rule. This is an intentional gameplay change requested after
-the first candidate only. The lock is visible through the existing `BUILDING`
-view flag, so Move/Mine/Build controls are unavailable while Stop remains.
-Skirmish AI uses that same view flag to choose idle constructors and avoids
-issuing replacement builds to a welding rig.
-Collision separation treats a welding constructor as fixed; old waypoints and
-residual velocity are cleared. Explicit Stop removes its unfinished child
-without refunding the active weld. Stop on an unfinished station cancels that
-site and releases its constructor too. Engines running different gameplay
-versions should not be mixed merely because the wire layout is unchanged.
+The constructor stops and refuses movement once station welding starts. The
+approach to a chosen construction site is still mobile; Stop/cancellation and
+completion release the lock. It uses the existing active weld record rather
+than save/wire state, is enforced in shared simulation (queued orders and
+already-running movement included), and is visible through the existing
+`BUILDING` view flag, so Move/Mine/Build controls are unavailable while Stop
+remains. Skirmish AI uses that flag to choose idle constructors and avoids
+issuing replacement builds to a welding rig. Collision separation treats a
+welding constructor as fixed; old waypoints and residual velocity are cleared.
+Explicit Stop removes its unfinished child without refunding the active weld,
+and Stop on an unfinished station cancels that site and releases its
+constructor too. This is an intentional gameplay change; engines running
+different gameplay versions should not be mixed although the wire layout is
+unchanged.
 
-### Initial candidate evidence (live acceptance rejected)
+### Evidence
 
-- Client library: 361 passed, zero failed, one existing ignored test. Includes
-  geometry partition/edge/restore checks, exact quoted ODF hardpoints, explicit
-  zero overrides, waiting/travel/welding/return phases, late geometry, parallel
-  constructor binding and home transforms, bay closure and consecutive jobs.
-  Existing cloak and five-minute FX cleanup checks pass.
-- Production regression subset: 33 passed. No simulation, save or wire code
-  changed.
-- Strict client all-target Clippy and workspace/all-target compilation pass.
-- Real Classic `fbase`, Vulkan/headless depth prepass: 0 / 6,228 / 10,188 lit
-  pixels at zero / half / complete progress. Completed and untouched reference
-  silhouettes match exactly. This exercises partial index updates **after**
-  renderer extraction, then restoration of the original mesh.
-- Sabre `fdestroy2`: 12,657 lit pixels with and without the depth prepass,
-  12,915 with MSAA4; no regression of the accepted invisible-hull fix.
-- Android NDK 29, API 26, `aarch64-linux-android` client library compilation
-  passes. This is not a full APK build or Android/Waydroid runtime test.
-- Seven inspected stock ODF/sprite and native-source hashes remain unchanged.
-
-Remaining acceptance: the optimized desktop build needs a live Classic station
-build, cancellation and second-build check, including FPS during construction.
-Stock A1/FO visual equivalence has not been established. Chunk order is the
-STA64 spatial policy, not recovered native section ordering. The previous
-24-bee presentation cap remains; this does not alter simulation unit limits.
-No desktop milestone or December 2026 alpha date was changed.
-
-### Live-feedback follow-up verification
-
-- All-target client/simulation tests pass: 363 client library tests (one existing
-  ignored), 286 simulation library tests and their integration suites. Fourteen
-  AI tests pass, including the busy-constructor positive/negative controls.
-- Lock tests cover all four content profiles, direct/queued moves, replacement
-  builds, mixed groups, residual velocity, craft/field displacement, explicit
-  Stop on either constructor or site, destruction and snapshot continuation.
-  Existing construction completion ticks are unchanged.
-- Strict all-target Clippy for client, simulation and AI, workspace/all-target
-  compilation and Android ARM64 client-library compilation pass.
-- `construction` (3,900 ticks), `construction-fo` (4,000) and `rally` (1,700)
-  scenarios pass all 67 steps, with zero failures or skips.
-- The real Classic shipyard GPU capture is zero pixels while waiting and at
-  the first-weld latch, 3,135 pixels at the rebased midpoint (identical to the
-  unblocked midpoint), and 5,467 at completion/reference. The final silhouettes
-  match exactly. The Sabre prepass/MSAA regression remains unchanged.
-
-The first live candidate remains rejected. On the replacement optimized
-`construction-a1666d0` build, the user confirmed "All three look correct":
-visible beams, later chunk reveal and a fixed constructor under normal/queued
-movement. This accepts those three requested fixes. FPS was not reported;
-broader native visual parity and Android runtime remain unverified. Original
-assets and reference executables were inspected read-only.
+- Client tests cover the geometry partition/edge/restore checks, ODF hardpoints
+  and zero overrides, waiting/travel/welding/return phases, late geometry,
+  parallel constructor binding, bay closure and consecutive jobs. Lock tests
+  cover all content profiles, direct/queued moves, replacement builds, mixed
+  groups, residual velocity, explicit Stop on either constructor or site,
+  destruction and snapshot continuation. Existing completion ticks are
+  unchanged.
+- The real-asset GPU check shows no hull at zero progress, a partial hull at
+  half and a completed silhouette that matches the untouched reference exactly,
+  with and without the depth prepass; the cloak/prepass regression stays
+  unchanged. Android compilation is not an APK or device test.
+- The user inspected an optimized build and confirmed the three requested
+  fixes: visible beams, later chunk reveal and a fixed constructor under
+  normal and queued movement. FPS was not reported; broader native visual
+  parity and Android runtime remain unverified.
+- Chunk order is the STA64 spatial policy, not recovered native section
+  ordering. The 24-bee presentation cap remains; it does not alter simulation
+  unit limits.

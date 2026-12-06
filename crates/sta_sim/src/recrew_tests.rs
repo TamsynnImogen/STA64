@@ -57,7 +57,7 @@ fn content() -> Arc<ContentDb> {
             .with_rules(Rules::default().with_crew(CrewRules {
                 starting_capacity: Some(1000),
                 max_crew: None,
-                races: vec![("fx".into(), Fixed::ZERO)],
+                clamps_stock: false, races: vec![("fx".into(), Fixed::ZERO)],
             })),
     )
 }
@@ -451,6 +451,7 @@ fn same_build_replay_recreates_station_recrew_digest() {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let setup = setup(map);
     let db = setup.content.clone();
@@ -485,7 +486,7 @@ fn station_recrew_clears_the_existing_derelict_latch_when_crew_reaches_one() {
             .with_rules(Rules::default().with_crew(CrewRules {
                 starting_capacity: Some(1000),
                 max_crew: None,
-                races: vec![("fx".into(), Fixed::ZERO)],
+                clamps_stock: false, races: vec![("fx".into(), Fixed::ZERO)],
             })),
     );
     let setup = GameSetup {
@@ -572,6 +573,7 @@ fn installed_station_recrew_records_a_binary_replay() {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let setup = GameSetup {
         seed: 70,

@@ -1,6 +1,7 @@
 //! Fleet Operations weapon pictures over the single-selection systems backdrop.
 
 use bevy::prelude::*;
+use bevy::ui::RelativeCursorPosition;
 use sta_content::{Availability, ContentDb};
 use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
@@ -8,30 +9,30 @@ use super::super::{HudFeed, model::tech_state};
 use super::node;
 use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
 
-/// The native consecutive weapon reader stops at the first absent `weaponN`; its UI has
-/// 32 slots (read from the executable, static). Missing icon positions or unresolved
-/// weapons do not change later slots' one-based ODF ordinals.
-const WEAPON_SLOTS: usize = 32;
+/// Consecutive weapon entries retain their one-based ODF labels, including after
+/// unresolved weapons. A2FOExtensions can author as many as 128 icon positions.
+const WEAPON_SLOTS: usize = 128;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui::hud) struct WeaponIcon {
     pub slot: usize,
     backdrop: Entity,
-    unit: EntityId,
-    weapon: ContentKey,
+    pub(super) unit: EntityId,
+    pub(super) weapon: ContentKey,
+    pub(super) mount: u8,
 }
 
-// The ready, negative and tech-locked colours are the native icon's own colour constants,
-// and the depleted underlay is a literal colour of its own (read from the executable, static).
-pub(super) const READY: Color = Color::srgb(0.0, 1.0, 0.0);
+// The negative and tech-locked colours are the native icon's own colour constants, and the depleted underlay
+// is a literal colour of its own (read from the executable, static). The ready colour is the profile's healthy
+// colour (`infobar::healthy_colour`).
 const NEGATIVE: Color = Color::srgb(1.0, 1.0, 0.0);
 const TECH_LOCKED: Color = Color::srgb(0.5, 0.5, 0.5);
 
-fn weapon_tint(locked: bool, energy: Fixed, cost: Fixed) -> Color {
+fn weapon_tint(locked: bool, energy: Fixed, cost: Fixed, ready: Color) -> Color {
     if locked {
         TECH_LOCKED
     } else if cost <= Fixed::ZERO || energy >= cost {
-        READY
+        ready
     } else if energy < Fixed::ZERO {
         NEGATIVE
     } else {
@@ -92,6 +93,7 @@ pub(super) fn spawn(
 ) {
     let Some(def) = db.unit(unit.def) else { return };
 
+    let mut mount = 0;
     for slot in 1..=WEAPON_SLOTS {
         let key = format!("weapon{slot}");
         if !has_key(&def.raw, &key) {
@@ -102,14 +104,16 @@ pub(super) fn spawn(
         if name.is_empty() {
             break;
         }
-        let Some(position) = icon_position(&def.raw, slot) else {
-            continue;
-        };
         let Some(weapon) = db.key(weapon_stem(name)).and_then(|key| db.weapon(key)) else {
             continue;
         };
+        let index = mount;
+        mount += 1;
+        let Some(position) = icon_position(&def.raw, slot) else {
+            continue;
+        };
         let stem = weapon_stem(&weapon.odf);
-        let mut image = GuiImage::new(format!("i_{stem}")).with_color(READY);
+        let mut image = GuiImage::new(format!("i_{stem}")).with_color(Color::srgb(0.0, 1.0, 0.0));
         // The native icon names this ordered fallback (read from the executable, static).
         image.names.push("systemicon_default".to_owned());
         let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
@@ -130,7 +134,9 @@ pub(super) fn spawn(
                 backdrop,
                 unit: unit.id,
                 weapon: weapon.key,
+                mount: index,
             },
+            RelativeCursorPosition::default(),
             Visibility::Hidden,
             ChildOf(root),
         ));
@@ -139,6 +145,7 @@ pub(super) fn spawn(
 
 pub(in crate::ui::hud) fn update_tint(
     feed: Res<HudFeed>,
+    stock: Option<Res<super::StockState>>,
     mut icons: Query<(&WeaponIcon, &mut GuiImage)>,
 ) {
     // Only the single-selection card owns these sprites.
@@ -161,14 +168,14 @@ pub(in crate::ui::hud) fn update_tint(
         let Some(weapon) = db.weapon(icon.weapon) else {
             continue;
         };
-        let locked = weapon.base.special == Some(true)
+        let locked = (weapon.base.special == Some(true) || weapon.resupply_filter.is_some())
             && tech.as_ref().is_some_and(|(tree, owned)| {
                 matches!(
                     tree.availability(&weapon.odf, owned),
                     Availability::Locked { .. } | Availability::Withheld
                 )
             });
-        let color = weapon_tint(locked, energy, weapon.energy_cost);
+        let color = weapon_tint(locked, energy, weapon.energy_cost, super::infobar::healthy_colour(db.profile()));
         if image.color != color {
             image.color = color;
         }
@@ -201,15 +208,18 @@ mod tests {
     #[test]
     fn weapon_tints_follow_native_palette_with_live_charge() {
         let f = Fixed::from_int;
-        assert_eq!(weapon_tint(false, f(0), f(0)), Color::srgb(0.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(false, f(10), f(10)), Color::srgb(0.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(false, f(0), f(10)), Color::srgb(0.25, 0.2, 0.0));
+        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        assert_eq!(weapon_tint(false, f(10), f(10), blue), blue);
+        assert_ne!(blue, Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(0), f(0), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(false, f(0), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.25, 0.2, 0.0));
         assert_eq!(
-            weapon_tint(false, f(5), f(10)),
+            weapon_tint(false, f(5), f(10), Color::srgb(0.0, 1.0, 0.0)),
             Color::srgb(0.125, 0.6, 0.0)
         );
-        assert_eq!(weapon_tint(false, f(-1), f(10)), Color::srgb(1.0, 1.0, 0.0));
-        assert_eq!(weapon_tint(true, f(10), f(10)), Color::srgb(0.5, 0.5, 0.5));
+        assert_eq!(weapon_tint(false, f(-1), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(1.0, 1.0, 0.0));
+        assert_eq!(weapon_tint(true, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.5, 0.5, 0.5));
     }
 
     #[test]

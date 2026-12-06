@@ -25,7 +25,8 @@ use sta_vfs::Vfs;
 /// What the unlabelled object is, from its ODF class label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabelKind {
-    /// `asteroidfield`, `nebula_obj`: the load keeps a region with no label.
+    /// `asteroidfield`, or a `nebula_obj` whose label the host did not carry: the load keeps a region with no label
+    /// (a labelled nebula is carried, `MapDef::region_labels`).
     Region,
     /// `background_obj` (sun, moon, wreck): the load keeps no labelled object.
     Prop,

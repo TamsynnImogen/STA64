@@ -33,7 +33,7 @@ fn straightening_respects_blocked_corners_between_samples() {
             min: v(60, 10),
             max: v(90, 40),
         }],
-        hazards: Vec::new(),
+        hazards: Default::default(),
         area: None,
     });
     assert!(!grid.passable(grid.cell_of(v(75, 25))));
@@ -451,6 +451,46 @@ fn a_group_crossing_a_nebula_keeps_out_of_it() {
     assert!(closest > 800.0, "a ship entered the nebula: {closest}");
 }
 
+/// #1502: a goal in one hazard nebula does not open another of the same cost on the way. The
+/// craft goes round the near one and still flies into the one its goal lies in.
+#[test]
+fn a_goal_in_one_nebula_does_not_open_another_of_the_same_cost() {
+    let (near, far) = (v(0, 1500), v(0, 3000));
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400), sphere(RegionKind::Nebula, "fx_mutara", 0, 3000, 400)]);
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    go(&mut sim, ship, far);
+    let mut closest = f64::MAX;
+    for _ in 0..4000 {
+        sim.step(&[]);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, near));
+    }
+    assert!(closest > 400.0, "crossed the near nebula: {closest} from its centre");
+    let end = sim.unit(ship).unwrap().pos;
+    assert!(gap(end, far) < 1.0, "ended at {:?}", end.to_f32());
+}
+
+/// #1502: the attack approach (search and destroy closes in on the enemy it picks with it) to
+/// an enemy in a hazard nebula goes round another hazard nebula of the same cost on the way.
+#[test]
+fn an_attack_approach_goes_round_a_nebula_on_the_way_to_an_enemy_in_another() {
+    let near = v(900, 0);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 900, 0, 300), sphere(RegionKind::Nebula, "fx_mutara", 2300, 0, 600)]);
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    let key = sim.content().unwrap().key("fx_cruiser").unwrap();
+    let enemy = sim.spawn_def(key, PlayerId(2), v(2000, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+    let mut closest = f64::MAX;
+    let mut nearest_enemy = f64::MAX;
+    for _ in 0..2400 {
+        sim.step(&[]);
+        let Some(u) = sim.unit(ship) else { break };
+        closest = closest.min(gap(u.pos, near));
+        nearest_enemy = nearest_enemy.min(gap(u.pos, v(2000, 0)));
+    }
+    assert!(closest > 300.0, "crossed the near nebula: {closest} from its centre");
+    assert!(nearest_enemy < 900.0, "never closed in: {nearest_enemy}");
+}
+
 #[test]
 fn a_goal_in_a_nebulas_safety_halo_is_still_reached_round_it() {
     // (0, 2150) is 650 from the centre: outside the nebula (400), inside
@@ -648,7 +688,7 @@ fn creep_spec(solid: crate::spatial::Solid) -> super::grid::Spec {
         default_cost: 1,
         body: Fixed::from_int(50),
         solids: vec![solid, crate::spatial::Solid::Sphere { centre: v(500, 500), radius: Fixed::from_int(80) }],
-        hazards: Vec::new(),
+        hazards: Default::default(),
         area: None,
     };
     super::frame(&mut s, v(0, 0), v(4000, 4000));
@@ -671,7 +711,8 @@ fn a_creeping_solid_is_built_once_while_its_cells_hold_and_again_when_they_chang
     let mut cache = Cache::default();
     let (id, grid) = cache.grid(creep_spec(sphere_at(Fixed::from_int(2000), Fixed::from_int(2000))));
     let goal = grid.cell_of(v(3000, 3000));
-    let field = cache.field(id, &grid, goal);
+    let start = grid.cell_of(v(100, 100));
+    let field = cache.field(id, &grid, goal, start);
     assert_eq!(cache.builds, 1);
     let mut changed = 0;
     // A drift of 0.05 of a unit a step along x and 0.025 along z, over 4 cell widths in x.
@@ -684,7 +725,7 @@ fn a_creeping_solid_is_built_once_while_its_cells_hold_and_again_when_they_chang
         assert!(g.same_cells(&fresh), "step {step}: a stale grid");
         if cache.builds == before {
             if again == id {
-                assert!(Arc::ptr_eq(&cache.field(again, &g, goal), &field), "step {step}: the field is reused");
+                assert!(Arc::ptr_eq(&cache.field(again, &g, goal, start), &field), "step {step}: the field is reused");
             }
         } else {
             changed += 1;
@@ -749,7 +790,7 @@ fn a_changed_frame_body_hazard_area_cost_or_solid_count_builds() {
     let variants: Vec<(&str, Change)> = vec![
         ("body", Box::new(|s| s.body = Fixed::from_int(90))),
         ("default cost", Box::new(|s| s.default_cost = 3)),
-        ("hazard", Box::new(|s| s.hazards.push(Hazard { shape: Solid::Sphere { centre: v(1000, 1000), radius: Fixed::from_int(200) }, cost: 50 }))),
+        ("hazard", Box::new(|s| s.hazards.own.push(Hazard { shape: Solid::Sphere { centre: v(1000, 1000), radius: Fixed::from_int(200) }, cost: 50 }))),
         ("area", Box::new(|s| s.area = Some(Area { min: (Fixed::from_int(100), Fixed::from_int(100)), max: (Fixed::from_int(3900), Fixed::from_int(3900)), outside: 9 }))),
         ("solid count", Box::new(|s| s.solids.push(Solid::Sphere { centre: v(3000, 3000), radius: Fixed::from_int(60) }))),
     ];

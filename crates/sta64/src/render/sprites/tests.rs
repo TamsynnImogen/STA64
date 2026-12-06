@@ -563,9 +563,10 @@ fn a_node_spawned_after_the_animation_draws_its_spawn_uv_then_joins_its_look() {
     assert_eq!(new.world().resource::<Assets<SpriteMaterial>>().len(), 2);
 }
 
-/// The sprite nodes whose material Bevy re-specialises and re-queues this frame: those whose material
-/// component changed, or whose material asset was modified (Bevy's `AssetChanged` on
-/// `MeshMaterial3d`).
+/// The sprite nodes re-queued this frame: those Bevy re-specialises and re-queues (their material
+/// component changed, or their material asset was modified: Bevy's `AssetChanged` on
+/// `MeshMaterial3d`), and those the parity mark re-queues in the render world's transparent phases
+/// ([`material::Resorts`]).
 #[derive(Resource, Default)]
 struct Requeued(std::collections::HashSet<Entity>);
 
@@ -575,14 +576,16 @@ fn collect_requeued(
     mut sprite: MessageReader<AssetEvent<SpriteMaterial>>,
     own: Query<(Entity, Ref<MeshMaterial3d<StandardMaterial>>), With<SpriteFx>>,
     looks: Query<(Entity, Ref<MeshMaterial3d<SpriteMaterial>>), With<SpriteFx>>,
+    resorts: Option<Res<material::Resorts>>,
 ) {
     let standard: std::collections::HashSet<_> = standard.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
     let sprite: std::collections::HashSet<_> = sprite.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
+    let resorted = |e: Entity| resorts.as_ref().is_some_and(|r| r.contains(e));
     out.0 = own
         .iter()
         .filter(|(_, m)| m.is_changed() || standard.contains(&m.0.id()))
         .map(|(e, _)| e)
-        .chain(looks.iter().filter(|(_, m)| m.is_changed() || sprite.contains(&m.0.id())).map(|(e, _)| e))
+        .chain(looks.iter().filter(|(e, m)| m.is_changed() || sprite.contains(&m.0.id()) || resorted(*e)).map(|(e, _)| e))
         .collect();
 }
 
@@ -981,7 +984,9 @@ fn same_node(old: &App, eo: Entity, new: &App, en: Entity) -> Result<(), String>
     if (bits(so.colour), uv_bits(so.uv)) != (bits(sn.colour), uv_bits(sn.uv)) {
         return Err(format!("state {:?} {:?} against {:?} {:?}", so.colour, so.uv, sn.colour, sn.uv));
     }
-    if slot_of(old, eo) != slot_of(new, en) {
+    // A node no view sees has its slot written once one does (S5 as amended, #1457): seen nodes only.
+    let seen = wn.get::<ViewVisibility>(en).is_some_and(|v| v.get());
+    if seen && slot_of(old, eo) != slot_of(new, en) {
         return Err(format!("slot {:?} against {:?}", slot_of(old, eo), slot_of(new, en)));
     }
     match (wo.get::<MeshMaterial3d<StandardMaterial>>(eo), wn.get::<MeshMaterial3d<StandardMaterial>>(en)) {
@@ -1006,7 +1011,7 @@ fn same_node(old: &App, eo: Entity, new: &App, en: Entity) -> Result<(), String>
     // Parity marks are for nodes some view sees (S5, as amended): a node nothing sees is in no phase,
     // so whether it is re-queued is not compared. Seen nodes must match.
     let (ro, rn) = (wo.resource::<Requeued>().0.contains(&eo), wn.resource::<Requeued>().0.contains(&en));
-    if wn.get::<ViewVisibility>(en).is_some_and(|v| v.get()) && ro != rn {
+    if seen && ro != rn {
         return Err(format!("re-queued {ro} against {rn}"));
     }
     Ok(())
@@ -1034,8 +1039,10 @@ fn run_1236(frames: usize, mut meddle: impl FnMut(&mut App, &Scene1236, usize)) 
             same_node(&old, eo, &new, en).map_err(|e| format!("frame {n}, node {i}: {e}"))?;
             compared += 1;
         }
+        // The buffer's events are not compared one for one: a frame where only unseen nodes changed
+        // colour writes no slot (#1457); the slots of seen nodes are compared above.
         let (mo, mn) = (*old.world().resource::<Modified>(), *new.world().resource::<Modified>());
-        if (mo.standard, mo.sprite, mo.buffer) != (mn.standard, mn.sprite, mn.buffer) {
+        if (mo.standard, mo.sprite) != (mn.standard, mn.sprite) {
             return Err(format!("frame {n}: modified events {mo:?} against {mn:?}"));
         }
     }
@@ -1044,9 +1051,9 @@ fn run_1236(frames: usize, mut meddle: impl FnMut(&mut App, &Scene1236, usize)) 
 
 /// #1236 gate: today's `animate`, which passes over nodes whose inputs did not change and plays each
 /// animation and sprite once per frame, decides exactly what the `animate` before it decided, frame
-/// by frame, for every node, drawn or not: visibility, state, slot, the material it draws through
-/// (look, private copy or demoted) field by field, the re-queue set, and the modified events of
-/// every asset type. The scene has still, colour-cycling, blinking and flipbook nodes of every blend
+/// by frame, for every node, drawn or not: visibility, state, the material it draws through (look,
+/// private copy or demoted) field by field, and the modified events of the materials; for every node
+/// a view sees, its slot and whether it is re-queued. The scene has still, colour-cycling, blinking and flipbook nodes of every blend
 /// mode, a parent hidden and shown again mid-animation with nodes of every kind under it, nodes
 /// spawned after the animation (some under that parent), a cloaking unit, a ghost, fades that
 /// change, go and come back, a nimbus switched off and on, an outside write of a node's visibility,
@@ -1109,12 +1116,99 @@ fn a_node_is_marked_in_the_frame_a_view_sees_it_and_not_while_none_does() {
         let marked = app.world().resource::<Requeued>().0.contains(&node);
         assert_eq!(marked, changed && seen, "frame {n}: changed {changed}, seen {seen}");
         assert!(app.world().resource::<material::ParityMarks>().is_empty(), "frame {n}: marks left waiting");
-        assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+        if seen {
+            assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+        }
         (seen_changed, unseen_changed) = (seen_changed + usize::from(changed && seen), unseen_changed + usize::from(changed && !seen));
         entered += usize::from(seen && !was_seen && n > 0);
         was_seen = seen;
     }
     assert!(seen_changed > 15 && unseen_changed > 8 && entered == 1, "seen {seen_changed}, unseen {unseen_changed}, entered {entered}");
+}
+
+/// #1141: the parity mark of a node of a sorted look (blended, additive) goes to the render world's
+/// re-queue ([`material::Resorts`]) and leaves its material and mesh components alone, so Bevy does not
+/// re-specialise it; a cut-out node's mark is still the change of its material component, which Bevy's
+/// binned phases re-queue from. Each is marked in exactly the frames its colour changed while seen.
+#[test]
+fn a_sorted_nodes_mark_is_a_resort_and_a_cut_out_nodes_mark_a_change() {
+    #[derive(Resource, Default)]
+    struct Changed(Vec<Entity>);
+    fn look(mut out: ResMut<Changed>, nodes: Query<(Entity, Ref<MeshMaterial3d<SpriteMaterial>>, Ref<Mesh3d>)>) {
+        out.0 = nodes.iter().filter(|(_, m, mesh)| m.is_changed() || mesh.is_changed()).map(|(e, ..)| e).collect();
+    }
+    let mut app = game_app(true);
+    app.init_resource::<Changed>().add_systems(Last, look);
+    let nodes: Vec<Entity> = ["blA", "adA", "cutB"]
+        .iter()
+        .map(|n| {
+            let e = spawn_node(&mut app, n, None);
+            app.world_mut().entity_mut(e).insert(Mesh3d(Handle::default()));
+            e
+        })
+        .collect();
+    let mut counts = [[0usize; 2]; 3];
+    for n in 0..30 {
+        app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0);
+        let before: Vec<_> = nodes.iter().map(|&e| bits(app.world().get::<SpriteState>(e).unwrap().colour)).collect();
+        app.update();
+        if n < 2 {
+            // Spawn and adoption settle (added components count as changed).
+            continue;
+        }
+        let changed = app.world().resource::<Changed>().0.clone();
+        let resorts = app.world().resource::<material::Resorts>();
+        for (i, &e) in nodes.iter().enumerate() {
+            let moved = bits(app.world().get::<SpriteState>(e).unwrap().colour) != before[i];
+            let (resorted, marked) = (resorts.contains(e), changed.contains(&e));
+            if i < 2 {
+                assert_eq!((resorted, marked), (moved, false), "frame {n}, node {i}: colour changed {moved}");
+            } else {
+                assert_eq!((resorted, marked), (false, moved), "frame {n}, cut-out node: colour changed {moved}");
+            }
+            counts[i][usize::from(moved)] += 1;
+        }
+    }
+    assert!(counts.iter().all(|c| c[1] > 10), "every node changed colour in some frames: {counts:?}");
+}
+
+/// #1457: a node no view sees has its state written but not its slot, and no buffer change event is
+/// sent for it; in the frame a view sees it again its slot is written after visibility with the
+/// state's colour and a buffer change event is sent in that frame, so the write is extracted with it.
+#[test]
+fn an_unseen_nodes_slot_waits_for_the_frame_a_view_sees_it() {
+    let mut app = game_app(true);
+    app.init_resource::<Modified>().add_systems(Last, count_modified);
+    let parent = app.world_mut().spawn(Visibility::default()).id();
+    let node = spawn_node(&mut app, "blA", Some(parent));
+    let (mut unseen_changed, mut returned) = (0, 0);
+    let mut was_seen = false;
+    for n in 0..40 {
+        app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0);
+        *app.world_mut().get_mut::<Visibility>(parent).unwrap() = if (10..22).contains(&n) { Visibility::Hidden } else { Visibility::Inherited };
+        let before = bits(app.world().get::<SpriteState>(node).unwrap().colour);
+        app.update();
+        let st = app.world().get::<SpriteState>(node).unwrap();
+        let changed = bits(st.colour) != before;
+        let seen = app.world().get::<ViewVisibility>(node).unwrap().get();
+        let buffer = app.world().resource::<Modified>().buffer;
+        let stale = app.world().resource::<material::StaleSlots>().len();
+        if seen {
+            assert_eq!(slot_of(&app, node), linear_bits(st.colour), "frame {n}: slot");
+            assert_eq!(stale, 0, "frame {n}: a seen node left stale");
+        }
+        if changed && !seen && !was_seen {
+            assert_eq!(buffer, 0, "frame {n}: a slot written for a node no view sees");
+            assert_eq!(stale, 1, "frame {n}: the node is listed");
+            unseen_changed += 1;
+        }
+        if seen && !was_seen && n > 0 {
+            assert!(buffer > 0, "frame {n}: the slot written on return sends its event in that frame");
+            returned += 1;
+        }
+        was_seen = seen;
+    }
+    assert!(unseen_changed > 8 && returned == 1, "unseen changes {unseen_changed}, returns {returned}");
 }
 
 /// #1146 with #1269: a sprite node under a fog gate that hides it (the object never seen) is not marked, whatever its
@@ -1158,7 +1252,8 @@ fn a_node_under_a_fog_gate_is_marked_only_in_frames_a_view_sees_it() {
 }
 
 /// Runs the nodes listed in alternate frames only through Bevy's own visibility, mesh and material
-/// systems (no GPU). The mark must reach `EntitiesNeedingSpecialization` and `Mesh3d`'s change flag in
+/// systems (no GPU). The nodes have no sorted look, so their mark is the change of the material component
+/// (as for a cut-out node; a sorted node's mark is [`a_sorted_nodes_mark_is_a_resort_and_a_cut_out_nodes_mark_a_change`]). The mark must reach `EntitiesNeedingSpecialization` and `Mesh3d`'s change flag in
 /// exactly the frames the node was listed in, for a node a view sees, and never for one nothing sees. With
 /// `late`, the mark system is ordered after the specialisation check instead of before it, as a negative
 /// control: the mark then lands in the frame after the listing, and the check reports it.
@@ -1179,7 +1274,7 @@ fn the_mark_lands_in_the_listed_frame(late: bool) -> Result<(), String> {
         .init_asset::<bevy::shader::Shader>()
         .add_plugins(MaterialPlugin::<SpriteMaterial>::default());
     if late {
-        app.init_resource::<material::ParityMarks>().add_systems(
+        app.init_resource::<material::ParityMarks>().init_resource::<material::Resorts>().add_systems(
             PostUpdate,
             material::mark_seen_changes
                 .after(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible)
@@ -1297,4 +1392,108 @@ fn a_still_node_draws_its_animation_at_the_time_it_stands_at_and_resumes_with_th
     app.world_mut().entity_mut(still).remove::<SpriteStill>();
     frame(&mut app);
     assert_eq!(slot_of(&app, still), slot_of(&app, live));
+}
+
+/// `face_camera` as it was before it skipped boards: every board's rotation computed every frame.
+fn face_camera_every_board(
+    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    parents: Query<&GlobalTransform, Without<Billboard>>,
+    mut boards: Query<(&mut Transform, &ChildOf), With<Billboard>>,
+) {
+    let Ok(cam) = camera.single() else { return };
+    let cam_rot = cam.compute_transform().rotation;
+    for (mut tf, child_of) in &mut boards {
+        let parent_rot = parents.get(child_of.parent()).map(|g| g.compute_transform().rotation).unwrap_or(Quat::IDENTITY);
+        let rot = parent_rot.inverse() * cam_rot;
+        if tf.rotation.to_array().map(f32::to_bits) != rot.to_array().map(f32::to_bits) {
+            tf.rotation = rot;
+        }
+    }
+}
+
+/// The boards' rotations, frame by frame, of an app running `face` through a script of camera
+/// turns, parent moves, foreign writes, reparenting and a frame without a camera.
+fn board_rotations(every: bool) -> Vec<Vec<[u32; 4]>> {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin));
+    if every {
+        app.add_systems(Update, face_camera_every_board);
+    } else {
+        app.add_systems(Update, face_camera);
+    }
+    let w = app.world_mut();
+    let cam = w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y))).id();
+    let ship = w.spawn(Transform::from_rotation(Quat::from_rotation_y(0.4))).id();
+    let other = w.spawn(Transform::from_rotation(Quat::from_rotation_x(-0.9))).id();
+    let node = w.spawn((Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_z(0.3)), ChildOf(ship))).id();
+    let boards: Vec<Entity> = (0..4)
+        .map(|k| {
+            let parent = if k % 2 == 0 { ship } else { node };
+            w.spawn((Transform::from_xyz(k as f32, 1.0, 0.0), Billboard, ChildOf(parent))).id()
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut bare = None;
+    for frame in 0..30 {
+        let w = app.world_mut();
+        match frame {
+            // The camera pans (same rotation), then turns.
+            3 => w.get_mut::<Transform>(cam).unwrap().translation.x += 40.0,
+            5 => w.get_mut::<Transform>(cam).unwrap().rotate_y(0.2),
+            // A ship turns under a still camera: its boards and its node's boards follow.
+            8 => w.get_mut::<Transform>(ship).unwrap().rotate_y(0.5),
+            // Someone else writes a board's rotation.
+            11 => w.get_mut::<Transform>(boards[1]).unwrap().rotation = Quat::IDENTITY,
+            // A board changes parent.
+            13 => {
+                w.entity_mut(boards[2]).insert(ChildOf(other));
+            }
+            // No main camera for a frame, while a ship turns.
+            16 => {
+                w.entity_mut(cam).remove::<Camera3d>();
+            }
+            17 => {
+                w.get_mut::<Transform>(ship).unwrap().rotate_x(0.25);
+                w.entity_mut(cam).insert(Camera3d::default());
+            }
+            // A new board under a still camera.
+            20 => {
+                w.spawn((Transform::IDENTITY, Billboard, ChildOf(node)));
+            }
+            // A board under a parent with no transform, which then gets a turned one.
+            21 => {
+                let p = w.spawn_empty().id();
+                w.spawn((Transform::IDENTITY, Billboard, ChildOf(p)));
+                bare = Some(p);
+            }
+            23 => {
+                w.entity_mut(bare.unwrap()).insert(Transform::from_rotation(Quat::from_rotation_z(1.1)));
+            }
+            // A parent becomes a board: its boards no longer take its rotation; then a ship under it
+            // turns.
+            25 => {
+                w.entity_mut(node).insert(Billboard);
+            }
+            27 => w.get_mut::<Transform>(ship).unwrap().rotate_z(0.6),
+            _ => {}
+        }
+        app.update();
+        let w = app.world_mut();
+        let mut q = w.query_filtered::<(Entity, &Transform), With<Billboard>>();
+        let mut v: Vec<(Entity, [u32; 4])> = q.iter(w).map(|(e, t)| (e, t.rotation.to_array().map(f32::to_bits))).collect();
+        v.sort_by_key(|(e, _)| *e);
+        out.push(v.into_iter().map(|(_, r)| r).collect());
+    }
+    out
+}
+
+/// Skipping boards whose inputs did not change leaves every rotation as visiting every board does,
+/// bit for bit, in every frame.
+#[test]
+fn face_camera_skips_only_boards_that_already_face_the_camera() {
+    let every = board_rotations(true);
+    let skipping = board_rotations(false);
+    assert_eq!(every, skipping);
+    // The script moves the boards (the test would pass trivially on a constant).
+    assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
 }

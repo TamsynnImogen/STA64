@@ -364,3 +364,17 @@ fn generated_manifest_kind_follows_the_standalone_flag() {
     assert_eq!(get("B").kind, ModKind::Addon, "no parent but not standalone: over the game's data");
     assert_eq!(get("C").kind, ModKind::Addon);
 }
+
+#[test]
+fn worker_mount_reads_the_same_archives_and_keeps_its_layer_snapshot() {
+    let t = Tmp::new("worker_snapshot");
+    t.package("Packed", "packed.sta", &[("info.ini", "[mod]\n"), ("bzn/a.sol", "archive bytes")]);
+    t.write("More/bzn/b.sol", "from a new layer");
+    let mut mounted = t.mount("Packed").unwrap();
+    let worker = mounted.clone();
+    mounted.push_dir("more".into(), t.0.join("More")).unwrap();
+    let (map, extra) = std::thread::spawn(move || (text(&worker, "bzn/a.sol"), text(&worker, "bzn/b.sol"))).join().unwrap();
+    assert_eq!(map.as_deref(), Some("archive bytes"));
+    assert_eq!(extra, None);
+    assert_eq!(text(&mounted, "bzn/b.sol").as_deref(), Some("from a new layer"));
+}

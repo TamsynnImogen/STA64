@@ -3,6 +3,7 @@
 //! from Refit (`NOTICE.md`).
 
 pub mod a1;
+pub mod stock_bubbles;
 pub mod bees;
 pub mod fire;
 pub mod impacts;
@@ -18,6 +19,7 @@ pub mod stock_flares;
 pub mod stock_hull_hits;
 pub mod stock_shield_hits;
 pub mod stock_shields_down;
+pub mod stock_transport;
 pub mod stock_shots;
 pub mod weapons;
 pub(crate) mod warp_flash;

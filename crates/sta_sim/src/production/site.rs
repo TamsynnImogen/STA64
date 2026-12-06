@@ -16,7 +16,7 @@ use sta_content::ContentDb;
 use sta_core::{ContentKey, Fixed, Vec3};
 
 /// Shared XZ bounds for build admission and the displayed footprint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bounds {
     pub min: (Fixed, Fixed),
     pub max: (Fixed, Fixed),
@@ -90,6 +90,15 @@ pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
     Bounds::centered(at, r, r)
 }
 
+/// A station may omit its permanent footprint. Other map bodies still have physical extent.
+pub fn obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Option<Bounds> {
+    let unit = db.unit(def)?;
+    if unit.fleet_policy.no_footprint && crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Station {
+        return None;
+    }
+    Some(unit_bounds(db, def, at))
+}
+
 pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
     use sta_content::RegionShape;
     match region.shape {
@@ -102,6 +111,18 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
         }),
         _ => None,
     }
+}
+
+/// A straight deployment leg intersects a station's navigation body. A rig
+/// touching a station may leave it on a leg pointing away from the station.
+pub fn station_blocks_approach(from: Vec3, to: Vec3, station: Vec3, station_radius: Fixed, builder_radius: Fixed) -> bool {
+    if station_radius <= Fixed::ZERO { return false; }
+    let whole = |v: Fixed| i128::from(v.to_bits() >> 32);
+    let dx = |p: Vec3| whole(p.x) - whole(from.x);
+    let dz = |p: Vec3| whole(p.z) - whole(from.z);
+    if dx(to) * dx(station) + dz(to) * dz(station) <= 0 { return false; }
+    let radius = (station_radius + builder_radius) * Fixed::from_f64(0.75) + Fixed::from_int(6);
+    crate::nav::segment_near(from, to, station, radius)
 }
 
 /// Shared rectangle intersection test. The grid's outer border is clipped to
@@ -153,7 +174,13 @@ pub fn view_obstacles(
 ) -> Vec<(Vec3, Fixed)> {
     view.units
         .iter()
-        .filter(|u| Some(u.id) != ignore && db.unit(u.def).is_some())
+        .filter(|u| Some(u.id) != ignore)
+        .filter(|u| obstacle_bounds(db, u.def, u.pos).is_some())
         .map(|u| (u.pos, obstacle_radius(db, u.def)))
+        .chain(view.retained_footprints.iter().map(|r| {
+            let two = Fixed::from_int(2);
+            (Vec3 { x: r.min.0 + (r.max.0 - r.min.0) / two, y: Fixed::ZERO, z: r.min.1 + (r.max.1 - r.min.1) / two },
+                (r.max.0 - r.min.0) / two)
+        }))
         .collect()
 }

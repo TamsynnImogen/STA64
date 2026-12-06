@@ -18,11 +18,12 @@
 //! - **Owner team** (`SetWormholeTeam`): stored per gate, none at first; a map save does not
 //!   carry it (read from data and the executable, static). It stops nobody: a craft of another
 //!   team ordered into the gate goes through. The original reads it only to save and load it.
-//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team. It stops no craft
-//!   ordered into a gate either; its reader in the original is the path planner's routing
-//!   through gate pairs, which STA64 does not model.
+//! - **Travel switch** (`EnableWormholeTravel(team, on)`): stored per team, off until set (human
+//!   and computer teams of a campaign mission or a directly loaded map start off: measured). It
+//!   stops no craft ordered into a gate either; its reader is the routing of a team's attacks
+//!   and moves through gate pairs (`super::transit`, #1481).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, PlayerId};
@@ -38,13 +39,15 @@ pub(crate) struct Gate {
     pub owner: Option<PlayerId>,
 }
 
-/// Every Armada I gate's links, the waiting gate and the travel switches. Empty for other
-/// profiles.
+/// Linked map gates. Armada I also keeps its dynamically built gates, the
+/// waiting gate and the travel switches here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WormholeLinks {
     gates: BTreeMap<EntityId, Gate>,
     waiting: Option<EntityId>,
     travel: BTreeMap<PlayerId, bool>,
+    deletes: BTreeSet<EntityId>,
+    expires: BTreeSet<EntityId>,
 }
 
 /// The snapshot record (format 64).
@@ -60,7 +63,7 @@ pub(crate) struct WormholeLinksRec {
 
 impl WormholeLinks {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty()
+        self.gates.is_empty() && self.waiting.is_none() && self.travel.is_empty() && self.deletes.is_empty() && self.expires.is_empty()
     }
 
     /// A new gate: it pairs with the waiting gate, or waits.
@@ -71,6 +74,11 @@ impl WormholeLinks {
             None => self.waiting = Some(id),
         }
         self.gates.insert(id, Gate { partner, owner: None });
+    }
+
+    /// Place a gate whose partner comes from the map file.
+    pub(crate) fn track(&mut self, id: EntityId) {
+        self.gates.entry(id).or_insert(Gate { partner: None, owner: None });
     }
 
     /// The map's partner for `gate`, one way. False when either is not a gate.
@@ -96,6 +104,18 @@ impl WormholeLinks {
         true
     }
 
+    /// Armada II clears the first gate's old partner before linking the new pair
+    /// (read from the executable, static).
+    pub(crate) fn relink_a2(&mut self, a: EntityId, b: EntityId) -> bool {
+        if !self.gates.contains_key(&a) || !self.gates.contains_key(&b) {
+            return false;
+        }
+        if let Some(previous) = self.gates.get(&a).and_then(|gate| gate.partner) {
+            self.set_partner(previous, None);
+        }
+        self.link(a, b)
+    }
+
     /// `SetWormholeTeam`. False when `gate` is not a gate.
     pub(crate) fn set_owner(&mut self, gate: EntityId, owner: Option<PlayerId>) -> bool {
         let Some(g) = self.gates.get_mut(&gate) else { return false };
@@ -103,18 +123,52 @@ impl WormholeLinks {
         true
     }
 
+    pub(crate) fn owner_allows(&self, gate: EntityId, player: PlayerId) -> bool {
+        self.gates.get(&gate).and_then(|gate| gate.owner).is_none_or(|owner| owner == player)
+    }
+
     /// `EnableWormholeTravel`.
     pub(crate) fn set_travel(&mut self, team: PlayerId, on: bool) {
         self.travel.insert(team, on);
     }
 
+    pub(crate) fn set_delete_on_transport(&mut self, gate: EntityId, on: bool) {
+        if on {
+            self.deletes.insert(gate);
+        } else {
+            self.deletes.remove(&gate);
+        }
+    }
+
+    pub(crate) fn deletes_on_transport(&self, gate: EntityId) -> bool {
+        self.deletes.contains(&gate)
+    }
+
+    pub(crate) fn delete_gates(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.deletes.iter().copied()
+    }
+
+    pub(crate) fn set_expire_on_close(&mut self, gate: EntityId) {
+        self.expires.insert(gate);
+    }
+
+    pub(crate) fn expires_on_close(&self, gate: EntityId) -> bool {
+        self.expires.contains(&gate)
+    }
+
+    pub(crate) fn expiring_gates(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.expires.iter().copied()
+    }
+
     /// An entity left the world.
-    pub(crate) fn removed(&mut self, id: EntityId) {
+    pub(crate) fn removed(&mut self, id: EntityId, a1: bool) {
+        self.deletes.remove(&id);
+        self.expires.remove(&id);
         let Some(gone) = self.gates.remove(&id) else { return };
         if self.waiting == Some(id) {
             self.waiting = None;
         }
-        if let Some(p) = gone.partner
+        if a1 && let Some(p) = gone.partner
             && let Some(partner) = self.gates.get_mut(&p)
         {
             partner.partner = None;
@@ -137,6 +191,11 @@ impl WormholeLinks {
         self.waiting
     }
 
+    /// Whether `team` may route through gate pairs (off until a script turns it on).
+    pub(crate) fn travel_on(&self, team: PlayerId) -> bool {
+        self.travel.get(&team).copied().unwrap_or(false)
+    }
+
     #[cfg(test)]
     pub(crate) fn travel(&self, team: PlayerId) -> Option<bool> {
         self.travel.get(&team).copied()
@@ -157,6 +216,14 @@ impl WormholeLinks {
         h.u64(id(self.waiting));
         for (&team, &on) in &self.travel {
             h.u64(u64::from(team.0) << 1 | u64::from(on));
+        }
+        if !self.deletes.is_empty() {
+            h.str("wormhole-delete-on-transport");
+            for id in self.delete_gates() { h.u64(u64::from(id.0)); }
+        }
+        if !self.expires.is_empty() {
+            h.str("wormhole-expire-on-close");
+            for id in self.expiring_gates() { h.u64(u64::from(id.0)); }
         }
     }
 
@@ -183,6 +250,6 @@ impl WormholeLinks {
         if !gates.keys().all(|&g| is_unit(g)) || !gates.values().filter_map(|g| g.partner).all(known) || !rec.waiting.is_none_or(known) {
             return Err("wormhole links name an unknown gate");
         }
-        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect() })
+        Ok(WormholeLinks { gates, waiting: rec.waiting, travel: rec.travel.into_iter().collect(), ..Default::default() })
     }
 }

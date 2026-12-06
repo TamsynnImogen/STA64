@@ -429,6 +429,7 @@ impl Shielded {
                 target: EntityId(2),
                 pos: sta_sim::Vec3 { x: f(x), y: Fixed::ZERO, z: f(z) },
                 heading: (Fixed::from_f64(heading.x as f64), Fixed::from_f64(heading.z as f64)),
+                heading_y: Fixed::ZERO,
             });
         }
         rows.sort_by_key(|r| r.id);
@@ -1391,7 +1392,7 @@ fn flares_are_drawn_only_while_their_object_is_visible() {
     assert_eq!(hidden.len(), 1, "a hidden object's flare still exists and holds its slot");
     assert!(!hidden[0].shown);
     let sprites = ShotSprites::build(&table(), app.world().resource::<ContentRes>().0.as_ref());
-    let quads = |v: &[Flare]| lay_out(std::iter::empty(), v.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y).values().map(|g| g.idx.len() / 6).sum::<usize>();
+    let quads = |v: &[Flare]| lay_out(std::iter::empty(), v.iter(), std::iter::empty(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y).values().map(|g| g.idx.len() / 6).sum::<usize>();
     assert_eq!(quads(&hidden), 0);
     app.world_mut().entity_mut(root).insert(InheritedVisibility::VISIBLE);
     app.update();
@@ -1399,7 +1400,7 @@ fn flares_are_drawn_only_while_their_object_is_visible() {
     assert!(shown[0].shown);
     assert_eq!(quads(&shown), 1);
     // The quad is a screen-aligned square of twice the half size about the flare.
-    let g = &lay_out(std::iter::empty(), shown.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y)["flarespr"];
+    let g = &lay_out(std::iter::empty(), shown.iter(), std::iter::empty(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y)["flarespr"];
     let (min, max) = g.pos.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), p| (a.min(Vec3::from(*p)), b.max(Vec3::from(*p))));
     assert!((max - min - Vec3::new(16.0, 16.0, 0.0)).length() < 1e-3);
 }
@@ -1726,7 +1727,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
     let streak = authored_shot(ShotPath::Streak, Geom::Segment { a: Vec3::new(55.0, 40.0, 0.0), b: Vec3::new(15.0, 40.0, 0.0) }, 24.0, "atlas");
     let billboard = authored_shot(ShotPath::Sprite, Geom::Billboard { c: Vec3::new(-40.0, 30.0, 0.0) }, 12.0, "atlas");
     let shots = [ribbon, streak, billboard];
-    let g = &lay_out(shots.iter(), std::iter::empty(), &sprites, eye, Vec3::X, Vec3::Y)["atlas"];
+    let g = &lay_out(shots.iter(), std::iter::empty(), std::iter::empty(), &sprites, eye, Vec3::X, Vec3::Y)["atlas"];
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, g.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; g.pos.len()])
@@ -1989,4 +1990,18 @@ fn a_flown_torpedo_waits_for_its_row_hidden_and_then_draws_from_the_row() {
     let first = seen.iter().position(|d| *d).expect("drawn once bound");
     assert!(seen[..first].iter().all(|d| !d), "hidden before it binds");
     assert!(first >= 1);
+}
+#[test]
+fn cannon_shift_avoids_the_previous_node_even_when_target_direction_changes() {
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let c = world.spawn_empty().id();
+    let points = [(a, Vec3::X), (b, Vec3::ZERO), (c, -Vec3::X)];
+    let selected = |direction, previous| choose_cannon_muzzle(points.into_iter(), direction, previous).map(|(node, _)| node);
+    assert_eq!(selected(Vec3::X * 100.0, None), Some(a));
+    assert_eq!(selected(Vec3::X * 100.0, Some(a)), Some(b));
+    assert_eq!(selected(Vec3::X * 100.0, Some(b)), Some(a));
+    assert_eq!(selected(-Vec3::X * 100.0, Some(a)), Some(c), "the new target can be on the other side");
+    assert_eq!(choose_cannon_muzzle([(a, Vec3::X)].into_iter(), Vec3::X, Some(a)), Some((a, Vec3::X)));
 }

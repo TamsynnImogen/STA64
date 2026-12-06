@@ -31,22 +31,19 @@
 //!   by one per tick while the weapon is on, is never clamped at 0, is not
 //!   reset by toggling, and the weapon fires while it is <= 0; each shot adds
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
-//!   energy >= `specialEnergyCost` (read from the engine's code only). Stock
-//!   switch-on needs energy above 0 (not measured; a weapon that cannot pay a
-//!   tick would switch itself off at once).
-//! - FO class (`WeaponDef::ordnance_defence`, behind `pd_debt_timer`; read
-//!   from the engine's code only, NOT MEASURED): the timer is set to the raw
-//!   `shotDelay` after a shot, with no jitter and no debt. FO's list of
-//!   already-engaged ordnance has no effect here, since an intercept removes
-//!   the shot at once, so it is not modelled.
+//!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
+//!   (read from the stock and Roots executables, static).
+//! - Fleet Operations 4 ordnance defence scans allied targets' incoming
+//!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
+//!   lookups, and skips beneficial shots and shots it already missed. The
+//!   eligibility and scan rules were read statically. Shot ID order stands in
+//!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
 //!   and a PD weapon that is on stays on and its timer stands still. Not
 //!   measured; chosen so a mute is not an energy sink.
 //! - The toggle is `Order::Special` on the weapon's slot
 //!   ([`crate::specials::point_defence_slot`]); every change, including the
-//!   auto-off, raises `SimEvent::PointDefenceChanged`. `Fo4` and `Sta2Classic`
-//!   keep `pd_energy` off by default until a HUD button can toggle PD (UI-31;
-//!   SIM-37 then flips the profile defaults). The original's PD weapon is a
+//!   auto-off, raises `SimEvent::PointDefenceChanged`. The original's PD weapon is a
 //!   `toggle = 1` special (read from the data of Classic and FO 4.0), the
 //!   executable handles a toggle request by flipping the switch (read from the
 //!   executable, static), and PD stood off until switched on in the stock A2
@@ -66,17 +63,28 @@ use crate::world::{Entities, Fnv, Table};
 
 /// One PD hardpoint: the first tick it may cycle again (legacy model), and
 /// the energy model's switch and timer.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Mount {
     ready: u64,
     on: bool,
     /// Ticks; negative is debt (Roots model).
     timer: Fixed,
+    missed: Vec<u32>,
 }
 
 impl Mount {
     fn modelled(&self) -> bool {
         self.on || self.timer != Fixed::ZERO
+    }
+
+    fn read_model(words: &[u64]) -> Option<Self> {
+        let &[ready, on, timer] = words else { return None };
+        let on = match on {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Self { ready, on, timer: Fixed::from_bits(timer as i64), missed: Vec::new() })
     }
 }
 
@@ -87,6 +95,7 @@ pub(crate) struct Pd {
 }
 
 const MARK: u64 = u64::MAX;
+const WITH_MISSES: u64 = u64::MAX - 1;
 
 /// [`Pd`] as the snapshot stores it (rows ascending by unit id).
 pub(crate) type PdRec = Vec<(EntityId, Vec<u64>)>;
@@ -96,7 +105,14 @@ impl Pd {
         self.ready
             .iter()
             .map(|(id, ms)| {
-                let row = if ms.iter().any(Mount::modelled) {
+                let row = if ms.iter().any(|mount| !mount.missed.is_empty()) {
+                    let mut row = vec![WITH_MISSES];
+                    for mount in ms {
+                        row.extend([mount.ready, u64::from(mount.on), mount.timer.to_bits() as u64, mount.missed.len() as u64]);
+                        row.extend(mount.missed.iter().copied().map(u64::from));
+                    }
+                    row
+                } else if ms.iter().any(Mount::modelled) {
                     let mut row = vec![MARK];
                     for m in ms {
                         row.extend([m.ready, m.on as u64, m.timer.to_bits() as u64]);
@@ -114,23 +130,29 @@ impl Pd {
     pub(crate) fn from_rec(r: PdRec) -> Option<Pd> {
         let mut rows = Vec::with_capacity(r.len());
         for (id, row) in r {
-            let ms = if row.first() == Some(&MARK) {
+            let ms = if row.first() == Some(&WITH_MISSES) {
+                let mut body = &row[1..];
+                let mut mounts = Vec::new();
+                while !body.is_empty() {
+                    let (model, rest) = body.split_at_checked(3)?;
+                    let mut mount = Mount::read_model(model)?;
+                    let (&count, rest) = rest.split_first()?;
+                    let (misses, remaining) = rest.split_at_checked(usize::try_from(count).ok()?)?;
+                    mount.missed = misses.iter().map(|&id| u32::try_from(id).ok()).collect::<Option<_>>()?;
+                    if (!mount.on && !mount.missed.is_empty()) || !mount.missed.windows(2).all(|ids| ids[0] < ids[1]) {
+                        return None;
+                    }
+                    mounts.push(mount);
+                    body = remaining;
+                }
+                mounts
+            } else if row.first() == Some(&MARK) {
                 let body = &row[1..];
                 if !body.len().is_multiple_of(3) {
                     return None;
                 }
                 body.chunks(3)
-                    .map(|c| {
-                        Some(Mount {
-                            ready: c[0],
-                            on: match c[1] {
-                                0 => false,
-                                1 => true,
-                                _ => return None,
-                            },
-                            timer: Fixed::from_bits(c[2] as i64),
-                        })
-                    })
+                    .map(Mount::read_model)
                     .collect::<Option<Vec<_>>>()?
             } else {
                 row.into_iter().map(|ready| Mount { ready, ..Mount::default() }).collect()
@@ -174,6 +196,7 @@ impl Pd {
         }
         if let Some(r) = self.ready.get_mut(id) {
             r[i].on = !on;
+            r[i].missed.clear();
         }
         true
     }
@@ -192,6 +215,13 @@ impl Pd {
                     h.u64(m.on as u64);
                     h.fixed(m.timer);
                 }
+                if !m.missed.is_empty() {
+                    h.u64(WITH_MISSES);
+                    h.u64(m.missed.len() as u64);
+                    for &shot in &m.missed {
+                        h.u64(u64::from(shot));
+                    }
+                }
             }
         }
     }
@@ -206,6 +236,7 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        ammunition: &mut super::ammunition::Ammunition,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -240,8 +271,19 @@ impl Pd {
                 if !feats.point_defense_cycles && !a1 {
                     continue;
                 }
+                let arc = super::weapons::ArcGate::for_mount(db, w, None);
+                if db.profile() == sta_content::Profile::FleetOps4 && w.ordnance_defence && feats.pd_energy {
+                    if let Some(mounts) = self.ready.get_mut(u.id) {
+                        Self::fleet_ops_scan(&mut mounts[i], i as u8, w, u, db, units, teams, shots, specials, arc,
+                            |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
+                    }
+                    continue;
+                }
                 if feats.pd_energy || a1 {
-                    self.energy_cycle(tick, u.id, def, i, w, feats.pd_debt_timer || a1, u, units, teams, shots, specials, rng, events);
+                    self.energy_cycle(
+                        u.id, i, w, feats.pd_debt_timer || a1, db.profile().is_armada2(),
+                        u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                    );
                     continue;
                 }
                 if self.ready.get(u.id).is_some_and(|r| r[i].ready > tick) {
@@ -258,12 +300,13 @@ impl Pd {
                         .get(s.shooter)
                         .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
                     let d = flat(u.pos, s.pos).1;
-                    if friendly || d > w.range || best.is_some_and(|(bd, _)| d >= bd) {
+                    if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
                     best = Some((d, k));
                 }
                 let Some((_, k)) = best else { continue };
+                if !ammunition.spend(u, def, w.ammunition_cost) { continue; }
                 let s = shots.remove(k);
                 if self.ready.get(u.id).is_none() {
                     self.ready.insert(u.id, vec![Mount::default(); def.hardpoints.len()]);
@@ -281,26 +324,91 @@ impl Pd {
         }
     }
 
-    /// The nearest eligible shot for hardpoint `w` of `u`, as in the legacy
-    /// path: homing on `u`, from a hostile team, inside range.
+    #[allow(clippy::too_many_arguments)]
+    fn fleet_ops_scan(
+        mount: &mut Mount,
+        hardpoint: u8,
+        weapon: &sta_content::WeaponDef,
+        unit: &crate::world::Entity,
+        db: &ContentDb,
+        units: &Entities,
+        teams: crate::relations::Diplomacy<'_>,
+        shots: &mut Vec<Shot>,
+        specials: &mut Specials,
+        arc: super::weapons::ArcGate,
+        mut spend: impl FnMut(&sta_content::WeaponDef) -> bool,
+        rng: &mut Rng,
+        events: &mut Vec<SimEvent>,
+    ) {
+        if !mount.on {
+            return;
+        }
+        let empty = drain_energy(unit.id, weapon.energy_cost, specials);
+        mount.missed.retain(|id| shots.binary_search_by_key(id, |shot| shot.id).is_ok());
+        shots.retain(|shot| {
+            let Some(target) = units.get(shot.target) else { return true };
+            let Some(projectile) = db.weapon(shot.weapon) else { return true };
+            if !teams.confirmed_ally(unit.owner, target.owner)
+                || projectile.base.beneficial == Some(true)
+                || (shot.pos.x - unit.pos.x).abs() > weapon.range
+                || (shot.pos.z - unit.pos.z).abs() > weapon.range || !arc.allows(unit, shot.pos)
+            {
+                return true;
+            }
+            let ordnance = projectile.ordnance_name.as_deref().unwrap_or(&projectile.odf);
+            if weapon.ordnance_defence_targets.as_ref().is_some_and(|lookup| {
+                super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base) != Fixed::ONE
+            }) {
+                return true;
+            }
+            let Err(index) = mount.missed.binary_search(&shot.id) else { return true };
+            if !spend(weapon) { return true; }
+            let chance = weapon.base.hit_chance.as_ref().map_or(Fixed::ONE, |lookup| {
+                super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base)
+            });
+            if draw(rng) > chance {
+                mount.missed.insert(index, shot.id);
+                events.push(SimEvent::WeaponFireSound { shooter: unit.id, weapon: weapon.key });
+                return true;
+            }
+            events.push(SimEvent::Fired {
+                shooter: unit.id,
+                weapon: weapon.key,
+                hardpoint,
+                target: Target::Point(shot.pos),
+            });
+            false
+        });
+        if empty {
+            mount.on = false;
+            mount.missed.clear();
+            events.push(SimEvent::PointDefenceChanged { id: unit.id, on: false });
+        }
+    }
+
+    /// Nearest hostile shot in range. The A2-family energy model covers confirmed allies.
     fn nearest(
         u: &crate::world::Entity,
         w: &sta_content::WeaponDef,
+        covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
+        arc: super::weapons::ArcGate,
     ) -> Option<usize> {
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
-            if !a1 && s.target != u.id {
+            if !a1 && s.target != u.id && !(covers_allies
+                && units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner)))
+            {
                 continue;
             }
             let friendly = units
                 .get(s.shooter)
                 .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
             let d = flat(u.pos, s.pos).1;
-            if friendly || d > w.range || best.is_some_and(|(bd, _)| d >= bd) {
+            if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
             best = Some((d, k));
@@ -312,54 +420,45 @@ impl Pd {
     #[allow(clippy::too_many_arguments)]
     fn energy_cycle(
         &mut self,
-        _tick: u64,
         id: EntityId,
-        def: &sta_content::UnitDef,
         i: usize,
         w: &sta_content::WeaponDef,
         debt: bool,
+        covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        arc: super::weapons::ArcGate,
+        mut spend: impl FnMut() -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
-        let Some(mut m) = self.ready.get(id).map(|r| r[i]) else { return };
+        let Some(m) = self.ready.get_mut(id).map(|r| &mut r[i]) else { return };
         if !m.on {
             return;
         }
         // Energy first: the drain is per second whether or not there is
         // anything to shoot.
-        let drain = w.energy_cost / Fixed::from_int(TICK_HZ as i32);
-        let mut empty = false;
-        match specials.energy_mut(id) {
-            Some(e) => {
-                *e = *e - drain;
-                if *e <= Fixed::ZERO {
-                    *e = Fixed::ZERO;
-                    empty = true;
-                }
-            }
-            None => empty = w.energy_cost > Fixed::ZERO,
-        }
-        if debt {
+        let empty = drain_energy(id, w.energy_cost, specials);
+        if w.ordnance_defence {
+            m.timer = (m.timer - Fixed::ONE).max(Fixed::ZERO);
+        } else if debt {
             m.timer = m.timer - Fixed::ONE;
         }
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-        let fixed_reload = debt && (w.ordnance_defence || a1);
+        let fixed_reload = w.ordnance_defence || a1;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && (!debt || m.timer <= Fixed::ZERO) {
-            let Some(k) = Self::nearest(u, w, units, teams, shots) else { break };
+        while (!a1 || !empty) && (!(debt || fixed_reload) || m.timer <= Fixed::ZERO) {
+            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
+            if !spend() { break; }
             let s = shots.remove(k);
-            if debt {
-                m.timer = if fixed_reload {
-                    shot_delay
-                } else {
-                    // + 0 to 5 % jitter from the sim's RNG.
-                    m.timer + shot_delay * (Fixed::ONE + draw(rng) * Fixed::from_int(5) / Fixed::from_int(100))
-                };
+            if fixed_reload {
+                m.timer = shot_delay;
+            } else if debt {
+                // + 0 to 5 % jitter from the sim's RNG.
+                m.timer = m.timer + shot_delay * (Fixed::ONE + draw(rng) * Fixed::from_int(5) / Fixed::from_int(100));
             }
             events.push(SimEvent::Fired {
                 shooter: id,
@@ -372,9 +471,76 @@ impl Pd {
             m.on = false;
             events.push(SimEvent::PointDefenceChanged { id, on: false });
         }
-        let _ = def;
-        if let Some(r) = self.ready.get_mut(id) {
-            r[i] = m;
-        }
     }
+}
+
+fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
+    let Some(energy) = specials.energy_mut(id) else { return cost > Fixed::ZERO };
+    *energy = (*energy - cost / Fixed::from_int(TICK_HZ as i32)).max(Fixed::ZERO);
+    *energy == Fixed::ZERO
+}
+
+#[cfg(test)]
+#[test]
+fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
+    use std::sync::Arc;
+    use sta_content::{Lookup, Profile, UnitDef, WeaponDef};
+    use sta_core::{PlayerId, Vec3};
+
+    let mut intercept = WeaponDef::new("defence", "ordnancedefenseweapon", WeaponKind::PointDefence);
+    intercept.range = Fixed::from_int(30);
+    intercept.ordnance_defence_targets = Some(Lookup {
+        base: Fixed::ONE,
+        rows: vec![(Arc::from("ignored"), Fixed::ZERO)].into(),
+    });
+    intercept.base.hit_chance = Some(Lookup {
+        base: Fixed::ONE,
+        rows: vec![(Arc::from("miss"), -Fixed::ONE)].into(),
+    });
+    let mut beneficial = WeaponDef::new("helpful", "torpedo", WeaponKind::Projectile);
+    beneficial.base.beneficial = Some(true);
+    let mut craft = UnitDef::new("defender", "craft");
+    craft.hull = Fixed::from_int(100);
+    let db = Arc::new(ContentDb::builder().profile(Profile::FleetOps4).unit(craft)
+        .weapon(intercept)
+        .weapon(beneficial)
+        .weapon(WeaponDef::new("hit", "torpedo", WeaponKind::Projectile))
+        .weapon(WeaponDef::new("miss", "torpedo", WeaponKind::Projectile))
+        .weapon(WeaponDef::new("ignored", "torpedo", WeaponKind::Projectile))
+        .build().unwrap());
+    let mut sim = crate::Sim::from_setup(&crate::setup::GameSetup {
+        seed: 7,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: Arc::clone(&db),
+        players: Vec::new(),
+        options: Default::default(),
+    });
+    let id = sim.spawn_def(db.key("defender").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let unit = sim.units.get(id).unwrap();
+    let weapon = db.weapon(db.key("defence").unwrap()).unwrap();
+    let mut shots: Vec<_> = ["miss", "helpful", "hit", "ignored"].iter().enumerate().map(|(i, name)| Shot {
+        id: (i + 1) as u32,
+        shooter: id,
+        target: id,
+        weapon: db.key(name).unwrap(),
+        pos: unit.pos,
+        step: Fixed::ONE,
+        damage: Fixed::ONE,
+        flight: None,
+    }).collect();
+    let mut pd = Pd::default();
+    pd.ready.insert(id, vec![Mount { on: true, ..Default::default() }]);
+    let mut events = Vec::new();
+    let scan = |pd: &mut Pd, shots: &mut Vec<Shot>, events: &mut Vec<SimEvent>| {
+        Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], 0, weapon, unit, &db, &sim.units,
+            crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), |_| true, &mut Rng::new(7), events);
+    };
+    scan(&mut pd, &mut shots, &mut events);
+    assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), [1, 2, 4]);
+    assert!(matches!(events.as_slice(), [SimEvent::WeaponFireSound { .. }, SimEvent::Fired { .. }]));
+    let mut restored = Pd::from_rec(pd.to_rec()).unwrap();
+    assert_eq!(restored.to_rec(), pd.to_rec());
+    events.clear();
+    scan(&mut restored, &mut shots, &mut events);
+    assert!(events.is_empty());
 }

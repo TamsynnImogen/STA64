@@ -23,13 +23,12 @@ pub const CONTAINER_VERSION: u16 = 2;
 pub const MAX_HEADER: usize = 64 * 1024;
 
 /// What a save holds a game of.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GameKind {
     /// A skirmish: restored from the snapshot (ADR 0010 scope).
     #[default]
     Skirmish,
-    /// A mission: reserved in the layout, refused until mission saves exist
-    /// (V4, not in v1).
+    /// A mission rebuilt from its journal and checked against the snapshot.
     Mission,
 }
 
@@ -107,9 +106,8 @@ pub struct SaveInfo {
     pub build_id: String,
     pub install_key: String,
     pub mod_key: String,
-    /// The map file's path and hash, or `None` for a match whose map has no
-    /// file (a generated map, an editor's test-play map): refused at save
-    /// ([`super::SaveError::NoMapFile`]). Supporting those needs a decision.
+    /// The map's path or reproducible generator ID, with its hash. `None`
+    /// for maps that cannot be resolved on load, such as editor test maps.
     pub map: Option<MapId>,
     pub kind: GameKind,
     pub mission: MissionIdentity,

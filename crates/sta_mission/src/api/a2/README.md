@@ -137,7 +137,10 @@ entity. `Exists` reports whether a unit is present in the current world view;
 `DoesNotExist` is its complement. A represented dying or zero-hull unit still
 exists. `IsAlive` returns false for absent or dying units, while a represented
 zero-hull unit without the dying flag is alive under this bridge's policy.
-These three queries return booleans and emit no commands. The other calls
+These three queries return booleans and emit no commands. `CraftCannotDie`,
+`SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` do nothing,
+silently, on a handle that names no live craft or station (read from the
+executable, static). The other calls
 return Lua errors for absent or dying units. These are explicit bridge policies,
 not verified native error or sentinel conventions. `CraftCannotDie` requires
 a boolean, and a nil or 0 handle is a silent no-op (LUA-23; the engine's guard, read from the
@@ -196,8 +199,8 @@ paths, malformed files and allocation failures retain old state and error.
 This is the documented bridge parser/path policy, not native ABI or save parity.
 
 `A2.SetCurrentHealth(id, hull)` takes exactly one unsigned integral live ID
-and one finite Lua number; malformed arguments and missing/dying objects raise
-errors without commands. It queues the same absolute SCRIPT hull edit as
+and one finite Lua number; malformed arguments raise errors, and a missing or
+dying object is a silent no-op, both without commands. It queues the same absolute SCRIPT hull edit as
 `Entity.hull = value`. Each assignment applies in command order, without using
 a damage delta from a stale snapshot or restoring shields. The sim clamps the
 fixed-point value to zero through maximum hull, with an immortal floor of one
@@ -509,9 +512,10 @@ hit tick per object). `IsAudioMessageDone` / `IsMoviePlaying` follow
 `Media:playSound` / `playMovie` and the client's reports
 (`A2.AudioMessageDone(id)`, `A2.MovieDone()`).
 
-Bound but raising (counted in `unsupported()` as `A2.<Name>: <why>`, never a
-guessed value): `IsCargoShipReadyToLoad`, `IsCargoShipFullAndReadyToSend`,
-`GetLatinumTraded` (no cargo or trade state in the world view).
+`IsCargoShipReadyToLoad` checks for a stopped cargo ship with an empty hold.
+`IsCargoShipFullAndReadyToSend` checks for a stopped ship with a full resource
+hold. `LoadCargoShip` fills a hold with crew, dilithium, latinum or metal
+without a charge to the team's stock.
 
 `IsShipAliveAndOffMap(object)` is true for a live craft whose x or z lies
 outside the map's bounds (read from the executable, static), with the bounds
@@ -621,13 +625,22 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   so a unit with no player owner is ordered as the script seat. `SetCommandMoveAutonomyLow` is
   an `Order::Autonomy` movement `Low` (`autonomy_call.rs`). The `mask` of
   `GetNearestObjectNearPosition` / `NearMe` is a team the object must be visible to
-  (`near_mask.rs`). `GetDistance(object, path, point)` answers 1e30 for a dead handle or a
+  (`near_mask.rs`). That, `IsVisibleToTeam` and `CountVisibleUnits*` read the team's own scan
+  (its units, their sensors, borrowed intel sight), never a confirmed ally's (#1438; read from
+  the executable, static). `GetDistance(object, path, point)` answers 1e30 for a dead handle or a
   path the map lacks and clamps the point index. `SetCommandWhatWhoVO` toward a GUARD (23) or
   with a parameter still has no order in the sim.
 
+`GetMainEnemyBaseLocation(team)` returns the centre of the strategic grid cell
+with the most enemy stations. `AttackMainEnemyBase(craft, bool)` sends a point
+attack there from a craft with the special-forces flag.
+`ShowTradesTo(team)` shows the local seat's cumulative cargo deliveries of
+dilithium, latinum, and metal to that team. The destination and totals survive loading.
+The cargo variants of `SetCommandWhatWhoVO` select the route's source or destination.
+The loading variant of `SetCommandWhatWhoParamVO` takes the named station and the native resource number.
+
 Raising and counted (no seam): `Colonize
-Special_Attack PointAt SetCrew SetRace
-GetMainEnemyBaseLocation AttackMainEnemyBase GetAllyStationAttacks`.
+Special_Attack PointAt SetCrew SetRace GetAllyStationAttacks`.
 `AI_Team_Load_AIP` is accepted like `Player:loadAIP`: the request is queued
 and the host gives it to the seat's AI (`MissionRuntime::take_ai_requests`,
 `sta_ai::MissionAiHub`; AI-06), and so are the AI switches `DisableAllAITeams`, `EnableAllAITeams`,
@@ -661,7 +674,8 @@ from the stock scripts' constants; not measured otherwise.
   distance, ties to the later unit. Mask other than -1 raises (not measured);
   derelict crafts are not skipped (no derelict state in the view).
 - `A2.GetFirstCraft`, `A2.GetLocation(path, index)` (0-based, `A2.paths`).
-- `DestroyCritical` queues a lethal `Damage`, `ExplodeNow` a `Kill`,
+- `DestroyCritical` queues a lethal `Damage`, `ExplodeNow` a `Kill` (also for a dying craft, which the original
+  removes at once; a gone handle does nothing; measured),
   `SetCanBeDecommissioned` the typed edit the sim stores as a switch bit (LUA-32); `DisableShieldGenerator`, `SetShieldPercent`,
   `SetMaxShields` and `Damage<System>` are applied by the sim (SIM-55).
 - Calls with no sim seam (position, per-team targeting, hidden/name/population/wormhole/cargo/fleet state) raise

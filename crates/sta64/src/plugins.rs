@@ -32,7 +32,9 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
     if front_end {
         app.add_plugins(crate::game::flow::FlowPlugin);
     }
-    let map_view = cfg.map.is_some() || front_end;
+    // A windowed `--scene` match (docs/TESTBENCH.md "Scenes") plays like a skirmish:
+    // the map view, its HUD, input and the match flow, not the headless bench's.
+    let map_view = cfg.map.is_some() || front_end || cfg.windowed_scene();
     if map_view {
         app.add_plugins(MapPlugin);
         // The map's ships; the map view is always windowed, so not gated below.
@@ -76,7 +78,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
     }
 
     // game — the match flow (INT-M3)
-    if cfg.skirmish || front_end {
+    if cfg.skirmish || front_end || cfg.windowed_scene() {
         app.add_plugins(crate::game::GamePlugin);
     }
 
@@ -113,9 +115,9 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
             app.add_plugins(crate::frontend::scene::MenuScenePlugin);
             app.add_plugins(crate::frontend::screens::ScreensPlugin);
             app.world_mut().resource_mut::<crate::frontend::screens::Settings>().lcars_ui = cfg.lcars_ui;
-            app.add_plugins(crate::frontend::loading::LoadingPlugin);
+            app.add_plugins((crate::frontend::loading::LoadingPlugin, crate::frontend::deployment::DeploymentPlugin));
         }
-        if cfg.skirmish || front_end {
+        if cfg.skirmish || front_end || cfg.windowed_scene() {
             // INT-M3: the HUD (with the radar) for the local seat's race (`game::apply_race`
             // sets its layout), and the match's result.
             app.add_plugins(crate::ui::hud::HudPlugin);
@@ -123,6 +125,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
             app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin);
             // UI-56: the Save and Load screens (in-game menu entries; the front end's Load game).
             app.add_plugins(crate::ui::save_menu::SaveMenuPlugin);
+            app.add_plugins(crate::ui::admirals_log::AdmiralsLogPlugin);
         }
 
         // audio —
@@ -141,7 +144,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
         app.add_plugins(crate::ui::settings::SettingsPlugin::from_cfg(cfg));
         app.add_plugins(crate::ui::display::DisplayPlugin);
         app.add_plugins(crate::ui::graphics::GraphicsPlugin);
-        if cfg.skirmish {
+        if cfg.skirmish || cfg.windowed_scene() {
             // A match: calm and battle music of the local race (set by `game::apply_race`),
             // not the viewer's silence.
             app.insert_resource(crate::audio::MusicContext::Game);

@@ -146,7 +146,7 @@ impl Sim {
         if self.nebula_shields.is_empty() {
             return;
         }
-        let tick = self.tick;
+        let tick = self.clock;
         let ids: Vec<EntityId> = self.nebula_shields.rows.keys().copied().filter(|id| inside.binary_search(id).is_err()).collect();
         for id in ids {
             if !self.units.get(id).is_some_and(super::affected) {

@@ -102,6 +102,8 @@ pub enum Opponent {
 pub struct LaunchConfig {
     pub install_root: Option<PathBuf>,
     pub active_mod: Option<String>,
+    /// Optional install supplying artwork for Instant Action and Options.
+    pub shell_art_root: Option<PathBuf>,
     pub view: Option<String>,
     /// `--view` was given (with or without a model): the model viewer instead of the front end.
     pub viewer: bool,
@@ -179,6 +181,7 @@ Usage: sta64 [options]
 
   --install-root <path>    Armada II / Fleet Operations install (default: next to the executable)
   --mod <name>             mod to mount on top of the install
+  --shell-art-root <path>  use another Armada II install's artwork for Instant Action and Options
   --view [<model>]         model viewer (without any mode flag, the front end opens)
   --map [<map>]            fly around a map; without a name, the map browser
   --seat <n>               with --map: play seat n (orders for its units only, its fog and shroud drawn)
@@ -198,7 +201,8 @@ Usage: sta64 [options]
                            separated; testing aid, drawing only; Alt+F and Alt+V toggle them in the game)
 
 Test bench (docs/TESTBENCH.md):
-  --scene <ini>            load a bench scene
+  --scene <ini>            load a bench scene; without --headless, a normal windowed match with the
+                           player's HUD, the scene's Map= and its objects, playing the lowest Team=
   --headless               no window
   --sim-only               no renderer at all
   --clock wall|bench       animation clock (bench: fixed frame step)
@@ -264,6 +268,10 @@ impl LaunchConfig {
             match a.as_str() {
                 "--install-root" => cfg.install_root = value(&mut args).map(PathBuf::from),
                 "--mod" => cfg.active_mod = value(&mut args),
+                "--shell-art-root" => match value(&mut args) {
+                    Some(path) => cfg.shell_art_root = Some(PathBuf::from(path)),
+                    None => cfg.unknown.push("--shell-art-root (needs an install path)".into()),
+                },
                 "--view" => {
                     cfg.viewer = true;
                     cfg.view = value(&mut args);
@@ -365,6 +373,13 @@ impl LaunchConfig {
         cfg
     }
 
+    /// `--scene <ini>` without `--headless`: a normal windowed match built from a bench
+    /// scene (TOOL-??), through the same match-start path a skirmish uses
+    /// (`map::build_scene_sim`), not the headless bench's `Mode::Bench { headless: true }`.
+    pub fn windowed_scene(&self) -> bool {
+        self.scene.is_some() && !self.headless
+    }
+
     pub fn mode(&self) -> Mode {
         if self.scene.is_some() || self.sim_only || self.headless {
             Mode::Bench { headless: self.headless || self.sim_only, sim_only: self.sim_only }
@@ -380,9 +395,12 @@ impl LaunchConfig {
         }
     }
 
-    /// The animation clock mode: as given, else bench for bench runs.
+    /// The animation clock mode: as given, else bench for bench runs (a windowed
+    /// `--scene` match plays at the wall clock like any other match: the bench's fixed
+    /// frame step is for headless reproducibility, not a player's screen).
     pub fn clock_mode(&self) -> ClockMode {
         self.clock.unwrap_or(match self.mode() {
+            Mode::Bench { headless: false, .. } => ClockMode::Wall,
             Mode::Bench { .. } => ClockMode::Bench { step: BENCH_STEP },
             _ => ClockMode::Wall,
         })
@@ -538,6 +556,19 @@ mod tests {
         let c = parse("--scene s.ini --headless");
         assert_eq!(c.mode(), Mode::Bench { headless: true, sim_only: false });
         assert_eq!(c.clock_mode(), ClockMode::Bench { step: BENCH_STEP });
+        assert!(!c.windowed_scene());
+    }
+
+    #[test]
+    fn a_scene_without_headless_is_a_windowed_match_at_the_wall_clock() {
+        let c = parse("--scene s.ini --install-root /inst");
+        assert_eq!(c.mode(), Mode::Bench { headless: false, sim_only: false });
+        assert!(c.mode().has_window());
+        assert!(c.windowed_scene());
+        assert_eq!(c.clock_mode(), ClockMode::Wall);
+
+        assert!(!parse("--install-root /inst").windowed_scene(), "no --scene: not a windowed scene match");
+        assert!(!parse("--scene s.ini --headless --install-root /inst").windowed_scene(), "--headless: the bench scene, not this");
     }
 
     #[test]

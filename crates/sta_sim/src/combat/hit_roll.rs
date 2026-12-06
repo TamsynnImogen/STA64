@@ -1,8 +1,7 @@
 //! Whether a shot hits, and what a hit does to this target (SIM-73).
 //!
-//! Both rules are read from the stock Armada II executable, static; neither is
-//! measured, so both are behind feature switches that are off in every
-//! profile (`weapon_hit_roll`, `weapon_target_damage`).
+//! The stock Armada II profile enables these rules based on static reads of
+//! the executable (`weapon_hit_roll`, `weapon_target_damage`).
 //!
 //! **Hit roll.** A shot at a craft that can move hits when a uniform draw in
 //! `0..1` is at most
@@ -28,7 +27,7 @@
 //! (the casualty model), the spread is the ordnance's `damageVariance` row
 //! for the target's ODF when it has one, else the plain value.
 //!
-//! **Firing from a cloak** (`weapon_cloak_fire`, off everywhere). A fully
+//! **Firing from a cloak** (`weapon_cloak_fire`). A fully
 //! cloaked craft fires only weapons with `cloakEnable` set. The original
 //! also lets a cloaked craft fire with a further unit flag and energy we
 //! have not identified; not reproduced.
@@ -39,7 +38,7 @@
 //! static), so it belongs to the renderer. `needTarget` and `warpEnable`
 //! belong to targeted specials and warp, which the sim does not have yet.
 //!
-//! **Target masks** (`weapon_target_masks`, also off everywhere). A weapon
+//! **Target masks** (`weapon_target_masks`). A weapon
 //! with `targetLocation` set is not limited. Otherwise:
 //!
 //! - a shooter without `canAttackPlanets` does not fire at a planet, and one
@@ -65,7 +64,7 @@ use crate::world::{Entity, EntityKind};
 
 /// The row of `table` for the unit ODF `odf`, if any. The last matching row
 /// wins, as a later row replaces an earlier one of the same name.
-fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
+pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
     let want = odf.trim_end_matches(".odf");
     table
         .iter()

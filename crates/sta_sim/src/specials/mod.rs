@@ -31,9 +31,7 @@
 //! Weapons are blocked through `UnitFlags::WEAPONS_OFF`, which the bench's
 //! `Weapons` edit also uses; this module clears it only if it set it.
 //!
-//! Not yet (no data in `UnitDef`): `initialCloak`, `decloakShieldDelay`,
-//! `disableShield`, `unsafeCloakDistance`, `warpEnable`, detectors
-//! (`cloakdetector`), the energy cost of other specials, effect names.
+//! Fleet Operations 4 cloak control and shield holds use the shared timed effects.
 //!
 //! State is in the digest and the snapshot only once any exists, so sims with
 //! no special-capable unit keep their digests.
@@ -49,9 +47,10 @@ use crate::world::{Entities, Fnv, Table};
 pub(crate) mod a1;
 mod a2;
 mod a1_support;
-pub use a1::{EffectView, SpecialView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
+pub(crate) mod automatic;
+pub use a1::{EffectView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub(crate) use a1::pd_enabled;
-pub use a2::{a2_special_ready, a2_special_researched, a2_special_target_ok};
+pub use a2::{a2_special_can_snap_to_entity, a2_special_ready, a2_special_researched, a2_special_target_ok};
 
 /// The special abilities the sim knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,8 +172,11 @@ pub fn point_defence_slot(db: &ContentDb, u: &UnitDef) -> Option<u8> {
 /// Whether the pool holds enough energy to switch on a toggleable PD weapon.
 /// Switching off does not require energy.
 pub fn point_defence_has_energy(db: &ContentDb, weapon: &WeaponDef, energy: Option<Fixed>) -> bool {
+    let a1 = weapon.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
     match energy {
-        Some(energy) if db.weapon_features(weapon).pd_debt_timer => energy >= weapon.energy_cost,
+        Some(energy) if db.weapon_features(weapon).pd_debt_timer || (db.profile().is_armada2() && !a1) => {
+            energy >= weapon.energy_cost
+        }
         Some(energy) => energy > Fixed::ZERO || weapon.energy_cost == Fixed::ZERO,
         None => weapon.energy_cost == Fixed::ZERO,
     }
@@ -188,7 +190,7 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         cost: w.energy_cost,
         disable_weapons: w.disable_weapons,
         decloak_on_hit: w.decloak_on_hit,
-        phased: w.class.0 == "phasecloakdevice",
+        phased: w.class.0 == "phasecloakdevice" || w.fleet_cloak.is_some_and(|c| c.phase),
     })
 }
 
@@ -267,7 +269,17 @@ impl Specials {
 
     pub(crate) fn phased(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
         self.cloak_state(unit.id) == Some(CloakState::Cloaked)
-            && db.unit(unit.def).and_then(|d| cloak_def(db, d)).is_some_and(|c| c.phased)
+            && self.effective_cloak(db, unit).is_some_and(|c| c.phased)
+    }
+
+    fn effective_cloak(&self, db: &ContentDb, unit: &crate::world::Entity) -> Option<CloakDef> {
+        let mut def = cloak_def(db, db.unit(unit.def)?)?;
+        if let Some(control) = self.fleet_cloak_control(db, unit.id) {
+            def.phased = control.phase;
+            def.disable_weapons = control.disable_weapons;
+            def.drain = per_tick(control.drain);
+        }
+        Some(def)
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -373,7 +385,7 @@ impl Specials {
         else {
             return false;
         };
-        let Some(def) = db.unit(u.def).and_then(|d| cloak_def(db, d)) else {
+        let Some(def) = self.effective_cloak(db, u) else {
             return false;
         };
         if self.energy.get(id).is_none() {
@@ -420,11 +432,14 @@ impl Specials {
 impl Specials {
     /// One tick, before weapons: energy, cloak timers, drain, and the flags
     /// the other systems read. An order made this tick takes effect here.
+    /// `enhanced`: cloaked craft inside an allied cloak aura, ascending
+    /// ([`Specials::cloak_enhanced`]); their weapons are not held off.
     pub(crate) fn step(
         &mut self,
         units: &mut Entities,
         db: &ContentDb,
         events: &mut Vec<SimEvent>,
+        enhanced: &[EntityId],
     ) {
         let gone: Vec<EntityId> = self
             .energy
@@ -466,12 +481,18 @@ impl Specials {
         for (id, mut state) in cloaking {
             let Some(def) = units
                 .get(id)
-                .and_then(|u| db.unit(u.def))
-                .and_then(|d| cloak_def(db, d))
+                .and_then(|u| self.effective_cloak(db, u))
             else {
                 self.cloak.remove(id);
                 continue;
             };
+            if db.profile() == sta_content::Profile::FleetOps4 && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
+                if def.disable_weapons && units.get(id).is_some_and(|unit| !unit.flags.contains(UnitFlags::WEAPONS_OFF)) {
+                    self.muted.insert(id, ());
+                } else if !def.disable_weapons && self.muted.remove(id).is_some() {
+                    set_flag(units, id, UnitFlags::WEAPONS_OFF, false);
+                }
+            }
             let draining = (state == CloakState::Cloaked
                 || !def.phased && matches!(state, CloakState::Engaging(_)))
                 && def.drain > Fixed::ZERO;
@@ -505,11 +526,13 @@ impl Specials {
                 }
             }
         }
-        // Weapons stay off for as long as a unit that must not fire has a cloak state.
+        // Weapons stay off for as long as a unit that must not fire has a cloak state,
+        // except while it is cloaked inside an allied cloak aura.
         let muted: Vec<EntityId> = self.muted.iter().map(|r| r.0).collect();
         for id in muted {
             let on = self.cloak.get(id).is_some();
-            set_flag(units, id, UnitFlags::WEAPONS_OFF, on);
+            let enhanced = self.cloak.get(id) == Some(&CloakState::Cloaked) && enhanced.binary_search(&id).is_ok();
+            set_flag(units, id, UnitFlags::WEAPONS_OFF, on && !enhanced);
             if !on {
                 self.muted.remove(id);
             }
@@ -529,12 +552,14 @@ impl Specials {
 
     /// After combat: units that fired from a cloak that allows it, or were hit
     /// while cloaked and decloak on hit, drop the cloak. Looks at `events[from..]`.
+    /// A craft in `enhanced` (as for [`Specials::step`]) keeps its cloak when it fires.
     pub(crate) fn react(
         &mut self,
         units: &mut Entities,
         db: &ContentDb,
         events: &mut Vec<SimEvent>,
         from: usize,
+        enhanced: &[EntityId],
     ) {
         if self.cloak.is_empty() {
             return;
@@ -542,7 +567,7 @@ impl Specials {
         let mut drop: Vec<EntityId> = Vec::new();
         for ev in &events[from..] {
             match *ev {
-                SimEvent::Fired { shooter, .. } => drop.push(shooter),
+                SimEvent::Fired { shooter, .. } if enhanced.binary_search(&shooter).is_err() => drop.push(shooter),
                 SimEvent::Hit { target, .. } => {
                     let hit_decloaks = units
                         .get(target)

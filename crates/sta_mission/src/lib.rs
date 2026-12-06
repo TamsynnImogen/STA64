@@ -40,6 +40,7 @@ impl Labels {
 pub mod api;
 pub mod blocked;
 pub mod campaign;
+pub mod catch_up;
 pub mod cheat;
 pub mod cineractive;
 pub mod converted;

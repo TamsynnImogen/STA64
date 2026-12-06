@@ -22,6 +22,7 @@ fn setup() -> GameSetup {
             pos: Vec3::from_f32([i as f32 * 500.0, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     GameSetup {
@@ -84,10 +85,10 @@ fn static_and_instance_removal_queue_equivalent_kills_and_keep_stale_behavior() 
     assert_eq!(commands.len(), 2);
     assert!(commands.iter().all(|command| {
         command.player == PlayerId::SCRIPT
-            && matches!(command.kind, CommandKind::Edit(Edit::Kill(_)))
+            && matches!(command.kind, CommandKind::Edit(Edit::Remove(_)))
     }));
-    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Kill(static_id)));
-    assert_eq!(commands[1].kind, CommandKind::Edit(Edit::Kill(method_id)));
+    assert_eq!(commands[0].kind, CommandKind::Edit(Edit::Remove(static_id)));
+    assert_eq!(commands[1].kind, CommandKind::Edit(Edit::Remove(method_id)));
     assert!(sim.view().unit(static_id).is_some());
     assert!(sim.view().unit(method_id).is_some());
 
@@ -112,7 +113,7 @@ fn static_and_instance_removal_queue_equivalent_kills_and_keep_stale_behavior() 
     rt.eval::<()>("method_target:remove()").unwrap();
     let stale = rt.take_commands();
     assert_eq!(stale.len(), 1);
-    assert_eq!(stale[0].kind, CommandKind::Edit(Edit::Kill(method_id)));
+    assert_eq!(stale[0].kind, CommandKind::Edit(Edit::Remove(method_id)));
     let rejected = sim.step(&stale);
     assert!(
         rejected
@@ -151,7 +152,7 @@ fn pending_static_removal_waits_for_receipt_then_kills_the_actual_id_once() {
     assert!(
         !first
             .iter()
-            .any(|command| matches!(command.kind, CommandKind::Edit(Edit::Kill(_))))
+            .any(|command| matches!(command.kind, CommandKind::Edit(Edit::Remove(_))))
     );
 
     let out = sim.step(&first);
@@ -168,7 +169,7 @@ fn pending_static_removal_waits_for_receipt_then_kills_the_actual_id_once() {
     rt.think(&out.view, &out.events, &mut deferred);
     assert_eq!(deferred.len(), 1);
     assert_eq!(deferred[0].player, PlayerId::SCRIPT);
-    assert_eq!(deferred[0].kind, CommandKind::Edit(Edit::Kill(actual_id)));
+    assert_eq!(deferred[0].kind, CommandKind::Edit(Edit::Remove(actual_id)));
     assert_eq!(rt.eval::<u32>("return pending.id").unwrap(), actual_id.0);
 
     let removed = sim.step(&deferred);

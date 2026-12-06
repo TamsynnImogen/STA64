@@ -18,6 +18,7 @@ fn scene() -> Sim {
         pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     });
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 13,
@@ -204,7 +205,7 @@ fn receipt_is_not_a_liveness_guarantee_and_tokens_do_not_change_physical_state()
     }));
     assert!(with_receipt.events.contains(&SimEvent::Destroyed {
         id: EntityId(2),
-        by: None
+        by: None, cause: crate::Removal::Exploded
     }));
     assert!(with_receipt.view.unit(EntityId(2)).is_none());
     assert_eq!(with_receipt.view, without_receipt.view);

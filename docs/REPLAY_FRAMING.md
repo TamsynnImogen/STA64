@@ -1,5 +1,7 @@
 # Replay file framing
 
+Status: implemented. `Replay::decode` consumes exactly one body and refuses trailing bytes. The format numbers have moved on since the text below was written (`FORMAT_VERSION` in `crates/sta_sim/src/replay.rs` and `snapshot.rs` are the current ones); "format 4" and "format 15" below name the versions that introduced the lineage and pack records.
+
 Pre-code contract for the narrow SIM-22 prerequisite tracked by #305.
 The larger [map-confinement integration](MAP_CONFINEMENT_INTEGRATION.md)
 remains separate. This change affects reading one replay file, not gameplay.

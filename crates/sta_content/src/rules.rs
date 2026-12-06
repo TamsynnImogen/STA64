@@ -51,11 +51,45 @@ impl Default for A1DogfightRules {
     }
 }
 
+/// Armada I's combat area heights: craft fly midway between the two, and a wormhole gate hangs
+/// below the floor (read from the executable, static, and measured). A header without a key
+/// keeps the executable's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1CombatArea {
+    pub floor: Fixed,
+    pub ceiling: Fixed,
+}
+
+impl A1CombatArea {
+    const KEYS: [&'static str; 2] = ["SHIP_COMBAT_FLOOR", "SHIP_COMBAT_CEILING"];
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> A1CombatArea {
+        let mut area = A1CombatArea::default();
+        for (key, slot) in Self::KEYS.iter().zip([&mut area.floor, &mut area.ceiling]) {
+            if cfg.raw(key).is_none() {
+                continue;
+            }
+            match cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e6) {
+                Some(v) => *slot = Fixed::from_f64(f64::from(v)),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a numeric literal; using the executable default"))),
+            }
+        }
+        area
+    }
+}
+
+impl Default for A1CombatArea {
+    fn default() -> Self {
+        A1CombatArea { floor: Fixed::ZERO, ceiling: Fixed::from_int(80) }
+    }
+}
+
 /// The typed rules. Which `RTS_CFG.h` keys are typed is data-driven: the ones
 /// the sim reads and the ones the installed mods change (see [`CfgRules`]);
 /// [`TYPED_CFG_KEYS`] lists them for the coverage report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
+    custom_fire_arcs: Option<bool>,
     upgrade_pod_maximum_tier: Option<u32>,
     pub officer_limits: Vec<OfficerLimit>,
     starts: Vec<StartRule>,
@@ -68,6 +102,7 @@ pub struct Rules {
     seat_races: Vec<(String, SeatRaceRule)>,
     /// Race keys that disable trading with `canTrade = 0`; all others default true.
     trade_denied: Vec<String>,
+    ferengi_visit_ticks: Option<sta_core::Tick>,
     /// Authored race repair metadata by ODF stem (SIM-40), absent when unset.
     race_repairs: Vec<(String, RaceRepair)>,
     /// `(race name, ODF stem)` for the rows above: a unit's race key is the name.
@@ -100,11 +135,18 @@ pub struct Rules {
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
+    cloverleaf_radius_modifier: Option<Fixed>,
+    a1_combat_area: A1CombatArea,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
 }
 
-const TYPED_LEN: usize = 6 + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
+const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
+
+const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
+const FIRE_ARC_KEY: &str = "firearc";
+const TYPED_LEN: usize = 9 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -160,13 +202,19 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 7] = FIRE_ARC_KEY;
+    out[TYPED_LEN - 6] = FERENGI_VISIT_KEY;
+    out[TYPED_LEN - 5] = CLOVERLEAF_RADIUS_KEY;
+    out[TYPED_LEN - 4] = A1CombatArea::KEYS[0];
+    out[TYPED_LEN - 3] = A1CombatArea::KEYS[1];
     out[TYPED_LEN - 2] = A1DogfightRules::KEYS[0];
     out[TYPED_LEN - 1] = A1DogfightRules::KEYS[1];
     out
 };
 
-/// Team crew rules: `STARTING_CREW_CAPACITY` from `RTS_CFG.h` and each race's
-/// `crewAccumulationRate` (crew per second per starbase).
+/// Team crew rules: `STARTING_CREW_CAPACITY` (Armada I: `cfgMaxCrew`) from
+/// `RTS_CFG.h` and each race's `crewAccumulationRate` (crew per second per
+/// starbase).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CrewRules {
     /// What a team can hold with no starbase or planet (`STARTING_CREW_CAPACITY`).
@@ -174,6 +222,9 @@ pub struct CrewRules {
     /// `MAX_CREW`: the most a team's crew capacity can grow to, and what the
     /// A2 script call `GetMaxCrew` returns for any handle (SIM-54).
     pub max_crew: Option<i64>,
+    /// Armada I: a stock above the capacity is cut down to it while the team
+    /// gains crew (measured on the original). Armada II keeps it (measured).
+    pub clamps_stock: bool,
     /// Race key (lower case, sorted) and its accumulation rate per second.
     pub races: Vec<(String, Fixed)>,
 }
@@ -576,6 +627,8 @@ impl TransporterRules {
 pub struct LegacyStart {
     /// `cfgStartingDilithium`: the dilithium stock of a seat.
     pub dilithium: Option<i64>,
+    /// `cfgMaxDilithium`: the team's maximum stock unless a map provides its own.
+    pub max_dilithium: Option<i64>,
     /// `cfgStartingCrew`: the team crew stock of a seat.
     pub crew: Option<i64>,
     /// `cfgMaxOfficers`: the officer cap of a seat.
@@ -596,7 +649,7 @@ impl LegacyStart {
         };
         let max_dilithium = cfg.i64("cfgMaxDilithium").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000));
         let mut start = |key| read(key).or_else(|| max_dilithium.filter(|_| cfg.raw(key).is_none()));
-        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
+        LegacyStart { crew: start("cfgStartingCrew"), dilithium: start("cfgStartingDilithium"), max_dilithium, // Same precedence as the officer list: `cfgMaxOfficers` counts only when no
         // Armada II style officer key is present.
         officers: if cfg.raw("MP_OFFICER_LIMIT").is_none() && cfg.raw("SINGLE_PLAYER_OFFICER_LIMIT").is_none() {
             cfg.i64("cfgMaxOfficers").filter(|v| *v >= 0).map(|v| v.min(1_000_000_000))
@@ -986,9 +1039,27 @@ struct StartRule {
 }
 
 impl Rules {
+    /// Minimum interval between neutral trader dispatches to the same station.
+    pub fn ferengi_visit_ticks(&self) -> sta_core::Tick {
+        self.ferengi_visit_ticks.unwrap_or(DEFAULT_FERENGI_VISIT)
+    }
+
     /// Maximum effective ship-system pod tier (A2FO extension, default 6).
     pub fn upgrade_pod_maximum_tier(&self) -> u32 {
         self.upgrade_pod_maximum_tier.unwrap_or(6)
+    }
+
+    pub fn custom_fire_arcs(&self) -> bool {
+        self.custom_fire_arcs.unwrap_or(true)
+    }
+
+    fn read_custom_fire_arcs(&mut self, cfg: &CfgH, warnings: &mut Vec<Warning>) {
+        if cfg.raw(FIRE_ARC_KEY).is_none() { return; }
+        match cfg.i64(FIRE_ARC_KEY) {
+            Some(0) => self.custom_fire_arcs = Some(false),
+            Some(1) => self.custom_fire_arcs = Some(true),
+            _ => warnings.push(Warning::new("RTS_CFG.h", "firearc requires 0 or 1; last valid value retained")),
+        }
     }
 
     fn read_upgrade_pod_maximum_tier(&mut self, cfg: &CfgH, warnings: &mut Vec<Warning>) {
@@ -1004,6 +1075,7 @@ impl Rules {
         let cfg = CfgH::parse(text);
         let mut warnings = Vec::new();
         let mut rules = Self::default();
+        rules.read_custom_fire_arcs(&cfg, &mut warnings);
         rules.read_upgrade_pod_maximum_tier(&cfg, &mut warnings);
         if cfg.raw("MP_OFFICER_LIMIT").is_some() {
             match (cfg.i64("MP_OFFICER_LIST_SIZE"), cfg.integer_pairs("MP_OFFICER_LIMIT")) {
@@ -1041,6 +1113,13 @@ impl Rules {
             }
         }
         rules.a1_dogfight = dogfight;
+        if cfg.raw(CLOVERLEAF_RADIUS_KEY).is_some() {
+            match cfg.f32(CLOVERLEAF_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
+                Some(v) => rules.cloverleaf_radius_modifier = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{CLOVERLEAF_RADIUS_KEY} is not a valid radius multiplier; using the stock default"))),
+            }
+        }
+        rules.a1_combat_area = A1CombatArea::from_cfg(&cfg, &mut warnings);
         rules.a1_max_officers = cfg.raw("cfgMaxOfficers")
             .and_then(|_| cfg.i64("cfgMaxOfficers"))
             .and_then(|n| i32::try_from(n).ok())
@@ -1056,7 +1135,11 @@ impl Rules {
         let starting = cfg.i64("STARTING_CREW_CAPACITY").filter(|c| *c >= 0).map(|c| c.min(1_000_000_000));
         let max_crew = cfg.i64("MAX_CREW").filter(|c| *c >= 0).map(|c| c.min(1_000_000_000));
         if starting.is_some() || max_crew.is_some() {
-            rules.crew = Some(CrewRules { starting_capacity: starting, max_crew, races: Vec::new() });
+            rules.crew = Some(CrewRules { starting_capacity: starting, max_crew, clamps_stock: false, races: Vec::new() });
+        } else if let Some(max) = cfg.i64("cfgMaxCrew").filter(|c| *c >= 0) {
+            // Armada I: a team's capacity is `cfgMaxCrew` whatever it owns, until a map's
+            // team table gives the team its own (read from the executable, static; measured).
+            rules.crew = Some(CrewRules { starting_capacity: Some(max.min(1_000_000_000)), max_crew: None, clamps_stock: true, races: Vec::new() });
         }
         rules.population = PopulationRules::from_cfg(&cfg, &mut warnings);
         rules.autonomy = AutonomyRules::from_cfg(&cfg, &mut warnings);
@@ -1064,6 +1147,8 @@ impl Rules {
         rules.warp_routing = WarpRoutingRules::from_cfg(&cfg, &mut warnings);
         rules.warp = warp_from_cfg(&cfg, &mut warnings);
         rules.cfg = CfgRules::from_cfg(&cfg, &mut warnings);
+        rules.ferengi_visit_ticks = cfg.f32(FERENGI_VISIT_KEY).filter(|v| v.is_finite() && *v >= 0.0)
+            .map(|seconds| (f64::from(seconds) * f64::from(sta_core::TICK_HZ)).ceil() as sta_core::Tick);
         rules.shots = ShotCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
@@ -1309,12 +1394,17 @@ impl Rules {
         let mut inherited = Self::default();
         for version in (1..vfs.resolve_all("RTS_CFG.h").len()).rev() {
             match crate::layered::resolve(vfs, "RTS_CFG.h", version) {
-                Ok(Some(layer)) => inherited.read_upgrade_pod_maximum_tier(&CfgH::parse(&layer.text), &mut warnings),
+                Ok(Some(layer)) => {
+                    let cfg = CfgH::parse(&layer.text);
+                    inherited.read_upgrade_pod_maximum_tier(&cfg, &mut warnings);
+                    inherited.read_custom_fire_arcs(&cfg, &mut warnings);
+                }
                 Ok(None) => {}
                 Err(e) => warnings.push(Warning::new("RTS_CFG.h", format!("could not read inherited upgradePodMaximumTier: {e}"))),
             }
         }
         rules.upgrade_pod_maximum_tier = rules.upgrade_pod_maximum_tier.or(inherited.upgrade_pod_maximum_tier);
+        rules.custom_fire_arcs = rules.custom_fire_arcs.or(inherited.custom_fire_arcs);
         rules.starts = races
             .iter()
             .map(|race| StartRule {
@@ -1386,8 +1476,29 @@ impl Rules {
         self.a1_dogfight
     }
 
-    pub(crate) fn without_a1_dogfight(mut self) -> Self {
+    /// Armada II's Cloverleaf radius multiplier, with the stock default.
+    pub fn cloverleaf_radius_modifier(&self) -> Fixed {
+        self.cloverleaf_radius_modifier.unwrap_or_else(Self::default_cloverleaf_radius_modifier)
+    }
+
+    fn default_cloverleaf_radius_modifier() -> Fixed {
+        Fixed::from_f64(f64::from(1.2_f32))
+    }
+
+    pub(crate) fn without_cloverleaf_rule(mut self) -> Self {
+        self.cloverleaf_radius_modifier = None;
+        self
+    }
+
+    /// Armada I's combat area heights, with executable defaults.
+    pub fn a1_combat_area(&self) -> A1CombatArea {
+        self.a1_combat_area
+    }
+
+    /// The rules only Armada I reads, back at their defaults.
+    pub(crate) fn without_a1_rules(mut self) -> Self {
         self.a1_dogfight = A1DogfightRules::default();
+        self.a1_combat_area = A1CombatArea::default();
         self
     }
 
@@ -1405,8 +1516,14 @@ impl Rules {
             "RTS_CFG.h:MP_OFFICER_LIMIT",
             format!("[{}]", self.officer_limits.iter().map(|l| l.value.to_string()).collect::<Vec<_>>().join(",")),
         )];
+        if self.ferengi_visit_ticks() != DEFAULT_FERENGI_VISIT {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{FERENGI_VISIT_KEY}"), self.ferengi_visit_ticks().to_string()));
+        }
         if self.upgrade_pod_maximum_tier() != 6 {
             out.push(DigestEntry::new("RTS_CFG.h:upgradePodMaximumTier", self.upgrade_pod_maximum_tier().to_string()));
+        }
+        if !self.custom_fire_arcs() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{FIRE_ARC_KEY}"), "0"));
         }
         for (key, value) in PathingRules::KEYS.iter().zip(self.pathing().texts()) {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value));
@@ -1445,6 +1562,10 @@ impl Rules {
         if routing.cost != routing_default.cost {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{}", WarpRoutingRules::KEYS[1]), routing.cost.to_string()));
         }
+        let cloverleaf = self.cloverleaf_radius_modifier();
+        if cloverleaf != Self::default_cloverleaf_radius_modifier() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{CLOVERLEAF_RADIUS_KEY}"), crate::digest::fixed_text(cloverleaf)));
+        }
         if self.a1_dogfight.pursuit_angle != A1DogfightRules::default().pursuit_angle {
             out.push(DigestEntry::new(
                 format!("RTS_CFG.h:{}", A1DogfightRules::KEYS[0]),
@@ -1456,6 +1577,13 @@ impl Rules {
                 format!("RTS_CFG.h:{}", A1DogfightRules::KEYS[1]),
                 crate::digest::fixed_text(self.a1_dogfight.anchor_radius),
             ));
+        }
+        // The combat area (#1552), each height only when it differs from its default.
+        let area = A1CombatArea::default();
+        for (key, value, default) in [(A1CombatArea::KEYS[0], self.a1_combat_area.floor, area.floor), (A1CombatArea::KEYS[1], self.a1_combat_area.ceiling, area.ceiling)] {
+            if value != default {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
+            }
         }
         // The facing keys (SIM-39) and the recycle keys (SIM-45) only when set, so content
         // without them keeps its hash.
@@ -1493,6 +1621,9 @@ impl Rules {
         // New entries only when set, so content with neither key keeps its digest.
         if let Some(max) = crew.and_then(|c| c.max_crew) {
             out.push(DigestEntry::new("RTS_CFG.h:MAX_CREW", max.to_string()));
+        }
+        if crew.is_some_and(|c| c.clamps_stock) {
+            out.push(DigestEntry::new("crew:clamps-stock", "1"));
         }
         if !self.seat_races.is_empty() {
             let rows = self
@@ -2109,15 +2240,21 @@ mod cfg_tests {
         let mut rules = Rules::default().with_approach(ApproachRules { min_move_warp_distance: Fixed::from_int(1100), too_close_to_warp: Fixed::from_int(900) }).with_warp(Some(false));
         // The two warp planner keys are digested only when they differ from STA64's defaults (#1148).
         rules = rules.with_warp_routing(WarpRoutingRules { buffer: WarpRoutingRules::DEFAULT_BUFFER + Fixed::ONE, cost: WarpRoutingRules::DEFAULT_COST + 1 });
+        let (ferengi, _) = Rules::from_header("float cfgTSTATION_TIME_BETWEEN_FERENGI = 90;");
+        rules.ferengi_visit_ticks = ferengi.ferengi_visit_ticks;
+        assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
-        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), officers: None };
+        rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), ..LegacyStart::default() };
         rules.cfg.facing_weight = Some(Fixed::ONE);
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
+        rules.custom_fire_arcs = Some(false);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
+        rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
+        rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
         let d = ContentDigest::from_entries(rules.with_population(pop).digest_entries());
         // The dilithium maximum contributes through the effective starting amounts.
@@ -2140,7 +2277,7 @@ mod legacy_start_tests {
     fn armada_one_header_start_and_officer_cap_are_typed() {
         let (r, w) = Rules::from_header(A1);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), crew: Some(2345), officers: Some(77) });
+        assert_eq!(r.legacy_start(), LegacyStart { dilithium: Some(1234), max_dilithium: Some(888888), crew: Some(2345), officers: Some(77) });
         assert_eq!(r.officer_limit(0), Some(77));
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));
@@ -2174,6 +2311,21 @@ mod legacy_start_tests {
         assert_eq!(r.legacy_start(), LegacyStart::default());
         assert_eq!(r.officer_limit(0), None);
         assert_eq!(w.len(), 3);
+    }
+
+    #[test]
+    fn cloverleaf_radius_modifier_is_loaded_and_digested_when_changed() {
+        let (default, warnings) = Rules::from_header("float cfgCLOVERLEAF_RADIUS_MODIFIER = 1.2;");
+        assert!(warnings.is_empty());
+        assert_eq!(default.cloverleaf_radius_modifier(), Rules::default().cloverleaf_radius_modifier());
+        let (custom, warnings) = Rules::from_header("float cfgCLOVERLEAF_RADIUS_MODIFIER = 2.0;");
+        assert!(warnings.is_empty());
+        assert_eq!(custom.cloverleaf_radius_modifier(), Fixed::from_int(2));
+        let key = "RTS_CFG.h:cfgCLOVERLEAF_RADIUS_MODIFIER";
+        assert!(custom.digest_entries().iter().any(|entry| entry.key == key));
+        assert!(!default.digest_entries().iter().any(|entry| entry.key == key));
+        assert!(TYPED_CFG_KEYS.contains(&CLOVERLEAF_RADIUS_KEY));
+        assert!(TYPED_CFG_KEYS.contains(&FERENGI_VISIT_KEY));
     }
 
     // The literal mirrors the typed-in header text below and its expected parse; it is not meant as pi.
@@ -2240,7 +2392,7 @@ mod crew_tests {
     #[test]
     fn race_accumulation_rates_are_digested() {
         let rates = |r: Vec<(String, Fixed)>| ContentDigest::from_entries(
-            Rules::default().with_crew(CrewRules { starting_capacity: None, max_crew: None, races: r }).digest_entries(),
+            Rules::default().with_crew(CrewRules { starting_capacity: None, max_crew: None, clamps_stock: false, races: r }).digest_entries(),
         );
         let a = rates(vec![("fed".into(), Fixed::from_int(2))]);
         let b = rates(vec![("fed".into(), Fixed::from_int(3))]);

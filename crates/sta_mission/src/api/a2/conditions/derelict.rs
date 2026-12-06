@@ -15,13 +15,13 @@
 //! view, so the two agree in the same tick. Divergences, all pinned or documented here:
 //!
 //! - Where `crew_loss_on_hit` is off (the Armada I profile default, `Profile::Sta1Classic`) there
-//!   is no casualty model: the sim never calls the check, so combat never latches and `SetCrew(h, 0)` on a `CraftCannotDie` craft
-//!   is not topped up. The crew pair then reads derelict where the engine's rule says not.
+//!   is no casualty model, so weapon hits never take crew; the check runs on a crew write
+//!   (`SetCrew`, a map's stored crew) and a boarding loss (#1484), as the engine runs it.
 //! - A `maxCrew` edit never runs the check: `maxCrew 0` on a latched unit reads not derelict
 //!   while the sim keeps the latch, and a maximum just under 1 reads derelict with no latch.
-//! - A unit spawned with crew under 1 and a positive maximum is not checked at spawn and keeps
-//!   working in the sim, but reads derelict. No stock definition is known to have one (read from
-//!   data, Armada II; Armada I not measured).
+//! - A unit spawned from a definition with crew under 1 and a positive maximum is not checked at
+//!   spawn and keeps working in the sim, but reads derelict. No stock definition is known to have
+//!   one (read from data, Armada II; Armada I not measured). A map's stored crew is checked.
 //!
 //! A `BuildObject` token that is pending raises, so the gap is tainted: the engine's object
 //! exists at once and is crewed, so no constant is right. In A2 a failed or unknown token raises

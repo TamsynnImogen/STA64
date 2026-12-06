@@ -23,6 +23,9 @@
 //!   nobody measured). For a mod with directional pools this is INTERIM: what the original draws per pool is not
 //!   established. The effect is started by the event, never derived from the view alone: a pool can be at zero for
 //!   other reasons than the hold, and what the original draws then is not established.
+//! - **A Shield Disruptor's disable** (Armada I, `Effect::SpecialWeapons`): the same bands for the whole disable, from
+//!   the view's status row, whatever the features (measured: the original shows this model, untimed, until the shields
+//!   return). The effect then ends when the row is gone and no pool is at zero.
 //! - **Spin**: the model's channels, step-keyed and evenly spaced over their period (read from data); the sense as
 //!   the original draws it (measured); run on the game clock (INTERIM: the clock the original spins on is not stated).
 //! - **Flipbook**: the animation the model names for each band with its own time offset (read from data; the
@@ -42,6 +45,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
+use sta_sim::specials::StatusKind;
 use sta_sim::{EntityId, Fixed, SimEvent};
 use std::collections::{BTreeSet, HashMap};
 
@@ -206,10 +210,12 @@ pub(super) fn track(
     mut live: Query<(Entity, &mut ShieldsDown)>,
 ) {
     let stock = ctx.shield_hits_stock();
+    // Units whose shields a Shield Disruptor holds off (Armada I).
+    let disabled = if ctx.special_weapons_stock() { super::stock_bubbles::units_with(&link.curr().a1_specials.statuses, StatusKind::ShieldsDisabled) } else { BTreeSet::new() };
     let mut have: BTreeSet<EntityId> = BTreeSet::new();
     for (e, s) in &mut live {
         match link.curr().unit(s.unit) {
-            Some(u) if stock && any_pool_down(&u.shields) => {
+            Some(u) if stock && !u.flags.contains(sta_sim::view::UnitFlags::DYING) && (any_pool_down(&u.shields) || disabled.contains(&s.unit)) => {
                 have.insert(s.unit);
             }
             _ => cmds.entity(e).try_despawn(),
@@ -221,6 +227,10 @@ pub(super) fn track(
             continue;
         }
         let Some(unit) = link.curr().unit(*id) else { continue };
+        // A craft that is dying shows no shield drawing (the explosion plays on the bare hull).
+        if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
+            continue;
+        }
         let Some(def) = content.0.unit(unit.def) else { continue };
         if matches!(def.class.0.as_str(), "planet" | "planet_obj") {
             continue;
@@ -231,6 +241,14 @@ pub(super) fn track(
         }
         have.insert(*id);
         cmds.spawn((ShieldsDown { unit: *id, shown: true }, Transform::IDENTITY, Visibility::Hidden));
+    }
+    if !stock {
+        return;
+    }
+    for id in disabled {
+        if link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)) && have.insert(id) {
+            cmds.spawn((ShieldsDown { unit: id, shown: true }, Transform::IDENTITY, Visibility::Hidden));
+        }
     }
 }
 

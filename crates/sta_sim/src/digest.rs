@@ -7,7 +7,7 @@
 //! | section | state |
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, perceived owners, eliminations, pending start-effect rows |
-//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links |
+//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
@@ -65,9 +65,9 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, rng: _, units: _, labels: _, players: _, ai_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
-        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, specials: _, autonomy: _, start_effects: _, replacements: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, groups: _, dying: _, wormhole_links: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
+        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, ship_upgrades: _, economy: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
 
@@ -111,6 +111,7 @@ impl Sim {
                 h.u64(p.0 as u64);
             }
         }
+        self.hash_idle_seats(&mut h);
         h.u64(self.units.next_id().0 as u64);
         h.u64(self.units.len() as u64);
         for e in self.units.iter() {
@@ -132,6 +133,17 @@ impl Sim {
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }
+        if let Some(mode) = &self.collect_latinum {
+            mode.hash_into(&mut h);
+        }
+        self.hash_match_flags(&mut h);
+        self.hash_defended_planets(&mut h);
+        if let Some(mode) = &self.assault {
+            mode.hash_into(&mut h);
+        }
+        if let Some(mode) = &self.planet_majority {
+            mode.hash_into(&mut h);
+        }
         // SIM-28: pending expiry and replacement of start helpers decide who
         // will exist, so they belong with the roster.
         if !self.start_effects.is_empty() {
@@ -140,6 +152,8 @@ impl Sim {
         if !self.replacements.is_empty() {
             self.replacements.hash_into(&mut h);
         }
+        self.ranks.hash_into(&mut h);
+        self.fleet_ops4.hash_into(&mut h);
         h.0
     }
 
@@ -172,6 +186,7 @@ impl Sim {
             }
         }
         self.movement.hash_into(&mut h);
+        self.black_hole_drift.hash_into(&mut h);
         // SIM-76: movement groups (nothing is hashed before any group is created).
         self.groups.hash_into(&mut h);
         // SIM-36: crafts in warp on an attack approach.
@@ -182,9 +197,16 @@ impl Sim {
         self.hash_warp_overrides(&mut h);
         // LUA-41: the mission switches (nothing is hashed at the default).
         self.mission_switches.hash_into(&mut h);
+        self.hash_script_pause(&mut h);
         self.confinement.hash_into(&mut h);
         // #1480: Armada I wormhole links (nothing is hashed before a gate exists).
         self.wormhole_links.hash_into(&mut h);
+        // #1485: nebulae a mission moved or removed (nothing is hashed before one is).
+        self.region_states.hash_into(&mut h);
+        // #1481: Armada I gate animations and craft going through gates.
+        self.wormhole_transit.hash_into(&mut h);
+        // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
+        self.belts.hash_into(&mut h, &self.regions);
         h.0
     }
 
@@ -212,6 +234,7 @@ impl Sim {
         if !self.specials.is_empty() {
             self.specials.hash_into(&mut h);
         }
+        self.automatic_specials.hash_into(&mut h);
         // SIM-36: recent hits and shots decide assists.
         if !self.engagement.is_empty() {
             self.engagement.hash_into(&mut h);
@@ -220,6 +243,7 @@ impl Sim {
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
         }
+        self.hash_attack_modes(&mut h);
         // LUA-32: alert levels gate fire and assists (nothing is hashed at the default).
         self.alerts.hash_into(&mut h);
         if !self.subsystems.is_empty() {
@@ -261,6 +285,7 @@ impl Sim {
 
     fn economy_digest(&self) -> u64 {
         let mut h = start("economy");
+        self.ferengi.hash_into(&mut h);
         for e in self.units.iter() {
             match e.progress {
                 Some(p) => {
@@ -330,6 +355,9 @@ impl Sim {
                 if !self.ai_seats.is_empty() {
                     row(None, "ai seats", format!("{:?}", self.ai_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
                 }
+                if self.armada1() && !self.idle_seats.is_empty() {
+                    row(None, "idle seats", format!("{:?}", self.idle_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
+                }
                 row(None, "next entity id", self.units.next_id().0.to_string());
                 row(None, "entity count", self.units.len().to_string());
                 for e in self.units.iter() {
@@ -374,12 +402,27 @@ impl Sim {
                 if !self.mission_switches.is_default() {
                     row(None, "mission switches (script)", format!("{:?}", self.mission_switches));
                 }
+                if self.script_paused || self.tick != self.clock {
+                    row(None, "script pause", format!("{}, game clock {}", if self.script_paused { "on" } else { "off" }, self.clock));
+                }
                 if !self.wormhole_links.is_empty() {
                     row(None, "wormhole links (hash)", block("wormhole links", &|h| self.wormhole_links.hash_into(h)));
+                }
+                if !self.region_states.is_empty() {
+                    row(None, "region state", format!("{:?}", self.region_states.to_rec().rows));
+                }
+                if !self.belts.is_empty() {
+                    row(None, "asteroid belts (hash)", block("asteroid belts", &|h| self.belts.hash_into(h, &self.regions)));
+                }
+                if !self.wormhole_transit.is_empty() {
+                    row(None, "wormhole transit (hash)", block("wormhole transit", &|h| self.wormhole_transit.hash_into(h)));
                 }
                 for (id, course) in self.movement.rows() {
                     row(Some(id), "formation", course.formation.to_string());
                     row(Some(id), "waypoints", course.waypoints.iter().map(|w| v3(*w).map(fx).join(", ")).collect::<Vec<_>>().join("; "));
+                }
+                for (id, velocity) in self.black_hole_drift.to_rows() {
+                    row(Some(id), "black-hole drift velocity", v3(velocity).map(fx).join(", "));
                 }
                 let mut group_rows: Vec<(EntityId, String)> = Vec::new();
                 for g in self.groups.iter() {
@@ -423,6 +466,9 @@ impl Sim {
                 }
                 if !self.specials.is_empty() {
                     row(None, "specials and cloaks (hash)", block("specials", &|h| self.specials.hash_into(h)));
+                }
+                if !self.automatic_specials.is_empty() {
+                    row(None, "automatic special weapon schedule (hash)", block("automatic specials", &|h| self.automatic_specials.hash_into(h)));
                 }
                 if !self.autonomy.is_empty() {
                     row(None, "autonomy levels (hash)", block("autonomy", &|h| self.autonomy.hash_into(h)));
@@ -585,7 +631,7 @@ mod tests {
             ("progress", Box::new(|s| s.units.iter_mut().next().unwrap().progress = Some(Fixed::from_int(1))), "economy"),
             ("stock", Box::new(|s| s.economy.set_stock(PlayerId(0), [Fixed::from_int(9); 4])), "economy"),
             ("rng", Box::new(|s| { s.rng.next_u64(); }), "rng"),
-            ("tick", Box::new(|s| s.tick += 1), "roster"),
+            ("tick", Box::new(|s| { s.tick += 1; s.clock += 1; }), "roster"),
             ("ai seats", Box::new(|s| s.ai_seats.push(PlayerId(1))), "roster"),
         ];
         for (name, change, section) in cases {

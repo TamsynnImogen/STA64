@@ -206,6 +206,14 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
     r.vec3(map.size);
 
     if !map.start_locs.is_empty() {
+        if map.latinum_goal.is_some() || map.defend_time.is_some() {
+            for _ in 0..3 {
+                r.rec(1, &[0]);
+            }
+            r.f32(map.defend_time.unwrap_or_default());
+            r.f32(map.latinum_goal.unwrap_or_default());
+            r.i32(0);
+        }
         r.i32(map.start_count);
         for s in &map.start_locs {
             r.vec3(s.pos);
@@ -244,9 +252,13 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         if !o.instance_name.is_empty() {
             r.buffer("instance name", &o.instance_name, 128)?;
         }
-        r.rec(8, &0u32.to_le_bytes());
+        let references = o.a2_references;
+        r.rec(8, &references.map_or(0, |refs| refs.object).to_le_bytes());
         let t: Vec<u8> = o.transform.iter().flat_map(|f| f.to_le_bytes()).collect();
         r.rec(11, &t);
+        if let Some(partner) = references.and_then(|refs| refs.payload) {
+            r.rec(8, &partner.to_le_bytes());
+        }
     }
     // The path list ends the file (see `crate::paths`); the pointer word is 0.
     r.i32(map.paths.len() as i32);
@@ -364,6 +376,12 @@ fn text(map: &Map) -> Result<String, WriteError> {
     }
     text_vec3(&mut out, "MPDMinExtent", map.min_extent);
     text_vec3(&mut out, "MPDSize", map.size);
+    if let Some(seconds) = map.defend_time {
+        out.push_str(&format!("MPDDefTime [1] =\r\n{seconds}\r\n"));
+    }
+    if let Some(goal) = map.latinum_goal {
+        out.push_str(&format!("MPDLatCollect [1] =\r\n{goal}\r\n"));
+    }
     out.push_str(&format!("MPDStLoc [1] =\r\n{}\r\n", map.start_count));
     for s in &map.start_locs {
         text_start(&mut out, s);
@@ -510,6 +528,8 @@ mod tests {
             starfield_odf: "ststars.odf".into(),
             tech_tree_file: "borg.tt".into(),
             race: "borg".into(),
+            latinum_goal: None,
+            defend_time: None,
             start_count: 2,
             team_colours: Vec::new(),
             start_locs: vec![
@@ -529,6 +549,8 @@ mod tests {
                         0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 15.5, -4.0, 33.0,
                     ],
                     light_colour: None,
+                    a1_state: None,
+                    a2_references: None,
                 },
                 MapObject {
                     odf: "fcruiser".into(),
@@ -539,6 +561,8 @@ mod tests {
                     initial_position: Some([1.0, 2.0, 3.0]),
                     transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
                     light_colour: None,
+                    a1_state: None,
+                    a2_references: None,
                 },
             ],
             paths: vec![
@@ -553,6 +577,20 @@ mod tests {
                 crate::MapPath { label: String::new(), points: Vec::new(), path_type: 0, belt_speed: 0.5, nebula_type: -1 },
             ],
             a1: None,
+        }
+    }
+
+    #[test]
+    fn the_objective_parameters_survive_binary_and_text_round_trips() {
+        for binary in [true, false] {
+            let mut original = sample(binary);
+            original.mission_type = "mp-collect_latinum".into();
+            original.latinum_goal = Some(12_345.5);
+            original.defend_time = Some(1_230.25);
+            let parsed = crate::parse(&write(&original).unwrap()).unwrap();
+            assert_eq!(parsed.latinum_goal, original.latinum_goal);
+            assert_eq!(parsed.defend_time, original.defend_time);
+            assert_eq!(parsed.start_locs, original.start_locs);
         }
     }
 
@@ -575,7 +613,9 @@ mod tests {
 
     #[test]
     fn binary_round_trip() {
-        let m = sample(true);
+        let mut m = sample(true);
+        m.objects[0].a2_references = Some(crate::A2ObjectReferences { object: 100, payload: Some(200) });
+        m.objects[1].a2_references = Some(crate::A2ObjectReferences { object: 200, payload: Some(0) });
         let bytes = write(&m).unwrap();
         assert_eq!(crate::parse(&bytes).unwrap(), m);
         // Writing is deterministic and a fixed point.
@@ -713,6 +753,8 @@ mod tests {
             starfield_odf,
             tech_tree_file,
             race,
+            latinum_goal,
+            defend_time,
             start_count,
             start_locs,
             a1

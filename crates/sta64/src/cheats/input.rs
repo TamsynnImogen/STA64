@@ -6,8 +6,10 @@ use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
 
 use crate::frontend::scene::MenuScene;
+use crate::game::mission_host::MissionHandle;
 use crate::sim_link::SimLink;
 use crate::ui::ingame_menu::InGameMenu;
+use crate::ui::presentation::ObjectivesView;
 use crate::ui::sprite_font::SpriteText;
 use crate::ui::theme::{KitFocus, Theme, kit_text};
 
@@ -68,12 +70,16 @@ fn handle_input(
     flow: Option<Res<crate::game::flow::Flow>>,
     state: Option<Res<State<crate::app::AppState>>>,
     lifecycle: Option<Res<crate::platform::LifecycleGate>>,
+    mission: Option<Res<MissionHandle>>,
+    objectives: Option<Res<ObjectivesView>>,
 ) {
     input.blocked_this_frame = false;
     let in_match = link.is_some()
         && scene.is_none()
         && (flow.is_none() || state.is_some_and(|s| *s.get() == crate::app::AppState::InGame))
         && lifecycle.is_none_or(|gate| gate.is_foreground());
+    let entry_allowed = mission.is_none_or(|mission| mission.with(sta_mission::runtime::MissionRuntime::chat_input_allowed))
+        && objectives.is_none_or(|view| !view.visible);
     if !in_match || menu.is_some_and(|menu| menu.open) {
         input.quarantined.clear();
         if input.open {
@@ -84,6 +90,10 @@ fn handle_input(
         // Advance this reader even outside a match, so stale keys cannot open entry later.
         keyboard.read().for_each(drop);
     } else {
+        if !entry_allowed {
+            input.open = false;
+            input.text.clear();
+        }
         for event in keyboard.read() {
             if event.state != ButtonState::Pressed {
                 input.quarantined.retain(|key| *key != event.key_code);
@@ -101,7 +111,7 @@ fn handle_input(
                 if input.blocked_this_frame {
                     continue;
                 }
-                if matches!(event.key_code, KeyCode::Enter | KeyCode::NumpadEnter)
+                if entry_allowed && matches!(event.key_code, KeyCode::Enter | KeyCode::NumpadEnter)
                     && !focus.as_ref().is_some_and(|focus| focus.0.is_some())
                 {
                     input.open = true;
@@ -280,6 +290,19 @@ mod tests {
         );
         assert!(!app.world().resource::<CheatInput>().open);
         assert!(app.world().resource::<CheatInput>().blocked_this_frame);
+    }
+
+    #[test]
+    fn an_open_objectives_panel_receives_enter_without_opening_entry() {
+        let (mut app, window) = app();
+        app.world_mut().insert_resource(ObjectivesView { visible: true, ..default() });
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        press(&mut app, window, KeyCode::Enter, None);
+        assert!(!app.world().resource::<CheatInput>().open);
+        assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
+        app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+        press(&mut app, window, KeyCode::Enter, None);
+        assert!(app.world().resource::<CheatInput>().open);
     }
 
     #[test]

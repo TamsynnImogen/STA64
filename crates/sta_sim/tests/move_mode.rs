@@ -19,6 +19,10 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::snapshot::SnapshotError;
 use sta_sim::{Sim, WorldSource};
 
+#[path = "fixtures/empty_snapshot_sections.rs"]
+mod empty_snapshot_sections;
+use empty_snapshot_sections::{FROM_EMPTY_MOVE_MODE_TO_FORMAT_59, before_move_mode};
+
 fn content() -> Arc<ContentDb> {
     Arc::new(sta_content::fake::db_with_formations())
 }
@@ -156,9 +160,11 @@ fn older_snapshots_load_with_every_order_on_the_content_default() {
     sim.step(&[go(0, &[a], v(3000, 0), false, None)]);
     let bytes = sim.snapshot();
     // Format 51 lacks the move-mode, beams, dying, warp-ramp, warp-option, flights and groups records
-    // the weapon-research cutoff, the alert fire targets and the wormhole links (2 + 2 + 2 + 2 + 1 +
-    // 2 + 2 + 1 + 2 + 4 = 20 bytes when empty).
-    let mut old = bytes[..bytes.len() - 20].to_vec();
+    // the weapon-research cutoff, the alert fire targets, the wormhole links, the idle seats, the
+    // region state, the wormhole transit, the latinum tally, the asteroid belts, the dock motions,
+    // the command policy, the script pause and the records of formats 75 to 78 (2 + 2 + 2 + 2 + 1 +
+    // 2 + 2 + 1 + 2 + 4 + 1 + 2 + 4 + 2 + 3 + 1 + 4 + 3 + 9 = 49 bytes when off or empty).
+    let mut old = bytes[..bytes.len() - 49].to_vec();
     old[4..6].copy_from_slice(&sta_sim::snapshot::PRE_MOVE_MODE_FORMAT.to_le_bytes());
     let back = Sim::from_snapshot(&old, sim.content().cloned()).expect("the previous format loads");
     assert!(modes(&back).is_empty());
@@ -172,13 +178,15 @@ fn a_mode_row_for_a_unit_that_does_not_exist_is_a_corrupt_snapshot() {
     let bytes = sim.snapshot();
     // In format 59, replace the empty move-mode record by one row for unit 999 (varint) with
     // mode `Group` (tag 1), followed by the empty beams, dying, warp-ramp, warp-option and flights records
-    // (the current format's last 20 bytes: those records, the groups record, the weapon-research cutoff,
-    // the alert fire targets and the wormhole links).
-    let mut forged = bytes[..bytes.len() - 20].to_vec();
+    // (the current format's last 49 bytes: those records, the groups record, the weapon-research cutoff,
+    // the alert fire targets, the wormhole links, the idle seats, the region state, the wormhole
+    // transit, the latinum tally, the asteroid belts, the dock motions, the command policy, the script
+    // pause and the records of formats 75 to 78).
+    let mut forged = bytes[..bytes.len() - 49].to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 0xE7, 0x07, 1]);
-    forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);
-    assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(_))));
+    forged.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]);
+    assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(why)) if why.contains("move mode unit")));
 }
 
 #[test]
@@ -238,11 +246,10 @@ fn an_unknown_mode_value_is_refused_by_the_decoders() {
     // A snapshot record naming a mode that does not exist (format 59 move-mode slot).
     let (sim, _) = fleet();
     let snap = sim.snapshot();
-    // (the current format ends in 20 bytes after the move-mode slot's start when every record is empty)
-    let mut forged = snap[..snap.len() - 20].to_vec();
+    let mut forged = before_move_mode(&snap).to_vec();
     forged[4..6].copy_from_slice(&sta_sim::snapshot::PRE_GROUPS_FORMAT.to_le_bytes());
     forged.extend_from_slice(&[1, 1, 1, 2]);
-    forged.extend_from_slice(&[1, 0, 1, 0, 1, 0, 1, 1, 0]);
+    forged.extend_from_slice(&FROM_EMPTY_MOVE_MODE_TO_FORMAT_59[2..]);
     assert!(matches!(Sim::from_snapshot(&forged, sim.content().cloned()), Err(SnapshotError::Corrupt(_))));
     // A replay whose logged move order carries one.
     let mut rec = Recorder::with_interval(&setup(MapDef::empty()), 10);

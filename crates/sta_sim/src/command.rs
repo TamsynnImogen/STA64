@@ -39,6 +39,8 @@ pub enum CommandKind {
     /// UTF-8, at most [`MAX_MISSION_TEXT_BYTES`] bytes; empty text is allowed.
     /// Appended to preserve existing postcard command tags.
     MissionText { text: String },
+    /// The local mission player's presentation response.
+    MissionReply(crate::present::MissionReply),
 }
 
 /// Maximum UTF-8 byte length of a single mission-text command.
@@ -70,6 +72,7 @@ pub enum Order {
     Formation { units: Vec<EntityId>, kind: u8 },
     Special { units: Vec<EntityId>, slot: u8, target: Target },
     Cloak { units: Vec<EntityId>, on: bool },
+    /// A null node requests automatic target selection for each freighter.
     Mine { units: Vec<EntityId>, node: EntityId },
     /// Set a builder's destination for newly produced mobile units. `None`
     /// clears it; entity positions are resolved when a unit is produced.
@@ -134,6 +137,41 @@ pub enum Order {
     /// Cancel the job currently at this zero-based queue slot, including the head.
     /// The job identity must still match when applied. Appended Order tag 24.
     CancelBuild { builder: EntityId, slot: u32, job: BuildQueueId },
+    /// The transporter button pressed while transporting (#1551): the carriers' transport
+    /// ends and nothing else about them changes (Armada I: measured). Appended last.
+    StopTransport { units: Vec<EntityId> },
+    /// Enter a yard repair queue and defer further orders until service ends.
+    PriorityRepair { units: Vec<EntityId>, yard: Option<EntityId> },
+    AttackMode { units: Vec<EntityId>, mode: AttackMode },
+    /// Exchange a batch of metal for dilithium, or vice versa, at a recycler.
+    RecycleResources { units: Vec<EntityId>, from: TradeResource },
+    /// Armada I: stop current activity and hold fire until given another task. Appended tag 29.
+    StandDown { units: Vec<EntityId> },
+    /// Fleet Operations communications. Each legal selected unit is transferred once.
+    GiftUnits { units: Vec<EntityId>, to: PlayerId },
+    /// Fleet Operations communications. Slots 0–3 are stock and 4 is crew.
+    GiftResource { to: PlayerId, slot: u8, amount: Fixed },
+    /// Armada I AI attack: approach the point, then engage nearby enemies.
+    TacticalAttackPoint { units: Vec<EntityId>, at: Vec3 },
+}
+
+/// A manually selected Armada II combat flight pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackMode {
+    FlyBy,
+    Circle,
+    Cloverleaf,
+}
+
+impl AttackMode {
+    pub fn from_native(param: i32) -> Option<Self> {
+        match param {
+            1 => Some(Self::FlyBy),
+            10 => Some(Self::Circle),
+            11 => Some(Self::Cloverleaf),
+            _ => None,
+        }
+    }
 }
 
 impl Order {
@@ -187,6 +225,8 @@ pub enum TradeAction {
     Sell(TradeResource),
     /// Set the appropriate endpoint from a right-click.
     Auto(EntityId),
+    /// Start loading a resource at a specific station (Armada II command 37).
+    LoadAt { station: EntityId, resource: TradeResource },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,11 +493,58 @@ pub enum Edit {
     /// no unit. Always accepted. SCRIPT/BENCH only. Appended tag 48.
     MissionSwitch(MissionSwitch, bool),
     /// Armada I wormhole links (#1480): `LinkWormHoles`, `SetWormholeTeam`,
-    /// `EnableWormholeTravel`. `Link` and `Team` are rejected for an entity that
-    /// is not an Armada I gate (so under every other profile); `Travel` is
+    /// `EnableWormholeTravel`. `Link` and `Team` require a live game gate. `Travel` is
     /// stored for any team under every profile, as the original writes the
     /// team's switch unchecked. SCRIPT/BENCH only. Appended tag 49.
     Wormhole(WormholeEdit),
+    /// A nebula the map placed, moved or removed by a mission (#1485; rules in
+    /// `regions::state`). Rejected for an index that is no nebula of the map
+    /// and for a removed one. SCRIPT/BENCH only. Appended tag 50.
+    Region(RegionEdit),
+    /// A script's removal call (`RemoveObject`, `ReplaceObject`, `RemoveAllObjects`,
+    /// `RemoveAllCraft`, `Entity.remove`; #1433): the unit leaves at once, as [`Edit::Kill`] does,
+    /// but its `Destroyed` carries [`Removal::Removed`](crate::Removal::Removed), not an explosion
+    /// (the original expires it; read from the executable, static). SCRIPT/BENCH only. Appended tag 51.
+    Remove(EntityId),
+    /// Armada I `PauseSimulation` (`true`) and `UnpauseSimulation`: the world stands still while
+    /// the mission goes on (rules in `script_pause`). Always accepted. SCRIPT/BENCH only.
+    /// Appended tag 52.
+    ScriptPause(bool),
+    /// Set the Fleet Operations cease-fire end on the game clock. SCRIPT/BENCH only.
+    FleetCeaseFire(Tick),
+    /// Armada I and II mission cleanup of all live objects except the directional light.
+    RemoveAllObjects,
+    /// Armada I and II mission cleanup of craft, with optional starbases. Armada II neutralizes producer planets.
+    RemoveAllCraft { include_starbases: bool, owner: Option<PlayerId> },
+    /// Fill a cargo ship to capacity at the direction of an Armada II mission.
+    LoadTradeCargo(EntityId, TradeResource),
+    /// An Armada I script hits a specific subsystem, or the critical location, through shields.
+    A1Destroy { id: EntityId, system: Option<Subsystem> },
+    /// Armada II's campaign cargo trade panel, cleared when no destination is supplied.
+    ShowTradesTo(Option<PlayerId>),
+    /// Replace a stock Armada I object and return the new ID via a script spawn receipt.
+    A1ReplaceRequest { request: u64, old: EntityId, odf: ContentKey },
+    /// Set whether a labelled stock Armada I map light contributes to lighting.
+    A1MapLight { label: String, enabled: bool },
+    /// Change when a stock team's craft may automatically fire specials.
+    SpecialWeaponPolicy(PlayerId, SpecialWeaponPolicy),
+}
+
+/// Mission-controlled automatic special weapon rules, per seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpecialWeaponPolicy {
+    Interval(Fixed),
+    AllowMultiple(bool),
+}
+
+/// What an [`Edit::Region`] does to the map region it names by its index in
+/// `MapDef::regions` (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegionEdit {
+    /// `RemoveObject`: drawing gone, effect withdrawn at its drawn position.
+    Remove(u32),
+    /// `SetPosition`: the drawing moves; the effect stays.
+    Move(u32, Vec3),
 }
 
 /// What an [`Edit::Wormhole`] does (appended variants only).
@@ -469,6 +556,12 @@ pub enum WormholeEdit {
     Team(EntityId, Option<PlayerId>),
     /// `EnableWormholeTravel(team, on)`.
     Travel(PlayerId, bool),
+    /// Armada II `SetWormholeDeleteOnTransport(gate, on)`.
+    DeleteOnTransport(EntityId, bool),
+    /// Armada II `SetWormholeExpireOnClose(gate)`.
+    ExpireOnClose(EntityId),
+    /// Armada II `StuffIntoWormhole(gate, craft)`.
+    Stuff(EntityId, EntityId),
 }
 
 /// Which switch an [`Edit::MissionSwitch`] sets (appended variants only).
@@ -478,6 +571,8 @@ pub enum MissionSwitch {
     CollisionPrevention,
     ObstacleAvoidance,
     PathPlanning,
+    FerengiTrade,
+    FerengiSteal,
 }
 
 /// Which team-pool rule an [`Edit::TeamPool`] applies (appended variants only).
@@ -501,6 +596,12 @@ pub enum TeamOp {
     OfficersSetA1,
     /// Add a nonnegative amount to resource stock when this command applies.
     ResourceAdd(u8),
+    /// Armada I mission map's maximum dilithium for this team.
+    DilithiumCapacityA1,
+    /// Armada I `SetDilithium`: write the requested amount up to the team maximum.
+    DilithiumSetA1,
+    /// Armada I `AddDilithium`: apply a signed delta up to the team maximum.
+    DilithiumAddA1,
 }
 
 /// The largest turn rate (radians per second) a script may set.
@@ -680,6 +781,10 @@ mod tests {
         let op = TeamOp::ResourceAdd(2);
         assert_eq!(postcard::to_allocvec(&op).unwrap(), [7, 2]);
         assert_eq!(postcard::from_bytes::<TeamOp>(&[7, 2]).unwrap(), op);
+        for (tag, op) in [(8, TeamOp::DilithiumCapacityA1), (9, TeamOp::DilithiumSetA1), (10, TeamOp::DilithiumAddA1)] {
+            assert_eq!(postcard::to_allocvec(&op).unwrap(), [tag]);
+            assert_eq!(postcard::from_bytes::<TeamOp>(&[tag]).unwrap(), op);
+        }
     }
 
     #[test]
@@ -724,13 +829,20 @@ mod tests {
 
     #[test]
     fn mission_switch_edit_appends_tag_48() {
-        for (i, which) in [MissionSwitch::AllowWarp, MissionSwitch::CollisionPrevention, MissionSwitch::ObstacleAvoidance, MissionSwitch::PathPlanning].into_iter().enumerate() {
+        for (i, which) in [
+            MissionSwitch::AllowWarp,
+            MissionSwitch::CollisionPrevention,
+            MissionSwitch::ObstacleAvoidance,
+            MissionSwitch::PathPlanning,
+            MissionSwitch::FerengiTrade,
+            MissionSwitch::FerengiSteal,
+        ].into_iter().enumerate() {
             let edit = Edit::MissionSwitch(which, true);
             let bytes = postcard::to_allocvec(&edit).unwrap();
             assert_eq!(bytes, [48, i as u8, 1], "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
-        assert!(postcard::from_bytes::<Edit>(&[48, 4, 1]).is_err(), "no fifth switch");
+        assert!(postcard::from_bytes::<Edit>(&[48, 6, 1]).is_err(), "unknown switch");
     }
 
     #[test]
@@ -740,9 +852,45 @@ mod tests {
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), None)), vec![49, 1, 1, 0]),
             (Edit::Wormhole(WormholeEdit::Team(EntityId(1), Some(PlayerId(2)))), vec![49, 1, 1, 1, 2]),
             (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
+            (Edit::Wormhole(WormholeEdit::DeleteOnTransport(EntityId(4), true)), vec![49, 3, 4, 1]),
+            (Edit::Wormhole(WormholeEdit::ExpireOnClose(EntityId(4))), vec![49, 4, 4]),
+            (Edit::Wormhole(WormholeEdit::Stuff(EntityId(4), EntityId(6))), vec![49, 5, 4, 6]),
         ];
         for (edit, bytes) in edits {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
+    }
+
+    #[test]
+    fn region_edit_appends_tag_50() {
+        let edits = [
+            (Edit::Region(RegionEdit::Remove(3)), vec![50, 0, 3]),
+            (Edit::Region(RegionEdit::Move(1, Vec3::ZERO)), vec![50, 1, 1, 0, 0, 0]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
+    }
+
+    #[test]
+    fn remove_edit_appends_tag_51() {
+        let edit = Edit::Remove(EntityId(3));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [51, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[51, 3]).unwrap(), edit);
+        assert_eq!(postcard::to_allocvec(&Edit::Kill(EntityId(3))).unwrap(), [1, 3], "Kill keeps its tag");
+    }
+
+    #[test]
+    fn bulk_removal_edits_keep_the_previous_wire_tags() {
+        let edits = [
+            (Edit::RemoveAllObjects, vec![54]),
+            (Edit::RemoveAllCraft { include_starbases: true, owner: None }, vec![55, 1, 0]),
+            (Edit::RemoveAllCraft { include_starbases: false, owner: Some(PlayerId(1)) }, vec![55, 0, 1, 1]),
+        ];
+        for (edit, bytes) in edits {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes);
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
     }
@@ -789,11 +937,28 @@ mod tests {
             (22, Order::Alert { units: u.clone(), level: AlertState::Green }),
             (23, Order::Trade { units: u, action: TradeAction::Source(id) }),
             (24, Order::CancelBuild { builder: id, slot: 1, job: BuildQueueId(9) }),
+            (25, Order::StopTransport { units: vec![id] }),
         ];
         for (tag, o) in orders {
             let bytes = postcard::to_allocvec(&o).unwrap();
             assert_eq!(bytes[0], tag, "{o:?}");
             assert_eq!(postcard::from_bytes::<Order>(&bytes).unwrap(), o);
+        }
+    }
+
+    #[test]
+    fn appended_orders_keep_their_wire_tags() {
+        let units = vec![EntityId(7)];
+        for (tag, order) in [
+            (26, Order::PriorityRepair { units: units.clone(), yard: None }),
+            (27, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
+            (28, Order::RecycleResources { units: units.clone(), from: TradeResource::Metal }),
+            (29, Order::StandDown { units: units.clone() }),
+            (32, Order::TacticalAttackPoint { units, at: Vec3::ZERO }),
+        ] {
+            let bytes = postcard::to_allocvec(&order).unwrap();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(postcard::from_bytes::<Order>(&bytes).unwrap(), order);
         }
     }
 

@@ -1,14 +1,19 @@
 //! Combat: weapons (SIM-04), damage (SIM-05), point defence (SIM-06), the dying phase (#1100).
 
+pub(crate) mod ammunition;
 pub mod boarding;
+pub(crate) mod cannon_targets;
 pub mod casualty;
 pub mod damage;
 pub mod dying;
 pub mod flight;
+pub(crate) mod ordnance_motion;
 pub mod hit_roll;
 pub mod pd;
 pub mod targeting;
 pub mod weapons;
+#[cfg(test)]
+mod artillery_tests;
 
 #[cfg(test)]
 mod boarding_tests;
@@ -22,6 +27,8 @@ mod shield_zero_tests;
 pub(crate) mod subsystem_tests;
 #[cfg(test)]
 mod pool_regen_tests;
+#[cfg(test)]
+mod a1_derelict_tests;
 #[cfg(test)]
 pub(crate) mod pd_tests;
 #[cfg(test)]

@@ -5,8 +5,8 @@
 //!   It counts **finished** entities of the player (a station still being
 //!   welded does not count; a queue item does not exist yet) by def name,
 //!   which is the ODF stem the tree uses. The race is the builder's race.
-//!   An ally is another seat on the player's team that owns an entity of the
-//!   asked race. Everything is read by ascending entity id and a sorted
+//!   Other-team requirements use confirmed relations and live, finished
+//!   holdings. Everything is read by ascending entity id and a sorted
 //!   player list, so it is deterministic and holds no state of its own:
 //!   nothing here goes in the snapshot or the digest.
 //! - [`build_allowed`] gates `Order::Build` (called from `Sim::apply`). A
@@ -26,9 +26,12 @@
 //! - Checked when the order is accepted, not again when a queued item
 //!   starts or a rig deploys.
 
-use sta_content::{Availability, ContentDb, TechState};
+use sta_content::{ContentDb, TechState};
+use sta_content::techtree::TeamRequirement;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId};
 
+use crate::relations::Diplomacy;
+use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::{Entities, Entity};
 
 /// One player's holdings as the tech tree asks for them.
@@ -37,8 +40,8 @@ pub struct Owned<'a> {
     units: &'a Entities,
     player: PlayerId,
     race: String,
-    /// Other seats on the player's team, ascending.
-    allies: Vec<PlayerId>,
+    diplomacy: Diplomacy<'a>,
+    sim: Option<&'a crate::Sim>,
     exclude: Option<EntityId>,
 }
 
@@ -46,17 +49,23 @@ impl<'a> Owned<'a> {
     pub fn new(
         db: &'a ContentDb,
         units: &'a Entities,
-        seats: &[(PlayerId, TeamId)],
+        seats: &'a [(PlayerId, TeamId)],
         player: PlayerId,
         race: &str,
     ) -> Owned<'a> {
-        let team = seats.iter().find(|s| s.0 == player).map(|s| s.1);
-        let allies = seats
-            .iter()
-            .filter(|s| s.0 != player && Some(s.1) == team)
-            .map(|s| s.0)
-            .collect();
-        Owned { db, units, player, race: race.to_ascii_lowercase(), allies, exclude: None }
+        Self::with_diplomacy(db, units, Diplomacy::plain(seats), player, race)
+    }
+
+    pub(crate) fn with_diplomacy(
+        db: &'a ContentDb, units: &'a Entities, diplomacy: Diplomacy<'a>, player: PlayerId, race: &str,
+    ) -> Self {
+        Self { db, units, player, race: race.to_ascii_lowercase(), diplomacy, sim: None, exclude: None }
+    }
+
+    fn in_sim(db: &'a ContentDb, sim: &'a crate::Sim, player: PlayerId, race: &str) -> Self {
+        let mut state = Self::with_diplomacy(db, &sim.units, Diplomacy::new(&sim.players, &sim.relations), player, race);
+        state.sim = Some(sim);
+        state
     }
 
     fn excluding(mut self, id: Option<EntityId>) -> Self {
@@ -85,52 +94,130 @@ impl TechState for Owned<'_> {
             .count() as u32
     }
 
+    fn construction_count(&self, odf: &str) -> u32 {
+        let (Some(sim), Some(key)) = (self.sim, self.db.key(odf)) else { return 0 };
+        sim.production.constructions(self.db, self.units).filter(|entry| *entry == (self.player, key)).count() as u32
+    }
+
     fn race(&self) -> &str {
         &self.race
     }
 
     fn has_ally(&self, race: &str) -> bool {
-        self.units.iter().any(|e| {
-            finished(e)
-                && self.allies.contains(&e.owner)
-                && self.db.unit(e.def).is_some_and(|d| d.race.eq_ignore_ascii_case(race))
+        self.has_other_team(&TeamRequirement { ally: true, race: Some(race.to_owned()), objects: Vec::new() })
+    }
+
+    fn has_other_team(&self, requirement: &TeamRequirement) -> bool {
+        let relation = if requirement.ally { Relation::Ally } else { Relation::Enemy };
+        self.diplomacy.players.iter().any(|&(other, _)| {
+            if other == self.player || self.diplomacy.confirmed(self.player, other) != relation
+                || self.sim.is_some_and(|sim| sim.victory.is_eliminated(other))
+            {
+                return false;
+            }
+            let holdings = self.units.iter().filter(|e| {
+                e.owner == other && e.hull[0] > Fixed::ZERO && !e.flags.contains(UnitFlags::DYING) && finished(e)
+            });
+            other_holdings_match(self.db, requirement, self.sim.and_then(|sim| sim.seat_race(other)), holdings.map(|e| e.def))
         })
     }
+}
+
+fn other_holdings_match(
+    db: &ContentDb, requirement: &TeamRequirement, race: Option<&str>, holdings: impl Iterator<Item = ContentKey> + Clone,
+) -> bool {
+    let matches_race = |race: &str| requirement.race.as_deref().is_none_or(|needed| race.eq_ignore_ascii_case(needed));
+    let qualified = match race.filter(|race| !race.is_empty()) {
+        Some(race) => matches_race(race),
+        None => holdings.clone().any(|key| db.unit(key).is_some_and(|def| matches_race(&def.race))),
+    };
+    qualified && requirement.matches_objects(|odf| {
+        db.key(odf).is_some_and(|needed| holdings.clone().any(|held| db.research_satisfies(held, needed)))
+    })
+}
+
+/// The same other-team test for consumers of a world view, such as HUD and AI.
+pub fn other_team_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, requirement: &TeamRequirement) -> bool {
+    let Some(me) = view.player(player) else { return false };
+    view.players.iter().filter(|other| other.id != player && !other.eliminated).any(|other| {
+        let fallback = if me.team == other.team { Relation::Ally } else { Relation::Enemy };
+        let relation = |from: &crate::view::PlayerView, to| {
+            from.relations.iter().find_map(|&(id, relation)| (id == to).then_some(relation)).unwrap_or(fallback)
+        };
+        let a = relation(me, other.id);
+        let b = relation(other, player);
+        let qualifies = if requirement.ally {
+            a == Relation::Ally && b == Relation::Ally
+        } else {
+            a == Relation::Enemy || b == Relation::Enemy
+        };
+        let race = view.attrs.seats.iter().find(|seat| seat.player == other.id).and_then(|seat| seat.race.as_deref());
+        qualifies && other_holdings_match(db, requirement, race, view.units.iter().filter(|u| {
+            u.owner == other.id && u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
+                && u.progress.is_none_or(|p| p >= Fixed::ONE)
+        }).map(|u| u.def))
+    })
+}
+
+pub(crate) fn gift_allowed(db: &ContentDb, sim: &crate::Sim, to: PlayerId, def: &sta_content::UnitDef) -> bool {
+    use sta_content::techtree::Availability;
+    let state = Owned::in_sim(db, sim, to, sim.seat_race(to).unwrap_or(""));
+    db.tech_tree().is_none_or(|tree| matches!(tree.availability(&def.odf, &state), Availability::Available | Availability::NotListed))
 }
 
 /// Whether `builder`'s owner may build `what` now. False for an unknown
 /// builder (the order is refused anyway).
 pub(crate) fn build_allowed(
     db: &ContentDb,
-    units: &Entities,
-    seats: &[(PlayerId, TeamId)],
-    ai_seats: &[PlayerId],
+    sim: &crate::Sim,
     builder: EntityId,
     what: ContentKey,
 ) -> bool {
-    let Some(tree) = db.tech_tree() else { return true };
-    let Some(b) = units.get(builder) else { return false };
-    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    let Some(b) = sim.units.get(builder) else { return false };
+    let definition = db.unit(b.def);
+    if db.profile() == sta_content::Profile::FleetOps4 && let Some(def) = definition {
+        if def.repair.allied_upgrade.as_deref() == db.name(what) && def.repair.allied_upgrade.is_some()
+            && (sim.fleet_ops4.ally_yards.contains(&builder) || sim.production.queue(builder).iter().any(|&(key, _)| key == what))
+        {
+            return false;
+        }
+        if sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
+            && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
+        {
+            return false;
+        }
+    }
+    let modules = definition.and_then(|def| db.build_modules(def));
+    if db.tech_tree().is_none() && modules.is_none() { return true; }
+    let race = definition.map_or("", |d| d.race.as_str());
     let Some(name) = db.name(what) else { return false };
-    let state = Owned::new(db, units, seats, b.owner, race);
-    matches!(tree.availability_for_builder(db, name, db.name(b.def).unwrap_or(""), &state, ai_seats.contains(&b.owner)), Availability::Available)
+    let state = Owned::in_sim(db, sim, b.owner, race);
+    modules.is_none_or(|modules| modules.permits_product(what, |tech| state.count(tech) > 0))
+        && db.tech_tree().is_none_or(|tree| {
+            let builder = db.name(b.def).unwrap_or("");
+            if sim.ai_seats.contains(&b.owner) {
+                tree.allows_ai_build(db, name, builder, &state, sim.seat_race(b.owner))
+            } else {
+                tree.availability_for_builder(db, name, builder, &state, false).is_available()
+            }
+        })
 }
 
 /// Replacement checks tech and fleet capacity independently. The projected
 /// census omits the retiring source; a source kept as a parent still counts.
 #[allow(clippy::too_many_arguments)] // the replacement inputs, kept as separate seams
 pub(crate) fn replacement_allowed(
-    db: &ContentDb, units: &Entities, seats: &[(PlayerId, TeamId)], ai_seats: &[PlayerId],
+    db: &ContentDb, sim: &crate::Sim,
     source: EntityId, what: ContentKey, ignore_tech: bool, ignore_cap: bool,
     keep_source: bool, reverse_tech: bool,
 ) -> (bool, bool) {
     let Some(tree) = db.tech_tree() else { return (true, true) };
-    let Some(b) = units.get(source) else { return (false, false) };
+    let Some(b) = sim.units.get(source) else { return (false, false) };
     let race = db.unit(b.def).map_or("", |d| d.race.as_str());
     let Some(name) = db.name(what) else { return (false, false) };
     let Some(builder) = db.name(b.def) else { return (false, false) };
-    let state = Owned::new(db, units, seats, b.owner, race).excluding((!keep_source).then_some(source));
-    let ai = ai_seats.contains(&b.owner);
+    let state = Owned::in_sim(db, sim, b.owner, race).excluding((!keep_source).then_some(source));
+    let ai = sim.ai_seats.contains(&b.owner);
     let capacity = ignore_cap || tree.capacity_available_for(db, name, &state);
     let tech = ignore_tech || if reverse_tech || ignore_cap {
         tree.availability_for_builder_without_capacity(db, name, builder, &state, ai).is_available()
@@ -145,7 +232,7 @@ pub(crate) fn replacement_allowed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{Command, CommandKind, Order};
+    use crate::command::{Command, CommandKind, Edit, Order};
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use crate::{Sim, SimEvent, WorldSource};
     use sta_content::{TechTree, UnitDef};
@@ -191,7 +278,8 @@ mod tests {
         if let Some(t) = tree {
             // A tree starting with `#xml-fallback` stands for the XML form (the inferred
             // unlisted-slot fallback is its rule; a text tree blocks unlisted items).
-            let (t, w) = TechTree::parse("t.tt", t.trim_start_matches("#xml-fallback\n"));
+            let path = if t.trim_start().starts_with('<') { "t.xml" } else { "t.tt" };
+            let (t, w) = TechTree::parse(path, t.trim_start_matches("#xml-fallback\n"));
             assert!(w.is_empty(), "{w:?}");
             let mut t = t;
             if tree.is_some_and(|x| x.starts_with("#xml-fallback")) {
@@ -369,6 +457,48 @@ mod tests {
     }
 
     #[test]
+    fn enemy_and_ally_prerequisites_check_the_other_seats_holdings() {
+        let (tree, warnings) = TechTree::parse("test.xml", r#"
+            <techtree>
+                <object ODF="fx_frigate"><requirement><enemy><obj>fx_cruiser</obj></enemy></requirement></object>
+                <object ODF="fx_cruiser"><requirement><ally><obj>fx_frigate</obj></ally></requirement></object>
+            </techtree>
+        "#);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut sim = game(None, [0, 1]);
+        spawn(&mut sim, "fx_cruiser", P0);
+        let db = sim.content().unwrap().clone();
+        let state = Owned::new(&db, &sim.units, &sim.players, P0, "fx");
+        assert!(!tree.availability("fx_frigate", &state).is_available(), "own holdings do not qualify");
+        spawn(&mut sim, "fx_cruiser", P1);
+        let state = Owned::new(&db, &sim.units, &sim.players, P0, "fx");
+        assert!(tree.availability("fx_frigate", &state).is_available());
+        let teamed = [(P0, TeamId(0)), (P1, TeamId(0))];
+        let state = Owned::new(&db, &sim.units, &teamed, P0, "fx");
+        assert!(!tree.availability("fx_frigate", &state).is_available());
+        assert!(!tree.availability("fx_cruiser", &state).is_available());
+        spawn(&mut sim, "fx_frigate", P1);
+        let state = Owned::new(&db, &sim.units, &teamed, P0, "fx");
+        assert!(tree.availability("fx_cruiser", &state).is_available());
+    }
+
+    #[test]
+    fn other_team_race_follows_the_seat_even_when_its_ships_have_a_different_race() {
+        let mut sim = game(None, [0, 1]);
+        spawn(&mut sim, "fx_yard", P0);
+        spawn(&mut sim, "fx_cruiser", P1);
+        let db = sim.content().unwrap().clone();
+        let requirement = TeamRequirement { ally: false, race: Some("fx".into()), objects: vec![("fx_cruiser".into(), false)] };
+        let checks = |sim: &Sim| (
+            Owned::in_sim(&db, sim, P0, "fx").has_other_team(&requirement),
+            other_team_in_view(&db, &sim.view(), P0, &requirement),
+        );
+        assert_eq!(checks(&sim), (true, true));
+        sim.attrs.set_player_race(P1, "other");
+        assert_eq!(checks(&sim), (false, false));
+    }
+
+    #[test]
     fn tree_changes_the_content_hash_only_when_present() {
         let a = game(None, [0, 1]);
         let b = game(Some(TREE), [0, 1]);
@@ -395,6 +525,36 @@ mod tests {
         spawn(&mut other, "fx_cruiser", P1);
         spawn(&mut other, "fx_cruiser", P1);
         assert!(build(&mut other, P0, yard, "fx_cruiser"));
+    }
+
+    #[test]
+    fn xml_limits_count_the_prepaid_queue_but_only_active_deferred_jobs() {
+        let tree = r#"<techtree>
+            <object ODF="fx_cruiser"><requirement><cap maxCapValue="2"/></requirement></object>
+            <object ODF="fx_frigate"><requirement><cap maxCapValue="1" countConstructions="false"/></requirement></object>
+        </techtree>"#;
+        for prepaid in [false, true] {
+            let mut sim = game_with(Some(tree), [0, 1], |u| {
+                if u.odf == "fx_yard" {
+                    let mut features = sta_content::fake::db().features().clone();
+                    features.pay_on_queue = prepaid;
+                    u.features = Some(features);
+                }
+            });
+            let yard = spawn(&mut sim, "fx_yard", P0);
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0,
+                kind: CommandKind::Edit(Edit::Cargo(P0, 0, Fixed::from_int(5000))) }]);
+            assert_eq!(sim.economy.stock_of(P0)[0], Fixed::from_int(5000));
+            assert!(build(&mut sim, P0, yard, "fx_cruiser"));
+            assert!(build(&mut sim, P0, yard, "fx_cruiser"));
+            let cruiser = sim.content().unwrap().key("fx_cruiser").unwrap();
+            let restored = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+            assert_eq!(sim.view().construction_count(P0, cruiser), if prepaid { 2 } else { 1 });
+            assert_eq!(sim.view().construction_count(P0, cruiser), restored.view().construction_count(P0, cruiser));
+            assert_eq!(build(&mut sim, P0, yard, "fx_cruiser"), !prepaid);
+            assert!(build(&mut sim, P0, yard, "fx_frigate"));
+            assert!(build(&mut sim, P0, yard, "fx_frigate"));
+        }
     }
 
     #[test]

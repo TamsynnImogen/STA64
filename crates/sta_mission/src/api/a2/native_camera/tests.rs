@@ -25,6 +25,7 @@ fn scene() -> (GameSetup, Sim, EntityId, EntityId) {
             pos: Vec3::from_f32([x as f32, 0.0, 0.0]),
             heading: (Fixed::ZERO, Fixed::ONE),
             label: None,
+            initial: None,
         })
         .collect();
     let setup = GameSetup {
@@ -229,10 +230,10 @@ fn invalid_arity_types_range_strings_and_handles_queue_nothing() {
         "A2.CenterCamera('P', -1)".to_owned(),
         "A2.CenterCamera('P', 1.5)".to_owned(),
         "A2.CenterCamera(1, 2, 3)".to_owned(),
-        "A2.CenterCamera(-1)".to_owned(),
+        "A2.CenterCamera(-1.5)".to_owned(),
         "A2.CenterCamera('1')".to_owned(),
         "A2.CenterCamera(4294967296)".to_owned(),
-        "A2.CenterCamera(999999)".to_owned(),
+        "A2.CenterCamera(-2147483649)".to_owned(),
         "A2.SetCameraZoom()".to_owned(),
         "A2.SetCameraZoom(2147483648)".to_owned(),
         "A2.SetCameraZoom(-2147483649)".to_owned(),
@@ -248,7 +249,6 @@ fn invalid_arity_types_range_strings_and_handles_queue_nothing() {
         format!("A2.CineractiveShot({}, {})", first.0, "'missing'"),
         format!("A2.CineractiveShot('p',-1,{})", first.0),
         format!("A2.CineractiveShot('p',2147483648,{})", first.0),
-        "A2.CineractiveShot('p',0,999999)".to_owned(),
         format!("A2.CineractiveShot('p',string.char(0),{})", first.0),
         format!("A2.CineractiveShot(string.char(0),0,{})", first.0),
         format!("A2.CineractiveShot(string.char(255),0,{})", first.0),
@@ -267,14 +267,71 @@ fn dying_entity_validation_uses_the_current_view() {
     sim.units.get_mut(second).unwrap().flags = UnitFlags::DYING;
     let out = sim.step(&[]);
     rt.think(&out.view, &out.events, &mut Vec::new());
+    rt.eval::<()>(&format!("A2.CenterCamera({}); A2.CenterCamera(-1); A2.CenterCamera(999999)", second.0)).unwrap();
+    assert!(rt.take_commands().is_empty());
+    // A shot may frame a dying object.
+    rt.eval::<()>(&format!("A2.CineractiveShot({}, {})", first.0, second.0)).unwrap();
+    let commands = rt.take_commands();
+    assert!(matches!(
+        &commands[..],
+        [c] if matches!(&c.kind, CommandKind::Edit(Edit::Present(p))
+            if *p == call("CineractiveShot", vec![Arg::Entity(first), Arg::Entity(second)]))
+    ));
+}
+
+#[test]
+fn a_shot_of_an_object_that_is_gone_is_skipped_without_an_error() {
+    let (setup, sim, first, _) = scene();
+    let mut rt = runtime(&sim, &setup);
     for script in [
-        format!("A2.CenterCamera({})", second.0),
-        format!("A2.CineractiveShot({}, {})", first.0, second.0),
-        format!("A2.CineractiveShot('p',0,{})", second.0),
+        format!("A2.CineractiveShot({}, 999999)", first.0),
+        "A2.CineractiveShot(0, false)".to_owned(),
+        "A2.CineractiveShot(-1, false)".to_owned(),
+        "A2.CineractiveShot('p',0,999999)".to_owned(),
+        "A2.CineractiveShot(999999,'p',0)".to_owned(),
+        "A2.CineractiveShot(nil, nil)".to_owned(),
+        "A2.CineractiveShot('p',0,nil)".to_owned(),
     ] {
-        assert!(rt.eval::<()>(&script).is_err(), "{script}");
-        assert!(rt.take_commands().is_empty());
+        rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
+        let commands = rt.take_commands();
+        assert!(matches!(
+            &commands[..],
+            [c] if matches!(&c.kind, CommandKind::Edit(Edit::Present(p))
+                if *p == call("CineractiveShot", vec![Arg::Entity(EntityId::NONE)]))
+        ), "{script}");
     }
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert!(rt.eval::<()>("A2.CineractiveShot(999999, {})").is_err());
+    assert!(rt.eval::<()>("A2.CineractiveShot(0x40000000, false)").is_err());
+}
+
+#[test]
+fn a_new_unit_reaches_the_camera_before_the_following_camera_calls() {
+    let (setup, mut sim, first, _) = scene();
+    let mut rt = runtime(&sim, &setup);
+    rt.eval::<()>(&format!(
+        "Cineractive.active = true; A2.paths.Q = {{{{x=40,y=0,z=0}}}}; \
+         local h = A2.BuildObject('fx_cruiser', 0, 'Q', 0); A2.CenterCamera(h); \
+         A2.CineractiveShot(h, {}); A2.CineractiveConstantSpeed(true); A2.CineractiveEnd()", first.0
+    )).unwrap();
+    let before = rt.take_commands();
+    assert!(!before.iter().any(|c| matches!(c.kind, CommandKind::Edit(Edit::Present(Presentation::Call { .. })))));
+    let out = sim.step(&before);
+    let new = out.events.iter().find_map(|e| match e {
+        SimEvent::ScriptSpawned { id, .. } => Some(*id),
+        _ => None,
+    }).expect("scripted spawn receipt");
+    let mut commands = Vec::new();
+    rt.think(&out.view, &out.events, &mut commands);
+    let presentations: Vec<_> = commands.into_iter().filter_map(|c| match c.kind {
+        CommandKind::Edit(Edit::Present(p)) => Some(p),
+        _ => None,
+    }).collect();
+    assert!(matches!(&presentations[..], [centre, shot, speed, Presentation::Cineractive { on: false, .. }]
+        if *centre == call("CenterCamera", vec![Arg::Entity(new)])
+            && *shot == call("CineractiveShot", vec![Arg::Entity(new), Arg::Entity(first)])
+            && *speed == call("CineractiveConstantSpeed", vec![Arg::Bool(true)])), "{presentations:?}");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

@@ -21,8 +21,15 @@ pub struct MapData {
     /// matching another object's `object_refs` token. Data, never an address. Empty when no object has
     /// one, and read as all `None`.
     pub payload_refs: Vec<Option<u32>>,
+    /// Per object, in the same order: the asteroid-belt binding its class payload opens with, when it has one
+    /// (#1482; [`BeltBinding`]). Empty when no object has one, and read as all `None`.
+    pub belt_bindings: Vec<Option<BeltBinding>>,
     /// Resized prefix positions used by the native factory before the final matrix.
     pub initial_positions: Vec<[f32; 3]>,
+    /// The records of the team table other than the colours (`Map::team_colours`), per block in the same
+    /// order, as stored: start dilithium, maximum dilithium, officer limit, start crew, maximum crew (see
+    /// [`team_starts`]). Empty when the map has no team table.
+    pub team_values: Vec<[u32; 5]>,
     pub mission_title: [u8; 64],
     /// The mission block's serialized reference token (never a host address).
     pub mission_reference: u32,
@@ -219,38 +226,123 @@ fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
     c.iter().all(|v| v.is_finite()).then_some(c)
 }
 
+/// An Armada I asteroid field's binding to a belt path (#1482), as its class payload stores it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeltBinding {
+    /// The label of the path (`AiPath::label`) the field follows.
+    pub label: String,
+    /// `m_closest_offset`: the field's offset from the path, as stored (not resized).
+    pub offset: [f32; 3],
+    /// `m_closest_t_on_path` and `m_asteroid_belt_time`, as stored.
+    pub closest_t: f32,
+    pub time: f32,
+    /// `m_asteroid_belt_speed_coefficient`, as stored.
+    pub speed: f32,
+}
+
+/// The belt binding an asteroid field's class payload opens with: a `true` flag, the offset, three
+/// floats, the label's length and the label (read from the executable, static, and from data). A
+/// field with the flag `false`, and any other payload, has none.
+fn belt_binding(recs: &[Rec<'_>], from: usize) -> Option<BeltBinding> {
+    let p = recs.get(from..from + 6)?;
+    let shape = is(&p[0], 1, 1) && p[0].data[0] != 0 && is(&p[1], 9, 12) && is(&p[2], 5, 4) && is(&p[3], 5, 4) && is(&p[4], 5, 4) && is(&p[5], 4, 4);
+    if !shape {
+        return None;
+    }
+    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
+    let n = usize::try_from(i32::from_le_bytes(p[5].data.try_into().unwrap())).ok()?;
+    let label = match n {
+        0 => String::new(),
+        n => {
+            let r = recs.get(from + 6).filter(|r| is(r, 2, n))?;
+            text(r.data).ok()?
+        }
+    };
+    let offset = [0, 1, 2].map(|i| f32::from_le_bytes(p[1].data[4 * i..4 * i + 4].try_into().unwrap()));
+    let b = BeltBinding { label, offset, closest_t: f(&p[2]), time: f(&p[3]), speed: f(&p[4]) };
+    [b.offset[0], b.offset[1], b.offset[2], b.closest_t, b.time, b.speed].iter().all(|v| v.is_finite()).then_some(b)
+}
+
+/// The record types of one block of the team table.
+pub(super) const TEAM_SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
+
+/// What an Armada I mission map stores for a placed craft (ships and stations are both
+/// crafts), read from the object's native class payload.
+///
+/// The payload of a craft in a mission map (read from the executable, static: the craft and
+/// game-object serializers) ends with the craft's three records `curShieldDelay`, `curCrew`,
+/// `m_nameIndex` (stations put their own records before them), then the game object's block:
+/// position, `euler` (two floats, three vectors), a 32-byte name, `isSelected`, `isVisible`,
+/// `seen`, `Invincible`, `healthRatio`, `curHealth`, `maxHealth`, the three special energy
+/// floats, `aiProcess`, `perceivedTeam` and the 64-byte race. On load the original takes
+/// `maxHealth` from the map, sets the health to `maxHealth x healthRatio` (a ratio above 1 is
+/// taken as 1; `curHealth` is not read back) and the crew to `curCrew`, then runs its derelict
+/// check. In the stock campaign maps every craft with `healthRatio` 0 also has `curCrew` 0:
+/// the map's derelicts (read from data; measured on the original: they load at health 0,
+/// crew 0, derelict).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct A1CraftState {
+    pub crew: f32,
+    /// As stored; the importer applies the original's clamp.
+    pub health_ratio: f32,
+    pub max_health: f32,
+}
+
+/// The game-object block that closes every object payload of a mission map, as record type and size.
+const GAME_OBJECT: [(u32, usize); 20] = [
+    (9, 12), (5, 4), (5, 4), (9, 12), (9, 12), (9, 12), (2, 32), (1, 1), (4, 4), (4, 4),
+    (1, 1), (5, 4), (5, 4), (5, 4), (5, 4), (5, 4), (5, 4), (1, 1), (4, 4), (2, 64),
+];
+
+/// [`A1CraftState`] of the object payload `recs[from..to]`: the game-object block, preceded by the
+/// craft's `curShieldDelay`, `curCrew`, `m_nameIndex`. `None` for objects that are not crafts and for
+/// values that are not finite.
+fn craft_state(recs: &[Rec<'_>], from: usize, to: usize) -> Option<A1CraftState> {
+    let at = (from + 3..=to.checked_sub(GAME_OBJECT.len())?).find(|&i| {
+        GAME_OBJECT.iter().zip(&recs[i..]).all(|(&(k, n), r)| is(r, k, n))
+    })?;
+    if !(is(&recs[at - 3], 5, 4) && is(&recs[at - 2], 5, 4) && is(&recs[at - 1], 4, 4)) {
+        return None;
+    }
+    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
+    let state = A1CraftState { crew: f(&recs[at - 2]), health_ratio: f(&recs[at + 11]), max_health: f(&recs[at + 13]) };
+    [state.crew, state.health_ratio, state.max_health].iter().all(|v| v.is_finite()).then_some(state)
+}
+
 /// The map's team table: nine blocks of seven numeric records right before the mission descriptor; the last two
-/// records of a block are the hull and map colour entries. Empty when the records do not have that shape.
-fn team_colour_block(recs: &[Rec<'_>], mission_at: usize) -> Vec<[u32; 2]> {
-    const SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
-    let Some(start) = mission_at.checked_sub(9 * SHAPE.len()) else { return Vec::new() };
-    let block = &recs[start..mission_at];
-    if !block.iter().enumerate().all(|(i, r)| is(r, SHAPE[i % SHAPE.len()], 4)) {
-        return Vec::new();
+/// records of a block are the hull and map colour entries. `None` when the records do not have that shape.
+fn team_block(recs: &[Rec<'_>], mission_at: usize) -> Option<Vec<[u32; 7]>> {
+    let block = &recs[mission_at.checked_sub(9 * TEAM_SHAPE.len())?..mission_at];
+    if !block.iter().enumerate().all(|(i, r)| is(r, TEAM_SHAPE[i % TEAM_SHAPE.len()], 4)) {
+        return None;
     }
     let word = |r: &Rec<'_>| u32::from_le_bytes(r.data.try_into().unwrap());
-    block.chunks_exact(SHAPE.len()).map(|b| [word(&b[5]), word(&b[6])]).collect()
+    Some(block.chunks_exact(TEAM_SHAPE.len()).map(|b| std::array::from_fn(|i| word(&b[i]))).collect())
 }
 
 /// What one team of an Armada I map starts with, read from the map's team table.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct A1TeamStart {
     pub dilithium: f32,
+    /// The team's maximum dilithium stock.
+    pub max_dilithium: f32,
     /// The team's crew stock.
     pub crew: f32,
+    /// The most crew the team's stock can hold.
+    pub max_crew: f32,
     /// The team's officer limit.
     pub officers: i32,
 }
 
 /// The start values of an Armada I map's team table: one entry per team 1 to 8 (index `n` is team `n + 1`;
 /// block 0, the neutral team, is not returned). Empty when the map is not an Armada I binary map or its team
-/// block does not have the nine-block shape of [`team_colour_block`].
+/// block does not have the nine-block shape of [`team_block`].
 ///
-/// Per block the seven records are start dilithium (f32), maximum dilithium (f32, not read), officer limit
-/// (i32), start crew (f32), maximum crew (f32, not read), then the two colour entries. Evidence: read from
-/// data. The meaning of the three read records is inferred (not read from the executable), from agreement
-/// with the header keys `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers` on the maps read and
-/// from one player report. Interim for all three. For the officer limit the record's relation to the
+/// Per block the seven records are start dilithium (f32), maximum dilithium (f32), officer limit
+/// (i32), start crew (f32), maximum crew (f32), then the two colour entries. Evidence: read from
+/// data. Start crew and maximum crew: read from the executable, static, and measured. The meaning of the
+/// dilithium and officer records is inferred, from agreement with the header keys `cfgStartingDilithium`
+/// and `cfgMaxOfficers` on the maps read and from one player report. Interim for those two. For the officer limit the record's relation to the
 /// starting stations is not uniform on the maps read, and whether the original shows the record itself at
 /// the start is not measured.
 pub fn team_starts(data: &[u8]) -> Vec<A1TeamStart> {
@@ -285,15 +377,14 @@ pub fn team_table(data: &[u8]) -> A1StartTable {
 
 /// [`team_table`] of the records before the mission descriptor at `mission_at`.
 fn start_block(recs: &[Rec<'_>], mission_at: usize) -> A1StartTable {
-    const SHAPE: [u32; 7] = [5, 5, 4, 5, 5, 4, 4];
-    let Some(start) = mission_at.checked_sub(9 * SHAPE.len()) else { return A1StartTable::Absent };
-    let block = &recs[start..mission_at];
-    if !block.iter().enumerate().all(|(i, r)| is(r, SHAPE[i % SHAPE.len()], 4)) {
-        return A1StartTable::Refused;
+    if mission_at < 9 * TEAM_SHAPE.len() {
+        return A1StartTable::Absent;
     }
-    let f = |r: &Rec<'_>| f32::from_le_bytes(r.data.try_into().unwrap());
-    let i = |r: &Rec<'_>| i32::from_le_bytes(r.data.try_into().unwrap());
-    A1StartTable::Found(block.chunks_exact(SHAPE.len()).skip(1).map(|b| A1TeamStart { dilithium: f(&b[0]), officers: i(&b[2]), crew: f(&b[3]) }).collect())
+    let Some(blocks) = team_block(recs, mission_at) else { return A1StartTable::Refused };
+    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart {
+        dilithium: f32::from_bits(b[0]), max_dilithium: f32::from_bits(b[1]), officers: b[2] as i32,
+        crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]),
+    }).collect())
 }
 
 fn mission(recs: &[Rec<'_>]) -> bool {
@@ -367,8 +458,10 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     let mut objects = Vec::with_capacity(indices.len());
     let mut object_refs = Vec::with_capacity(indices.len());
     let mut payload_refs = Vec::with_capacity(indices.len());
+    let mut belt_bindings = Vec::with_capacity(indices.len());
     let mut initial_positions = Vec::with_capacity(indices.len());
-    for at in indices {
+    let ends: Vec<usize> = indices.iter().skip(1).copied().chain([mission_at]).collect();
+    for (at, end) in indices.into_iter().zip(ends) {
         let mut o = Reader { recs: &recs, at };
         let odf = strip_odf(&o.string(7, Some(8), "PrjID eight bytes")?);
         if odf.is_empty() {
@@ -387,6 +480,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
         let p = coords.point([transform[9], transform[10], transform[11]], matrix_at)?;
         transform[9..12].copy_from_slice(&p);
         payload_refs.push(recs.get(matrix_at + 1).filter(|r| is(r, 8, 4)).map(|r| u32::from_le_bytes(r.data.try_into().unwrap())));
+        belt_bindings.push(belt_binding(&recs, matrix_at + 1));
         objects.push(MapObject {
             odf,
             entity_id,
@@ -396,11 +490,16 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             initial_position: Some(position),
             transform,
             light_colour: light_colour(&recs, matrix_at + 1),
+            a1_state: craft_state(&recs, matrix_at + 1, end),
+            a2_references: None,
         });
     }
 
     if payload_refs.iter().all(Option::is_none) {
         payload_refs.clear();
+    }
+    if belt_bindings.iter().all(Option::is_none) {
+        belt_bindings.clear();
     }
     r.at = mission_at;
     let mission_type = r.string(2, Some(40), "mission class text40")?;
@@ -480,7 +579,9 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
     }
     let min_extent = target.min;
     let size = [0, 1, 2].map(|i| target.max[i] - target.min[i]);
-    let team_colours = team_colour_block(&recs, mission_at);
+    let teams = team_block(&recs, mission_at).unwrap_or_default();
+    let team_colours = teams.iter().map(|b| [b[5], b[6]]).collect();
+    let team_values = teams.iter().map(|b| [b[0], b[1], b[2], b[3], b[4]]).collect();
     Ok(Map {
         version: header.version,
         binary: true,
@@ -505,7 +606,9 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             declared_object_count,
             object_refs,
             payload_refs,
+            belt_bindings,
             initial_positions,
+            team_values,
             mission_title,
             mission_reference,
             paths,
@@ -529,7 +632,7 @@ mod team_colour_tests {
 
     fn read(owned: &[(u32, Vec<u8>)]) -> Vec<[u32; 2]> {
         let recs: Vec<Rec<'_>> = owned.iter().map(|(k, d)| Rec { kind: *k, data: d }).collect();
-        team_colour_block(&recs, recs.len())
+        team_block(&recs, recs.len()).unwrap_or_default().iter().map(|b| [b[5], b[6]]).collect()
     }
 
     #[test]
@@ -539,19 +642,19 @@ mod team_colour_tests {
     }
 
     #[test]
-    fn start_values_come_from_records_one_three_and_four_of_teams_one_to_eight() {
+    fn start_values_come_from_records_one_three_four_and_five_of_teams_one_to_eight() {
         // Own-authored numbers; block 0 (neutral) is skipped, so index n is team n + 1.
         let owned: Vec<(u32, Vec<u8>)> = (0..9u32)
             .flat_map(|n| {
                 let f = |v: f32| (5, v.to_le_bytes().to_vec());
-                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(5.0), rec(4, 0), rec(4, 0)]
+                [f(n as f32 * 10.0 + 1.0), f(2.0), rec(4, n * 100 + 7), f(n as f32 * 1000.0 + 3.0), f(n as f32 * 1000.0 + 5.0), rec(4, 0), rec(4, 0)]
             })
             .collect();
         let recs: Vec<Rec<'_>> = owned.iter().map(|(k, d)| Rec { kind: *k, data: d }).collect();
         let A1StartTable::Found(got) = start_block(&recs, recs.len()) else { panic!("a table") };
         assert_eq!(got.len(), 8);
-        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, crew: 1003.0, officers: 107 });
-        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, crew: 8003.0, officers: 807 });
+        assert_eq!(got[0], A1TeamStart { dilithium: 11.0, max_dilithium: 2.0, crew: 1003.0, max_crew: 1005.0, officers: 107 });
+        assert_eq!(got[7], A1TeamStart { dilithium: 81.0, max_dilithium: 2.0, crew: 8003.0, max_crew: 8005.0, officers: 807 });
         assert_eq!(start_block(&recs[..recs.len() - 1], recs.len() - 1), A1StartTable::Absent, "a short table");
         let mut skew = owned.clone();
         skew[2].0 = 5;

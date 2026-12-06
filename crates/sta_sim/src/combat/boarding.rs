@@ -23,8 +23,14 @@
 //! is boardable when its single health pool is at or below 1 % (a latched derelict
 //! passes); the carrier keeps its shields; no `transporter`, `canCommandeer` or
 //! `canBeCommandeered` (every crewed craft can transport); no capture command; no
-//! planets. After an Armada I capture, what happens to production, officers and
-//! the unit cap is not established.
+//! planets. A transport runs beside the carrier's orders: starting one interrupts nothing, no
+//! other order ends it, and only `StopTransport`, a new transport or a refused pulse does
+//! (measured; out of range and an enemy above 1 % are refused at once, without approach).
+//! After an Armada I capture, what happens to production, officers and
+//! the unit cap is not established. A boarding loss that empties the crew latches the
+//! target derelict, which empties its health pool (#1484; the latch measured on the
+//! original, as is the capture at health 0): a unit taken by a
+//! boarding fight starts at health 0 and regenerates from there.
 //!
 //! **Allies** (Armada II family, measured on stock Armada II): the boarder's own
 //! view decides enemy or friend; a friend or ally gains crew up to its maximum
@@ -288,6 +294,11 @@ impl Transports {
         self.rows.is_empty() && self.parties.is_empty() && self.holds.is_empty()
     }
 
+    /// Every active transport as `(carrier, target)`, ascending carrier.
+    pub fn pairs(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.rows.iter().map(|(&c, r)| (c, r.target))
+    }
+
     /// The target a carrier is transporting to.
     pub fn target_of(&self, carrier: EntityId) -> Option<EntityId> {
         self.rows.get(&carrier).map(|r| r.target)
@@ -486,6 +497,10 @@ impl Sim {
         }
         // Armada I has no commandeer keys (S).
         let armada1 = db.profile() == Profile::Sta1Classic;
+        // Armada I bars Gemini duplicates at either end of a transport (read from the executable, static).
+        if armada1 && self.specials.is_gemini(target) {
+            return false;
+        }
         let Some(t) = self.units.get(target).filter(|t| alive(t)) else { return false };
         let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station)
             && t.crew.is_some_and(|c| c[1] >= Fixed::ONE)
@@ -500,6 +515,7 @@ impl Sim {
             .filter(|&id| {
                 id != target
                     && !self.production.is_welding(id)
+                    && !(armada1 && self.specials.is_gemini(id))
                     && self.units.get(id).filter(|u| alive(u)).is_some_and(|u| {
                         let def = db.unit(u.def);
                         matches!(u.kind, EntityKind::Craft | EntityKind::Station)
@@ -516,29 +532,48 @@ impl Sim {
         if ids.is_empty() {
             return false;
         }
-        // Like every order that replaces what a unit is doing; it does not move.
-        self.weapons.stop_attack(&self.units, player, &ids);
-        self.economy.cancel(&self.units, player, &ids);
-        self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
-        self.clear_scripted(player, &ids);
+        // Armada I runs the transport beside whatever the carrier is doing (measured).
+        // Elsewhere it replaces that, like every such order; the carrier does not move.
+        if !armada1 {
+            self.weapons.stop_attack(&self.units, player, &ids);
+            self.economy.cancel(&self.units, player, &ids);
+            self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
+            self.clear_scripted(player, &ids);
+            for &id in &ids {
+                self.watchdog.remove(id);
+                self.movement.clear_waypoints(id);
+                self.set_target(id, None);
+                self.colonies.end_process(id, false);
+            }
+        }
         for &id in &ids {
-            self.watchdog.remove(id);
-            self.movement.clear_waypoints(id);
-            self.set_target(id, None);
-            self.colonies.end_process(id, false);
-            self.transports.rows.insert(id, TransportRow { target, next_pulse: self.tick, attack });
+            self.transports.rows.insert(id, TransportRow { target, next_pulse: self.clock, attack });
         }
         true
     }
 
-    /// What other orders do to a transporting carrier: they end its transport.
+    /// `Order::StopTransport`: end the transport of each of the player's carriers that has
+    /// one. A party already in flight still arrives. False when none was transporting.
+    pub(crate) fn apply_stop_transport(&mut self, player: PlayerId, carriers: &[EntityId]) -> bool {
+        let mut ended = false;
+        for &id in carriers {
+            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                ended |= self.transports.rows.remove(&id).is_some();
+            }
+        }
+        ended
+    }
+
+    /// What other orders do to a transporting carrier: they end its transport. Not in Armada I
+    /// (move, stop and attack measured; the others read from the executable, static).
     pub(crate) fn transports_after_order(&mut self, player: PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
-        if self.transports.rows.is_empty() {
+        if self.transports.rows.is_empty() || self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
             return;
         }
         let units: &[EntityId] = match order {
             Order::Stop { units }
+            | Order::StandDown { units }
             | Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -548,6 +583,7 @@ impl Sim {
             | Order::Scout { units }
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
+            | Order::TacticalAttackPoint { units, .. }
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. } => units,
             Order::Build { builder, .. } => std::slice::from_ref(builder),
@@ -570,11 +606,11 @@ impl Sim {
         let ids: Vec<EntityId> = self.transports.rows.keys().copied().collect();
         for id in ids {
             let Some(row) = self.transports.rows.get(&id).copied() else { continue };
-            if self.tick >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
+            if self.clock >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
                 self.transports.rows.remove(&id);
             }
         }
-        let due = self.transports.parties.partition_point(|p| p.arrive <= self.tick);
+        let due = self.transports.parties.partition_point(|p| p.arrive <= self.clock);
         let arriving: Vec<Party> = self.transports.parties.drain(..due).collect();
         self.transports.reset_seq();
         for party in arriving {
@@ -613,7 +649,7 @@ impl Sim {
         let race = self.unit_race(carrier).unwrap_or("").to_owned();
         // Armada I's carrier keeps its shields (no such key, S).
         let drops = !rules.armada1 && drops_shields(cdef);
-        let tick = self.tick;
+        let tick = self.clock;
         if enemy {
             self.transports.hold(target, TARGET_HOLD, tick + shield_hold(tdef, rules));
         } else if drops {
@@ -705,7 +741,13 @@ impl Sim {
         let takes = kills > now;
         let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
         let Some(t) = self.units.get_mut(p.target) else { return };
-        kill_crew(t, &mut ctx, kills);
+        // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
+        let latched = kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat;
+        if latched {
+            super::casualty::a1_empty_health(t);
+            self.a1_drop_attacks_on(p.target);
+        }
+        let Some(t) = self.units.get_mut(p.target) else { return };
         let emptied = t.crew.is_some_and(|c| c[0] <= Fixed::ZERO);
         if takes && survivors > Fixed::ZERO && emptied && self.capture(p.target, &p) {
             if let Some(t) = self.units.get_mut(p.target) {
@@ -717,8 +759,18 @@ impl Sim {
         }
     }
 
+    /// Armada I: when a unit latches derelict, every attack on it ends, ordered or picked;
+    /// an attack order given afterwards holds (measured on the original, for a crew loss by
+    /// script and by weapon fire).
+    pub(crate) fn a1_drop_attacks_on(&mut self, target: EntityId) {
+        for id in self.weapons.attackers_of(target) {
+            self.stop_order(id);
+        }
+    }
+
     /// The unit's order becomes Stop (as a capture leaves it).
-    fn stop_order(&mut self, id: EntityId) {
+    pub(crate) fn stop_order(&mut self, id: EntityId) {
+        self.specials.cancel_fleet_ram(id);
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
         self.clear_scripted(PlayerId::SCRIPT, &[id]);
         self.movement.clear_waypoints(id);

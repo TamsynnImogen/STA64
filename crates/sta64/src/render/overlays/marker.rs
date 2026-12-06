@@ -22,7 +22,7 @@
 //!   mode) [static; when that mode applies is not measured].
 //!
 //! The `SELECTION_CIRCLE_*` keys of `RTS_CFG.h` are parsed by the engine but their values are never read
-//! [static], so they are not honoured here. Active only under the Armada I stock presentation.
+//! [static], so they are not honoured here. Active under the Armada I and the Fleet Operations / Roots presentations.
 
 use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
@@ -54,8 +54,11 @@ pub struct Marker {
     pub radius: f32,
 }
 
+/// Armada I, and Fleet Operations / Roots: the install defines the same sprite in its global table, and a
+/// player reported a frame under the hovered unit in Roots (#1630). Interim for Roots (evidence grade: not
+/// measured; the frame's art, size and whether it also marks selected units were not captured).
 pub(super) fn wanted(profile: Option<&UiProfile>) -> bool {
-    profile.is_some_and(|p| *p == UiProfile::Armada1)
+    profile.is_some_and(|p| matches!(*p, UiProfile::Armada1 | UiProfile::FleetOps))
 }
 
 /// UV transform for a pixel rectangle `[min, max]` of an image of `size`.
@@ -135,10 +138,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_is_for_the_armada_one_stock_presentation_only() {
+    fn marker_is_for_the_armada_one_and_roots_presentations_only() {
         assert!(wanted(Some(&UiProfile::Armada1)));
+        assert!(wanted(Some(&UiProfile::FleetOps)));
         assert!(!wanted(Some(&UiProfile::Armada2)));
-        assert!(!wanted(Some(&UiProfile::FleetOps)));
         assert!(!wanted(Some(&UiProfile::Lcars)));
         assert!(!wanted(None));
     }

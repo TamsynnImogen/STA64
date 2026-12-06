@@ -328,6 +328,17 @@ mod tests {
         assert!(sheet[0].abs() < 1e-3 && (sheet[2] - 1.0).abs() < 1e-3, "{sheet:?}");
     }
 
+    /// The plain fallback panel (no art) is placed by the same function: a panel centred on its canvas stays
+    /// centred on the window whatever the window's aspect.
+    #[test]
+    fn a_panel_centred_on_its_canvas_stays_centred_on_any_window() {
+        let area = [200.0, 100.0, 1200.0, 1000.0];
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0] {
+            let f = panel_fractions((1600.0, 1200.0), area, aspect, HudFit::Centred);
+            assert!((f[0] + f[2] / 2.0 - 0.5).abs() < 1e-3, "aspect {aspect}: {f:?}");
+        }
+    }
+
     #[test]
     fn pieces_snap_so_neighbours_abut() {
         let a = snapped([0.4, 0.0, 85.4, 10.0]);

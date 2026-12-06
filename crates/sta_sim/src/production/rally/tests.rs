@@ -49,6 +49,7 @@ fn setup() -> GameSetup {
         pos,
         heading: (Fixed::ZERO, Fixed::ONE),
         label: None,
+        initial: None,
     };
     map.objects = vec![
         object("fx_yard", 0, p(0, 0)),
@@ -148,6 +149,29 @@ fn each_builder_sends_every_queued_ship_to_its_own_rally() {
     }
     assert_eq!(s.unit(YARD).unwrap().pos, p(0, 0));
     assert_eq!(s.unit(YARD).unwrap().target, None);
+}
+
+#[test]
+fn production_copies_the_current_settings_from_each_yard_at_completion() {
+    use crate::command::{AlertState, AutonomyKind, AutonomyLevel};
+    let mut s = Sim::from_setup(&setup());
+    let mut queued = [build(&s, YARD), build(&s, SECOND)];
+    queued[1].seq += 1;
+    accepted(&mut s, &queued);
+    let settings = [
+        Order::Alert { units: vec![YARD], level: AlertState::Green },
+        Order::Autonomy { units: vec![YARD], kind: AutonomyKind::Movement, level: AutonomyLevel::Low },
+        Order::Autonomy { units: vec![YARD], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High },
+    ];
+    let orders: Vec<_> = settings.into_iter().enumerate().map(|(i, setting)| order(0, 4 + i as u32, setting)).collect();
+    accepted(&mut s, &orders);
+    let results = completed(&mut s, 12);
+    assert_eq!(results.len(), 2);
+    for (yard, ship) in results {
+        let expected = if yard == YARD { (AlertState::Green, [0, 2]) }
+            else { (AlertState::Red, crate::autonomy::ENGINE_DEFAULT) };
+        assert_eq!((s.alert_of(ship), s.autonomy.levels(ship)), expected);
+    }
 }
 
 #[test]

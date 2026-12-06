@@ -94,6 +94,10 @@ pub trait AudioBackend {
     }
     /// Stops the stream played with `tag` and nothing else; an unknown or finished tag is a no-op.
     fn stop_tag(&mut self, _tag: u32) {}
+    /// Like [`AudioBackend::stop_tag`], fading the stream out over `secs` first. The default cuts at once.
+    fn fade_tag(&mut self, tag: u32, _secs: f32) {
+        self.stop_tag(tag);
+    }
     /// Whether a bus still has audible playback (including an in-progress stop).
     fn bus_busy(&self, bus: Bus) -> bool;
     /// Advance a headless backend's playback clock; real devices use their own clock.
@@ -205,6 +209,15 @@ impl AudioBackend for KiraAudio {
             }
             *t != Some(tag)
         });
+    }
+
+    fn fade_tag(&mut self, tag: u32, secs: f32) {
+        let tween = Tween { duration: std::time::Duration::from_secs_f32(secs.max(0.0)), ..Tween::default() };
+        for (_, t, h) in &mut self.playing {
+            if *t == Some(tag) {
+                h.stop(tween);
+            }
+        }
     }
 
     fn play_stream(&mut self, stream: &PcmStream, bus: Bus) {

@@ -71,10 +71,7 @@ no effect, and calls that always raise for lack of world-view data.
 ## Not measured (guesses are flagged in the code comments)
 
 The third argument of `Goto`/`Stop` (the trailing `int`), the flag of
-`PlayBridgeMovie`, the extra `int`/`bool` of the `GetNearestObject*` and
-`CountVisible*` searches and of `RemoveAllCraft`, whether the third
-argument of the `...Near...` searches is a team or a relation filter (read as a
-team, -1 any), the meaning of bridge type 0, the `TeamRelation` values, the
+`PlayBridgeMovie`, the `bool` of `CountVisibleUnits`, the meaning of bridge type 0, the `TeamRelation` values, the
 restriction masks of `RestrictSpecialFlag`, what `GetLocationOfFlag`
 returns, the `IsCompromised` rule (A2's, shared; read statically from both
 executables), and the delay of `FailMission` /
@@ -93,21 +90,26 @@ executables), and the delay of `FailMission` /
 
 ## Held calls, gone objects and order state (LUA-17)
 
+- `BuildObject` with team 0 takes any unit class, craft and stations included (read from data:
+  stock victory cutscenes build story objects that way). `Entity.add` and `A2.BuildObject` keep
+  their rule that the neutral owner holds only resources and props.
 - A void order, setter or camera call given a `BuildObject` handle that is still pending is
   held and replayed after the spawn receipt, as on `A2` (`hold.rs`).
 - `AI_Attack(unit, target | point)` / `AI_Attack(unit)` is A2's order of the same name: the
   first argument is a unit handle (read from data, Federation 1).
-- `InQueue(unit)` answers whether the craft is under way (speed above zero) and
-  `InAttackMode(unit)` whether it fired within the last 3 s: the view carries no order
-  queue, so both are approximations (not measured).
+- `InQueue(unit)` answers whether the craft is in a wormhole gate's entry or exit queue
+  (queue stage above zero; read from the executable, static; flying under orders and the gate
+  queue measured). Yard-launch and dock queues are not covered.
+- `InAttackMode(unit)` answers whether it fired within the last 3 s: the view carries no
+  order state, so it is an approximation (not measured).
 
 ## LUA-30 (sim-backed)
 
-`DestroyCritical` and the five `Destroy<System>` calls (a typed hit of 100000 on a live Craft or Station (read from data: stock shipyard use); for a system also
-the switch-off), `Attack(unit, Vector)` (`Order::AttackPoint`, the A2 point rule), `GetAttackLocation` (the A2
-geometry) and `ReplaceObject` (kill, then a spawn at the same place and owner; pending handle, no heading or
-label carried). Evidence: read from the executable, static; effects in play not measured. See `subsystems.rs`
-and `replace_object.rs`.
+`DestroyCritical` and the five `Destroy<System>` calls apply shield-bypassing hits on live craft and stations.
+Critical hits enter the dying phase. System hits use the stock subsystem and crew damage rules.
+`Attack(unit, Vector)` and `GetAttackLocation` use the same point rules as A2.
+`ReplaceObject` retains the owner's placement and heading, and returns a pending handle for the new object.
+The damage and replacement rules come from static executable evidence.
 
 ## Warp speed (LUA-31)
 
@@ -124,9 +126,15 @@ class value; it does not see an edit the host has taken but the sim has not appl
 steering step that stock Armada I's `RTS_CFG.h` leaves off (`OBSTACLE_AVOIDANCE`; read from the
 executable, static, and from data; measured on the original).
 
-`GetHandle` on a scenery prop's label (a sun) returns a handle that names its place:
-`CineractiveShot` looks at it; no other call finds a unit behind it. A scenery light's label
-answers 0 and is no gap.
+`GetHandle` on a scenery prop's label returns a handle that names its place for
+`CineractiveShot`. A scenery light's handle lets `EnableLight` change the lighting.
+The switch survives a save and reload.
+Labelled asteroid fields also supply their current belt position to
+`GetLocation` and `GetDistance`.
+
+`AttackMainEnemyBase(craft, aiAttack)` uses the strategic map cell with the most
+enemy stations and requires the special-forces flag. It currently routes both
+attack modes through the point-attack order.
 
 `LinkWormHoles(a, b)`, `SetWormholeTeam(gate, team)` and `EnableWormholeTravel(team, on)` are not
 gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_sim::wormholes::links`).
@@ -138,10 +146,8 @@ Writes are retained as `Call A1.<Name>` and counted in `unsupported()` (also `Lo
 gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view of b only). The gaps:
 `SetPosition PointAt
 Special_Attack SetSpecialWeaponAttackInterval
-AttackMainEnemyBase
 AllowMultipleSpecialWeaponFire SetSpecialForcesFlag TransferFlag
-PauseSimulation UnpauseSimulation
-EnableLight RecruitSpecialForces SetRace
+RecruitSpecialForces SetRace
 SetOfficers AddOfficers SetTeamCrew AddCrew SetCrew`.
 
 The AI switches `DisableAllAITeams EnableAllAITeams DisableTeam EnableTeam SetIsAITeam` are not
@@ -154,9 +160,16 @@ Armada I.
 
 Queries raise an error naming the missing data (also `strength_team_1`, `strength_team_2`, `hot_float_value`): `InStopMode InAttackMode
 OutOfSpecialAttackMode InQueue UnderAttack
-GetAllyShipAttacks GetAllyStationAttacks GetDilithiumOnFreighter
-IsThereARomulanSpyOnShip GetTranswarpExitWormhole
-GetNearestTranswarpGate`.
+GetAllyShipAttacks GetAllyStationAttacks
+IsThereARomulanSpyOnShip`.
+
+`GetTranswarpExitWormhole` returns the sensor station's active exit handle. It
+returns zero when the station has no active exit. `GetNearestTranswarpGate`
+finds the closest live sensor array marked `isTranswarpGate` in the map plane,
+excluding the object used as the search origin.
+
+`GetDilithiumOnFreighter` reads the carried dilithium and returns `-1` if
+the handle names no live freighter.
 
 `AI_Team_Load_AIP` queues the file like `Player:loadAIP` for the host's AI seats (AI-06).
 `CineractiveStart/End` set the shared `Cineractive.active` singleton.
@@ -167,9 +180,30 @@ No stock mission was run through this table; the tests use fake content.
 `GroupNew`, `GroupDelete` and `Add_Team_To_Group` are runtime bookkeeping only.
 `AddDilithium`/`SetDilithium` chain within a tick (writes are absolute; the view is a snapshot).
 
+## Proximity searches and nebula handles (#1485)
+
+The `...Near...` counts and the nearest searches follow the executable (read, static; not measured):
+a real-team filter (-1 any), ground-plane distance (a negative radius is unlimited), derelicts left
+out, the centre object counted by the counts, `CountUnitsNearPoint`'s last argument the point index,
+the `CountVisible*`/`GetNearestObject*` `bool` a perceived-team match and the `GetNearestObject*` `int`
+a team that must see the object; each answers 0 for a handle naming nothing live. Rules in
+`proximity.rs`. `GetHandle` compares labels exactly, case included, units first, then the map's
+labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Edit::Region`, and
+`RemoveObject`/`SetPosition` on a handle naming nothing live do nothing (`regions.rs`).
+
+## Script pause
+
+`PauseSimulation` / `UnpauseSimulation` send `Edit::ScriptPause` (`sta_sim` `script_pause`). Measured on the
+original: while paused nothing moves, fires, recharges or builds and the game clock stands still, so `GetTime`,
+cooldowns and timed effects keep their time (STA64 also holds `InAttackMode` on the clock; its source in the
+original was not read); the mission's rules, scripts and timers run on, an
+object built then is there at once and an order given then is carried out after the pause.
+
 ## Dead-handle answers (LUA-21)
 
-`GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
+`Goto` and `Attack` do nothing when the unit they name is gone or dying, or the target is gone; `Attack` also
+does nothing for a dying target, while `Goto` to a dying target (still in the world) ends the unit's order and it
+stops (measured on the original). `GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
 executable's constants for a handle that names nothing live (1e30, -33.0, -1.0, the zero vector),
 instead of raising. Read from the executable, static; not measured. A live object of any kind answers
 as before. In the path form `GetDistance(h, path, i)` an absent handle answers 1e30 before the path is looked up; for a

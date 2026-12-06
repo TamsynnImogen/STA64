@@ -12,8 +12,8 @@
 //! `hullCrewModifier` is 0 on almost all their ordnance, but a crew-location
 //! roll still kills `min(H, 1)` crew, and system hit points, system-death crew
 //! loss, `damageVariance` and the life-support drain act as in every profile.
-//! Not run: that Classic inside Roots hits like stock (N). Armada I's
-//! executable was not analysed (N), its profile is off.
+//! Not run: that Classic inside Roots hits like stock (N). Armada I's single
+//! health pool uses its own bounded hit path below.
 //!
 //! One hit, in the order the engine does it (S, with M where noted):
 //!
@@ -65,6 +65,9 @@
 //! `ButItCanBeDerelicted`) or latches: crew 0, every system off, shields 0,
 //! and no further crew loss. Crew at 1 or more clears the latch. Timed
 //! takeover (destroyed) and the derelict owner/boarding rules are not here.
+//! Armada I runs the same latch on a crew write and on a boarding loss (its
+//! `CheckDerelict`, S; M on the original), with its single health pool emptied
+//! in place of the shields ([`a1_empty_health`]).
 
 use sta_content::{ContentDb, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
@@ -97,6 +100,12 @@ enum Spot {
     System(usize),
     Crew,
     Hull,
+}
+
+enum A1Location {
+    System(usize),
+    Hull,
+    Critical,
 }
 
 /// Saturating `a x b` for non-negative quantities.
@@ -186,28 +195,110 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
     if r < cum { Spot::Crew } else { Spot::Hull }
 }
 
+/// Armada I rolls over the authored system and hull shares. The remaining
+/// share is critical. A destroyed system's share moves to surviving systems,
+/// or to the critical location when no system is able to take it (static).
+fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> A1Location {
+    let live = |n| def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, row, n);
+    let can_share = |n| live(n) && !row.derelict && !system_off(t, row, n);
+    let recipients = ROLL_ORDER.iter().filter(|&&n| can_share(n)).count();
+    let freed = ROLL_ORDER.iter().filter(|&&n| !live(n))
+        .fold(Fixed::ZERO, |sum, &n| sum + def.casualty.system_hit_percent[n]);
+    let extra = freed / Fixed::from_int(recipients as i32);
+    let mut roll = Fixed::from_int((rng.next_u64() % 100) as i32);
+    for n in ROLL_ORDER.into_iter().filter(|&n| live(n)) {
+        roll = roll - def.casualty.system_hit_percent[n];
+        if can_share(n) {
+            roll = roll - extra;
+        }
+        if roll < Fixed::ZERO {
+            return A1Location::System(n);
+        }
+    }
+    if roll < def.casualty.hull_hit_percent.unwrap_or(Fixed::ZERO) {
+        A1Location::Hull
+    } else {
+        A1Location::Critical
+    }
+}
+
+/// A whole-point Armada I system hit. When it destroys the subsystem,
+/// the system is disabled and its authored crew casualties apply.
+fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, n: usize, damage: Fixed) -> bool {
+    let h = Fixed::from_int((damage.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
+    let hp = def.system_hit_points[n];
+    let old = ctx.subsystems.get(t.id).unwrap_or_default();
+    let next = (Fixed::from_bits(old.damage[n]) + h).min(hp);
+    if h > Fixed::ZERO {
+        ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
+    }
+    if next >= hp {
+        set_off(t, ctx, n);
+        let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
+        kill_crew(t, ctx, percent_of(def.casualty.system_crew_loss[n], crew) + Fixed::ONE)
+    } else {
+        false
+    }
+}
+
+impl crate::Sim {
+    /// Armada I DLL mission calls hit a specified location for 100,000
+    /// damage with the shield-bypass flag. Critical hits and engine damage
+    /// honor CraftCannotDie (read from the executable, static).
+    pub(crate) fn a1_script_destroy(&mut self, id: sta_core::EntityId, system: Option<crate::command::Subsystem>) -> bool {
+        use crate::command::Subsystem;
+        let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return false };
+        let Some(unit) = self.units.get_mut(id).filter(|unit| {
+            matches!(unit.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
+                && !unit.flags.contains(UnitFlags::DYING)
+        }) else { return true };
+        if unit.flags.contains(UnitFlags::IMMORTAL) && matches!(system, None | Some(Subsystem::Engines)) {
+            return true;
+        }
+        let Some(system) = system else {
+            return self.kill_by_damage(id);
+        };
+        let Some(def) = db.unit(unit.def) else { return false };
+        let latched = armada_one_system_hit(unit, def, &mut Ctx {
+            upgrades: &Default::default(),
+            subsystems: &mut self.subsystems,
+            rng: &mut self.rng,
+            switches: &self.switches,
+            colonies: &mut self.colonies,
+        }, super::damage::system(system), Fixed::from_int(100_000));
+        if latched {
+            a1_empty_health(unit);
+            self.a1_drop_attacks_on(id);
+        }
+        true
+    }
+}
+
 /// `KillCrew`: ignored on a derelict and on a unit with no crew capacity;
 /// then the derelict check.
-pub(crate) fn kill_crew(t: &mut Entity, ctx: &mut Ctx, loss: Fixed) {
-    let Some([now, max]) = t.crew else { return };
+/// True when this loss latched the unit derelict.
+pub(crate) fn kill_crew(t: &mut Entity, ctx: &mut Ctx, loss: Fixed) -> bool {
+    let Some([now, max]) = t.crew else { return false };
     if max <= Fixed::ZERO || loss <= Fixed::ZERO || ctx.subsystems.get(t.id).is_some_and(|r| r.derelict) {
-        return;
+        return false;
     }
     t.crew = Some([now - loss, max]);
-    check_derelict(t, ctx);
+    check_derelict(t, ctx)
 }
 
 /// `CheckDerelict`: crew under 1 with a crew capacity latches the unit
 /// derelict (or, when script-immortal and not derelictable, gives 10 crew).
-pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) {
-    let Some([now, max]) = t.crew else { return };
+/// True when the unit was not derelict before.
+pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) -> bool {
+    let Some([now, max]) = t.crew else { return false };
     if max <= Fixed::ZERO || now >= Fixed::ONE {
-        return;
+        return false;
     }
     if t.flags.contains(UnitFlags::IMMORTAL) && !ctx.switches.get(t.id).derelict_ok {
         t.crew = Some([(now.max(Fixed::ZERO) + Fixed::from_int(10)).min(max), max]);
-        return;
+        return false;
     }
+    let was = ctx.subsystems.get(t.id).is_some_and(|r| r.derelict);
     t.crew = Some([Fixed::ZERO, max]);
     t.shields.now = [Fixed::ZERO; 4];
     t.flags = t.flags.with(UnitFlags::ENGINES_OFF, true).with(UnitFlags::WEAPONS_OFF, true);
@@ -215,6 +306,62 @@ pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) {
         r.derelict = true;
         r.off |= 0b1_1100;
     });
+    !was
+}
+
+/// Health 0 on Armada I's single pool (`a1_compat`, held in the hull). The original keeps a
+/// derelict at health 0 alive until a hit rolls the critical location ([`a1_derelict_hit`]).
+/// The sim's alive test is a hull above 0, so the smallest positive value stands for 0.
+pub(crate) const A1_HEALTH_ZERO: Fixed = Fixed::from_bits(1);
+
+/// Armada I: latching a unit derelict empties its health pool, as it empties the shields of an
+/// Armada II unit (measured: health 0 at the latch, whatever it was; no regeneration while
+/// derelict; re-crewed, the health regenerates from where it is).
+pub(crate) fn a1_empty_health(t: &mut Entity) {
+    if t.hull[0] > Fixed::ZERO {
+        t.hull[0] = A1_HEALTH_ZERO;
+    }
+}
+
+/// One hit on an Armada I derelict (read from the executable, static; measured on the original
+/// through its own roll and damage routines on a mission's derelict stations and ships: only
+/// the critical location destroys, and a destroyed system's share goes to it).
+/// The health pool takes `SHIELD_DAMAGE_PROTECTION` of the hit while it holds
+/// anything, and never kills. The rest goes to one rolled location: a d100 against the
+/// systems' `*HitPercent` and `hullHitPercent`; what they leave of 100 is the critical
+/// location, which destroys the unit. A destroyed system's share is left to the critical
+/// location (no system of a derelict is on to take it over). The hull location costs crew,
+/// of which a derelict has none. Systems and the critical location take whole points.
+///
+/// Returns what the pool lost and whether the hit destroys the unit.
+pub(crate) fn a1_derelict_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, damage: Fixed) -> (Fixed, bool) {
+    let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).max(Fixed::ZERO).min(Fixed::ONE);
+    let absorbed = mul(damage, protection).min((t.hull[0] - A1_HEALTH_ZERO).max(Fixed::ZERO));
+    t.hull[0] = t.hull[0] - absorbed;
+    let through = damage - absorbed;
+    if through <= Fixed::ZERO {
+        return (absorbed, false);
+    }
+    let k = &def.casualty;
+    let r = Fixed::from_int((ctx.rng.next_u64() % 100) as i32);
+    let points = Fixed::from_int((through.to_bits() >> 32) as i32);
+    let row = ctx.subsystems.get(t.id).unwrap_or_default();
+    let mut cum = Fixed::ZERO;
+    for n in ROLL_ORDER {
+        if system_dead(def, &row, n) {
+            continue;
+        }
+        cum = cum + k.system_hit_percent[n];
+        if r < cum {
+            let hp = def.system_hit_points[n];
+            if hp > Fixed::ZERO && points > Fixed::ZERO {
+                ctx.subsystems.edit(t.id, |row| row.damage[n] = row.damage[n].saturating_add(points.to_bits()).min(hp.to_bits()));
+            }
+            return (absorbed, false);
+        }
+    }
+    cum = cum + k.hull_hit_percent.unwrap_or(Fixed::ZERO);
+    (absorbed, r >= cum && points > Fixed::ZERO)
 }
 
 /// Crew back to 1 or more clears the latch and switches the systems on again,
@@ -233,17 +380,77 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
 /// really did and whether it emptied the pool.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed) -> (Fixed, Fixed, bool) {
-    // SIM-73 `weapon_target_damage` (off by default): the target's own variance row.
+    // SIM-73 `weapon_target_damage`: the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
     let d = varied(damage, variance * variance_multiplier, ctx.rng);
     after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default())
 }
 
-fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, stock: bool) {
+/// Armada I allocates the shield-protected part to its one health pool and
+/// rolls one location for the remainder. System and critical hits carry the
+/// fractional damage to the next such hit. Only a critical location can kill
+/// a craft or station (read from the executable, static).
+pub(crate) fn armada_one_hit(
+    t: &mut Entity, def: &UnitDef, weapon: Option<&WeaponDef>, db: &ContentDb, ctx: &mut Ctx,
+    raw_damage: Fixed, variance_multiplier: Fixed,
+) -> Fixed {
+    let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);
+    let damage = varied(raw_damage, variance * variance_multiplier, ctx.rng);
+    if damage <= Fixed::ZERO {
+        return Fixed::ZERO;
+    }
+    let row = ctx.subsystems.get(t.id).unwrap_or_default();
+    let location = a1_locate(t, def, &row, ctx.rng);
+    let law = weapon.and_then(|w| w.crew_loss).unwrap_or_default();
+    let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).clamp(Fixed::ZERO, Fixed::ONE);
+    let shield_damage = if weapon.is_some_and(|w| w.base.ignore_shield == Some(true)) {
+        Fixed::ZERO
+    } else {
+        mul(damage, protection)
+    };
+    let health_before = t.hull[0];
+    if health_before > A1_HEALTH_ZERO && law.threshold > Fixed::ZERO && shield_damage > law.threshold {
+        let excess = shield_damage - law.threshold;
+        let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
+        if kill_crew(t, ctx, percent_of(mul(law.shield, crew), excess) + excess.min(Fixed::ONE)) {
+            a1_empty_health(t);
+        }
+    }
+    let health = if t.hull[0] == A1_HEALTH_ZERO { Fixed::ZERO } else { t.hull[0] };
+    let absorbed = shield_damage.min(health);
+    t.hull[0] = (t.hull[0] - absorbed).max(A1_HEALTH_ZERO);
+    let residual = damage - absorbed;
+    let critical = match location {
+        A1Location::Hull => {
+            let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
+            if kill_crew(t, ctx, percent_of(mul(law.hull, crew), residual) + residual.min(Fixed::ONE)) {
+                a1_empty_health(t);
+            }
+            false
+        }
+        A1Location::System(n) => {
+            let points = ctx.subsystems.a1_whole_damage(t.id, residual);
+            let protected = n == ENGINES && t.flags.contains(UnitFlags::IMMORTAL);
+            if points > Fixed::ZERO && !protected && armada_one_system_hit(t, def, ctx, n, points) {
+                a1_empty_health(t);
+            }
+            false
+        }
+        A1Location::Critical => ctx.subsystems.a1_whole_damage(t.id, residual) > Fixed::ZERO,
+    };
+    if critical && !t.flags.contains(UnitFlags::IMMORTAL) {
+        t.hull[0] = Fixed::ZERO;
+    }
+    health_before - t.hull[0]
+}
+
+fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, profile: sta_content::Profile) {
     let rate = def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport);
-    if rate > Fixed::ZERO || !stock {
+    if rate > Fixed::ZERO || profile == sta_content::Profile::Native {
         let loss = percent_of(mul(rate, dt), now) + dt.min(Fixed::ONE);
-        kill_crew(t, ctx, loss);
+        if kill_crew(t, ctx, loss) && profile == sta_content::Profile::Sta1Classic && t.shields.max == Fixed::ZERO {
+            a1_empty_health(t);
+        }
     }
 }
 
@@ -282,7 +489,11 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
         let crew = t.crew.map_or(Fixed::ZERO, |c| c[0]);
         match locate(t, def, &row, ctx.rng) {
             Spot::Hull => hull = h,
-            Spot::Crew => kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE)),
+            Spot::Crew => {
+                kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE));
+            }
+            Spot::System(ENGINES) if db.profile() == sta_content::Profile::Sta2Classic
+                && super::damage::protects_engines(t, ctx.switches) => {}
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;
@@ -303,7 +514,6 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
 /// Once per tick: the life-support drain and the derelict latch's upkeep.
 pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
     let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
-    let stock = db.profile().is_armada2();
     let ids: Vec<(EntityId, SubsystemRow)> = ctx.subsystems.to_rows();
     for (id, row) in ids {
         let Some(t) = units.get_mut(id).filter(|t| t.hull[0] > Fixed::ZERO) else { continue };
@@ -315,7 +525,7 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
                 clear_derelict(t, def, ctx);
             }
         } else if system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
-            drain_life_support(t, def, ctx, now, dt, stock);
+            drain_life_support(t, def, ctx, now, dt, db.profile());
         }
     }
 }
@@ -324,7 +534,6 @@ pub(crate) fn step(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx) {
 /// this tick (`ids` ascending), unless [`step`] already drained them.
 pub(crate) fn nebula_life_support(units: &mut Entities, db: &ContentDb, ctx: &mut Ctx, ids: &[EntityId]) {
     let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
-    let stock = db.profile().is_armada2();
     for &id in ids {
         let Some(t) = units.get_mut(id).filter(|t| t.hull[0] > Fixed::ZERO) else { continue };
         let Some(def) = db.unit(t.def).filter(|d| db.unit_features(d).crew_loss_on_hit) else { continue };
@@ -333,6 +542,6 @@ pub(crate) fn nebula_life_support(units: &mut Entities, db: &ContentDb, ctx: &mu
         if row.derelict || system_off(t, &row, LIFE_SUPPORT) || system_dead(def, &row, LIFE_SUPPORT) {
             continue;
         }
-        drain_life_support(t, def, ctx, now, dt, stock);
+        drain_life_support(t, def, ctx, now, dt, db.profile());
     }
 }

@@ -8,16 +8,42 @@
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 pub use crate::command::Target;
+
+/// How a unit left the world, on [`SimEvent::Destroyed`] (#1433). Rule (read from the Armada II
+/// executable, static; measured on the original for a weapons kill, a scripted explode and a
+/// self-destruct): the original throws hull pieces only when a unit leaves through its explode
+/// routine and is not being decommissioned; removals that only expire the unit throw none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Removal {
+    /// It exploded: the end of its dying phase (any lethal damage), a scripted explode
+    /// (`Edit::Kill`), a self-destruct.
+    Exploded,
+    /// It was destroyed while a decommission order was under way (the order's own end
+    /// retires the unit without a `Destroyed`).
+    Decommissioned,
+    /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
+    /// site, a production child): no explosion of its own.
+    Removed,
+    /// A single-use Fleet Operations construction yard shed its hull in pieces.
+    YardFragmented,
+    /// A single-use Fleet Operations construction yard was disassembled.
+    YardDisassembled,
+    /// A stock Armada II black hole drew in the craft and its hull pieces.
+    BlackHole { centre: Vec3 },
+}
 
 /// Something that happened in a tick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum SimEvent {
     Spawned { id: EntityId },
-    Destroyed { id: EntityId, by: Option<EntityId> },
+    /// A unit left the world. `by`: who destroyed it, if anyone; `cause`: how it left
+    /// (#1433), which the client's hull pieces follow.
+    Destroyed { id: EntityId, by: Option<EntityId>, cause: Removal },
     Fired { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: Target },
     /// `facing`: 0 fore, 1 aft, 2 port, 3 starboard. `shield`/`hull`: damage
     /// taken by each.
@@ -76,6 +102,35 @@ pub enum SimEvent {
     /// destroyed on the same tick and no `Dying` is sent. Appended to preserve every
     /// existing postcard event tag.
     Dying { id: EntityId, by: Option<EntityId> },
+    /// An Armada I wormhole gate starts to open (its definition's `openSound`, #1481).
+    WormholeOpening { gate: EntityId },
+    /// An Armada I wormhole gate starts to close (its definition's `closeSound`, #1481).
+    WormholeClosing { gate: EntityId },
+    /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
+    WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
+    /// Fleet Operations 4 point defence plays its firing sound on a miss
+    /// without creating an interception effect. Appended to preserve event tags.
+    WeaponFireSound { shooter: EntityId, weapon: ContentKey },
+    /// A Fleet Operations vessel reached its next class through experience.
+    RankPromoted { id: EntityId, owner: PlayerId },
+    /// A Fleet Operations detector marks the position on its owner's minimap.
+    CloakPing { owner: PlayerId, at: Vec3, radius: Fixed, shrink: Fixed, color: [Fixed; 3], ticks: Tick },
+    /// The observer's camera moves to the ship infiltrated by a sleeper agent.
+    SpyPlanted { observer: PlayerId, at: Vec3 },
+    /// Artillery arrived at its fixed destination.
+    GroundImpact { weapon: ContentKey, at: Vec3 },
+    /// A recorded answer delivered to the mission controller in command order.
+    MissionReply { player: PlayerId, seq: u32, reply: crate::present::MissionReply },
+    /// A CannonImp mount resumed after its authored idle reset.
+    CannonMuzzleReset { shooter: EntityId, weapon: ContentKey, hardpoint: u8 },
+    /// A flag was delivered to a starbase that is hostile to its owner.
+    FlagCaptured { owner: PlayerId, by: PlayerId },
+    /// An enemy began towing a flag or released it.
+    FlagTowChanged { owner: PlayerId, tug: PlayerId, towing: bool },
+    /// An owner's nearby craft recalled its unattended flag.
+    FlagRecovered { owner: PlayerId },
+    /// A Defend Planet seat lost its assigned colony.
+    DefendedPlanetLost { owner: PlayerId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

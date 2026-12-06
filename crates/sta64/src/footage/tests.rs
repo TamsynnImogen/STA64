@@ -193,15 +193,15 @@ fn events_outside_a_match_are_dropped_and_unseen_units_are_not_reported() {
     let (mut app, ids) = match_app(&sink, &s);
     app.world_mut().remove_resource::<SimLink>();
     let id = ids[0];
-    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id, by: None }));
+    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id, by: None, cause: sta_sim::Removal::Exploded }));
     run(&mut app, 3);
     let (link, _) = match_link(&s);
     app.insert_resource(link);
     run(&mut app, 3);
     assert!(of(&sink.lines(), "destroyed").is_empty(), "no match, no record");
     // Seen units are reported, with class and owner; a unit nobody saw is not.
-    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id, by: Some(ids[1]) }));
-    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id: EntityId(900_000), by: None }));
+    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id, by: Some(ids[1]), cause: sta_sim::Removal::Exploded }));
+    app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id: EntityId(900_000), by: None, cause: sta_sim::Removal::Exploded }));
     run(&mut app, 2);
     let lines = sink.lines();
     let d = of(&lines, "destroyed");
