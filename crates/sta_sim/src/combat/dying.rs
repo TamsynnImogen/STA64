@@ -209,15 +209,16 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units and ships awaiting priority repair take no new orders.
+    /// Dying units, ships awaiting priority repair, and ships stuffed in a gate take no new orders.
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() && !self.repairs.has_priority() {
+        if self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
         // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
             && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
-        let busy = |id| self.dying.contains(id) || (!cancel_repair && self.repairs.is_priority(id));
+        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
+            || (!cancel_repair && self.repairs.is_priority(id));
         let mut order = order.clone();
         match actors(&mut order) {
             Actors::None => Living::All,

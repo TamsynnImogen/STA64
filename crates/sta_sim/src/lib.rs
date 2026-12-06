@@ -896,7 +896,9 @@ impl Sim {
         let repair_docks = self.repairs.docked_yards();
         let units = self.units.iter().map(|entity| {
             let mut view = entity.view();
-            if self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden) {
+            if self.wormhole_transit.is_stuffed(entity.id)
+                || self.content.as_deref().and_then(|db| db.unit(entity.def)).is_some_and(EntityKind::hidden)
+            {
                 hidden.push(entity.id);
                 view.flags = view.flags.with(view::UnitFlags::SELECTABLE, false);
             }

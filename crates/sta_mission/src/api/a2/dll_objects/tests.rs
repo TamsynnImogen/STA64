@@ -480,21 +480,6 @@ fn sim58_switch_calls_queue_typed_edits_and_ignore_dead_handles() {
 }
 
 #[test]
-fn seam_gaps_raise_with_a_reason_and_are_counted() {
-    let s = scene();
-    let mut rt = runtime(&s);
-    let names = [
-        "StuffIntoWormhole",
-    ];
-    for name in names {
-        let err = rt.eval::<()>(&format!("A2.{name}(a, 1)")).expect_err(name).to_string();
-        assert!(err.contains(&format!("A2.{name} is not available")), "{name}: {err}");
-        assert_eq!(unsupported(&rt, &format!("A2.{name}:")), 1, "{name}");
-    }
-    assert!(rt.take_commands().is_empty());
-}
-
-#[test]
 fn closest_shipyard_obeys_ownership_scan_and_derelict_filter() {
     use sta_content::{Profile, UnitDef};
     let mut yard = UnitDef::new("yard", "shipyard");
@@ -563,7 +548,7 @@ fn scripted_armada_two_cargo_fills_without_spending_stock_and_waits_for_stop() {
 }
 
 #[test]
-fn armada_two_wormhole_link_requires_two_gates() {
+fn armada_two_wormhole_edits_validate_gate_and_craft_handles() {
     use sta_sim::command::WormholeEdit;
 
     let db = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
@@ -573,11 +558,13 @@ fn armada_two_wormhole_link_requires_two_gates() {
     let mut sim = Sim::from_setup(&setup);
     let first = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
     let second = sim.spawn_def(db.key("gateway").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let ship = sim.spawn_def(db.key("shuttle").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
     let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("link.lua", "", 3, cfg);
     let calls = format!("A2.LinkWormholes({0}, 0); A2.LinkWormholes({0}, {1}); A2.SetWormholeDeleteOnTransport(0, true); \
         A2.SetWormholeDeleteOnTransport({0}, true); A2.SetWormholeTeam({0}, 1); A2.SetWormholeExpireOnClose({1}); \
-        A2.EnableWormholeTravel(1, true)", first.0, second.0);
+        A2.EnableWormholeTravel(1, true); A2.StuffIntoWormhole({0}, {1}); \
+        A2.StuffIntoWormhole({2}, {0}); A2.StuffIntoWormhole({0}, {2})", first.0, second.0, ship.0);
     rt.eval::<()>(&calls).unwrap();
     assert_eq!(rt.take_commands().into_iter().map(|c| c.kind).collect::<Vec<_>>(), [
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(first, second))),
@@ -585,6 +572,7 @@ fn armada_two_wormhole_link_requires_two_gates() {
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::Team(first, Some(PlayerId(1))))),
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::ExpireOnClose(second))),
         CommandKind::Edit(Edit::Wormhole(WormholeEdit::Travel(PlayerId(1), true))),
+        CommandKind::Edit(Edit::Wormhole(WormholeEdit::Stuff(first, ship))),
     ]);
 }
 

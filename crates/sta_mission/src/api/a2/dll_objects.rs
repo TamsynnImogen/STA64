@@ -3,9 +3,7 @@
 //! `BuildObject`, `SetSpecialForcesFlag`, `RecruitSpecialForces`,
 //! `GetNearestObjectNearPosition` / `NearMe`, `GetFirstCraft`, the
 //! `GetLocation(path, index)` overload, `DestroyCritical`, `ExplodeNow`,
-//! `SetCanBeDecommissioned` and `DisableShieldGenerator`. Calls the sim seam
-//! cannot serve yet are bound as raising-and-counted (`no_data_fn`), each with
-//! the reason; nothing is a silent no-op.
+//! `SetCanBeDecommissioned`, `DisableShieldGenerator`, and scripted wormholes.
 //!
 //! # Handles
 //!
@@ -126,6 +124,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "SetYellowAlert",
     "Special_Attack",
     "Stop",
+    "StuffIntoWormhole",
     "TransferFlag",
 ];
 
@@ -283,16 +282,6 @@ fn vec3_arg(name: &str, args: &MultiValue, i: usize) -> mlua::Result<(f64, f64, 
         (Some(x), Some(y), Some(z)) => Ok((x, y, z)),
         _ => Err(bad(name, i, "a Vector with finite x, y and z")),
     }
-}
-
-/// A bound call whose data or sim seam does not exist: raises, never guesses,
-/// and is counted in `unsupported()`.
-fn no_data_fn(lua: &Lua, ctx: &Shared, name: &'static str, why: &'static str) -> mlua::Result<Function> {
-    let c = ctx.clone();
-    lua.create_function(move |_, _: MultiValue| -> mlua::Result<Value> {
-        c.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
-        Err(mlua::Error::runtime(format!("A2.{name} is not available: {why}")))
-    })
 }
 
 /// `name(id, number)` queued as the typed edit `make` builds.
@@ -839,7 +828,20 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     // SIM-30: the population as given, no clamp (read from the executable, static); the
     // sim rejects a handle that is not a live producer planet.
     table.set("SetPlanetCivPop", float_edit(lua, ctx, "SetPlanetCivPop", "A2.SetPlanetCivPop", Edit::PlanetPopulation)?)?;
-    table.set("StuffIntoWormhole", no_data_fn(lua, ctx, "StuffIntoWormhole", "the sim has no wormhole transport edit")?)?;
+    let c = ctx.clone();
+    table.set("StuffIntoWormhole", lua.create_function(move |_, args: MultiValue| {
+        let name = "StuffIntoWormhole";
+        let gate = handle(name, &args, 2)?;
+        let craft = EntityId(integer(name, &args[1])?);
+        let mut ctx = c.borrow_mut();
+        let is_gate = ctx.alive(gate).and_then(|unit| ctx.def(unit)).is_some_and(|def| def.class.0 == "wormhole_obj");
+        let is_craft = ctx.alive(craft).and_then(|unit| ctx.def(unit))
+            .is_some_and(|def| sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Craft);
+        if is_gate && is_craft {
+            edit_feedback::queue(&mut ctx, "A2.StuffIntoWormhole", Edit::Wormhole(WormholeEdit::Stuff(gate, craft)))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     let c = ctx.clone();
     table.set("LinkWormholes", lua.create_function(move |_, args: MultiValue| {
         let name = "LinkWormholes";

@@ -272,6 +272,15 @@ pub(crate) struct Transits {
     pub gates: BTreeMap<EntityId, GateAnim>,
     pub pending: BTreeMap<EntityId, Pending>,
     pub transits: BTreeMap<EntityId, Transit>,
+    pub stuffed: Vec<StuffedCraft>,
+}
+
+/// A craft moved off-map while waiting to emerge from a script-selected gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StuffedCraft {
+    pub gate: EntityId,
+    pub craft: EntityId,
+    pub origin: Vec3,
 }
 
 /// The snapshot record (format 69).
@@ -285,11 +294,15 @@ pub(crate) struct TransitsRec {
 
 impl Transits {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty()
+        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty()
     }
 
     pub(crate) fn in_transit(&self, id: EntityId) -> bool {
-        self.transits.contains_key(&id)
+        self.transits.contains_key(&id) || self.is_stuffed(id)
+    }
+
+    pub(crate) fn is_stuffed(&self, id: EntityId) -> bool {
+        self.stuffed.iter().any(|row| row.craft == id)
     }
 
     /// The gate `id` is going into: sent to it, or in its entry queue.
@@ -365,6 +378,14 @@ impl Transits {
             h.fixed(t.plane);
             post(h, &t.post);
         }
+        if !self.stuffed.is_empty() {
+            h.str("wormhole-stuffed-craft");
+            for row in &self.stuffed {
+                h.u64(u64::from(row.gate.0));
+                h.u64(u64::from(row.craft.0));
+                v(h, row.origin);
+            }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> TransitsRec {
@@ -395,7 +416,7 @@ impl Transits {
         if !known {
             return Err("wormhole transit names an unknown entity");
         }
-        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect() })
+        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new() })
     }
 }
 

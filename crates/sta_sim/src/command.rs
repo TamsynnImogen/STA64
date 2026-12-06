@@ -538,6 +538,8 @@ pub enum WormholeEdit {
     DeleteOnTransport(EntityId, bool),
     /// Armada II `SetWormholeExpireOnClose(gate)`.
     ExpireOnClose(EntityId),
+    /// Armada II `StuffIntoWormhole(gate, craft)`.
+    Stuff(EntityId, EntityId),
 }
 
 /// Which switch an [`Edit::MissionSwitch`] sets (appended variants only).
@@ -811,6 +813,7 @@ mod tests {
             (Edit::Wormhole(WormholeEdit::Travel(PlayerId(3), true)), vec![49, 2, 3, 1]),
             (Edit::Wormhole(WormholeEdit::DeleteOnTransport(EntityId(4), true)), vec![49, 3, 4, 1]),
             (Edit::Wormhole(WormholeEdit::ExpireOnClose(EntityId(4))), vec![49, 4, 4]),
+            (Edit::Wormhole(WormholeEdit::Stuff(EntityId(4), EntityId(6))), vec![49, 5, 4, 6]),
         ];
         for (edit, bytes) in edits {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");

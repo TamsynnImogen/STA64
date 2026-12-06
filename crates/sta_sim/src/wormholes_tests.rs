@@ -1127,3 +1127,48 @@ fn stock_a2_travel_switch_routes_a_move_and_preserves_its_destination() {
         }
     }
 }
+
+#[test]
+fn script_stuffs_craft_in_call_order_and_the_queue_survives_a_snapshot() {
+    use crate::command::{Edit, WormholeEdit};
+    use crate::view::{GateState, TransitPhase, UnitFlags};
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, first_spawned, second_spawned) = world_of(&db, &[(1000, 0)], &[]);
+    let gate = sim.labels.iter().find(|(_, label)| label.as_str() == "G0").map(|(id, _)| id).unwrap();
+    let stuff = |seq, craft| Command {
+        player: PlayerId::SCRIPT,
+        seq,
+        kind: CommandKind::Edit(Edit::Wormhole(WormholeEdit::Stuff(gate, craft))),
+    };
+    let start = sim.step(&[stuff(0, second_spawned), stuff(1, first_spawned), stuff(2, second_spawned)]);
+    for craft in [first_spawned, second_spawned] {
+        let unit = start.view.unit(craft).unwrap();
+        assert_eq!(unit.pos, v(-10000, -10000));
+        assert!(!unit.flags.contains(UnitFlags::SELECTABLE));
+    }
+    assert_eq!(sim.wormhole_transit.stuffed.len(), 2);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let mut exiting = Vec::new();
+    for _ in 0..sta_core::TICK_HZ * 30 {
+        let frame = sim.step(&[]);
+        assert_eq!(frame.view.digest, restored.step(&[]).view.digest);
+        for craft in [first_spawned, second_spawned] {
+            if let Some(transit) = frame.view.transit(craft) {
+                assert_eq!((transit.gate, transit.phase), (gate, TransitPhase::Exiting));
+                if !exiting.contains(&craft) {
+                    exiting.push(craft);
+                }
+            }
+        }
+        if exiting.len() == 2 && frame.view.wormhole_gate(gate).unwrap().state == GateState::Closed {
+            break;
+        }
+    }
+    assert_eq!(exiting, [second_spawned, first_spawned]);
+    assert_eq!(sim.view().wormhole_gate(gate).unwrap().state, GateState::Closed);
+    for craft in exiting {
+        assert!(near(pos(&sim, craft), 1000, 0));
+        assert!(sim.view().unit(craft).unwrap().flags.contains(UnitFlags::SELECTABLE));
+    }
+}

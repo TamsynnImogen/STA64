@@ -47,7 +47,7 @@ use crate::view::UnitFlags;
 pub(crate) mod links;
 pub(crate) mod transit;
 
-use transit::{GateAnim, GateParams, GateState, Pending, Phase, Post, Spline, Transit};
+use transit::{GateAnim, GateParams, GateState, Pending, Phase, Post, Spline, StuffedCraft, Transit};
 
 /// A move whose last point is this close to a gate centre is a move into the gate.
 const ON_GATE: i32 = 5;
@@ -141,7 +141,25 @@ impl Sim {
                 self.wormhole_links.set_expire_on_close(gate);
                 true
             }
+            WormholeEdit::Stuff(gate, craft) => self.stuff_a2_wormhole(gate, craft),
         }
+    }
+
+    fn stuff_a2_wormhole(&mut self, gate: EntityId, craft: EntityId) -> bool {
+        use crate::command::{Command, CommandKind, Order};
+        if !self.is_live_a2_gate(gate) || self.wormhole_transit.in_transit(craft) { return false; }
+        let Some(ship) = self.units.get(craft).filter(|u| u.kind == crate::world::EntityKind::Craft
+            && !u.flags.contains(UnitFlags::DYING)) else { return false };
+        let origin = ship.pos;
+        self.apply(&Command { player: sta_core::PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::Stop { units: vec![craft] }) });
+        let Some(ship) = self.units.get_mut(craft) else { return false };
+        let off_map = Fixed::from_int(-10000);
+        ship.pos = Vec3 { x: off_map, y: Fixed::ZERO, z: off_map };
+        ship.target = None;
+        ship.speed = Fixed::ZERO;
+        ship.omega = Fixed::ZERO;
+        self.wormhole_transit.stuffed.push(StuffedCraft { gate, craft, origin });
+        true
     }
 
     pub(crate) fn is_a2_gate(&self, id: EntityId) -> bool {
@@ -281,17 +299,18 @@ impl Sim {
             return;
         }
         let stock_a2 = self.stock_a2_wormholes();
-        let expiring: BTreeSet<_> = self.wormhole_links.expiring_gates().collect();
-        if stock_a2 || !expiring.is_empty() {
+        let special: BTreeSet<_> = self.wormhole_links.expiring_gates().chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
+        if stock_a2 || !special.is_empty() || !self.wormhole_transit.is_empty() {
             if pairs.is_empty() && self.wormhole_transit.is_empty() { return; }
             let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
-            let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| expiring.contains(gate) || expiring.contains(partner))
+            let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| special.contains(gate) || special.contains(partner))
                 .flat_map(|&(gate, partner)| [gate, partner]).collect();
             let normal = |gate: EntityId| (stock_a2 && !temporary.contains(&gate)) || scripted.contains(&gate);
             let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
             self.join_wormholes(&stock, true);
             self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
             self.step_transits(pairs, true);
+            self.step_stuffed_craft(pairs);
             self.step_ring_exits(&transwarp);
         } else {
             self.step_ring_exits(goers);
@@ -517,11 +536,15 @@ impl Sim {
     /// For Armada II, an arriving craft can keep a destination open even when
     /// the destination's authored link points elsewhere or is empty.
     fn step_stock_a2_gates(&mut self, pairs: impl Iterator<Item = (EntityId, EntityId)>) {
-        let occupied: BTreeSet<_> = self.wormhole_transit.transits.values().map(|t| t.gate).collect();
+        let occupied: BTreeSet<_> = self.wormhole_transit.transits.values().map(|t| t.gate)
+            .chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
         let mut open = occupied.clone();
         let mut gates: BTreeMap<_, _> = self.wormhole_transit.gates.keys()
             .filter(|&&gate| self.units.contains(gate))
             .map(|&gate| (gate, self.gate_params(gate))).collect();
+        for row in &self.wormhole_transit.stuffed {
+            gates.entry(row.gate).or_insert_with(|| self.gate_params(row.gate));
+        }
         for (gate, partner) in pairs {
             gates.entry(gate).or_insert_with(|| self.gate_params(gate));
             gates.entry(partner).or_insert_with(|| self.gate_params(partner));
@@ -545,6 +568,30 @@ impl Sim {
             }
         }
         self.advance_gate_scales(gates);
+    }
+
+    fn step_stuffed_craft(&mut self, pairs: &[(EntityId, EntityId)]) {
+        if self.wormhole_transit.stuffed.is_empty() { return; }
+        let mut busy: BTreeSet<_> = self.wormhole_transit.transits.values().map(|t| t.gate).collect();
+        let mut waiting = Vec::new();
+        for row in std::mem::take(&mut self.wormhole_transit.stuffed) {
+            let Some(ship) = self.units.get(row.craft).filter(|u| !u.flags.contains(UnitFlags::DYING)) else { continue };
+            let empty = !pairs.iter().any(|&(a, b)| a == row.gate && busy.contains(&b))
+                && busy.insert(row.gate);
+            let open = self.wormhole_transit.gates.get(&row.gate).is_some_and(|gate| gate.state == GateState::Open);
+            let plane = row.origin.y;
+            let exit = (empty && open).then(|| self.stock_a2_exit(row.craft, row.gate, plane, ship.heading)).flatten();
+            let Some((centre, spline, heading)) = exit else {
+                waiting.push(row);
+                continue;
+            };
+            let unit = self.units.get_mut(row.craft).expect("live craft");
+            unit.pos = centre;
+            self.wormhole_transit.transits.insert(row.craft, Transit {
+                gate: row.gate, phase: Phase::Exiting, t: Fixed::ZERO, spline, centre, heading, plane, post: None,
+            });
+        }
+        self.wormhole_transit.stuffed = waiting;
     }
 
     fn advance_gate_scales(&mut self, gates: impl IntoIterator<Item = (EntityId, GateParams)>) {
@@ -714,6 +761,14 @@ impl Sim {
 
     pub(crate) fn remove_wormhole_actor(&mut self, id: EntityId) {
         self.wormhole_transit.removed(id);
+        self.wormhole_transit.stuffed.retain(|row| {
+            if row.craft == id { return false; }
+            if row.gate != id { return true; }
+            if let Some(ship) = self.units.get_mut(row.craft) {
+                ship.pos = row.origin;
+            }
+            false
+        });
         self.wormhole_transit.pending.retain(|_, pending| pending.gate != id);
         self.wormhole_transit.transits.retain(|&ship, tr| {
             if tr.gate != id { return true; }
