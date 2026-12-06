@@ -31,6 +31,7 @@ struct Cfg {
     sane: bool,
     hit_percent: [f64; 5],
     crew_hit: f64,
+    hull_hit: Option<f64>,
     hp: f64,
     crew_loss: [f64; 5],
     ls_loss: f64,
@@ -50,6 +51,7 @@ impl Default for Cfg {
             sane: false,
             hit_percent: [0.0; 5],
             crew_hit: 0.0,
+            hull_hit: None,
             hp: 0.0,
             crew_loss: [0.0; 5],
             ls_loss: 0.0,
@@ -77,6 +79,7 @@ fn db(c: &Cfg) -> Arc<ContentDb> {
     u.casualty.shield_protection = c.protection.map(fx);
     u.casualty.system_hit_percent = c.hit_percent.map(fx);
     u.casualty.crew_hit_percent = fx(c.crew_hit);
+    u.casualty.hull_hit_percent = c.hull_hit.map(fx);
     u.casualty.system_crew_loss = c.crew_loss.map(fx);
     u.casualty.life_support_loss = fx(c.ls_loss);
     b = b.unit(u);
@@ -147,7 +150,7 @@ fn armada_one_shield_bypassing_hits_can_disable_a_subsystem() {
 }
 
 #[test]
-fn armada_one_health_can_reach_zero_before_another_hit_kills() {
+fn armada_one_critical_hit_kills_after_the_pool_reaches_zero() {
     let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), loss: None, ..Cfg::default() });
     let (mut sim, id) = sim(&content, 1);
     sim.units.get_mut(id).unwrap().hull[0] = fx(70.0);
@@ -155,6 +158,37 @@ fn armada_one_health_can_reach_zero_before_another_hit_kills() {
     assert_eq!(sim.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
     hit(&mut sim, &content, id, 1.0);
     assert_eq!(sim.units.get(id).unwrap().hull[0], Fixed::ZERO);
+}
+
+#[test]
+fn armada_one_hull_location_keeps_a_crewed_craft_alive_at_empty_health() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), hull_hit: Some(100.0), loss: None, ..Cfg::default() });
+    let (mut battle, id) = sim(&content, 1);
+    battle.units.get_mut(id).unwrap().hull[0] = fx(20.0);
+    hit(&mut battle, &content, id, 70.0);
+    assert_eq!(battle.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
+    near(crew(&battle, id), 249.0, 0.001);
+    hit(&mut battle, &content, id, 40.0);
+    assert_eq!(battle.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
+    near(crew(&battle, id), 248.0, 0.001);
+}
+
+#[test]
+fn armada_one_saves_fractional_critical_damage() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, ignore_shield: true, loss: None, ..Cfg::default() });
+    let (mut battle, id) = sim(&content, 2);
+    hit(&mut battle, &content, id, 0.625);
+    assert_eq!(hull(&battle, id), 100_000.0);
+    let snapshot = battle.snapshot();
+    let mut restored = Sim::from_snapshot(&snapshot, Some(content.clone())).unwrap();
+    let legacy = crate::snapshot::chain::legacy(&snapshot, crate::snapshot::chain::A1_DAMAGE_REMAINDERS, 92);
+    let mut older = Sim::from_snapshot(&legacy, Some(content.clone())).unwrap();
+    for saved in [&mut battle, &mut restored] {
+        hit(saved, &content, id, 0.5);
+        assert_eq!(hull(saved, id), 0.0);
+    }
+    hit(&mut older, &content, id, 0.5);
+    assert_eq!(hull(&older, id), 100_000.0);
 }
 
 #[test]

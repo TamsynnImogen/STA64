@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header.
-pub(super) const LEN: usize = 71;
+pub(super) const LEN: usize = 72;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -59,6 +59,7 @@ pub(crate) const PLANET_MAJORITY: usize = 65;
 pub(crate) const DEFEND_PLANET: usize = 66;
 pub(crate) const ASSAULT: usize = 67;
 pub(crate) const TRADE_DISPLAY: usize = 68;
+pub(crate) const A1_DAMAGE_REMAINDERS: usize = 71;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -140,6 +141,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::economy::trade::TradeDisplayRec>(&mut rest, &mut out);
     cut::<Vec<String>>(&mut rest, &mut out);
     cut::<crate::specials::automatic::Record>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

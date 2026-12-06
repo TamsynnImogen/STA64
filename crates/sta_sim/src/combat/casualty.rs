@@ -102,6 +102,12 @@ enum Spot {
     Hull,
 }
 
+enum A1Location {
+    System(usize),
+    Hull,
+    Critical,
+}
+
 /// Saturating `a x b` for non-negative quantities.
 fn mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(((i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32).clamp(0, i128::from(i64::MAX)) as i64)
@@ -187,6 +193,33 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
     }
     cum = cum + w[5];
     if r < cum { Spot::Crew } else { Spot::Hull }
+}
+
+/// Armada I rolls over the authored system and hull shares. The remaining
+/// share is critical. A destroyed system's share moves to surviving systems,
+/// or to the critical location when no system is able to take it (static).
+fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> A1Location {
+    let live = |n| def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, row, n);
+    let can_share = |n| live(n) && !row.derelict && !system_off(t, row, n);
+    let recipients = ROLL_ORDER.iter().filter(|&&n| can_share(n)).count();
+    let freed = ROLL_ORDER.iter().filter(|&&n| !live(n))
+        .fold(Fixed::ZERO, |sum, &n| sum + def.casualty.system_hit_percent[n]);
+    let extra = freed / Fixed::from_int(recipients as i32);
+    let mut roll = Fixed::from_int((rng.next_u64() % 100) as i32);
+    for n in ROLL_ORDER.into_iter().filter(|&n| live(n)) {
+        roll = roll - def.casualty.system_hit_percent[n];
+        if can_share(n) {
+            roll = roll - extra;
+        }
+        if roll < Fixed::ZERO {
+            return A1Location::System(n);
+        }
+    }
+    if roll < def.casualty.hull_hit_percent.unwrap_or(Fixed::ZERO) {
+        A1Location::Hull
+    } else {
+        A1Location::Critical
+    }
 }
 
 /// A whole-point Armada I system hit. When it destroys the subsystem,
@@ -350,57 +383,65 @@ pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, 
     // SIM-73 `weapon_target_damage`: the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
     let d = varied(damage, variance * variance_multiplier, ctx.rng);
-    if db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
-        && t.shields.max <= Fixed::ZERO
-        && matches!(t.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
-    {
-        return (Fixed::ZERO, armada_one_hit(t, def, w, db, ctx, d), false);
-    }
     after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default())
 }
 
 /// Armada I allocates the shield-protected part to its one health pool and
-/// the remainder to crew or systems (read from the executable, static).
-/// The weighted location roll still approximates facing and critical hits.
-fn armada_one_hit(
-    t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, damage: Fixed,
+/// rolls one location for the remainder. System and critical hits carry the
+/// fractional damage to the next such hit. Only a critical location can kill
+/// a craft or station (read from the executable, static).
+pub(crate) fn armada_one_hit(
+    t: &mut Entity, def: &UnitDef, weapon: Option<&WeaponDef>, db: &ContentDb, ctx: &mut Ctx,
+    raw_damage: Fixed, variance_multiplier: Fixed,
 ) -> Fixed {
-    if t.hull[0] == A1_HEALTH_ZERO && ctx.subsystems.get(t.id).is_some_and(|row| row.derelict) {
-        return damage;
+    let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);
+    let damage = varied(raw_damage, variance * variance_multiplier, ctx.rng);
+    if damage <= Fixed::ZERO {
+        return Fixed::ZERO;
     }
-    let law = w.crew_loss.unwrap_or_default();
+    let row = ctx.subsystems.get(t.id).unwrap_or_default();
+    let location = a1_locate(t, def, &row, ctx.rng);
+    let law = weapon.and_then(|w| w.crew_loss).unwrap_or_default();
     let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).clamp(Fixed::ZERO, Fixed::ONE);
-    let bypass = w.base.ignore_shield.unwrap_or(false);
-    let health_damage = if bypass { Fixed::ZERO } else { mul(damage, protection) };
-    let spill = (health_damage - t.hull[0]).max(Fixed::ZERO);
-    if !bypass && t.hull[0] > A1_HEALTH_ZERO && law.threshold > Fixed::ZERO && health_damage > law.threshold {
-        let excess = health_damage - law.threshold;
+    let shield_damage = if weapon.is_some_and(|w| w.base.ignore_shield == Some(true)) {
+        Fixed::ZERO
+    } else {
+        mul(damage, protection)
+    };
+    let health_before = t.hull[0];
+    if health_before > A1_HEALTH_ZERO && law.threshold > Fixed::ZERO && shield_damage > law.threshold {
+        let excess = shield_damage - law.threshold;
         let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
         if kill_crew(t, ctx, percent_of(mul(law.shield, crew), excess) + excess.min(Fixed::ONE)) {
             a1_empty_health(t);
-            return Fixed::ZERO;
         }
     }
-    let residual = damage - health_damage + spill;
-    if residual > Fixed::ZERO {
-        let row = ctx.subsystems.get(t.id).unwrap_or_default();
-        let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
-        let latched = match locate(t, def, &row, ctx.rng) {
-            Spot::Hull | Spot::Crew => {
-                kill_crew(t, ctx, percent_of(mul(law.hull, crew), residual) + residual.min(Fixed::ONE))
+    let health = if t.hull[0] == A1_HEALTH_ZERO { Fixed::ZERO } else { t.hull[0] };
+    let absorbed = shield_damage.min(health);
+    t.hull[0] = (t.hull[0] - absorbed).max(A1_HEALTH_ZERO);
+    let residual = damage - absorbed;
+    let critical = match location {
+        A1Location::Hull => {
+            let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
+            if kill_crew(t, ctx, percent_of(mul(law.hull, crew), residual) + residual.min(Fixed::ONE)) {
+                a1_empty_health(t);
             }
-            Spot::System(n) => armada_one_system_hit(t, def, ctx, n, residual),
-        };
-        if latched && spill == Fixed::ZERO {
-            a1_empty_health(t);
-            return Fixed::ZERO;
+            false
         }
+        A1Location::System(n) => {
+            let points = ctx.subsystems.a1_whole_damage(t.id, residual);
+            let protected = n == ENGINES && t.flags.contains(UnitFlags::IMMORTAL);
+            if points > Fixed::ZERO && !protected && armada_one_system_hit(t, def, ctx, n, points) {
+                a1_empty_health(t);
+            }
+            false
+        }
+        A1Location::Critical => ctx.subsystems.a1_whole_damage(t.id, residual) > Fixed::ZERO,
+    };
+    if critical && !t.flags.contains(UnitFlags::IMMORTAL) {
+        t.hull[0] = Fixed::ZERO;
     }
-    if health_damage > A1_HEALTH_ZERO && health_damage == t.hull[0] {
-        health_damage - A1_HEALTH_ZERO
-    } else {
-        health_damage
-    }
+    health_before - t.hull[0]
 }
 
 fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, profile: sta_content::Profile) {

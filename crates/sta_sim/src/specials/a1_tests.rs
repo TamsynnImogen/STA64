@@ -32,6 +32,7 @@ fn craft(name: &str, weapons: &[&str]) -> UnitDef {
     u.hardpoints = weapons.iter().map(|s| mount(s)).collect();
     u.movement = MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3);
     u.hull = Fixed::from_int(200);
+    u.casualty.hull_hit_percent = Some(Fixed::from_int(100));
     u.system_hit_points = [Fixed::from_int(100); 5];
     u.special_energy_max = Fixed::from_int(1000);
     u.sensor = Fixed::from_int(400);
@@ -233,6 +234,20 @@ fn mines_take_every_owner_but_a_mutual_ally() {
     let friend = spawn(&mut sim, "ship", 3, 3000);
     assert!(!mine_beside(&mut sim, caster, friend));
     assert_eq!(sim.step(&[]).view.a1_specials.effects.len(), 1, "the mine still waits");
+}
+
+#[test]
+fn a_mine_hull_hit_empties_health_and_costs_crew_without_destroying_the_craft() {
+    let mut sim = world(None, &[K::Mines]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let victim = spawn(&mut sim, "ship", 2, 3000);
+    let unit = sim.units.get_mut(victim).unwrap();
+    unit.hull[0] = Fixed::from_int(5);
+    unit.crew = Some([Fixed::from_int(20); 2]);
+    assert!(mine_beside(&mut sim, caster, victim));
+    let unit = sim.unit(victim).unwrap();
+    assert_eq!(unit.hull[0], crate::combat::casualty::A1_HEALTH_ZERO);
+    assert_eq!(unit.crew.unwrap()[0], Fixed::from_int(19));
 }
 
 #[test]
