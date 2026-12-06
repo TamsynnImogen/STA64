@@ -1,0 +1,29 @@
+// These fixtures have no active rows in any snapshot section added after format 59.
+pub const AFTER_FORMAT_59: &[u8] = &[
+    2, 0,       // 61: movement groups
+    0,          // 62: weapon research cutoff
+    1, 0,       // 63: alert fire targets
+    1, 0, 0, 0, // 64: wormhole links
+    0,          // 65: idle seats
+    1, 0,       // 66: region state
+    1, 0, 0, 0, // 69: wormhole transit
+    1, 0,       // 71: latinum tally
+    1, 0, 0,    // 72: asteroid belts
+    0, 0, 0, 0, 0, // 73: dock motions and command policy
+    0, 0, 0,    // 74: script pause
+    0, 0,       // 75: cannon progress and colony beams
+    0,          // 76: rank progress
+    0, 0, 0,    // 77: Fleet Operations actors and cannon history
+    0, 0, 0,    // 78: Fleet Operations match state
+    0, 0,       // 79: ammunition and resupply weapons
+    0,          // 80: deleting wormholes
+    0,          // 81: expiring wormholes
+    0,          // 82: craft stored inside wormholes
+];
+pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
+
+/// The part of an empty-tail fixture before its format 52 move-mode record.
+pub fn before_move_mode(bytes: &[u8]) -> &[u8] {
+    bytes.strip_suffix(AFTER_FORMAT_59).expect("empty sections after format 59")
+        .strip_suffix(FROM_EMPTY_MOVE_MODE_TO_FORMAT_59).expect("empty move-mode section")
+}
