@@ -1089,7 +1089,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     };
     let mut list = CapacityList {
         name: list_name.clone(),
-        max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(0),
+        max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(1),
         count_constructions: n.flag("countConstructions", true),
         tooltip: n.attr("tooltip").unwrap_or("").to_owned(),
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
@@ -1097,11 +1097,14 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
         members: Vec::new(),
     };
     for m in &n.children {
-        if m.name != "obj" {
+        if !m.name.eq_ignore_ascii_case("obj") {
             warnings.push(Warning::new(name, format!("{list_name}: unknown element <{}>", m.name)));
             continue;
         }
-        list.members.push((stem(&m.text), int_attr(name, m, "capValue", warnings).unwrap_or(1)));
+        let odf = stem(&m.text);
+        if !odf.is_empty() {
+            list.members.push((odf, int_attr(name, m, "capValue", warnings).unwrap_or(1)));
+        }
     }
     if tree.caps.insert(list_name.clone(), list).is_some() {
         warnings.push(Warning::new(name, format!("capacity list {list_name} defined twice, the later wins")));
@@ -1121,7 +1124,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         });
     }
     for r in &n.children {
-        if r.name != "requirement" {
+        if !r.name.eq_ignore_ascii_case("requirement") {
             warnings.push(Warning::new(name, format!("{odf}: unknown element <{}>", r.name)));
             continue;
         }
@@ -1143,21 +1146,21 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
             req.conditions.push(Condition::Race(race.trim().to_ascii_lowercase()));
         }
         for c in &r.children {
-            match c.name.as_str() {
+            match c.name.to_ascii_lowercase().as_str() {
                 "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false) }),
                 "ally" | "enemy" => {
                     let race = c.attr("race").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
                     let mut objects = Vec::new();
                     for child in &c.children {
-                        if child.name == "obj" {
+                        if child.name.eq_ignore_ascii_case("obj") {
                             objects.push((stem(&child.text), child.flag("mustNotHave", false)));
                         } else {
                             warnings.push(Warning::new(name, format!("{odf}: unknown team requirement element <{}>", child.name)));
                         }
                     }
-                    req.conditions.push(Condition::OtherTeam(TeamRequirement { ally: c.name == "ally", race, objects }));
+                    req.conditions.push(Condition::OtherTeam(TeamRequirement { ally: c.name.eq_ignore_ascii_case("ally"), race, objects }));
                 }
-                "capList" => req.conditions.push(Condition::CapList {
+                "caplist" => req.conditions.push(Condition::CapList {
                     name: c.text.trim().to_ascii_lowercase(),
                     context: c.attr("contextODF").map(stem).filter(|name| !name.is_empty()),
                 }),
@@ -1470,6 +1473,24 @@ mod tests {
         assert!(tree.availability("supply", &holdings).is_available());
         assert!(!tree.availability("proxy", &holdings.clone().with("supply", 1)).is_available());
         assert!(tree.availability("proxy", &holdings.with("supply", 2)).is_available());
+    }
+
+    #[test]
+    fn fleet_ops_accepts_mixed_case_tags_and_defaults_capacity_lists_to_one() {
+        let xml = r#"<techtree>
+            <CAPACITYLIST Name="fleet"><OBJ>ship.odf</OBJ><OBJ/></CAPACITYLIST>
+            <OBJECT ODF="ship"><REQUIREMENT><CapLIST>fleet</CapLIST><OBJ>yard</OBJ></REQUIREMENT></OBJECT>
+        </techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let fleet = tree.capacity_list("fleet").unwrap();
+        assert_eq!(fleet.max, 1);
+        assert_eq!(fleet.members, [("ship".into(), 1)]);
+        let holdings = Owned::new("test");
+        assert!(!tree.availability("ship", &holdings).is_available());
+        let holdings = holdings.with("yard", 1);
+        assert!(tree.availability("ship", &holdings).is_available());
+        assert!(!tree.availability("ship", &holdings.with("ship", 1)).is_available());
     }
 
     #[test]
