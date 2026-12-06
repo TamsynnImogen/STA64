@@ -400,6 +400,7 @@ pub struct SkirmishController {
     pd_attacked: BTreeMap<EntityId, (Tick, EntityId)>,
     /// Units whose point defence is on, from `PointDefenceChanged`.
     pd_on: BTreeSet<EntityId>,
+    distress: Option<distress::Distress>,
 }
 
 impl SkirmishController {
@@ -431,6 +432,7 @@ impl SkirmishController {
             next_wave: wave_size,
             pd_attacked: BTreeMap::new(),
             pd_on: BTreeSet::new(),
+            distress: None,
         }
     }
 
@@ -1138,6 +1140,7 @@ impl SkirmishController {
     }
 }
 
+mod distress;
 #[cfg(test)]
 mod special_forces_tests;
 #[cfg(test)]

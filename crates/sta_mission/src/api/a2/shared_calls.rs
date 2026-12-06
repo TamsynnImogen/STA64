@@ -76,7 +76,7 @@ fn ferengi_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> 
 /// (`api::ai_switch`; unlike the calls above they are not counted as unsupported).
 fn ai_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     type Effect = fn(&mut crate::api::Ctx, &[Arg]);
-    let switches: [(&'static str, &'static str, Effect); 6] = [
+    let switches: [(&'static str, &'static str, Effect); 7] = [
         ("DisableAllAITeams", "", |c, _| ai_switch::enable_all(c, false)),
         ("EnableAllAITeams", "", |c, _| ai_switch::enable_all(c, true)),
         ("EnableTeam", "i", |c, a| ai_switch::enable(c, team_arg(c, a), true)),
@@ -86,6 +86,11 @@ fn ai_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
             ai_switch::set_is_ai(c, "A2.SetIsAITeam", team, matches!(a.get(1), Some(Arg::Bool(true))));
         }),
         ("ResetStrategyCycle", "", |c, _| ai_switch::replan(c)),
+        ("SetTeamDistressCallRange", "in", |c, a| {
+            if let (Some(team), Some(Arg::Num(range))) = (team_arg(c, a), a.get(1)) {
+                c.ai_requests.push(sta_ai::AiRequest::DistressRange(team, *range));
+            }
+        }),
     ];
     for (name, sig, effect) in switches {
         let c = ctx.clone();
@@ -149,7 +154,6 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         ("DisableChat", "b", "chat is not a sim feature"),
         ("AllowMultipleSpecialWeaponFire", "ib", "no special-weapon switch in the sim seam"),
         ("ShowTradesTo", "i", "no trade display in the mission API"),
-        ("SetTeamDistressCallRange", "in", "no AI distress range in the sim seam"),
         ("ClearShroud", "", "no shroud edit in the sim seam"),
     ] {
         call(lua, ctx, table, name, sig, Some(why))?;
