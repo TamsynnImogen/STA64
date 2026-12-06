@@ -1,0 +1,36 @@
+---
+// Starlight Footer override: adds the "Documents:" freshness aside from the
+// page frontmatter (`sources:` code paths, `adr:` decision ids), then renders
+// the default footer.
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const entry = Astro.locals.starlightRoute.entry;
+const { sources = [], adr = [] } = entry.data as { sources?: string[]; adr?: string[] };
+---
+
+{
+  (sources.length > 0 || adr.length > 0) && (
+    <aside class="documents">
+      <strong>Documents:</strong>
+      {sources.map((s) => <code>{s}</code>)}
+      {adr.map((a) => <span class="adr">ADR {a}</span>)}
+    </aside>
+  )
+}
+<Default {...Astro.props}><slot /></Default>
+
+<style>
+  .documents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+    align-items: center;
+    margin-top: 2.5rem;
+    padding: 0.6rem 0.9rem;
+    border-left: 3px solid var(--sl-color-accent);
+    background: var(--sl-color-bg-nav);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-2);
+  }
+  .adr { font-weight: 600; }
+</style>
