@@ -295,6 +295,8 @@ impl Plan {
             let r = lua.create_table()?;
             r.set("id", u.id.0)?;
             r.set("odf", host.content.name(u.def).unwrap_or(""))?;
+            r.set("starbase", host.content.unit(u.def).is_some_and(|def| def.is_starbase))?;
+            r.set("special_forces", a.sim().switches(u.id).is_some_and(|switches| switches.special_forces))?;
             r.set("owner", u.owner.0)?;
             r.set("x", f(u.pos.x))?;
             r.set("y", f(u.pos.y))?;
