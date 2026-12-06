@@ -68,6 +68,18 @@ pub(super) fn tracked(kind: A1SpecialKind) -> bool {
     )
 }
 
+pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::WeaponDef) -> Option<A1SpecialKind> {
+    if matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+        && weapon.class.0 == "gravmine"
+        && weapon.a2_special.is_some_and(|s| matches!(s.effect,
+            sta_content::A2Effect::Stock(sta_content::stock_special::StockSpecial::GravityMine { .. })))
+    {
+        Some(A1SpecialKind::Mines)
+    } else {
+        weapon.a1_special.map(|s| s.kind).filter(|kind| tracked(*kind))
+    }
+}
+
 /// The stock sprite a chain pulsar or gemini shot is drawn with under the Stock look: its `Sprite` (lower
 /// case) and half size `Radius`, when the sprite is an additive one of the table and `Radius` is above 0.
 pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table: &SpriteTable) -> Option<(String, f32)> {
@@ -311,7 +323,7 @@ fn sync(
             commands.entity(entity).try_despawn();
             continue;
         };
-        if fx.weapon != effect.weapon || weapon.a1_special.map(|s| s.kind) != Some(fx.kind) || stock.bubble(fx.kind) {
+        if fx.weapon != effect.weapon || tracked_kind(content.0.profile(), weapon) != Some(fx.kind) || stock.bubble(fx.kind) {
             commands.entity(entity).try_despawn();
             continue;
         }
@@ -362,7 +374,7 @@ fn sync(
         let Some(weapon) = content.0.weapon(effect.weapon) else {
             continue;
         };
-        let Some(kind) = weapon.a1_special.map(|s| s.kind).filter(|k| tracked(*k) && !stock.bubble(*k)) else {
+        let Some(kind) = tracked_kind(content.0.profile(), weapon).filter(|k| !stock.bubble(*k)) else {
             continue;
         };
         let fx = |stock| A1Fx { id: effect.id, weapon: effect.weapon, kind, stock };

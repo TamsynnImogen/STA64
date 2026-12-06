@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, WeaponKind};
+use sta_content::{ContentDb, Profile, UnitDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::dying::{
@@ -63,6 +63,29 @@ fn db_with(dying: bool, beams_at_end: bool) -> Arc<ContentDb> {
 
 fn db(dying: bool) -> Arc<ContentDb> {
     db_with(dying, false)
+}
+
+#[test]
+fn stock_armada_two_hero_uses_the_long_death_phase_even_at_rest() {
+    let profile = Profile::Sta2Classic;
+    let mut regular = UnitDef::new("regular", "craft");
+    regular.hull = Fixed::from_int(80);
+    let mut hero = regular.clone();
+    hero.odf = "hero".into();
+    let base = ContentDb::builder().profile(profile).features(profile.features()).unit(regular.clone());
+    let legacy = base.clone().unit(hero.clone()).build().unwrap();
+    hero.stats.is_hero = Some(true);
+    let db = Arc::new(base.unit(hero).build().unwrap());
+    assert_ne!(db.hash(), legacy.hash());
+    assert!(db.matches_pre_stock_combat_hash(legacy.hash()));
+    let mut g = game(db);
+    let ordinary = g.put("regular", 1, Vec3::ZERO);
+    let hero = g.put("hero", 1, v(100, 0));
+    let ordinary_hit = g.kill_by_damage(ordinary);
+    let hero_hit = g.kill_by_damage(hero);
+    assert_eq!(g.sim.dying_ends(ordinary), Some(ordinary_hit + DYING_STANDING_TICKS + DYING_LATE_TICKS));
+    assert_eq!(g.sim.dying_ends(hero), Some(hero_hit + DYING_MOVING_TICKS + DYING_LATE_TICKS));
+    assert_eq!(g.until_removed(hero), hero_hit + DYING_MOVING_TICKS + DYING_LATE_TICKS);
 }
 
 struct Game {

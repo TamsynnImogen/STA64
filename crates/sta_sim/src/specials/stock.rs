@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, WeaponDef};
-use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{Effect, Shot, Specials, a1, target_ok};
 use crate::Sim;
@@ -488,12 +488,11 @@ impl Sim {
                 if target != Target::None {
                     return Some(false);
                 }
-                launch(
-                    &mut self.specials.a2.shots,
-                    caster.pos,
-                    EntityId(0),
-                    rule.flight.max(1),
-                );
+                if a1::stock_gravity_mine(db, weapon) {
+                    self.specials.a1.launch_mine(caster, weapon.key, self.clock, self.clock.saturating_add(rule.flight.max(1)));
+                } else {
+                    launch(&mut self.specials.a2.shots, caster.pos, EntityId(0), rule.flight.max(1));
+                }
             }
             StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. } => {
                 if target != Target::None || caster.kind != EntityKind::Craft {
@@ -994,6 +993,16 @@ impl Sim {
             .map(|u| u.id)
     }
 
+    pub(in crate::specials) fn apply_gravity_mine(&mut self, target: EntityId, source: EntityId, weapon: ContentKey, fraction: Fixed) {
+        let cumulative = self.specials.gravity_slow(target, self.clock).unwrap_or(Fixed::ONE) * fraction;
+        self.specials.a2.effects.retain(|e| {
+            e.target != target || !matches!(e.status, super::Status::Stock(Status::Slow(_)))
+        });
+        self.specials.a2.record_effect(Effect {
+            target, source, weapon, status: super::Status::Stock(Status::Slow(cumulative)), until: Tick::MAX,
+        });
+    }
+
     pub(super) fn impact_stock(
         &mut self,
         db: &ContentDb,
@@ -1005,22 +1014,7 @@ impl Sim {
         let unit = self.units.get(shot.target)?.clone();
         let status = match effect {
             StockSpecial::GravityMine { fraction, .. } => {
-                let cumulative = self
-                    .specials
-                    .gravity_slow(unit.id, self.clock)
-                    .unwrap_or(Fixed::ONE)
-                    * fraction;
-                self.specials.a2.effects.retain(|e| {
-                    e.target != unit.id
-                        || !matches!(e.status, super::Status::Stock(Status::Slow(_)))
-                });
-                self.specials.a2.record_effect(Effect {
-                    target: unit.id,
-                    source: shot.source,
-                    weapon: w.key,
-                    status: super::Status::Stock(Status::Slow(cumulative)),
-                    until: Tick::MAX,
-                });
+                self.apply_gravity_mine(unit.id, shot.source, w.key, fraction);
                 return None;
             }
             StockSpecial::RomulanSpy | StockSpecial::Clairvoyance => Status::Intel {

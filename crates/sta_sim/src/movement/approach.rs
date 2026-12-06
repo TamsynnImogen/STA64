@@ -519,7 +519,9 @@ impl Sim {
         if !def.map_or(db.features(), |d| db.unit_features(d)).warp_gates {
             return true;
         }
-        if u.flags.contains(crate::view::UnitFlags::ENGINES_OFF) {
+        if u.flags.contains(crate::view::UnitFlags::ENGINES_OFF)
+            || db.profile() == sta_content::Profile::Sta2Classic && self.specials.gravity_slow(u.id, self.clock).is_some()
+        {
             return false;
         }
         let hit_points = def.map_or(Fixed::ZERO, |d| d.system_hit_points[ENGINES]);

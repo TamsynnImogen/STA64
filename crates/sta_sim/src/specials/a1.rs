@@ -16,6 +16,7 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 mod mines;
 pub(crate) use mines::MineMotion;
+pub(super) use mines::stock_gravity_mine;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
@@ -470,18 +471,10 @@ impl State {
             && self.ordnance.iter().all(|f| {
                 timer(f.until)
                     && f.until != 0
-                    && db
-                        .and_then(|db| db.weapon(f.weapon))
-                        .and_then(|w| w.a1_special)
-                        .is_some_and(|d| {
-                            matches!(
-                                d.kind,
-                                Kind::Mines
-                                    | Kind::ChainPulsar
-                                    | Kind::ShieldDisruptor
-                                    | Kind::Gemini
-                            )
-                        })
+                    && db.is_some_and(|db| db.weapon(f.weapon).is_some_and(|w| {
+                        mines::stock_mine(db, w) || w.a1_special.is_some_and(|d| matches!(d.kind,
+                            Kind::Mines | Kind::ChainPulsar | Kind::ShieldDisruptor | Kind::Gemini))
+                    }))
             })
             && self.fields.iter().all(|f| {
                 timer(f.until)
@@ -786,10 +779,10 @@ impl Sim {
                 .a1
                 .edit_hold(u.id, |h| h.reflector = Some((slot, w.key))),
             (Kind::Mines, Target::None) => {
-                self.specials.a1.launch(new_flight(None, launch_until));
                 if mines::stock_mine(db, w) {
-                    let id = self.specials.a1.next_effect;
-                    self.specials.a1.mines.insert(id, MineMotion::launched(u, self.clock));
+                    self.specials.a1.launch_mine(u, w.key, self.clock, launch_until);
+                } else {
+                    self.specials.a1.launch(new_flight(None, launch_until));
                 }
             }
             (Kind::ChainPulsar, Target::None) => {
@@ -960,16 +953,15 @@ impl Sim {
             let Some(w) = db.weapon(flight.weapon) else {
                 continue;
             };
-            let Some(data) = w.a1_special else { continue };
             if mines::stock_mine(db, w) {
                 let mut motion = mine.unwrap_or_else(|| MineMotion::restored_without_motion(self.units.get(flight.caster), self.clock));
-                if self.step_stock_mine(db, &mut flight, w, data, &mut motion) {
+                if self.step_stock_mine(db, &mut flight, w, &mut motion) {
                     self.specials.a1.mines.insert(flight.id, motion);
                     self.specials.a1.ordnance.push(flight);
                 }
                 continue;
             }
-            if self.step_a1_flight(db, &mut flight, w, data) {
+            if let Some(data) = w.a1_special && self.step_a1_flight(db, &mut flight, w, data) {
                 self.specials.a1.ordnance.push(flight);
             }
         }

@@ -249,7 +249,7 @@ pub(crate) fn spawn_fx(
                 let Some(def) = content.0.weapon(*weapon) else { continue };
                 // Tracked A1 ordnance is drawn from its persistent world-view pose.
                 // Fired remains available to the audio and gameplay readers.
-                if def.a1_special.is_some_and(|s| super::a1::tracked(s.kind)) { continue; }
+                if super::a1::tracked_kind(content.0.profile(), def).is_some() { continue; }
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.

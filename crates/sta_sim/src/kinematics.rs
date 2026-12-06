@@ -538,7 +538,7 @@ impl Sim {
             };
             let previous = u.pos;
             let target = u.target;
-            let plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
+            let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
             let dogfight = plan.is_some_and(|p| p.dogfight.is_some());
             let a1 = db.and_then(|db| {
                 if dogfight {
@@ -550,7 +550,7 @@ impl Sim {
                 }
             });
             let cap = caps.binary_search_by_key(&u.id, |c| c.0).ok().map(|i| caps[i].1);
-            let own = (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega);
+            let own = (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed);
             if let Some((impulse, warp)) = cap {
                 (u.stats.max_speed, u.stats.warp_speed) = (impulse, warp);
             }
@@ -566,17 +566,29 @@ impl Sim {
                     u.stats.max_speed = (own.0 * boost).min(cap.map_or(crate::speed_override::MAX_OVERRIDE, |v| v.0));
                 }
                 if let Some(slow) = self.specials.gravity_slow(u.id, self.clock) {
-                    // Gravity mines stack down to half combat speed in Armada II.
-                    // Armada I slows the margin above combat speed instead.
-                    // Read from the executables, static.
-                    let combat = u.stats.combat_speed;
-                    let speed = if db.profile() == sta_content::Profile::Sta1Classic {
-                        combat + (u.stats.max_speed - combat).max(Fixed::ZERO) * slow
-                    } else {
-                        (u.stats.max_speed * slow).max(combat / Fixed::from_int(2))
-                    };
-                    u.stats.max_speed = speed.min(u.stats.max_speed);
-                    u.stats.warp_speed = Fixed::ZERO;
+                    match db.profile() {
+                        sta_content::Profile::Sta1Classic => {
+                            // Armada I alters the multiplier above standard impulse.
+                            if u.stats.warp_speed > Fixed::ZERO {
+                                u.stats.warp_speed = u.stats.max_speed + (u.stats.warp_speed - u.stats.max_speed) * slow;
+                            }
+                        }
+                        sta_content::Profile::Sta2Classic => {
+                            let authored = db.unit(u.def).map_or(own.3, |d| d.movement.combat_speed);
+                            let reduce = |speed| crate::speed_override::a2_gravity_mine_speed(authored, speed, slow);
+                            let impulse = reduce(u.stats.max_speed);
+                            u.stats.max_speed = cap.map_or(impulse, |(ceiling, _)| impulse.min(ceiling));
+                            u.stats.combat_speed = reduce(own.3);
+                            if let Some(plan) = &mut plan && plan.cap == Some(own.3) {
+                                plan.cap = Some(u.stats.combat_speed);
+                            }
+                            u.stats.warp_speed = Fixed::ZERO;
+                        }
+                        _ => {
+                            u.stats.max_speed = (u.stats.max_speed * slow).max(own.3 / Fixed::from_int(2)).min(u.stats.max_speed);
+                            u.stats.warp_speed = Fixed::ZERO;
+                        }
+                    }
                 }
             }
             if let Ok(i) = pace_caps.binary_search_by_key(&u.id, |c| c.0) {
@@ -602,7 +614,7 @@ impl Sim {
                 (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None }, Plan::default()),
                 (None, None) => step(model, u, Leg { queued, a1: None }),
             }
-            (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega) = own;
+            (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
                 // A clipped step cannot have arrived at its original destination.
                 u.target = u.target.or(target);

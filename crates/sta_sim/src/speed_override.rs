@@ -23,6 +23,12 @@
 
 use sta_core::{EntityId, Fixed};
 
+/// Stock Armada II applies each gravity mine to both drive speeds, with a
+/// floor of half the class's nominal combat speed.
+pub(crate) fn a2_gravity_mine_speed(authored_combat: Fixed, speed: Fixed, fraction: Fixed) -> Fixed {
+    (speed * fraction).max(authored_combat / Fixed::from_int(2))
+}
+
 /// What a script asking for speed 0 gets: a crawl (1/64 unit per second).
 pub const HELD_SPEED: Fixed = Fixed::from_bits(1 << 26);
 /// The highest override (units per second).
@@ -79,11 +85,18 @@ impl Sim {
         self.units
             .iter()
             .filter(|u| u.kind == EntityKind::Craft)
-            .filter(|u| db.unit(u.def).is_some_and(|d| {
+            .filter_map(|u| {
+                let d = db.unit(u.def)?;
                 let factor = upgrades.multiplier(u.owner, crate::ship_upgrades::Effect::Engines);
-                d.movement.max_speed * factor != u.stats.max_speed
-            }))
-            .map(|u| (u.id, u.stats.max_speed))
+                let speed = if db.profile() == sta_content::Profile::Sta2Classic {
+                    self.specials.gravity_slow(u.id, self.clock).map_or(u.stats.max_speed, |slow| {
+                        a2_gravity_mine_speed(d.movement.combat_speed, u.stats.max_speed, slow)
+                    })
+                } else {
+                    u.stats.max_speed
+                };
+                (d.movement.max_speed * factor != speed).then_some((u.id, speed))
+            })
             .collect()
     }
 }

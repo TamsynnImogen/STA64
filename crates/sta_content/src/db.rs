@@ -661,6 +661,12 @@ impl ContentDb {
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreMineFlight)).hash64() == hash
     }
 
+    /// Stock snapshots before the gravity mine motion and hero destruction rules.
+    pub fn matches_pre_stock_combat_hash(&self, hash: u64) -> bool {
+        matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreStockCombat)).hash64() == hash
+    }
+
     /// Stock snapshots written before regular artillery was digested.
     pub fn matches_pre_stock_artillery_hash(&self, hash: u64) -> bool {
         matches!(self.profile, Profile::Sta1Classic | Profile::Sta2Classic)
@@ -1688,8 +1694,12 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         }
         c.raw("ground_ordnance", &group(&mut rule));
     }
-    if era == ContentEra::Current && regular_stock && w.class.0 == "antimine"
-        && w.a1_special.is_some_and(|data| data.kind == crate::A1SpecialKind::Mines)
+    let antimatter = era >= ContentEra::PreStockCombat && w.class.0 == "antimine"
+        && w.a1_special.is_some_and(|data| data.kind == crate::A1SpecialKind::Mines);
+    let gravity = era == ContentEra::Current && w.class.0 == "gravmine"
+        && w.a2_special.is_some_and(|data| matches!(data.effect,
+            crate::A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. })));
+    if regular_stock && (antimatter || gravity)
     {
         c.opt_fixed("mine_detection", w.base.detect_radius);
         if w.base.ignore_shield == Some(true) {
@@ -1859,6 +1869,7 @@ enum ContentEra {
     PreStockArtillery,
     PreBlackHole,
     PreMineFlight,
+    PreStockCombat,
     Current,
 }
 
@@ -1940,8 +1951,13 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     ));
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
-                if era == ContentEra::Current && db.profile == Profile::Sta2Classic && let Some(aim) = u.mine_aim {
+                if era >= ContentEra::PreStockCombat && db.profile == Profile::Sta2Classic && let Some(aim) = u.mine_aim {
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), vector(aim)));
+                }
+                if era == ContentEra::Current && db.profile == Profile::Sta2Classic
+                    && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
+                {
+                    out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));
                 }
                 if let Some(role) = u.ferengi_role {
                     let value = match role {

@@ -4,10 +4,10 @@
 //! damage) is not removed at once. It enters a dying phase and is removed, with
 //! [`SimEvent::Destroyed`], on the tick the phase ends. Rules and grades:
 //!
-//! - Length: [`DYING_STANDING_TICKS`] when its speed at hull zero is at most
-//!   [`DYING_MOVING_SPEED`], else [`DYING_MOVING_TICKS`]; removal comes [`DYING_LATE_TICKS`]
-//!   after that (measured, repeated). Craft and stations alike (read from the executable,
-//!   static).
+//! - Length: [`DYING_STANDING_TICKS`] for ordinary stationary craft and [`DYING_MOVING_TICKS`]
+//!   for craft moving faster than [`DYING_MOVING_SPEED`] or marked `isHero`. Removal comes
+//!   [`DYING_LATE_TICKS`] later (measured, repeated). Craft and stations share the rule
+//!   (read from the executable, static).
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
@@ -39,8 +39,6 @@
 //! - the speed is STA64's speed along the heading, read at hull zero;
 //! - every `Hit` on a dying unit counts as a hit, whatever its weapon;
 //! - a dying yard's build queue holds (as in stasis) until removal;
-//! - the `isHero` class key, which gives the long phase whatever the speed (read from the
-//!   executable, static), is not read: every unit follows its speed;
 //! - the late ticks are counted in STA64 ticks, as many as the bench counted at its finer tick;
 //! - a unit killed at warp drifts from its impulse speed (dying was measured at impulse-range
 //!   speeds only).
@@ -251,13 +249,17 @@ impl Sim {
             if self.dying.contains(id) {
                 continue;
             }
-            let phased = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                && db.unit(u.def).is_some_and(|d| db.unit_features(d).dying_phase);
-            if !phased {
+            let Some(def) = db.unit(u.def).filter(|d| db.unit_features(d).dying_phase
+                && matches!(u.kind, EntityKind::Craft | EntityKind::Station)) else {
                 now.push((id, by));
                 continue;
-            }
-            let ends = self.clock.saturating_add(phase_ticks(u.speed));
+            };
+            let duration = if db.profile() == sta_content::Profile::Sta2Classic && def.stats.is_hero == Some(true) {
+                DYING_MOVING_TICKS + DYING_LATE_TICKS
+            } else {
+                phase_ticks(u.speed)
+            };
+            let ends = self.clock.saturating_add(duration);
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);

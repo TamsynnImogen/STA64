@@ -109,7 +109,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 66 uses snapshot format 93 for Armada I hit location damage.
 /// 67 adds Armada II black-hole captures and uses snapshot format 94 for drift.
 /// 68 uses snapshot format 95 for stock anti-matter mine flight.
-pub const PROTOCOL_VERSION: u16 = 68;
+/// 69 uses snapshot format 96 for stock gravity mines and hero destruction timing.
+pub const PROTOCOL_VERSION: u16 = 69;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2272,7 +2273,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 68);
+        assert_eq!(PROTOCOL_VERSION, 69);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2282,7 +2283,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x4973_a872_9002_c93c;
+    const GOLDEN: u64 = 0x3fdc_3a40_cba5_0956;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

@@ -1,8 +1,9 @@
 //! Stock anti-matter mine arming, detection and flight (static executable).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, ContentDb, Profile, WeaponDef};
-use sta_core::{Fixed, TICK_HZ, Tick, Vec3};
+use sta_content::{A2Effect, ContentDb, Profile, WeaponDef};
+use sta_content::stock_special::StockSpecial;
+use sta_core::{ContentKey, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::Sim;
 use crate::relations::Diplomacy;
@@ -31,8 +32,20 @@ impl MineMotion {
 
 pub(super) fn stock_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
     matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
-        && weapon.class.0 == "antimine"
-        && weapon.a1_special.is_some_and(|data| data.kind == Kind::Mines)
+        && (weapon.class.0 == "antimine" && weapon.a1_special.is_some_and(|data| data.kind == Kind::Mines)
+            || stock_gravity_mine(db, weapon))
+}
+
+pub(in crate::specials) fn stock_gravity_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
+    matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
+        && weapon.class.0 == "gravmine" && gravity(weapon).is_some()
+}
+
+fn gravity(weapon: &WeaponDef) -> Option<(Fixed, Fixed)> {
+    match weapon.a2_special?.effect {
+        A2Effect::Stock(StockSpecial::GravityMine { fraction, radius }) => Some((fraction, radius)),
+        _ => None,
+    }
 }
 
 fn difference(to: Vec3, from: Vec3) -> Vec3 {
@@ -87,6 +100,14 @@ fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
 }
 
 impl State {
+    pub(in crate::specials) fn launch_mine(&mut self, caster: &Entity, weapon: ContentKey, now: Tick, until: Tick) {
+        self.launch(Flight {
+            id: 0, caster: caster.id, owner: caster.owner, weapon,
+            at: caster.pos, target: None, until, visited: Vec::new(),
+        });
+        self.mines.insert(self.next_effect, MineMotion::launched(caster, now));
+    }
+
     pub(crate) fn mine_rows(&self) -> Vec<(u64, MineMotion)> {
         self.mines.iter().map(|(&id, &motion)| (id, motion)).collect()
     }
@@ -129,16 +150,18 @@ impl State {
 }
 
 impl Sim {
-    pub(super) fn step_stock_mine(&mut self, db: &ContentDb, flight: &mut Flight, weapon: &WeaponDef, data: A1SpecialDef, motion: &mut MineMotion) -> bool {
+    pub(super) fn step_stock_mine(&mut self, db: &ContentDb, flight: &mut Flight, weapon: &WeaponDef, motion: &mut MineMotion) -> bool {
         if self.clock < motion.arm_at {
             return true;
         }
         let armada_one = db.profile() == Profile::Sta1Classic;
+        let gravity = gravity(weapon);
         let Some(id) = flight.target else {
             let dip = Diplomacy::new(&self.players, &self.relations);
-            let detect = weapon.base.detect_radius.unwrap_or_else(|| {
-                if data.radius > Fixed::ZERO { data.radius } else { Fixed::from_int(50) }
-            });
+            let detect = weapon.base.detect_radius
+                .or_else(|| gravity.map(|(_, radius)| radius))
+                .or_else(|| weapon.a1_special.map(|data| data.radius).filter(|r| *r > Fixed::ZERO))
+                .unwrap_or(Fixed::from_int(50));
             flight.target = self.units.iter().filter(|target| {
                 let valid = if armada_one {
                     matches!(target.kind, EntityKind::Craft | EntityKind::Station)
@@ -202,7 +225,15 @@ impl Sim {
             false
         };
         if shield_contact || distance < step || (!armada_one && distance == step) {
-            self.a1_hit(weapon.key, id, flight.caster, flight.at, weapon.damage);
+            let damage = if let Some((fraction, _)) = gravity {
+                if !self.is_dying(id) {
+                    self.apply_gravity_mine(id, flight.caster, weapon.key, fraction);
+                }
+                Fixed::ZERO
+            } else {
+                weapon.damage
+            };
+            self.a1_hit(weapon.key, id, flight.caster, flight.at, damage);
             return false;
         }
         let shift = travel(motion.heading, step);
@@ -219,7 +250,7 @@ fn travel(heading: Vec3, distance: Fixed) -> Vec3 {
 mod tests {
     use std::sync::Arc;
 
-    use sta_content::{DefRef, Hardpoint, MapDef, UnitDef, WeaponKind};
+    use sta_content::{A1SpecialDef, DefRef, Hardpoint, MapDef, UnitDef, WeaponKind};
     use sta_core::{EntityId, PlayerId, TeamId};
 
     use super::*;
@@ -308,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_antimatter_mines_arm_acquire_and_hit() {
+    fn installed_stock_mines_arm_acquire_and_hit() {
         for (variable, profile) in [
             ("STA64_TEST_A1_INSTALL", Profile::Sta1Classic),
             ("STA64_TEST_A2_STOCK_INSTALL", Profile::Sta2Classic),
@@ -319,35 +350,56 @@ mod tests {
             let (db, _) = ContentDb::load(&vfs, &index).unwrap();
             assert_eq!(db.profile(), profile);
             let db = Arc::new(db);
-            let weapon = db.weapon(db.key("gamine").unwrap()).unwrap();
-            assert!(stock_mine(&db, weapon));
-            let ship = db.unit(db.key("fdestroy").unwrap()).unwrap();
-            let slot = crate::specials::specials_indexed(&db, ship).position(|(_, _, w)| w.key == weapon.key).unwrap();
-            let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: ship.race.clone(), control: Control::Idle };
-            let mut sim = Sim::from_setup(&GameSetup {
-                seed: 17, map: Arc::new(MapDef::empty()), content: db.clone(),
-                players: vec![seat(1), seat(2)], options: GameOptions::default(),
-            });
-            let ahead = (Fixed::ZERO, Fixed::ONE);
-            let caster = sim.spawn_def(ship.key, PlayerId(1), Vec3::ZERO, ahead).unwrap();
-            sim.spawn_def(db.key("fedpod4").unwrap(), PlayerId(1), Vec3::from_f32([0.0, 0.0, -3000.0]), ahead).unwrap();
-            let range = weapon.base.detect_radius.unwrap_or(weapon.a1_special.unwrap().radius);
-            assert!(range > Fixed::ZERO);
-            let target = sim.spawn_def(ship.key, PlayerId(2), Vec3 {
-                z: range / Fixed::from_int(2), ..Vec3::ZERO
-            }, ahead).unwrap();
-            let fired = sim.step(&[Command {
-                player: PlayerId(1), seq: 0,
-                kind: CommandKind::Order(Order::Special { units: vec![caster], slot: slot as u8, target: Target::None }),
-            }]);
-            assert!(fired.view.a1_specials.effects.iter().any(|e| e.weapon == weapon.key && e.target.is_none()), "{profile:?}");
-            let acquired = sim.step(&[]);
-            assert!(acquired.view.a1_specials.effects.iter().any(|e| e.weapon == weapon.key && e.target == Some(target)),
-                "{profile:?}, radius {range:?}, target at {:?}, effects {:?}", sim.unit(target).unwrap().pos, acquired.view.a1_specials.effects);
-            assert!((0..240).any(|_| sim.step(&[]).events.iter().any(|event| {
-                matches!(event, crate::event::SimEvent::Hit { target: who, weapon: which, .. } if *who == target && *which == weapon.key)
-            })), "{profile:?}");
-            eprintln!("{profile:?} {} laid {} and it struck the target", ship.odf, weapon.odf);
+            for (weapon_name, layer, research) in [
+                ("gamine", "fdestroy", "fedpod4"),
+                ("ggrvmine", "kdestroy", "klipod4"),
+            ] {
+                let weapon = db.weapon(db.key(weapon_name).unwrap()).unwrap();
+                assert!(stock_mine(&db, weapon));
+                let ship = db.unit(db.key(layer).unwrap()).unwrap();
+                let slot = crate::specials::specials_indexed(&db, ship).position(|(_, _, w)| w.key == weapon.key).unwrap();
+                let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: ship.race.clone(), control: Control::Idle };
+                let mut sim = Sim::from_setup(&GameSetup {
+                    seed: 17, map: Arc::new(MapDef::empty()), content: db.clone(),
+                    players: vec![seat(1), seat(2)], options: GameOptions::default(),
+                });
+                let ahead = (Fixed::ZERO, Fixed::ONE);
+                let caster = sim.spawn_def(ship.key, PlayerId(1), Vec3::ZERO, ahead).unwrap();
+                sim.spawn_def(db.key(research).unwrap(), PlayerId(1), Vec3::from_f32([0.0, 0.0, -3000.0]), ahead).unwrap();
+                let range = weapon.base.detect_radius.expect("installed mine sensor radius");
+                assert!(range > Fixed::ZERO);
+                let target = sim.spawn_def(ship.key, PlayerId(2), Vec3 {
+                    z: range / Fixed::from_int(2), ..Vec3::ZERO
+                }, ahead).unwrap();
+                let fired = sim.step(&[Command {
+                    player: PlayerId(1), seq: 0,
+                    kind: CommandKind::Order(Order::Special { units: vec![caster], slot: slot as u8, target: Target::None }),
+                }]);
+                assert!(fired.view.a1_specials.effects.iter().any(|e| e.weapon == weapon.key && e.target.is_none()), "{profile:?} {weapon_name}");
+                let acquired = sim.step(&[]);
+                assert!(acquired.view.a1_specials.effects.iter().any(|e| e.weapon == weapon.key && e.target == Some(target)),
+                    "{profile:?} {weapon_name}, radius {range:?}, target at {:?}, effects {:?}", sim.unit(target).unwrap().pos, acquired.view.a1_specials.effects);
+                let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+                assert!((0..240).any(|_| {
+                    let hit = sim.step(&[]);
+                    assert_eq!(hit.view.digest, restored.step(&[]).view.digest);
+                    hit.events.iter().any(|event| {
+                        matches!(event, crate::event::SimEvent::Hit { target: who, weapon: which, .. } if *who == target && *which == weapon.key)
+                    })
+                }), "{profile:?} {weapon_name}");
+                if let Some((fraction, _)) = gravity(weapon) {
+                    assert_eq!(sim.specials.gravity_slow(target, sim.clock), Some(fraction));
+                    if profile == Profile::Sta2Classic {
+                        assert!(!sim.warp_gates_pass(sim.unit(target).unwrap(), &[]));
+                        for _ in 0..12 {
+                            sim.apply_gravity_mine(target, caster, weapon.key, fraction);
+                        }
+                        let floor = ship.movement.combat_speed / Fixed::from_int(2);
+                        assert!(sim.impulse_overrides().contains(&(target, floor)));
+                    }
+                }
+                eprintln!("{profile:?} {} laid {} and it struck the target", ship.odf, weapon.odf);
+            }
         }
     }
 }
