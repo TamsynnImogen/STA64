@@ -1,5 +1,7 @@
 # Faction display names
 
+Status: implemented (`sta64/src/frontend/screens/data.rs`, `Race::display_key`).
+
 Faction ODF `displayKey` is presentation metadata, independent of `name` (the
 canonical race ID used by unit definitions and game setup).
 
@@ -9,8 +11,7 @@ The race picker resolves the selected playable faction first, then renders:
 2. The literal `displayKey` if the table has no matching key.
 3. The existing race identifier if `displayKey` is absent or blank.
 
-For example, Classic's `GUI_RD_FEDERATION` resolves to `Federation`, while FO4's
-literal `Federation` still displays correctly without a translation entry.
+For example, a Classic-style `displayKey` that names a string-table entry shows that entry's text, while a literal caption in `displayKey` (as FO4 content writes it) still displays without a translation entry.
 Keys and literal captions preserve authored case; normal ODF inheritance applies.
 No faction captions or translation entries are hardcoded in the runtime.
 
@@ -28,6 +29,6 @@ string overlay format.
 Tests cover inherited/literal/missing/blank display keys, native table lookup and
 fallback, UTF-8/Windows-1252 table decoding, same-language mount changes, actual
 rendered setup labels, caption refresh and unchanged launched race IDs. The
-optional `installed_race_display_keys_resolve_federation_caption` test uses
+optional `installed_race_display_keys_resolve_federation_caption` (name as in `sta64/src/frontend/screens/tests.rs`) test uses
 `STA64_TEST_INSTALL` and `STA64_TEST_MOD` to exercise an installed Classic/FO4
 faction and its real string table without launching a window.

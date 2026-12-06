@@ -28,7 +28,7 @@ so STA64 can track what it reads and what it still ignores.
 | distinct ODF keys (STA64 ✓ / all) | 75 / 572 | 107 / 970 | 104 / 893 |
 | ODF class labels | 82 | 122 | 76 |
 | distinct CFG keys (✓ / all) | 0 / 364 | 2 / 443 | 2 / 474 |
-| distinct AIP variables (✓ / all) | 2 / 61 | 3 / 67 | 3 / 62 |
+| distinct AIP variables (✓ / all) | 4 / 61 | 4 / 67 | 4 / 62 |
 
 Keys found only in one game: A1 64, A2 133, FO 256.
 

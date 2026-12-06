@@ -1,5 +1,7 @@
 # LUA-05 exact camera request bridge
 
+Status: bridge implemented (`crates/sta_mission/src/api/a2/native_camera.rs`). The client now consumes these presentation calls (`crates/sta64/src/input/camera_cinematic.rs`, `ui/presentation.rs`), so the statement below that no consumer exists is out of date; which requests play fully is tracked in the client code and `TODO.md`. The contract text is kept as written.
+
 This adapter-only slice follows the workplan's presentation-event contract:
 requests enter the shared command/replay stream before their client consumers
 exist. There is currently no STA64 client consumer for these events. Capturing

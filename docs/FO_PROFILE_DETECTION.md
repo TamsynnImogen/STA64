@@ -1,5 +1,10 @@
 # Behaviour profiles and Fleet Operations detection
 
+Status: implemented in `crates/sta_content/src/profile.rs` (CON-31, CON-43,
+CON-44, the AssetVersion ranges of ADR 0006's 2026-12-03 amendment). The
+sections after "Behaviour profiles" are the history of the decision and are
+kept as written; the top section is current.
+
 ## Behaviour profiles
 
 STA64 uses `AssetVersion` in the `[Mod]` section of `info.ini` to choose
@@ -121,7 +126,7 @@ than testing only the enum returned by `detect`.
 
 Reproduce the installed Roots before/after detection and compare the final
 automatic content with an explicitly forced Fo4 load of the same unchanged
-VFS. Keep the 117 observed content warnings visible; do not attribute old
+VFS. Keep the observed content warnings visible; do not attribute old
 warnings to this condition move or claim full content validity. Preserve
 input metadata hashes, record the selected source and distinguish this Rust
 loader proof from native runtime, visuals, hooks or complete mod acceptance.
@@ -146,9 +151,8 @@ focused tests passed, covering base/mod names, inheritance, explicit profiles,
 A1 archive precedence, old hints/fallbacks and actual `ContentDb::load` feature
 resolution with mod/ODF zero overrides. No matcher or default table changed.
 
-After integration onto main `8fb9b0b`, the six shared consumer suites
-reported 642 passes, no failures and twelve ignored tests, including genuine
-original v8 continuation and the existing Native fake identity. Some
+After integration onto main, the six shared consumer suites passed, including
+genuine original v8 continuation and the existing Native fake identity. Some
 install-gated tests return early without configured inputs; the total is not
 complete installed-content acceptance. Strict six-crate all-target Clippy,
 workspace all-target compilation, the Android ARM64 client-library check
@@ -157,17 +161,14 @@ offline lock refresh passed. Independent read-only source/test review found
 no concrete defect.
 
 A preserved pre-fix executable of our own Rust content probe reproduced
-Sta2Classic detection for Roots. Its profile source blob is identical to the
-original main audit baseline. On that original baseline, the corrected
-automatic load matched both forced-Fo4 loads, including the preserved
-pre-fix reference (`32b49bb1c39f7f56`).
+Sta2Classic detection for Roots. On that baseline, the corrected automatic
+load matched both forced-Fo4 loads.
 
 Newly merged content/confinement metadata intentionally changes content
 identity. The final updated-main check therefore uses its own forced-Fo4
-reference: automatic and forced loading both select Fo4, load 660 units/1151
-definitions and produce hash `c6e79d90d1253700`. Feature bits and all 117
-warning records are equal. The old and new baseline hashes are not asserted
-equal. Warnings remain visible; no complete-mod-validity claim is made.
+reference: automatic and forced loading both select Fo4 and produce the same
+hash, feature bits and warning records. The old and new baseline hashes are
+not asserted equal. Warnings remain visible; no complete-mod-validity claim is made.
 A1 and stock A2 controls still select Sta1Classic and Sta2Classic.
 
 The selected Roots `info.ini` and ODF archive hashes are unchanged across

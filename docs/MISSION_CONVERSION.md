@@ -1,5 +1,7 @@
 # Mission conversion
 
+Status: implemented. The Rust converter (`sta_mission_convert`) is the supported route and runs inside the game; the Python tools are reference only.
+
 STA64 never loads the original games' mission DLLs. It converts the ones in the
 player's own install into Lua scripts that the mission host can run. The DLLs
 are only read as bytes, never loaded or executed (ADR 0004 D2). The output goes

@@ -1,5 +1,7 @@
 # Persistent shield visibility
 
+Status: implemented (RND-32) in `crates/sta64/src/render/fx/persistent_shields.rs` and `persistent_shields.wesl`.
+
 RND-32 adds the optional A2FOExtensions object ODF command
 `alwaysShowShields = 1`. The default is off. The renderer reads the effective
 ODF after ordinary includes and layer resolution, so an explicit zero in a
@@ -28,7 +30,7 @@ pixels.
 The shell uses the rendered model's scaled bounds, including their centre
 offset, with 12 percent padding on each half-axis. Without model bounds it
 uses the selection radius or a safe definition-radius fallback. Its quiet
-blue rim is an original shader, not Armada's Clairvoyance-link effect. These
+blue rim is an original shader, not a copy of any original game effect. These
 are explicit presentation approximations; native silhouette, colour and
 effect parity remain unmeasured. No game assets are bundled.
 

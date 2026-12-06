@@ -1,5 +1,7 @@
 # Single-player cheats
 
+Status: implemented (`crates/sta64/src/cheats/`); `canofwhoopass` and `levelup` still only explain what they lack.
+
 During a running match, press **Enter**, type the code exactly, then press **Enter** again.
 **Escape** cancels. Codes are case-sensitive; spaces are significant. Typing blocks selection,
 orders, camera movement, menu shortcuts and reveal shortcuts for that frame. The input is
@@ -77,9 +79,9 @@ existing host-only campaign outcome mechanism; they are not replayed as simulati
 STA64 currently has no interactive replay player to host this input.
 
 The resource-grant operation adds at simulation command application time, so repeated codes
-and a purchase in the same tick cannot replace each other's stock. Its new appended TeamOp
-variant requires wire protocol 15 (14 introduced mission switches); no snapshot
-layout changes. The earlier TeamOp tags remain unchanged.
+and a purchase in the same tick cannot replace each other's stock. Its appended TeamOp
+variant was a wire protocol bump when it was added (the protocol has moved on
+since; see `PROTOCOL_VERSION` in `sta_net`); the earlier TeamOp tags are unchanged.
 
 Rule evidence: cheat dispatch and resource constants read statically from the original engines;
 Fleet Operations debug behavior also described by the [official single-player cheat guide](https://guide.fleetops.net/guide/basics/singleplayer-cheats).

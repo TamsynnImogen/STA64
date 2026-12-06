@@ -1,5 +1,13 @@
 # Planet roles and ownership
 
+Status: the shared ownership subset (SIM-19), typed planet numerics (CON-37)
+and colonization (SIM-30, `crates/sta_sim/src/colony/`) are implemented; roles
+are `planet_role` in `sta_content`. Open: the items listed under "Not
+implemented" in the colonization section, multi-resource nodes, planetary
+shields and atmosphere, orbital links. The sections from "Original audit" on
+are the audit record and plan; their "proposed" and "not implemented"
+wording predates the code above and is superseded by it.
+
 ## Implemented shared ownership subset (SIM-19 completion)
 
 Typed `Background` and `Producer` planets retain their requested map/spawn
@@ -10,7 +18,7 @@ behaviour are unchanged; planets do not become stations or survival assets.
 
 Mining admission is independent: Background rejects Mine in Core and the client;
 Producer requires an explicit resource slot and retains the existing single-slot
-mining model. This fixes the absent-resource dilithium fallback on A1 Earth; it
+mining model. This fixes the absent-resource fallback on a stock A1 background planet; it
 does not claim complete native freighter/orbital or multi-resource semantics.
 Producer planets can use stationary build queues, rally and Stop through the
 shared implementation. Team cancels their queues with station payment rules.
@@ -68,7 +76,7 @@ heavy; case-insensitive; absent is unpopulated) is the typed
 `cfgPOP_SPARSE/LIGHT/MEDIUM/HEAVY` and `cfgPLANET_CIVILIAN_RATE_MODIFIER` are
 `Rules::population()` (all five present, else the colony rules are inactive;
 hashed). A colony ship is class `colony` whose first weapon's ordnance class is
-`ColonizerPod`; `partySize` (default 100) and `orbitRange` come from that
+the colonizer-pod class; `partySize` (default 100) and `orbitRange` come from that
 ordnance (`WeaponDef::colonize`), the interval is the launcher's `shotDelay`.
 The race's `crewAccumulationRate` is the existing crew rule.
 
@@ -93,8 +101,8 @@ people and leaves the hull alone (shield absorption comes first, not measured).
 `Edit::PlanetPopulation` (tag 46, mission `SetPlanetCivPop`) sets the people
 raw; STA64 restricts it to Producer planets.
 
-Not implemented: the Borg colonizing beam and its enemy-planet cleansing
-(`colonybm`, `cleansingWeaponIndex`; the order is rejected); moving the ship's
+Not implemented: one race's colonizing beam and its enemy-planet cleansing
+(the order is rejected); moving the ship's
 crew to the planet (planets have no crew pool); pod flight time and the landing
 spiral (pods land at once, the ship goes at the done tick: not measured); the
 AI's planet choice; the map-load rule for an owned unpopulated planet (a planet
@@ -105,10 +113,7 @@ with no row is not neutralised: not measured); `requiresTerraform` and
 ## Original audit and broader proposal
 
 Historical status: native/data audit and proposed integration sequence under SIM-19,
-issue #256. This document precedes any planet implementation. It neither lifts
-the current guards nor completes ownership, colonies or resource parity.
-Baseline: `14ce74217b90d3a588d48668ec6c337fb36ef93a`. Pending active-station
-accounting in PR #315 is independent; its reviewed source is preserved.
+issue #256. The audit was written before the planet work; it is kept as the record.
 
 ## Why the current classification is insufficient
 
@@ -118,30 +123,27 @@ The Team guard then refuses them, while the Mine command admits Resource
 targets and defaults an absent resource to dilithium. These are separate
 capabilities hidden behind one kind, rather than native planet semantics.
 
-Installed GOG A1 Earth (`mearth`) is a concrete counterexample. It loads as
+An installed A1 home planet is a concrete counterexample. It loads as
 `planet_obj`, with no resource metadata and zero hull. Its `unitName` admits
 it through `odf::kind_of` even though `planet_obj` is not in `UNIT_CLASSES`.
 Thus omission from that list does **not** mean this installed planet is absent
-from STA64. All 15 indexed A1 planet ODFs in this audit use `planet_obj` and
+from STA64. The indexed A1 planet ODFs in this audit all use `planet_obj` and
 have no resource or colonizability key.
 
-The original A2 mission planet `pb_clssh` is different: class `planet`, a
-`ResourcePlanetH` resource definition, `isColonizable = 1` and
-`requiresTerraform = 1`. Current resource-ODF resolution selects slot 2
-(metal), with the resource definition carrying 12000 metal and 16000
-biomatter. The historical slot-0 diagnostic in ownership research came from
-an older name-substring fallback, not missing resource metadata. A single
-resource slot does not represent this multi-resource definition in full.
+A stock A2 mission planet is different: class `planet`, a multi-resource
+definition, `isColonizable = 1` and `requiresTerraform = 1`. Current
+resource-ODF resolution selects one slot; a single resource slot does not
+represent such a definition in full. The historical slot-0 diagnostic in
+ownership research came from an older name-substring fallback, not missing
+resource metadata.
 
 A private, reproducible shared-engine probe loaded the actual A1/A2 content
-databases (352/655 definitions), left their planet definitions untouched,
-and appended only synthetic miner/dock actors. A map object with owner slot 1
-became neutral in both cases; scripted Team was rejected. Across 1200 ticks,
-each Mine order was accepted and delivered 300 units: dilithium from A1
-Earth's absent-resource fallback, metal from the A2 planet. An earlier
-120-tick observation saw no deliveries because it did not cover a full trip.
-The 1200-tick result proves current STA64 behaviour with these definitions
-and synthetic actors; it is not original-game execution or proof that a stock
+databases, left their planet definitions untouched, and appended only
+synthetic miner/dock actors. A map object with owner slot 1 became neutral in
+both cases; scripted Team was rejected. Over a full trip, each Mine order was
+accepted and delivered: the absent-resource fallback resource from the A1
+planet, the single selected resource from the A2 planet. The result proves
+the then-current STA64 behaviour with these definitions and synthetic actors; it is not original-game execution or proof that a stock
 legacy freighter should mine either target. Exact carried cargo was not
 observable through the public API.
 
@@ -155,7 +157,7 @@ independently. No game or original DLL was executed.
 
 | Native object | Established behaviour | Consequence for STA64 |
 |---|---|---|
-| A1 background planet | BackgroundObject/TerrainObject/GameObject constructor chain; its own table inherits ordinary GameObject team swap/set/clear. Constructor flags support live-object admission through the checked SetRealTeam wrapper. | Background planets cannot be rejected solely because they are non-colonizable or have zero hull. A universal Craft health test is unsuitable. |
+| A1 background planet | BackgroundObject/TerrainObject/GameObject constructor chain; its own table inherits ordinary GameObject team swap/set/clear. Constructor flags support live-object admission through the checked team-setter wrapper. | Background planets cannot be rejected solely because they are non-colonizable or have zero hull. A universal Craft health test is unsuitable. |
 | A2/FO background planet (`planet_obj`) | Distinct background class; its own table uses ordinary GameObject team callbacks. | Keep background identity separate from producer-backed planets and deposits. |
 | A2/FO planet (`planet`) | Producer-backed object; ClearTeam subtracts its class crew-capacity contribution before producer cleanup; SetTeam uses craft/base handling and adds the new contribution. | An owner assignment alone would omit accounting and cleanup. |
 | A2/FO colonization check | Separate eligibility predicate checks the class flag, team relation/neutral state and an existing colony-ship reference. The inspected Team dispatch/callbacks do not call that predicate. | `isColonizable = 0` disables that colonization path; it is not a general scripted-Team prohibition. |
@@ -166,14 +168,7 @@ This disproves treating the current neutral-resource guard as a universal
 native invariant. It does not authorize Team on every Resource entity or
 infer a complete mining, capture-victory, colony or orbital-station policy.
 
-Pinned image identities, SHA-256:
-
-| Image | Hash |
-|---|---|
-| GOG A1 `Armada.exe` | `1c37ee8e4a24380c950a91ce5a7f9f96c4fcf3d8ffc0cc7e58faec3835350be6` |
-| Stock A2 `Armada2.exe` | `9bbe99dc58792c7c297a720560e74da193a420c91ac3f9233445320b8b4ecfd6` |
-| A2 matching map | `3cf118fe348ca8e2dc3795dbdc68b1e624cab310cc3247cb5ec66b3f303a1606` |
-| FO `ArmadaL.exe` | `63bd645d82aec75cdd7ee3e3271fb67bb54f4ae1d1636a736b0db620bd997e36` |
+Image identities (hashes) are kept in the private research directory.
 
 Owned A2FOExtensions A1 compatibility code provides additional discovery
 leads, including non-planet victory assets. Its comments are not independent
@@ -201,7 +196,7 @@ substitute a fallback merely because a valid authored value is zero.
 
 Classification should follow verified class/profile semantics, with any
 STA64-specific authored override explicitly documented in its owning ODF or
-profile settings. No unit-name exception, Regula-specific path, inferred
+profile settings. No unit-name exception, per-map path, inferred
 gameplay constant from the viewer project, or hidden platform override is
 acceptable. Native STA64 content must retain its existing semantics unless
 its authors explicitly opt into a new role.

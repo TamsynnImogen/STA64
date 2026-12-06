@@ -1,6 +1,8 @@
 # A1 start locations (CON-28)
 
-This contract precedes implementation. Add pure format-side helpers to
+Status: implemented (`crates/sta_bzn/src/a1/starts.rs`; selected-map use in `sta_content`). Open as stated at the end: configuration-backed fallbacks for maps without a companion.
+
+Add pure format-side helpers to
 `sta_bzn::a1`; content conversion and client integration follow separately.
 The OpenSourced-Space-RTS audit exposed the A1 map gap, and the existing
 A2FOExtensions MDF reader supplied an additional format lead. Check gameplay
@@ -13,8 +15,8 @@ instruction-level notes are kept outside the repository.
 
 - The MDF reader reads `StartLocations`, accepting 2..8; a missing or
   out-of-range count falls back to eight. The MDF writer projects the first
-  `Camera_i` point to a 118-unit preview grid. Those integer coordinates lose
-  precision; the A2FO host adapter's inverse-117 policy is not an original A1
+  `Camera_i` point to a coarse preview grid. Those integer coordinates lose
+  precision; the A2FO host adapter's inverse-projection policy is not an original A1
   world-position rule.
 - A new game resolves a team's start through its exact `Camera_i` label and
   copies the first point's XYZ. Starting units can receive additional native
@@ -22,7 +24,7 @@ instruction-level notes are kept outside the repository.
   loadout algorithm.
 - The label lookup compares complete labels case-sensitively and returns the
   first matching path in retained order. A missing path uses a native fallback
-  with centre XZ and mean `SHIP_COMBAT_FLOOR`/`SHIP_COMBAT_CEILING` Y. These are
+  with centre XZ and mean the config's combat floor and ceiling Y. These are
   configuration values, not the map's vertical bounds. Do not substitute the
   map Y midpoint or silently invent this fallback in the format crate.
 
@@ -78,9 +80,9 @@ AOI behaviour, multiplayer protocol compatibility or full A1 gameplay.
 Synthetic tests cover the canonical count syntax and refusals, precise XYZ,
 case-sensitive/first-match labels, empty/missing/nonfinite paths, identical and
 off-map starts, count limits, deterministic ordering and no source mutation.
-An explicitly ignored opt-in corpus test reads all 49 installed A1 BZNs and
-28 MDF companions, resolves each announced start and verifies a known precise
-`2blue` point independently of MDF grid values. Hash original inputs before
+An explicitly ignored opt-in corpus test reads every installed A1 BZN and
+its MDF companion, resolves each announced start and verifies a known precise
+point independently of MDF grid values. Hash original inputs before
 and after; never commit game data or private binary excerpts.
 
 Run scoped BZN and relevant consumer tests, strict scoped Clippy, workspace
@@ -98,18 +100,18 @@ The helpers perform no companion lookup and change neither the parsed source
 nor `Map.start_locs`. The subsequent [selected-map seam](SELECTED_MAP_CONVERSION.md)
 connects them to content conversion and the client using explicit source identity.
 
-The BZN suite passed 26 tests with the installed corpus tests explicitly
-enabled. All 49 original A1 maps retain 17,595 objects; all 28 MDF companions
-have matching BZNs and resolve 113 starts. The `2blue` first point matches its
+The BZN suite passed with the installed corpus tests explicitly
+enabled. Every original A1 map retains its objects; every MDF companion
+has a matching BZN and resolves its starts. A checked first point matches its
 independently inspected binary32 XYZ payload exactly. The A2 control set still
-parses 72 maps with 34,695 objects and no declared-count mismatches.
+parses with no declared-count mismatches.
 
 Independent review found a corpus-test gap that could leave an orphan MDF
 unchecked; the explicit matching-stem assertion is now included. The six
 dedicated tests passed again after that correction. Strict BZN Clippy and an
 Android ARM64 BZN library check through cargo-ndk/NDK API 26 passed. The content
-and mission library suites reported 90 and 122 passes; their optional
-install-gated cases are not proof of installed mission execution. All 77
+and mission library suites passed; their optional
+install-gated cases are not proof of installed mission execution. The
 original BZN/MDF SHA-256 values remained unchanged.
 
 Workspace all-targets checking, formatting and diff checks passed. An offline
@@ -132,8 +134,8 @@ offered was not traced.
   endings keep the key from matching at line start and give eight (the strict
   reader accepted them); `%d` overflow is not measured.
 - `player_start_positions_with_fallback`: a team with no `Camera_i` path starts
-  at the map's centre XZ and the mean of `SHIP_COMBAT_FLOOR` and
-  `SHIP_COMBAT_CEILING` (read from `RTS_CFG.h`; without both keys a missing
+  at the map's centre XZ and the mean of the combat floor and
+  ceiling (read from `RTS_CFG.h`; without both keys a missing
   path still rejects the result). A present but empty or non-finite path
   still rejects the result: native behaviour there is not measured.
 - Content conversion uses the native count only. STA64's own choice (not a
@@ -143,8 +145,8 @@ offered was not traced.
   seats, because it would stack them on the map centre and what the original
   setup screen and spawn path do with such seats was not traced. The fallback
   helper stays available in `sta_bzn`. A map with no companion keeps no starts
-  (not measured; native lists appear to enumerate `.mdf` files). All 28 stock
-  companions give the same 113 starts as before. The done-when item for maps
+  (not measured; native lists appear to enumerate `.mdf` files). All stock
+  companions give the same starts as before. The done-when item for maps
   without a companion and for extra seats stays open: not measured.
 - Leading blanks before the key: the native comparison is at line start, so
   ` StartLocations = 4` gives eight; this follows the static reading and was

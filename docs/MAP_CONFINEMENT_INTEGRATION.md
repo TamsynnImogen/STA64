@@ -1,8 +1,19 @@
-# Map confinement integration contract (SIM-22, proposed)
+# Map confinement integration contract (SIM-22, implemented)
 
-This is the next-stage design after the pure geometry prerequisite in #289,
-now merged in main `3896abd`. It is not an implementation or a claim that
-Blockade works. Keep the parent #287 open, and deliver the complete shared
+Status: **implemented** (SIM-22). Map confinement is enforced in the shared
+simulation: geometry in `crates/sta_sim/src/boundary.rs`, per-actor flag state
+and policy in `boundary/state.rs`, the privileged `Edit::ForceOntoMap`
+command, movement, kinematics and avoidance hooks in `movement.rs`,
+`kinematics.rs` and `avoid.rs`, a saved boundary record in the snapshot and a
+digest term; content rules (`STA64_mapConfinement*` ODF keys, class-family
+tables) in `crates/sta_content/src/confinement.rs`; and the Lua side
+(`Entity.forceOntoMap`, the `SetForceOntoMap` control) in `crates/sta_mission/src/api`.
+Confinement stays off for native definitions unless authored. The text below is
+the audit record and the contracts it was built to; where it says "proposed",
+"not implemented" or names a snapshot version, the code has moved on (the
+snapshot format number is now `snapshot::FORMAT_VERSION`).
+
+This is the design that followed the pure geometry prerequisite in #289 (merged); the contract was implemented as the core seam and then the Lua adapter. Keep the parent #287 open, and deliver the complete shared
 simulation seam before a separate LUA-05 adapter. Desktop and Android consume
 the same rules, state, commands and deterministic geometry. The December 2026
 desktop alpha remains the immediate priority.
@@ -15,9 +26,9 @@ static bodies, named A2 symbols, independent same-image runtime RTTI and direct
 virtual-method targets; it does not establish arbitrary hook admission or
 complete live-game parity.
 
-The A2 audit pairs 32 canonical runtime constructors with their actual primary
-tables and class identities. Independent A1 and FO runtime tables cover 25 and
-32 canonical actor types respectively. Null-factory upgrade/planet-shield types
+The A2 audit paired the canonical runtime constructors with their primary
+tables and class identities; independent A1 and FO runtime tables cover their
+canonical actor types. Null-factory upgrade/planet-shield types
 and unresolved class aliases are not inferred to be ordinary actors.
 
 The ordinary GameObject origin/update methods consume the confinement flag.
@@ -39,26 +50,15 @@ Use a content-side classification with these represented behaviours:
 | Unresolved legacy class/factory | Diagnose unsupported policy; do not guess a native dispatch path | No newly invented enforcement |
 
 Class identity must come from the resolved definition, not model names, unit
-names, player ownership or current Core actor kind. In particular, `planet`
-and `planet_obj` are different families. Use these bounded canonical tables,
+names, player ownership or current Core actor kind. In particular, a planet-class unit and a background planet object are different families. Use these bounded canonical tables,
 with case normalization supplied by ClassLabel:
 
-- A1 Craft: `constructionrig`, `craft`, `freighter`, `hover`, `mining`, `pod`,
-  `producer`, `research`, `scavenger`, `sensor`, `shipyard`, `starbase`, `wingman`.
-- A2/FO Craft: `cargo_ship`, `colony`, `constructionrig`, `craft`, `evolver`,
-  `freighter`, `minearray`, `mining`, `p_mining`, `planet`, `pod`, `producer`,
-  `repairship`, `research`, `scavenger`, `sensor`, `shipyard`, `starbase`,
-  `trading_station`.
-- A1/A2/FO plain GameObject: `constplaceholder`.
-- A1 Terrain: `areaeffect_obj`, `asteroidfield`, `background_obj`,
-  `blackhole_obj`, `i76building`, `ionstorm_obj`, `nebula_obj`, `planet_obj`,
-  `scrap`, `u_ball_obj`, `wormhole_obj`.
-- A2/FO Terrain: the preceding terrain list plus `latinum`.
+The exact class-label tables per profile (Craft family, plain GameObject, Terrain family) live in `crates/sta_content/src/confinement.rs`, where the code needs them; they are not repeated here. A2/FO Terrain is the A1 Terrain list plus one resource class.
 
 Native authored capability uses the represented STA64 actor's shared geometry;
 it does not pretend that an arbitrary Native class has a legacy runtime type.
-Do not silently classify `buildyard`, `fighter`, `moon`, `asteroid`, upgrade
-factories or other unresolved legacy names from Core kind fallbacks.
+Do not silently classify unresolved legacy class labels (upgrade
+factories and others) from Core kind fallbacks.
 
 ## Initialization and lifecycle
 
@@ -245,8 +245,7 @@ explicit format/legacy-body decision; the framing fix does not authorize it.
 
 ## Source scope and acceptance gates
 
-No source freeze or implementation is declared by this document. Proposed
-paths are the boundary module/state/tests, narrow lib/spawn/movement/avoid
+The source scope below was the proposal; it is now merged. The paths were the boundary module/state/tests, narrow lib/spawn/movement/avoid
 hooks, command append and snapshot/replay tests; typed content rules, UnitDef,
 unit parsing and content hashing. Keep UI, rendering, audio, race/loadout,
 multiplayer transport and Lua adapter source outside this stage.
@@ -261,7 +260,5 @@ override/inherited-zero/invalid diagnostics, atomic rejection, hashes, snapshots
 replays and old Native continuation. Run shared consumers, strict scoped Clippy,
 workspace and full platform CI; build an actual ARM64 APK separately.
 
-Only after the integrated core seam merges should LUA-05 expose the setter and
-rerun the long Blockade probe. Preserve Invasion's separate ownership failure
-and all other diagnostics. Full campaigns, native runtime and Waydroid/device
+LUA-05 exposed the setter after the integrated core seam merged. Other diagnostics stay visible. Full campaigns, native runtime and Waydroid/device
 acceptance remain separate checks.
