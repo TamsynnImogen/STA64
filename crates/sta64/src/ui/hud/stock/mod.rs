@@ -172,6 +172,9 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         return buttons;
     }
     let selected = feed.selected_units();
+    // The Move button is a shared fallback: the stock bar has it only where the install's own command list
+    // names it (read from data; the stock lists do not, a move is the right-click order).
+    buttons.retain(|b| b.act != Act::Target(TargetMode::Move) || native.offers("move"));
     // The stock repair and decommission commands are immediate. A mod can
     // give either one a target, in which case it keeps the shared map picker.
     buttons.retain(|button| !matches!(button.act, Act::Target(TargetMode::Repair | TargetMode::Decommission))
@@ -331,6 +334,11 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     // preferred position then shared action order; native qsort ties are unspecified.
     buttons.sort_by_key(|b| {
         let meta = metadata(native, &b.act);
+        if meta.is_none()
+            && let Some(key) = menu_opener_key(native, &b.act)
+        {
+            return key;
+        }
         let rank = meta.map_or(9, |m| command_rank(&m.command));
         let position = meta
             .and_then(|m| m.preferred)
@@ -352,6 +360,19 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         });
     }
     buttons
+}
+
+/// Sort key of a menu opener on the stock bar: the orders menu follows the immediate commands and precedes
+/// Transport, the formations opener and any other menu follow Transport, ahead of the special weapons.
+/// INTERIM (not measured; the stock order seen in a playtest of the Roots profile, stated by the user):
+/// no rule from the install's data is known that gives this order.
+fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(u8, (usize, usize))> {
+    match act {
+        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((5, (usize::MAX, 0))),
+        Act::OpenNativeMenu(id) => Some((7, (1, *id as usize))),
+        Act::OpenFormations => Some((7, (0, 0))),
+        _ => None,
+    }
 }
 
 /// Twice the native static command priority (read from the stock A2 command-name

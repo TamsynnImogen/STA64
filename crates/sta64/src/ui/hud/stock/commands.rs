@@ -13,6 +13,8 @@ pub struct NativeCommands {
     pub commands: BTreeMap<String, NativeCommand>,
     /// Menu names, in stable lower-case order (and therefore stable IDs).
     pub groups: Vec<String>,
+    /// The ODF stems the install's own command list (`allcommands`) names; `None` when it has no such list.
+    pub listed: Option<BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -122,8 +124,10 @@ impl NativeCommands {
             if a2_first { Odf::load_layered_first(name, fetch) } else { Odf::load_layered(name, fetch) }.ok()
         };
         let mut names = Vec::new();
+        let mut listed = None;
         if let Some(all) = resolve("allcommands.odf") {
             names.extend(all.get_strs("commandNames").into_iter().map(str::to_owned));
+            listed = Some(names.iter().map(|name| odf_stem(name)).collect());
         } else {
             warn!("stock HUD: allcommands.odf is missing; using available command ODFs");
         }
@@ -176,7 +180,14 @@ impl NativeCommands {
         Self {
             commands,
             groups: groups.into_iter().collect(),
+            listed,
         }
+    }
+
+    /// Whether the install's own command list gives `stem` a place on the bar. An install with no list
+    /// (or a profile that has no command ODFs) leaves every shared command to the HUD model.
+    pub fn offers(&self, stem: &str) -> bool {
+        self.listed.as_ref().is_none_or(|listed| listed.contains(&odf_stem(stem)))
     }
 
     /// Find by file stem or authored commandName, case insensitively.
