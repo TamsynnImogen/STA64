@@ -41,14 +41,14 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    /// Shared mining admission. Background planets have no resource interface;
-    /// producer planets require an explicitly resolved resource. Other nodes
-    /// retain their existing SIM-18 policy.
+    /// Shared mining admission. Scenery can use the same classes as harvestable
+    /// nebulae and asteroids. Those two classes need a resource definition.
     pub fn mineable_def(def: &UnitDef) -> bool {
         Self::of_def(def) == Self::Resource
             && match def.planet_role {
                 Some(sta_content::PlanetRole::Background) => false,
                 Some(sta_content::PlanetRole::Producer) => def.resource.is_some(),
+                None if matches!(def.class.0.as_str(), "asteroid" | "latinum") => def.resource.is_some(),
                 None => true,
                 _ => false,
             }

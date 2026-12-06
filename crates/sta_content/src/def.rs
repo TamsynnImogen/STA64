@@ -614,6 +614,9 @@ pub struct UnitDef {
     pub miner_off: bool,
     /// Hold size (`maxdilithium`); zero: not set, the consumer's default.
     pub max_dilithium: Fixed,
+    /// Authored hold limits on Armada II freighters, including Fleet Operations' tritanium.
+    pub max_latinum: Option<Fixed>,
+    pub max_metal: Option<Fixed>,
     /// Armada II Collector hold capacity for extracted biomatter.
     pub max_biomatter: Option<Fixed>,
     /// Units mined per second (`miningRate`); zero: not set.
@@ -927,6 +930,8 @@ impl UnitDef {
             miner: false,
             miner_off: false,
             max_dilithium: Fixed::ZERO,
+            max_latinum: None,
+            max_metal: None,
             max_biomatter: None,
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,

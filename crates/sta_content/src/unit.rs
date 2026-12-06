@@ -347,7 +347,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         d.hardpoints.push(Hardpoint { weapon: DefRef::new(weapon), node, arc });
     }
 
-    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS).map(|s| r.fixed(&crate::resources::cost_key(s))).collect();
+    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS)
+        .map(|slot| r.fixed(&crate::resources::odf_key(odf, slot, "", "Cost")))
+        .collect();
     while cost.last() == Some(&Fixed::ZERO) {
         cost.pop();
     }
@@ -416,8 +418,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.miner_off = miner_key == Some(0.0);
     d.max_dilithium = r.fixed("maxdilithium");
     if profile.is_armada2() {
-        let capacity = r.fixed("maxBiomatter");
-        d.max_biomatter = (capacity > Fixed::ZERO).then_some(capacity);
+        let mut capacity = |slot| {
+            let value = r.fixed(&crate::resources::odf_key(odf, slot, "max", ""));
+            (value > Fixed::ZERO).then_some(value)
+        };
+        d.max_latinum = capacity(crate::resources::LATINUM);
+        d.max_metal = capacity(crate::resources::METAL);
+        d.max_biomatter = capacity(crate::resources::BIOMATTER);
     }
     d.mining_rate = r.fixed("miningRate");
     d.transfer_rate = r.fixed("dilithiumTransferRate");

@@ -372,8 +372,13 @@ impl Races {
                         let amount = compat?[index];
                         Some(if mode == "lots" { (3 * amount + 1) / 2 } else { amount })
                     };
-                    let stock = |mode: &str, k: &str, fallback: Option<usize>| {
-                        let key = format!("{mode}{k}");
+                    let stock = |mode: &str, slot: usize| {
+                        let key = crate::resources::odf_key(&o, slot, mode, "");
+                        let fallback = match slot {
+                            crate::resources::DILITHIUM => Some(1),
+                            crate::resources::METAL => Some(2),
+                            _ => None,
+                        };
                         o.i64(&key).or_else(|| grant(mode, &key, fallback?)).unwrap_or(0).max(0)
                     };
                     let mut crew = |mode: &str| {
@@ -504,18 +509,8 @@ impl Races {
                             .collect(),
                         standard_units: numbered(&o, "standardunits"),
                         minimal_units: numbered(&o, "minimalunits"),
-                        stock: [
-                            stock("normal", "dilithium", Some(1)),
-                            stock("normal", "latinum", None),
-                            stock("normal", "metal", Some(2)),
-                            stock("normal", "biomatter", None),
-                        ],
-                        lots_stock: [
-                            stock("lots", "dilithium", Some(1)),
-                            stock("lots", "latinum", None),
-                            stock("lots", "metal", Some(2)),
-                            stock("lots", "biomatter", None),
-                        ],
+                        stock: std::array::from_fn(|slot| stock("normal", slot)),
+                        lots_stock: std::array::from_fn(|slot| stock("lots", slot)),
                         normal_crew,
                         lots_crew,
                     });

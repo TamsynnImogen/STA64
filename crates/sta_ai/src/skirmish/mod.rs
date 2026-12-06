@@ -164,7 +164,7 @@ impl SkirmishConfig {
             .filter(|o| {
                 db.key(&o.odf)
                     .and_then(|k| db.unit(k))
-                    .is_some_and(|d| EntityKind::of_def(d) == EntityKind::Resource && !d.fleet_policy.ignore_interface)
+                    .is_some_and(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
             })
             .map(|o| o.pos)
             .collect();
@@ -628,7 +628,7 @@ impl SkirmishController {
                 }
             } else if view.player(u.owner).is_none() {
                 // Neutral: a mining node, once somebody's sensors reach it.
-                if let Some(d) = db.unit(u.def).filter(|d| EntityKind::of_def(d) == EntityKind::Resource && !d.fleet_policy.ignore_interface) {
+                if let Some(d) = db.unit(u.def).filter(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface) {
                     let res = if d.class.0 == "latinum" { 1 } else { d.resource.unwrap_or(0) };
                     self.nodes.insert(u.id, (u.pos, res));
                 }

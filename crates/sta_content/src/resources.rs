@@ -48,12 +48,24 @@ pub fn amount_key(slot: usize) -> String {
     format!("amt{}", KEYS[slot])
 }
 
+/// Early Fleet Operations writes `tritan` for the latinum slot and `supply`
+/// for the biomatter slot. Prefer the stock spelling when a file has both.
+pub(crate) fn odf_key(odf: &Odf, slot: usize, prefix: &str, suffix: &str) -> String {
+    let canonical = format!("{prefix}{}{suffix}", KEYS[slot]);
+    if odf.raw(&canonical).is_some() { return canonical; }
+    match slot {
+        LATINUM => format!("{prefix}tritan{suffix}"),
+        BIOMATTER => format!("{prefix}supply{suffix}"),
+        _ => canonical,
+    }
+}
+
 /// The slot a resource node's ODF fills: the first slot (in id order) whose
 /// `amt<slot>` is positive. Fleet Operations 4.0's tritanium moon holds
 /// `amtlatinum` and `amtbiomatter`, Roots' holds `amtmetal` and
 /// `amtbiomatter`, a dilithium moon `amtdilithium` and `amtbiomatter`.
 pub fn node_slot(odf: &Odf) -> Option<usize> {
-    (0..SLOTS).find(|&s| odf.f32(&amount_key(s)).is_some_and(|v| v > 0.0))
+    (0..SLOTS).find(|&s| odf.f32(&odf_key(odf, s, "amt", "")).is_some_and(|v| v > 0.0))
 }
 
 /// Whether an Armada I ODF is a resource moon. Armada I marks none with a `resource` key or an
@@ -136,6 +148,7 @@ impl ResourceModel {
     /// (`None` here, so the caller chooses).
     pub fn slot_of_text(&self, text: &str) -> Option<usize> {
         let t = text.to_ascii_lowercase();
+        if t == "tritan" { return Some(LATINUM); }
         let has = |w: &str| !w.is_empty() && t.contains(&w.to_ascii_lowercase());
         // The game's own words first: on Fleet Operations "tritanium" is the latinum slot.
         for s in [LATINUM, METAL, BIOMATTER, DILITHIUM] {

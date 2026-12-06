@@ -650,15 +650,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         if def.receives_freight() {
-            const KEYS: [&str; 4] = ["dilithiumTransferRate", "latinumTransferRate", "metalTransferRate", "biomatterTransferRate"];
-            let mut rates = KEYS.map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
+            let keys: [_; crate::resources::SLOTS] = std::array::from_fn(|slot| crate::resources::odf_key(odf, slot, "", "TransferRate"));
+            let mut rates = keys.each_ref().map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
             // Armada I has just the dilithium bank.
             if profile == Profile::Sta1Classic && rates[0].is_none() {
                 rates[0] = Some(Fixed::from_int(15));
             }
             // A Native definition without transfer keys retains its default
             // rates, including the synthetic pack shared with fake::db().
-            if profile != Profile::Native || KEYS.iter().any(|key| odf.raw(key).is_some()) {
+            if profile != Profile::Native || keys.iter().any(|key| odf.raw(key).is_some()) {
                 def.freight_transfer = Some(rates.map(|rate| rate.unwrap_or(Fixed::ZERO)));
             }
         }
@@ -833,6 +833,31 @@ mod tests {
         assert_eq!(station.free_unit.as_deref(), Some("freighter"));
         assert_eq!(station.station_mining.unwrap().multiplier, None);
         assert_eq!(station.station_mining.unwrap().can_handle, Some([false, false, true, false]));
+    }
+
+    #[test]
+    fn early_fleet_operations_resource_keys_reach_the_same_stock_slots() {
+        let files = [
+            ("races.odf", "race0 = \"test\"\n"),
+            ("test.odf", "name = \"test\"\nnormalTritan = 2\nnormalSupply = 4\nlotsTritan = 6\nlotsSupply = 9\n"),
+            ("miner.odf", "classLabel = \"freighter\"\ntritanCost = 13\nsupplyCost = 3\nmaxTritan = 40\n"),
+            ("dock.odf", "classLabel = \"mining\"\nfreighterName = \"miner\"\nresourcesCanHandle = \"tritan\"\ntritanTransferRate = 30\n"),
+            ("moon.odf", "classLabel = \"scrap\"\nresource = \"deposit\"\n"),
+            ("deposit.odf", "amtTritan = 1200\nisInfinite = 1\n"),
+        ];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
+        let (db, _) = load_with(Profile::Sta2Classic, &Overrides::default(), &["miner".into(), "dock".into(), "moon".into()], &mut { read }).unwrap();
+        let (races, _) = crate::Races::load_with_profile(Profile::Sta2Classic, &mut { read });
+        let race = races.get("test").unwrap();
+        assert_eq!(race.stock, [0, 2, 0, 4]);
+        assert_eq!(race.lots_stock, [0, 6, 0, 9]);
+        let def = |name| db.unit(db.key(name).unwrap()).unwrap();
+        assert_eq!(def("miner").build.cost, [0, 13, 0, 3].map(Fixed::from_int));
+        assert_eq!(def("miner").max_latinum, Some(Fixed::from_int(40)));
+        assert_eq!(def("dock").freight_transfer, Some([0, 30, 0, 0].map(Fixed::from_int)));
+        assert_eq!(def("dock").station_mining.unwrap().can_handle, Some([false, true, false, false]));
+        assert_eq!(def("moon").resource, Some(1));
+        assert_eq!(def("moon").node_income.unwrap().amounts[1], Some(Fixed::from_int(1200)));
     }
 
     #[test]

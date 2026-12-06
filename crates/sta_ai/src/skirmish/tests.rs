@@ -227,6 +227,32 @@ fn config_reads_the_map() {
 }
 
 #[test]
+fn asteroid_scenery_is_not_a_mining_destination() {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in fake.units() { builder = builder.unit(unit.clone()); }
+    // Roots builds asteroid-belt scenery on the latinum nebula class.
+    let scenery = sta_content::UnitDef::new("fx_scenery", "latinum");
+    let mut ore = sta_content::UnitDef::new("fx_ore", "asteroid");
+    ore.resource = Some(2);
+    assert!(!EntityKind::mineable_def(&scenery));
+    assert!(EntityKind::mineable_def(&ore));
+    let mut s = setup(1, builder.unit(scenery).unit(ore).build().unwrap());
+    let map = Arc::make_mut(&mut s.map);
+    let placed = |odf: &str, x: i32| sta_content::MapObject {
+        odf: odf.into(), owner: None,
+        pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+        heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    };
+    let ore_at = placed("fx_ore", 2_000);
+    map.objects.extend([placed("fx_scenery", 1_000), ore_at.clone()]);
+    let config = SkirmishConfig::from_setup(&s, P0).unwrap();
+    assert_eq!(config.nodes.len(), 2, "the original moon and the ore asteroid");
+    assert!(config.nodes.contains(&ore_at.pos));
+}
+
+#[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();
     let mut rig = sta_content::UnitDef::new("fx_rig", "craft");

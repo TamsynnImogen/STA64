@@ -18,7 +18,8 @@
 //!   ODF `resource` key, which content resolves to a slot when it loads: the
 //!   `amt<slot>` of the resource ODF (Fleet Operations 4.0's tritanium moon
 //!   holds `amtlatinum`, so it fills the slot the game calls Tritanium), else
-//!   the game's word for the slot in the text, else dilithium. Nodes hold [`RICHNESS`] (a planet: its data's `amt<slot>`, CON-51) and run dry.
+//!   the game's word for the slot in the text, else dilithium. A node begins
+//!   with its authored `amt<slot>`, or [`RICHNESS`] when it has no amount.
 //!   Typed Background planets reject mining; typed Producer planets need an
 //!   explicit resource slot. This does not implement orbital/multi-resource mining.
 //! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the surface gap
@@ -150,13 +151,10 @@ fn node_resource(db: &ContentDb, def: ContentKey) -> u8 {
     d.resource.unwrap_or(0)
 }
 
-/// What a fresh node holds (CON-51): a planet follows its resource node's `amt<slot>` for the slot
-/// it gives, when the data names one (an Armada II family planet); every other node, and a planet
-/// without the key, holds [`RICHNESS`] as before. A node with `infinite` never falls: it is
-/// not reduced.
+/// What a fresh node holds. The Armada II family reads `amt<slot>` from the
+/// node's resource definition. A node marked infinite never falls.
 fn start_amount(db: &ContentDb, def: ContentKey) -> Fixed {
     db.unit(def)
-        .filter(|d| d.class.0 == "planet")
         .and_then(|d| d.node_income)
         .and_then(|n| n.amounts[usize::from(node_resource(db, def)).min(RESOURCES - 1)])
         .unwrap_or(Fixed::from_int(RICHNESS))
@@ -299,10 +297,13 @@ pub struct EconomyRec {
 }
 
 pub(super) fn capacity_for(db: &ContentDb, def: ContentKey, resource: u8, default: Fixed) -> Fixed {
-    if usize::from(resource) == sta_content::resources::BIOMATTER {
-        return db.unit(def).and_then(|d| d.max_biomatter).unwrap_or(default);
-    }
-    default
+    use sta_content::resources::{BIOMATTER, LATINUM, METAL};
+    db.unit(def).and_then(|d| match usize::from(resource) {
+        LATINUM => d.max_latinum,
+        METAL => d.max_metal,
+        BIOMATTER => d.max_biomatter,
+        _ => None,
+    }).unwrap_or(default)
 }
 
 impl Economy {
@@ -568,6 +569,7 @@ impl Economy {
                 self.docks.remove(id);
                 continue;
             };
+            let capacity = capacity_for(db, def, m.res, cfg.capacity);
             let node_def = units.get(m.node).map_or(def, |n| n.def);
             let node_pos = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)).map(|n| n.pos);
@@ -621,7 +623,7 @@ impl Economy {
                             .get(m.node)
                             .copied()
                             .unwrap_or_else(|| start_amount(db, node_def));
-                        if m.cargo >= cfg.capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
+                        if m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
                         {
                             m.phase = Phase::ToDock;
                             break;
@@ -635,14 +637,14 @@ impl Economy {
                         // executable, static). A node with data for only one of the two depletes as before.
                         let trickle = planet_trickle(db, node_def).filter(|(floor, _)| left <= *floor && !is_infinite(db, node_def));
                         let rate = trickle.map_or(cfg.rate, |(_, fraction)| cfg.rate * fraction);
-                        let take = rate.min(cfg.capacity - m.cargo).min(if trickle.is_some() || is_infinite(db, node_def) { cfg.capacity } else { left });
+                        let take = rate.min(capacity - m.cargo).min(if trickle.is_some() || is_infinite(db, node_def) { capacity } else { left });
                         m.cargo = m.cargo + take;
                         if !is_infinite(db, node_def) && trickle.is_none() {
                             // Taking a planet's node below its trickle amount leaves it at the amount.
                             let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);
                             self.nodes.insert(m.node, (left - take).max(floor));
                         }
-                        if m.cargo >= cfg.capacity {
+                        if m.cargo >= capacity {
                             m.phase = Phase::ToDock;
                         }
                         break;
