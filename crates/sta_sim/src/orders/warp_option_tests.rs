@@ -275,9 +275,8 @@ fn a_replay_records_the_option_and_plays_back_from_supported_formats() {
     wrong.options.allow_warp = true;
     assert!(wrong.play(Arc::clone(&db)).is_err());
 
-    let mut old = bytes.clone();
     let previous = crate::replay::PRE_MISSION_REPLIES_FORMAT;
-    old[4..6].copy_from_slice(&previous.to_le_bytes());
+    let mut old = crate::replay::encode_legacy(off, previous);
     assert_eq!(Replay::decode(&old).unwrap().play(Arc::clone(&db)).unwrap().digest(), back.play(Arc::clone(&db)).unwrap().digest());
 
     let refused = previous - 1;

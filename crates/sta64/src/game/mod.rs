@@ -289,6 +289,10 @@ pub enum Verdict {
 /// left and at least one seat has been eliminated (SIM-13's rule). `me`'s team
 /// wins when it is the one left.
 pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
+    let mine = view.players.iter().find(|p| p.id == me)?;
+    if let Some(winners) = view.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref()) {
+        return Some(if winners.contains(&me) { Verdict::Victory } else { Verdict::Defeat });
+    }
     if !view.players.iter().any(|p| p.eliminated) {
         return None;
     }
@@ -298,7 +302,6 @@ pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
     if alive.len() > 1 {
         return None;
     }
-    let mine = view.players.iter().find(|p| p.id == me)?;
     Some(if mine.eliminated { Verdict::Defeat } else { Verdict::Victory })
 }
 
@@ -333,9 +336,12 @@ pub(crate) fn outcome(
     }
     *shown = now;
     let Some(v) = now else { return };
-    let (title, line, severity) = match v {
-        Verdict::Victory => ("VICTORY", "All enemy forces are destroyed.", Severity::Good),
-        Verdict::Defeat => ("DEFEAT", "Your forces are destroyed.", Severity::Bad),
+    let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
+    let (title, line, severity) = match (v, collected) {
+        (Verdict::Victory, true) => ("VICTORY", "Your team reached the Latinum goal.", Severity::Good),
+        (Verdict::Defeat, true) => ("DEFEAT", "The opposing team reached the Latinum goal.", Severity::Bad),
+        (Verdict::Victory, false) => ("VICTORY", "All enemy forces are destroyed.", Severity::Good),
+        (Verdict::Defeat, false) => ("DEFEAT", "Your forces are destroyed.", Severity::Bad),
     };
     info!("skirmish over at tick {}: {title} ({line})", link.curr().tick);
     notices.write(Notice::new(severity, format!("{title}: {line}")));

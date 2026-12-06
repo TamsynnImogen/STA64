@@ -337,7 +337,7 @@ fn check_seats(seats: &[SeatRec], local: Option<PlayerId>) -> Result<(), SaveErr
 /// A mismatch refuses, so a forged header cannot leave a computer seat
 /// without its controller or give the rebuilt replay another setup than the
 /// game's.
-fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<(), SaveError> {
+fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef) -> Result<(), SaveError> {
     let bad = |why: &str| Err(SaveError::Invalid(format!("the recorded setup is not the game's: {why}")));
     let mut theirs: Vec<(PlayerId, sta_core::TeamId)> = seats.iter().map(|s| (s.id, s.team)).collect();
     theirs.sort();
@@ -366,6 +366,14 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions) -> Result<()
     let warp_off = !options.allow_warp && sim.content.as_deref().is_some_and(GameOptions::warp_option_counts);
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
+    }
+    let goal = match map.objective {
+        sta_content::MapObjective::CollectLatinum { goal }
+            if goal > sta_core::Fixed::ZERO && sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(goal),
+        _ => None,
+    };
+    if goal != sim.collect_latinum.as_ref().map(|mode| mode.goal) {
+        return bad("the map's Latinum goal differs");
     }
     Ok(())
 }
@@ -426,7 +434,7 @@ pub fn save(
     if replay.end_tick != sim.tick {
         return Err(SaveError::Invalid(format!("the journal ends at tick {}, the sim is at tick {}", replay.end_tick, sim.tick)));
     }
-    cross_check(sim, &replay.players, &replay.options)?;
+    cross_check(sim, &replay.players, &replay.options, &replay.map)?;
     check_in_flight(&replay.players, info.kind, in_flight)?;
     let mut records = Vec::new();
     if info.kind == GameKind::Mission {
@@ -577,7 +585,7 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
     if sim.tick != header.tick {
         return Err(SaveError::Damaged("the header's tick is not the snapshot's".into()));
     }
-    cross_check(&sim, &header.seats, &header.options)?;
+    cross_check(&sim, &header.seats, &header.options, &map.map)?;
     let (commands, digests) = decode_journal(sections.journal, header.tick)?;
     let in_flight = decode_in_flight(sections.in_flight, &header)?;
     let (controllers, rest) = take_vec::<SeatController>(sections.controllers, MAX_SEATS as u64, "controller records")?;

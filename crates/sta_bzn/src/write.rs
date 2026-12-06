@@ -206,6 +206,14 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
     r.vec3(map.size);
 
     if !map.start_locs.is_empty() {
+        if let Some(goal) = map.latinum_goal {
+            for _ in 0..3 {
+                r.rec(1, &[0]);
+            }
+            r.f32(0.0);
+            r.f32(goal);
+            r.i32(0);
+        }
         r.i32(map.start_count);
         for s in &map.start_locs {
             r.vec3(s.pos);
@@ -368,6 +376,9 @@ fn text(map: &Map) -> Result<String, WriteError> {
     }
     text_vec3(&mut out, "MPDMinExtent", map.min_extent);
     text_vec3(&mut out, "MPDSize", map.size);
+    if let Some(goal) = map.latinum_goal {
+        out.push_str(&format!("MPDLatCollect [1] =\r\n{goal}\r\n"));
+    }
     out.push_str(&format!("MPDStLoc [1] =\r\n{}\r\n", map.start_count));
     for s in &map.start_locs {
         text_start(&mut out, s);
@@ -514,6 +525,7 @@ mod tests {
             starfield_odf: "ststars.odf".into(),
             tech_tree_file: "borg.tt".into(),
             race: "borg".into(),
+            latinum_goal: None,
             start_count: 2,
             team_colours: Vec::new(),
             start_locs: vec![
@@ -561,6 +573,18 @@ mod tests {
                 crate::MapPath { label: String::new(), points: Vec::new(), path_type: 0, belt_speed: 0.5, nebula_type: -1 },
             ],
             a1: None,
+        }
+    }
+
+    #[test]
+    fn the_latinum_goal_survives_binary_and_text_round_trips() {
+        for binary in [true, false] {
+            let mut original = sample(binary);
+            original.mission_type = "mp-collect_latinum".into();
+            original.latinum_goal = Some(12_345.5);
+            let parsed = crate::parse(&write(&original).unwrap()).unwrap();
+            assert_eq!(parsed.latinum_goal, original.latinum_goal);
+            assert_eq!(parsed.start_locs, original.start_locs);
         }
     }
 
@@ -723,6 +747,7 @@ mod tests {
             starfield_odf,
             tech_tree_file,
             race,
+            latinum_goal,
             start_count,
             start_locs,
             a1

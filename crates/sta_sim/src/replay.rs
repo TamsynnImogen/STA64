@@ -67,7 +67,9 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// refused, not migrated.
 /// Format 17 adds Stand Down and the alpha stock and Fleet Ops 4 combat rules.
 /// Format 18 records player answers to mission presentation and scripted wormhole exits.
-pub const FORMAT_VERSION: u16 = 18;
+/// Format 19 stores the authored win condition in the embedded map.
+pub const FORMAT_VERSION: u16 = 19;
+const PRE_MAP_OBJECTIVE_FORMAT: u16 = 18;
 pub(crate) const PRE_MISSION_REPLIES_FORMAT: u16 = 17;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
@@ -223,6 +225,61 @@ pub struct Replay {
     pub end_tick: Tick,
 }
 
+// Formats 17 and 18 used the same wire body without the map's objective.
+#[derive(Serialize, Deserialize)]
+struct LegacyMap {
+    name: String,
+    label: Option<String>,
+    mission: Option<String>,
+    bounds: (sta_core::Vec3, sta_core::Vec3),
+    starts: Vec<sta_content::StartPos>,
+    objects: Vec<sta_content::MapObject>,
+    regions: Vec<sta_content::Region>,
+    scenery: sta_content::Scenery,
+    wormhole_links: Vec<sta_content::WormholeLink>,
+    region_labels: Vec<sta_content::RegionLabel>,
+    belt_paths: Vec<sta_content::BeltPath>,
+    belts: Vec<sta_content::AsteroidBelt>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LegacyReplay {
+    seam_rev: u32,
+    content_hash: u64,
+    lineage: String,
+    packs: Vec<String>,
+    peers: Vec<PeerRec>,
+    seed: u64,
+    map: LegacyMap,
+    players: Vec<SeatRec>,
+    options: GameOptions,
+    starts: StartRec,
+    commands: Vec<Logged>,
+    digests: Vec<(Tick, u64)>,
+    end_tick: Tick,
+}
+
+impl From<LegacyReplay> for Replay {
+    fn from(old: LegacyReplay) -> Self {
+        let LegacyReplay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = old;
+        let LegacyMap { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = map;
+        Self {
+            seam_rev, content_hash, lineage, packs, peers, seed, players, options, starts, commands, digests, end_tick,
+            map: MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, objective: Default::default() },
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn encode_legacy(replay: Replay, version: u16) -> Vec<u8> {
+    let Replay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = replay;
+    let MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, .. } = map;
+    let legacy = LegacyReplay {
+        seam_rev, content_hash, lineage, packs, peers, seed, players, options, starts, commands, digests, end_tick,
+        map: LegacyMap { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts },
+    };
+    [MAGIC.as_slice(), &version.to_le_bytes(), &postcard::to_allocvec(&legacy).unwrap()].concat()
+}
 
 impl Replay {
     /// The header of a game started from `setup`: no commands yet, no digests
@@ -294,7 +351,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | FORMAT_VERSION) {
+        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | FORMAT_VERSION) {
             return Err(ReplayError::FormatVersion { found });
         }
         // Revision is the first postcard field. Reject it before decoding a
@@ -304,8 +361,13 @@ impl Replay {
         if seam != SEAM_REV {
             return Err(ReplayError::SeamRev { found: seam });
         }
-        let (r, remaining) = postcard::take_from_bytes::<Replay>(&bytes[6..])
-            .map_err(|e| ReplayError::Corrupt(e.to_string()))?;
+        let corrupt = |e: postcard::Error| ReplayError::Corrupt(e.to_string());
+        let (r, remaining) = if found == FORMAT_VERSION {
+            postcard::take_from_bytes::<Replay>(&bytes[6..]).map_err(corrupt)?
+        } else {
+            let (old, rest) = postcard::take_from_bytes::<LegacyReplay>(&bytes[6..]).map_err(corrupt)?;
+            (old.into(), rest)
+        };
         if !remaining.is_empty() {
             return Err(ReplayError::Corrupt("trailing bytes".into()));
         }
@@ -772,6 +834,7 @@ mod tests {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
                 regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
+                objective: Default::default(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());

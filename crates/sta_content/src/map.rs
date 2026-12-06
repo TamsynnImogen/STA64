@@ -72,6 +72,16 @@ pub struct MapDef {
     /// The asteroid fields that move along a belt path (#1482), in map order.
     #[serde(default)]
     pub belts: Vec<AsteroidBelt>,
+    /// Win condition authored in stock Armada II multiplayer map metadata.
+    #[serde(default)]
+    pub objective: MapObjective,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapObjective {
+    #[default]
+    ToTheDeath,
+    CollectLatinum { goal: Fixed },
 }
 
 /// An Armada I asteroid-belt path (#1482): the points a moving asteroid field follows, its speed, and
@@ -433,6 +443,14 @@ impl MapDef {
             cache.entry(k.clone()).or_insert_with(|| crate::odf::resolve_for_profile(&k, db.profile(), &mut |n, v| index.load(vfs, n, v)).ok().map(Arc::new)).clone()
         };
         let mut converted = Self::convert_bzn_context(m, selected_stem, db, &mut lookup);
+        if matches!(converted.map.objective, MapObjective::CollectLatinum { .. })
+            && !m.latinum_goal.is_some_and(|v| v.is_finite() && v > 0.0)
+            && let Some(goal) = crate::layered::cfg_h(vfs, "RTS_CFG.h")
+                .and_then(|cfg| cfg.f32("cfgLATINUM_COLLECT"))
+                .filter(|goal| goal.is_finite() && *goal > 0.0)
+        {
+            converted.map.objective = MapObjective::CollectLatinum { goal: Fixed::from_f64(f64::from(goal)) };
+        }
         if let (Some(a1), Some(name)) = (&m.a1, selected_stem) {
             // Camera paths alone do not make a campaign map a multiplayer map.
             converted.map.starts.clear();
@@ -491,6 +509,15 @@ impl MapDef {
         let text = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         map.label = text(&m.description);
         map.mission = m.scripts.iter().find_map(|s| text(s));
+        if db.profile() == crate::Profile::Sta2Classic
+            && m.mission_type.trim().eq_ignore_ascii_case("mp-collect_latinum")
+        {
+            let authored = m.latinum_goal.filter(|v| v.is_finite() && *v > 0.0);
+            let goal = Fixed::from_f64(f64::from(authored.unwrap_or(15_000.0)));
+            if goal > Fixed::ZERO {
+                map.objective = MapObjective::CollectLatinum { goal };
+            }
+        }
 
         // Bounds: the extent vectors.
         let lo = m.min_extent;
@@ -640,6 +667,7 @@ impl MapDef {
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),
+            objective: MapObjective::ToTheDeath,
         }
     }
 }

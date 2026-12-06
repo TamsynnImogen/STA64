@@ -50,6 +50,11 @@ impl Sim {
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
+        if s.content.profile() == sta_content::Profile::Sta2Classic
+            && let sta_content::MapObjective::CollectLatinum { goal } = s.map.objective
+        {
+            sim.collect_latinum = crate::victory::CollectLatinum::new(goal);
+        }
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
         sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);

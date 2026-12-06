@@ -108,6 +108,8 @@ pub struct Map {
     pub starfield_odf: String,
     pub tech_tree_file: String,
     pub race: String,
+    /// Armada II `MPDLatCollect`: the stock to hold for a Collect Latinum win.
+    pub latinum_goal: Option<f32>,
     /// `MPDStLoc`: how many start locations a multiplayer map offers.
     pub start_count: i32,
     /// Every start location record, in file order. Entry 0 is the neutral
@@ -275,6 +277,15 @@ fn parse_binary(recs: &[Rec]) -> Map {
         let first = (vs + 1..recs.len().min(vs + 60)).find(|&k| start_loc(recs, k).is_some());
         if let Some(mut k) = first {
             m.start_count = recs[k - 1].i32().unwrap_or(0);
+            // The MapDetails tail is three bools, defend time, Latinum goal,
+            // officer limit and start count. Older or reduced headers omit it.
+            if let Some(metadata) = k.checked_sub(7).and_then(|start| recs.get(start..k))
+                && metadata.iter().map(|r| (r.kind, r.data.len())).eq([
+                    (1, 1), (1, 1), (1, 1), (5, 4), (5, 4), (4, 4), (4, 4),
+                ])
+            {
+                m.latinum_goal = Some(f32::from_le_bytes(metadata[4].data.try_into().unwrap()));
+            }
             while let Some((loc, next)) = start_loc(recs, k) {
                 m.start_locs.push(loc);
                 k = next;
@@ -629,6 +640,7 @@ fn parse_text(text: &str) -> Map {
     m.scripts = [string("MPDScriptFile"), string("MPDRuleFile")].into_iter().filter(|s| !s.is_empty()).collect();
     m.min_extent = after("MPDMinExtent");
     m.size = after("MPDSize");
+    m.latinum_goal = first("MPDLatCollect").and_then(|value| value.parse().ok());
     let lines: Vec<&str> = text.lines().map(|l| l.trim()).collect();
     m.start_count = lines
         .iter()

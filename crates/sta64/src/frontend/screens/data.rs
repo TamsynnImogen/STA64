@@ -49,6 +49,16 @@ impl MapEntry {
         self.def.label.as_deref().unwrap_or(&self.def.name)
     }
 
+    pub(crate) fn objective_label(&self, strings: Option<&Strings>) -> Option<String> {
+        let sta_content::MapObjective::CollectLatinum { goal } = self.def.objective else { return None };
+        let text = |key: &str, fallback: &str| {
+            strings.map(|s| s.game_text(key)).filter(|value| *value != key).unwrap_or(fallback).to_owned()
+        };
+        let prefix = text("GT_COLLECT_LATINUM_LHS", "Collect ");
+        let suffix = text("GT_COLLECT_LATINUM_RHS", " Latinum.");
+        Some(format!("{prefix}{}{suffix}", goal.to_f32()))
+    }
+
     /// Playable starts ordered by their authored slot IDs.
     pub fn playable_starts(&self) -> Vec<&StartPos> {
         let mut starts: Vec<_> = self.def.starts.iter().filter(|start| PlayerId(start.slot).is_player()).collect();
@@ -117,6 +127,14 @@ impl ScreenData {
     /// Races in the mounted install's skirmish setup order.
     pub fn races(&self) -> Vec<String> {
         sta_content::race::skirmish_races(&self.races, &self.content)
+    }
+
+    pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
+        let mut races = self.races();
+        if self.maps.get(row).is_some_and(|m| matches!(m.def.objective, sta_content::MapObjective::CollectLatinum { .. })) {
+            races.retain(|name| self.races.can_play_collect_latinum(name));
+        }
+        races
     }
 
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
@@ -385,8 +403,13 @@ impl SetupDraft {
                 team: i as u8,
             });
         }
+        let races = data.races_for_map(self.map);
+        let restrict_sides = data.maps.get(self.map).is_some_and(|m| matches!(m.def.objective, sta_content::MapObjective::CollectLatinum { .. }));
         for seat in &mut self.seats {
             seat.team %= slots as u8;
+            if restrict_sides && !seat.race.is_empty() && !races.iter().any(|race| race.eq_ignore_ascii_case(&seat.race)) {
+                seat.race = RANDOM_SIDE.to_owned();
+            }
         }
         if !self.observing && !self.seats.iter().any(|s| s.control == SeatControl::Human)
             && let Some(seat) = self.seats.get_mut(self.return_row)
@@ -558,7 +581,7 @@ impl SetupDraft {
     }
 
     pub fn cycle_race(&mut self, data: &ScreenData, row: usize) {
-        let races = data.races();
+        let races = data.races_for_map(self.map);
         let Some(seat) = self.seats.get_mut(row) else { return };
         if let Some(i) = races.iter().position(|r| *r == seat.race) {
             seat.race = races.get(i + 1).map_or_else(|| RANDOM_SIDE.to_owned(), String::clone);
@@ -605,7 +628,7 @@ impl SetupDraft {
     pub fn to_setup(&self, data: &ScreenData) -> Option<GameSetup> {
         let map = data.maps.get(self.map)?;
         let starts = self.row_slots(map, self.random_placement);
-        let races = data.races();
+        let races = data.races_for_map(self.map);
         let human_count = self.seats.iter().filter(|s| s.control == SeatControl::Human).count();
         if starts.len() < 2 || starts.len() != self.seats.len() || human_count != usize::from(!self.observing)
             || races.is_empty() || self.seats.iter().any(|s| s.race != RANDOM_SIDE && !races.iter().any(|r| r.eq_ignore_ascii_case(&s.race)))

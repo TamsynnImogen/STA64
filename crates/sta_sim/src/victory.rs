@@ -10,17 +10,56 @@
 //!   has no craft or station left, it gets one [`SimEvent::PlayerEliminated`]
 //!   and joins the eliminated set for good.
 //! - The game is over when at most one team has seats left that are not
-//!   eliminated, and at least one seat has been eliminated ([`Victory::over`]).
+//!   eliminated, and at least one seat has been eliminated.
 //!   The seam has no game-over event, so [`Sim::winners`] is the query.
 //! - Commands from eliminated seats are rejected.
 //!
-//! `GameOptions` has no victory-condition field yet, so this is the only rule.
+//! Stock Armada II's Collect Latinum maps also end when a team's combined
+//! available Latinum reaches the amount in its map metadata.
+
+use std::collections::BTreeMap;
 
 use crate::event::SimEvent;
 use crate::world::{Entities, EntityKind, Fnv};
 use serde::{Deserialize, Serialize};
 use crate::relations::Diplomacy;
-use sta_core::PlayerId;
+use sta_core::{Fixed, PlayerId, TeamId};
+
+/// A map-authored Collect Latinum game. The first result is permanent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectLatinum {
+    pub goal: Fixed,
+    /// All active seats on the qualifying teams, sorted by seat id.
+    pub winners: Option<Vec<PlayerId>>,
+}
+
+impl CollectLatinum {
+    pub(crate) fn new(goal: Fixed) -> Option<Self> {
+        (goal > Fixed::ZERO).then_some(Self { goal, winners: None })
+    }
+
+    pub(crate) fn valid(&self, players: &[(PlayerId, TeamId)]) -> bool {
+        self.goal > Fixed::ZERO
+            && self.winners.as_ref().is_none_or(|winners| {
+                !winners.is_empty()
+                    && winners.windows(2).all(|w| w[0] < w[1])
+                    && winners.iter().all(|p| players.iter().any(|(id, _)| p == id))
+            })
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("collect latinum");
+        h.u64(self.goal.to_bits() as u64);
+        if let Some(winners) = &self.winners {
+            h.u64(winners.len() as u64);
+            for player in winners {
+                h.u64(u64::from(player.0));
+            }
+        } else {
+            h.u64(0);
+        }
+    }
+}
 
 /// The eliminated seats, ascending id. In the digest once non-empty.
 #[derive(Debug, Clone, Default)]
@@ -126,7 +165,29 @@ impl crate::Sim {
 
     /// The winning seats once only one team is left, else `None`.
     pub fn winners(&self) -> Option<Vec<PlayerId>> {
+        if let Some(winners) = self.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref()) {
+            return Some(winners.clone());
+        }
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
+    }
+
+    pub(crate) fn check_collect_latinum(&mut self) {
+        let Some(mode) = self.collect_latinum.as_mut().filter(|mode| mode.winners.is_none()) else { return };
+        let active = |player: PlayerId| {
+            !self.victory.is_eliminated(player) && self.idle_seats.binary_search(&player).is_err()
+        };
+        let mut totals = BTreeMap::<TeamId, i128>::new();
+        for &(player, team) in self.players.iter().filter(|(p, _)| active(*p)) {
+            let stock = self.economy.latinum_stock(player);
+            *totals.entry(team).or_default() += i128::from(stock.to_bits());
+        }
+        let goal = i128::from(mode.goal.to_bits());
+        let winners: Vec<_> = self.players.iter().filter_map(|&(player, team)| {
+            (active(player) && totals.get(&team).is_some_and(|&stock| stock >= goal)).then_some(player)
+        }).collect();
+        if !winners.is_empty() {
+            mode.winners = Some(winners);
+        }
     }
 }
 

@@ -37,6 +37,8 @@ pub struct WorldView {
     pub mission_cargo: MissionCargoView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
+    #[serde(default)]
+    pub collect_latinum: Option<crate::victory::CollectLatinum>,
     /// Construction counts for XML technology limits, sorted by player and definition.
     #[serde(default)]
     pub construction_counts: Vec<((PlayerId, ContentKey), u32)>,

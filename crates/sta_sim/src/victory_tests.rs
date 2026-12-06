@@ -1,7 +1,7 @@
 //! Done-when for SIM-13: the last unit of a seat is killed, exactly one
 //! `PlayerEliminated` comes out, on the tick of the `Destroyed`.
 
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, Edit, Order};
 use crate::event::SimEvent;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
@@ -14,6 +14,47 @@ fn p(x: i32, z: i32) -> Vec3 {
         y: Fixed::ZERO,
         z: Fixed::from_int(z),
     }
+}
+
+#[test]
+fn collect_latinum_counts_allied_stock_and_preserves_the_result() {
+    let db = Arc::new(sta_content::ContentDb::builder()
+        .profile(sta_content::Profile::Sta2Classic)
+        .build()
+        .unwrap());
+    let goal = Fixed::from_int(1500);
+    let setup = GameSetup {
+        seed: 7,
+        map: Arc::new(sta_content::MapDef {
+            objective: sta_content::MapObjective::CollectLatinum { goal },
+            ..sta_content::MapDef::empty()
+        }),
+        content: db.clone(),
+        players: [(0, 1, Control::Human), (1, 1, Control::Remote), (2, 2, Control::Remote), (3, 2, Control::Idle)]
+            .into_iter()
+            .map(|(id, team, control)| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: String::new(), control })
+            .collect(),
+        options: GameOptions::default(),
+    };
+    let stock = |player, amount| Command {
+        player: PlayerId::BENCH,
+        seq: player as u32,
+        kind: CommandKind::Edit(Edit::Cargo(PlayerId(player), 1, Fixed::from_int(amount))),
+    };
+    let mut record = crate::replay::Recorder::with_interval(&setup, 1);
+    record.step(&[stock(0, 700), stock(1, 799), stock(2, 900), stock(3, 1000)]);
+    assert_eq!(record.sim().winners(), None, "idle stock does not count");
+    let mut resumed = Sim::from_snapshot(&record.sim().snapshot(), Some(db.clone())).unwrap();
+    let crossing = [stock(1, 800)];
+    let view = record.step(&crossing).view;
+    assert_eq!(view.digest, resumed.step(&crossing).view.digest);
+    let winners = vec![PlayerId(0), PlayerId(1)];
+    assert_eq!(view.collect_latinum.as_ref().unwrap().winners.as_ref(), Some(&winners));
+    assert_eq!(record.sim().winners().as_ref(), Some(&winners));
+    record.step(&[stock(0, 0), stock(2, 1500)]);
+    assert_eq!(record.sim().winners().as_ref(), Some(&winners));
+    let replay = crate::replay::Replay::decode(&record.finish().encode()).unwrap();
+    assert_eq!(replay.play(db).unwrap().digest(), replay.digests.last().unwrap().1);
 }
 
 /// Seats `(player, team)`; P1's cruiser at (2000,2000), P2's frigate astern.

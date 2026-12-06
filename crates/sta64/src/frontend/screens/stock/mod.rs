@@ -112,7 +112,7 @@ pub(super) fn on_dropdowns(mut changes: MessageReader<DropdownChanged>, seats: Q
             }
             Col::Race => {
                 let race = match c.index.checked_sub(1) {
-                    Some(index) => data.races().get(index).cloned(),
+                    Some(index) => data.races_for_map(draft.map).get(index).cloned(),
                     None => Some(super::data::RANDOM_SIDE.to_owned()),
                 };
                 if let (Some(id), Some(seat)) = (race, draft.seats.get_mut(row)) {
