@@ -240,7 +240,12 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                     args.push(Arg::Position(sta_core::Vec3 { x: fix(x), y: fix(y), z: fix(z) }));
                     continue;
                 }
-                e.unit("CineractiveShot", *id)?;
+                let c = e.ctx.borrow();
+                if c.unit(*id).is_none() {
+                    // An unresolved camera endpoint leaves the previous shot in place.
+                    c.dead_handle("A1", "CineractiveShot", *id)?;
+                    return Ok(Value::Nil);
+                }
             }
             args.extend(value.arg());
         }

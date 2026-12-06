@@ -116,8 +116,13 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Nil)
     })?)?;
     table.set("Mine", def(lua, env, "Mine", &["hh"], |_, e, _, a| {
-        let node = e.unit("Mine", a[1].id())?.id;
-        send(e, "Mine", a[0].id(), |units| Order::Mine { units, node })?;
+        let Some(actor) = e.ordered("Mine", a[0].id())? else { return Ok(Value::Nil) };
+        if !e.ctx.borrow().def(&actor).is_some_and(|d| d.class.0 == "freighter" && d.mines()) {
+            return Ok(Value::Nil);
+        }
+        // Armada I issues MINE without a target when the handle does not resolve.
+        let node = e.ordered("Mine", a[1].id())?.map_or(EntityId::NONE, |u| u.id);
+        send(e, "Mine", actor.id, |units| Order::Mine { units, node })?;
         Ok(Value::Nil)
     })?)?;
     table.set("Build", def(lua, env, "Build", &["hs"], |_, e, _, a| {

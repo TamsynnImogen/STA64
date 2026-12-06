@@ -60,6 +60,7 @@ const HELD: &[&str] = &[
     "SetGreenAlert",
     "SetPosition",
     "SetRace",
+    "SetRealTeam",
     "SetRedAlert",
     "SetShieldPercent",
     "SetSpecialForcesFlag",

@@ -25,10 +25,8 @@ fn no_data(lua: &Lua, env: &Env, name: &'static str, spec: &'static [&'static st
 
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     // Movement and position.
-    // SetPosition and PointAt (SIM-57): the Armada II rules (instant, speed
-    // zeroed, orders kept; yaw only), read from the Armada II executable and
-    // measured there; the Armada I executable is not measured. A handle naming nothing live is a
-    // no-op (read from the executable, static). A nebula's handle moves the nebula's drawing to the
+    // SetPosition and PointAt (SIM-57): instant, orders kept. PointAt applies yaw in the sim.
+    // An absent handle is ignored by both originals. A nebula's handle moves its drawing to the
     // path's first point; its effect stays (#1485; `sta_sim` `regions::state`).
     table.set("SetPosition", def(lua, env, "SetPosition", &["hs"], |lua, e, _, a| {
         let id = a[0].id();
@@ -76,10 +74,15 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Nil)
     })?)?;
     table.set("PointAt", def(lua, env, "PointAt", &["hh", "hs"], |lua, e, ov, a| {
-        let unit = e.unit("PointAt", a[0].id())?;
+        let Some(unit) = e.ordered("PointAt", a[0].id())? else { return Ok(Value::Nil) };
         let to = if ov == 0 {
-            let t = e.unit("PointAt", a[1].id())?;
-            e.ctx.borrow().placed(t.id, t.pos)
+            let c = e.ctx.borrow();
+            let id = a[1].id();
+            let Some(t) = c.unit(id) else {
+                c.dead_handle("A1", "PointAt", id)?;
+                return Ok(Value::Nil);
+            };
+            c.placed(t.id, t.pos)
         } else {
             // An absent path name does nothing.
             let Some(p) = e.find_path_point(lua, "PointAt", a[1].text(), 0)? else { return Ok(Value::Nil) };
@@ -107,16 +110,18 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // SIM-55: a fraction of the maximum, and the new maximum.
     table.set("SetShieldPercent", def(lua, env, "SetShieldPercent", &["hf"], |_, e, _, a| {
         let id = a[0].id();
-        e.unit("SetShieldPercent", id)?;
         if !a[1].num().is_finite() { return Err(mlua::Error::runtime("A1.SetShieldPercent requires a finite number")); }
-        e.edit("SetShieldPercent", sta_sim::command::Edit::ShieldPercent(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        if e.ordered("SetShieldPercent", id)?.is_some() {
+            e.edit("SetShieldPercent", sta_sim::command::Edit::ShieldPercent(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        }
         Ok(Value::Nil)
     })?)?;
     table.set("SetMaxShields", def(lua, env, "SetMaxShields", &["hf"], |_, e, _, a| {
         let id = a[0].id();
-        e.unit("SetMaxShields", id)?;
         if !a[1].num().is_finite() { return Err(mlua::Error::runtime("A1.SetMaxShields requires a finite number")); }
-        e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        if e.ordered("SetMaxShields", id)?.is_some() {
+            e.edit("SetMaxShields", sta_sim::command::Edit::MaxShields(id, sta_core::Fixed::from_f64(a[1].num())))?;
+        }
         Ok(Value::Nil)
     })?)?;
     table.set("AllowMultipleSpecialWeaponFire", def(lua, env, "AllowMultipleSpecialWeaponFire", &["ib"], |_, e, _, a| {

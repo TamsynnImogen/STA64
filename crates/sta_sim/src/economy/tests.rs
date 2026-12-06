@@ -84,6 +84,22 @@ pub(super) fn mine(sim: &mut Sim, player: u8, miner: EntityId, node: EntityId) -
         .any(|e| matches!(e, SimEvent::Rejected { .. }))
 }
 
+#[test]
+fn automatic_mining_selects_each_freighters_nearest_live_node() {
+    let mut sim = game();
+    let a = spawn(&mut sim, "fx_miner", PlayerId(0), v(100, 0));
+    let b = spawn(&mut sim, "fx_miner", PlayerId(0), v(900, 0));
+    let left = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let right = spawn(&mut sim, "fx_moon", NEUTRAL, v(1000, 0));
+    let empty = spawn(&mut sim, "fx_moon", NEUTRAL, v(100, 20));
+    sim.economy.nodes.insert(empty, Fixed::ZERO);
+    let order = Order::Mine { units: vec![b, a], node: EntityId::NONE };
+    let out = sim.step(&[cmd(PlayerId(0), 1, CommandKind::Order(order))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert_eq!(sim.economy.miners.get(a).unwrap().node, left);
+    assert_eq!(sim.economy.miners.get(b).unwrap().node, right);
+}
+
 fn stock(sim: &Sim, p: u8, res: usize) -> Fixed {
     let view = sim.view();
     let pv: &PlayerView = view.players.iter().find(|x| x.id == PlayerId(p)).unwrap();

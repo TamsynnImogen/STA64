@@ -49,7 +49,13 @@ fn dilithium(e: &Env, name: &str, team: i64, n: i64, add: bool) -> mlua::Result<
 
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     table.set("GetRealTeam", super::alias(lua, env, a2, "GetRealTeam")?)?;
-    table.set("SetRealTeam", super::alias(lua, env, a2, "SetRealTeam")?)?;
+    table.set("SetRealTeam", def(lua, env, "SetRealTeam", &["hi"], |_, e, _, a| {
+        if let Some(unit) = e.ordered("SetRealTeam", a[0].id())? {
+            let to = e.team("SetRealTeam", a[1].int())?;
+            e.edit("SetRealTeam", Edit::Team(unit.id, to))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
     table.set("SetPerceivedTeam", super::alias(lua, env, a2, "SetPerceivedTeam")?)?;
 
     table.set("SetRelation", def(lua, env, "SetRelation", &["iii"], |_, e, _, a| {

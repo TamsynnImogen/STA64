@@ -428,11 +428,15 @@ impl Economy {
         ids: &[EntityId],
         node: EntityId,
     ) -> Vec<EntityId> {
-        let Some(n) = units.get(node).filter(|n| n.kind == EntityKind::Resource
-            && db.unit(n.def).is_none_or(EntityKind::mineable_def)) else {
-            return Vec::new();
+        let explicit = if node == EntityId::NONE {
+            None
+        } else {
+            let Some(n) = units.get(node).filter(|n| n.kind == EntityKind::Resource
+                && db.unit(n.def).is_none_or(EntityKind::mineable_def)) else {
+                return Vec::new();
+            };
+            Some((node, node_resource(db, n.def)))
         };
-        let res = node_resource(db, n.def);
         let mut ids: Vec<EntityId> = ids
             .iter()
             .copied()
@@ -446,7 +450,18 @@ impl Economy {
             .collect();
         ids.sort();
         ids.dedup();
-        for &id in &ids {
+        ids.retain(|&id| {
+            let (node, res) = if let Some(target) = explicit {
+                target
+            } else {
+                let Some(u) = units.get(id) else { return false };
+                let Some(target) = self.nearest_mining_node(db, units, u.pos, |n| {
+                    !player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface)
+                }) else {
+                    return false;
+                };
+                (target.id, node_resource(db, target.def))
+            };
             let old = self.miners.get(id).copied();
             let cargo = old.map_or(Fixed::ZERO, |m| m.cargo);
             let phase = if cargo > Fixed::ZERO {
@@ -468,8 +483,26 @@ impl Economy {
                     phase,
                 },
             );
-        }
+            true
+        });
         ids
+    }
+
+    fn nearest_mining_node<'a>(
+        &self,
+        db: &ContentDb,
+        units: &'a Entities,
+        at: Vec3,
+        eligible: impl Fn(&crate::world::Entity) -> bool,
+    ) -> Option<&'a crate::world::Entity> {
+        units.iter()
+            .filter(|n| n.kind == EntityKind::Resource
+                && !n.flags.contains(crate::view::UnitFlags::DYING)
+                && db.unit(n.def).is_none_or(EntityKind::mineable_def)
+                && eligible(n)
+                && (is_infinite(db, n.def)
+                    || self.nodes.get(n.id).copied().unwrap_or_else(|| start_amount(db, n.def)) > Fixed::ZERO))
+            .min_by_key(|n| (crate::group::dist_sq_xz(at, n.pos), n.id))
     }
 
     /// Send a newly built station's free freighter to its nearest usable node.
@@ -486,21 +519,10 @@ impl Economy {
         let Some(def) = db.unit(s.def) else { return };
         let handles = def.station_mining.and_then(|m| m.can_handle)
             .unwrap_or([true, false, false, false]);
-        let nearest = units.iter()
-            .filter(|n| {
-                n.kind == EntityKind::Resource
-                    && !n.flags.contains(crate::view::UnitFlags::DYING)
-                    && db.unit(n.def).is_none_or(EntityKind::mineable_def)
-            })
-            .filter(|n| {
-                let slot = usize::from(node_resource(db, n.def));
-                handles.get(slot).copied().unwrap_or(false)
-                    && (is_infinite(db, n.def)
-                        || self.nodes.get(n.id).copied().unwrap_or_else(|| start_amount(db, n.def)) > Fixed::ZERO)
-            })
-            .map(|n| (dist(s.pos, n.pos), n.id))
-            .min_by_key(|&(distance, id)| (distance, id))
-            .map(|(_, id)| id);
+        let nearest = self.nearest_mining_node(db, units, s.pos, |n| {
+            let slot = usize::from(node_resource(db, n.def));
+            handles.get(slot).copied().unwrap_or(false)
+        }).map(|n| n.id);
         if let Some(node) = nearest {
             self.order_mine(db, units, u.owner, &[miner], node);
         }

@@ -378,6 +378,37 @@ fn freighter_query_reads_dilithium_and_returns_the_native_absent_value() {
 }
 
 #[test]
+fn mine_targets_a_freighter_and_keeps_the_null_target() {
+    let db = Arc::new(fake::db());
+    let mut sim = Sim::from_setup(&game(&db));
+    let heading = (Fixed::ONE, Fixed::ZERO);
+    let miner = sim.spawn_def(db.key("fx_miner").unwrap(), PlayerId(1), Vec3::ZERO, heading).unwrap();
+    let moon = sim.spawn_def(db.key("fx_moon").unwrap(), sta_sim::world::NEUTRAL, Vec3::ZERO, heading).unwrap();
+    let other = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), Vec3::ZERO, heading).unwrap();
+    let out = sim.step(&[]);
+    let view = crate::api::special_forces::flagged_view(&out.view, &db);
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("mine.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("A1.Mine({}, 0); A1.Mine({}, {}); A1.Mine({}, 0); A1.Mine(0, {})",
+        miner.0, miner.0, moon.0, other.0, moon.0)).unwrap();
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    for (command, node) in commands.iter().zip([EntityId::NONE, moon]) {
+        assert_eq!(command.player, PlayerId(1));
+        assert_eq!(command.kind, CommandKind::Order(Order::Mine { units: vec![miner], node }));
+    }
+}
+
+#[test]
+fn absent_camera_point_and_unit_edits_queue_nothing() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.PointAt(a, 0); A1.PointAt(0, 'P'); \
+        A1.CineractiveShot(a, 0); A1.CineractiveShot('P', 1, 0); \
+        A1.SetRealTeam(0, 1); A1.SetRedAlert(0); A1.SetShieldPercent(0, 0.5)");
+    assert!(commands.is_empty(), "{commands:?}");
+}
+
+#[test]
 fn every_imported_function_has_a_valid_call() {
     let s = scene();
     for (name, script, expect) in CASES {
@@ -431,7 +462,7 @@ fn malformed_calls_are_errors_that_queue_nothing() {
         "A1.SetDilithium(9, 1)",
         "A1.BuildObject('nope', 0, 'Q', 0)",
         "A1.BuildObject('fx_cruiser', 0, 'Missing', 0)",
-        "A1.CineractiveShot(a, 0)",
+        "A1.CineractiveShot(a, -1)",
         "A1.FadeIn(1, 0)",
         "A1.SetPosition(a, 'Missing')",
     ] {
@@ -675,7 +706,7 @@ fn a1_impulse_speed_on_a_station_does_nothing() {
 fn orders_are_sent_as_the_owner() {
     let s = scene();
     let [a, b, st, _] = s.ids;
-    let (_, commands) = run(&s, "A1.Goto(a, 'P', 1); A1.Goto(a, b, 1); A1.Stop(a, 1); A1.Attack(a, b, 1); A1.Mine(a, b); A1.Build(s, 'fx_frigate')");
+    let (_, commands) = run(&s, "A1.Goto(a, 'P', 1); A1.Goto(a, b, 1); A1.Stop(a, 1); A1.Attack(a, b, 1); A1.Build(s, 'fx_frigate')");
     let to = |x: f32| Vec3::from_f32([x, 0.0, 0.0]);
     let orders: Vec<_> = commands
         .iter()
@@ -694,7 +725,6 @@ fn orders_are_sent_as_the_owner() {
             (PlayerId(0), Order::Move { units: vec![a], to: to(100.0), queue: false, mode: None }),
             (PlayerId(0), Order::Stop { units: vec![a] }),
             (PlayerId(0), Order::Attack { units: vec![a], target: b }),
-            (PlayerId(0), Order::Mine { units: vec![a], node: b }),
             (PlayerId(0), Order::Build { builder: st, what: frigate, at: None }),
         ]
     );

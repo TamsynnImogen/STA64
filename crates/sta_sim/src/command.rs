@@ -72,6 +72,7 @@ pub enum Order {
     Formation { units: Vec<EntityId>, kind: u8 },
     Special { units: Vec<EntityId>, slot: u8, target: Target },
     Cloak { units: Vec<EntityId>, on: bool },
+    /// A null node requests automatic target selection for each freighter.
     Mine { units: Vec<EntityId>, node: EntityId },
     /// Set a builder's destination for newly produced mobile units. `None`
     /// clears it; entity positions are resolved when a unit is produced.

@@ -389,7 +389,9 @@ fn flag_team(e: &Env, flag: i64, perceived: bool) -> Value {
 fn alert(lua: &Lua, env: &Env, name: &'static str, state: AlertState) -> mlua::Result<mlua::Function> {
     def(lua, env, name, &["h"], move |_, e, _, a| {
         let id = a[0].id();
-        e.unit(name, id)?;
+        if e.ordered(name, id)?.is_none() {
+            return Ok(Value::Nil);
+        }
         // Only a craft or station holds an alert (the sim rejects the rest).
         if crate::api::alert::holds_alert(&e.ctx.borrow(), id) {
             e.edit(name, Edit::Alert(id, state))?;
