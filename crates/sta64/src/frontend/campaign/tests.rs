@@ -877,9 +877,22 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
             let first = kids[0];
             assert!(app.world().get::<ShellBackdrop>(first).is_some(), "{name} {screen:?}: under every control of the box ({b:?})");
             let node = app.world().get::<Node>(first).unwrap();
-            let size = if screen == Screen::Missions { (47.0, 92.0) } else { (100.0, 100.0) };
-            assert_eq!((node.width, node.height), (Val::Percent(size.0), Val::Percent(size.1)), "{name} {screen:?}");
-            assert!(app.world().get::<ImageNode>(first).unwrap().color.alpha() < 1.0);
+            let alpha = app.world().get::<ImageNode>(first).unwrap().color.alpha();
+            if screen == Screen::Missions {
+                // A list window over the screen: a region of the box, blended as authored.
+                assert_eq!((node.width, node.height), (Val::Percent(47.0), Val::Percent(92.0)), "{name} {screen:?}");
+                assert!(alpha < 1.0);
+            } else {
+                // A backdrop: opaque, at its own 4:3 aspect inside the box, centred, black bars behind.
+                assert_eq!(alpha, 1.0, "{name} {screen:?}");
+                let b = app.world().get::<Node>(b).unwrap();
+                let (Val::Px(bw), Val::Px(bh)) = (b.width, b.height) else { panic!("box size") };
+                let (Val::Percent(w), Val::Percent(h)) = (node.width, node.height) else { panic!("fitted size") };
+                assert!((w * bw / (h * bh) - 4.0 / 3.0).abs() < 0.01, "{name} {screen:?}: {w}% x {h}% of {bw}x{bh}");
+                assert!(w <= 100.0 && h <= 100.0 && (w - 100.0).abs() < 0.01 || (h - 100.0).abs() < 0.01, "{name} {screen:?}: touches two sides");
+                let bars = app.world_mut().query_filtered::<&BackgroundColor, With<crate::frontend::shell_art::ShellBackdropBars>>().iter(app.world()).map(|c| c.0).collect::<Vec<_>>();
+                assert_eq!(bars, vec![Color::BLACK], "{name} {screen:?}");
+            }
             assert!(app.world().get::<Pickable>(first).is_some_and(|p| !p.should_block_lower && !p.is_hoverable), "{name} {screen:?}: a click goes through");
             // The widget theme under the other profile: no picture.
             let mut cs = fixture(true, None);
@@ -1047,6 +1060,32 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     assert!(app.world().get::<ImageNode>(panel).is_none());
     assert_eq!(app.world().get::<BackgroundColor>(panel).unwrap().0, app.world().get::<AdvancedBackdrop>(panel).unwrap().0);
     assert!(backdrops(&mut app).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The mod family mounts PNG pictures without alpha: every backdrop, Options and its pages included, is opaque.
+#[test]
+fn the_mod_family_options_menu_and_main_menu_draw_an_opaque_picture() {
+    use crate::frontend::screens::OptionsPage;
+    use crate::frontend::shell_art::{MAIN_PICTURE, OPTIONS_PICTURE};
+
+    let dir = authored_mount_for("shell-fo-options", false, "fleetops");
+    for (stem, rgb) in [(MAIN_PICTURE, [20u8, 40, 60]), (OPTIONS_PICTURE, [60, 40, 20])] {
+        let path = dir.join(format!("{stem}.png"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(8, 6, image::Rgb(rgb)).save(path).unwrap();
+    }
+    let mut app = art_app(&dir, false, fixture(true, None), (1920, 1080));
+    for (screen, rgb) in [
+        (Screen::Main, [20, 40, 60]),
+        (Screen::Settings, [60, 40, 20]),
+        (Screen::SettingsPage(OptionsPage::Graphics), [60, 40, 20]),
+    ] {
+        go(&mut app, screen);
+        assert_eq!(backdrops(&mut app), vec![(screen, rgb)], "{screen:?}");
+        let alpha = app.world_mut().query_filtered::<&ImageNode, With<ShellBackdrop>>().single(app.world()).unwrap().color.alpha();
+        assert_eq!(alpha, 1.0, "{screen:?}: no scene shows through");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
