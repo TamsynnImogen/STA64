@@ -1215,3 +1215,15 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
+    use crate::frontend::screens::stock::ScreenLayout;
+    use crate::ui::profile::UiProfile;
+    assert!(stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Stock));
+    assert!(stock_modal(Some(&UiProfile::FleetOps), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Lcars), ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada1), ScreenLayout::Stock));
+    assert!(!stock_modal(None, ScreenLayout::Stock));
+    assert!(!stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Plain));
+}
