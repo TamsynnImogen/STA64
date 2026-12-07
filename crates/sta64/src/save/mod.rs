@@ -407,7 +407,6 @@ fn save_match(
         play_time_secs: tick / sta_sim::TICK_HZ as u64,
         made_at: sta_bench::capture::now_unix(),
         description: req.description.clone(),
-        ..SaveInfo::default()
     };
     let record = ClientRecord {
         camera: camera.iter().next().map(|o| CameraRec { focus: o.focus.to_array(), yaw: o.yaw, pitch: o.pitch, dist: o.dist }),

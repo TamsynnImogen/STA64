@@ -30,6 +30,12 @@ pub fn aim(pointer: Pointer, mut aim: ResMut<Aim>) {
     });
 }
 
+type OrderPointer<'w> = (
+    Option<Res<'w, crate::ui::hud::HudPointer>>,
+    Option<Res<'w, crate::ui::hud::HudState>>,
+    Option<Res<'w, super::right_drag::OverviewDrag>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn order(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -40,10 +46,7 @@ pub fn order(
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    (pointer, hud, drag): (
-        Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>,
-        Option<Res<super::right_drag::OverviewDrag>>,
-    ),
+    (pointer, hud, drag): OrderPointer,
     local: Option<Res<crate::render::units::LocalPlayer>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,

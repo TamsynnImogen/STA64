@@ -68,6 +68,7 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
 #[derive(Component, Clone, Copy)]
 pub(in crate::ui::hud) struct AmmunitionTint(EntityId, usize);
 
+#[allow(clippy::type_complexity)] // Each row can carry its tint in any of these UI components.
 pub(in crate::ui::hud) fn tint_ammunition(
     feed: Res<HudFeed>,
     stock: Res<super::StockState>,
