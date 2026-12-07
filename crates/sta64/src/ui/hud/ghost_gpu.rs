@@ -94,6 +94,7 @@ fn installed_ghost_is_readable_without_lights() {
         })
         .insert_resource(HudState {
             placing: Some(Armed {
+                turns: 0,
                 builder: sta_sim::EntityId(1),
                 what: def_key,
                 odf: "gpu_blueprint".into(),

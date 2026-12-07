@@ -84,7 +84,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "affectortype", "timebetween", "damagefactor", "rangefactor", "percentreduction",
     // SIM-74: the crew-status reload multipliers (race ODF).
     "weaponyellow", "weaponred",
-    // SIM-75: nebula effects (`disablesensors`, `hidecontents` read, not applied yet).
+    // SIM-75: authored nebula effects.
     "disableshields", "disablecrew", "disablesensors", "disablecloak", "hidecontents",
     "damagevalue", "damagethreshold", "damagecrewmodifier", "damagehullmodifier", "regenvalue", "repairvalue",
     "craft_speed_coefficient", "craft_speed_limit", "craft_max_speed_fraction",

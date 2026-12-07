@@ -193,6 +193,66 @@ fn armada_one_phasers_land_at_beam_end_and_drop_when_altitude_breaks_range() {
 }
 
 #[test]
+fn armada_one_phasers_keep_the_selected_target_node_through_motion_and_restore() {
+    use crate::snapshot::{PRE_A1_BEAM_AIM_FORMAT, chain};
+    use super::casualty::A1Location;
+
+    let beam = || {
+        let mut beam = WeaponDef::new("fx_beam", "phaser", WeaponKind::Beam);
+        beam.range = Fixed::from_int(RANGE);
+        beam.refire = RELOAD;
+        beam.duration = LIFE;
+        beam.damage = Fixed::from_int(20);
+        beam
+    };
+    let content = |nodes: bool| {
+        let mut shooter = sta_content::UnitDef::new("fx_beamer", "craft");
+        shooter.hull = Fixed::from_int(100);
+        shooter.crew = Fixed::from_int(20);
+        shooter.sensor = Fixed::from_int(RANGE);
+        shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_beam"), node: "muzzle".into(), arc: None });
+        let mut victim = sta_content::UnitDef::new("fx_frigate", "craft");
+        victim.hull = Fixed::from_int(100);
+        victim.crew = Fixed::from_int(20);
+        victim.casualty.hull_hit_percent = Some(Fixed::from_int(100));
+        if nodes {
+            shooter.a1_beam_hardpoints.origins.push((0, Vec3::from_f32([0.0, 50.0, 30.0])));
+            victim.a1_beam_hardpoints.hull = vec![
+                Vec3::from_f32([0.0, 40.0, 20.0]), Vec3::from_f32([0.0, 50.0, -25.0]),
+            ];
+        }
+        Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+            .weapon(beam()).unit(shooter).unit(victim).build().unwrap())
+    };
+    let new = content(true);
+    let mut g = game(new.clone());
+    let fired = g.until_fired();
+    assert_eq!(g.sim.weapons.beam_aims()[0].1.location, Some(A1Location::Hull));
+    g.target_at(810);
+    let bytes = g.sim.snapshot();
+    let mut restored = Sim::from_snapshot(&bytes, Some(new.clone())).unwrap();
+    let expected = Vec3::from_f32([2000.0, 50.0, 2785.0]);
+    let mut impact = None;
+    for _ in 0..LIFE {
+        let a = g.sim.step(&[]);
+        let b = restored.step(&[]);
+        assert_eq!(a.view.digest, b.view.digest);
+        assert_eq!(a.events, b.events);
+        if a.events.iter().any(|event| matches!(
+            event, SimEvent::Hit { by, at, .. } if *by == g.shooter && *at == expected
+        )) {
+            impact = Some(a.view.tick - 1);
+        }
+    }
+    assert_eq!(impact, Some(fired + LIFE));
+
+    let old = game(content(false));
+    let legacy = chain::legacy(&old.sim.snapshot(), chain::A1_BEAM_AIMS, PRE_A1_BEAM_AIM_FORMAT);
+    let restored = Sim::from_snapshot(&legacy, Some(new)).unwrap();
+    assert!(restored.weapons.beam_aims().is_empty());
+}
+
+#[test]
 fn with_the_switch_off_a_beam_hits_on_the_tick_it_fires_and_nothing_is_kept() {
     let mut on = game(db(true, |_, _| {}));
     let mut off = game(db(false, |_, _| {}));
@@ -454,7 +514,7 @@ fn a_beam_row_with_an_unknown_weapon_is_corrupt_and_one_with_a_removed_unit_is_n
     back.step(&[]);
     assert_eq!(back.weapons.beams_in_flight(), 0, "and is dropped on the next step");
 
-    let row = |weapon| Beam { shooter: g.shooter, weapon, target: g.target, ends: 9, damage: Fixed::ONE, range: Fixed::ONE };
+    let row = |weapon| Beam { shooter: g.shooter, weapon, target: g.target, ends: 9, damage: Fixed::ONE, range: Fixed::ONE, a1_aim: None };
     let mut weapons = Weapons::default();
     assert!(weapons.set_beams(Some(&g.db), vec![row(g.db.key("fx_beam").unwrap())]));
     assert!(!weapons.set_beams(Some(&g.db), vec![row(sta_core::ContentKey(60_000))]), "a weapon the content does not have");
@@ -541,7 +601,7 @@ fn the_view_shows_the_beams_in_flight_until_they_land_or_are_lost() {
     g.until_fired();
     let key = g.db.key("fx_beam").unwrap();
     let view = g.sim.view();
-    assert_eq!(rows(&g), vec![BeamRow { shooter: g.shooter, weapon: key, target: g.target, ends: view.tick - 1 + LIFE }], "the row carries the tick the hit is applied on (the step that makes the view of the next tick)");
+    assert_eq!(rows(&g), vec![BeamRow { shooter: g.shooter, weapon: key, target: g.target, ends: view.tick - 1 + LIFE, attachment: None }], "the row carries the tick the hit is applied on (the step that makes the view of the next tick)");
     assert!(g.sim.view().beam_held(g.shooter, key, g.target));
     g.run(LIFE - 1);
     assert!(g.sim.view().beam_held(g.shooter, key, g.target), "still held on the last tick of its life");

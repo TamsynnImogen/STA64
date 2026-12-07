@@ -62,6 +62,7 @@ pub(super) struct StockState {
     /// Armada I: the `game_cfg.h` slot map and the extra info values drawn (UI-19).
     slots: Option<ButtonSlots>,
     a1_shape: Vec<a1::info::Shape>,
+    a1_networked: bool,
     grid: Vec<Button>,
     module_grid: Vec<([i32; 4], Button)>,
     page: Page,
@@ -552,7 +553,12 @@ pub(super) fn refresh(
     mut hud: ResMut<HudState>,
     mounted: Option<Res<Mounted>>,
     strings: Option<Res<crate::ui::i18n::Strings>>,
-    (action, more): (Option<Res<crate::render::action_camera::ActionView>>, Res<buttons::ShowMore>),
+    (action, more, net, networked): (
+        Option<Res<crate::render::action_camera::ActionView>>,
+        Res<buttons::ShowMore>,
+        Option<Res<crate::game::net_match::NetGame>>,
+        Option<Res<crate::ui::ingame_menu::NetworkedMatch>>,
+    ),
     roots: Query<Entity, With<HudRoot>>,
     bodies: Query<Entity, With<StockBody>>,
     legacy: Query<Entity, With<HudBody>>,
@@ -616,8 +622,13 @@ pub(super) fn refresh(
             }
         });
     }
+    let a1_networked = a1 && (net.is_some() || networked.is_some());
+    if a1 && !a1_networked && matches!(hud.page, Page::Communications(_)) {
+        hud.page = Page::Top;
+    }
     let changed = (config.is_changed() && state.cfg.as_ref() != config.gui.as_ref())
         || state.profile != profile.as_deref().copied()
+        || state.a1_networked != a1_networked
         || state
             .layout
             .as_ref()
@@ -631,6 +642,7 @@ pub(super) fn refresh(
         }
         state.cfg = config.gui.clone();
         state.profile = profile.as_deref().copied();
+        state.a1_networked = a1_networked;
         state.layout = config
             .gui
             .as_ref()
@@ -666,7 +678,7 @@ pub(super) fn refresh(
     let layout = state.layout.take().unwrap();
     if a1 && replaced {
         a1::spawn_frames(&mut commands, body, &layout);
-        a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref());
+        a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref(), a1_networked);
     }
     if !a1 && replaced {
         buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2),
@@ -868,6 +880,7 @@ pub(super) fn active(
                 let units = super::commands::self_destruct_units(&feed);
                 !units.is_empty() && units.into_iter().all(|(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot))
             }
+            Act::RailSpecial(position) => a1::speed::special_active(&feed, *position),
             Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
                 sta_sim::specials::a1_special_active(&feed.view, id, *slot)
                     || feed.view.point_defence_on(id, *slot)),

@@ -120,8 +120,8 @@ impl Sim {
     }
 
     pub(crate) fn obstacles(&self) -> Vec<Obstacle> {
-        // A moving asteroid field (#1482) is no obstacle to steer or plan round: stock Armada I keeps it out
-        // of its planner's grid and has no look-ahead for it (`belts`); it still pushes units out.
+        // A moving asteroid field still pushes units out. The separate planner footprint follows
+        // the authored track, so this list only describes the stationary physical obstacles.
         let mut out: Vec<Obstacle> = crate::regions::solids_where(&self.regions, |i| !self.belts.moving(i))
             .into_iter()
             .map(|solid| Obstacle {
@@ -147,11 +147,13 @@ impl Sim {
                 _ => false,
             };
             if solid {
+                let solid = crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading)
+                    .map_or(Solid::Sphere { centre: e.pos, radius }, |site| Solid::Box {
+                        min: Vec3 { x: site.min.0, y: e.pos.y - radius, z: site.min.1 },
+                        max: Vec3 { x: site.max.0, y: e.pos.y + radius, z: site.max.1 },
+                    });
                 out.push(Obstacle {
-                    solid: Solid::Sphere {
-                        centre: e.pos,
-                        radius,
-                    },
+                    solid,
                     source: Some(e.id),
                     station: e.kind == EntityKind::Station,
                 });

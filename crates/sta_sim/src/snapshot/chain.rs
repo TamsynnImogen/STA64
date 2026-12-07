@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header.
-pub(super) const LEN: usize = 76;
+pub(super) const LEN: usize = 84;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -64,6 +64,12 @@ pub(crate) const BLACK_HOLE_DRIFT: usize = 72;
 pub(crate) const STOCK_MINE_FLIGHT: usize = 73;
 pub(crate) const MISSILE_HEADING_Y: usize = 74;
 pub(crate) const DILITHIUM_CAPS: usize = 75;
+pub(crate) const A1_MANEUVERS: usize = 76;
+pub(crate) const A1_BEAM_AIMS: usize = 77;
+pub(crate) const A1_ALLIED_VICTORY: usize = 78;
+pub(crate) const A1_HERO_FLAGS: usize = 79;
+pub(crate) const A1_EXPLORATION: usize = 80;
+pub(crate) const A1_FLIGHT: usize = 81;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -150,6 +156,14 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(u64, crate::specials::a1::MineMotion)>>(&mut rest, &mut out);
     cut::<Vec<(u32, Fixed)>>(&mut rest, &mut out);
     cut::<Vec<(PlayerId, Fixed)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::movement::directors_cut::Maneuver)>>(&mut rest, &mut out);
+    cut::<Vec<(usize, crate::combat::a1_beam::BeamAim)>>(&mut rest, &mut out);
+    cut::<Option<crate::victory::ArmadaOneVictory>>(&mut rest, &mut out);
+    cut::<Vec<crate::a1_hero_flags::Flag>>(&mut rest, &mut out);
+    cut::<(crate::orders::a1_scout::Exploration, bool)>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::kinematics::a1::flight::Flight)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::orders::a1_special_attack::SpecialAttack)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, u8)>>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

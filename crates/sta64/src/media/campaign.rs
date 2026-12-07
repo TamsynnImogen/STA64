@@ -323,13 +323,13 @@ mod tests {
     #[test]
     fn the_log_follows_a_missions_movie_requests_to_their_end() {
         let mut app = app();
-        app.world_mut().write_message(Requested { id: MovieId(1), name: "f1dem1.bik".into() });
+        app.world_mut().write_message(Requested { id: MovieId(1), name: "f1dem1.bik".into(), bridge: false });
         app.update();
         assert!(app.world().resource::<MissionMovieLog>().movies.is_empty(), "no mission, nothing logged");
         app.world_mut().write_message(MissionBegan { map: "fed1.bzn".into() });
         app.update();
-        app.world_mut().write_message(Requested { id: MovieId(2), name: "f1dem1.bik".into() });
-        app.world_mut().write_message(Requested { id: MovieId(3), name: "surprise.bik".into() });
+        app.world_mut().write_message(Requested { id: MovieId(2), name: "f1dem1.bik".into(), bridge: false });
+        app.world_mut().write_message(Requested { id: MovieId(3), name: "surprise.bik".into(), bridge: false });
         app.update();
         let log = app.world().resource::<MissionMovieLog>().clone();
         assert_eq!(log.mission.as_deref(), Some("fed1"));
@@ -348,7 +348,7 @@ mod tests {
     fn ending_a_mission_stops_its_running_movies() {
         let mut app = app();
         app.world_mut().write_message(MissionBegan { map: "fed1.bzn".into() });
-        app.world_mut().write_message(Requested { id: MovieId(1), name: "F1DEM1.bik".into() });
+        app.world_mut().write_message(Requested { id: MovieId(1), name: "F1DEM1.bik".into(), bridge: false });
         app.update();
         app.world_mut().write_message(MissionEnded);
         app.update();
@@ -362,7 +362,7 @@ mod tests {
     fn an_end_and_the_next_start_in_one_frame_stop_the_old_movies_only() {
         let mut app = app();
         app.world_mut().write_message(MissionBegan { map: "fed1.bzn".into() });
-        app.world_mut().write_message(Requested { id: MovieId(1), name: "F1DEM1.bik".into() });
+        app.world_mut().write_message(Requested { id: MovieId(1), name: "F1DEM1.bik".into(), bridge: false });
         app.update();
         app.world_mut().write_message(MissionEnded);
         app.world_mut().write_message(MissionBegan { map: "fed2.bzn".into() });

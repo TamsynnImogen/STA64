@@ -65,7 +65,8 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_start, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, MissionOutcome, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
 use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
@@ -186,13 +187,38 @@ impl MissionLaunch {
 
     /// Load the script over the built game and share it between the link and the host.
     pub fn attach(&self, setup: &GameSetup, sim: &Sim) -> Result<MissionHandle, String> {
-        let runtime = launch_runtime_with_start(&self.script, self.reader.clone(), self.seed, self.seat, setup, sim, self.paths.clone(), self.scenery.clone(), self.start_stock.clone()).map_err(|e| e.to_string())?;
+        self.attach_with_bridge_mode(setup, sim, false)
+    }
+
+    fn attach_with_bridge_mode(&self, setup: &GameSetup, sim: &Sim, legacy_bridge_movies: bool) -> Result<MissionHandle, String> {
+        let runtime = launch_runtime_with_bridge_mode(
+            &self.script, self.reader.clone(), self.seed, self.seat, setup, sim, self.paths.clone(), self.scenery.clone(),
+            self.start_stock.clone(), legacy_bridge_movies,
+        ).map_err(|e| e.to_string())?;
         let hub = sta_ai::MissionAiHub::new(self.aips.clone());
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
         Ok(MissionHandle {
             runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })),
-            removals: ScriptRemovals::default(), trace: Arc::default(),
+            removals: ScriptRemovals::default(),
+            trace: Arc::new(Mutex::new(Trace::default().with_legacy_bridge_movies(legacy_bridge_movies))),
         })
+    }
+
+    pub(crate) fn restore(
+        &self,
+        setup: &GameSetup,
+        initial: Sim,
+        loaded: &sta_sim::save::Loaded,
+        keep_going: impl FnMut() -> bool,
+    ) -> Result<(Sim, MissionHandle), String> {
+        let [record] = loaded.controllers.as_slice() else { return Err("the mission's controller trace is missing".into()); };
+        let trace = Trace::read(record.version, &record.data)?;
+        let handle = self.attach_with_bridge_mode(setup, &initial, trace.legacy_bridge_movies())?;
+        let mut controller = handle.shared_controller();
+        let sim = sta_mission::catch_up::replay(initial, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
+            controller.advance(view, events, commands)
+        }, keep_going)?;
+        Ok((sim, handle))
     }
 
     pub(crate) fn identity(&self, handle: &MissionHandle) -> sta_sim::save::MissionIdentity {
@@ -256,15 +282,6 @@ impl MissionHandle {
 
     fn shared_controller(&self) -> Shared {
         Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone(), trace: self.trace.clone() }
-    }
-
-    pub(crate) fn catch_up(&self, sim: Sim, loaded: &sta_sim::save::Loaded, keep_going: impl FnMut() -> bool) -> Result<Sim, String> {
-        let [record] = loaded.controllers.as_slice() else { return Err("the mission's controller trace is missing".into()); };
-        let trace = sta_mission::catch_up::Trace::read(record.version, &record.data)?;
-        let mut controller = self.shared_controller();
-        sta_mission::catch_up::replay(sim, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
-            controller.advance(view, events, commands)
-        }, keep_going)
     }
 
     /// The removal list, for the world to read (see [`ScriptRemovals`]).

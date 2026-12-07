@@ -445,6 +445,7 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
         tooltip: "K_TIP".into(),
         verbose: Some("K_VERB".into()),
         hotkey: Some("K_LABEL".into()),
+        build_seconds: None,
         requirements: vec![sta_content::techtree::Unmet::Missing("K_LAB".into())],
         cost: vec![
             CostPart { key: "GUI_CP_DILITHIUM_RES", fallback: "dilithium".into(), amount: 30.0 },
@@ -665,6 +666,7 @@ fn installed_command_and_build_item_pieces_resolve() {
                 verbose: key("verboseTooltip"),
                 hotkey: Some(hotkey),
                 cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES", fallback: "dilithium".into(), amount: 7.0 }],
+                build_seconds: None,
                 requirements: Vec::new(),
             });
             break;

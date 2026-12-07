@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sta_core::Fixed;
 
-use crate::Warning;
+use crate::{Profile, Warning};
 
 /// The race's initial plan in Armada II Instant Action (read from the executable, static).
 const INSTANT_ACTION_SUFFIX: &str = "_instant_action_build_list.aip";
@@ -37,21 +37,37 @@ pub(crate) struct InstantActionPlan {
 }
 
 pub(crate) fn instant_action_plans(
-    vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>,
+    vfs: &sta_vfs::Vfs, profile: Profile, warnings: &mut Vec<Warning>,
 ) -> BTreeMap<String, InstantActionPlan> {
+    let read = |path: &str| {
+        let bytes = vfs.read(path)?.ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let mut load = |name: &str| read(&format!("{AIP_DIR}{name}")).or_else(|| read(name));
+    let a1 = profile == Profile::Sta1Classic;
+    // Armada I initializes every team to the build posture, loads newdefault.aip and then
+    // loads the race's build list over it (AI constructor and team setup in Armada.exe).
+    let (suffix, defaults) = if a1 {
+        let mut aip = Aip::default();
+        let name = "newdefault.aip";
+        if let Some(text) = load(name) {
+            apply(name, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
+        }
+        ("_build_list.aip", aip)
+    } else {
+        (INSTANT_ACTION_SUFFIX, Aip::default())
+    };
     vfs.list(AIP_DIR).into_iter().filter_map(|path| {
         let name = path.strip_prefix(AIP_DIR)?;
-        let race = name.strip_suffix(INSTANT_ACTION_SUFFIX)?;
+        let race = name.strip_suffix(suffix)?;
         if race.contains('/') || race.is_empty() { return None; }
-        let read = |path: &str| {
-            let bytes = vfs.read(path)?.ok()?;
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        let (aip, found) = Aip::load(&path, &mut |name| {
-            if name == path { read(name) } else { read(&format!("{AIP_DIR}{name}")).or_else(|| read(name)) }
-        });
-        warnings.extend(found);
-        let unchecked = if aip.int("checkTechnologyAvailable") == Some(0) {
+        let mut aip = Aip { name: path.clone(), ..defaults.clone() };
+        if let Some(text) = read(&path) {
+            apply(&path, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
+        } else {
+            warnings.push(Warning::new(&path, "not found"));
+        }
+        let unchecked = if !a1 && aip.int("checkTechnologyAvailable") == Some(0) {
             aip.build_list("the_build_list").into_iter().flatten()
                 .map(|row| crate::techtree::stem(&row.unit))
                 .filter(|name| !name.is_empty())

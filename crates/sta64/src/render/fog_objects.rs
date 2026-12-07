@@ -77,6 +77,8 @@ pub struct FogRegion {
     pub radius: f32,
     /// False for a shape this build does not know: such a region is never hidden.
     pub shape_known: bool,
+    /// Armada I draws the moving field only while its centre is in sight.
+    moving_belt: bool,
 }
 
 /// The map's nebulae and asteroid fields, as the client keeps them (set at map build, removed when
@@ -100,7 +102,8 @@ impl FogRegions {
                         // A shape this build does not know is never hidden by accident.
                         _ => (Vec2::ZERO, 0.0, false),
                     };
-                    FogRegion { id, kind: r.kind, odf: r.odf.clone(), centre, radius, shape_known }
+                    let moving_belt = r.kind == RegionKind::AsteroidField && map.belts.iter().any(|belt| belt.region as usize == id);
+                    FogRegion { id, kind: r.kind, odf: r.odf.clone(), centre, radius, shape_known, moving_belt }
                 })
                 .collect(),
         )
@@ -115,7 +118,7 @@ impl FogRegions {
             return r.id;
         }
         let id = self.0.len();
-        self.0.push(FogRegion { id, kind, odf: String::new(), centre: Vec2::new(x, z), radius, shape_known: true });
+        self.0.push(FogRegion { id, kind, odf: String::new(), centre: Vec2::new(x, z), radius, shape_known: true, moving_belt: false });
         id
     }
 
@@ -241,7 +244,13 @@ pub fn update_region_sights(
     sights.updates += 1;
     sights.sights.resize(regions.0.len(), Sight::Visible);
     for (slot, r) in sights.sights.iter_mut().zip(&regions.0) {
-        let next = if r.shape_known { sight_now(fog.as_deref(), local.0, cutscene, pending, r.centre.x, r.centre.y, r.radius) } else { Sight::Visible };
+        let radius = if r.moving_belt { 0.0 } else { r.radius };
+        let mut next = if r.shape_known { sight_now(fog.as_deref(), local.0, cutscene, pending, r.centre.x, r.centre.y, radius) } else { Sight::Visible };
+        // Armada I's field draw checks the current visibility mask, and its
+        // ghost pass skips asteroid fields bound to a path.
+        if r.moving_belt && next == Sight::Remembered {
+            next = Sight::Never;
+        }
         if *slot != next {
             *slot = next;
         }
@@ -565,6 +574,30 @@ mod tests {
         set_fog(&mut app, grid_with(&[(1000.0, -1700.0, 20.0, true)]));
         assert_eq!(sights(&app), [Sight::Visible, Sight::Never], "and back into sight");
         assert_eq!(app.world().resource::<RegionSights>().get(99), Sight::Visible, "an unknown region is not hidden");
+    }
+
+    #[test]
+    fn an_armada_one_moving_belt_uses_current_centre_sight() {
+        let mut map = region_map();
+        map.belts.push(sta_content::map::AsteroidBelt { region: 1, path: 0, offset: SimVec3::ZERO, t: Fixed::ZERO });
+        let mut app = app(&map);
+        app.add_systems(Update, apply_gates.after(update_region_sights));
+        let gate = app.world_mut().spawn((SightGate { pos: Vec2::new(0.0, 300.0), radius: 360.0, region: Some(1), ghost: 0.3 }, Visibility::Hidden)).id();
+        let visibility = |app: &App| *app.world().get::<Visibility>(gate).unwrap();
+        let grid = grid_with(&[(0.0, 300.0, 20.0, true), (250.0, 300.0, 20.0, false)]);
+        set_fog(&mut app, grid.clone());
+        assert_eq!(sights(&app)[1], Sight::Visible);
+        assert_eq!(visibility(&app), Visibility::Inherited);
+
+        app.world_mut().resource_mut::<FogRegions>().0[1].centre.x = 250.0;
+        app.update();
+        assert_eq!(sights(&app)[1], Sight::Never);
+        assert_eq!(visibility(&app), Visibility::Hidden);
+        assert!(app.world().get::<OutOfSight>(gate).is_none());
+
+        set_fog(&mut app, grid.lifted(true, false));
+        assert_eq!(sights(&app)[1], Sight::Visible);
+        assert_eq!(visibility(&app), Visibility::Inherited);
     }
 
     #[test]

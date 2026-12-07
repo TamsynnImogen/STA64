@@ -6,7 +6,25 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use sta_content::Aip;
+use sta_content::{Aip, ContentDb, OdfIndex, Profile};
+
+#[test]
+fn armada_one_skirmish_mounts_the_default_and_each_race_build_list() {
+    let Some(dir) = std::env::var_os("STA64_TEST_A1_INSTALL") else { return };
+    let vfs = sta_vfs::Vfs::mount_install(Path::new(&dir), None).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), Profile::Sta1Classic);
+
+    for (race, base) in [("Borg", "bbase"), ("Federation", "fbase"), ("Klingon", "kbase"), ("Romulan", "rbase")] {
+        let plan = db.instant_action_aip(race).expect(race);
+        assert_eq!(plan.int("min_attack_force"), Some(1), "{race}");
+        let builds = plan.build_list("the_build_list").expect(race);
+        assert!(builds.len() > 1, "{race}");
+        let first = &builds[0];
+        assert_eq!((first.unit.as_str(), first.count, first.base, first.max), (base, sta_content::Fixed::ONE, Some(0), None), "{race}");
+    }
+}
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };

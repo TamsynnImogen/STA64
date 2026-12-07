@@ -103,6 +103,33 @@ impl TechState for Owned<'_> {
         &self.race
     }
 
+    fn module_count(&self, odf: &str) -> u32 {
+        let Some(key) = self.db.key(odf) else { return 0 };
+        self.units.iter().filter(|unit| {
+            unit.owner == self.player && unit.def == key && finished(unit) && unit.hull[0] > Fixed::ZERO
+                && !unit.flags.contains(UnitFlags::DYING)
+        }).count() as u32
+    }
+
+    fn module_race(&self) -> &str {
+        self.sim.and_then(|sim| sim.seat_race(self.player)).unwrap_or(&self.race)
+    }
+
+    fn has_module_peer(&self, requirement: &TeamRequirement) -> bool {
+        let relation = if requirement.ally { Relation::Ally } else { Relation::Enemy };
+        self.diplomacy.players.iter().any(|&(other, _)| {
+            if other == self.player || self.diplomacy.view(self.player, other) != relation
+                || self.sim.is_some_and(|sim| sim.victory.is_eliminated(other))
+            {
+                return false;
+            }
+            let holdings = self.units.iter().filter(|unit| {
+                unit.owner == other && unit.hull[0] > Fixed::ZERO && !unit.flags.contains(UnitFlags::DYING) && finished(unit)
+            });
+            module_holdings_match(self.db, requirement, self.sim.and_then(|sim| sim.seat_race(other)), holdings.map(|unit| unit.def))
+        })
+    }
+
     fn has_ally(&self, race: &str) -> bool {
         self.has_other_team(&TeamRequirement { ally: true, race: Some(race.to_owned()), objects: Vec::new() })
     }
@@ -159,6 +186,32 @@ pub fn other_team_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, re
     })
 }
 
+fn module_holdings_match(
+    db: &ContentDb, requirement: &TeamRequirement, race: Option<&str>, holdings: impl Iterator<Item = ContentKey> + Clone,
+) -> bool {
+    let has_race = |expected: &str| race.filter(|race| !race.is_empty()).map_or_else(
+        || holdings.clone().any(|key| db.unit(key).is_some_and(|unit| unit.race == expected)),
+        |actual| actual == expected,
+    );
+    requirement.race.as_deref().is_none_or(has_race) && requirement.matches_objects(|odf| {
+        db.key(odf).is_some_and(|wanted| holdings.clone().any(|held| held == wanted))
+    })
+}
+
+pub fn module_peer_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, requirement: &TeamRequirement) -> bool {
+    let Some(me) = view.player(player) else { return false };
+    let required = if requirement.ally { Relation::Ally } else { Relation::Enemy };
+    view.players.iter().filter(|other| other.id != player && !other.eliminated).any(|other| {
+        let fallback = if me.team == other.team { Relation::Ally } else { Relation::Enemy };
+        let relation = me.relations.iter().find_map(|&(id, relation)| (id == other.id).then_some(relation)).unwrap_or(fallback);
+        let race = view.attrs.seats.iter().find(|seat| seat.player == other.id).and_then(|seat| seat.race.as_deref());
+        relation == required && module_holdings_match(db, requirement, race, view.units.iter().filter(|unit| {
+            unit.owner == other.id && unit.hull[0] > Fixed::ZERO && !unit.flags.contains(UnitFlags::DYING)
+                && unit.progress.is_none_or(|progress| progress >= Fixed::ONE)
+        }).map(|unit| unit.def))
+    })
+}
+
 pub(crate) fn gift_allowed(db: &ContentDb, sim: &crate::Sim, to: PlayerId, def: &sta_content::UnitDef) -> bool {
     use sta_content::techtree::Availability;
     let state = Owned::in_sim(db, sim, to, sim.seat_race(to).unwrap_or(""));
@@ -192,7 +245,7 @@ pub(crate) fn build_allowed(
     let race = definition.map_or("", |d| d.race.as_str());
     let Some(name) = db.name(what) else { return false };
     let state = Owned::in_sim(db, sim, b.owner, race);
-    modules.is_none_or(|modules| modules.permits_product(what, |tech| state.count(tech) > 0))
+    modules.is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, &state).is_none()))
         && db.tech_tree().is_none_or(|tree| {
             let builder = db.name(b.def).unwrap_or("");
             if sim.ai_seats.contains(&b.owner) {
@@ -319,6 +372,69 @@ mod tests {
     }
 
     const TREE: &str = "fx_cruiser 0\nfx_frigate 1 fx_station\nfx_yard 0\nfx_station 0\n";
+
+    #[test]
+    fn symbolic_module_gates_use_completed_objects_and_one_eligible_peer() {
+        use sta_content::{Overrides, Profile};
+
+        let definitions = [
+            ("yard", "classLabel = \"buildyard\"\nmaxHealth = 100\nmoduleConf = \"choices\"\nbuildItem0 = \"scout\""),
+            ("choices", "numberOfModules = 1\nModule0Type = \"a\"\nModule0RequiredTechnology = \"lab\"\nModule0PseudoTechnology = \"slot_gate\"\naTypeAllowed = 1\nbuildItem0code = \"a\""),
+            ("scout", "classLabel = \"craft\"\nmaxHealth = 100"),
+            ("lab", "classLabel = \"research\"\nmaxHealth = 100"),
+            ("relay", "classLabel = \"sensor\"\nmaxHealth = 100"),
+            ("station", "classLabel = \"starbase\"\nmaxHealth = 100"),
+            ("prohibited", "classLabel = \"research\"\nmaxHealth = 100"),
+        ];
+        let names: Vec<_> = definitions.iter().map(|(name, _)| name.to_string()).collect();
+        let (db, _) = sta_content::odf::load_with(Profile::FleetOps4, &Overrides::default(), &names, &mut |key, _| {
+            definitions.iter().find(|(name, _)| *name == key.trim_end_matches(".odf")).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let (tree, warnings) = TechTree::load("custom.xml", &mut |name| Some(match name {
+            "custom.xml" => r#"<techtree>
+                <include File="included.xml"/>
+                <object ODF="scout"/>
+                <object MODULE="SLOT_GATE">
+                    <requirement logicGroups="1,2"><obj>relay</obj></requirement>
+                    <requirement logicGroups="2"><obj mustNotHave="true">undefined</obj></requirement>
+                    <requirement/>
+                </object>
+            </techtree>"#,
+            "included.xml" => r#"<techtree><object MODULE="slot_gate.odf">
+                <requirement race="fixture" logicGroups="1">
+                    <obj mustNotHave="true">prohibited</obj>
+                    <ally race="peer"><obj>station</obj><obj>lab</obj></ally>
+                </requirement>
+            </object></techtree>"#,
+            _ => return None,
+        }.into()));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let legacy = db.with_tech_tree(tree);
+        let db = Arc::new(legacy.clone().with_rules(legacy.rules().clone().with_a2fo_module_technology(true)));
+        assert_ne!(db.hash(), legacy.hash());
+        assert!(!db.with_legacy_feature_rules(legacy.hash()).unwrap().rules().a2fo_module_technology());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 1, content: db.clone(), map: Arc::new(sta_content::MapDef::empty()),
+            players: (0..3).map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(0),
+                race: if id == 0 { "fixture" } else { "peer" }.into(), control: Control::Human }).collect(),
+            options: GameOptions::default(),
+        });
+        let yard = spawn(&mut sim, "yard", P0);
+        let relay = spawn(&mut sim, "relay", P0);
+        sim.units.get_mut(relay).unwrap().progress = Some(Fixed::from_f64(0.5));
+        spawn(&mut sim, "station", P1);
+        spawn(&mut sim, "lab", PlayerId(2));
+        assert!(!build(&mut sim, P0, yard, "scout"));
+        spawn(&mut sim, "lab", P1);
+        assert!(!build(&mut sim, P0, yard, "scout"), "the native gate also requires our own lab");
+        spawn(&mut sim, "lab", P0);
+        assert!(!build(&mut sim, P0, yard, "scout"), "an unfinished relay does not count");
+        sim.units.get_mut(relay).unwrap().progress = None;
+        let banned = spawn(&mut sim, "prohibited", P0);
+        assert!(!build(&mut sim, P0, yard, "scout"));
+        sim.despawn_removed(banned);
+        assert!(build(&mut sim, P0, yard, "scout"));
+    }
 
     #[test]
     fn rejected_until_the_prerequisite_exists() {

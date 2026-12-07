@@ -3,7 +3,7 @@
 //! Rules (read from the Armada I executable, static; measured on the original: the position model,
 //! the rate and the wrap):
 //! - **Which fields.** An asteroid field whose map payload names a path of the asteroid-belt type
-//!   with a speed other than 0 ([`sta_content::AsteroidBelt`]; the phase and offset are fixed at load).
+//!   ([`sta_content::AsteroidBelt`]; the phase and offset are fixed at load). A nonzero speed moves it.
 //! - **Each tick** the field's centre is the path's position at its parameter `t` plus its offset;
 //!   then `t` grows by the path's speed (path points per second) times the tick's length, and once
 //!   it passes the last point it drops back by the path's length in points: the belt runs from the
@@ -11,9 +11,8 @@
 //! - **Path position** ([`sta_content::BeltPath::at`]): per segment a cubic Hermite curve whose
 //!   tangents are the unit chords round its ends scaled by the segment's length.
 //! - **Ships** are pushed out of a moving field as out of any field (no damage; measured). Stock
-//!   Armada I has no look-ahead for them (its obstacle avoidance is off in the stock cfg) and keeps
-//!   them out of its route planner's grid, so steering and route planning do not see a moving field
-//!   ([`Belts::moving`]).
+//!   Armada I has no look-ahead for a moving field. The route planner registers the authored
+//!   track once, independently of the fields' live centres and offsets.
 //!
 //! INTERIM (not measured; `TODO.md`): a moving field blocks a build site while it passes, its map
 //! footprint stays at the start place, and under fog its remembered drawing keeps moving.
@@ -71,9 +70,18 @@ impl Belts {
         self.rows.is_empty()
     }
 
+    fn binding(&self, index: usize) -> Option<&Belt> {
+        self.rows.binary_search_by_key(&index, |b| b.region as usize).ok().map(|i| &self.rows[i])
+    }
+
+    /// Whether the planner represents the field by its path.
+    pub(crate) fn attached(&self, index: usize) -> bool {
+        self.binding(index).is_some()
+    }
+
     /// Whether region `index` is a moving field.
     pub(crate) fn moving(&self, index: usize) -> bool {
-        self.rows.binary_search_by_key(&index, |b| b.region as usize).is_ok()
+        self.binding(index).is_some_and(|belt| self.paths[belt.path as usize].speed != Fixed::ZERO)
     }
 
     /// One tick: every moving field to its place on its path, then on along it.
@@ -81,6 +89,9 @@ impl Belts {
         let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
         for b in &mut self.rows {
             let path = &self.paths[b.path as usize];
+            if path.speed == Fixed::ZERO {
+                continue;
+            }
             if let Some(RegionShape::Sphere { centre, .. }) = regions.get_mut(b.region as usize).map(|r| &mut r.shape) {
                 let p = path.at(b.t);
                 *centre = Vec3 { x: p.x + b.offset.x, y: p.y + b.offset.y, z: p.z + b.offset.z };

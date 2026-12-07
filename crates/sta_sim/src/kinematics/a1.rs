@@ -32,7 +32,7 @@
 //!   curve `velocCoeffStill`, `velocWhenCoeffHalf` and is scaled by
 //!   `impulseSpeed / turnRadius` (exe; the sustained rate in a sharp turn is
 //!   measured). The executable banks the craft (a critically damped roll sets
-//!   the yaw rate); we have no roll state, so the turn rate follows the
+//!   the yaw rate). In ordinary play, the turn rate follows the
 //!   command through a first-order lag of `4 / (rollRotationSpeed x impulse)`
 //!   seconds. **Ours**; a value of `rollRotationSpeed` that is not positive
 //!   means no lag.
@@ -43,9 +43,9 @@
 //!
 //! Attack approaches (SIM-36) are an interim: a plan's speed cap limits the
 //! throttle, its face point steers a craft with no target, its warp phase is
-//! ignored (the multiplier already is warp). Not done: roll and sideways skid
-//! state, the cineractive's own-physics swap, the speed factors 0.8 and 0.5
-//! the executable applies after other orders.
+//! ignored (the multiplier already is warp). Director’s Cut combat uses the
+//! craft's own three-dimensional [`flight`] model. Ordinary play still uses
+//! the shared planar model, including during cineractives.
 //!
 //! # The seam
 //!
@@ -62,6 +62,9 @@ use sta_content::ContentDb;
 use sta_core::{ContentKey, Fixed, Vec3};
 
 use super::*;
+use crate::group::pace::PaceCap;
+
+pub(crate) mod flight;
 
 pub use sta_content::{A1Borg, A1Dynamics};
 
@@ -221,10 +224,14 @@ fn cone() -> Fixed {
 
 /// One tick of `u` under the model. `plan` is the attack approach's request
 /// this tick, if any.
-pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) {
+pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>, pace: Option<PaceCap>) {
     let dt = dt();
+    let authority = match pace {
+        Some(PaceCap::A1LeaderThrottle(scale)) => scale,
+        _ => Fixed::ONE,
+    };
     let cmd = if u.stats.max_speed > crate::speed_override::HELD_SPEED {
-        decide(u, p, queued, plan)
+        decide(u, p, queued, plan, authority)
     } else {
         // A held craft (impulse at the crawl): nothing to fly with.
         Cmd {
@@ -233,14 +240,25 @@ pub(super) fn step(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Pla
             aim: None,
         }
     };
-    integrate(u, p, &cmd, dt);
+    let speed_limit = match pace {
+        Some(PaceCap::A1FollowerSpeed(speed)) => Some(speed.max(Fixed::from_f64(0.01))),
+        _ => None,
+    };
+    if plan.is_some_and(|plan| plan.dogfight.is_some()) && p.borg.is_none()
+        && let Some(angular) = p.play.attitude
+    {
+        flight::step(u, &p.play, angular, &cmd, dt);
+        return;
+    }
+    u.a1_flight = None;
+    integrate(u, p, &cmd, dt, speed_limit);
     if let Some(aim) = cmd.aim {
         climb(u, aim, dt);
     }
 }
 
 /// The throttle and the steering for this tick.
-fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cmd {
+fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>, authority: Fixed) -> Cmd {
     let st = u.stats;
     let imp = st.max_speed;
     let none = Cmd {
@@ -248,9 +266,21 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cm
         steer: None,
         aim: None,
     };
-    if let Some(aim) = plan.and_then(|p| p.dogfight) {
+    if let Some(dogfight) = plan.and_then(|p| p.dogfight) {
+        let (aim, throttle) = dogfight.combat_area.map_or((dogfight.aim, dogfight.throttle), |area| {
+            use crate::combat::ordnance_motion::{difference, length};
+            let delta = difference(dogfight.aim, u.pos);
+            if (u.pos.y > area.ceiling && delta.y > Fixed::ZERO)
+                || (u.pos.y < area.floor && delta.y < Fixed::ZERO)
+            {
+                let flat = Vec3 { y: Fixed::ZERO, ..delta };
+                (Vec3 { y: u.pos.y, ..dogfight.aim }, dogfight.throttle * length(flat) / length(delta))
+            } else {
+                (dogfight.aim, dogfight.throttle)
+            }
+        });
         return Cmd {
-            throttle: Fixed::ONE,
+            throttle: throttle * authority,
             steer: Some(bearing_error(u, aim)),
             aim: Some(aim),
         };
@@ -346,9 +376,12 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cm
         };
     }
 
+    use crate::combat::ordnance_motion::{difference, length};
     let m = multiplier(&st);
-    let allow = to_final >= st.too_close_for_warp;
-    let mut tmax = if allow { m } else { Fixed::ONE };
+    let order_allows_warp = !plan.is_some_and(|pl| pl.a1_no_warp);
+    // The stock steering helper checks the distance in XYZ to the end of the path.
+    let allow = order_allows_warp && length(difference(final_point, pos)) >= st.too_close_for_warp;
+    let mut tmax = if allow { m } else { Fixed::ONE } * authority;
     if let Some(cap) = plan.and_then(|pl| pl.cap) {
         tmax = tmax.min(cap / imp);
     }
@@ -385,7 +418,7 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cm
     let (tx, tz) = (cx / chase, cz / chase);
     let cross = h.0 * tz - h.1 * tx;
     let dot = h.0 * tx + h.1 * tz;
-    let cruise = if st.warp_speed > Fixed::ZERO {
+    let cruise = if order_allows_warp && st.warp_speed > Fixed::ZERO {
         st.warp_speed
     } else {
         imp
@@ -418,7 +451,7 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cm
         m
     } else {
         Fixed::ONE
-    };
+    } * authority;
     if let Some(cap) = plan.and_then(|pl| pl.cap) {
         throttle = throttle.min(cap / imp);
     }
@@ -433,22 +466,28 @@ fn decide(u: &mut Unit, p: &A1Params, queued: &[Vec3], plan: Option<Plan>) -> Cm
 }
 
 /// Speed, turn rate, heading and position for one tick under `cmd`.
-fn integrate(u: &mut Unit, p: &A1Params, cmd: &Cmd, dt: Fixed) {
+fn integrate(u: &mut Unit, p: &A1Params, cmd: &Cmd, dt: Fixed, speed_limit: Option<Fixed>) {
     let d = &p.play;
     let imp = u.stats.max_speed.max(Fixed::ZERO);
     let (v, t) = (u.speed, cmd.throttle);
 
     // Forward speed: first-order lag toward `impulse x throttle` (reverse
     // throttle only brakes), exact over the tick.
-    let tau = lag_seconds(d);
-    let e = exp_neg(dt / tau);
-    let v_ss = if t >= Fixed::ZERO {
+    let mut tau = lag_seconds(d);
+    let mut v_ss = if t >= Fixed::ZERO {
         imp * t
     } else if v > Fixed::ZERO {
         d.max_reverse_speed * imp * t
     } else {
         Fixed::ZERO
     };
+    if let Some(limit) = speed_limit.filter(|&limit| v_ss > limit) {
+        // The hovercraft adds forward drag to reach the follower's ceiling. The thrust
+        // stays the same, so the lag falls in proportion to the steady speed.
+        tau = (tau * (limit / v_ss)).max(Fixed::from_bits(1));
+        v_ss = limit;
+    }
+    let e = exp_neg(dt / tau);
     let mut dist = v_ss * dt + (v - v_ss) * tau * (Fixed::ONE - e);
     let mut nv = v_ss + (v - v_ss) * e;
     if nv < Fixed::ZERO {

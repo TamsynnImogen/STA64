@@ -86,7 +86,7 @@ use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::units::{SelectRadius, to_bevy};
-use super::impacts::{ShieldHull, shield_ellipsoid};
+use super::impacts::{ShieldHull, shield_ellipsoid, shield_ellipsoid_at_rotation};
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
 // ---------------------------------------------------------------------------------------------
@@ -321,6 +321,8 @@ pub struct Body {
     pub centre: Vec3,
     /// Unit heading in render space, the shield ellipsoid's long axis.
     pub heading: Vec3,
+    /// Full model orientation for an Armada I craft in three-dimensional combat.
+    pub a1_rotation: Option<Quat>,
     /// Selection radius for planets and for craft whose model is unavailable.
     pub radius: f32,
     pub shield_hull: Option<ShieldHull>,
@@ -333,10 +335,13 @@ pub struct Body {
 impl Body {
     /// A bare point (a shot at a place): the beam ends there.
     pub fn point(at: Vec3) -> Body {
-        Body { centre: at, heading: Vec3::NEG_Z, radius: 0.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+        Body { centre: at, heading: Vec3::NEG_Z, a1_rotation: None, radius: 0.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
     }
 
     pub(super) fn shield_frame(&self) -> (Vec3, Quat, Vec3) {
+        if let Some(rotation) = self.a1_rotation {
+            return shield_ellipsoid_at_rotation(self.centre, rotation, self.radius, self.shield_hull);
+        }
         shield_ellipsoid(self.centre, self.heading, self.radius, self.shield_hull)
     }
 }
@@ -399,6 +404,7 @@ pub struct StockShot {
     /// models (found once, at fire; none where the model lacks the node).
     node: Option<Entity>,
     target_node: Option<Entity>,
+    a1_attachment: Option<(sta_sim::view::BeamAttachment, Tick)>,
     /// Where it left, and the speed per tick (projectiles).
     muzzle: Vec3,
     per_tick: f32,
@@ -625,13 +631,14 @@ impl StockShots<'_, '_> {
         let u = link.curr().unit(id)?;
         let centre = point(link, id, alpha)? + shifted(offsets, id);
         let heading = Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z);
+        let a1_rotation = a1_model_rotation(link, id, alpha);
         let (radius, shield_hull) = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| self.geometry.get(*e).ok()).unwrap_or_default();
         let radius = radius.map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
         let planet = self.content.as_ref().and_then(|c| c.0.unit(u.def)).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
         let hardpoint = hardpoint.and_then(|n| self.node_offset(id, n)).map(|o| centre + o);
         // Armada I's single pool is its shields (`a1_pool_up`): beams end on the ellipsoid and raise no flare.
         let shields_up = u.shields.iter().any(|s| s[0].to_f32() > 0.0) || self.content.as_ref().is_some_and(|c| stock_shield_hits::a1_pool_up(&c.0, link.curr(), u, 0.0));
-        Some(Body { centre, heading, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint })
+        Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint })
     }
 
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
@@ -667,13 +674,21 @@ impl StockShots<'_, '_> {
         };
         let Some(shooter_view) = link.curr().unit(shooter) else { return false };
         let Some(from) = point(link, shooter, alpha).map(|p| p + shifted(offsets, shooter)) else { return false };
+        let a1_attachment = match target {
+            Target::Entity(id) if spec.path == ShotPath::Ribbon => {
+                link.real_curr().beams_at(shooter, weapon, *id)
+                    .filter_map(|beam| beam.attachment.filter(|at| at.mount == hardpoint).map(|at| (at, beam.ends)))
+                    .min_by_key(|&(_, ends)| ends.saturating_sub(def.duration).abs_diff(clock.tick()))
+            }
+            _ => None,
+        };
         let muzzle_node = cannon_muzzle.or_else(|| content.0.unit(shooter_view.def)
             .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint)));
         let (node, offset) = muzzle_node.map_or((None, Vec3::ZERO), |(node, offset)| (Some(node), offset));
-        let muzzle = from + offset;
+        let muzzle = from + a1_attachment.map_or(offset, |(at, _)| beam_offset(at.muzzle, link, shooter, alpha));
         let seed = shot_seed(shooter, weapon, clock.tick());
         let target_node = match target {
-            Target::Entity(id) => link
+            Target::Entity(id) if a1_attachment.is_none() => link
                 .curr()
                 .unit(*id)
                 .or_else(|| link.prev().unit(*id))
@@ -726,6 +741,7 @@ impl StockShots<'_, '_> {
             miss,
             node,
             target_node,
+            a1_attachment,
             muzzle,
             per_tick,
             to,
@@ -750,6 +766,29 @@ impl StockShots<'_, '_> {
         });
         true
     }
+}
+
+fn a1_model_rotation(link: &SimLink, id: EntityId, alpha: f32) -> Option<Quat> {
+    use crate::render::units::{a1_flight_rotation, interpolated_a1_attitude};
+    let attitude = interpolated_a1_attitude(link, id, alpha)?;
+    let (_, heading) = link.interpolate(id, alpha)?;
+    Some(a1_flight_rotation(heading, attitude))
+}
+
+fn beam_offset(local: sta_core::Vec3, link: &SimLink, id: EntityId, alpha: f32) -> Vec3 {
+    if let Some(rotation) = a1_model_rotation(link, id, alpha) {
+        return rotation * to_bevy(local.to_f32());
+    }
+    beam_offset_at_tick(local, link.curr(), id)
+}
+
+fn beam_offset_at_tick(local: sta_core::Vec3, view: &sta_sim::WorldView, id: EntityId) -> Vec3 {
+    let Some(u) = view.unit(id) else { return Vec3::ZERO };
+    if let Some(attitude) = view.appearance.a1_attitude(id) {
+        let heading = [u.heading.0.to_f32(), u.heading.1.to_f32()];
+        return crate::render::units::a1_flight_rotation(heading, attitude.map(|a| a.to_f32())) * to_bevy(local.to_f32());
+    }
+    to_bevy(sta_sim::group::rotate_offset(local, u.heading).to_f32())
 }
 
 /// Advance every stock shot to this frame: its ends, its timeline, its end of life.
@@ -837,7 +876,12 @@ pub(super) fn update_shots(
                 cmds.entity(e).try_despawn();
                 continue;
             };
-            shooter_at + shifted(&offsets, s.shooter) + s.node.and_then(|n| ctx.node_offset(s.shooter, n)).unwrap_or(Vec3::ZERO)
+            let muzzle = if let Some((at, _)) = s.a1_attachment {
+                beam_offset(at.muzzle, &link, s.shooter, alpha)
+            } else {
+                s.node.and_then(|n| ctx.node_offset(s.shooter, n)).unwrap_or(Vec3::ZERO)
+            };
+            shooter_at + shifted(&offsets, s.shooter) + muzzle
         } else {
             s.muzzle
         };
@@ -859,7 +903,12 @@ pub(super) fn update_shots(
         }
         if s.path == ShotPath::Ribbon {
             let live = match s.target {
-                Target::Entity(id) => ctx.body(&link, id, alpha, &offsets, s.target_node),
+                Target::Entity(id) => ctx.body(&link, id, alpha, &offsets, s.target_node).map(|mut body| {
+                    if let Some((at, _)) = s.a1_attachment && link.curr().unit(id).is_some() {
+                        body.hardpoint = Some(body.centre + beam_offset(at.target, &link, id, alpha));
+                    }
+                    body
+                }),
                 Target::Point(p) => Some(Body::point(to_bevy(p.to_f32()))),
                 _ => None,
             };
@@ -876,7 +925,10 @@ pub(super) fn update_shots(
             if let (Some(life), Target::Entity(id)) = (at_end_life, s.target)
                 && age >= BEAM_VIEW_SLACK
                 && age < life - BEAM_VIEW_SLACK
-                && !link.real_curr().beam_held(s.shooter, s.weapon, id)
+                && !link.real_curr().beams_at(s.shooter, s.weapon, id).any(|beam| {
+                    s.a1_attachment.is_none_or(|(at, ends)| beam.ends == ends
+                        && beam.attachment.is_some_and(|row| row.mount == at.mount))
+                })
             {
                 s.sim_lost = true;
             }
@@ -887,8 +939,13 @@ pub(super) fn update_shots(
                 let shooter_ends = view.unit(s.shooter).is_none_or(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING));
                 let beyond = match (view.unit(s.shooter), view.unit(id)) {
                     (Some(a), Some(b)) => {
-                        let (a, b) = (to_bevy(a.pos.to_f32()), to_bevy(b.pos.to_f32()));
-                        s.range > 0.0 && (a - b).with_y(0.0).length_squared() > break_distance_squared(s.range)
+                        let (ac, bc) = (to_bevy(a.pos.to_f32()), to_bevy(b.pos.to_f32()));
+                        let delta = if let Some((at, _)) = s.a1_attachment {
+                            (ac + beam_offset_at_tick(at.muzzle, view, a.id)) - (bc + beam_offset_at_tick(at.target, view, b.id))
+                        } else {
+                            (ac - bc).with_y(0.0)
+                        };
+                        s.range > 0.0 && delta.length_squared() > break_distance_squared(s.range)
                     }
                     _ => false,
                 };

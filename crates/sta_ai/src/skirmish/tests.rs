@@ -112,6 +112,45 @@ fn saved_skirmish_planners_continue_issuing_the_same_orders() {
     }
 }
 
+#[test]
+fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
+    let setup = setup(7, ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
+    let (aip, warnings) = Aip::parse("phase.aip", "int recompute_strategy_period = 8;");
+    assert!(warnings.is_empty());
+    let config = |seat| SkirmishConfig::from_setup(&setup, seat).unwrap().with_aip(&aip);
+    let mut first = SkirmishController::new(config(P0));
+    let mut second = SkirmishController::new(config(P1));
+    assert!(first.reset_a1_strategy_cycle(11));
+    assert!(second.reset_a1_strategy_cycle(11));
+    let mut view = (*Sim::from_setup(&setup).view()).clone();
+    view.tick = 53;
+    view.clock = 12;
+    first.think(&view, &[], &mut Vec::new());
+    second.think(&view, &[], &mut Vec::new());
+    assert_eq!(first.last_strategy_clock, Some(12));
+    assert_eq!(second.last_strategy_clock, None);
+
+    view.tick += 1;
+    view.clock += 1;
+    second.think(&view, &[], &mut Vec::new());
+    assert_eq!(second.last_strategy_clock, Some(13));
+
+    let saved = second.save_state().unwrap();
+    let mut resumed = SkirmishController::new(config(P1));
+    resumed.restore_state(&saved).unwrap();
+    assert_eq!(resumed.strategy_epoch, 11);
+    assert!(!resumed.a1_strategy_due(13));
+    assert!(!resumed.a1_strategy_due(20));
+    assert!(resumed.a1_strategy_due(21));
+
+    let mut legacy = saved;
+    let clock_record = postcard::to_allocvec(&(11u64, Some(13u64))).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len());
+    legacy.version = 1;
+    resumed.restore_state(&legacy).unwrap();
+    assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));
+}
+
 struct Run {
     /// Tick the game was over at, if it was.
     won_at: Option<Tick>,
@@ -380,7 +419,7 @@ fn welding_rigs_are_skipped_until_the_building_flag_clears() {
         let view = WorldView { units, ..WorldView::default() };
         let mut ai = SkirmishController::new(cfg.clone());
         let mut out = Vec::new();
-        ai.plan(&view, &me, &mut out);
+        ai.plan(&view, &me, &mut out, true);
         out
     };
     let builds = |out: &[Command]| {
@@ -395,7 +434,7 @@ fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let unseen = WorldView { units: vec![rig_view(1, false)], visibility: vec![(P0, Vec::new())], ..WorldView::default() };
     let mut ai = SkirmishController::new(cfg.clone());
     let mut out = Vec::new();
-    ai.plan(&unseen, &me, &mut out);
+    ai.plan(&unseen, &me, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(1), station_key)], "an own unit outside the visible set still counts");
 
     assert!(builds(&run(vec![rig_view(1, true)])).is_empty(), "a welding rig must not receive another build order");
@@ -487,21 +526,21 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
 
     let mut ai = SkirmishController::new(cfg.clone());
     let mut out = Vec::new();
-    ai.plan(&view, &me, &mut out);
+    ai.plan(&view, &me, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(2), key("fx_refinery"))], "the decoy is cheaper but does not unlock mining");
     let scarce = PlayerView { resources: vec![Fixed::from_int(200); 4], ..me.clone() };
     let mut scarce_ai = SkirmishController::new(cfg.clone());
     out.clear();
-    scarce_ai.plan(&view, &scarce, &mut out);
+    scarce_ai.plan(&view, &scarce, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(2), key("fx_refinery"))], "the yard must save station funds instead of buying a warship");
     out.clear();
-    ai.plan(&view, &me, &mut out);
+    ai.plan(&view, &me, &mut out, true);
     assert!(builds(&out).is_empty(), "the in-flight rig job prevents duplicate construction and preserves miner funds");
 
     cfg.params.build_list = vec![BuildItem { unit: "fx_decoy".into(), count: Fixed::ONE, base: None, max: None, tech_level: None }];
     let mut ai = SkirmishController::new(cfg.clone());
     out.clear();
-    ai.plan(&view, &me, &mut out);
+    ai.plan(&view, &me, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(1), key("fx_frigate")), (EntityId(2), key("fx_decoy"))], "an explicit AIP row retains its policy");
 
     let (locked_tree, warnings) = TechTree::parse(
@@ -534,7 +573,7 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
     };
     let mut locked_ai = SkirmishController::new(locked_cfg);
     out.clear();
-    locked_ai.plan(&locked_view, &me, &mut out);
+    locked_ai.plan(&locked_view, &me, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(1), locked_ai.cfg.content.key("fx_frigate").unwrap())], "a locked prerequisite must not freeze normal yard production");
 
     let (alt_tree, warnings) = TechTree::parse(
@@ -571,7 +610,7 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
     let alt_miner_key = alt_cfg.content.key("fx_alt_miner").unwrap();
     let mut alt_ai = SkirmishController::new(alt_cfg);
     out.clear();
-    alt_ai.plan(&alt_view, &scarce, &mut out);
+    alt_ai.plan(&alt_view, &scarce, &mut out, true);
     assert_eq!(builds(&out), [(EntityId(1), alt_miner_key)], "an available miner takes precedence over a locked alternate's station");
 
     // Exercise admission and completion as well as planning. The starting
@@ -656,7 +695,7 @@ fn empty_aip_builds_one_armed_ship_producer_after_mining() {
     let orders = |view: &WorldView, cfg: SkirmishConfig| {
         let mut ai = SkirmishController::new(cfg);
         let mut out = Vec::new();
-        ai.plan(view, &me, &mut out);
+        ai.plan(view, &me, &mut out, true);
         (ai, out)
     };
     let builds = |out: &[Command]| out.iter().filter_map(|c| match c.kind {
@@ -674,7 +713,7 @@ fn empty_aip_builds_one_armed_ship_producer_after_mining() {
     let (_, out) = orders(&WorldView { units: mined.clone(), ..WorldView::default() }, two_miners);
     assert_eq!(builds(&out), [(EntityId(1), key("fx_miner")), (EntityId(2), key("fx_yard"))], "a queued miner meets the goal while an existing miner is already finished");
     let mut retry = Vec::new();
-    ai.plan(&WorldView { units: mined.clone(), ..WorldView::default() }, &me, &mut retry);
+    ai.plan(&WorldView { units: mined.clone(), ..WorldView::default() }, &me, &mut retry, true);
     assert!(builds(&retry).is_empty(), "pending rig job prevents another producer");
     mined.push(unit(5, key("fx_yard"), Some(Fixed::from_f64(0.5))));
     let (_, out) = orders(&WorldView { units: mined.clone(), ..WorldView::default() }, cfg.clone());
@@ -865,7 +904,7 @@ fn fo4_aip_counts_promoted_craft_by_distance_below_grid() {
         };
         let mut ai = SkirmishController::new(cfg);
         let mut out = Vec::new();
-        ai.plan(&view, &me, &mut out);
+        ai.plan(&view, &me, &mut out, true);
         out.into_iter().filter_map(|c| match c.kind {
             CommandKind::Order(Order::Build { what, .. }) => Some(what),
             _ => None,

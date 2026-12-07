@@ -642,8 +642,12 @@ impl ShieldHull {
 }
 
 pub(super) fn shield_ellipsoid(centre: Vec3, heading: Vec3, radius: f32, hull: Option<ShieldHull>) -> (Vec3, Quat, Vec3) {
-    let (rot, axes) = shield_axes(heading, radius);
-    hull.map_or((centre, rot, axes), |hull| (centre + rot * hull.centre, rot, hull.axes))
+    let (rot, _) = shield_axes(heading, radius);
+    shield_ellipsoid_at_rotation(centre, rot, radius, hull)
+}
+
+pub(super) fn shield_ellipsoid_at_rotation(centre: Vec3, rot: Quat, radius: f32, hull: Option<ShieldHull>) -> (Vec3, Quat, Vec3) {
+    hull.map_or((centre, rot, ELLIPSOID * radius), |hull| (centre + rot * hull.centre, rot, hull.axes))
 }
 
 /// The shield's place now: centre (the unit's, live), heading, ellipsoid.

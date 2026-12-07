@@ -3,7 +3,8 @@
 
 use crate::command::{Command, CommandKind, Edit, Order};
 use crate::event::SimEvent;
-use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::setup::{ArmadaOneDiplomacy, Control, GameOptions, GameSetup, PlayerSetup};
+use crate::view::Relation;
 use crate::{Sim, WorldSource};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use std::sync::Arc;
@@ -14,6 +15,79 @@ fn p(x: i32, z: i32) -> Vec3 {
         y: Fixed::ZERO,
         z: Fixed::from_int(z),
     }
+}
+
+fn armada_one_setup(mode: ArmadaOneDiplomacy, teams: [u8; 4]) -> (GameSetup, [Command; 4]) {
+    let mut craft = sta_content::UnitDef::new("ship", "craft");
+    craft.hull = Fixed::from_int(100);
+    let content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+        .unit(craft).build().unwrap());
+    let spawn = [0, 1, 2, 3].map(|seat| Command {
+        player: PlayerId::SCRIPT, seq: u32::from(seat),
+        kind: CommandKind::Edit(Edit::Spawn { odf: content.key("ship").unwrap(), player: PlayerId(seat),
+            pos: p(1000 * i32::from(seat), 2000), heading: (Fixed::ZERO, Fixed::ONE) }),
+    });
+    let cfg = GameSetup {
+        seed: 7, content, map: Arc::new(sta_content::MapDef::empty()),
+        players: teams.into_iter().enumerate().map(|(i, team)| PlayerSetup {
+            id: PlayerId(i as u8), team: TeamId(team), race: String::new(),
+            control: [Control::Human, Control::Remote, Control::Remote, Control::Idle][i].clone(),
+        }).collect(),
+        options: GameOptions { armada_one_diplomacy: Some(mode), ..GameOptions::default() },
+    };
+    (cfg, spawn)
+}
+
+fn player_order(player: u8, seq: u32, order: Order) -> Command {
+    Command { player: PlayerId(player), seq, kind: CommandKind::Order(order) }
+}
+
+#[test]
+fn armada_one_allied_victory_requires_mutual_alliance_and_each_survivors_consent() {
+    let (cfg, spawn) = armada_one_setup(ArmadaOneDiplomacy::Alliances, [0, 1, 2, 3]);
+    let mut replay = crate::replay::Recorder::with_interval(&cfg, 1);
+    replay.step(&spawn);
+    let order = |player, seq, to, relation| player_order(player, seq, Order::SetDiplomacy { to: PlayerId(to), relation });
+    let opt = |player, seq, on| player_order(player, seq, Order::SetAlliedVictory(on));
+    let foe = replay.sim().view().units.iter().find(|u| u.owner == PlayerId(2)).unwrap().id;
+    let kill = |id| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Kill(id)) };
+    let first = replay.step(&[order(0, 1, 1, Relation::Ally), opt(0, 2, true), opt(3, 1, true), kill(foe)]);
+    assert!(first.events.iter().any(|e| matches!(e, SimEvent::Rejected { player: PlayerId(3), .. })));
+    assert_eq!(replay.sim().winners(), None);
+    replay.step(&[opt(1, 1, true)]);
+    assert_eq!(replay.sim().winners(), None, "consent alone leaves a unilateral alliance");
+    replay.step(&[opt(1, 2, false), order(1, 3, 0, Relation::Ally)]);
+    assert_eq!(replay.sim().winners(), None, "mutual alliance needs consent from both");
+
+    let mut restored = Sim::from_snapshot(&replay.sim().snapshot(), Some(cfg.content.clone())).unwrap();
+    let winner = replay.step(&[opt(1, 4, true)]).view;
+    assert_eq!(winner, restored.step(&[opt(1, 4, true)]).view);
+    assert_eq!(winner.armada_one_victory.unwrap().won(PlayerId(0)), Some(true));
+    assert_eq!(winner.armada_one_victory.unwrap().won(PlayerId(2)), Some(false));
+    let winners = Some(vec![PlayerId(0), PlayerId(1)]);
+    assert_eq!(replay.sim().winners(), winners);
+    replay.step(&[order(0, 5, 1, Relation::Enemy)]);
+    assert_eq!(replay.sim().winners(), winners, "the first verdict is permanent");
+    let replay = crate::replay::Replay::decode(&replay.finish().encode()).unwrap();
+    assert_eq!(replay.play(cfg.content).unwrap().winners(), winners);
+}
+
+#[test]
+fn armada_one_fixed_teams_cannot_opt_out_or_change_stance() {
+    let (cfg, spawn) = armada_one_setup(ArmadaOneDiplomacy::Teams, [0, 0, 1, 1]);
+    let mut sim = Sim::from_setup(&cfg);
+    sim.step(&spawn);
+    let foe = sim.view().units.iter().find(|u| u.owner == PlayerId(2)).unwrap().id;
+    let result = sim.step(&[
+        player_order(0, 1, Order::SetDiplomacy { to: PlayerId(1), relation: Relation::Enemy }),
+        player_order(1, 1, Order::SetAlliedVictory(false)),
+        Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Kill(foe)) },
+    ]);
+    assert_eq!(result.events.iter().filter(|e| matches!(e, SimEvent::Rejected { .. })).count(), 2);
+    assert_eq!(sim.winners(), Some(vec![PlayerId(0), PlayerId(1)]));
+    let prior = crate::snapshot::chain::legacy(&sim.snapshot(), crate::snapshot::chain::A1_ALLIED_VICTORY,
+        crate::snapshot::PRE_A1_ALLIED_VICTORY_FORMAT);
+    assert!(Sim::from_snapshot(&prior, Some(cfg.content)).unwrap().view().armada_one_victory.is_none());
 }
 
 #[test]

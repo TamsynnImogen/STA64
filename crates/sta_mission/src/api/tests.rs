@@ -68,11 +68,7 @@ fn game_with(script: &str, flag: bool) -> Game {
         content: Some(content),
         labels: sim.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
         view: Some((*sim.view()).clone()),
-        paths: Vec::new(),
-        player_numbering: super::PlayerNumbering::Slots,
-        map_bounds: None,
-        region_labels: Vec::new(),
-        regions: Vec::new(),
+        ..MissionConfig::default()
     };
     let rt = MissionRuntime::from_source_with("missions/T.lua", script, 1, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());

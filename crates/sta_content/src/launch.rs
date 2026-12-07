@@ -219,6 +219,7 @@ pub fn attach<'a>(
     units: impl Iterator<Item = &'a mut UnitDef>,
     gate_weapons: &std::collections::BTreeSet<String>,
     torpedo_weapons: &std::collections::BTreeSet<String>,
+    a1_phasers: &std::collections::BTreeSet<String>,
     profile: Profile,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
@@ -227,9 +228,15 @@ pub fn attach<'a>(
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
         let mine_target = profile == Profile::Sta2Classic && !u.stats.critical_target_hardpoints.is_empty();
         let has_torpedo = u.hardpoints.iter().any(|hp| torpedo_weapons.contains(&hp.weapon.odf));
+        let has_phaser = u.hardpoints.iter().any(|hp| a1_phasers.contains(&hp.weapon.odf));
+        let beam_target = profile == Profile::Sta1Classic && [&u.stats.hull_target_hardpoints, &u.stats.critical_target_hardpoints]
+            .into_iter().chain(&u.stats.system_target_hardpoints).any(|points| !points.is_empty());
         u.mine_aim = None;
         u.torpedo_origins.clear();
-        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight() && !has_generator && !mine_target && !has_torpedo {
+        u.a1_beam_hardpoints = Default::default();
+        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight()
+            && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target
+        {
             continue;
         }
         let key = u
@@ -259,6 +266,25 @@ pub fn attach<'a>(
                 let local = Vec3::from_f32(sod.model_transform(sod.find(&hp.node)?).translation());
                 Some((mount, crate::repair_geometry::scale_position(local, u.scale)))
             }).collect();
+        }
+        if (has_phaser || beam_target) && let Some(sod) = sod.as_ref() {
+            let node_offset = |name: &str| {
+                if name.eq_ignore_ascii_case("root") {
+                    return Some(Vec3::ZERO);
+                }
+                let local = Vec3::from_f32(sod.model_transform(sod.find(name)?).translation());
+                Some(crate::repair_geometry::scale_position(local, u.scale))
+            };
+            let group = |names: &[String]| names.iter().filter_map(|name| node_offset(name)).collect();
+            u.a1_beam_hardpoints = crate::def::A1BeamHardpoints {
+                origins: u.hardpoints.iter().enumerate().filter_map(|(mount, hp)| {
+                    a1_phasers.contains(&hp.weapon.odf).then(|| node_offset(&hp.node)).flatten()
+                        .filter(|&point| point != Vec3::ZERO).map(|point| (mount, point))
+                }).collect(),
+                systems: std::array::from_fn(|i| group(&u.stats.system_target_hardpoints[i])),
+                hull: group(&u.stats.hull_target_hardpoints),
+                critical: group(&u.stats.critical_target_hardpoints),
+            };
         }
         if mine_target && let Some(sod) = sod {
             u.mine_aim = mine_aim(u, sod);

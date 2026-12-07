@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::frontend::scene::MenuScene;
 use crate::game::mission_host::MissionHandle;
+use crate::game::net_match::{ChatTarget, NetGame};
 use crate::sim_link::SimLink;
 use crate::ui::ingame_menu::InGameMenu;
 use crate::ui::presentation::ObjectivesView;
@@ -24,6 +25,7 @@ pub struct CheatInput {
     pub open: bool,
     pub text: String,
     pub blocked_this_frame: bool,
+    pub(crate) chat_target: ChatTarget,
     /// A key used to type must be released before its repeats become a game hotkey.
     quarantined: Vec<KeyCode>,
 }
@@ -82,6 +84,9 @@ fn handle_input(
         && objectives.is_none_or(|view| !view.visible);
     if !in_match || menu.is_some_and(|menu| menu.open) {
         input.quarantined.clear();
+        if !in_match {
+            input.chat_target = ChatTarget::All;
+        }
         if input.open {
             input.open = false;
             input.text.clear();
@@ -170,6 +175,7 @@ fn handle_input(
 fn sync_overlay(
     mut commands: Commands,
     input: Res<CheatInput>,
+    net: Option<Res<NetGame>>,
     theme: Res<Theme>,
     root: Query<Entity, With<CheatOverlay>>,
     mut caption: Query<&mut SpriteText, With<CheatOverlayText>>,
@@ -180,7 +186,17 @@ fn sync_overlay(
         }
         return;
     }
-    let label = format!("Cheat: {}|    Enter: submit   Esc: cancel", input.text);
+    let label = if let Some(net) = &net {
+        let target = match input.chat_target {
+            ChatTarget::All => "all players".into(),
+            ChatTarget::Allies => "allies".into(),
+            ChatTarget::Enemies => "enemies".into(),
+            ChatTarget::Private(seat) => net.read(|game| game.display_name(seat)),
+        };
+        format!("To {target}  {}|    Enter to send    Esc to cancel", input.text)
+    } else {
+        format!("Cheat: {}|    Enter: submit   Esc: cancel", input.text)
+    };
     if root.is_empty() {
         commands.spawn((
             CheatOverlay,

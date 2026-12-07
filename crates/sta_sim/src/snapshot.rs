@@ -147,7 +147,30 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 99 stores the vertical heading of existing stock torpedoes.
 /// Format 100 digests the Armada I moon's inexhaustible deposit flag.
 /// Format 101 stores the Armada I campaign's maximum dilithium per team.
-pub const FORMAT_VERSION: u16 = 101;
+/// Format 102 stores the Armada I tactical entity attack job.
+/// Format 103 stores an Armada I attacker's current Director’s Cut path and point.
+/// Format 104 stores Armada I phasers' attached hardpoints and target location.
+/// Format 105 digests Armada I's authored black-hole pathing and collision rules.
+/// Format 106 digests the Armada I Containment Breach effect.
+/// Format 111 digests Armada I asteroid routing and its formation pace rules.
+/// Format 112 stores Armada I's shared exploration grid and scout orders.
+/// Format 113 stores the velocity and attitude of Armada I dogfighting craft.
+/// Format 114 stores Armada I's pending scripted special attack process.
+pub const FORMAT_VERSION: u16 = 115;
+const PRE_STATION_ROTATION_FORMAT: u16 = 114;
+const PRE_A1_SPECIAL_ATTACK_FORMAT: u16 = 113;
+pub(crate) const PRE_A1_FLIGHT_FORMAT: u16 = 112;
+pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 111;
+const PRE_A1_MOVEMENT_FORMAT: u16 = 110;
+const PRE_A1_HERO_FLAGS_FORMAT: u16 = 109;
+pub(crate) const PRE_A1_SPECIAL_AREA_CANNON_FORMAT: u16 = 108;
+pub(crate) const PRE_A1_AREA_CANNON_FORMAT: u16 = 107;
+pub(crate) const PRE_A1_ALLIED_VICTORY_FORMAT: u16 = 106;
+pub(crate) const PRE_A1_CONTAINMENT_BREACH_FORMAT: u16 = 105;
+pub(crate) const PRE_A1_BLACK_HOLE_PATHING_FORMAT: u16 = 104;
+pub(crate) const PRE_A1_BEAM_AIM_FORMAT: u16 = 103;
+pub(crate) const PRE_A1_MANEUVER_FORMAT: u16 = 102;
+const PRE_TACTICAL_TARGET_FORMAT: u16 = 101;
 const PRE_DILITHIUM_CAP_FORMAT: u16 = 100;
 const PRE_INFINITE_MOON_FORMAT: u16 = 99;
 const PRE_MISSILE_HEADING_Y_FORMAT: u16 = 98;
@@ -282,7 +305,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -612,6 +635,7 @@ impl EntityRec {
             heading: self.heading,
             speed: self.speed,
             omega: self.omega,
+            a1_flight: None,
             target: self.target,
             stats: MoveStats {
                 max_speed: s.max_speed,
@@ -778,6 +802,16 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.specials.a1.mine_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.flight_heading_y_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.economy.a1_dilithium_caps()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.a1_maneuvers.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.beam_aims()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.victory.armada_one).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.a1_hero_flags).expect("snapshot serialises"));
+        let legacy_a1_scouting = self.content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting());
+        out.extend(postcard::to_allocvec(&(&self.a1_exploration, legacy_a1_scouting)).expect("snapshot serialises"));
+        let flight: Vec<_> = self.units.iter().filter_map(|unit| unit.a1_flight.map(|flight| (unit.id, flight))).collect();
+        out.extend(postcard::to_allocvec(&flight).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.scripted.a1_special_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.production.rotation_rows()).expect("snapshot serialises"));
         out
     }
 
@@ -790,8 +824,19 @@ impl Sim {
     ) -> Result<Sim, SnapshotError> {
         let (format, saved) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
+        let legacy_content = content.as_ref().filter(|_| given != saved)
+            .and_then(|db| db.with_legacy_a1_cloaked_specials(saved)
+                .or_else(|| db.with_legacy_a1_attitude(saved))
+                .or_else(|| db.with_legacy_feature_rules(saved)));
         let legacy_hash = || content.as_ref().is_some_and(|db| {
-            format <= PRE_DILITHIUM_CAP_FORMAT && db.matches_pre_dilithium_cap_hash(saved)
+            format <= PRE_A1_MOVEMENT_FORMAT && db.matches_pre_a1_movement_hash(saved)
+                || format <= PRE_A1_SPECIAL_AREA_CANNON_FORMAT && db.matches_pre_a1_special_area_cannon_hash(saved)
+                || format <= PRE_A1_AREA_CANNON_FORMAT && db.matches_pre_a1_area_cannon_hash(saved)
+                || format <= PRE_A1_CONTAINMENT_BREACH_FORMAT && db.matches_pre_a1_containment_breach_hash(saved)
+                || format <= PRE_A1_BLACK_HOLE_PATHING_FORMAT && db.matches_pre_a1_black_hole_pathing_hash(saved)
+                || format <= PRE_A1_BEAM_AIM_FORMAT && db.matches_pre_a1_beam_hardpoints_hash(saved)
+                || format <= PRE_A1_MANEUVER_FORMAT && db.matches_pre_a1_attack_paths_hash(saved)
+                || format <= PRE_DILITHIUM_CAP_FORMAT && db.matches_pre_dilithium_cap_hash(saved)
                 || format <= PRE_INFINITE_MOON_FORMAT && db.matches_pre_infinite_moon_hash(saved)
                 || format <= PRE_MISSILE_HEADING_Y_FORMAT && db.matches_pre_stock_missile_hash(saved)
                 || format <= PRE_MINE_SHIELD_FORMAT && db.matches_pre_mine_shield_hash(saved)
@@ -807,9 +852,10 @@ impl Sim {
                 || format <= PRE_PARITY_FORMAT && db.matches_pre_repair_dock_hash(saved)
                 || format <= PRE_WORMHOLE_LINKS_FORMAT && db.matches_pre_damaged_scan_hash(saved)
         });
-        if saved != given && !legacy_hash() {
+        if saved != given && legacy_content.is_none() && !legacy_hash() {
             return Err(SnapshotError::ContentMismatch { saved, given });
         }
+        let content = legacy_content.map(Arc::new).or(content);
         let corrupt_postcard = |e: postcard::Error| SnapshotError::Corrupt(e.to_string());
         // Informational; read past (and checked to parse).
         let (_, rest): (Provenance, &[u8]) = postcard::take_from_bytes(&bytes[HEADER..]).map_err(corrupt_postcard)?;
@@ -846,6 +892,12 @@ impl Sim {
         let (record, rest): (ScriptedRec, _) = postcard::take_from_bytes(rest).map_err(corrupt_postcard)?;
         if record.version != 1 { return Err(SnapshotError::Corrupt("unknown scripted orders record version".into())); }
         let scripted_rows = record.rows;
+        if format <= PRE_TACTICAL_TARGET_FORMAT && scripted_rows.iter().any(|(_, job)| matches!(job, crate::orders::Job::TacticalAttack)) {
+            return Err(corrupt("tactical entity attack job in older snapshot format"));
+        }
+        if format <= PRE_A1_SCOUT_FORMAT && scripted_rows.iter().any(|(_, job)| matches!(job, crate::orders::Job::A1Scout(_))) {
+            return Err(corrupt("Armada I scout order in an older snapshot"));
+        }
         if format <= PRE_TACTICAL_ATTACK_FORMAT && scripted_rows.iter().any(|(_, job)| matches!(job, crate::orders::Job::TacticalAttackPoint { .. })) {
             return Err(SnapshotError::Corrupt("tactical attack job in older snapshot format".into()));
         }
@@ -1156,6 +1208,59 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (a1_maneuvers, rest) = if format > PRE_A1_MANEUVER_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (beam_aims, rest) = if format > PRE_A1_BEAM_AIM_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (armada_one_victory, rest) = if format > PRE_A1_ALLIED_VICTORY_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (None, rest)
+        };
+        let (a1_hero_flags, rest): (Vec<crate::a1_hero_flags::Flag>, _) = if format > PRE_A1_HERO_FLAGS_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let ((a1_exploration, legacy_a1_scouting), rest): ((crate::orders::a1_scout::Exploration, bool), _) = if format > PRE_A1_SCOUT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+            ((Default::default(), a1), rest)
+        };
+        let (a1_flight, rest): (Vec<(EntityId, crate::kinematics::a1::flight::Flight)>, _) = if format > PRE_A1_FLIGHT_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (a1_specials, rest): (Vec<(EntityId, crate::orders::a1_special_attack::SpecialAttack)>, _) = if format > PRE_A1_SPECIAL_ATTACK_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (station_rotations, rest) = if format > PRE_STATION_ROTATION_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+        if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
+            || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
+            || ((!a1 || legacy_a1_scouting) && scripted_rows.iter().any(|(_, job)| matches!(job, crate::orders::Job::A1Scout(_))))
+        {
+            return Err(corrupt("invalid Armada I exploration state"));
+        }
+        let content = if legacy_a1_scouting {
+            content.map(|db| if db.rules().legacy_a1_scouting() { db } else { Arc::new(db.with_legacy_a1_scouting()) })
+        } else {
+            content
+        };
         if collect_latinum.as_ref().is_some_and(|mode| {
             !content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
                 || !mode.valid(&b.players)
@@ -1179,8 +1284,24 @@ impl Sim {
             .collect::<Result<Vec<_>, _>>()?;
         let mut units =
             Entities::from_parts(list, b.next_entity).ok_or_else(|| corrupt("entity ids"))?;
+        if a1_flight.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return Err(corrupt("unordered Armada I flight rows"));
+        }
+        for (id, flight) in a1_flight {
+            let unit = units.get_mut(id).ok_or_else(|| corrupt("unknown Armada I combat craft"))?;
+            if !directors_cut || unit.kind != EntityKind::Craft || !flight.valid()
+                || !content.as_deref().and_then(|db| crate::kinematics::a1::combat_params(db, unit.def))
+                    .is_some_and(|params| params.borg.is_none() && params.play.attitude.is_some())
+            {
+                return Err(corrupt("invalid Armada I flight row"));
+            }
+            unit.a1_flight = Some(flight);
+        }
+        if !crate::a1_hero_flags::valid(&a1_hero_flags, &units, content.as_deref()) {
+            return Err(corrupt("Armada I mission flag rows"));
+        }
         let black_hole_drift = crate::movement::gravity::BlackHoleDrift::from_rows(black_hole_rows, &units, content.as_deref())
-            .ok_or_else(|| corrupt("Armada II black-hole drift rows"))?;
+            .ok_or_else(|| corrupt("black-hole drift rows"))?;
         // `warpSpeed` is a per-definition stat that a spawn copies and the
         // snapshot does not carry: re-read it (typed `UnitDef` field) so a
         // restored sim equals a live one.
@@ -1290,6 +1411,9 @@ impl Sim {
         if !weapons.set_beams(content.as_deref(), beam_rows) {
             return Err(corrupt("beams"));
         }
+        if !weapons.restore_beam_aims(content.as_deref(), beam_aims) {
+            return Err(corrupt("Armada I beam aim"));
+        }
         if format <= PRE_FLIGHT_FORMAT {
             if let Some(db) = content.as_deref() {
                 weapons.adopt_flights(db, &units, clock);
@@ -1312,7 +1436,9 @@ impl Sim {
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }
-        let scripted = crate::orders::Scripted::from_rows(scripted_rows).ok_or_else(|| corrupt("scripted order rows"))?;
+        let mut scripted = crate::orders::Scripted::from_rows(scripted_rows).ok_or_else(|| corrupt("scripted order rows"))?;
+        scripted.restore_a1_specials(a1_specials, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Armada I special attack processes"))?;
         if scripted.to_rows().iter().any(|(id, j)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft) || matches!(j, crate::orders::Job::Patrol { points, leg } if points.len() < 2 || *leg >= points.len())) {
             return Err(SnapshotError::Corrupt("scripted order entity is not a craft or a patrol has no loop".into()));
         }
@@ -1402,6 +1528,7 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        production.restore_rotations(station_rotations, &units, content.as_deref()).ok_or_else(|| corrupt("station placement rotations"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
         let ferengi = crate::ferengi::Ferengi::restore(ferengi, ferengi_policy, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
@@ -1409,6 +1536,8 @@ impl Sim {
             return Err(corrupt("invalid Fleet Operations match rules"));
         }
         fleet_ops4.rules = fleet_match;
+        let a1_maneuvers = crate::movement::directors_cut::Maneuvers::from_rows(a1_maneuvers, directors_cut, &units, content.as_deref())
+            .ok_or_else(|| corrupt("Armada I attack path maneuvers"))?;
         let mut sim = Sim {
             tick: b.tick,
             clock,
@@ -1420,6 +1549,7 @@ impl Sim {
             idle_seats,
             content,
             directors_cut,
+            a1_maneuvers,
             match_warp_off: !allow_warp,
             starts: b.starts,
             regions: b.regions,
@@ -1435,6 +1565,7 @@ impl Sim {
             victory: crate::victory::Victory::from_rec(&b.victory),
             collect_latinum,
             match_flags,
+            a1_hero_flags,
             planet_majority,
             defended_planets,
             assault,
@@ -1455,6 +1586,7 @@ impl Sim {
             subsystems,
             zero_shield_holds,
             scripted,
+            a1_exploration,
             switches,
             relations,
             attrs,
@@ -1478,6 +1610,10 @@ impl Sim {
             wormhole_transit: Default::default(),
             belts: Default::default(),
         };
+        if armada_one_victory.is_some_and(|mode: crate::victory::ArmadaOneVictory| !mode.valid(&sim)) {
+            return Err(corrupt("invalid Armada I multiplayer victory state"));
+        }
+        sim.victory.armada_one = armada_one_victory;
         if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
             return Err(corrupt("invalid Capture the Flag state"));
         }
@@ -1548,6 +1684,9 @@ impl Sim {
             return Err(corrupt("command policy"));
         }
         sim.refresh_seat_rules();
+        if format <= PRE_A1_AREA_CANNON_FORMAT {
+            sim.restore_area_hazard_lifetimes();
+        }
         // Format 62 stores the same fields, with Roots level-2 shield capacity applied.
         sim.restore_ship_upgrade_memo(format <= PRE_STOCK_SPECIALS_FORMAT);
         Ok(sim)

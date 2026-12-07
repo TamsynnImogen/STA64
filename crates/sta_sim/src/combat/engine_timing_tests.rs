@@ -65,6 +65,63 @@ fn cmd(player: PlayerId, kind: CommandKind) -> Command {
     }
 }
 
+#[test]
+fn a2fo_ordinary_weapons_check_the_current_owner_for_each_trigger() {
+    use sta_content::{DefRef, Hardpoint, Profile, Rules, TechTree, WeaponKind};
+
+    let (tech, warnings) = TechTree::parse("tech1.tt", "locked.odf 1 research.odf\nwithheld.odf -1\nresearch.odf 0\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut gunboat = UnitDef::new("gunboat", "craft");
+    gunboat.hardpoints = ["free", "locked", "withheld"].into_iter().map(|weapon| Hardpoint {
+        weapon: DefRef::new(weapon), node: "hp01".into(), arc: None,
+    }).collect();
+    gunboat.hull = Fixed::from_int(1000);
+    gunboat.sensor = Fixed::from_int(500);
+    let mut target = UnitDef::new("target", "craft");
+    target.hull = Fixed::from_int(1000);
+    let mut research = UnitDef::new("research", "research");
+    research.hull = Fixed::from_int(1000);
+    let mut builder = ContentDb::builder().profile(Profile::Fo4).features(Features::default());
+    for name in ["free", "locked", "withheld"] {
+        let mut weapon = WeaponDef::new(name, "cannon", WeaponKind::Beam);
+        weapon.range = Fixed::from_int(400);
+        weapon.damage = Fixed::ONE;
+        weapon.refire = 2;
+        builder = builder.weapon(weapon);
+    }
+    let base = builder.unit(gunboat).unit(target).unit(research).build().unwrap().with_tech_tree(tech);
+    let legacy = Arc::new(base.clone());
+    let content = Arc::new(base.with_rules(Rules::default().with_normal_weapon_tech(true)));
+    let setup = GameSetup {
+        seed: 8,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: content.clone(),
+        players: vec![seat(1), seat(2)],
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let add = |sim: &mut Sim, unit, player, at| sim.spawn_def(content.key(unit).unwrap(), PlayerId(player), at, AHEAD).unwrap();
+    let ship = add(&mut sim, "gunboat", 1, v(0, 0));
+    add(&mut sim, "target", 2, v(0, 120));
+    add(&mut sim, "target", 1, v(0, 220));
+    let shots = |sim: &mut Sim| {
+        (0..8).flat_map(|_| sim.step(&[]).events).filter_map(|e| match e {
+            SimEvent::Fired { shooter, weapon, .. } if shooter == ship => content.name(weapon),
+            _ => None,
+        }).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(shots(&mut sim), ["free"].into_iter().collect());
+    let mut old_game = Sim::from_setup(&GameSetup { content: legacy, ..setup.clone() });
+    add(&mut old_game, "gunboat", 1, v(0, 0));
+    add(&mut old_game, "target", 2, v(0, 120));
+    let mut old_game = Sim::from_snapshot(&old_game.snapshot(), Some(content.clone())).unwrap();
+    assert_eq!(shots(&mut old_game), ["free", "locked", "withheld"].into_iter().collect());
+    add(&mut sim, "research", 1, v(1000, 1000));
+    assert_eq!(shots(&mut sim), ["free", "locked"].into_iter().collect());
+    assert!(sim.transfer_owner(PlayerId::SCRIPT, ship, PlayerId(2)));
+    assert_eq!(shots(&mut sim), ["free"].into_iter().collect());
+}
+
 // ---------------------------------------------------------------- SIM-34
 
 /// `pd_energy` (and the Roots debt timer, and the FO class) on; the station's

@@ -153,6 +153,59 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ImpactRule {
+    Variance(Fixed),
+    A1Beam(super::casualty::A1Location),
+}
+
+impl ImpactRule {
+    pub(super) fn variance_multiplier(self) -> Fixed {
+        match self {
+            Self::Variance(multiplier) => multiplier,
+            Self::A1Beam(_) => Fixed::ONE,
+        }
+    }
+}
+
+/// The native extension scales the resolved hit before shield absorption,
+/// then converts any remaining hull or system damage to the hull scale.
+#[derive(Clone, Copy)]
+pub(super) struct DamageChannels {
+    incoming: Fixed,
+    hull: Fixed,
+    basis: Fixed,
+}
+
+impl DamageChannels {
+    fn resolve(weapon: &sta_content::WeaponDef, target: &sta_content::UnitDef, shields_up: bool) -> Option<Self> {
+        let policy = weapon.damage_controls.as_deref()?;
+        let scale = |lookup: &sta_content::Lookup| {
+            super::hit_roll::row(lookup, &target.odf).unwrap_or(lookup.base).max(Fixed::ZERO)
+        };
+        let hull = if policy.can_damage_hull { scale(&policy.hull) } else { Fixed::ZERO };
+        Some(if shields_up {
+            let shield = if policy.can_damage_shields { scale(&policy.shield) } else { Fixed::ZERO };
+            Self { incoming: shield, hull, basis: if shield > Fixed::ZERO { shield } else { Fixed::ONE } }
+        } else {
+            Self { incoming: hull, hull: Fixed::ONE, basis: Fixed::ONE }
+        })
+    }
+
+    pub(super) fn incoming(self, damage: Fixed) -> Fixed {
+        Self::scale_damage(damage, self.incoming, Fixed::ONE)
+    }
+
+    pub(super) fn hull(self, damage: Fixed) -> Fixed {
+        Self::scale_damage(damage, self.hull, self.basis)
+    }
+
+    fn scale_damage(damage: Fixed, factor: Fixed, divisor: Fixed) -> Fixed {
+        let bits = i128::from(damage.to_bits()) * i128::from(factor.to_bits()) / i128::from(divisor.to_bits());
+        Fixed::from_bits(bits.clamp(0, i128::from(i64::MAX)) as i64)
+    }
+}
+
 /// Apply the `Hit`s in `events[from..]`; returns `(killed, killer)` in the
 /// order the lethal hits came.
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
@@ -165,7 +218,7 @@ pub(crate) fn apply(
     holds: &mut ZeroShieldHolds,
     tick: Tick,
     specials: &crate::specials::Specials,
-    variance_modifiers: &[(usize, Fixed)],
+    impact_rules: &[(usize, ImpactRule)],
 ) -> Vec<(EntityId, Option<EntityId>)> {
     let mut killed = Vec::new();
     let tail = events.split_off(from);
@@ -198,33 +251,39 @@ pub(crate) fn apply(
             };
             // SIM-39: the engine's casualty model for ordnance that has it.
             let def = db.unit(t.def);
-            let model = def.zip(db.weapon(weapon)).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
-            let bypass = specials.shields_held(target, tick) || db.weapon(weapon)
+            let weapon_def = db.weapon(weapon);
+            let model = def.zip(weapon_def).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
+            let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
+                DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
+            });
+            let bypass = specials.shields_held(target, tick) || weapon_def
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
             let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
-            let multiplier = variance_modifiers.binary_search_by_key(&index, |row| row.0)
-                .map_or(Fixed::ONE, |i| variance_modifiers[i].1);
+            let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
+            let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
             let a1_damage = def.filter(|def| a1_health(t, def, db)
                 && (model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
-                .map(|def| super::casualty::armada_one_hit(t, def, model.map(|(_, w)| w), db, ctx, damage, multiplier));
+                .map(|def| super::casualty::armada_one_hit(t, def, model.map(|(_, w)| w), db, ctx, damage, rule));
             let wanted = match (a1_damage, model) {
                 (Some(_), _) => Fixed::ZERO,
                 (None, Some((def, w))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier);
+                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier, channels);
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
                 }
                 (None, None) => {
+                    let damage = channels.map_or(damage, |rule| rule.incoming(damage));
                     if !bypass {
                         let held = t.shields.now[pool];
                         shield = damage.min(held);
                         t.shields.now[pool] = held - shield;
                         down = shield > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO;
                     }
-                    damage - shield
+                    let remainder = damage - shield;
+                    channels.map_or(remainder, |rule| rule.hull(remainder))
                 }
             };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
@@ -284,7 +343,7 @@ pub(crate) fn apply(
     killed
 }
 
-fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
+pub(super) fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
     db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
         && unit.shields.max <= Fixed::ZERO
         && matches!(unit.kind, EntityKind::Craft | EntityKind::Station)

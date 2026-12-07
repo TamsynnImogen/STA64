@@ -2,7 +2,7 @@
 //! durations are deterministic sim state, separate from ordinary gun fire.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, UnitDef, WeaponDef};
+use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
@@ -248,7 +248,8 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         && (view.clock >= view.cease_fire_until || w.fleet_policy.override_cease_fire)
         && u.progress.is_none_or(|p| p >= Fixed::ONE)
         && (a1::a1_special_active(view, unit, slot)
-            || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only)
+            || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only
+                    || db.a1_cloaked_special(w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
                 && (!u.flags.contains(UnitFlags::CLOAKED) || w.base.cloak_enable == Some(true))
                 && view.a1_specials.stasis.binary_search(&unit).is_err()
                 && view.a1_specials.copies.binary_search(&unit).is_err()
@@ -407,6 +408,13 @@ impl State {
                     return units.contains(e.target) && e.until >= tick && fleet_ops4::valid(db, e.weapon, status)
                         && match status { fleet_ops4::Status::Ramming(target) => units.contains(target) && target != e.target, _ => true };
                 }
+                if e.source == EntityId::NONE && e.status == Status::Disable(Subsystem::Sensors)
+                    && db.is_some_and(|db| db.nebula_sensor_holds() && db.unit(e.weapon).is_some_and(|unit| {
+                        unit.nebula_effects.is_some_and(|effects| effects.disable_sensors)
+                    }))
+                {
+                    return units.contains(e.target) && (tick..=tick.saturating_add(u64::from(TICK_HZ))).contains(&e.until);
+                }
                 if matches!(e.status, Status::Disable(_)) && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()) {
                     return units.contains(e.target) && e.until >= tick;
                 }
@@ -426,6 +434,7 @@ impl State {
                         }
                         (Status::Disable(Subsystem::Weapons), A2Effect::Myotron)
                         | (Status::Disable(Subsystem::Sensors), A2Effect::SensorJammer)
+                        | (Status::Disable(Subsystem::LifeSupport), A2Effect::ContainmentBreach)
                         | (Status::Disable(_), A2Effect::Polaron)
                         | (Status::Drain, A2Effect::MicroDrain { .. })
                         | (Status::Remodulate, A2Effect::Remodulate)
@@ -522,6 +531,13 @@ impl State {
 }
 
 impl Specials {
+    pub(crate) fn holographic_team(&self, id: EntityId, now: Tick) -> Option<PlayerId> {
+        self.a2.effects.iter().find_map(|effect| match effect.status {
+            Status::Stock(stock::Status::Disguise { as_owner, .. }) if effect.target == id && effect.until > now => Some(as_owner),
+            _ => None,
+        })
+    }
+
     pub(crate) fn copy_preserved_a2(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
         if let Ok(index) = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)) {
             let until = self.a2.cooling[index].2;
@@ -543,6 +559,17 @@ impl Specials {
         if round.life == 0 || flight <= round.life {
             self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight) });
         }
+    }
+
+    pub(crate) fn hold_nebula_sensors(&mut self, target: EntityId, field: ContentKey, now: Tick) {
+        // Both engines dispatch nebula system 6 to the one-second sensor disable.
+        self.a2.record_effect(Effect {
+            target,
+            source: EntityId::NONE,
+            weapon: field,
+            status: Status::Disable(Subsystem::Sensors),
+            until: now.saturating_add(u64::from(TICK_HZ)),
+        });
     }
 
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
@@ -598,10 +625,18 @@ impl Specials {
         tick: Tick,
         units: &Entities,
         db: Option<&ContentDb>,
+        subsystems: &crate::combat::damage::Subsystems,
     ) -> a1::SpecialView {
         let mut view = self.a1.view(tick, units, db);
         self.a2.merge_view(&mut view, tick, db);
         if let Some(db) = db {
+            if db.profile() == Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials() {
+                view.cloak_weapon_holds = self.muted.iter().filter_map(|(id, _)| {
+                    let def = db.unit(units.get(id)?.def)?;
+                    (self.a1_cloak_only_weapon_hold(id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))
+                        .then_some(id)
+                }).collect();
+            }
             let mut exits = std::collections::BTreeMap::new();
             for (source, slot, exit) in self.a2.federation.gate_sources(tick) {
                 let effect = units.get(source).and_then(|unit| db.unit(unit.def)).and_then(|def| {
@@ -621,7 +656,9 @@ impl Sim {
     fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
-        (bypass || !caster.flags.contains(UnitFlags::WEAPONS_OFF) && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
+        let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+            || db.a1_cloaked_special(weapon) && self.specials.a1_cloak_only_weapon_hold(id, def, &self.subsystems);
+        (bypass || enabled && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
             && (!caster.flags.contains(UnitFlags::CLOAKED) || weapon.base.cloak_enable == Some(true))
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
@@ -745,9 +782,9 @@ impl Sim {
             }
             (A2Target::Point, Target::Point(at))
                 if a1::in_range(caster.pos, at, w.range)
-                    && self.bounds.is_none_or(|(min, max)| {
+                    && (super::authored_a1_gate_exit(db, player, w) || self.bounds.is_none_or(|(min, max)| {
                         at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z
-                    }) =>
+                    })) =>
             {
                 at
             }
@@ -827,9 +864,18 @@ impl Sim {
             return Some(accepted);
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let mut targets = match target {
-            Target::Entity(t) => vec![t],
-            _ if toggle.is_some() => Vec::new(),
+        let area_rule = w.a1_area_cannon.filter(|_| db.profile() == Profile::Sta1Classic);
+        let mut targets = match (target, toggle.is_some(), area_rule) {
+            (_, true, _) => Vec::new(),
+            (_, _, Some(area)) => {
+                let grid = crate::combat::a1_area_cannon::A1AreaGrid::new(&self.units, db, self.bounds, dip, &self.perception);
+                let arc = w.custom_arc.filter(|_| db.rules().custom_fire_arcs());
+                grid.targets(&caster, area, w.range, self.specials.holographic_team(id, self.clock), shots,
+                    |t| db.unit(t.def).is_some_and(|def| valid_def(w, def))
+                        && arc.is_none_or(|arc| arc.allows(caster.heading, caster.pos, t.pos)))
+                    .into_iter().map(|t| t.id).collect()
+            }
+            (Target::Entity(t), _, _) => vec![t],
             _ => {
                 let mut targets: Vec<_> = self
                     .units
@@ -845,7 +891,9 @@ impl Sim {
                     .collect()
             }
         };
-        if targets.is_empty() && toggle.is_none() {
+        // The Armada I area launcher fires and charges before scanning the grid.
+        let fires_without_targets = area_rule.is_some() || rule.effect == A2Effect::ContainmentBreach;
+        if targets.is_empty() && toggle.is_none() && !fires_without_targets {
             return Some(false);
         }
 
@@ -874,6 +922,9 @@ impl Sim {
                 hardpoint: mount as u8,
                 target: Target::None,
             });
+        }
+        if fires_without_targets && targets.is_empty() {
+            self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
         }
         for (i, target) in targets.into_iter().enumerate() {
             if i > 0 && w.kind == sta_content::WeaponKind::Projectile {
@@ -1126,9 +1177,9 @@ impl Sim {
                 }
             }
             let relation = Diplomacy::new(&self.players, &self.relations).view(shot.owner, t.owner);
-            if db
-                .unit(t.def)
-                .is_some_and(|def| allowed(w, rule, def, relation))
+            // The area launcher checked its directional stance when it created this shot.
+            let area_shot = db.profile() == Profile::Sta1Classic && w.a1_area_cannon.is_some();
+            if (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation)))
                 && !self.specials.stasis(t.id, self.clock)
             {
                 self.a2_impact(db, w, rule, shot);
@@ -1168,6 +1219,7 @@ impl Sim {
                 None
             }
             A2Effect::SensorJammer => Some(Status::Disable(Subsystem::Sensors)),
+            A2Effect::ContainmentBreach => Some(Status::Disable(Subsystem::LifeSupport)),
             A2Effect::Polaron => self.a2_polaron(db, id).map(Status::Disable),
             A2Effect::Remodulate => Some(Status::Remodulate),
             A2Effect::MicroDrain { .. } => Some(Status::Drain),

@@ -16,7 +16,7 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// gained the warp option, so the header's form changed. The rule for raising it is in
 /// `container`'s docs: any change to the serialised form of the header, of
 /// the types it embeds from other modules, or of the section records.
-pub const CONTAINER_VERSION: u16 = 2;
+pub const CONTAINER_VERSION: u16 = 3;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

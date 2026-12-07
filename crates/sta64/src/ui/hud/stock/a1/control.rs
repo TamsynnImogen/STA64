@@ -133,6 +133,9 @@ fn officer_upgrade(feed: &HudFeed) -> Option<(ContentKey, u32)> {
 
 /// The buttons of a page, one per slot (cell = slot - 1).
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, slots: &ButtonSlots, strings: Option<&Strings>) -> Vec<Button> {
+    if let Page::Communications(recipient) = page {
+        return model::a1_communications(feed, recipient, usize::from(SLOTS));
+    }
     if feed.own_selection().is_empty() {
         return Vec::new();
     }

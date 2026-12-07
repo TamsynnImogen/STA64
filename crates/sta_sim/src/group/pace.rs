@@ -12,10 +12,11 @@ use crate::group::formation_move::is_formation_move_profile;
 use crate::group::rotate_offset;
 
 /// Per-member cruise and warp speed caps computed by [`Sim::group_pace_caps`].
-#[derive(Clone, Copy)]
-pub(crate) struct PaceCap {
-    pub(crate) impulse: Option<Fixed>,
-    pub(crate) warp: Option<Fixed>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaceCap {
+    A1LeaderThrottle(Fixed),
+    A1FollowerSpeed(Fixed),
+    MaxSpeeds { impulse: Option<Fixed>, warp: Option<Fixed> },
 }
 
 impl Sim {
@@ -74,7 +75,7 @@ impl Sim {
             let leader_impulse = (!leader_warping).then_some(group_cap);
             let leader_warp = (leader_warping && g.min_warp_speed > Fixed::ZERO).then_some(warp_group_cap);
             if leader_impulse.is_some() || leader_warp.is_some() {
-                out.push((g.leader, PaceCap { impulse: leader_impulse, warp: leader_warp }));
+                out.push((g.leader, PaceCap::MaxSpeeds { impulse: leader_impulse, warp: leader_warp }));
             }
 
             if g.mode != MoveMode::Formation {
@@ -120,7 +121,7 @@ impl Sim {
                         }
                     });
                     if impulse.is_some() || warp.is_some() {
-                        out.push((m.entity, PaceCap { impulse, warp }));
+                        out.push((m.entity, PaceCap::MaxSpeeds { impulse, warp }));
                     }
                 }
             }

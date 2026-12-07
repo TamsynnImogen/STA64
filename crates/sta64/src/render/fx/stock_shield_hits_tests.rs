@@ -509,7 +509,7 @@ impl Shielded {
         if let Some((from, until, weapon)) = self.held
             && (from..until).contains(&v.tick)
         {
-            v.beam_rows = vec![sta_sim::view::BeamRow { shooter: EntityId(1), weapon, target: EntityId(2), ends: until }];
+            v.beam_rows = vec![sta_sim::view::BeamRow { shooter: EntityId(1), weapon, target: EntityId(2), ends: until, attachment: None }];
         }
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
             let pools = self.sides.unwrap_or([self.pool; 4]);

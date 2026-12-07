@@ -25,6 +25,7 @@
 //!   modelled. Not a craft: accepted, nothing stored (the original stores it and
 //!   integrates nothing) [read from the executable, static, not exhaustive].
 
+use sta_content::Profile;
 use sta_core::{EntityId, Fixed, Vec3};
 
 use super::{dt, rotate_by};
@@ -78,9 +79,14 @@ impl Sim {
     /// Engines-off craft keep turning at their rate, without decay.
     pub(crate) fn step_drifting_spin(&mut self) {
         let dt = dt();
+        let armada_one = self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic);
         for u in self.units.iter_mut() {
             if u.kind == EntityKind::Craft && u.flags.contains(UnitFlags::ENGINES_OFF) && u.omega != Fixed::ZERO {
+                let velocity = armada_one.then(|| self.black_hole_drift.velocity(u));
                 u.heading = rotate_by(u.heading, u.omega * dt);
+                if let Some(velocity) = velocity {
+                    self.black_hole_drift.set_velocity(u, velocity);
+                }
             }
         }
     }

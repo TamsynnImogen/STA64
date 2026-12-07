@@ -39,14 +39,11 @@
 //!   seat it would hand the player's units to the AI; that is not supported
 //!   (the script binding counts `SetIsAITeam(human seat, true)` as
 //!   unsupported; no stock mission does it).
-//! - `Replan` (`ResetStrategyCycle`): timing only. Each seat plans on its next
-//!   think instead of waiting for the next period tick. The flag is used up by that think
-//!   whatever the seat is: a seat with no plan or a disabled one drops it, and a later load or
-//!   `Enable` does not bring it back. That matches the original, where the call only restarts
-//!   the cycle counter and a team that does not plan has nothing to replan (read from the
-//!   executable, static). Deviation of the AI, not of the call: the original staggers the
-//!   replans (team `t` replans on the `t`-th tick after the call, then every
-//!   `recompute_strategy_period` ticks of the AIP); here every seat replans in the same think.
+//! - `Replan` (`ResetStrategyCycle`): timing only. Armada I plans with an
+//!   authored `recompute_strategy_period` restart their game-clock cycle and
+//!   stagger strategic evaluations by team. Other seats plan on their next
+//!   think instead of waiting for the next period tick. Unloaded and disabled
+//!   seats defer strategic work until they can plan again.
 //!
 //! What a loaded seat does: enabled, as before; disabled, only the unit-level
 //! part (point defence, [`crate::skirmish::Think::UnitsOnly`]) and it still
@@ -370,8 +367,9 @@ impl ScriptedAi {
 impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let (enabled, replan) = self.take_requests();
+        let immediate = replan && !self.ai.reset_a1_strategy_cycle(view.clock);
         if self.loaded {
-            let mode = match (enabled, replan) {
+            let mode = match (enabled, immediate) {
                 (false, _) => Think::UnitsOnly,
                 (true, true) => Think::FullNow,
                 (true, false) => Think::Full,

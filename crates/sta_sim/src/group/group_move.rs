@@ -61,7 +61,7 @@ impl Sim {
             .find(|m| m.entity == leader)
             .map_or(Vec3::ZERO, |m| m.offset);
 
-        let keep_out = self.nebula_keep_out();
+        let keep_out = self.formation_keep_out();
         let mut out = Vec::with_capacity(members.len());
         for m in members {
             if m.entity == leader {
@@ -93,7 +93,12 @@ impl Sim {
                     y: pt.y + rot.y,
                     z: pt.z + rot.z,
                 };
-                if i == last || !keep_out.as_ref().is_some_and(|k| k.keeps_out(shifted, pt)) {
+                if let Some(k) = &keep_out && i != last {
+                    if !k.keeps_out(shifted, pt) {
+                        let hull = self.units.get(m.entity).map_or(Fixed::ZERO, |u| self.full_radius(u.def));
+                        follower_pts.push(k.clear_black_holes(shifted, pt, hull));
+                    }
+                } else {
                     follower_pts.push(shifted);
                 }
                 prev = pt;

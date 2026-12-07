@@ -847,15 +847,9 @@ impl Controller for MissionRuntime {
                 let queued: Vec<_> = c.commands.iter().filter_map(|x| match &x.kind { sta_sim::command::CommandKind::Edit(e) => Some(e.clone()), _ => None }).collect();
                 crate::start_stock::show(&mut c.view, &queued);
             }
-            let clock = view.clock;
             let ids: Vec<_> = view.units.iter().map(|u| u.id).collect();
             c.fresh = ids.iter().copied().filter(|id| !c.seen.contains(id)).collect();
             c.seen.extend(ids);
-            for e in events {
-                if let SimEvent::Fired { shooter, .. } = e {
-                    c.last_fired.insert(*shooter, clock);
-                }
-            }
             local_seat = c.seat;
         }
         for event in events {

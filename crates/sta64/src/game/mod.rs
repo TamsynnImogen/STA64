@@ -301,6 +301,9 @@ pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
     if let Some(winners) = objective_winners {
         return Some(if winners.contains(&me) { Verdict::Victory } else { Verdict::Defeat });
     }
+    if let Some(mode) = view.armada_one_victory {
+        return mode.won(me).map(|won| if won { Verdict::Victory } else { Verdict::Defeat });
+    }
     if !view.players.iter().any(|p| p.eliminated) {
         return None;
     }
@@ -347,6 +350,10 @@ pub(crate) fn outcome(
     let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
     let colonized = link.curr().planet_majority.as_ref().is_some_and(|mode| mode.winners.is_some());
     let defended = link.curr().assault.as_ref().is_some_and(|mode| mode.winners.is_some());
+    let allied = link.curr().armada_one_victory.is_some_and(|mode| {
+        mode.mode == sta_sim::setup::ArmadaOneDiplomacy::Alliances
+            && mode.winners.is_some_and(|mask| mask.count_ones() > 1)
+    });
     let line = match (v, collected, colonized, defended) {
         (Verdict::Victory, _, _, true) => "Your team held until time ran out.",
         (Verdict::Defeat, _, _, true) => "The defenders held until time ran out.",
@@ -354,6 +361,8 @@ pub(crate) fn outcome(
         (Verdict::Defeat, true, _, _) => "The opposing team reached the Latinum goal.",
         (Verdict::Victory, _, true, _) => "Your team colonized most of the planets.",
         (Verdict::Defeat, _, true, _) => "The opposing team colonized most of the planets.",
+        (Verdict::Victory, _, _, _) if allied => "Your alliance won the match.",
+        (Verdict::Defeat, _, _, _) if allied => "The surviving alliance won the match.",
         (Verdict::Victory, _, _, _) => "All enemy forces are destroyed.",
         (Verdict::Defeat, _, _, _) => "Your forces are destroyed.",
     };

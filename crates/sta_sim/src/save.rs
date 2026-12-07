@@ -367,6 +367,10 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
+    if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
+        return bad("the Armada I multiplayer diplomacy mode differs");
+    }
     let goal = match map.objective {
         sta_content::MapObjective::CollectLatinum { goal }
             if goal > sta_core::Fixed::ZERO && sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(goal),
@@ -560,7 +564,9 @@ impl Header {
     }
 
     fn content_refusal(&self, db: &ContentDb) -> Option<SaveError> {
-        (db.hash() != self.content_hash).then(|| SaveError::ContentMismatch {
+        (db.hash() != self.content_hash && !db.matches_pre_a1_attitude_hash(self.content_hash)
+            && !db.matches_pre_a1_cloaked_specials_hash(self.content_hash)
+            && !db.matches_legacy_feature_hash(self.content_hash)).then(|| SaveError::ContentMismatch {
             saved: self.content_hash,
             given: db.hash(),
             lineage: self.lineage.clone(),
@@ -609,6 +615,11 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
     ended(rest, "controller records")?;
     check_controllers(&header, &controllers)?;
     let replay = Replay {
+        recording_format: if sim.content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting()) {
+            crate::replay::PRE_A1_SCOUT_FORMAT
+        } else {
+            crate::replay::FORMAT_VERSION
+        },
         seam_rev: SEAM_REV,
         content_hash: header.content_hash,
         lineage: header.lineage.clone(),

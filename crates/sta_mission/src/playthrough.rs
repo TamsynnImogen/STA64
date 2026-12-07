@@ -38,7 +38,7 @@ use std::collections::HashMap;
 use mlua::{Function, Lua, Table, Thread};
 use mlua::thread::ThreadStatus;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
-use sta_sim::command::{Command, CommandKind, Order};
+use sta_sim::command::{Command, CommandKind, Order, Target};
 use sta_sim::present::Presentation;
 use sta_sim::{SimEvent, WorldSource};
 
@@ -174,6 +174,17 @@ end
 function now() return VIEW.t end
 function move(u, x, z) push({ kind = "move", ids = ids(u), x = x, z = z }) end
 function attack(u, target) push({ kind = "attack", ids = ids(u), target = type(target) == "table" and target.id or target }) end
+function context(u, target) push({ kind = "context", ids = ids(u), target = type(target) == "table" and target.id or target }) end
+function repair(u, yard) push({ kind = "repair", ids = ids(u), yard = type(yard) == "table" and yard.id or yard }) end
+function special(u, slot, target) push({ kind = "special", ids = ids(u), slot = slot, target = type(target) == "table" and target.id or target }) end
+function cloak(u, on) push({ kind = "cloak", ids = ids(u), on = on }) end
+function transport(u, target, attack)
+  push({ kind = "transport", ids = ids(u), target = type(target) == "table" and target.id or target, attack = attack == true })
+end
+function transport_hero(source, destination)
+  push({ kind = "transport_hero", source = type(source) == "table" and source.id or source,
+    destination = type(destination) == "table" and destination.id or destination })
+end
 function stop(u) push({ kind = "stop", ids = ids(u) }) end
 function build(builder, odf, x, z) push({ kind = "build", builder = type(builder) == "table" and builder.id or builder, odf = odf, x = x, z = z }) end
 function mine(u, node) push({ kind = "mine", ids = ids(u), node = type(node) == "table" and node.id or node }) end
@@ -196,6 +207,7 @@ function units(f)
 end
 function unit(id) for _, u in ipairs(VIEW.units) do if u.id == id then return u end end end
 function label(name) local id = VIEW.labels[name] return id and unit(id) end
+function flag_carrier(name) local id = VIEW.flag_carriers[name] return id and unit(id) end
 function dist(a, b) local dx, dz = a.x - b.x, a.z - b.z return math.sqrt(dx * dx + dz * dz) end
 function nearest(from, list) local best, bd for _, u in ipairs(list) do local d = dist(from, u) if not bd or d < bd then best, bd = u, d end end return best, bd end
 -- the player has control: no cineractive runs and the script has had its first update
@@ -232,6 +244,11 @@ fn describe(o: &Order, host: &VfsHost) -> String {
         Order::Move { units, to, .. } => format!("move {} to {}", ids(units), pos(to)),
         Order::Stop { units } => format!("stop {}", ids(units)),
         Order::Attack { units, target } => format!("attack {} -> #{}", ids(units), target.0),
+        Order::Repair { units, yard } => format!("repair {} at {}", ids(units), yard.map_or_else(|| "nearest yard".into(), |yard| format!("#{}", yard.0))),
+        Order::Special { units, slot, target } => format!("special {slot} {} -> {target:?}", ids(units)),
+        Order::Cloak { units, on } => format!("{} {}", if *on { "cloak" } else { "decloak" }, ids(units)),
+        Order::Transport { units, target, attack } => format!("{} {} -> #{}", if *attack { "board" } else { "transport" }, ids(units), target.0),
+        Order::TransportHero { source, destination } => format!("transport hero #{} -> #{}", source.0, destination.0),
         Order::Mine { units, node } => format!("mine {} at #{}", ids(units), node.0),
         Order::Build { builder, what, at } => format!(
             "build {} by #{}{}",
@@ -303,6 +320,28 @@ impl Plan {
             r.set("z", f(u.pos.z))?;
             r.set("hull", f(u.hull[0]))?;
             r.set("maxhull", f(u.hull[1]))?;
+            r.set("shield", f(u.shields[0][0]))?;
+            r.set("crew", u.crew.map(|crew| f(crew[0])))?;
+            r.set("cloaked", u.flags.contains(sta_sim::view::UnitFlags::CLOAKED))?;
+            if u.owner == SEAT && let Some(def) = host.content.unit(u.def) {
+                r.set("energy", f(u.energy.map_or(def.special_energy_max, |energy| energy[0])))?;
+                r.set("weapons_off", u.flags.contains(sta_sim::view::UnitFlags::WEAPONS_OFF))?;
+                let weapons = lua.create_table()?;
+                let states = lua.create_table()?;
+                for (slot, (_, _, weapon)) in sta_sim::specials::specials_indexed_in_view(&host.content, def, &v, u.id).enumerate() {
+                    weapons.set(slot + 1, weapon.odf.as_str())?;
+                    if weapon.a2_special.is_some() && let Ok(order_slot) = u8::try_from(slot) {
+                        let state = lua.create_table()?;
+                        state.set("range", f(weapon.range))?;
+                        state.set("cost", f(weapon.energy_cost))?;
+                        state.set("researched", sta_sim::specials::a2_special_researched(&v, &host.content, u.id, order_slot))?;
+                        state.set("ready", sta_sim::specials::a2_special_ready(&v, &host.content, u.id, order_slot))?;
+                        states.set(slot + 1, state)?;
+                    }
+                }
+                r.set("specials", weapons)?;
+                r.set("special_states", states)?;
+            }
             r.set("dying", u.flags.0 & sta_sim::view::UnitFlags::DYING.0 != 0)?;
             r.set("building", u.progress.is_some_and(|p| p < Fixed::ONE))?;
             units.set(i + 1, r)?;
@@ -325,6 +364,13 @@ impl Plan {
             labels.set(l.as_str(), id.0)?;
         }
         t.set("labels", labels)?;
+        let flags = lua.create_table()?;
+        for flag in &v.a1_hero_flags.flags {
+            if flag.attached && let Some(carrier) = flag.carrier {
+                flags.set(flag.name.as_str(), carrier.0)?;
+            }
+        }
+        t.set("flag_carriers", flags)?;
         let objs = lua.create_table()?;
         for (i, o) in a.runtime().objectives().iter().enumerate() {
             let r = lua.create_table()?;
@@ -376,6 +422,21 @@ impl Plan {
                 "move" => at(&o).map(|to| Order::Move { units: idl(&o), to, queue: false, mode: None }),
                 "stop" => Some(Order::Stop { units: idl(&o) }),
                 "attack" => o.get::<u32>("target").ok().map(|t| Order::Attack { units: idl(&o), target: EntityId(t) }),
+                "context" => o.get::<u32>("target").ok().and_then(|target| {
+                    sta_sim::context::context_order(Some(&host.content), &a.sim().view(), SEAT, &idl(&o), EntityId(target))
+                }),
+                "repair" => o.get::<Option<u32>>("yard").ok()
+                    .map(|yard| Order::Repair { units: idl(&o), yard: yard.map(EntityId) }),
+                "special" => o.get::<u8>("slot").ok().and_then(|slot| {
+                    let target = o.get::<Option<u32>>("target").ok()?.map_or(Target::None, |id| Target::Entity(EntityId(id)));
+                    Some(Order::Special { units: idl(&o), slot, target })
+                }),
+                "cloak" => o.get::<bool>("on").ok().map(|on| Order::Cloak { units: idl(&o), on }),
+                "transport" => o.get::<u32>("target").ok().map(|id| Order::Transport {
+                    units: idl(&o), target: EntityId(id), attack: o.get::<bool>("attack").unwrap_or_default(),
+                }),
+                "transport_hero" => o.get::<u32>("source").ok().zip(o.get::<u32>("destination").ok())
+                    .map(|(source, destination)| Order::TransportHero { source: EntityId(source), destination: EntityId(destination) }),
                 "colonize" => o.get::<u32>("planet").ok().map(|p| Order::Colonize { units: idl(&o), planet: EntityId(p) }),
                 "mine" => o.get::<u32>("node").ok().map(|n| Order::Mine { units: idl(&o), node: EntityId(n) }),
                 "build" => {

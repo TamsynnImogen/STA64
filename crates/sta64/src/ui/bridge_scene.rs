@@ -27,8 +27,8 @@
 //! "i'd like the bridge sprites to be centered on the screen in letterbox format"), black around it,
 //! bars left and right or above and below; nothing of the scene shows in the bars (the original is
 //! 4:3 only: measured). One transform ([`SceneFit`]) places the pieces and the opening, with every
-//! edge on a whole physical pixel. The animated `<p>bridgeLayer<n>` lights are part of this view in
-//! the original (read from the executable, static) and are not drawn yet (TODO.md).
+//! edge on a whole physical pixel. The numbered `<p>bridgeLayer<n>` sprites draw over the frame,
+//! including the Borg bridge's additive sweeps, using the flipbooks in the installed sprite table.
 //!
 //! **Fallback.** No frame art (a mod without the sprites or the cfg keys, no install): a clip is
 //! drawn on black at its own aspect over the whole window, the cutscene stays full window, and the
@@ -39,8 +39,10 @@
 //! visible and usable over it.
 
 pub mod view;
+mod layers;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bevy::image::CompressedImageFormats;
 use bevy::picking::Pickable;
@@ -55,6 +57,7 @@ use super::hud::HudConfig;
 use super::hud::layout::R;
 use super::hud::stock::layout::StockLayout;
 use super::presentation::{BridgeState, CineractiveState, cutscene_running};
+use super::radar_layers::{AdditiveImage, AdditiveImagePlugin};
 use view::{BridgeLive, BridgeView};
 use crate::app::GameSet;
 use crate::media::{BridgeScreen, Movies};
@@ -167,12 +170,16 @@ fn fit_window(window: Vec2, picture: (u32, u32)) -> R {
     R::new((window.x - w) / 2.0, (window.y - h) / 2.0, w, h)
 }
 
-type Art = Vec<(usize, Handle<Image>, Rect)>;
+#[derive(Debug)]
+struct Art {
+    frame: Vec<(usize, Handle<Image>, Rect)>,
+    layers: Vec<Arc<layers::Layer>>,
+}
 
 /// The frame art of each bridge type, loaded once; `None` when it cannot be had (logged once per type).
 #[derive(Resource, Default)]
 pub struct BridgeArt {
-    by_prefix: HashMap<&'static str, Option<Art>>,
+    by_prefix: HashMap<&'static str, Option<Arc<Art>>>,
     cache: GuiSprites,
 }
 
@@ -192,7 +199,7 @@ impl ArtError {
 impl BridgeArt {
     /// The art of `prefix`, loaded on first use. A failure from the data is remembered and logged once;
     /// a transient one is retried at the next call.
-    fn get(&mut self, prefix: &'static str, gui: Option<&sta_content::GuiLayout>, vfs: Option<&sta_vfs::Vfs>, images: &mut Assets<Image>) -> Option<Art> {
+    fn get(&mut self, prefix: &'static str, gui: Option<&sta_content::GuiLayout>, vfs: Option<&sta_vfs::Vfs>, images: &mut Assets<Image>) -> Option<Arc<Art>> {
         if !self.by_prefix.contains_key(prefix) {
             let loaded = match vfs {
                 None => Err(ArtError { transient: true, why: "no install is mounted".to_owned() }),
@@ -200,7 +207,7 @@ impl BridgeArt {
             };
             match loaded {
                 Ok(art) => {
-                    self.by_prefix.insert(prefix, Some(art));
+                    self.by_prefix.insert(prefix, Some(Arc::new(art)));
                 }
                 Err(e) if e.transient => return None,
                 Err(e) => {
@@ -311,12 +318,13 @@ fn load_art(
     cache: &mut GuiSprites,
 ) -> Result<Art, ArtError> {
     let gui = gui.ok_or(ArtError { transient: true, why: "no gui cfg yet".to_owned() })?;
-    let pieces = StockLayout::new(gui, canvas_of(Some(gui))).pieces(&format!("{prefix}bridgeBackground"));
+    let layout = StockLayout::new(gui, canvas_of(Some(gui)));
+    let pieces = layout.pieces(&format!("{prefix}bridgeBackground"));
     if pieces.is_empty() {
         return Err(ArtError::data(format!("the gui cfg has no `{prefix}bridgeBackground` pieces")));
     }
     let table = gui_sprites::read_table(vfs, "sprites/gui_global.spr");
-    let mut out = Vec::new();
+    let mut frame = Vec::new();
     for piece in pieces {
         let name = format!("{}.{}", piece.name, piece.frame);
         let sprite = table.sprite(&name).ok_or_else(|| ArtError::data(format!("sprite `{name}` is not in gui_global.spr")))?;
@@ -325,9 +333,10 @@ fn load_art(
         let (handle, size) = gui_sprites::page(&keyed, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
             .ok_or_else(|| ArtError::data(format!("texture of `{name}` is missing")))?;
         let crop = gui_sprites::crop(&keyed, size).ok_or_else(|| ArtError::data(format!("sprite `{name}` has no usable rectangle")))?;
-        out.push((piece.frame, handle, crop));
+        frame.push((piece.frame, handle, crop));
     }
-    Ok(out)
+    let layers = layers::load(prefix, &layout, &table, vfs, images, cache);
+    Ok(Art { frame, layers })
 }
 
 fn absolute(r: R, window: Vec2) -> Node {
@@ -360,18 +369,25 @@ pub fn drive(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     hud: Option<Res<HudConfig>>,
     mounted: Option<Res<Mounted>>,
-    images: Option<ResMut<Assets<Image>>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut materials: Option<ResMut<Assets<AdditiveImage>>>,
     mut art: ResMut<BridgeArt>,
     mut overlay: ResMut<BridgeOverlay>,
     mut live: ResMut<BridgeLive>,
 ) {
     let busy = screen.as_ref().zip(movies.as_ref()).is_some_and(|(s, m)| m.panel_busy_for(&s.image));
     // The bridge is an Armada I picture: there is a screen only then.
+    let gui = hud.as_ref().and_then(|h| h.gui.as_ref());
+    let vfs = mounted.as_ref().map(|m| &m.0);
+    let preload = state.preloaded.filter(|_| screen.is_some());
+    if let (Some(race), Some(images)) = (preload, images.as_deref_mut()) {
+        art.get(prefix(Some(race)), gui, vfs, images);
+    }
     let wanted = screen.as_ref().and(picture(&state, cutscene_running(cine), busy));
     let Some(mut wanted) = wanted else {
         remove(&mut commands, &mut overlay, &mut live);
-        // The scene is gone: let go of the art (a mod switch or the next scene loads its own).
-        if !art.by_prefix.is_empty() {
+        // A preload stays warm while this match has a bridge; the frontend resets BridgeState.
+        if preload.is_none() && !art.by_prefix.is_empty() {
             *art = BridgeArt::default();
         }
         return;
@@ -385,9 +401,8 @@ pub fn drive(
     }
     let race = state.race;
     let key = prefix(race);
-    let gui = hud.as_ref().and_then(|h| h.gui.as_ref());
-    let pieces = if state.shown { art.get(key, gui, mounted.as_ref().map(|m| &m.0), &mut images) } else { None };
-    let mode = mode(state.shown, pieces.is_some());
+    let bridge_art = if state.shown { art.get(key, gui, vfs, &mut images) } else { None };
+    let mode = mode(state.shown, bridge_art.is_some());
     if mode == Mode::Fullscreen {
         // Without the frame only a clip has something to show.
         if !busy {
@@ -435,14 +450,15 @@ pub fn drive(
             commands.entity(node).insert(FallbackPicture);
         }
     }
-    if let (Some(pieces), Some(gui)) = (pieces, gui) {
+    if let (Some(art), Some(gui)) = (bridge_art, gui) {
         let fit = SceneFit::new(size, canvas_of(Some(gui)));
         for (frame, _, r) in StockLayout::new(gui, size).canvas_pieces(&format!("{key}bridgeBackground")) {
-            if let Some((_, image, crop)) = pieces.iter().find(|(f, _, _)| *f == frame) {
+            if let Some((_, image, crop)) = art.frame.iter().find(|(f, _, _)| *f == frame) {
                 let rect = fit.place([r.x as f32, r.y as f32, r.w as f32, r.h as f32]);
                 commands.spawn((absolute(rect, size), ImageNode { image: image.clone(), rect: Some(*crop), image_mode: NodeImageMode::Stretch, ..default() }, Pickable::IGNORE, ChildOf(root)));
             }
         }
+        layers::spawn(&mut commands, root, &art.layers, fit, size, materials.as_deref_mut());
     }
     overlay.entity = Some(root);
     overlay.built = Some(built);
@@ -485,11 +501,14 @@ pub struct BridgeScenePlugin;
 
 impl Plugin for BridgeScenePlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<AdditiveImagePlugin>() {
+            app.add_plugins(AdditiveImagePlugin);
+        }
         app.init_resource::<BridgeState>()
             .init_resource::<BridgeArt>()
             .init_resource::<BridgeOverlay>()
             .add_plugins(view::BridgeViewPlugin)
-            .add_systems(Update, (provide_screen, drive, fit_fallback).chain().in_set(GameSet::Ui));
+            .add_systems(Update, (provide_screen, drive, layers::animate, fit_fallback).chain().after(super::presentation::bridge_state).in_set(GameSet::Ui));
     }
 }
 
@@ -719,8 +738,8 @@ f_bridgeBackground_1 = 320 0 320 480
         let mut cache = GuiSprites::default();
         let layout = gui(CFG);
         let art = load_art("f_", Some(&layout), &vfs, &mut images, &mut cache).expect("art");
-        assert_eq!(art.iter().map(|a| a.0).collect::<Vec<_>>(), [0, 1]);
-        let (_, handle, _) = &art[0];
+        assert_eq!(art.frame.iter().map(|a| a.0).collect::<Vec<_>>(), [0, 1]);
+        let (_, handle, _) = &art.frame[0];
         let img = images.get(handle).unwrap();
         let data = img.data.as_ref().unwrap();
         assert_eq!(data[3], 0, "the magenta pixel is transparent");
@@ -750,12 +769,12 @@ f_bridgeBackground_1 = 320 0 320 480
         app.world_mut().spawn((Window { resolution: (1920u32, 1080u32).into(), ..default() }, PrimaryWindow));
         let handle = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         app.insert_resource(BridgeScreen { image: handle.clone() });
-        app.add_systems(Update, (drive, fit_fallback).chain());
+        app.add_systems(Update, (drive, layers::animate, fit_fallback).chain());
         (app, handle)
     }
 
     fn play(app: &mut App, image: &Handle<Image>) {
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(image.clone()), skippable: false });
+        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(image.clone()), skippable: false, plays: 1 });
         app.update();
     }
 
@@ -764,6 +783,44 @@ f_bridgeBackground_1 = 320 0 320 480
         let Some(root) = entity else { return Vec::new() };
         let mut q = app.world_mut().query::<(&ChildOf, &Node)>();
         q.iter(app.world()).filter(|(c, _)| c.parent() == root).map(|(_, n)| n.clone()).collect()
+    }
+
+    #[test]
+    fn a_preloaded_layer_draws_over_the_frame_and_animates_without_rebuilding_it() {
+        let cfg = gui(&format!("{CFG}f_bridgeLayer0Rect = 100 240 30 40\n"));
+        let (vfs, _tmp) = mount(&[
+            ("sprites/gui_global.spr", b"@include lights.spr\n@reference=2 1\n@tmaterial=interface\nf_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\nbridge_layer_0 tile 0 0 1 1 @anim=lights\n".to_vec()),
+            ("sprites/lights.spr", b"sprite_table\n@animation lights\noffset 2 1 step\n@auto=row\n@keyframes\n".to_vec()),
+            ("textures/rgb/tile.tga", tga()),
+        ]);
+        let (mut app, clip) = app(false, Some(1));
+        app.insert_resource(Mounted(vfs))
+            .insert_resource(HudConfig { gui: Some(cfg), ..default() })
+            .init_resource::<crate::clock::AnimClock>();
+        app.world_mut().resource_mut::<BridgeState>().preloaded = Some(1);
+        app.update();
+        let loaded = app.world().resource::<BridgeArt>().by_prefix["f_"].as_ref().unwrap();
+        assert_eq!(loaded.layers.len(), 1);
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_none());
+
+        app.world_mut().resource_mut::<BridgeState>().shown = true;
+        play(&mut app, &clip);
+        let root = app.world().resource::<BridgeOverlay>().entity.unwrap();
+        let children = app.world().get::<Children>(root).unwrap();
+        let layer = children[3];
+        assert_eq!(children.len(), 4, "movie, two frame pieces, then the layer");
+        let first = app.world().get::<ImageNode>(layer).unwrap().rect.unwrap();
+        assert_eq!(first.min, Vec2::ZERO);
+        for _ in 0..19 {
+            app.world_mut().resource_mut::<crate::clock::AnimClock>().ticked();
+        }
+        app.update();
+        assert_eq!(app.world().resource::<BridgeOverlay>().entity, Some(root));
+        let second = app.world().get::<ImageNode>(layer).unwrap().rect.unwrap();
+        assert_eq!(second.min, Vec2::X);
+        app.world_mut().resource_mut::<BridgeState>().layer_restart += 1;
+        app.update();
+        assert_eq!(app.world().get::<ImageNode>(layer).unwrap().rect, Some(first));
     }
 
     /// The real `drive` system, Framed, with art made for the test: the spawned nodes put the pieces

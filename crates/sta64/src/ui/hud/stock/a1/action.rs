@@ -12,10 +12,9 @@
 //!   key `GUI_CV_MAIN_TOOLTIP`; read from data, the install's manual and string table). Here: the
 //!   same in-game menu the Esc key opens (`OpenInGameMenu`). The Ctrl-X shortcut the manual names is
 //!   not wired (TODO line).
-//! - **COMM** opens the multiplayer options (alliances, chat, gifts; `GUI_CV_COMM_TOOLTIP`; the
-//!   manual makes it multiplayer only; read from data). STA64 has no in-match alliance, chat or
-//!   gift menu, so the button is drawn in its disabled state and does nothing. Seen in one frame of
-//!   the original: a single-player game draws it dark, the MENU button lit.
+//! - **COMM** opens communications in a networked match and stays disabled in single player.
+//!   The manual and executable describe alliances, chat and gifts. STA64's command grid offers
+//!   diplomacy and resource gifts.
 //! - **Labels**: the two captions are literals of the executable, not string-table keys (read from
 //!   the executable, static); drawn here as the same words.
 //! - **States**: one sprite per button, tinted by state (the sprite table has no hover or pressed
@@ -53,7 +52,7 @@ struct Key {
 }
 
 const BUTTONS: [Key; 2] = [
-    Key { area: "cinematicCommButtonArea", sprite: "cinematicCommButton", act: PanelButton::Unavailable, label: "COMM", tip: "GUI_CV_COMM_TOOLTIP", fallback: "Comm" },
+    Key { area: "cinematicCommButtonArea", sprite: "cinematicCommButton", act: PanelButton::Communications, label: "COMM", tip: "GUI_CV_COMM_TOOLTIP", fallback: "Comm" },
     Key { area: "cinematicMenuButtonArea", sprite: "cinematicMenuButton", act: PanelButton::Menu, label: "MENU", tip: "GUI_CV_MAIN_TOOLTIP", fallback: "Menu" },
 ];
 
@@ -75,14 +74,15 @@ fn words(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
 
 /// Spawn the window: the shared parts (dark display, action picture, frame art over its edges;
 /// [`super::super::window`]) and the two buttons. Does nothing when the cfg has no `cinematicPanelArea`.
-pub(in crate::ui::hud) fn spawn(commands: &mut Commands, root: Entity, layout: &StockLayout, theme: &Theme, strings: Option<&Strings>, view: Option<&ActionView>) {
+pub(in crate::ui::hud) fn spawn(commands: &mut Commands, root: Entity, layout: &StockLayout, theme: &Theme, strings: Option<&Strings>, view: Option<&ActionView>, networked: bool) {
     let Some(origin) = window::spawn(commands, root, layout, view, false) else { return };
     for k in &BUTTONS {
         let Some(r) = layout.at(origin, k.area) else { continue };
         let Some(sprite) = layout.name(k.sprite) else { continue };
-        let state = if k.act == PanelButton::Unavailable { WidgetState::Disabled } else { WidgetState::Normal };
+        let act = if !networked && k.act == PanelButton::Communications { PanelButton::Unavailable } else { k.act };
+        let state = if act == PanelButton::Unavailable { WidgetState::Disabled } else { WidgetState::Normal };
         commands.entity(root).with_child((
-            k.act,
+            act,
             UiButton,
             state,
             colours(),

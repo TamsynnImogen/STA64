@@ -236,6 +236,7 @@ impl Sim {
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
+            | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
             | Order::SearchAndDestroy { units }
@@ -247,7 +248,7 @@ impl Sim {
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
             | Order::Repair { units, .. } => units,
-            Order::Build { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
             _ => return,
         };
         for &id in units {

@@ -77,7 +77,7 @@ pub struct AudioTestTones(pub bool);
 #[derive(Resource)]
 pub struct Resolver(pub Box<dyn SoundResolver>);
 
-/// What became of a [`PlaySound`] request: the clip's length once it was resolved and handed to
+/// What became of a sound request: the clip's length once it was resolved and handed to
 /// the backend, `None` when it resolved to nothing or the bus dropped it. A mission waiting for
 /// its message to end (`IsAudioMessageDone`) is answered from this (`ui::presentation`); the
 /// length is the clip's own (frames over sample rate), so it is the time the player hears.
@@ -86,6 +86,8 @@ pub struct SoundStarted {
     pub name: String,
     pub bus: Bus,
     pub seconds: Option<f32>,
+    /// The stream's mission handle, for AudioMessage or script music.
+    pub script_id: Option<u32>,
 }
 
 /// Inserted by [`AudioPlugin`]: the audio layer reports [`SoundStarted`] for every request, so a
@@ -301,7 +303,7 @@ fn play_sounds(mut msgs: MessageReader<PlaySound>, mut mixer: NonSendMut<Mixer>,
         // Admission belongs here so advisor, mission and unit lines share the
         // same voice bus. A rejected line is consumed, never queued or decoded.
         if m.bus == Bus::Voice && mixer.backend.bus_busy(Bus::Voice) {
-            started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds: None });
+            started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds: None, script_id: None });
             continue;
         }
         let mut seconds = None;
@@ -311,7 +313,7 @@ fn play_sounds(mut msgs: MessageReader<PlaySound>, mut mixer: NonSendMut<Mixer>,
             }
             mixer.backend.play(&sound, m.bus, m.at.map(|p| p.to_f32()));
         }
-        started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds });
+        started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds, script_id: None });
     }
 }
 
@@ -328,7 +330,7 @@ fn play_script_sounds(mut msgs: MessageReader<PlayScriptSound>, mut mixer: NonSe
             }
             mixer.backend.play_tagged(m.id, &sound, Bus::Ui, None);
         }
-        started.write(SoundStarted { name: m.name.clone(), bus: Bus::Ui, seconds });
+        started.write(SoundStarted { name: m.name.clone(), bus: Bus::Ui, seconds, script_id: Some(m.id) });
     }
 }
 

@@ -25,8 +25,8 @@ struct HullParams {
     rim: vec4<f32>,   // rim light colour; a: its exponent
     cut: vec4<f32>,   // x: 1 to cut out at texture alpha 0.5; y: the normal map's strength (0: none); z: the highlight knee; w: 1 draws a Stock model 0 material unlit
     uv: vec4<f32>,    // xy: the flipbook's UV offset
-    dvec: array<vec4<f32>, 4>,  // towards each directional light
-    dcol: array<vec4<f32>, 4>,  // its colour; a: 1 for the Key
+    dvec: array<vec4<f32>, 16>,  // xyz: towards each directional light; first w: Stock light count
+    dcol: array<vec4<f32>, 16>,  // its colour; a: 1 for the Key
     sh: array<vec4<f32>, 3>,    // the Key's shadow map (shadows.rs): world -> u, v, depth along the Key
     shp: vec4<f32>,             // x 1: there is a map (0: none); y one texel (u, v); z the depth bias; w how much of the Key a shadow takes
     // The Stock profile (RND-24, render/stock/hulls.rs): the SOD lighting material's own colours.
@@ -185,7 +185,8 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     var sum = select(k.mamb.rgb * k.amb.rgb, k.mamb.rgb + k.amb.rgb, k.mamb.a > 1.5);
     var sum_diffuse = vec3<f32>(0.0);
     var spec = vec3<f32>(0.0);
-    for (var j = 0; j < 4; j++) {
+    let count = i32(k.dvec[0].w);
+    for (var j = 0; j < count; j++) {
         let l = k.dvec[j].xyz;
         let c = k.dcol[j].rgb;
         sum += k.mdif.rgb * c * max(0.0, dot(n, l));

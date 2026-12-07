@@ -13,7 +13,7 @@
 //! | objectives and briefing (host state, not a `Presentation`) | the modal panel of [`ObjectivesView`], toggled with Alt+O | rectangles of `objectivesPanelArea` and the text areas in A2 stock `gui_glob16x12.cfg`, the A1 `gui_glob.cfg` panel; the completed-line tick **not measured** |
 //! | a message box ([`MessageBox`]) | the same panel with an OK button | the original's message display reuses the objectives keys |
 //! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
-//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; the bridge frame with the cutscene or the `PlayBridgeMovie` clip in its opening is drawn by [`super::bridge_scene`] (the animated layers are not) | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
+//! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; [`super::bridge_scene`] draws the frame and layers with the cutscene or `PlayBridgeMovie` clip in its opening | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
 //! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
@@ -25,7 +25,7 @@
 //! The mission host stamps [`ScriptReply`] messages as player commands, so a
 //! mission replay can deliver each reply at the recorded tick.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use bevy::prelude::*;
 use bevy::time::Real;
@@ -35,7 +35,7 @@ use sta_sim::present::{Arg, Presentation};
 
 use crate::app::{AppState, GameSet};
 use crate::game::flow::Flow;
-use crate::media::{MovieFinished, MovieId, mission::Requested};
+use crate::media::{MovieFinished, MovieId, MovieOutcome, mission::Requested};
 use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::ui::i18n::Strings;
 use crate::ui::notices::{ChatRoot, NoticeRoot};
@@ -78,14 +78,22 @@ pub struct BridgeState {
     pub race: Option<i32>,
     pub shown: bool,
     pub on_screen: bool,
+    /// Changes on every call that restarts the bridge layers, including repeated calls.
+    pub(super) layer_restart: u64,
 }
 
-fn bridge_state(mut events: MessageReader<BridgeScene>, mut state: ResMut<BridgeState>) {
+pub(super) fn bridge_state(mut events: MessageReader<BridgeScene>, mut state: ResMut<BridgeState>) {
     for e in events.read() {
         match e {
             BridgeScene::Preload { race } => state.preloaded = Some(*race),
-            BridgeScene::SetRace { race } => state.race = Some(*race),
-            BridgeScene::Show(b) => state.shown = *b,
+            BridgeScene::SetRace { race } => {
+                state.race = Some(*race);
+                state.layer_restart = state.layer_restart.wrapping_add(1);
+            }
+            BridgeScene::Show(b) => {
+                state.shown = *b;
+                state.layer_restart = state.layer_restart.wrapping_add(1);
+            }
             BridgeScene::OnScreen(b) => state.on_screen = *b,
         }
     }
@@ -205,7 +213,7 @@ impl ScriptReply {
 /// audio layer has taken the request.
 #[derive(Resource, Default, Debug)]
 pub struct ScriptSounds {
-    pending: Vec<(u32, String, Option<f32>)>,
+    pending: Vec<(u32, Option<f32>)>,
     /// The sim tick last seen, to notice a restart in place (the tick going back).
     last_tick: u64,
     /// The ids of the music tracks (`A2.PlayMusic`) among the messages.
@@ -252,7 +260,7 @@ impl ScriptSounds {
     /// A message `id` playing, as a test of another module needs one without an audio layer.
     #[cfg(test)]
     pub(crate) fn start_for_test(&mut self, id: u32) {
-        self.pending.push((id, String::new(), Some(60.0)));
+        self.pending.push((id, Some(60.0)));
     }
 
     /// The ids of the messages still playing (for tests).
@@ -465,7 +473,7 @@ impl FadeState {
 
 /// Movie requests of the mission not yet reported over.
 #[derive(Resource, Default)]
-struct PendingMovies(HashSet<MovieId>);
+struct PendingMovies(HashMap<MovieId, bool>);
 
 /// The objectives panel: the host fills it from the mission and shows it.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
@@ -674,7 +682,9 @@ pub(crate) fn consume(
             Presentation::Call { name, args } if name == "A2.Starfield_Load_Background_Geometry"
                 && matches!(args.as_slice(), [Arg::Text(_)]) => {}
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
-            Presentation::Movie { .. } | Presentation::StopMovie | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
+            Presentation::Movie { .. } | Presentation::StopMovie | Presentation::BridgeMovie { .. } | Presentation::StopBridgeMovie
+            | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
+            Presentation::Call { name, args } if name == "A1.PlayCinematicMovie" && matches!(args.as_slice(), [Arg::Text(_), Arg::Int(_)]) => {}
             Presentation::Call { name, .. } if name == "Camera.center" => {}
             Presentation::Call { name, args } if name == "A2.ClearShroud" && args.is_empty() => {}
             // The mission runtime owns the input gate and restores it during catch-up.
@@ -758,7 +768,7 @@ fn start_script_sound(
     // plays): it mixes with whatever plays and is stopped by its id alone.
     play.write(PlayScriptSound { id, name: name.to_owned() });
     if audio_layer {
-        sounds.pending.push((id, name.to_owned(), None));
+        sounds.pending.push((id, None));
     } else {
         replies.write(ScriptReply::SoundDone { id });
     }
@@ -783,7 +793,7 @@ fn fade_cutscene_music(
 }
 
 /// Ends the mission messages: the audio layer says how long each clip is when it takes the request
-/// ([`crate::audio::SoundStarted`], matched by name in request order), and the message is done
+/// ([`crate::audio::SoundStarted`], matched by the script's stream handle), and the message is done
 /// that long after, in real time, as the player hears it. A clip that did not resolve ends at once.
 fn sound_replies(
     mut started: MessageReader<crate::audio::SoundStarted>,
@@ -794,20 +804,19 @@ fn sound_replies(
     // Real time, as the player hears the clip: the audio is not paused with the game, and a paused
     // sim holds the script anyway.
     let dt = time.delta_secs();
-    for p in &mut sounds.pending {
-        if let Some(left) = p.2.as_mut() {
+    for (_, remaining) in &mut sounds.pending {
+        if let Some(left) = remaining.as_mut() {
             *left -= dt;
         }
     }
     for s in started.read() {
-        if s.bus != crate::sim_link::Bus::Ui {
-            continue;
-        }
-        if let Some(p) = sounds.pending.iter_mut().find(|p| p.2.is_none() && p.1 == s.name) {
-            p.2 = Some(s.seconds.unwrap_or(0.0));
+        if let Some(id) = s.script_id
+            && let Some((_, remaining)) = sounds.pending.iter_mut().find(|(pending, left)| *pending == id && left.is_none())
+        {
+            *remaining = Some(s.seconds.unwrap_or(0.0));
         }
     }
-    sounds.pending.retain(|(id, _, left)| {
+    sounds.pending.retain(|(id, left)| {
         let done = left.is_some_and(|l| l <= 0.0);
         if done {
             out.write(ScriptReply::SoundDone { id: *id });
@@ -832,7 +841,7 @@ fn clear_sounds_on_restart(
         *view = default();
         // The new run's intro mutes (and un-mutes) for itself.
         *mute = default();
-        for (id, _, _) in std::mem::take(&mut sounds.pending) {
+        for (id, _) in std::mem::take(&mut sounds.pending) {
             stop.write(StopScriptSound { id });
         }
     }
@@ -848,7 +857,7 @@ fn end_messages_on_skip(
     if !replies.p0().read().any(|r| matches!(r, ScriptReply::CineractiveSkipped | ScriptReply::CineractiveReleased)) {
         return;
     }
-    for (id, _, _) in std::mem::take(&mut sounds.pending) {
+    for (id, _) in std::mem::take(&mut sounds.pending) {
         stop.write(StopScriptSound { id });
         replies.p1().write(ScriptReply::SoundDone { id });
     }
@@ -884,10 +893,15 @@ fn run_clock(time: Res<Time<Real>>, mut titles: ResMut<Titles>, mut fade: ResMut
 
 fn movie_replies(mut requested: MessageReader<Requested>, mut finished: MessageReader<MovieFinished>, mut pending: ResMut<PendingMovies>, mut out: MessageWriter<ScriptReply>) {
     for r in requested.read() {
-        pending.0.insert(r.id);
+        if r.bridge {
+            pending.0.retain(|_, a1_movie| !*a1_movie);
+        }
+        pending.0.insert(r.id, r.bridge);
     }
     for f in finished.read() {
-        if pending.0.remove(&f.id) {
+        if let Some(bridge) = pending.0.remove(&f.id)
+            && (!bridge || f.outcome != MovieOutcome::Stopped)
+        {
             out.write(ScriptReply::MovieDone { id: f.id, name: f.name.clone() });
         }
     }
@@ -1406,7 +1420,7 @@ fn reset_presentation(
     // The menus are not muted by the match's script.
     *mute = default();
     // A script's stream does not play on into the menus.
-    for (id, _, _) in std::mem::take(&mut sounds.pending) {
+    for (id, _) in std::mem::take(&mut sounds.pending) {
         stop.write(StopScriptSound { id });
     }
     sounds.last_tick = 0;
@@ -1621,8 +1635,16 @@ mod tests {
     /// Plays `name` (as `id`) through the host and tells it the clip is `length` seconds long.
     fn start(app: &mut App, p: Presentation, name: &str, length: f32) {
         use crate::audio::SoundStarted;
+        let script_id = match &p {
+            Presentation::Sound { id, .. } => *id,
+            Presentation::Call { args, .. } => match args.first() {
+                Some(Arg::Int(id)) => u32::try_from(*id).unwrap(),
+                _ => panic!("music call without a script handle"),
+            },
+            _ => panic!("expected a script audio request"),
+        };
         send(app, p);
-        app.world_mut().write_message(SoundStarted { name: name.into(), bus: Bus::Ui, seconds: Some(length) });
+        app.world_mut().write_message(SoundStarted { name: name.into(), bus: Bus::Ui, seconds: Some(length), script_id: Some(script_id) });
         app.update();
     }
 
@@ -1679,6 +1701,27 @@ mod tests {
         send(&mut app, Presentation::StopSound { id: 2 });
         assert_eq!(stops(&mut app), [2]);
         assert!(app.world().resource::<ScriptSounds>().playing().is_empty());
+    }
+
+    #[test]
+    fn a_stopped_stream_report_cannot_complete_another_request_for_the_same_file() {
+        use crate::audio::{ReportsSoundLengths, SoundStarted};
+        let mut app = app();
+        frozen(&mut app);
+        app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
+        let name = "message.wav";
+        for id in [1, 2] {
+            send(&mut app, Presentation::Sound { id, name: name.into(), at: None });
+        }
+        send(&mut app, Presentation::StopSound { id: 1 });
+        for (script_id, seconds) in [(None, None), (Some(1), None), (Some(2), Some(1.0))] {
+            app.world_mut().write_message(SoundStarted { name: name.into(), bus: Bus::Ui, seconds, script_id });
+        }
+        app.update();
+        assert!(replies(&mut app).is_empty());
+        assert_eq!(app.world().resource::<ScriptSounds>().playing(), [2]);
+        step(&mut app, 1.01);
+        assert_eq!(replies(&mut app), [ScriptReply::SoundDone { id: 2 }]);
     }
 
     #[test]
@@ -1915,7 +1958,7 @@ mod tests {
         let heard: Vec<String> = app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| m.name).collect();
         assert_eq!(heard, ["clip_t.wav"], "the track is played, not left unhandled");
         assert_eq!(app.world().resource::<Unhandled>().count("A2.PlayMusic"), 0);
-        app.world_mut().write_message(SoundStarted { name: "clip_t.wav".into(), bus: Bus::Ui, seconds: Some(10.0) });
+        app.world_mut().write_message(SoundStarted { name: "clip_t.wav".into(), bus: Bus::Ui, seconds: Some(10.0), script_id: Some(14) });
         app.update();
         step(&mut app, 9.0);
         assert!(replies(&mut app).is_empty(), "a script that waits for its track is still waiting at 9 s");
@@ -2095,13 +2138,28 @@ mod tests {
     fn a_requested_movie_is_answered_when_it_finishes() {
         let mut app = app();
         let id = MovieId(7);
-        app.world_mut().write_message(Requested { id, name: "intro".into() });
+        app.world_mut().write_message(Requested { id, name: "intro".into(), bridge: false });
         app.world_mut().write_message(MovieFinished { id: MovieId(99), name: "other".into(), outcome: crate::media::MovieOutcome::Completed });
         app.update();
         assert!(replies(&mut app).is_empty(), "a movie the mission did not ask for");
         app.world_mut().write_message(MovieFinished { id, name: "intro".into(), outcome: crate::media::MovieOutcome::Completed });
         app.update();
         assert_eq!(replies(&mut app), [ScriptReply::MovieDone { id, name: "intro".into() }]);
+    }
+
+    #[test]
+    fn an_earlier_armada_one_movie_cannot_complete_its_replacement() {
+        let mut app = app();
+        let old = MovieId(1);
+        let new = MovieId(2);
+        app.world_mut().write_message(Requested { id: old, name: "loop".into(), bridge: true });
+        app.world_mut().write_message(Requested { id: new, name: "still".into(), bridge: true });
+        app.world_mut().write_message(MovieFinished { id: old, name: "loop".into(), outcome: MovieOutcome::Failed("no screen".into()) });
+        app.update();
+        assert!(replies(&mut app).is_empty());
+        app.world_mut().write_message(MovieFinished { id: new, name: "still".into(), outcome: MovieOutcome::Completed });
+        app.update();
+        assert_eq!(replies(&mut app), [ScriptReply::MovieDone { id: new, name: "still".into() }]);
     }
 
     #[test]
@@ -2301,19 +2359,19 @@ mod tests {
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
         send(&mut app, Presentation::Sound { id: 7, name: "log.wav".into(), at: None });
         assert!(replies(&mut app).is_empty(), "not done when it starts");
-        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(0.0) });
+        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(0.0), script_id: Some(7) });
         app.update();
         assert_eq!(replies(&mut app), [ScriptReply::SoundDone { id: 7 }], "a clip of no length is over at once");
         // A one-second clip: not done after 0.9 s of playing, done after 1.1 s.
         send(&mut app, Presentation::Sound { id: 8, name: "log.wav".into(), at: None });
-        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(1.0) });
+        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(1.0), script_id: Some(8) });
         app.update();
         step(&mut app, 0.9);
         assert!(replies(&mut app).is_empty() && app.world().resource::<ScriptSounds>().playing() == [8], "still playing at 0.9 s");
         step(&mut app, 0.2);
         assert_eq!(replies(&mut app), [ScriptReply::SoundDone { id: 8 }], "done at 1.1 s");
         send(&mut app, Presentation::Sound { id: 9, name: "log.wav".into(), at: None });
-        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(3600.0) });
+        app.world_mut().write_message(SoundStarted { name: "log.wav".into(), bus: Bus::Ui, seconds: Some(3600.0), script_id: Some(9) });
         app.update();
         assert!(replies(&mut app).is_empty() && app.world().resource::<ScriptSounds>().playing() == [9], "a long clip is still playing");
         send(&mut app, Presentation::StopSound { id: 9 });
@@ -2404,7 +2462,7 @@ mod tests {
         }
         step(&mut app, 0.0);
         let state = app.world().resource::<BridgeState>().clone();
-        assert_eq!(state, BridgeState { preloaded: Some(2), race: Some(3), shown: true, on_screen: false });
+        assert_eq!(state, BridgeState { preloaded: Some(2), race: Some(3), shown: true, on_screen: false, layer_restart: 2 });
         assert!(app.world().resource::<Unhandled>().list().is_empty(), "typed, so no longer listed as not shown");
         // A call that is not one of the four, or with the wrong argument kind, is still listed.
         app.world_mut().write_message(call("A1.ShowBridgeScene", vec![Arg::Int(1)]));

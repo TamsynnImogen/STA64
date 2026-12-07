@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use sta_content::map::RegionShape;
-use sta_content::{ContentDb, MapDef};
+use sta_content::MapDef;
 use sta_sim::production::site;
 use sta_sim::world::EntityKind;
-use sta_sim::{ContentKey, EntityId};
+use sta_sim::EntityId;
 
 use super::HudState;
 use super::ghost::{self, FootprintAssets};
@@ -36,28 +36,27 @@ struct FootprintPose {
     half: Vec2,
 }
 
-fn region_pose(shape: RegionShape) -> Option<FootprintPose> {
-    let region = sta_content::Region {
-        kind: sta_content::RegionKind::Nebula,
-        odf: String::new(),
-        shape,
-    };
-    let bounds = site::region_bounds(&region)?;
+fn bounds_pose(bounds: site::Bounds) -> FootprintPose {
     let (x0, z0, x1, z1) = (
         bounds.min.0.to_f32(),
         bounds.min.1.to_f32(),
         bounds.max.0.to_f32(),
         bounds.max.1.to_f32(),
     );
-    Some(FootprintPose {
+    FootprintPose {
         x: (x0 + x1) * 0.5,
         z: (z0 + z1) * 0.5,
         half: Vec2::new((x1 - x0) * 0.5, (z1 - z0) * 0.5),
-    })
+    }
 }
 
-fn unit_radius(db: &ContentDb, def: ContentKey, _kind: EntityKind) -> f32 {
-    site::obstacle_radius(db, def).to_f32()
+fn region_pose(shape: RegionShape) -> Option<FootprintPose> {
+    let region = sta_content::Region {
+        kind: sta_content::RegionKind::Nebula,
+        odf: String::new(),
+        shape,
+    };
+    site::region_bounds(&region).map(bounds_pose)
 }
 
 fn pending_footprints(
@@ -85,15 +84,8 @@ fn pending_footprints(
             {
                 return None;
             }
-            let radius = site::obstacle_radius(db, pending.def).to_f32();
-            Some((
-                FootprintKey::Pending(row.builder),
-                FootprintPose {
-                    x: pending.pos.x.to_f32(),
-                    z: pending.pos.z.to_f32(),
-                    half: Vec2::splat(radius),
-                },
-            ))
+            let bounds = site::placement_bounds(db, pending.def, pending.pos, pending.heading);
+            Some((FootprintKey::Pending(row.builder), bounds_pose(bounds)))
         })
         .collect()
 }
@@ -115,17 +107,11 @@ fn wanted(
         if EntityKind::hidden(def) || kind == EntityKind::Projectile {
             continue;
         }
-        let radius = unit_radius(db, unit.def, kind);
-        let (x, z) = (unit.pos.x.to_f32(), unit.pos.z.to_f32());
-        if x.is_finite() && z.is_finite() && radius.is_finite() && radius > 0.0 {
-            out.insert(
-                FootprintKey::Sim(unit.id),
-                FootprintPose {
-                    x,
-                    z,
-                    half: Vec2::splat(radius),
-                },
-            );
+        if let Some(bounds) = site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading) {
+            let pose = bounds_pose(bounds);
+            if pose.half.min_element() > 0.0 {
+                out.insert(FootprintKey::Sim(unit.id), pose);
+            }
         }
     }
     for (source, map) in maps {
@@ -207,7 +193,7 @@ pub(crate) fn sync_object_footprints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::{Region, RegionKind, UnitDef};
+    use sta_content::{ContentDb, Region, RegionKind, UnitDef};
     use sta_sim::view::{UnitFlags, UnitView};
     use sta_sim::{Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 
@@ -378,7 +364,7 @@ mod tests {
         for name in ["rig", "station"] {
             let key = db.key(name).unwrap();
             assert_eq!(
-                unit_radius(&db, key, EntityKind::of_def(db.unit(key).unwrap())),
+                site::obstacle_radius(&db, key).to_f32(),
                 site::footprint(&db, key).to_f32()
             );
         }
@@ -389,7 +375,7 @@ mod tests {
         ] {
             let key = db.key(name).unwrap();
             assert_eq!(
-                unit_radius(&db, key, EntityKind::of_def(db.unit(key).unwrap())),
+                site::obstacle_radius(&db, key).to_f32(),
                 radius
             );
         }
@@ -415,6 +401,7 @@ mod tests {
         app.update();
         assert!(overlays(app.world_mut()).is_empty());
         app.world_mut().resource_mut::<HudState>().placing = Some(super::super::Armed {
+            turns: 0,
             builder: EntityId(1),
             what: db.key("station").unwrap(),
             odf: "station".into(),
@@ -463,6 +450,7 @@ mod tests {
         app.update();
         assert!(overlays(app.world_mut()).is_empty());
         app.world_mut().resource_mut::<HudState>().placing = Some(super::super::Armed {
+            turns: 0,
             builder: EntityId(1),
             what: db.key("station").unwrap(),
             odf: "station".into(),
@@ -500,6 +488,7 @@ mod tests {
             .spawn(MapFootprintRegions(Arc::new(map())))
             .id();
         app.world_mut().resource_mut::<HudState>().placing = Some(super::super::Armed {
+            turns: 0,
             builder: EntityId(1),
             what: db.key("station").unwrap(),
             odf: "station".into(),

@@ -42,6 +42,9 @@ pub struct WorldView {
     /// Active Capture the Flag objectives, by owning seat.
     #[serde(default)]
     pub match_flags: Vec<(PlayerId, EntityId)>,
+    /// Armada I mission flags and the disguises of their active carriers.
+    #[serde(default)]
+    pub a1_hero_flags: crate::a1_hero_flags::View,
     /// The stock Colonize Planets objective and the result once decided.
     #[serde(default)]
     pub planet_majority: Option<crate::victory::PlanetMajority>,
@@ -131,6 +134,8 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+    #[serde(default)]
+    pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +204,15 @@ pub struct BeamRow {
     /// The sim tick the beam's hit is applied on (fire tick plus the weapon's `duration`); the view that step
     /// makes has the next tick and no row for the beam.
     pub ends: Tick,
+    pub attachment: Option<BeamAttachment>,
+}
+
+/// Model-space endpoints chosen at fire for an Armada I phaser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeamAttachment {
+    pub mount: u8,
+    pub muzzle: Vec3,
+    pub target: Vec3,
 }
 
 /// An Armada I wormhole gate's opening state (#1481).
@@ -305,13 +319,16 @@ fn one() -> Fixed {
 }
 
 impl WorldView {
-    /// Whether the sim holds a beam of `weapon` from `shooter` at `target` (its life has not ended and it is not lost).
-    /// Two beams of the same weapon from one shooter at the same target are not told apart (harmless: every condition
-    /// that loses one loses both).
-    pub fn beam_held(&self, shooter: EntityId, weapon: ContentKey, target: EntityId) -> bool {
+    /// Live beams of this weapon from this shooter to the specified target.
+    pub fn beams_at(&self, shooter: EntityId, weapon: ContentKey, target: EntityId) -> impl Iterator<Item = &BeamRow> {
         let key = (shooter, weapon, target);
         let at = self.beam_rows.partition_point(|r| (r.shooter, r.weapon, r.target) < key);
-        self.beam_rows.get(at).is_some_and(|r| (r.shooter, r.weapon, r.target) == key)
+        self.beam_rows[at..].iter().take_while(move |r| (r.shooter, r.weapon, r.target) == key)
+    }
+
+    /// Whether any beam of this weapon from this shooter to the target is still live.
+    pub fn beam_held(&self, shooter: EntityId, weapon: ContentKey, target: EntityId) -> bool {
+        self.beams_at(shooter, weapon, target).next().is_some()
     }
 
     /// The flown shot `id`, if the sim still holds it (it has not hit, expired or been shot down).

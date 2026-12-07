@@ -85,4 +85,7 @@ pub enum Presentation {
     /// Anything not typed yet, by the engine call's name: kept so nothing a
     /// script asks for is lost, and typed when a consumer needs it.
     Call { name: String, args: Vec<Arg> },
+    /// Armada I's bridge clip. A negative count loops, and zero shows the first frame.
+    BridgeMovie { name: String, plays: i32 },
+    StopBridgeMovie,
 }

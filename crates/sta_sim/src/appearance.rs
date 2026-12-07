@@ -22,6 +22,12 @@ pub struct AppearanceView {
     /// Active Holo-Generator models and team colours, sorted by caster.
     #[serde(default)]
     pub projections: Vec<(EntityId, ContentKey, PlayerId)>,
+    /// Temporary model scale overrides, in entity order.
+    #[serde(default)]
+    pub model_scales: Vec<(EntityId, Fixed)>,
+    /// Director’s Cut pitch and bank in radians, in entity order.
+    #[serde(default)]
+    pub a1_attitudes: Vec<(EntityId, [Fixed; 2])>,
 }
 
 impl AppearanceView {
@@ -45,6 +51,14 @@ impl AppearanceView {
             .binary_search_by_key(&id, |r| r.0)
             .ok()
             .map(|i| &self.systems[i].1)
+    }
+
+    pub fn model_scale(&self, id: EntityId) -> Option<Fixed> {
+        self.model_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.model_scales[i].1)
+    }
+
+    pub fn a1_attitude(&self, id: EntityId) -> Option<[Fixed; 2]> {
+        self.a1_attitudes.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.a1_attitudes[i].1)
     }
 }
 
@@ -83,6 +97,9 @@ impl Sim {
             factions: self.appearance_factions.clone(),
             systems,
             projections: self.specials.a2.federation.projections(),
+            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.a1_utritium_model_scales(db, self.clock)),
+            a1_attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
+                .map(|flight| (unit.id, [flight.pitch, flight.bank]))).collect(),
         }
     }
 }

@@ -133,6 +133,84 @@ fn sim_with(regions: Vec<Region>, db: Arc<ContentDb>) -> Sim {
     })
 }
 
+#[test]
+fn armada_one_black_hole_path_cost_controls_the_planner_layer() {
+    let mut well = UnitDef::new("well", "blackhole_obj");
+    well.black_hole = Some(sta_content::def::BlackHoleDef {
+        radius: Fixed::from_int(500), event_radius: Fixed::from_int(200), force: Fixed::ONE,
+    });
+    for (value, expected) in [("IMPASSABLE_TERRAIN", None), ("450.0", Some(450))] {
+        let (rules, warnings) = Rules::from_header(&format!("float BLACKHOLE_PATHING_COST = {value};"));
+        assert!(warnings.is_empty());
+        let db = ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+            .unit(well.clone()).build().unwrap().with_rules(rules);
+        let key = db.key("well").unwrap();
+        let mut sim = sim_with(Vec::new(), Arc::new(db));
+        sim.spawn_def(key, PlayerId::BENCH, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let (solids, hazards) = sim.planner_obstacles(&sim.pathing_rules());
+        assert_eq!(hazards.first().map(|h| h.cost), expected);
+        assert_eq!(solids.len(), usize::from(expected.is_none()));
+
+        let keep_out = sim.formation_keep_out().unwrap();
+        let hull = Fixed::from_int(25);
+        assert_eq!(keep_out.clear_black_holes(v(240, 0), v(450, 0), hull), v(326, 0));
+        assert_eq!(keep_out.clear_black_holes(v(240, 0), v(250, 0), hull), v(240, 0));
+        assert_eq!(keep_out.clear_black_holes(v(450, 0), v(450, 0), hull), v(450, 0));
+    }
+}
+
+#[test]
+fn armada_one_asteroids_route_around_the_authored_path_and_stationary_footprints() {
+    use super::{grid::BLOCKED, inside};
+    use sta_content::{AsteroidBelt, BeltPath, MoveStats, Profile};
+
+    let (rules, warnings) = Rules::from_header("float ASTEROID_BELT_PATHING_COST = 1800.9;\nfloat ASTEROID_BELT_PATHING_DISTANCE = 150;\nfloat FORMATION_SPACING = 125;\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut craft = UnitDef::new("patrol", "scout");
+    craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).build().unwrap().with_rules(rules));
+    let field = |at: Vec3| Region {
+        kind: RegionKind::AsteroidField,
+        odf: "field".to_owned(),
+        shape: RegionShape::Sphere { centre: at, radius: Fixed::from_int(500) },
+    };
+    let mut sim = sim_with(vec![field(v(2000, 0)), field(v(1600, -400))], db.clone());
+    sim.belts = crate::belts::Belts::of_map(
+        &[BeltPath::new(vec![v(0, -400), v(0, 400)], Fixed::ONE)],
+        &[AsteroidBelt { region: 1, path: 0, offset: v(1600, 0), t: Fixed::ZERO }],
+        &sim.regions,
+    );
+
+    let rules = sim.pathing_rules();
+    let plan = sim.nebula_plan(&rules);
+    let covers = |p, cost| plan.hazards.iter().any(|h| h.cost == cost && inside(p, &h.shape));
+    assert!(covers(v(2075, 75), BLOCKED), "the inner footprint is a square");
+    assert!(!covers(v(2076, 0), BLOCKED));
+    assert!(covers(v(2200, 200), 3 * rules.default_cost as u32), "the shoulder adds formation spacing");
+    assert!(!covers(v(2201, 0), 3 * rules.default_cost as u32));
+    assert!(covers(v(75, 0), 1800), "the absolute path has the truncated authored cost");
+    assert!(!covers(v(1600, -400), 1800), "the field's live offset is outside its planned path");
+
+    let craft = sim.spawn_def(db.key("patrol").unwrap(), PlayerId(1), v(-800, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let to = v(800, 0);
+    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false);
+    assert_eq!(route.last(), Some(&to));
+    assert!(route.iter().any(|p| p.z.abs() > Fixed::from_int(400)), "{route:?}");
+    sim.belts.step(&mut sim.regions);
+    sim.belts.step(&mut sim.regions);
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "moving the field leaves the planned lane in place");
+
+    let older = sta_content::ContentDigest::from_entries(db.digest().entries().iter()
+        .filter(|e| !e.key.starts_with("RTS_CFG.h:ASTEROID_BELT_PATHING_"))
+        .cloned().collect());
+    let legacy = db.with_legacy_a1_movement(older.hash64()).unwrap();
+    assert!(db.matches_pre_a1_movement_hash(legacy.hash()));
+    sim.content = Some(Arc::new(legacy));
+    assert!(sim.nebula_plan(&rules).hazards.is_empty(), "an older replay uses the original planner");
+    let snapshot = crate::snapshot::chain::legacy(&sim.snapshot(), crate::snapshot::chain::A1_EXPLORATION, 110);
+    assert!(Sim::from_snapshot(&snapshot, Some(db)).is_ok(), "a saved game can resume with the updated planner");
+}
+
 fn sim(regions: Vec<Region>) -> Sim {
     sim_with(regions, content(None))
 }

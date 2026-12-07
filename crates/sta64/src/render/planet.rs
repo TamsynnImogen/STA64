@@ -1,6 +1,6 @@
 //! Under the Stock profile (RND-23) a planet is drawn as the engine draws it: the same ground
-//! hemispheres and cloud shell, each texel times the sum of the map's lights (every directional
-//! light of the two the map view places, at its colour, equal weight, plus [`STOCK_AMBIENT`]) added in display (sRGB) space as
+//! hemispheres and cloud shell, each texel times the sum of the map's lights (at their own
+//! colours and equal weight, plus [`STOCK_AMBIENT`]) added in display (sRGB) space as
 //! Direct3D 8's fixed pipeline does; no recipe surface, haze, glint or halo (`planet.wesl`, `stock`).
 //! The rest of this header is the Refit look.
 //!
@@ -24,6 +24,7 @@ use bevy::shader::ShaderRef;
 
 const SUN: f32 = 1.2;
 const FILL: f32 = 0.315;
+const A1_EXTRA_DIRS: usize = super::hulls::A1_STOCK_DIRS - 2;
 const AMBIENT: [f32; 3] = [0.018, 0.018, 0.027];
 const DUSK: [f32; 4] = [1.0, 0.55, 0.35, 0.25];
 const HAZE: f32 = 0.45;
@@ -74,6 +75,8 @@ pub struct PlanetParams {
     pub rot0: Vec4,
     pub rot1: Vec4,
     pub rot2: Vec4,
+    pub extra_dvec: [Vec4; A1_EXTRA_DIRS],
+    pub extra_dcol: [Vec4; A1_EXTRA_DIRS],
 }
 
 /// The columns a [`PlanetParams`] carries for a body turned by `rotation`.
@@ -455,6 +458,7 @@ fn update(
     clock: Res<crate::clock::AnimClock>,
     profile: Option<Res<RenderProfile>>,
     effects: Option<Res<ProfileEffects>>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
 ) {
     let stock = stock_scenery(profile.as_deref(), effects.as_deref());
     let Ok(cam) = camera.single() else { return };
@@ -481,8 +485,19 @@ fn update(
         })
         .collect();
     ls.sort_by(|a, b| b.2.total_cmp(&a.2));
-    let key = ls.first().copied().unwrap_or((Vec3::Y, Vec3::ONE, 1.0));
+    let has_map_lights = stock && lights.iter().any(|(_, _, source)| source.is_some_and(|s| s.0));
+    let default_key = if has_map_lights { Vec3::ZERO } else { Vec3::ONE };
+    let key = ls.first().copied().unwrap_or((Vec3::Y, default_key, 1.0));
     let fill = ls.get(1).copied().unwrap_or((Vec3::NEG_Y, Vec3::ZERO, 0.0));
+    let mut extra_dvec = [Vec4::ZERO; A1_EXTRA_DIRS];
+    let mut extra_dcol = [Vec4::ZERO; A1_EXTRA_DIRS];
+    let extra_count = if stock && content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic) {
+        ls.len().saturating_sub(2).min(A1_EXTRA_DIRS)
+    } else { 0 };
+    for (i, &(to, color, _)) in ls.iter().skip(2).take(extra_count).enumerate() {
+        extra_dvec[i] = to.extend(0.0);
+        extra_dcol[i] = color.extend(0.0);
+    }
     for (gt, body, parent) in &planets {
         let centre = gt.translation();
         // A planet out of sight is a still copy at a fraction of its brightness (#1146; the amount and its grade:
@@ -501,7 +516,9 @@ fn update(
             p.dvec0 = key.0.extend(0.0);
             p.dcol1 = (fill.1 * f).extend(0.0);
             p.base.w = STOCK_AMBIENT;
-            p.dvec1 = fill.0.extend(0.0);
+            p.dvec1 = fill.0.extend(extra_count as f32);
+            p.extra_dvec = extra_dvec;
+            p.extra_dcol = extra_dcol;
             if let Some((_, _, drift)) = body.applied {
                 // The clouds drift about the pole on the clock.
                 let a = drift * clock.wall() as f32;
@@ -1022,12 +1039,12 @@ mod tests {
     }
 
     fn run_update(profile: super::RenderProfile) -> super::PlanetParams {
-        run_update_with(profile, Vec3::new(0.0, 0.0, 10.0), false)
+        run_update_with(profile, Vec3::new(0.0, 0.0, 10.0), false, false)
     }
 
     /// `own`: the two lights are the map's (`MapLightSource`) and a stray third light (a viewer's or the menu
     /// scene's, brightest of all) is present.
-    fn run_update_with(profile: super::RenderProfile, eye: Vec3, own: bool) -> super::PlanetParams {
+    fn run_update_with(profile: super::RenderProfile, eye: Vec3, own: bool, a1: bool) -> super::PlanetParams {
         use super::*;
         let mut app = App::new();
         let mut effects = ProfileEffects::default();
@@ -1057,6 +1074,14 @@ mod tests {
                 app.world_mut().entity_mut(e).insert(crate::map::MapLightSource(true));
             }
             app.world_mut().spawn(light(9000.0, Color::WHITE, Vec3::X));
+        }
+        if a1 {
+            let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
+            app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(content)));
+            for direction in [Vec3::Z, Vec3::X, Vec3::NEG_X].into_iter().cycle().take(9) {
+                app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::map::MapLightSource(true)));
+            }
+            app.world_mut().spawn((light(0.0, Color::BLACK, Vec3::NEG_Z), crate::map::MapLightSource(true)));
         }
         app.world_mut().spawn((
             GlobalTransform::IDENTITY,
@@ -1088,18 +1113,31 @@ mod tests {
     /// light does not light planets, and the direction is the hull shader's (`GlobalTransform::back`).
     #[test]
     fn stock_planet_ignores_non_map_lights_refit_keeps_all() {
-        let p = run_update_with(super::RenderProfile::Stock, Vec3::new(0.0, 0.0, 10.0), true);
+        let p = run_update_with(super::RenderProfile::Stock, Vec3::new(0.0, 0.0, 10.0), true, false);
         assert!(p.dvec0.truncate().abs_diff_eq(Vec3::Y, 1e-5) && p.dvec1.truncate().abs_diff_eq(Vec3::NEG_Y, 1e-5), "{:?} {:?}", p.dvec0, p.dvec1);
         assert!(p.dcol0.truncate().abs_diff_eq(Vec3::new(1.0, 0.5, 0.25), 1e-5), "the stray 9000 lux light must not be the key");
-        let r = run_update_with(super::RenderProfile::Refit, Vec3::new(0.0, 0.0, 10.0), true);
+        let r = run_update_with(super::RenderProfile::Refit, Vec3::new(0.0, 0.0, 10.0), true, false);
         assert!(r.dvec0.truncate().abs_diff_eq(Vec3::X, 1e-5), "Refit keeps every light: the 9000 lux one is the key");
+    }
+
+    #[test]
+    fn armada_one_stock_planets_receive_all_eleven_active_map_lights() {
+        let p = run_update_with(super::RenderProfile::Stock, Vec3::Z * 10.0, true, true);
+        let dirs: Vec<_> = [p.dvec0, p.dvec1].into_iter().chain(p.extra_dvec)
+            .filter(|dir| *dir != Vec4::ZERO).collect();
+        assert_eq!(dirs.len(), 11);
+        for want in [Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::X, Vec3::NEG_X] {
+            assert!(dirs.iter().any(|dir| dir.truncate().abs_diff_eq(want, 1e-5)));
+        }
+        let r = run_update_with(super::RenderProfile::Refit, Vec3::Z * 10.0, true, true);
+        assert_eq!(r.extra_dcol, [Vec4::ZERO; super::A1_EXTRA_DIRS]);
     }
 
     /// Stock shading reads no camera: moving the camera changes only `eye`.
     #[test]
     fn stock_planet_params_do_not_depend_on_the_camera() {
-        let a = run_update_with(super::RenderProfile::Stock, Vec3::new(0.0, 0.0, 10.0), true);
-        let b = run_update_with(super::RenderProfile::Stock, Vec3::new(-300.0, 40.0, -90.0), true);
+        let a = run_update_with(super::RenderProfile::Stock, Vec3::new(0.0, 0.0, 10.0), true, false);
+        let b = run_update_with(super::RenderProfile::Stock, Vec3::new(-300.0, 40.0, -90.0), true, false);
         assert_ne!(a.eye, b.eye);
         let mut b2 = b;
         b2.eye = a.eye;

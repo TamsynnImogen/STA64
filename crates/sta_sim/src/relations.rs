@@ -1,4 +1,4 @@
-//! Mission-set relations between seats (SIM-63).
+//! Mission and communications relations between seats (SIM-63).
 //!
 //! Rule (read from the executables, static; Armada I and II): a relation is
 //! one of Enemy / Neutral / Ally and is **directional**: `view(a, b)` is seat
@@ -27,6 +27,7 @@ use sta_core::{PlayerId, TeamId};
 
 use crate::view::Relation;
 use crate::world::Fnv;
+use crate::Sim;
 
 /// Snapshot code of a relation: 0 Enemy, 1 Neutral, 2 Ally (the executable's
 /// numbering, which `SetRelation` passes unchanged). The wire edit uses the
@@ -195,6 +196,42 @@ impl<'a> Diplomacy<'a> {
     /// seatless sim) are on one side, as team equality of "no team" was before.
     pub fn confirmed_ally(&self, a: PlayerId, b: PlayerId) -> bool {
         a == b || (!self.is_seat(a) && !self.is_seat(b)) || self.confirmed(a, b) == Relation::Ally
+    }
+}
+
+impl Sim {
+    pub(crate) fn set_diplomacy(&mut self, from: PlayerId, to: PlayerId, relation: Relation) -> bool {
+        self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            && self.victory.armada_one.is_none_or(|mode| mode.mode == crate::setup::ArmadaOneDiplomacy::Alliances)
+            && self.communications_peers(from, to) && !self.victory.is_eliminated(from)
+            && self.set_relation(from, to, relation)
+    }
+
+    pub(crate) fn set_relation(&mut self, from: PlayerId, to: PlayerId, relation: Relation) -> bool {
+        let diplomacy = Diplomacy::new(&self.players, &self.relations);
+        if from == to || !diplomacy.is_seat(from) || !diplomacy.is_seat(to) {
+            return false;
+        }
+        let before = diplomacy.view(from, to);
+        self.relations.set(from, to, relation, default_view(&self.players, from, to));
+        if before != relation {
+            // A changed view releases commanded attacks on the perceived seat.
+            let dropped: Vec<_> = self.weapons.attacks().into_iter()
+                .filter(|&(shooter, target)| {
+                    self.units.get(shooter).is_some_and(|u| u.owner == from)
+                        && self.perceived_owner(target) == Some(to)
+                })
+                .map(|(shooter, _)| shooter)
+                .collect();
+            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &dropped);
+            for id in dropped {
+                if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
+                    u.target = None;
+                }
+                self.approach_warp.end(id);
+            }
+        }
+        true
     }
 }
 

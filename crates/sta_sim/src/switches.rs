@@ -198,7 +198,16 @@ impl Sim {
                 self.switches.edit(*id, |s| s.hidden = *on);
                 true
             },
-            Edit::SpecialForces(id, on) => self.craft_switch(*id, |s| s.special_forces = *on),
+            Edit::SpecialForces(id, on) => {
+                let a1_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+                    && self.units.get(*id).is_some_and(|unit| unit.kind == crate::world::EntityKind::Station);
+                if a1_station && live(self, *id) {
+                    self.switches.edit(*id, |s| s.special_forces = *on);
+                    true
+                } else {
+                    self.craft_switch(*id, |s| s.special_forces = *on)
+                }
+            }
             // The engine's stations are crafts and carry the same flag (read from the executable, static).
             Edit::Decommissionable(id, on) => {
                 let ok = self.units.get(*id).is_some_and(|u| {

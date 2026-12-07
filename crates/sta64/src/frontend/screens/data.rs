@@ -51,22 +51,23 @@ impl MapEntry {
 
     pub(crate) fn objective_label(&self, strings: Option<&Strings>) -> Option<String> {
         use sta_content::MapObjective;
-        let text = |key: &str, fallback: &str| {
-            strings.map(|s| s.game_text(key)).filter(|value| *value != key).unwrap_or(fallback).to_owned()
+        let objective_text = |key: &str, fallback: &str| {
+            strings.map(|s| s.game_text(key)).filter(|value| *value != key).map(str::to_owned)
+                .unwrap_or_else(|| tr(fallback))
         };
         match self.def.objective {
             MapObjective::ToTheDeath => None,
             MapObjective::CollectLatinum { goal } => {
-                let prefix = text("GT_COLLECT_LATINUM_LHS", "Collect ");
-                let suffix = text("GT_COLLECT_LATINUM_RHS", " Latinum.");
+                let prefix = objective_text("GT_COLLECT_LATINUM_LHS", "Collect ");
+                let suffix = objective_text("GT_COLLECT_LATINUM_RHS", " Latinum.");
                 Some(format!("{prefix}{}{suffix}", goal.to_f32()))
             }
-            MapObjective::CaptureTheFlag => Some(text("GT_CAPTURE_DERELICT_OBJECTIVES", "Tow enemy flags to your starbase.")),
-            MapObjective::ColonizePlanets => Some(text("GT_COLONIZE_PLANETS_OBJECTIVES", "Colonize more than half the planets.")),
-            MapObjective::DefendPlanet => Some(text("GT_DEFEND_PLANET_OBJECTIVES", "Defend your planet.")),
+            MapObjective::CaptureTheFlag => Some(objective_text("GT_CAPTURE_DERELICT_OBJECTIVES", "Tow enemy flags to your starbase.")),
+            MapObjective::ColonizePlanets => Some(objective_text("GT_COLONIZE_PLANETS_OBJECTIVES", "Colonize more than half the planets.")),
+            MapObjective::DefendPlanet => Some(objective_text("GT_DEFEND_PLANET_OBJECTIVES", "Defend your planet.")),
             MapObjective::Assault { duration, .. } if duration > sta_core::Fixed::ZERO => {
-                let prefix = text("GT_ASSAULT_OBJECTIVES_LHS", "Team 1 wins by lasting ");
-                let suffix = text("GT_ASSAULT_OBJECTIVES_RHS", " minutes.");
+                let prefix = objective_text("GT_ASSAULT_OBJECTIVES_LHS", "Team 1 wins by lasting ");
+                let suffix = objective_text("GT_ASSAULT_OBJECTIVES_RHS", " minutes.");
                 Some(format!("{prefix}{}{suffix}", duration.to_f32() / 60.0))
             }
             MapObjective::Assault { .. } => None,

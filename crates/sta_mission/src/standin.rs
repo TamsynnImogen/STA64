@@ -8,7 +8,8 @@
 //!   size over byte rate), searched by file name under `sounds/`; 3 s if the
 //!   file is not found or not a RIFF WAV with a byte rate;
 //! - a movie: frames over frame rate from the Bink header of
-//!   `animations/<name>`; 5 s if not found;
+//!   `animations/<name>`; 5 s if not found. Armada I's play count scales
+//!   the duration, zero ends on the next tick, and a loop ends on a script stop;
 //! - a wait for Enter: 1 s (what the shell releases it on is not measured);
 //! - a cineractive start: not reported here; the runtime releases it when its shots are
 //!   done (the shot model of `crate::cineractive`, on sim ticks, UI-36), as the client does;
@@ -102,28 +103,32 @@ impl StandInHost {
     /// started and report what has run its nominal length.
     pub fn after_tick(&mut self, active: &mut ActiveMission) {
         let now = active.sim().tick;
-        let pending: Vec<(String, i64, String, u64)> = active
+        let pending: Vec<(String, i64, u64, i32, String)> = active
             .runtime()
             .eval(
                 "local out = {} for _, g in ipairs({ { A2, '' }, { A1, 'a1.' } }) do \
                  if g[1] and g[1].HostPending then for _, p in ipairs(g[1].HostPending()) do \
-                 out[#out + 1] = g[2] .. p.kind .. '\\t' .. p.id .. '\\t' .. p.name .. '\\t' .. p.tick end end end return out",
+                 out[#out + 1] = g[2] .. p.kind .. '\\t' .. p.id .. '\\t' .. p.tick .. '\\t' .. (p.plays or 1) .. '\\t' .. p.name end end end return out",
             )
             .map(|l: Vec<String>| {
                 l.into_iter()
                     .filter_map(|s| {
-                        let mut f = s.splitn(4, '\t');
-                        Some((f.next()?.to_owned(), f.next()?.parse().ok()?, f.next()?.to_owned(), f.next()?.parse().ok()?))
+                        let mut f = s.splitn(5, '\t');
+                        Some((f.next()?.to_owned(), f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.to_owned()))
                     })
                     .collect()
             })
             .unwrap_or_default();
         // A stopped movie or sound leaves the pending list: forget its schedule.
-        let live: Vec<(String, i64, u64)> = pending.iter().map(|(k, i, _, t)| (k.clone(), *i, *t)).collect();
+        let live: Vec<(String, i64, u64)> = pending.iter().map(|(k, i, t, _, _)| (k.clone(), *i, *t)).collect();
         self.due.retain(|k, _| live.contains(k));
-        for (kind, id, name, started) in pending {
-            let due = started.saturating_add((self.seconds(&kind, &name) * f64::from(TICK_HZ)).ceil() as u64).saturating_add(1);
-            self.due.entry((kind, id, started)).or_insert(due);
+        for (kind, id, started, plays, name) in pending {
+            let key = (kind, id, started);
+            if plays >= 0 && !self.due.contains_key(&key) {
+                let seconds = if plays == 0 { 0.0 } else { self.seconds(&key.0, &name) * f64::from(plays) };
+                let due = started.saturating_add((seconds * f64::from(TICK_HZ)).ceil() as u64).saturating_add(1);
+                self.due.insert(key, due);
+            }
         }
         // A cineractive that never ends (a path of speed 0, a script that misses its end) is
         // released after the client's cap, in game time (UI-36).

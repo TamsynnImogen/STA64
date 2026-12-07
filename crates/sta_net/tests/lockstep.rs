@@ -7,11 +7,11 @@ use std::sync::Arc;
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 use sta_net::lockstep::{
-    admit, Fault, HandshakeError, LinkFault, LockstepRouter, LoopbackNet, Peer, RouterError,
+    admit, Destination, Fault, HandshakeError, LinkFault, LockstepRouter, LoopbackNet, Peer, RouterError,
     RouterEvent, StepOutcome,
 };
 use sta_net::proto::{
-    Action, DropChoice, EngineId, Hello, MapRef, Message, Occupant, PackInfo,
+    Action, Chat, ChatScope, DropChoice, EngineId, Hello, MapRef, Message, Occupant, PackInfo,
     ProtoError, Refusal, RuleEntry, RulesDigest, RulesIdentity, Scheduled, Seat, Start, TickDigest,
     TurnCommands, TurnConfig,
 };
@@ -115,6 +115,33 @@ fn room_with(start: &Start, latency: u64, jitter: u64, seed: u64) -> Room {
 
 fn room(peers: u8, turn: TurnConfig) -> Room {
     room_with(&start(peers, turn), 0, 0, 1)
+}
+
+#[test]
+fn match_chat_uses_authenticated_private_delivery_outside_the_turn_stream() {
+    let mut room = room(3, cfg(2, 2));
+    let sender = PlayerId(0);
+    let recipient = PlayerId(2);
+    let text = "\n  Écho  \t";
+    let line = room.peers[0].router_mut().send_chat(ChatScope::Private, &[recipient, recipient, sender], text).unwrap();
+    assert_eq!(line, Chat { from: sender, scope: ChatScope::Private, recipients: 0b100, text: "Écho".into() });
+    assert_eq!(room.net.frames_sent(), 1);
+    for (index, peer) in room.peers.iter_mut().enumerate() {
+        peer.router_mut().pump();
+        let events = peer.router_mut().take_events();
+        if index == 2 {
+            assert_eq!(events, [RouterEvent::Chat(line.clone())]);
+        } else {
+            assert!(events.is_empty());
+        }
+        assert_eq!(peer.sim().view().tick, 0);
+    }
+
+    let forged = Message::Chat(Chat { from: PlayerId(1), ..line });
+    room.peers[0].router_mut().send_message(Destination::Seat(recipient), &forged).unwrap();
+    let router = room.peers[2].router_mut();
+    router.pump();
+    assert!(matches!(router.take_events().as_slice(), [RouterEvent::Protocol { from, error: RouterError::Proto(ProtoError::Authority(_)) }] if *from == sender));
 }
 
 impl Room {

@@ -1,6 +1,6 @@
 //! The content database (S5): every definition under one name-sorted table.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use sta_core::{ContentKey, Fixed};
@@ -74,6 +74,10 @@ pub struct ContentDb {
 
 impl ContentDb {
     pub fn rules(&self) -> &crate::Rules { &self.rules }
+
+    pub fn nebula_sensor_holds(&self) -> bool {
+        (self.profile == Profile::Sta1Classic || self.profile.is_armada2()) && !self.rules.legacy_nebula_sensors()
+    }
 
     /// The initial Instant Action build plan mounted for this race, if any.
     pub fn instant_action_aip(&self, race: &str) -> Option<&crate::Aip> {
@@ -170,6 +174,12 @@ impl ContentDb {
         self.a1_play.as_ref().filter(|_| self.profile == Profile::Sta1Classic)
     }
 
+    /// In Armada I an authored cloak-enabled special may fire during the cloak cycle.
+    pub fn a1_cloaked_special(&self, weapon: &WeaponDef) -> bool {
+        self.profile == Profile::Sta1Classic && !self.rules.legacy_a1_cloaked_specials()
+            && weapon.a2_special.is_some() && weapon.base.cloak_enable == Some(true)
+    }
+
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
         let rules = if self.profile == Profile::Sta2Classic { rules } else { rules.without_cloverleaf_rule() };
         self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
@@ -218,6 +228,18 @@ impl ContentDb {
     /// (a lobby choice, a test).
     pub fn load_as(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(ContentDb, Vec<Warning>)> {
         let (mut db, mut warnings) = crate::odf::load(vfs, profile, index)?;
+        let extension_damage = profile.is_armada2() && crate::profile::a2fo_module_selected(vfs, "A2FOWeaponDamageControls");
+        for (_, def) in &mut db.defs {
+            let Def::Weapon(weapon) = def else { continue };
+            let enabled = if profile == Profile::Native {
+                weapon.features.as_ref().unwrap_or(&db.features).weapon_damage_controls
+            } else {
+                extension_damage && weapon.raw.bool("Feature_weapon_damage_controls") != Some(false)
+            };
+            if !enabled {
+                weapon.damage_controls = None;
+            }
+        }
         let (races, race_warnings) = crate::Races::load(vfs, index);
         if profile == Profile::FleetOps4 {
             db.xp_denied = Arc::from(races.xp_denied_races());
@@ -229,9 +251,25 @@ impl ContentDb {
             warnings.extend(race_warnings);
         }
         let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
+        let rules = rules
+            .with_normal_weapon_tech(matches!(profile, Profile::Fo4 | Profile::FleetOps4)
+                && crate::profile::a2fo_module_selected(vfs, "A2FONormalWeaponTech"))
+            .with_a2fo_build_tooltips(profile.is_armada2()
+                && crate::profile::a2fo_module_selected(vfs, "A2FOBuildTooltips"))
+            .with_a2fo_station_rotation(profile == Profile::Fo4 || (profile.is_armada2()
+                && crate::profile::a2fo_module_selected(vfs, "A2FOStationRotation")))
+            .with_a2fo_module_technology(profile == Profile::FleetOps4
+                && crate::profile::a2fo_module_selected(vfs, "A2FOFeaturePack"));
         warnings.extend(rule_warnings);
-        if profile.is_armada2() {
-            db.instant_action = Arc::new(crate::aip::instant_action_plans(vfs, &mut warnings));
+        if profile == Profile::Sta1Classic || profile.is_armada2() {
+            db.instant_action = Arc::new(crate::aip::instant_action_plans(vfs, profile, &mut warnings));
+        }
+        if profile == Profile::Sta1Classic {
+            let units = db.defs.iter_mut().filter_map(|(_, d)| match d {
+                Def::Unit(unit) => Some(unit),
+                Def::Weapon(_) => None,
+            });
+            warnings.extend(crate::a1_attack_paths::attach(vfs, units));
         }
         let (db, radius_warnings) = db.with_rules(rules).with_launch_points_warned(vfs);
         warnings.extend(radius_warnings);
@@ -254,7 +292,7 @@ impl ContentDb {
         match TechTree::from_vfs(vfs, DEFAULT_TECH_TREE)? {
             // Load what parses; the warnings (mostly duplicate entries in
             // Fleet Operations' files) are the caller's to show.
-            Some((tree, w)) if !tree.is_empty() => {
+            Some((tree, w)) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 warnings.extend(w);
                 Ok((db.with_tech_tree(tree), warnings))
             }
@@ -297,7 +335,18 @@ impl ContentDb {
                 _ => None,
             }
         }).collect();
-        let mut warnings = crate::launch::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), &gate_weapons, &torpedo_weapons, self.profile);
+        let a1_phasers = self.defs.iter().filter_map(|(name, def)| {
+            matches!(def, Def::Weapon(w) if self.profile == Profile::Sta1Classic
+                && w.kind == crate::WeaponKind::Beam && w.class.0 == "phaser" && w.duration > 0).then(|| name.clone())
+        }).collect();
+        let mut warnings = crate::launch::attach(
+            vfs,
+            self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }),
+            &gate_weapons,
+            &torpedo_weapons,
+            &a1_phasers,
+            self.profile,
+        );
         warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         self.digest = digest_of(&self);
@@ -487,7 +536,9 @@ impl ContentDb {
             return (None, Vec::new());
         }
         match TechTree::from_vfs(vfs, &stem) {
-            Ok(Some((tree, w))) if !tree.is_empty() => (Some(self.clone().with_tech_tree(tree)), w),
+            Ok(Some((tree, w))) if !tree.is_empty() || (self.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
+                (Some(self.clone().with_tech_tree(tree)), w)
+            }
             Ok(Some((_, mut w))) => {
                 w.push(Warning::new(name, "map tech tree has no entries; the current tree stays"));
                 (None, w)
@@ -621,7 +672,9 @@ impl ContentDb {
     pub fn matches_pre_directors_cut_hash(&self, hash: u64) -> bool {
         self.profile == Profile::Sta1Classic
             && ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
-                !entry.key.starts_with("a1-dogfight:") && !command_policy_entry(&entry.key)
+                !entry.key.starts_with("a1-dogfight:") && !entry.key.starts_with(A1_AREA_CANNON)
+                    && !entry.key.starts_with(A1_SPECIAL_AREA_CANNON)
+                    && !command_policy_entry(&entry.key)
                     && !matches!(entry.key.as_str(), "RTS_CFG.h:ANCHOR_RADIUS" | "RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE")
             }).cloned().collect()).hash64() == hash
     }
@@ -703,6 +756,195 @@ impl ContentDb {
     pub fn matches_pre_dilithium_cap_hash(&self, hash: u64) -> bool {
         self.profile == Profile::Sta1Classic
             && ContentDigest::from_entries(digest_entries(self, ContentEra::PreDilithiumCap)).hash64() == hash
+    }
+
+    /// Armada I content before Director’s Cut attack paths were included in the digest.
+    pub fn matches_pre_a1_attack_paths_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreA1AttackPaths)).hash64() == hash
+    }
+
+    /// Armada I content before phaser endpoints were included in the digest.
+    pub fn matches_pre_a1_beam_hardpoints_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreA1BeamHardpoints)).hash64() == hash
+    }
+
+    /// Armada I content before black-hole navigation and collision settings were digested.
+    pub fn matches_pre_a1_black_hole_pathing_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreA1BlackHolePathing)).hash64() == hash
+    }
+
+    /// Armada I content before Containment Breach disabled life support.
+    pub fn matches_pre_a1_containment_breach_hash(&self, hash: u64) -> bool {
+        self.profile == Profile::Sta1Classic
+            && ContentDigest::from_entries(digest_entries(self, ContentEra::PreA1ContainmentBreach)).hash64() == hash
+    }
+
+    fn pre_a1_area_cannon_digest(&self, retain_regular: bool) -> Option<ContentDigest> {
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !is_a1_asteroid_rule(&entry.key) && !is_a1_attitude_rule(&entry.key)
+                && !entry.key.starts_with(A1_CLOAKED_SPECIAL) && !entry.key.starts_with(A1_SPECIAL_AREA_CANNON)
+                && (retain_regular || !entry.key.starts_with(A1_AREA_CANNON))).cloned().collect()))
+    }
+
+    fn pre_a1_movement_digest(&self) -> Option<ContentDigest> {
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !is_a1_asteroid_rule(&entry.key) && !is_a1_attitude_rule(&entry.key)
+                && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+    }
+
+    fn pre_a1_attitude_digest(&self) -> Option<ContentDigest> {
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !is_a1_attitude_rule(&entry.key) && !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+    }
+
+    fn remove_a1_attitude(&mut self) {
+        if let Some(play) = &mut self.a1_play {
+            play.attitude = None;
+        }
+        for (_, def) in &mut self.defs {
+            if let Def::Unit(def) = def && let Some(dynamics) = &mut def.a1_combat_dynamics {
+                dynamics.attitude = None;
+            }
+        }
+    }
+
+    pub fn matches_pre_a1_attitude_hash(&self, hash: u64) -> bool {
+        self.pre_a1_attitude_digest().is_some_and(|digest| digest.hash64() == hash)
+    }
+
+    /// Preserve the planar combat controller of an older Armada I recording.
+    pub fn with_legacy_a1_attitude(&self, hash: u64) -> Option<Self> {
+        let digest = self.pre_a1_attitude_digest().filter(|digest| digest.hash64() == hash)?;
+        let mut legacy = self.clone();
+        legacy.remove_a1_attitude();
+        legacy.rules.use_legacy_a1_cloaked_specials();
+        legacy.digest = digest;
+        Some(legacy)
+    }
+
+    fn pre_a1_cloaked_specials_digest(&self) -> Option<ContentDigest> {
+        (self.profile == Profile::Sta1Classic).then(|| ContentDigest::from_entries(self.digest.entries().iter()
+            .filter(|entry| !entry.key.starts_with(A1_CLOAKED_SPECIAL)).cloned().collect()))
+    }
+
+    pub fn matches_pre_a1_cloaked_specials_hash(&self, hash: u64) -> bool {
+        self.pre_a1_cloaked_specials_digest().is_some_and(|digest| digest.hash64() == hash)
+    }
+
+    pub fn with_legacy_a1_cloaked_specials(&self, hash: u64) -> Option<Self> {
+        let digest = self.pre_a1_cloaked_specials_digest().filter(|digest| digest.hash64() == hash)?;
+        let mut legacy = self.clone();
+        legacy.rules.use_legacy_a1_cloaked_specials();
+        legacy.digest = digest;
+        Some(legacy)
+    }
+
+    fn legacy_feature_digest(&self, hash: u64) -> Option<(ContentDigest, u8)> {
+        let rules = [
+            "module:a2fonormalweapontech", WEAPON_DAMAGE_CONTROLS, "module:a2fostationrotation",
+            MODULE_TECHNOLOGY, NEBULA_SENSORS,
+        ];
+        let station_margins = "station-placement-margins:";
+        let removed = |mask: u8, index: usize| mask & (1 << index) != 0;
+        let available = rules.map(|prefix| self.digest.entries().iter().any(|entry| entry.key.starts_with(prefix)));
+        for mask in 1..(1 << rules.len()) {
+            if available.iter().enumerate().any(|(i, has)| removed(mask, i) && !has) {
+                continue;
+            }
+            let digest = ContentDigest::from_entries(self.digest.entries().iter().filter(|entry| {
+                !(rules.iter().enumerate().any(|(i, rule)| removed(mask, i) && entry.key.starts_with(rule))
+                    || removed(mask, 2) && entry.key.starts_with(station_margins))
+            }).cloned().collect());
+            if digest.hash64() == hash {
+                return Some((digest, mask));
+            }
+        }
+        None
+    }
+
+    pub fn matches_legacy_feature_hash(&self, hash: u64) -> bool {
+        self.legacy_feature_digest(hash).is_some()
+    }
+
+    pub fn with_legacy_feature_rules(&self, hash: u64) -> Option<Self> {
+        let (digest, removed) = self.legacy_feature_digest(hash)?;
+        let mut legacy = self.clone();
+        if removed & 1 != 0 {
+            legacy.rules = legacy.rules.with_normal_weapon_tech(false);
+        }
+        if removed & 2 != 0 {
+            for (_, def) in &mut legacy.defs {
+                if let Def::Weapon(weapon) = def {
+                    weapon.damage_controls = None;
+                }
+            }
+        }
+        if removed & 4 != 0 {
+            legacy.rules = legacy.rules.with_a2fo_station_rotation(false);
+        }
+        if removed & 8 != 0 {
+            legacy.rules = legacy.rules.with_a2fo_module_technology(false);
+        }
+        if removed & 16 != 0 {
+            legacy.rules = legacy.rules.with_legacy_nebula_sensors();
+        }
+        legacy.digest = digest;
+        Some(legacy)
+    }
+
+    /// Whether a snapshot used the earlier Armada I movement rules.
+    pub fn matches_pre_a1_movement_hash(&self, hash: u64) -> bool {
+        self.pre_a1_movement_digest().is_some_and(|digest| digest.hash64() == hash)
+    }
+
+    /// Play old Armada I replays with their original formation pace and asteroid routing.
+    pub fn with_legacy_a1_movement(&self, hash: u64) -> Option<Self> {
+        let digest = self.pre_a1_movement_digest().filter(|digest| digest.hash64() == hash)?;
+        let mut legacy = self.clone();
+        legacy.rules.use_legacy_a1_movement();
+        legacy.rules.use_legacy_a1_cloaked_specials();
+        legacy.remove_a1_attitude();
+        legacy.digest = digest;
+        Some(legacy)
+    }
+
+    /// Preserve the tactical scout rules of an older replay with the same content hash.
+    pub fn with_legacy_a1_scouting(&self) -> Self {
+        let mut legacy = self.clone();
+        legacy.rules.use_legacy_a1_scouting();
+        legacy
+    }
+
+    /// Whether the snapshot used single-target fire for regular Armada I area cannons.
+    pub fn matches_pre_a1_area_cannon_hash(&self, hash: u64) -> bool {
+        self.pre_a1_area_cannon_digest(false).is_some_and(|digest| digest.hash64() == hash)
+    }
+
+    /// Whether the snapshot predates applying the area launcher to special ordnance.
+    pub fn matches_pre_a1_special_area_cannon_hash(&self, hash: u64) -> bool {
+        self.pre_a1_area_cannon_digest(true).is_some_and(|digest| digest.hash64() == hash)
+    }
+
+    /// The older definitions a matching replay must use to follow its original shot sequence.
+    pub fn with_legacy_a1_area_cannons(&self, hash: u64) -> Option<Self> {
+        let (retain_regular, digest) = [true, false].into_iter().find_map(|retain_regular| {
+            self.pre_a1_area_cannon_digest(retain_regular).filter(|digest| digest.hash64() == hash)
+                .map(|digest| (retain_regular, digest))
+        })?;
+        let mut legacy = self.clone();
+        legacy.rules.use_legacy_a1_movement();
+        legacy.rules.use_legacy_a1_cloaked_specials();
+        legacy.remove_a1_attitude();
+        for (_, def) in &mut legacy.defs {
+            if let Def::Weapon(weapon) = def && (!retain_regular || weapon.base.special == Some(true)) {
+                weapon.a1_area_cannon = None;
+            }
+        }
+        legacy.digest = digest;
+        Some(legacy)
     }
 
     /// Stock snapshots written before regular artillery was digested.
@@ -989,9 +1231,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let UnitDef {
         key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
-        planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, station_mining: _, node_income: _, race: _,
+        planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, shield_geometry: _, build: _, launch: _, radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _,
@@ -1517,10 +1759,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     let alpha_parity = era != ContentEra::PreAlpha;
     // Every field, as in `unit_text`.
     let WeaponDef {
-        key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _,
+        key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
-        disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _,
-        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
+        disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _, a1_utritium_scale: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -1605,7 +1847,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             c.raw("reflection", &group(Canon::new().fixed("reflect", reflect).fixed("return", return_to_source)));
         }
     }
-    if let Some(s) = w.a2_special {
+    if let Some(s) = w.a2_special.filter(|s| era == ContentEra::Current || s.effect != crate::A2Effect::ContainmentBreach) {
         let mut special = Canon::new();
         special.raw("target", match s.target {
             crate::A2Target::Immediate => "immediate",
@@ -1615,6 +1857,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         special.raw("effect", match s.effect {
             crate::A2Effect::Myotron => "myotron",
             crate::A2Effect::SensorJammer => "sensor_jammer",
+            crate::A2Effect::ContainmentBreach => "containment_breach",
             crate::A2Effect::Polaron => "polaron",
             crate::A2Effect::RestoreShields(_) => "restore_shields",
             crate::A2Effect::RestoreEnergy(_) => "restore_energy",
@@ -1935,13 +2178,36 @@ enum ContentEra {
     PreStockMissile,
     PreInfiniteMoon,
     PreDilithiumCap,
+    PreA1AttackPaths,
+    PreA1BeamHardpoints,
+    PreA1BlackHolePathing,
+    PreA1ContainmentBreach,
     Current,
 }
 
 /// Every resolved sim-visible rule of `db` (see [`crate::digest`]).
+const A1_AREA_CANNON: &str = "a1-area-cannon:";
+const A1_SPECIAL_AREA_CANNON: &str = "a1-special-area-cannon:";
+const A1_ATTITUDE: &str = "a1-attitude:";
+const A1_PLAY_ATTITUDE: &str = "content:a1-play-attitude";
+const A1_CLOAKED_SPECIAL: &str = "a1-cloaked-special:";
+const WEAPON_DAMAGE_CONTROLS: &str = "weapon-damage-controls:";
+const MODULE_TECHNOLOGY: &str = "module:a2fo-buildyard-technology";
+const NEBULA_SENSORS: &str = "content:nebula-sensor-holds";
+
+fn is_a1_attitude_rule(key: &str) -> bool {
+    key == A1_PLAY_ATTITUDE || key.starts_with(A1_ATTITUDE)
+}
+
+fn is_a1_asteroid_rule(key: &str) -> bool {
+    key.strip_prefix("RTS_CFG.h:").is_some_and(|key| {
+        key == crate::A1AsteroidPathing::COST_KEY || key == crate::A1AsteroidPathing::WIDTH_KEY
+    })
+}
+
 fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     let mut out = db.rules.digest_entries();
-    if era == ContentEra::Current && db.profile == Profile::Sta1Classic
+    if era >= ContentEra::PreA1AttackPaths && db.profile == Profile::Sta1Classic
         && let Some(max) = db.rules.legacy_start().max_dilithium
     {
         out.push(DigestEntry::new("RTS_CFG.h:cfgMaxDilithium", max.to_string()));
@@ -1964,6 +2230,39 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     }
     // CON-59: only what is set or shipped, so content without formation data keeps its digest.
     out.extend(db.rules.group_digest_entries(db.profile));
+    if era >= ContentEra::PreA1ContainmentBreach && db.profile == Profile::Sta1Classic {
+        out.extend(db.rules.a1_black_hole_digest_entries());
+    }
+    if era == ContentEra::Current && db.profile == Profile::Sta1Classic {
+        out.extend(db.rules.a1_asteroid_digest_entries());
+    }
+    if era == ContentEra::Current && db.rules.a2fo_module_technology() {
+        let mut bindings = Vec::new();
+        let mut labels = BTreeSet::new();
+        for unit in db.units() {
+            let Some(modules) = db.build_modules(unit) else { continue };
+            for (slot, definition) in modules.slots().iter().enumerate() {
+                if let Some(label) = &definition.technology_entry {
+                    bindings.push(group(Canon::new().text("yard", &unit.odf).int("slot", slot as u32)
+                        .text("entry", label)));
+                    labels.insert(label);
+                }
+            }
+        }
+        if !bindings.is_empty() {
+            let definitions = labels.into_iter().map(|label| {
+                let value = db.tech.as_ref().and_then(|tree| tree.module_rules_text(label)).unwrap_or_else(|| "-".into());
+                group(Canon::new().text("entry", label).raw("rule", &value))
+            });
+            let canonical = Canon::new().list("slots", bindings).list("definitions", definitions).finish();
+            out.push(DigestEntry::new(MODULE_TECHNOLOGY, canonical));
+        }
+    }
+    if era == ContentEra::Current && db.nebula_sensor_holds()
+        && db.units().any(|unit| unit.nebula_effects.is_some_and(|effects| effects.disable_sensors))
+    {
+        out.push(DigestEntry::new(NEBULA_SENSORS, "1"));
+    }
     out.extend(db.formations.digest_entries());
     out.push(DigestEntry::new("content:profile", db.lineage()));
     out.push(DigestEntry::new("content:features", features_text(&db.features, db.profile, era, None)));
@@ -1986,6 +2285,9 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     // CON-52: only when the model has its block, so every other content keeps its digest.
     if let Some(p) = db.a1_play_physics() {
         out.push(DigestEntry::new("content:a1-play-physics", crate::a1_physics::dynamics_text(p)));
+        if era == ContentEra::Current && let Some(attitude) = &p.attitude {
+            out.push(DigestEntry::new(A1_PLAY_ATTITUDE, crate::a1_physics::attitude_text(attitude)));
+        }
     }
     out.push(DigestEntry::new("content:tech-tree", if db.tech.is_some() { "gated" } else { "none" }));
     if era >= ContentEra::PreStockArtillery && db.tech.is_some() {
@@ -2011,16 +2313,42 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 let value = format!("{};tech={}", unit_text(db, u, era), tech(name));
                 out.push(DigestEntry::new(digest::key("unit:", name), value));
                 out.push(DigestEntry::new(digest::key("geometry:", name), geometry_text(db, u, era)));
-                if db.profile == Profile::Sta1Classic
-                    && let Some(p) = &u.a1_combat_dynamics
-                    && Some(p) != db.a1_play_physics()
-                {
-                    out.push(DigestEntry::new(
-                        digest::key("a1-dogfight:", name),
-                        crate::a1_physics::dynamics_text(p),
-                    ));
+                if db.profile == Profile::Sta1Classic && let Some(p) = &u.a1_combat_dynamics {
+                    let basic = |p: &crate::A1Dynamics| crate::A1Dynamics { attitude: None, ..*p };
+                    if Some(basic(p)) != db.a1_play_physics().map(basic) {
+                        out.push(DigestEntry::new(digest::key("a1-dogfight:", name), crate::a1_physics::dynamics_text(p)));
+                    }
+                    if era == ContentEra::Current && let Some(attitude) = &p.attitude {
+                        out.push(DigestEntry::new(digest::key(A1_ATTITUDE, name), crate::a1_physics::attitude_text(attitude)));
+                    }
+                }
+                if era == ContentEra::Current && db.rules.a2fo_station_rotation() {
+                    let margins = u.station_placement_margins();
+                    if margins != [Fixed::ZERO; 4] {
+                        out.push(DigestEntry::new(digest::key("station-placement-margins:", name),
+                            Canon::new().list("margins", margins.map(fixed_text)).finish()));
+                    }
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
+                if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {
+                    let mut entry = Canon::new();
+                    entry.list("paths", u.a1_attack_paths.iter().map(|points| {
+                        format!("[{}]", points.iter().copied().map(vector).collect::<Vec<_>>().join(","))
+                    }));
+                    out.push(DigestEntry::new(digest::key("a1-attack-paths:", name), entry.finish()));
+                }
+                if era >= ContentEra::PreA1BlackHolePathing && db.profile == Profile::Sta1Classic {
+                    let beam = &u.a1_beam_hardpoints;
+                    let groups = [&beam.hull, &beam.critical].into_iter().chain(&beam.systems);
+                    if !beam.origins.is_empty() || groups.clone().any(|group| !group.is_empty()) {
+                        let mut entry = Canon::new();
+                        entry.list("origins", beam.origins.iter().map(|&(mount, at)| format!("[{mount},{}]", vector(at))));
+                        entry.list("targets", groups.map(|points| {
+                            format!("[{}]", points.iter().copied().map(vector).collect::<Vec<_>>().join(","))
+                        }));
+                        out.push(DigestEntry::new(digest::key("a1-beam-hardpoints:", name), entry.finish()));
+                    }
+                }
                 if era >= ContentEra::PreStockCombat && db.profile == Profile::Sta2Classic && let Some(aim) = u.mine_aim {
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), vector(aim)));
                 }
@@ -2064,6 +2392,16 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
+                if era == ContentEra::Current && db.a1_cloaked_special(w) {
+                    out.push(DigestEntry::new(digest::key(A1_CLOAKED_SPECIAL, name), "1"));
+                }
+                if era == ContentEra::Current && let Some(control) = &w.damage_controls {
+                    let table = |values: &crate::Lookup| group(Canon::new().fixed("base", values.base)
+                        .list("rows", values.iter().map(|(odf, value)| format!("{}:{}", quoted(odf), fixed_text(value)))));
+                    out.push(DigestEntry::new(digest::key(WEAPON_DAMAGE_CONTROLS, name), Canon::new()
+                        .flag("shield", control.can_damage_shields).flag("hull", control.can_damage_hull)
+                        .raw("shield_multiplier", &table(&control.shield)).raw("hull_multiplier", &table(&control.hull)).finish()));
+                }
                 let mut value = weapon_text(db, w, era);
                 if era >= ContentEra::PreStockArtillery {
                     let mut extension = Canon::new();
@@ -2085,6 +2423,17 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
                 let value = format!("{value};tech={}", tech(name));
                 out.push(DigestEntry::new(digest::key("weapon:", name), value));
+                if era == ContentEra::Current && db.profile == Profile::Sta1Classic && let Some(area) = w.a1_area_cannon {
+                    use crate::def::A1AreaRelation;
+                    let relation = match area.relation {
+                        A1AreaRelation::Any => "any",
+                        A1AreaRelation::NonEnemies => "non-enemies",
+                        A1AreaRelation::NonAllies => "non-allies",
+                    };
+                    let prefix = if w.base.special == Some(true) { A1_SPECIAL_AREA_CANNON } else { A1_AREA_CANNON };
+                    out.push(DigestEntry::new(digest::key(prefix, name),
+                        Canon::new().int("max_targets", area.max_targets).raw("relation", relation).finish()));
+                }
             }
         }
     }

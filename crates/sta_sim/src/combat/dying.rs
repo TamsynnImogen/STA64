@@ -165,6 +165,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         Move { units, .. }
         | Stop { units }
         | Attack { units, .. }
+        | TacticalAttack { units, .. }
         | Formation { units, .. }
         | Special { units, .. }
         | Cloak { units, .. }
@@ -191,9 +192,11 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | StopTransport { units }
         | GiftUnits { units, .. }
         | Trade { units, .. } => Actors::List(units),
-        GiftResource { .. } => Actors::None,
+        TransportHero { source, .. } => Actors::One(*source),
+        A1SpecialAttack { caster, .. } => Actors::One(*caster),
+        GiftResource { .. } | SetDiplomacy { .. } | SetAlliedVictory(_) => Actors::None,
         Rally { builders, .. } => Actors::List(builders),
-        Build { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),
+        Build { builder, .. } | BuildFacing { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),
     }
 }
 
@@ -268,9 +271,10 @@ impl Sim {
             self.weapons.ammunition.forget_markers(id);
             u.target = None;
             u.omega = Fixed::ZERO;
-            // INTERIM: a unit killed at warp drifts from its impulse speed, not its warp speed;
-            // dying was measured at impulse-range speeds only.
-            u.speed = u.speed.min(u.stats.max_speed);
+            if db.profile() != sta_content::Profile::Sta1Classic {
+                // INTERIM: dying was measured at impulse-range speeds only.
+                u.speed = u.speed.min(u.stats.max_speed);
+            }
             // Its orders end: attack, scripted job, course, mining and the stuck-order watch.
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
             self.scripted.remove(id);
@@ -327,12 +331,13 @@ impl Sim {
         owners
     }
 
-    /// Move each dying craft along its heading at its decaying speed, without turning.
+    /// Move each dying craft at its decaying speed, without turning.
     pub(crate) fn drift_dying(&mut self) {
         if self.dying.is_empty() {
             return;
         }
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
+        let armada_one = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
@@ -340,8 +345,11 @@ impl Sim {
             let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft || u.mobile_station) else { continue };
             let previous = u.pos;
             u.omega = Fixed::ZERO;
-            // the same motion as a craft coasting with its engines off: one function, one rate
-            crate::kinematics::coast(u);
+            if armada_one {
+                self.black_hole_drift.coast_a1(u);
+            } else {
+                crate::kinematics::coast(u);
+            }
             if self.confinement.is_active() && u.pos != previous {
                 crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, dock);
             }

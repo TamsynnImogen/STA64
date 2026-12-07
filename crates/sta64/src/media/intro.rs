@@ -91,7 +91,7 @@ pub(crate) fn queue_sequence(vfs: &Vfs, ids: &mut MovieIds, mut enqueue: impl Fn
     let names = sequence(vfs);
     info!("intro: {}", if names.is_empty() { "no movies in this install".to_owned() } else { names.join(", ") });
     for name in names {
-        enqueue(PlayMovie { id: ids.next(), name, target: MovieTarget::Fullscreen, skippable: true });
+        enqueue(PlayMovie { id: ids.next(), name, target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
     }
 }
 

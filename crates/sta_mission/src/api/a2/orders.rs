@@ -408,21 +408,37 @@ fn name_label(name: &str) -> &'static str {
 /// radius along +x when there is no second unit.
 fn attack_location(env: &Env, lua: &Lua, a: &[P]) -> mlua::Result<Value> {
     let name = "GetAttackLocation";
-    let Some(from) = env.alive(a[0].id()) else {
+    let native_a1 = env.ctx.borrow().content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+    let object = |id| {
+        if native_a1 {
+            let c = env.ctx.borrow();
+            c.unit(id).filter(|_| !crate::api::special_forces::removed_this_tick(&c, id)).cloned()
+        } else {
+            env.alive(id)
+        }
+    };
+    let Some(from) = object(a[0].id()) else {
+        if native_a1 {
+            // Armada.exe initializes its missing-object attack vector to zero.
+            return Ok(Value::Table(vector(lua, (0.0, 0.0, 0.0))?));
+        }
         return Err(env.gap(name, "the first object is absent (the engine returns a global constant vector)"));
     };
     let radius = {
         let c = env.ctx.borrow();
-        c.def(&from).map(|d| d.radius.to_f32() as f64).filter(|r| *r > 0.0)
+        c.def(&from).map(|d| d.radius.to_f32() as f64).filter(|r| native_a1 || *r > 0.0)
     };
     let Some(radius) = radius else {
         return Err(env.gap(name, "the unit's bounding radius is not in the content (SIM-21 `radius` is zero)"));
     };
-    let p = pos_f64(from.pos);
-    let out = match env.alive(a[1].id()) {
+    let position = |unit: &UnitView| {
+        pos_f64(if native_a1 { env.ctx.borrow().placed(unit.id, unit.pos) } else { unit.pos })
+    };
+    let p = position(&from);
+    let out = match object(a[1].id()) {
         None => (p.0 + radius, p.1, p.2),
         Some(to) => {
-            let q = pos_f64(to.pos);
+            let q = position(&to);
             let d = (q.0 - p.0, q.1 - p.1, q.2 - p.2);
             let len = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt();
             if len == 0.0 {
@@ -585,10 +601,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let Some(def) = db.unit(unit.def) else { return nothing() };
             let name = stem(a.last().expect("validated special name").text());
             sta_sim::specials::specials_in_view(db, def, &c.view, id)
-                .position(|(_, w)| name.eq_ignore_ascii_case(&w.odf))
-                .and_then(|slot| u8::try_from(slot).ok())
+                .enumerate()
+                .find(|(_, (_, w))| name.eq_ignore_ascii_case(&w.odf))
+                .and_then(|(slot, (_, w))| {
+                    let process = db.profile() == sta_content::Profile::Sta1Classic
+                        && (w.a1_special.is_some() || w.a2_special.is_some());
+                    Some((u8::try_from(slot).ok()?, process))
+                })
         };
-        let Some(slot) = slot else { return nothing() };
+        let Some((slot, process)) = slot else { return nothing() };
         let target = match form {
             1 => {
                 let Some(unit) = e.alive(a[1].id()) else { return nothing() };
@@ -600,7 +621,12 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             }
             _ => Target::None,
         };
-        e.script_order("Special_Attack", Order::Special { units: vec![id], slot, target })?;
+        let order = if process {
+            Order::A1SpecialAttack { caster: id, slot, target }
+        } else {
+            Order::Special { units: vec![id], slot, target }
+        };
+        e.script_order("Special_Attack", order)?;
         nothing()
     })?)?;
     // Placement and facing (SIM-57). Rules, from the executable and the paired

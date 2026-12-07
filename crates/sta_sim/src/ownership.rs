@@ -16,18 +16,32 @@ fn unit_team_change(from: Option<sta_core::TeamId>, to: Option<sta_core::TeamId>
 }
 
 impl Sim {
-    fn gift_recipient(&self, from: PlayerId, to: PlayerId) -> bool {
+    pub(crate) fn communications_peers(&self, from: PlayerId, to: PlayerId) -> bool {
         from != to && from.is_player() && to.is_player()
             && !self.victory.is_eliminated(to)
-            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
-            && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(from, to)
             && self.players.iter().any(|&(id, _)| id == from)
             && self.players.iter().any(|&(id, _)| id == to)
     }
 
+    fn gift_recipient(&self, from: PlayerId, to: PlayerId) -> bool {
+        self.communications_peers(from, to)
+            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+            && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(from, to)
+    }
+
     pub(crate) fn gift_units(&mut self, from: PlayerId, to: PlayerId, ids: &[EntityId]) -> bool {
-        if !self.gift_recipient(from, to) { return false; }
         let Some(db) = self.content.clone() else { return false; };
+        let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
+        if armada_one {
+            let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            if !self.communications_peers(from, to) || self.victory.is_eliminated(from)
+                || diplomacy.confirmed(from, to) == crate::view::Relation::Enemy
+            {
+                return false;
+            }
+        } else if !self.gift_recipient(from, to) {
+            return false;
+        }
         let mut ids = ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
@@ -35,7 +49,18 @@ impl Sim {
         for id in ids {
             let Some(unit) = self.units.get(id).filter(|u| u.owner == from && !u.is_unfinished()) else { continue };
             let Some(def) = db.unit(unit.def) else { continue };
-            if !def.fleet_policy.gift_allowed.unwrap_or(unit.kind == EntityKind::Craft && !EntityKind::producer_def(def))
+            if armada_one {
+                // Armada I gives completed craft or facilities, excluding
+                // starbases. A construction rig can establish a recipient
+                // who has neither a rig nor a starbase yet.
+                if def.is_starbase || def.class.0 == "constructionrig" && self.units.iter().any(|u| {
+                    !u.is_unfinished() && u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
+                        && self.perceived_owner(u.id) == Some(to)
+                        && db.unit(u.def).is_some_and(|d| d.is_starbase || d.class.0 == "constructionrig")
+                }) {
+                    continue;
+                }
+            } else if !def.fleet_policy.gift_allowed.unwrap_or(unit.kind == EntityKind::Craft && !EntityKind::producer_def(def))
                 || self.specials.stasis(id, self.clock)
                 || !crate::tech::gift_allowed(&db, self, to, def)
             {
@@ -43,7 +68,7 @@ impl Sim {
             }
             let ordinary_identity = self.perceived_owner(id) == Some(from);
             if self.transfer_owner(PlayerId::BENCH, id, to) {
-                if ordinary_identity { self.set_perceived_owner(id, to); }
+                if armada_one || ordinary_identity { self.set_perceived_owner(id, to); }
                 accepted = true;
             }
         }
@@ -51,6 +76,9 @@ impl Sim {
     }
 
     pub(crate) fn gift_resource(&mut self, from: PlayerId, to: PlayerId, slot: u8, amount: Fixed) -> bool {
+        if self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            return self.gift_a1_resource(from, to, slot, amount);
+        }
         if !self.gift_recipient(from, to) || amount <= Fixed::ZERO
             || !self.content.as_deref().is_some_and(|db| db.allows_resource_gift(self.seat_race(from).unwrap_or(""), slot))
         {
@@ -75,6 +103,39 @@ impl Sim {
             take[slot] = received;
             self.economy.set_stock(from, give);
             self.economy.set_stock(to, take);
+        }
+        true
+    }
+
+    /// Armada I accepts dilithium and crew gifts between seats with any
+    /// diplomatic stance. The requested integer amount is limited by the
+    /// sender's live stock. Both banks apply their live capacities (read
+    /// from the executable, static).
+    fn gift_a1_resource(&mut self, from: PlayerId, to: PlayerId, slot: u8, amount: Fixed) -> bool {
+        if !self.communications_peers(from, to) || self.victory.is_eliminated(from) || amount <= Fixed::ZERO {
+            return false;
+        }
+        let requested = Fixed::from_int((amount.to_bits() >> 32) as i32);
+        match slot {
+            0 => {
+                let given = requested.min(self.economy.stock_of(from)[sta_content::resources::DILITHIUM]);
+                if given <= Fixed::ZERO { return false; }
+                let db = self.content.as_deref();
+                self.economy.credit_stock(db, from, slot, -given);
+                self.economy.credit_stock(db, to, slot, given);
+            }
+            4 => {
+                let Some((source, destination)) = self.economy.crew_of(from).zip(self.economy.crew_of(to)) else { return false; };
+                let given = requested.min(source);
+                if given <= Fixed::ZERO { return false; }
+                let max = Fixed::from_int(1_000_000_000);
+                let from_cap = self.crew_capacity(from).unwrap_or(max);
+                let to_cap = self.crew_capacity(to).unwrap_or(max);
+                let received = Fixed::from_bits(destination.to_bits().saturating_add(given.to_bits())).min(to_cap);
+                self.economy.edit_team_crew(from, (source - given).min(from_cap));
+                self.economy.edit_team_crew(to, received);
+            }
+            _ => return false,
         }
         true
     }

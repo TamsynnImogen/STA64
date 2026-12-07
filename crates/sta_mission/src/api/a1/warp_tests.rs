@@ -1,7 +1,8 @@
 //! LUA-31: `A1.SetWarpSpeed`, `ResetWarpSpeed`, `GetWarpSpeed`, `GetImpulseSpeed`.
 
 use super::*;
-use sta_sim::present::Presentation as P;
+use sta_sim::present::{MissionReply, Presentation as P};
+use sta_sim::setup::Controller;
 
 fn warp_edits(commands: &[Command]) -> Vec<(EntityId, Option<Fixed>)> {
     commands
@@ -63,6 +64,29 @@ fn the_getter_follows_queued_edits_the_view_and_a_cineractive_end() {
     let mut rt = runtime(&s);
     rt.eval::<()>("A1.CineractiveStart(); assert(A1.GetWarpSpeed(a) == 30.0); A1.CineractiveEnd(); assert(A1.GetWarpSpeed(a) == 0)").unwrap();
     assert!(rt.take_commands().iter().any(|c| matches!(&c.kind, CommandKind::Edit(Edit::Present(P::Cineractive { on: false, .. })))));
+}
+
+#[test]
+fn the_getter_keeps_submitted_edits_until_the_next_view() {
+    let mut s = scene();
+    s.view.attrs.warp = vec![(s.ids[0], Fixed::from_int(30)), (s.ids[1], Fixed::from_int(40))];
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A1.SetWarpSpeed(a, 45); A1.ResetWarpSpeed(b)").unwrap();
+    assert_eq!(warp_edits(&rt.take_commands()).len(), 2);
+    rt.eval::<()>("assert(A1.GetWarpSpeed(a) == 45); assert(A1.GetWarpSpeed(b) == 0)").unwrap();
+
+    rt.eval::<()>("A1.CineractiveStart(); A1.CineractiveEnd(); A1.SetWarpSpeed(b, 70)").unwrap();
+    assert!(rt.take_commands().iter().any(|c| matches!(
+        &c.kind, CommandKind::Edit(Edit::Present(P::Cineractive { on: false, .. }))
+    )));
+    rt.eval::<()>("assert(A1.GetWarpSpeed(a) == 0); assert(A1.GetWarpSpeed(b) == 70)").unwrap();
+
+    s.view.tick += 1;
+    s.view.attrs.warp = vec![(s.ids[1], Fixed::from_int(80))];
+    rt.eval::<()>("A1.AudioMessageDone = function() callback_warp = A1.GetWarpSpeed(b) end").unwrap();
+    let reply = SimEvent::MissionReply { player: PlayerId(0), seq: 1, reply: MissionReply::SoundDone(1) };
+    rt.think(&s.view, &[reply], &mut Vec::new());
+    rt.eval::<()>("assert(callback_warp == 80); assert(A1.GetWarpSpeed(a) == 0); assert(A1.GetWarpSpeed(b) == 80)").unwrap();
 }
 
 #[test]

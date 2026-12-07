@@ -163,6 +163,111 @@ fn cast(player: u8, id: EntityId, slot: u8, target: Target) -> Command {
 }
 
 #[test]
+fn armada_one_containment_breach_drains_hostile_crew_and_survives_a_save() {
+    let mut breach = special("breach", A2Effect::ContainmentBreach, A2Target::Immediate, false);
+    let rule = breach.a2_special.as_mut().unwrap();
+    rule.hit_condition = 2;
+    rule.duration = 30;
+    let mut target = ship("target", &[]);
+    target.casualty.life_support_loss = fixed(50);
+    let profile = Profile::Sta1Classic;
+    let rules = sta_content::Rules::from_header("float BLACKHOLE_PATHING_SAFETY_COEFFICIENT = 2.5;").0;
+    let build_db = |weapon| ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["breach"])).unit(target.clone()).weapon(weapon)
+        .build().unwrap().with_rules(rules.clone());
+    let mut old_weapon = breach.clone();
+    old_weapon.a2_special = None;
+    let mut old = setup(build_db(old_weapon));
+    let caster = spawn(&mut old, "caster", 0, 0);
+    let enemy = spawn(&mut old, "target", 1, 100);
+    let ally = spawn(&mut old, "target", 0, -70);
+    let farther_enemy = spawn(&mut old, "target", 1, 160);
+    let previous = crate::snapshot::chain::legacy(&old.snapshot(), crate::snapshot::chain::A1_ALLIED_VICTORY,
+        crate::snapshot::PRE_A1_CONTAINMENT_BREACH_FORMAT);
+    let db = Arc::new(build_db(breach));
+    assert_ne!(old.content.as_ref().unwrap().hash(), db.hash());
+    let mut sim = Sim::from_snapshot(&previous, Some(db.clone())).unwrap();
+
+    let system = |sim: &Sim, id| sim.subsystem_state(id, Subsystem::LifeSupport).unwrap();
+    let crew = |sim: &Sim, id| sim.unit(id).unwrap().crew.unwrap()[0];
+    let before = crew(&sim, enemy);
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    assert_eq!(system(&sim, enemy), (false, Fixed::ZERO));
+    assert!(system(&sim, ally).0);
+    assert!(system(&sim, farther_enemy).0);
+    assert!(system(&sim, caster).0);
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    for _ in 0..30 {
+        sim.step(&[]);
+        restored.step(&[]);
+    }
+    assert!(system(&sim, enemy).0);
+    assert!(crew(&sim, enemy) < before);
+    assert_eq!(crew(&sim, ally), before);
+    assert_eq!(crew(&sim, farther_enemy), before);
+    assert_eq!(sim.snapshot(), restored.snapshot());
+}
+
+#[test]
+fn armada_one_area_specials_use_grid_order_and_can_hit_neutral_craft() {
+    use sta_content::def::{A1AreaCannon, A1AreaRelation};
+    use crate::{replay::Recorder, view::Relation};
+
+    let mut jammer = special("jammer", A2Effect::SensorJammer, A2Target::Immediate, false);
+    jammer.a2_special.as_mut().unwrap().hit_condition = 2;
+    let old_jammer = jammer.clone();
+    jammer.a1_area_cannon = Some(A1AreaCannon { max_targets: 1, relation: A1AreaRelation::NonAllies });
+    let build = |weapon| Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(ship("caster", &["jammer"])).unit(ship("target", &[])).weapon(weapon).build().unwrap());
+    let db = build(jammer);
+    let mut setup = GameSetup {
+        seed: 19, content: db.clone(), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: [0, 1].map(|n| PlayerSetup { id: PlayerId(n), team: TeamId(n),
+            race: String::new(), control: Control::Human }).into(),
+    };
+    let edit = |seq, edit| Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(edit) };
+    let spawn = |seq, name, player, x| edit(seq, Edit::Spawn {
+        odf: db.key(name).unwrap(), player: PlayerId(player), pos: pos(x), heading: (Fixed::ZERO, Fixed::ONE),
+    });
+    let caster = EntityId(1);
+    let neutral = EntityId(3);
+    let opening = [spawn(0, "caster", 0, 0)];
+    let arrivals = [
+        spawn(1, "target", 1, -190), spawn(2, "target", 1, -170),
+        spawn(3, "target", 1, 40), spawn(4, "target", 0, -180),
+        edit(5, Edit::SetRelation { from: PlayerId(0), to: PlayerId(1), relation: Relation::Neutral }),
+    ];
+    let fire = [cast(0, caster, 0, Target::None)];
+    let mut current = Recorder::with_interval(&setup, 1);
+    current.step(&opening);
+    assert!(current.step(&fire).events.iter().any(|e| matches!(e,
+        SimEvent::Fired { shooter, target: Target::None, .. } if *shooter == caster)));
+    for _ in 0..4 {
+        current.step(&[]);
+    }
+    current.step(&arrivals);
+    let shot = current.step(&fire);
+    assert!(shot.events.iter().any(|e| matches!(e,
+        SimEvent::Fired { shooter, target: Target::Entity(id), .. } if *shooter == caster && *id == neutral)), "{:?}", shot.events);
+    assert!(!current.sim().subsystem_state(neutral, Subsystem::Sensors).unwrap().0);
+    for id in [EntityId(2), EntityId(4), EntityId(5)] {
+        assert!(current.sim().subsystem_state(id, Subsystem::Sensors).unwrap().0);
+    }
+
+    setup.content = build(old_jammer);
+    let mut old = Recorder::with_interval(&setup, 1);
+    old.step(&opening);
+    old.step(&arrivals);
+    assert!(!old.step(&fire).events.iter().any(|e| matches!(e, SimEvent::Fired { .. })));
+    let snapshot = crate::snapshot::chain::legacy(&old.sim().snapshot(), crate::snapshot::chain::A1_HERO_FLAGS,
+        crate::snapshot::PRE_A1_SPECIAL_AREA_CANNON_FORMAT);
+    assert!(Sim::from_snapshot(&snapshot, Some(db.clone())).is_ok());
+    let expected = old.sim().view();
+    assert_eq!(old.finish().play(db).unwrap().view(), expected);
+}
+
+#[test]
 fn a_gravity_mine_outlives_its_layer_and_only_slows_enemies() {
     use sta_content::stock_special::StockSpecial;
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
@@ -209,6 +314,52 @@ fn romulan_spy_grants_the_targets_sight_and_loses_it_at_expiry() {
     for _ in 0..8 { sim.step(&[]); }
     assert!(!seen(&sim));
     assert!(sim.view().a1_specials.romulan_spies.is_empty());
+}
+
+#[test]
+fn a_cloaked_armada_one_shrike_can_cast_its_spy_while_other_weapon_holds_still_apply() {
+    use sta_content::stock_special::StockSpecial;
+    let spy = special("spy", A2Effect::Stock(StockSpecial::RomulanSpy), A2Target::Entity, false);
+    let definition = |allow_cloak| {
+        let mut spy = spy.clone();
+        spy.base.cloak_enable = allow_cloak;
+        let mut cloak = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+        cloak.disable_weapons = true;
+        cloak.effect_ticks = 3;
+        ContentDb::builder().profile(Profile::Sta1Classic)
+            .unit(ship("scout", &["cloak", "spy"]))
+            .unit(ship("target", &[])).weapon(cloak).weapon(spy).build().unwrap()
+    };
+    let db = Arc::new(definition(Some(true)));
+    let old_db = definition(None);
+    assert_ne!(db.hash(), old_db.hash());
+    let legacy = db.with_legacy_a1_cloaked_specials(old_db.hash()).expect("older rules by content digest");
+    let new_spy = legacy.weapon(legacy.key("spy").unwrap()).unwrap();
+    assert!(!legacy.a1_cloaked_special(new_spy));
+
+    let mut sim = setup((*db).clone());
+    let scout = spawn(&mut sim, "scout", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 70);
+    let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
+    sim.step(&[cloak]);
+    for _ in 0..3 { sim.step(&[]); }
+    let stats = sim.view();
+    assert!(stats.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED));
+    assert!(stats.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF));
+    assert!(super::a2_special_ready(&stats, &db, scout, 1));
+    let switch = |on| Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::Weapons(scout, on)) };
+    sim.step(&[switch(false)]);
+    assert!(!super::a2_special_ready(&sim.view(), &db, scout, 1));
+    sim.step(&[cast(0, scout, 1, Target::Entity(target))]);
+    assert!(sim.view().a1_specials.romulan_spies.is_empty());
+    sim.step(&[switch(true)]);
+    assert!(super::a2_special_ready(&sim.view(), &db, scout, 1));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    let cast = [cast(0, scout, 1, Target::Entity(target))];
+    let fired = sim.step(&cast);
+    assert_eq!(fired.view.digest, restored.step(&cast).view.digest);
+    assert_eq!(fired.view.a1_specials.romulan_spies, [target]);
+    assert!(fired.view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED));
 }
 
 #[test]

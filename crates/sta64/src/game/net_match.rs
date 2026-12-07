@@ -43,7 +43,7 @@ use bevy::prelude::*;
 use sta_content::{MapDef, Races};
 use sta_core::{PlayerId, Tick};
 use sta_net::lockstep::{Fault, Peer, RouterEvent, StepOutcome};
-use sta_net::proto::{self, Action, DropChoice, Start};
+use sta_net::proto::{self, Action, Chat, ChatScope, DropChoice, Start};
 use sta_net::resync::{ResyncEvent, ResyncLimits};
 use sta_net::transport::{CloseReason, NetControl};
 use sta_sim::command::{Command, CommandRouter};
@@ -57,7 +57,7 @@ use crate::app::{AppState, GameSet};
 use crate::frontend::lobby::{Multiplayer, NetGameReady, NetLaunch, NetMatch};
 use crate::frontend::screens::{Screen, StartGame};
 use crate::sim_link::SimLink;
-use crate::ui::notices::{Notice, Severity};
+use crate::ui::notices::{ChatMsg, Notice, Severity};
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -151,6 +151,65 @@ pub struct Dropped {
     pub last_turn: u32,
 }
 
+/// The destinations selected in the match communications panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChatTarget {
+    #[default]
+    All,
+    Allies,
+    Enemies,
+    Private(PlayerId),
+}
+
+impl ChatTarget {
+    fn scope(self) -> ChatScope {
+        match self {
+            Self::All => ChatScope::All,
+            Self::Allies => ChatScope::Allies,
+            Self::Enemies => ChatScope::Enemies,
+            Self::Private(_) => ChatScope::Private,
+        }
+    }
+
+    fn includes(self, view: &WorldView, sender: PlayerId, seat: PlayerId) -> bool {
+        use sta_sim::view::Relation;
+        let stance = |from, toward| view.player(from)?.relations.iter()
+            .find_map(|&(player, relation)| (player == toward).then_some(relation));
+        match self {
+            Self::All => true,
+            Self::Private(target) => seat == target,
+            // Armada I's presets compare both players' stances.
+            Self::Allies => stance(sender, seat) == Some(Relation::Ally) && stance(seat, sender) == Some(Relation::Ally),
+            Self::Enemies => stance(sender, seat) == Some(Relation::Enemy) || stance(seat, sender) == Some(Relation::Enemy),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn armada_one_chat_presets_use_both_diplomatic_stances() {
+    use sta_core::{Fixed, TeamId};
+    use sta_sim::view::{PlayerView, Relation};
+    let sender = PlayerId(0);
+    let other = PlayerId(1);
+    let player = |id: PlayerId, peer: PlayerId, relation: Relation| PlayerView {
+        id, team: TeamId(id.0), resources: vec![], officers: [Fixed::ZERO; 2], eliminated: false,
+        relations: vec![(peer, relation)], crew: None,
+    };
+    let mut view = WorldView {
+        players: vec![player(sender, other, Relation::Ally), player(other, sender, Relation::Enemy)],
+        ..WorldView::default()
+    };
+    assert!(ChatTarget::Enemies.includes(&view, sender, other));
+    assert!(!ChatTarget::Allies.includes(&view, sender, other));
+    view.players[1].relations[0].1 = Relation::Neutral;
+    assert!(!ChatTarget::Enemies.includes(&view, sender, other));
+    assert!(!ChatTarget::Allies.includes(&view, sender, other));
+    view.players[1].relations[0].1 = Relation::Ally;
+    assert!(ChatTarget::Allies.includes(&view, sender, other));
+    assert!(ChatTarget::Private(other).includes(&view, sender, other));
+}
+
 /// How long a stopped peer that runs on to the differing tick may take before it writes its
 /// desync report anyway (its records are ones every seat already sent: normally a few frames).
 const RUN_ON_WAIT: Duration = Duration::from_secs(10);
@@ -181,6 +240,7 @@ pub struct NetShared {
     pub said: VecDeque<String>,
     /// Lines not yet turned into notices.
     fresh: Vec<(Severity, String)>,
+    chat: Vec<ChatMsg>,
     /// Seats rejoining or back.
     pub rejoining: BTreeSet<PlayerId>,
     /// Steps that found the next turn incomplete, in all.
@@ -217,6 +277,17 @@ impl NetShared {
         self.fresh.push((sev, text));
     }
 
+    fn show_chat(&mut self, line: Chat) {
+        let name = self.display_name(line.from);
+        let from = match line.scope {
+            ChatScope::All => name,
+            ChatScope::Allies => format!("{name} (allies)"),
+            ChatScope::Enemies => format!("{name} (enemies)"),
+            ChatScope::Private => format!("{name} (private)"),
+        };
+        self.chat.push(ChatMsg { from, text: line.text });
+    }
+
     pub fn peer(&self) -> &Peer {
         &self.peer
     }
@@ -239,6 +310,21 @@ impl NetGame {
     /// Reads the state.
     pub fn read<R>(&self, f: impl FnOnce(&NetShared) -> R) -> R {
         f(&self.lock())
+    }
+
+    pub(crate) fn send_chat(&self, target: ChatTarget, text: &str) -> bool {
+        let mut state = self.lock();
+        if state.ending.is_some() {
+            return false;
+        }
+        let view = state.peer.sim().view();
+        let recipients: Vec<_> = state.peer.router().seats().into_iter().filter(|&seat| target.includes(&view, state.me, seat)).collect();
+        if let Some(line) = state.peer.router_mut().send_chat(target.scope(), &recipients, text) {
+            state.show_chat(line);
+            true
+        } else {
+            false
+        }
     }
 
     /// Reaches the peer itself (tests inject faults and read digests through it).
@@ -434,6 +520,7 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         ending: None,
         said: VecDeque::new(),
         fresh: Vec::new(),
+        chat: Vec::new(),
         rejoining: BTreeSet::new(),
         stalls: 0,
         violations: BTreeMap::new(),
@@ -619,6 +706,7 @@ impl NetShared {
                 );
             }
             RouterEvent::Transport(_) => {}
+            RouterEvent::Chat(line) => self.show_chat(line),
             _ => {}
         }
     }
@@ -787,12 +875,15 @@ impl NetShared {
 
 /// Every frame: the connection, the events, the host's drop policy, the desync report.
 /// Says what happened as notices, and leaves the match when it is over.
-pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>, mut leave: MessageWriter<LeaveMatch>, mut mp: ResMut<Multiplayer>) {
+pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>, mut chat: MessageWriter<ChatMsg>, mut leave: MessageWriter<LeaveMatch>, mut mp: ResMut<Multiplayer>) {
     let Some(game) = game else { return };
     let mut s = game.lock();
     s.duties(Instant::now());
     for (sev, text) in s.fresh.drain(..) {
         notices.write(Notice::new(sev, text));
+    }
+    for line in s.chat.drain(..) {
+        chat.write(line);
     }
     // A match that is over for this peer returns to the multiplayer screen with the reason.
     if let Some(end) = s.ending.clone() {
@@ -825,6 +916,7 @@ impl Plugin for NetMatchPlugin {
         }
         app.init_resource::<NetStart>()
             .init_resource::<NetStartFailed>()
+            .add_message::<ChatMsg>()
             .add_systems(OnEnter(AppState::FrontEnd), clear_net)
             .add_systems(
                 Update,

@@ -328,19 +328,10 @@ impl Profile {
 
         // The host install's base Data folder, mounted or not (D6 decides
         // what is mounted; this only reads two files from it).
-        let host_data = layers.iter().find_map(|l| {
-            if vfs.is_flat_install() {
-                None
-            } else if l.name.eq_ignore_ascii_case("data") {
-                Some(l.root.clone())
-            } else {
-                let mods = l.root.parent().filter(|m| m.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")))?;
-                mods.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("data"))).map(Path::to_path_buf)
-            }
-        });
-        let fleetops_version = host_data.as_deref().and_then(read_fleetops_version);
+        let host_data = host_data_dir(vfs);
+        let fleetops_version = host_data.and_then(read_fleetops_version);
 
-        let (profile, step, file, detail) = Profile::decide(layers, &infos, host_data.as_deref(), &mut warnings);
+        let (profile, step, file, detail) = Profile::decide(layers, &infos, host_data, &mut warnings);
         Detection { profile, step, file, detail, fleetops_version, warnings }
     }
 
@@ -509,6 +500,19 @@ fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
 }
 
+fn host_data_dir(vfs: &Vfs) -> Option<&Path> {
+    if vfs.is_flat_install() {
+        return None;
+    }
+    vfs.layers().iter().find_map(|layer| {
+        if layer.name.eq_ignore_ascii_case("data") {
+            return Some(layer.root.as_path());
+        }
+        let mods = layer.root.parent().filter(|m| m.file_name().is_some_and(|name| name.eq_ignore_ascii_case("mods")))?;
+        mods.parent().filter(|data| data.file_name().is_some_and(|name| name.eq_ignore_ascii_case("data")))
+    })
+}
+
 /// Use the loose metadata first, then the first mounted root `.sta` with
 /// `info.ini`, following the mod chain's metadata lookup.
 fn read_layer_info(layer: &sta_vfs::Layer) -> Option<(PathBuf, Vec<u8>)> {
@@ -520,6 +524,66 @@ fn read_layer_info(layer: &sta_vfs::Layer) -> Option<(PathBuf, Vec<u8>)> {
     let (file, archive, entry) = layer.sta.iter()
         .find_map(|(file, archive)| archive.find("info.ini").map(|entry| (file, archive, entry)))?;
     Some((file.clone(), archive.read(entry).ok()?))
+}
+
+/// A built-in A2FO module follows the most specific active list and all
+/// required/rejected entries. An installed core supplies legacy load-all mode.
+pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
+    let dll = format!("{name}.dll");
+    let mut active = None;
+    let (mut required, mut rejected) = (false, false);
+    let unmounted_data = host_data_dir(vfs).filter(|&data| !vfs.layers().iter().any(|layer| layer.root == data));
+    let base_info = unmounted_data.and_then(|data| std::fs::read(find_ci(data, "info.ini")?).ok());
+    let layer_infos = vfs.layers().iter().rev().filter_map(|layer| read_layer_info(layer).map(|(_, bytes)| bytes));
+    for bytes in base_info.into_iter().chain(layer_infos) {
+        let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes));
+        if !ini.sections().any(|name| name == "modules") {
+            continue;
+        }
+        let names_module = |prefix: &str| ini.section("modules").iter().any(|(key, value)| {
+            let key = key.to_ascii_lowercase();
+            let matched = key.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()));
+            let module = value.trim().trim_matches('"').trim();
+            matched && (module.eq_ignore_ascii_case(name) || module.eq_ignore_ascii_case(&dll))
+        });
+        required |= names_module("required");
+        rejected |= names_module("reject");
+        active = Some(names_module("active"));
+    }
+    !rejected && (required || active.unwrap_or_else(|| vfs.resolve("A2FOExtensions.dll").is_some()
+        || vfs.resolve(&format!("modules/{dll}")).is_some()
+        || unmounted_data.is_some_and(|data| find_ci(data, "A2FOExtensions.dll").is_some()
+            || find_ci(data, "modules").is_some_and(|modules| find_ci(&modules, &dll).is_some()))))
+}
+
+fn a2fo_control_number(vfs: &Vfs, module: &str, section: &str, setting: &str) -> Option<f32> {
+    if !Profile::detect(vfs).is_armada2() || !a2fo_module_selected(vfs, module) {
+        return None;
+    }
+    let root = host_data_dir(vfs).or_else(|| vfs.layers().last().map(|layer| layer.root.as_path()))?;
+    let path = find_ci(root, &format!("{module}.ini"))?;
+    let bytes = std::fs::read(path).ok()?;
+    let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes));
+    if ini.get(section, "Enabled")?.trim() != "1" {
+        return None;
+    }
+    let value = ini.get(section, setting)?;
+    if value.len() >= 63 {
+        return None;
+    }
+    value.trim().parse::<f32>().ok()
+}
+
+/// Optional global view-distance floor from the A2FO extension's host INI.
+pub fn a2fo_view_distance(vfs: &Vfs) -> Option<f32> {
+    let distance = a2fo_control_number(vfs, "A2FOViewDistance", "ViewDistance", "MinimumDistance")?;
+    (distance > 0.0 && distance <= 1_000_000.0).then_some(distance)
+}
+
+/// Global right-drag multiplier from the selected A2FO camera module.
+pub fn a2fo_camera_pan(vfs: &Vfs) -> Option<f32> {
+    let speed = a2fo_control_number(vfs, "A2FOCameraControls", "CameraControls", "PanSpeed")?;
+    (0.25..=10.0).contains(&speed).then_some(speed)
 }
 
 fn looks_like_fo(s: &str) -> bool {
@@ -865,6 +929,71 @@ mod tests {
         }
         assert!(f.bits().iter().all(|b| *b));
         assert!(!f.set("nope", true));
+    }
+
+    #[test]
+    fn normal_weapon_tech_reads_the_effective_module_policy() {
+        let data = Tmp::new();
+        data.file("Data/info.ini", "[mod]\nName=Roots\n");
+        let selected = |name| a2fo_module_selected(&Vfs::mount_install(&data.0, name).unwrap(), "A2FONormalWeaponTech");
+        assert!(!selected(None));
+        data.file("Data/A2FOExtensions.dll", "");
+        assert!(selected(None));
+        data.file("Data/Mods/Standalone/info.ini", "[mod]\nstandalone=1\n");
+        assert!(selected(Some("Standalone")));
+        data.file("Data/Mods/Parent/info.ini", "[mod]\n[modules]\nACTIVE3=\"a2fonormalweapontech.dll\"\n");
+        data.file("Data/Mods/Child/info.ini", "[mod]\nParentMod=Parent\n[modules]\n");
+        assert!(selected(Some("Parent")));
+        assert!(!selected(Some("Child")));
+        let child = Vfs::mount_install(&data.0, Some("Child")).unwrap();
+        assert!(!a2fo_module_selected(&child, "A2FOBuildTooltips"));
+        data.file("Data/Mods/Child/info.ini", "[mod]\nParentMod=Parent\n[modules]\nactive0=A2FOBuildTooltips.dll\n");
+        let child = Vfs::mount_install(&data.0, Some("Child")).unwrap();
+        assert!(a2fo_module_selected(&child, "A2FOBuildTooltips"));
+        data.file("Data/Mods/Parent/info.ini", "[mod]\n[modules]\nrequired0=A2FONormalWeaponTech\n");
+        assert!(selected(Some("Child")));
+        data.file("Data/Mods/Child/info.ini", "[mod]\nParentMod=Parent\n[modules]\nreject1=A2FONormalWeaponTech\n");
+        assert!(!selected(Some("Child")));
+    }
+
+    #[test]
+    fn camera_pan_reads_the_global_config_and_honours_module_policy() {
+        let data = Tmp::new();
+        data.file("Data/info.ini", "[mod]\nAssetVersion=20101\n[modules]\nactive0=A2FOCameraControls\n");
+        let configured = || a2fo_camera_pan(&Vfs::mount_install(&data.0, None).unwrap());
+        assert_eq!(configured(), None);
+        for value in ["0.249", "10.01", "NaN", "inf", "2.5 pixels"] {
+            data.file("Data/A2FOCameraControls.ini", &format!("[CameraControls]\nEnabled=1\nPanSpeed={value}\n"));
+            assert_eq!(configured(), None, "{value}");
+        }
+        data.file("Data/A2FOCameraControls.ini", "[CameraControls]\nEnabled=0\nPanSpeed=2.5\n");
+        assert_eq!(configured(), None);
+        data.file("Data/A2FOCameraControls.ini", "[CameraControls]\nEnabled=1\nPanSpeed=2.5\n");
+        assert_eq!(configured(), Some(2.5));
+        data.file("Data/info.ini", "[mod]\nAssetVersion=20101\n[modules]\nreject1=A2FOCameraControls\n");
+        assert_eq!(configured(), None);
+    }
+
+    #[test]
+    fn view_distance_reads_the_host_config_and_respects_module_selection() {
+        let data = Tmp::new();
+        data.file("Data/info.ini", "[mod]\nAssetVersion=20101\n[modules]\nactive0=A2FOViewDistance\n");
+        data.file("Data/Mods/Child/info.ini", "[mod]\nstandalone=1\nAssetVersion=20101\n");
+        data.file("Data/Mods/Child/A2FOViewDistance.ini", "[ViewDistance]\nEnabled=1\nMinimumDistance=5000\n");
+        let configured = |name| a2fo_view_distance(&Vfs::mount_install(&data.0, name).unwrap());
+        assert_eq!(configured(None), None);
+        assert_eq!(configured(Some("Child")), None);
+        for value in ["0", "-1", "NaN", "inf", "1000001", "10000 metres"] {
+            data.file("Data/a2foviewdistance.INI", &format!("[ViewDistance]\nEnabled=1\nMinimumDistance={value}\n"));
+            assert_eq!(configured(None), None, "{value}");
+        }
+        data.file("Data/a2foviewdistance.INI", "[VIEWDISTANCE]\nenabled=0\nMinimumDistance=12500.5\n");
+        assert_eq!(configured(None), None);
+        data.file("Data/a2foviewdistance.INI", "[VIEWDISTANCE]\nenabled=1\nMinimumDistance=12500.5\n");
+        assert_eq!(configured(None), Some(12500.5));
+        assert_eq!(configured(Some("Child")), Some(12500.5));
+        data.file("Data/Mods/Child/info.ini", "[mod]\nstandalone=1\nAssetVersion=20101\n[modules]\nreject0=A2FOViewDistance\n");
+        assert_eq!(configured(Some("Child")), None);
     }
 
     #[test]

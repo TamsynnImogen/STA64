@@ -66,10 +66,18 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 16 (#1576) may log `Edit::ScriptPause` (an appended edit tag): earlier formats are
 /// refused, not migrated.
 /// Format 17 adds Stand Down and the alpha stock and Fleet Ops 4 combat rules.
-/// Format 18: freighters reaching a free node on the same tick are served in a seeded order, not
-/// in entity order (the layout is unchanged, but a format 17 game with such a tie no longer
-/// replays alike): earlier formats are refused, not migrated.
-pub const FORMAT_VERSION: u16 = 18;
+/// Format 18 records player answers to mission presentation and scripted wormhole exits.
+/// Format 19 stores the authored win condition in the embedded map.
+/// Format 20 records the Armada I multiplayer diplomacy mode.
+/// Format 21 records games with Armada I's shared exploration grid.
+/// Format 22 integrates the seeded service order for freighters arriving on the same tick.
+/// Earlier parity formats still decode and retain their recorded digest checks.
+pub const FORMAT_VERSION: u16 = 22;
+const PRE_FAIR_MINING_FORMAT: u16 = 21;
+pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
+const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;
+const PRE_MAP_OBJECTIVE_FORMAT: u16 = 18;
+pub(crate) const PRE_MISSION_REPLIES_FORMAT: u16 = 17;
 /// Digest every this many ticks unless the recorder is told otherwise.
 pub const DEFAULT_DIGEST_EVERY: Tick = 30;
 
@@ -198,6 +206,9 @@ pub struct PeerRec {
 /// A recorded game.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Replay {
+    /// Rule version from the file header. Decoding an older layout normalizes it to format 20.
+    #[serde(skip)]
+    pub recording_format: u16,
     pub seam_rev: u32,
     /// `ContentDb::hash` of the content the game ran on: the first eight
     /// bytes of its rules digest (D10).
@@ -224,7 +235,7 @@ pub struct Replay {
     pub end_tick: Tick,
 }
 
-// Formats 17 and 18 used the same wire body without the map's objective.
+// Formats 17 and 18 used the same map body without the map's objective.
 #[derive(Serialize, Deserialize)]
 struct LegacyMap {
     name: String,
@@ -241,43 +252,70 @@ struct LegacyMap {
     belts: Vec<sta_content::AsteroidBelt>,
 }
 
+impl From<LegacyMap> for MapDef {
+    fn from(old: LegacyMap) -> Self {
+        let LegacyMap { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = old;
+        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, objective: Default::default() }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
-struct LegacyReplay {
+struct LegacyGameOptions {
+    starting_resources: sta_content::StartingResources,
+    officer_limit: u32,
+    directors_cut: bool,
+    allow_warp: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LegacyReplay<M> {
     seam_rev: u32,
     content_hash: u64,
     lineage: String,
     packs: Vec<String>,
     peers: Vec<PeerRec>,
     seed: u64,
-    map: LegacyMap,
+    map: M,
     players: Vec<SeatRec>,
-    options: GameOptions,
+    options: LegacyGameOptions,
     starts: StartRec,
     commands: Vec<Logged>,
     digests: Vec<(Tick, u64)>,
     end_tick: Tick,
 }
 
-impl From<LegacyReplay> for Replay {
-    fn from(old: LegacyReplay) -> Self {
+impl<M: Into<MapDef>> From<LegacyReplay<M>> for Replay {
+    fn from(old: LegacyReplay<M>) -> Self {
         let LegacyReplay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = old;
-        let LegacyMap { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = map;
+        let LegacyGameOptions { starting_resources, officer_limit, directors_cut, allow_warp } = options;
         Self {
-            seam_rev, content_hash, lineage, packs, peers, seed, players, options, starts, commands, digests, end_tick,
-            map: MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, objective: Default::default() },
+            recording_format: PRE_A1_SCOUT_FORMAT,
+            seam_rev, content_hash, lineage, packs, peers, seed, players, starts, commands, digests, end_tick,
+            options: GameOptions { starting_resources, officer_limit, directors_cut, allow_warp, ..GameOptions::default() },
+            map: map.into(),
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) fn encode_legacy(replay: Replay, version: u16) -> Vec<u8> {
-    let Replay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = replay;
-    let MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, .. } = map;
+    let Replay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick, .. } = replay;
     let legacy = LegacyReplay {
-        seam_rev, content_hash, lineage, packs, peers, seed, players, options, starts, commands, digests, end_tick,
-        map: LegacyMap { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts },
+        seam_rev, content_hash, lineage, packs, peers, seed, players, map, starts, commands, digests, end_tick,
+        options: LegacyGameOptions { starting_resources: options.starting_resources, officer_limit: options.officer_limit,
+            directors_cut: options.directors_cut, allow_warp: options.allow_warp },
     };
-    [MAGIC.as_slice(), &version.to_le_bytes(), &postcard::to_allocvec(&legacy).unwrap()].concat()
+    let body = if version == PRE_A1_DIPLOMACY_FORMAT {
+        postcard::to_allocvec(&legacy).unwrap()
+    } else {
+        let LegacyReplay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = legacy;
+        let MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, .. } = map;
+        postcard::to_allocvec(&LegacyReplay {
+            seam_rev, content_hash, lineage, packs, peers, seed, players, options, starts, commands, digests, end_tick,
+            map: LegacyMap { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts },
+        }).unwrap()
+    };
+    [MAGIC.as_slice(), &version.to_le_bytes(), &body].concat()
 }
 
 impl Replay {
@@ -286,6 +324,7 @@ impl Replay {
     /// client that steps its own sim and logs with [`Replay::log_step`]).
     pub fn new(setup: &GameSetup) -> Replay {
         Replay {
+            recording_format: if setup.content.rules().legacy_a1_scouting() { PRE_A1_SCOUT_FORMAT } else { FORMAT_VERSION },
             seam_rev: SEAM_REV,
             content_hash: setup.content.hash(),
             lineage: setup.content.lineage().to_owned(),
@@ -339,7 +378,8 @@ impl Replay {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        let version = self.recording_format.clamp(PRE_A1_SCOUT_FORMAT, FORMAT_VERSION);
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend(postcard::to_allocvec(self).expect("replay serialises"));
         out
     }
@@ -350,7 +390,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | FORMAT_VERSION) {
+        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | PRE_A1_DIPLOMACY_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_FAIR_MINING_FORMAT | FORMAT_VERSION) {
             return Err(ReplayError::FormatVersion { found });
         }
         // Revision is the first postcard field. Reject it before decoding a
@@ -361,12 +401,16 @@ impl Replay {
             return Err(ReplayError::SeamRev { found: seam });
         }
         let corrupt = |e: postcard::Error| ReplayError::Corrupt(e.to_string());
-        let (r, remaining) = if found == FORMAT_VERSION {
+        let (mut r, remaining) = if found >= PRE_A1_SCOUT_FORMAT {
             postcard::take_from_bytes::<Replay>(&bytes[6..]).map_err(corrupt)?
+        } else if found == PRE_A1_DIPLOMACY_FORMAT {
+            let (old, rest) = postcard::take_from_bytes::<LegacyReplay<MapDef>>(&bytes[6..]).map_err(corrupt)?;
+            (old.into(), rest)
         } else {
-            let (old, rest) = postcard::take_from_bytes::<LegacyReplay>(&bytes[6..]).map_err(corrupt)?;
+            let (old, rest) = postcard::take_from_bytes::<LegacyReplay<LegacyMap>>(&bytes[6..]).map_err(corrupt)?;
             (old.into(), rest)
         };
+        r.recording_format = found.max(PRE_A1_SCOUT_FORMAT);
         if !remaining.is_empty() {
             return Err(ReplayError::Corrupt("trailing bytes".into()));
         }
@@ -379,19 +423,38 @@ impl Replay {
         Ok(r)
     }
 
-    fn matches_pre_directors_cut_content(&self, content: &ContentDb) -> bool {
-        !self.options.directors_cut && content.matches_pre_directors_cut_hash(self.content_hash)
+    fn matches_legacy_a1_content(&self, content: &ContentDb) -> bool {
+        !self.options.directors_cut && (content.matches_pre_directors_cut_hash(self.content_hash)
+            || content.matches_pre_a1_attack_paths_hash(self.content_hash))
+    }
+
+    fn legacy_scout_content(&self, content: &ContentDb) -> Option<Arc<ContentDb>> {
+        (self.recording_format == PRE_A1_SCOUT_FORMAT && content.profile() == sta_content::Profile::Sta1Classic
+            && !content.rules().legacy_a1_scouting())
+            .then(|| Arc::new(content.with_legacy_a1_scouting()))
     }
 
     /// The setup the game started from, on `content`, which must be the
     /// content it was recorded with.
     pub fn setup(&self, content: Arc<ContentDb>) -> Result<GameSetup, ReplayError> {
-        if content.hash() != self.content_hash && !self.matches_pre_directors_cut_content(&content) {
+        let content = if content.hash() == self.content_hash {
+            content
+        } else if let Some(legacy) = content.with_legacy_a1_movement(self.content_hash)
+            .or_else(|| content.with_legacy_a1_area_cannons(self.content_hash))
+            .or_else(|| content.with_legacy_a1_cloaked_specials(self.content_hash))
+            .or_else(|| content.with_legacy_a1_attitude(self.content_hash))
+            .or_else(|| content.with_legacy_feature_rules(self.content_hash))
+        {
+            Arc::new(legacy)
+        } else if self.matches_legacy_a1_content(&content) {
+            content
+        } else {
             return Err(ReplayError::ContentMismatch {
                 expected: self.content_hash,
                 found: content.hash(),
             });
-        }
+        };
+        let content = self.legacy_scout_content(&content).unwrap_or(content);
         Ok(GameSetup {
             seed: self.seed,
             map: Arc::new(self.map.clone()),
@@ -451,8 +514,20 @@ impl Replay {
     /// tick `until` (a capture stops before the log ends). Recorded digests
     /// at or before `until` are checked, tick 0's included.
     pub fn play_from(&self, mut sim: Sim, until: Tick) -> Result<Sim, ReplayError> {
+        if let Some(legacy) = sim.content.as_deref().filter(|db| db.hash() != self.content_hash)
+            .and_then(|db| db.with_legacy_a1_movement(self.content_hash)
+                .or_else(|| db.with_legacy_a1_area_cannons(self.content_hash))
+                .or_else(|| db.with_legacy_a1_cloaked_specials(self.content_hash))
+                .or_else(|| db.with_legacy_a1_attitude(self.content_hash))
+                .or_else(|| db.with_legacy_feature_rules(self.content_hash)))
+        {
+            sim.content = Some(Arc::new(legacy));
+        }
+        if let Some(legacy) = sim.content.as_deref().and_then(|db| self.legacy_scout_content(db)) {
+            sim.content = Some(legacy);
+        }
         let legacy_hash = sim.content.as_deref().filter(|db| {
-            !sim.directors_cut && db.hash() != self.content_hash && self.matches_pre_directors_cut_content(db)
+            !sim.directors_cut && db.hash() != self.content_hash && self.matches_legacy_a1_content(db)
         }).map(|_| self.content_hash);
         let mut next_digest = 0;
         let mut next_cmd = 0;
@@ -786,6 +861,17 @@ mod tests {
     }
 
     #[test]
+    fn the_previous_replay_keeps_its_map_objective_and_default_diplomacy() {
+        let mut record = Recorder::with_interval(&setup(), 1);
+        record.step(&[]);
+        let mut replay = record.finish();
+        replay.map.objective = sta_content::MapObjective::CaptureTheFlag;
+        replay.options.allow_warp = false;
+        replay.recording_format = PRE_A1_SCOUT_FORMAT;
+        assert_eq!(Replay::decode(&encode_legacy(replay.clone(), PRE_A1_DIPLOMACY_FORMAT)), Ok(replay));
+    }
+
+    #[test]
     fn historical_native_commands_retain_their_default_simulation_golden() {
         // Test-only extraction of known old commands, not a public replay
         // migration path. The real decoder above correctly rejects revision 1.
@@ -826,7 +912,7 @@ mod tests {
                 },
             },
         }).collect();
-        let mut replay = Replay { seam_rev: old.seam_rev, content_hash: old.content_hash,
+        let mut replay = Replay { recording_format: PRE_A1_SCOUT_FORMAT, seam_rev: old.seam_rev, content_hash: old.content_hash,
             lineage: String::new(), packs: Vec::new(), peers: Vec::new(),
             seed: old.seed, players: old.players, commands,
             map: MapDef {

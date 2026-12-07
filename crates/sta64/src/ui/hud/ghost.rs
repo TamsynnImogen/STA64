@@ -33,9 +33,9 @@ impl PlacementInputs<'_, '_> {
         bounds: Option<&(SimVec3, SimVec3)>,
         armed: &Armed,
         at: SimVec3,
-    ) -> (SimVec3, Result<(), SiteError>) {
+    ) -> crate::placement::GhostSite {
         let Some(db) = feed.content.as_deref() else {
-            return (at, Ok(()));
+            return crate::placement::GhostSite { at, heading: site::cardinal_heading(armed.turns), status: Ok(()), orbit: None };
         };
         let regions: Vec<_> = self
             .maps
@@ -44,17 +44,17 @@ impl PlacementInputs<'_, '_> {
             .collect();
         let production = self.link.as_ref()
             .map_or(&[][..], |link| link.production());
-        let site = crate::placement::ghost_site_with_context(
+        crate::placement::ghost_site_with_context(
             db,
             bounds,
             &feed.view,
             armed.what,
             armed.builder,
             at,
+            armed.turns,
             &regions,
             production,
-        );
-        (site.at, site.status)
+        )
     }
     pub(super) fn order(
         &self,
@@ -63,16 +63,9 @@ impl PlacementInputs<'_, '_> {
         armed: &Armed,
         at: SimVec3,
     ) -> Result<(SimVec3, sta_sim::command::Order), SiteError> {
-        let (site_at, status) = self.status(feed, bounds, armed, at);
-        status?;
-        Ok((
-            site_at,
-            sta_sim::command::Order::Build {
-                builder: armed.builder,
-                what: armed.what,
-                at: Some(at),
-            },
-        ))
+        let site = self.status(feed, bounds, armed, at);
+        site.status?;
+        Ok((site.at, build_command(armed, at)))
     }
 }
 
@@ -189,7 +182,7 @@ pub(crate) fn sync_footprints(
     mut commands: Commands,
     state: Res<HudState>,
     feed: Res<HudFeed>,
-    ghosts: Query<(Entity, &Ghost, &Visibility)>,
+    ghosts: Query<(Entity, &Ghost, &Transform, &Visibility), Without<FootprintGrid>>,
     children: Query<&Children>,
     grids: Query<
         (
@@ -241,12 +234,24 @@ pub(crate) fn sync_footprints(
     if mounted.as_ref().is_some_and(|m| m.is_changed()) {
         assets.cell_size = read_spacing();
     }
-    for (root, ghost, visibility) in &ghosts {
+    for (root, ghost, pose, visibility) in &ghosts {
         if *visibility == Visibility::Hidden || ghost.status.is_none() {
             continue;
         }
-        let radius = site::footprint(db, ghost.def).to_f32();
-        let (mesh, scale) = assets.grid(&mut meshes, Vec2::splat(radius));
+        let heading = pose.forward();
+        let cardinal = |axis: f32| sta_sim::Fixed::from_int(axis.round() as i32);
+        let heading = (cardinal(heading.x), cardinal(-heading.z));
+        let bounds = site::placement_bounds(db, ghost.def, SimVec3::ZERO, heading);
+        let min = Vec2::new(bounds.min.0.to_f32(), bounds.min.1.to_f32());
+        let max = Vec2::new(bounds.max.0.to_f32(), bounds.max.1.to_f32());
+        let centre = (min + max) * 0.5;
+        let (mesh, scale) = assets.grid(&mut meshes, (max - min) * 0.5);
+        let inverse = pose.rotation.inverse();
+        let next = Transform {
+            translation: inverse * Vec3::new(centre.x, 0.15, -centre.y),
+            rotation: inverse,
+            scale,
+        };
         let material = if ghost.status.is_some_and(|s| s.is_ok()) {
             &assets.clear
         } else {
@@ -264,11 +269,8 @@ pub(crate) fn sync_footprints(
             if current_mesh.0 != mesh {
                 commands.entity(entity).insert(Mesh3d(mesh));
             }
-            if transform.scale != scale {
-                commands.entity(entity).insert(Transform {
-                    scale,
-                    ..*transform
-                });
+            if *transform != next {
+                commands.entity(entity).insert(next);
             }
         } else {
             commands.spawn((
@@ -277,7 +279,7 @@ pub(crate) fn sync_footprints(
                 ChildOf(root),
                 Mesh3d(mesh),
                 MeshMaterial3d(material.clone()),
-                Transform::from_xyz(0.0, 0.15, 0.0).with_scale(scale),
+                next,
             ));
         }
     }
@@ -296,7 +298,7 @@ pub fn site_status(
     let Some(db) = feed.content.as_deref() else {
         return (at, Ok(()));
     };
-    let site = crate::placement::ghost_site(db, bounds, &feed.view, armed.what, armed.builder, at);
+    let site = crate::placement::ghost_site_with_context(db, bounds, &feed.view, armed.what, armed.builder, at, armed.turns, &[], &[]);
     (site.at, site.status)
 }
 
@@ -311,14 +313,16 @@ pub fn build_order(
 ) -> Result<(SimVec3, sta_sim::command::Order), SiteError> {
     let (site_at, status) = site_status(feed, bounds, armed, at);
     status?;
-    Ok((
-        site_at,
-        sta_sim::command::Order::Build {
-            builder: armed.builder,
-            what: armed.what,
-            at: Some(at),
-        },
-    ))
+    Ok((site_at, build_command(armed, at)))
+}
+
+fn build_command(armed: &Armed, at: SimVec3) -> sta_sim::command::Order {
+    let Armed { builder, what, turns, .. } = *armed;
+    if turns == 0 {
+        sta_sim::command::Order::Build { builder, what, at: Some(at) }
+    } else {
+        sta_sim::command::Order::BuildFacing { builder, what, at, turns }
+    }
 }
 
 /// Whether the player can pay for `armed` now (the sim refuses a rig's order otherwise).
@@ -398,14 +402,15 @@ pub fn update_ghost(
         match at {
             Some(at) => {
                 // The placement rule the sim applies: an orbital station snaps onto a planet's orbit.
-                let (site_at, status) = inputs.status(
+                let site = inputs.status(
                     &feed,
                     bounds.as_deref().and_then(|b| b.0.as_ref()),
                     armed,
                     at,
                 );
-                t.translation = to_bevy(site_at.to_f32());
-                g.status = Some(status);
+                t.translation = to_bevy(site.at.to_f32());
+                t.look_to(Vec3::new(site.heading.0.to_f32(), 0.0, -site.heading.1.to_f32()), Vec3::Y);
+                g.status = Some(site.status);
                 *vis = Visibility::Inherited;
             }
             None => *vis = Visibility::Hidden,
@@ -563,6 +568,7 @@ mod tests {
         });
         world.insert_resource(HudState {
             placing: Some(Armed {
+                turns: 0,
                 builder: sta_sim::EntityId(1),
                 what: def,
                 odf: "fx_station".into(),
@@ -661,6 +667,7 @@ mod tests {
         world.run_system_once(update_ghost).unwrap();
         assert!(world.get::<Ghost>(root).is_some());
         world.resource_mut::<HudState>().placing = Some(Armed {
+            turns: 0,
             builder: sta_sim::EntityId(1),
             what: def,
             odf: "fx_station".into(),
@@ -883,6 +890,7 @@ mod tests {
         });
         let state = HudState {
             placing: Some(Armed {
+                turns: 0,
                 builder: EntityId(2),
                 what,
                 odf: "fx_orbital".into(),

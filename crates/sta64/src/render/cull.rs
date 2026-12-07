@@ -35,8 +35,9 @@
 //! object from its model to its symbol there instead of letting it vanish, and
 //! back only when the fade is full again (so the band is the hysteresis). No
 //! per-material alpha fade of the model is applied: the model changes to the symbol
-//! in one frame, never both. The far and near planes are recorded but not applied to
-//! the camera (the map's camera owns them and its sky and nebulae reach past 20000).
+//! in one frame, never both. The map's cameras normally keep their extended planes.
+//! The optional A2FO view-distance module applies the normal far plane to the foreground
+//! and leaves that extended background camera available for sky and fog.
 //!
 //! Render marks: `render.view` once the values are read (Refit's `planet` scene logs
 //! `view: ART_CFG.h parsed: far plane now .., object culling now ..` for the same
@@ -91,11 +92,13 @@ pub struct CullParams {
     pub object_culling: bool,
     /// The far plane while a cineractive runs (the game's own value; a script call moves it).
     pub cineractive_far: f32,
+    /// An enabled A2FO view-distance configuration applies the normal foreground far plane.
+    pub a2fo_view_distance: bool,
 }
 
 impl Default for CullParams {
     fn default() -> Self {
-        CullParams { cull: DEFAULT_CULL, fade_from: FADE_FROM, far: DEFAULT_FAR, near: DEFAULT_NEAR, lod: DEFAULT_LOD, object_culling: true, cineractive_far: CINERACTIVE_FAR_A2 }
+        CullParams { cull: DEFAULT_CULL, fade_from: FADE_FROM, far: DEFAULT_FAR, near: DEFAULT_NEAR, lod: DEFAULT_LOD, object_culling: true, cineractive_far: CINERACTIVE_FAR_A2, a2fo_view_distance: false }
     }
 }
 
@@ -123,7 +126,15 @@ impl CullParams {
         let cull = pos("cfgOBJECT_CULLING_DISTANCE", d.cull.min(far));
         let object_culling = c.f32("cfgOBJECT_CULLING_DISTANCE").is_some_and(|x| x > 0.0);
         let cineractive_far = if object_culling { CINERACTIVE_FAR_A2 } else { CINERACTIVE_FAR_A1 };
-        CullParams { cull, fade_from: d.fade_from, far, near: pos("NEAR_CLIPPING_PLANE", d.near), lod, object_culling, cineractive_far }
+        CullParams { cull, far, near: pos("NEAR_CLIPPING_PLANE", d.near), lod, object_culling, cineractive_far, ..d }
+    }
+
+    fn raise_view_distance(&mut self, minimum: f32) {
+        self.far = self.far.max(minimum);
+        self.cull = self.cull.max(minimum);
+        self.object_culling = true;
+        self.cineractive_far = CINERACTIVE_FAR_A2;
+        self.a2fo_view_distance = true;
     }
 
     /// These limits with a script's changes applied.
@@ -245,7 +256,12 @@ impl Plugin for CullPlugin {
             .init_resource::<RenderMarks>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_script_view)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_script_view)
-            .add_systems(Update, (load.run_if(resource_exists_and_changed::<Mounted>), mark_view.run_if(|file: Res<CullParams>, script: Res<ScriptView>| file.is_changed() || script.is_changed()), mark_counts));
+            .add_systems(Update, (
+                load.run_if(resource_exists_and_changed::<Mounted>),
+                apply_foreground_clip,
+                mark_view.run_if(|file: Res<CullParams>, script: Res<ScriptView>| file.is_changed() || script.is_changed()),
+                mark_counts,
+            ).chain());
     }
 }
 
@@ -257,10 +273,31 @@ fn forget_script_view(mut view: ResMut<ScriptView>) {
 /// The mounted files' `ART_CFG.h` (the same read `map` and `space` make).
 fn load(vfs: Res<Mounted>, mut params: ResMut<CullParams>) {
     let cfg = vfs.0.read("ART_CFG.h").and_then(Result::ok).map(|b| CfgH::parse(&String::from_utf8_lossy(&b)));
-    let read = CullParams::from_cfg(cfg.as_ref());
+    let mut read = CullParams::from_cfg(cfg.as_ref());
+    if let Some(minimum) = sta_content::profile::a2fo_view_distance(&vfs.0) {
+        read.raise_view_distance(minimum);
+    }
     if *params != read {
         *params = read;
     }
+}
+
+fn apply_foreground_clip(
+    params: Res<CullParams>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    mut cameras: Query<&mut Projection, (crate::map::MainCamera, With<crate::map::MatchEntity>)>,
+    mut was_adjusted: Local<bool>,
+) {
+    let adjusted = params.a2fo_view_distance && !crate::ui::presentation::cutscene_running(cine);
+    if adjusted || *was_adjusted {
+        let far = if adjusted { params.far } else { crate::map::SCENE_FAR };
+        for mut projection in &mut cameras {
+            if let Projection::Perspective(p) = &mut *projection && p.far != far {
+                p.far = far;
+            }
+        }
+    }
+    *was_adjusted = adjusted;
 }
 
 fn tick(clock: &Option<Res<AnimClock>>) -> u64 {
@@ -379,6 +416,36 @@ mod tests {
         assert!(v.apply("A2.RestoreObjectCullingDistance", None));
         assert_eq!(p.with_script(&v).cull, p.cull);
         assert_eq!(p.with_script(&v).cineractive_far, 4000.0);
+    }
+
+    #[test]
+    fn a2fo_distance_raises_the_baseline_and_clips_only_the_normal_foreground() {
+        let mut app = App::new();
+        app.init_resource::<CullParams>().add_systems(Update, apply_foreground_clip);
+        let far = |app: &App, entity| match app.world().get::<Projection>(entity).unwrap() {
+            Projection::Perspective(p) => p.far,
+            _ => unreachable!(),
+        };
+        let projection = Projection::Perspective(PerspectiveProjection { far: crate::map::SCENE_FAR, ..default() });
+        let foreground = app.world_mut().spawn((Camera3d::default(), crate::map::MatchEntity, projection.clone())).id();
+        let background = app.world_mut().spawn((Camera3d::default(), crate::map::MatchEntity, crate::map::BackgroundCamera, projection)).id();
+        let mut params = CullParams::default();
+        params.raise_view_distance(10_000.0);
+        assert_eq!((params.cull, params.far), (10_000.0, DEFAULT_FAR));
+        params.raise_view_distance(25_000.0);
+        assert_eq!((params.cull, params.far, params.cineractive_far), (25_000.0, 25_000.0, CINERACTIVE_FAR_A2));
+        let mut script = ScriptView::default();
+        assert!(script.apply("A2.SetObjectCullingDistance", Some(3000.0)));
+        assert_eq!(params.with_script(&script).cull, 3000.0);
+        assert!(script.apply("A2.RestoreObjectCullingDistance", None));
+        assert_eq!(params.with_script(&script).cull, 25_000.0);
+        *app.world_mut().resource_mut::<CullParams>() = params;
+        app.update();
+        assert_eq!(far(&app, foreground), 25_000.0);
+        assert_eq!(far(&app, background), crate::map::SCENE_FAR);
+        *app.world_mut().resource_mut::<CullParams>() = CullParams::default();
+        app.update();
+        assert_eq!(far(&app, foreground), crate::map::SCENE_FAR);
     }
 
     #[test]

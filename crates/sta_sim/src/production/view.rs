@@ -163,7 +163,7 @@ impl Production {
                     orbit::slot(&p, deploy.at).heading
                 })
             } else {
-                (Fixed::ZERO, Fixed::ONE)
+                super::site::cardinal_heading(deploy.turns)
             };
             rows.insert(
                 builder,

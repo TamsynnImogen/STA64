@@ -6,7 +6,7 @@ use sta_content::{
     A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, FederationWeaponDef, Hardpoint, MapDef,
     MoveStats, Profile, SelfDestructBlast, ShieldDef, UnitDef, WeaponDef, WeaponKind,
 };
-use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
 use crate::event::SimEvent;
@@ -357,6 +357,36 @@ fn tractor_tows_only_a_disabled_target() {
         sim.units.get(target).unwrap().pos.x < before,
         "disabled target should be pulled toward caster"
     );
+    sim.step(&[cast(0, source, 3, Target::None)]);
+    assert!(!super::a1::a1_special_active(&sim.view(), source, 3));
+}
+
+#[test]
+fn a1_tractor_pulls_toward_the_tow_distance_in_three_dimensions() {
+    let mut sim = world(Profile::Sta1Classic);
+    let source = spawn(&mut sim, "source", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 120);
+    sim.units.get_mut(target).unwrap().pos.y = fixed(160);
+    let disable = Command {
+        player: PlayerId::SCRIPT,
+        seq: 0,
+        kind: CommandKind::Edit(Edit::Subsystem(target, Subsystem::Engines, false)),
+    };
+    sim.step(&[disable]);
+    let out = sim.step(&[cast(0, source, 3, Target::Entity(target))]);
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == source)));
+    let pos = sim.units.get(target).unwrap().pos;
+    let scale = Fixed::ONE - fixed(160) / fixed(200) / fixed(TICK_HZ as i32);
+    assert!((pos.x - fixed(120) * scale).abs() < Fixed::from_f64(0.001));
+    assert!((pos.y - fixed(160) * scale).abs() < Fixed::from_f64(0.001));
+
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]);
+        restored.step(&[]);
+        assert_eq!(sim.digest(), restored.digest());
+    }
+    assert!(sim.units.get(target).unwrap().pos.y < pos.y);
     sim.step(&[cast(0, source, 3, Target::None)]);
     assert!(!super::a1::a1_special_active(&sim.view(), source, 3));
 }

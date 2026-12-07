@@ -47,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{ContentDb, Warning};
 
 mod custom_eval;
+pub(crate) mod module_technology;
 pub use custom_eval::Expression as TechExpression;
 
 /// Lower-cased ODF stem: `"FBase.odf"` -> `"fbase"`.
@@ -179,6 +180,10 @@ pub trait TechState {
     fn race(&self) -> &str;
     /// Whether the player has an ally of this race.
     fn has_ally(&self, race: &str) -> bool;
+    /// A2FO MODULE counts completed instances of the exact ODF.
+    fn module_count(&self, odf: &str) -> u32 { self.count(odf) }
+    fn module_race(&self) -> &str { self.race() }
+    fn has_module_peer(&self, requirement: &TeamRequirement) -> bool { self.has_other_team(requirement) }
     /// Whether one live other team meets the full requirement.
     fn has_other_team(&self, requirement: &TeamRequirement) -> bool {
         requirement.ally && requirement.objects.is_empty()
@@ -282,6 +287,7 @@ pub struct TechTree {
     pub name: String,
     entries: BTreeMap<String, TechEntry>,
     caps: BTreeMap<String, CapacityList>,
+    module_technologies: BTreeMap<String, module_technology::ModuleTechnology>,
     files: Vec<String>,
     sources: BTreeMap<String, TtSource>,
 }
@@ -420,6 +426,22 @@ impl TechTree {
     /// Entries sorted by ODF stem.
     pub fn entries(&self) -> impl Iterator<Item = &TechEntry> {
         self.entries.values()
+    }
+
+    pub(crate) fn module_missing(&self, label: &str, db: &ContentDb, state: &dyn TechState) -> Option<String> {
+        self.module_technologies.get(label).map_or_else(|| Some(label.to_owned()), |gate| gate.missing(db, state, label))
+    }
+
+    pub(crate) fn has_module_technology(&self, label: &str) -> bool {
+        self.module_technologies.contains_key(label)
+    }
+
+    pub(crate) fn has_module_technologies(&self) -> bool {
+        !self.module_technologies.is_empty()
+    }
+
+    pub(crate) fn module_rules_text(&self, label: &str) -> Option<String> {
+        self.module_technologies.get(label).map(module_technology::ModuleTechnology::rules_text)
     }
 
     pub fn capacity_list(&self, name: &str) -> Option<&CapacityList> {
@@ -1069,6 +1091,9 @@ fn parse_xml(
     }
     for child in &root.children {
         match child.name.to_ascii_lowercase().as_str() {
+            "object" if child.attr("MODULE").is_some() => {
+                module_technology::ModuleTechnology::load(name, child, &mut tree.module_technologies, warnings);
+            }
             "object" => object(name, child, tree, warnings),
             "capacitylist" => capacity_list(name, child, tree, warnings),
             "include" => {

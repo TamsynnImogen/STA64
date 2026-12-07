@@ -4,18 +4,49 @@
 use sta_content::{ContentDb, Profile, def::BlackHoleDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
-use crate::Sim;
+use crate::{Sim, Unit};
 use crate::view::UnitFlags;
 use crate::world::{Entities, EntityKind, Fnv, Table};
 
-/// Extra velocity from a stock black hole, separate from propulsion.
-/// The ordinary movement model stores only the speed along the craft's heading.
+/// Velocity outside the heading and scalar speed stored by ordinary movement.
+/// Armada I carries that vector through coasting and black-hole acceleration.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BlackHoleDrift(Table<Vec3>);
 
 impl BlackHoleDrift {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.0.remove(id);
+    }
+
+    pub(crate) fn velocity(&self, unit: &Unit) -> Vec3 {
+        added(forward_velocity(unit), self.0.get(unit.id).copied().unwrap_or_default())
+    }
+
+    pub(crate) fn set_velocity(&mut self, unit: &mut Unit, velocity: Vec3) {
+        unit.speed = magnitude(velocity);
+        let extra = delta(forward_velocity(unit), velocity);
+        if extra == Vec3::ZERO {
+            self.remove(unit.id);
+        } else {
+            self.0.insert(unit.id, extra);
+        }
+    }
+
+    /// Armada I's unpowered hovercraft lose two speed units per second above
+    /// 0.1 speed. The position uses the velocity halfway through the step.
+    /// Both rules were read from the executable.
+    pub(crate) fn coast_a1(&mut self, unit: &mut Unit) {
+        let velocity = self.velocity(unit);
+        let speed = magnitude(velocity);
+        let hz = Fixed::from_int(TICK_HZ as i32);
+        let half_change = if speed >= Fixed::from_f64(0.1) {
+            scaled(velocity, Fixed::ONE / hz / speed)
+        } else {
+            Vec3::ZERO
+        };
+        let midpoint = delta(half_change, velocity);
+        unit.pos = added(unit.pos, scaled(midpoint, Fixed::ONE / hz));
+        self.set_velocity(unit, delta(half_change, midpoint));
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Vec3)> {
@@ -26,11 +57,21 @@ impl BlackHoleDrift {
         if rows.is_empty() {
             return Some(Self::default());
         }
-        db.filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))?;
+        let db = db.filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))?;
         if rows.iter().any(|(id, velocity)| {
             *velocity == Vec3::ZERO || units.get(*id).is_none_or(|unit| {
-                !matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
-                    || magnitude(*velocity) > unit.stats.max_speed * Fixed::from_int(2)
+                let mut speed = unit.stats.max_speed;
+                if db.profile() == Profile::Sta1Classic {
+                    // The stored vector is the difference between corrected velocity and
+                    // propulsion. It can outlast the scripted speeds that produced it.
+                    speed = speed.max(crate::warp_override::MAX_WARP)
+                        .max(crate::speed_override::MAX_OVERRIDE).max(unit.speed);
+                    if let Some(def) = db.unit(unit.def) {
+                        speed = speed.max(def.movement.max_speed).max(def.movement.warp_speed);
+                    }
+                }
+                let limit = Fixed::from_bits(speed.to_bits().saturating_mul(2));
+                !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || magnitude(*velocity) > limit
             })
         }) {
             return None;
@@ -51,6 +92,10 @@ impl BlackHoleDrift {
             }
         }
     }
+}
+
+fn forward_velocity(unit: &Unit) -> Vec3 {
+    Vec3 { x: unit.heading.0 * unit.speed, y: Fixed::ZERO, z: unit.heading.1 * unit.speed }
 }
 
 fn magnitude(delta: Vec3) -> Fixed {
@@ -74,8 +119,9 @@ fn scaled(v: Vec3, factor: Fixed) -> Vec3 {
     Vec3 { x: v.x * factor, y: v.y * factor, z: v.z * factor }
 }
 
-fn horizon_margin(event_radius: Fixed) -> Fixed {
-    event_radius * Fixed::from_f64(1.5)
+fn safety_radius(event_radius: Fixed, safety: Fixed) -> Fixed {
+    let radius = (i128::from(event_radius.to_bits()) * i128::from(safety.to_bits())) >> 32;
+    Fixed::from_bits(radius.clamp(0, 1i128 << 62) as i64)
 }
 
 pub(crate) struct GravityWells(Vec<(Vec3, Fixed)>, Vec<(Vec3, Fixed)>);
@@ -125,9 +171,10 @@ impl Sim {
         }
         let mut captures = Vec::new();
         let armada_one = db.profile() == Profile::Sta1Classic;
+        let safety = db.rules().a1_black_hole_pathing().safety;
         let hz = Fixed::from_int(TICK_HZ as i32);
         let dt = Fixed::ONE / hz;
-        let decay = if armada_one { Fixed::ONE } else { Fixed::ONE - crate::kinematics::DRIFT_DECAY / hz };
+        let decay = Fixed::ONE - crate::kinematics::DRIFT_DECAY / hz;
         for unit in self.units.iter_mut().filter(|unit| unit.kind == EntityKind::Craft
             || !armada_one && unit.kind == EntityKind::Station)
         {
@@ -139,9 +186,15 @@ impl Sim {
             let derelict = self.subsystems.get(id).is_some_and(|row| row.derelict);
             let engines_out = unit.flags.contains(UnitFlags::ENGINES_OFF) || self.specials.engines_held(id, self.clock);
             let dying = unit.flags.contains(UnitFlags::DYING);
+            let unpowered_a1_craft = engines_out || unit.is_unfinished();
+            let powered_a1_craft = armada_one && !unpowered_a1_craft && !derelict && !dying;
             let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL)
                 && (!armada_one || !unit.is_unfinished() && unit.hull[0] > Fixed::ZERO);
-            let coast = (engines_out || derelict || dying) && unit.stats.max_speed > Fixed::ZERO;
+            let pulled = unit.stats.max_speed > Fixed::ZERO && if armada_one {
+                unpowered_a1_craft && !self.specials.stasis(id, self.clock)
+            } else {
+                engines_out || derelict || dying
+            };
             // The Armada I black hole caps the corrected velocity at the craft's
             // live warp speed (read from the executable, static).
             let speed_limit = if armada_one && unit.stats.warp_speed > Fixed::ZERO {
@@ -149,24 +202,33 @@ impl Sim {
             } else {
                 unit.stats.max_speed
             };
-            let base = Vec3 { x: unit.heading.0 * unit.speed, y: Fixed::ZERO, z: unit.heading.1 * unit.speed };
+            let base = forward_velocity(unit);
             let mut extra = self.black_hole_drift.0.get(id).copied().unwrap_or_default();
+            let original = added(base, extra);
+            let mut velocity = original;
             let mut captured = false;
             for &(centre, hole) in wells {
                 let inward = delta(unit.pos, centre);
-                let horizontal = magnitude(Vec3 { y: Fixed::ZERO, ..inward });
-                let in_horizon = if armada_one {
-                    let hull = db.unit(unit.def).map_or(Fixed::ZERO, |d| d.radius);
-                    horizontal < horizon_margin(hole.event_radius) + hull
-                } else {
-                    horizontal <= hole.event_radius
-                };
-                if can_fall && hole.event_radius > Fixed::ZERO && in_horizon {
+                let planar = Vec3 { y: Fixed::ZERO, ..inward };
+                let horizontal = magnitude(planar);
+                // AreaEffectObject scans craft centres in XZ at the authored event radius.
+                if can_fall && hole.event_radius > Fixed::ZERO && horizontal <= hole.event_radius {
                     captures.push((id, unit.owner, centre));
                     captured = true;
                     break;
                 }
-                if !coast {
+                if powered_a1_craft && hole.event_radius > Fixed::ZERO && horizontal > Fixed::ZERO {
+                    // Powered craft are pushed horizontally to the wider shell
+                    // without changing their throttle (Armada I executable, static).
+                    let hull = db.unit(unit.def).map_or(Fixed::ZERO, |d| d.radius);
+                    let radius = safety_radius(hole.event_radius, safety);
+                    let shell = Fixed::from_bits(radius.to_bits().saturating_add(hull.to_bits()));
+                    if horizontal < shell {
+                        let direction = Vec3 { x: -planar.x / horizontal, y: Fixed::ZERO, z: -planar.z / horizontal };
+                        unit.pos = added(unit.pos, scaled(direction, shell - horizontal));
+                    }
+                }
+                if !pulled {
                     continue;
                 }
                 let distance = magnitude(inward);
@@ -178,17 +240,28 @@ impl Sim {
                 let acceleration = ((falloff * i128::from(hole.force.to_bits())) >> 32) / i128::from(TICK_HZ);
                 let step = Fixed::from_bits(i64::try_from(acceleration).unwrap_or(i64::MAX));
                 let direction = Vec3 { x: inward.x / distance, y: inward.y / distance, z: inward.z / distance };
-                extra = added(extra, scaled(direction, step));
+                let increment = scaled(direction, step);
+                if armada_one {
+                    velocity = limited_speed(added(velocity, increment), speed_limit);
+                } else {
+                    extra = added(extra, increment);
+                }
             }
-            if !coast || captured || extra == Vec3::ZERO {
+            if captured {
                 self.black_hole_drift.remove(id);
                 continue;
             }
-            let mut total = added(base, extra);
-            let speed = magnitude(total);
-            if speed > speed_limit {
-                total = scaled(total, speed_limit / speed);
+            if armada_one {
+                if velocity != original {
+                    self.black_hole_drift.set_velocity(unit, velocity);
+                }
+                continue;
             }
+            if !pulled || extra == Vec3::ZERO {
+                self.black_hole_drift.remove(id);
+                continue;
+            }
+            let total = limited_speed(added(base, extra), speed_limit);
             let induced = delta(base, total);
             unit.pos = added(unit.pos, scaled(induced, dt));
             let next = scaled(induced, decay);
@@ -203,14 +276,20 @@ impl Sim {
         }).collect()
     }
 
-    /// Only the planner steers clear of the event horizon. The widened area
-    /// in the stock planner is a safety margin around the native radius.
+    /// Route around the wider safety margin around the event horizon.
     pub(crate) fn black_hole_navigation(&self) -> impl Iterator<Item = crate::avoid::Obstacle> + '_ {
         self.content.as_deref().filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))
-            .into_iter().flat_map(|db| self.black_holes(db))
-            .filter(|(_, _, hole)| hole.event_radius > Fixed::ZERO)
-            .map(|(id, centre, hole)| crate::avoid::Obstacle {
-                solid: crate::spatial::Solid::Sphere { centre, radius: horizon_margin(hole.event_radius) },
+            .into_iter().flat_map(|db| {
+                let safety = if db.profile() == Profile::Sta1Classic {
+                    db.rules().a1_black_hole_pathing().safety
+                } else {
+                    Fixed::from_f64(1.5)
+                };
+                self.black_holes(db).map(move |(id, centre, hole)| (id, centre, safety_radius(hole.event_radius, safety)))
+            })
+            .filter(|(_, _, radius)| *radius > Fixed::ZERO)
+            .map(|(id, centre, radius)| crate::avoid::Obstacle {
+                solid: crate::spatial::Solid::Sphere { centre, radius },
                 source: Some(id),
                 station: false,
             })
@@ -240,4 +319,9 @@ impl Sim {
         }
         GravityWells(wells, planets)
     }
+}
+
+fn limited_speed(velocity: Vec3, limit: Fixed) -> Vec3 {
+    let speed = magnitude(velocity);
+    if speed > limit { scaled(velocity, limit / speed) } else { velocity }
 }

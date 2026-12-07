@@ -33,7 +33,8 @@
 //!   Never ends. The engine's explored-tile map is approximated by 500-unit
 //!   cells (the tile size was not read), its flee-when-attacked rule needs a
 //!   non-red alert (STA64 crafts are always red) and its warp at high
-//!   autonomy is not modelled.
+//!   autonomy is not modelled. Armada I uses the nearest reachable unexplored cell
+//!   from its owner's strategic grid and expands the search around the order's origin.
 //! - **Attack without a target** (`AttackAny`): take the best enemy in sensor
 //!   range, approach and fight it, take the next after it dies, and stop when
 //!   none is seen. Not an attack-move. Low autonomy's end state (the engine
@@ -49,7 +50,8 @@
 //! - **Armada I point attacks.** Both orders can fire on enemies within range
 //!   during approach. The direct order stops at regular weapon range, less an
 //!   approach buffer measured from the craft's surface. The AI order can use
-//!   special weapon range and searches for enemies at arrival (static).
+//!   special weapon range and searches for enemies at arrival. Both approach
+//!   at impulse once inside the corresponding weapon range (static).
 //! - **Warp move.** `GO_WARP` asks for warp when the goal is more than 800
 //!   (`cfgTOO_CLOSE_TO_WARP`) away and then is a plain move; STA64 warps like an
 //!   attack approach does (aligned, above 0.9 of impulse speed, out at the
@@ -66,6 +68,10 @@
 //!
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
+pub(crate) mod a1_scout;
+pub(crate) mod a1_special_attack;
+pub use a1_scout::A1Scout;
+use a1_special_attack::SpecialAttack;
 mod guard;
 pub use guard::can_guard;
 #[cfg(test)]
@@ -97,18 +103,25 @@ fn too_close_to_warp(sim: &Sim) -> Fixed {
 }
 
 /// Armada I's tactical approach includes the special weapon group (static executable).
-fn a1_tactical_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3) -> bool {
-    let Some(def) = db.unit(unit.def) else { return true };
+pub(crate) fn a1_attack_range(db: &sta_content::ContentDb, def: &sta_content::UnitDef, tactical: bool) -> Fixed {
     let regular = approach::attack_range(db, def).unwrap_or(Fixed::ZERO);
+    if !tactical {
+        return regular;
+    }
     let special = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
         .filter(|weapon| weapon.base.special == Some(true) || crate::specials::is_special(weapon))
         .map(|weapon| weapon.range).max().unwrap_or(Fixed::ZERO);
-    a1_point_distance(unit.pos, at, def.radius) <= regular.max(special) - Fixed::from_int(50)
+    regular.max(special)
+}
+
+fn a1_tactical_point_reached(db: &sta_content::ContentDb, unit: &Entity, at: Vec3) -> bool {
+    let Some(def) = db.unit(unit.def) else { return true };
+    a1_point_distance(unit.pos, at, def.radius) <= a1_attack_range(db, def, true) - Fixed::from_int(50)
 }
 
 fn a1_point_distance(from: Vec3, at: Vec3, radius: Fixed) -> Fixed {
-    let (x, y, z) = (at.x - from.x, at.y - from.y, at.z - from.z);
-    (x * x + y * y + z * z).sqrt() - radius
+    use crate::combat::ordnance_motion::{difference, length};
+    length(difference(at, from)) - radius
 }
 
 /// Scout cells and radius step.
@@ -130,43 +143,100 @@ pub enum Job {
     /// Armada I Stand Down, until another task replaces it.
     StandDown,
     TacticalAttackPoint { at: Vec3 },
+    /// The entity target is carried by the normal weapons attack row.
+    TacticalAttack,
+    A1Scout(A1Scout),
+}
+
+/// Active Armada I process modes queried by campaign scripts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum A1OrderMode {
+    Stop,
+    Attack,
+    TacticalAttack,
+    SpecialAttack,
+    Other,
+}
+
+impl Sim {
+    pub(crate) fn a1_order_modes(&self) -> Vec<(EntityId, A1OrderMode)> {
+        if !crate::group::a1::is_a1_profile(self.content.as_deref()) {
+            return Vec::new();
+        }
+        self.units.iter().filter_map(|unit| {
+            let id = unit.id;
+            if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
+                || unit.flags.contains(crate::view::UnitFlags::DYING)
+            {
+                return None;
+            }
+            if self.scripted.special_attacks.get(id).is_some() {
+                return Some((id, A1OrderMode::SpecialAttack));
+            }
+            let mode = match self.scripted.job(id) {
+                Some(Job::TacticalAttack | Job::TacticalAttackPoint { .. } | Job::AttackAny) => A1OrderMode::TacticalAttack,
+                Some(Job::AttackPoint { .. }) => A1OrderMode::Attack,
+                _ if self.weapons.attack_of(id).is_some() => A1OrderMode::Attack,
+                None if unit.target.is_none() && self.movement.course(id).is_none()
+                    && !self.economy.is_mining(id) && self.transports.target_of(id).is_none()
+                    && !self.production.is_deploying(id) && !self.production.is_welding(id)
+                    && !self.repairs.guided(id) && self.repairs.beam_of(id).is_none()
+                    && !self.wormhole_transit.in_transit(id) => A1OrderMode::Stop,
+                _ => A1OrderMode::Other,
+            };
+            Some((id, mode))
+        }).collect()
+    }
 }
 
 /// Every craft's scripted order, ascending id.
 #[derive(Debug, Clone, Default)]
 pub struct Scripted {
     rows: Table<Job>,
+    special_attacks: Table<SpecialAttack>,
 }
 
 impl Scripted {
     pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.special_attacks.is_empty()
     }
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
+        self.special_attacks.remove(id);
     }
     pub(crate) fn replace_actor(&mut self, old: EntityId, new: EntityId) {
         if let Some(job) = self.rows.remove(old) {
             self.rows.insert(new, job);
+        }
+        if let Some(process) = self.special_attacks.remove(old) {
+            self.special_attacks.insert(new, process);
         }
         for (_, job) in self.rows.iter_mut() {
             if let Job::Guard { ward } = job && *ward == old {
                 *ward = new;
             }
         }
+        for (_, process) in self.special_attacks.iter_mut() {
+            process.replace_target(old, new);
+        }
     }
     pub fn job(&self, id: EntityId) -> Option<&Job> {
         self.rows.get(id)
     }
     pub(crate) fn is_warp(&self, id: EntityId) -> bool {
-        matches!(self.rows.get(id), Some(Job::Warp))
+        !self.a1_special_detouring(id) && matches!(self.rows.get(id), Some(Job::Warp))
     }
     pub(crate) fn stand_down(&mut self, id: EntityId) {
         self.rows.insert(id, Job::StandDown);
     }
+    pub(crate) fn tactical_attack(&mut self, ids: &[EntityId]) {
+        for &id in ids {
+            self.rows.insert(id, Job::TacticalAttack);
+        }
+    }
     /// Craft whose current task suppresses autonomous fire.
     pub(crate) fn holding_fire(&self) -> Vec<EntityId> {
-        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::Scout { .. } | Job::StandDown).then_some(id)).collect()
+        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::Scout { .. } | Job::A1Scout(_) | Job::StandDown).then_some(id)).collect()
     }
     /// Direct point attacks supply the position separately from entity targets.
     pub(crate) fn attack_points(&self) -> Vec<(EntityId, Vec3)> {
@@ -192,12 +262,13 @@ impl Scripted {
             Job::Scout { radius, explored, .. } => {
                 *radius > Fixed::ZERO && *radius <= Fixed::from_int(1_000_000) && explored.windows(2).all(|w| w[0] < w[1])
             }
+            Job::A1Scout(job) => job.valid(),
             _ => true,
         };
         if !rows.iter().all(|(_, j)| sane(j)) {
             return None;
         }
-        Some(Scripted { rows: Table::from_rows(rows)? })
+        Some(Scripted { rows: Table::from_rows(rows)?, special_attacks: Table::default() })
     }
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("scripted-orders-v1");
@@ -244,12 +315,25 @@ impl Scripted {
                     h.u64(9);
                     v3(h, at);
                 }
+                Job::TacticalAttack => h.u64(10),
+                Job::A1Scout(job) => {
+                    h.u64(11);
+                    job.hash_into(h);
+                }
                 Job::Warp => h.u64(6),
                 Job::StandDown => h.u64(8),
                 Job::Guard { ward } => {
                     h.u64(7);
                     h.u64(ward.0 as u64);
                 }
+            }
+        }
+        if !self.special_attacks.is_empty() {
+            h.str("a1-special-attacks-v1");
+            h.u64(self.special_attacks.len() as u64);
+            for (id, process) in self.special_attacks.iter() {
+                h.u64(u64::from(id.0));
+                process.hash_into(h, v3);
             }
         }
     }
@@ -274,6 +358,7 @@ impl Sim {
                 continue;
             }
             if ramming { self.specials.cancel_fleet_ram(id); }
+            self.scripted.special_attacks.remove(id);
             if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
                 self.approach_warp.end(id);
             }
@@ -365,10 +450,16 @@ impl Sim {
                 }
             }
             Order::Scout { .. } => {
+                let native = self.a1_scout_supported();
                 for &id in &ids {
                     let start = self.unit(id).map_or(Vec3::ZERO, |u| u.pos);
                     self.set_target(id, None);
-                    self.scripted.rows.insert(id, Job::Scout { start, radius: Fixed::from_int(CELL), dest: None, explored: Vec::new(), cloaked: false });
+                    let order = if native {
+                        Job::A1Scout(A1Scout::new(start, self.clock))
+                    } else {
+                        Job::Scout { start, radius: Fixed::from_int(CELL), dest: None, explored: Vec::new(), cloaked: false }
+                    };
+                    self.scripted.rows.insert(id, order);
                 }
             }
             Order::AttackAny { .. } => {
@@ -526,10 +617,19 @@ impl Sim {
     /// advance patrols, end the orders that are done. Runs before the attack
     /// approach, so an attack set here steers in the same tick.
     pub(crate) fn step_scripted(&mut self) {
+        let native_scout = self.a1_scout_supported();
+        if native_scout {
+            self.mark_a1_exploration();
+        }
         if self.scripted.is_empty() {
             return;
         }
-        let ids: Vec<EntityId> = self.scripted.rows.iter().filter_map(|(id, job)| (!matches!(job, Job::StandDown)).then_some(id)).collect();
+        let mut ids: Vec<EntityId> = self.scripted.rows.iter().filter_map(|(id, job)| (!matches!(job, Job::StandDown)).then_some(id)).collect();
+        if !self.scripted.special_attacks.is_empty() {
+            ids.extend(self.scripted.special_attacks.iter().map(|(id, _)| id));
+            ids.sort_unstable();
+            ids.dedup();
+        }
         if ids.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
@@ -542,6 +642,10 @@ impl Sim {
                 self.scripted.remove(id);
                 continue;
             };
+            if self.scripted.special_attacks.get(id).is_some() {
+                self.step_a1_special_attack(&db, id);
+                continue;
+            }
             let Some(job) = self.scripted.rows.get(id).cloned() else { continue };
             let (pos, owner, has_target) = (u.pos, u.owner, u.target.is_some());
             let idle_course = self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
@@ -594,7 +698,9 @@ impl Sim {
                         }
                     }
                 }
-                Job::SearchAndDestroy | Job::AttackAny | Job::TacticalAttackPoint { .. } => {
+                Job::TacticalAttack if self.weapons.attack_of(id).and_then(|target| self.units.get(target))
+                    .is_some_and(|target| target.hull[1] > Fixed::ZERO && !target.flags.contains(crate::view::UnitFlags::DYING)) => {}
+                Job::SearchAndDestroy | Job::AttackAny | Job::TacticalAttackPoint { .. } | Job::TacticalAttack => {
                     let Some(def) = db.unit(u.def) else { continue };
                     let reach = def.sensor.max(approach::attack_range(&db, def).unwrap_or(Fixed::ZERO));
                     if !dip.is_seat(owner) {
@@ -607,7 +713,7 @@ impl Sim {
                     let pick = current.or_else(|| targeting::best(&db, u, reach, self.units.iter().filter(|t| ok(t))).map(|t| t.id));
                     match pick {
                         Some(t) => {
-                            if matches!(job, Job::TacticalAttackPoint { .. }) {
+                            if matches!(job, Job::TacticalAttackPoint { .. } | Job::TacticalAttack) {
                                 self.scripted.rows.insert(id, Job::AttackAny);
                             }
                             self.weapons.set_attack(id, t);
@@ -626,6 +732,10 @@ impl Sim {
                 Job::Guard { ward } => {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     self.step_guard(id, ward, &db, dip, seen);
+                }
+                Job::A1Scout(job) => {
+                    let job = self.step_a1_scout(id, pos, owner, has_target, job);
+                    self.scripted.rows.insert(id, Job::A1Scout(job));
                 }
                 Job::Scout { start, mut radius, dest, mut explored, cloaked } => {
                     if !cloaked && let Some(db) = self.content.clone() {
@@ -672,24 +782,36 @@ impl Sim {
         }
     }
 
-    /// Plans for the crafts flying to an attack point this tick (ascending id): at combat speed, on
-    /// content whose attack approach is capped at it from the start (`attack_combat_speed`). Measured on
-    /// stock Armada II: a destroyer ordered to attack open space flew there at its combat speed
-    /// without warping. INTERIM, not measured: a point beyond the warp distance is flown at combat
-    /// speed too.
+    /// Plans for craft flying to an attack point (ascending id). Armada I uses impulse once the
+    /// point is within weapon range. The `attack_combat_speed` rule caps the whole approach at
+    /// combat speed, as measured on stock Armada II for a point within the warp distance.
     pub(crate) fn attack_point_plans(&self) -> Vec<(EntityId, Plan)> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
-        if self.scripted.is_empty() || !db.features().attack_combat_speed {
+        let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
+        if self.scripted.is_empty() || !(armada_one || db.features().attack_combat_speed) {
             return Vec::new();
         }
         self.scripted
             .rows
             .iter()
-            .filter(|(_, j)| matches!(j, Job::AttackPoint { .. }))
-            .filter_map(|(id, _)| {
+            .filter_map(|(id, job)| {
+                let (at, tactical) = match job {
+                    Job::AttackPoint { at } => (*at, false),
+                    Job::TacticalAttackPoint { at } if armada_one => (*at, true),
+                    _ => return None,
+                };
                 let u = self.units.get(id)?;
+                if u.kind != EntityKind::Craft || u.target.is_none() {
+                    return None;
+                }
+                if armada_one {
+                    let def = db.unit(u.def)?;
+                    let range = a1_attack_range(db, def, tactical);
+                    let impulse = a1_point_distance(u.pos, at, def.radius) <= range;
+                    return impulse.then_some((id, Plan { a1_no_warp: true, ..Plan::default() }));
+                }
                 let combat = u.stats.combat_speed;
-                (u.target.is_some() && u.kind == EntityKind::Craft && combat > Fixed::ZERO).then_some((id, Plan { cap: Some(combat), ..Plan::default() }))
+                (combat > Fixed::ZERO).then_some((id, Plan { cap: Some(combat), ..Plan::default() }))
             })
             .collect()
     }

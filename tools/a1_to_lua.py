@@ -1073,6 +1073,24 @@ class A1Lifter(dsl.Lifter):
         except DecodeError as e:
             return self.undecoded(f, st, stmts, ntmp, plain, ret, str(e).split(" at 0x")[0])
         f.engine_calls[plain] = f.engine_calls.get(plain, 0) + 1
+        if plain in dsl.OUT_INT_PARAMS and params and params[-1] == "AAH":
+            lv = self.ref_lv(raw[-1], plain, a)
+            old = args[-1]
+            t = self.new_tmp(ntmp)
+            if lv[0] == "loc":
+                out = self.new_tmp(ntmp)
+                stmts.append(("set", out, old))
+                stmts.append(("set", t, ("callout", plain, args)))
+                stmts.append(("set", out, ("outval", out)))
+                self.slot_write(st, stmts, -lv[1] // 4, out)
+            else:
+                self.snap(st, stmts, dsl.reads_location(lv))
+                stmts.append(("set", t, ("callout", plain, args)))
+                stmts.append(("set", old, ("outval", old)))
+                st.mem.pop(lv, None)
+            self.clobber(st)
+            st.r["eax"] = t
+            return None
         call = ("call", plain, args)
         if ret == "X":
             stmts.append(("eval", call))

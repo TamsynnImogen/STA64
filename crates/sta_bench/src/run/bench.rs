@@ -1079,6 +1079,7 @@ impl Bench {
             digests.push((end, self.sim.digest()));
         }
         let replay = Replay {
+            recording_format: sta_sim::replay::FORMAT_VERSION,
             seam_rev: sta_sim::SEAM_REV,
             content_hash: r.setup.content.hash(),
             lineage: r.setup.content.lineage().to_owned(),

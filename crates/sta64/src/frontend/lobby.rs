@@ -64,7 +64,7 @@ use sta_net::proto::{
     SeatChoice, Start, TurnConfig, Welcome,
 };
 use sta_net::transport::{ClientOptions, CloseReason, ConnectError, NetControl, NetTransport, RefuseReason, RoomCode};
-use sta_sim::setup::{GameOptions, GameSetup};
+use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
 
 use crate::frontend::screens::stock::StockBox;
 use crate::ui::i18n::tr;
@@ -595,6 +595,9 @@ impl Session {
             my_choice: None,
         };
         if host {
+            if s.cfg.content.profile() == sta_content::Profile::Sta1Classic {
+                s.options.armada_one_diplomacy = Some(ArmadaOneDiplomacy::Alliances);
+            }
             s.host_race = s.race_for_slot(0);
             s.set_map_unchecked(0);
         }
@@ -1791,6 +1794,17 @@ pub fn on_buttons(
                 }
             }
             MpAct::ToggleDirectorsCut => {}
+            MpAct::ToggleDiplomacy if data.content.profile() == sta_content::Profile::Sta1Classic => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut options = s.view().options;
+                    options.armada_one_diplomacy = Some(match options.armada_one_diplomacy {
+                        Some(ArmadaOneDiplomacy::Alliances) => ArmadaOneDiplomacy::Teams,
+                        _ => ArmadaOneDiplomacy::Alliances,
+                    });
+                    s.set_options(options);
+                }
+            }
+            MpAct::ToggleDiplomacy => {}
             MpAct::ToggleWarp if sta_sim::setup::GameOptions::warp_offered(&data.content) => {
                 if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
                     let mut o = s.view().options;

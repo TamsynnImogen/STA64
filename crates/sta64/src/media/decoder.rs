@@ -65,7 +65,7 @@ impl Decoder {
     /// Start decoding `movie`. `audio` is its audio queue (track 0, resampled by
     /// the mixer); `sidecar` is audio from a file beside a silent movie, queued
     /// whole.
-    pub fn spawn(movie: Movie, audio: Option<PcmStream>, sidecar: Option<(u32, Arc<[[f32; 2]]>)>) -> Decoder {
+    pub fn spawn(movie: Movie, audio: Option<PcmStream>, sidecar: Option<(u32, Arc<[[f32; 2]]>)>, plays: i32) -> Decoder {
         let (tx, rx) = channel();
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
@@ -74,7 +74,7 @@ impl Decoder {
             .name("sta64-movie".into())
             .spawn(move || {
                 // A panic past `Movie`'s own guard (frame conversion) must end the movie, not hang it.
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(movie, tx, &s, audio, sidecar))).is_err() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(movie, tx, &s, audio, sidecar, plays))).is_err() {
                     if let Some(a) = &audio2 {
                         a.close();
                     }
@@ -132,17 +132,17 @@ impl Drop for Decoder {
     }
 }
 
-fn run(mut movie: Movie, tx: Sender<Msg>, shared: &Shared, audio: Option<PcmStream>, sidecar: Option<(u32, Arc<[[f32; 2]]>)>) {
+fn run(mut movie: Movie, tx: Sender<Msg>, shared: &Shared, audio: Option<PcmStream>, sidecar: Option<(u32, Arc<[[f32; 2]]>)>, mut plays: i32) {
     // A sidecar soundtrack is fed in as the sound plays, like decoded audio, so it neither
     // holds the throttle shut nor sits in the queue whole.
     let mut fed = 0usize;
-    let mut feed = |stream: &PcmStream, whole: bool| {
+    let feed = |stream: &PcmStream, fed: &mut usize, whole: bool| {
         if let Some((rate, frames)) = &sidecar {
             let chunk = (*rate as usize / 4).max(1);
-            while fed < frames.len() && (whole || stream.queued_secs() < 0.5) {
-                let end = (fed + chunk).min(frames.len());
-                stream.push(&frames[fed..end]);
-                fed = end;
+            while *fed < frames.len() && (whole || stream.queued_secs() < 0.5) {
+                let end = (*fed + chunk).min(frames.len());
+                stream.push(&frames[*fed..end]);
+                *fed = end;
                 if !whole {
                     break;
                 }
@@ -151,6 +151,8 @@ fn run(mut movie: Movie, tx: Sender<Msg>, shared: &Shared, audio: Option<PcmStre
     };
     let sidecar_on = sidecar.is_some();
     let mut last_pts = Duration::ZERO;
+    let mut offset = Duration::ZERO;
+    let mut pass_end = Duration::ZERO;
     let end = loop {
         // Wait while the player is far enough behind.
         loop {
@@ -171,30 +173,61 @@ fn run(mut movie: Movie, tx: Sender<Msg>, shared: &Shared, audio: Option<PcmStre
             break None;
         }
         if let Some(a) = &audio {
-            feed(a, false);
+            feed(a, &mut fed, false);
         }
         match movie.next_event() {
             Ok(Some(MediaEvent::Video(f))) => {
-                last_pts = f.pts;
-                let frame = Frame { pts: f.pts, width: f.width(), height: f.height(), rgba: f.to_rgba() };
+                pass_end = pass_end.max(f.pts.saturating_add(f.duration));
+                last_pts = offset.saturating_add(f.pts);
+                let frame = Frame { pts: last_pts, width: f.width(), height: f.height(), rgba: f.to_rgba() };
                 shared.queued.fetch_add(1, Ordering::AcqRel);
                 if tx.send(Msg::Frame(frame)).is_err() {
                     break None;
+                }
+                if plays == 0 {
+                    break Some(Msg::End);
                 }
             }
             Ok(Some(MediaEvent::Audio(c))) => {
                 // Track 0 only; a sidecar file stands in for a movie without sound.
                 if c.track == 0 && !sidecar_on && let Some(a) = &audio {
+                    if c.sample_rate > 0 {
+                        let length = Duration::from_secs_f64(c.frames() as f64 / f64::from(c.sample_rate));
+                        pass_end = pass_end.max(c.pts.saturating_add(length));
+                    }
                     a.push_interleaved(&c.samples, c.channels);
                 }
             }
-            Ok(None) => break Some(Msg::End),
+            Ok(None) => {
+                if plays == 0 || plays == 1 {
+                    break Some(Msg::End);
+                }
+                if pass_end.is_zero() {
+                    break Some(Msg::Failed("no media decoded in a movie pass".into()));
+                }
+                if let Err(err) = movie.seek(Duration::ZERO) {
+                    break Some(Msg::Failed(err.to_string()));
+                }
+                if let Some(a) = &audio {
+                    feed(a, &mut fed, true);
+                    fed = 0;
+                }
+                if let Some((rate, frames)) = &sidecar && *rate > 0 {
+                    let length = Duration::from_secs_f64(frames.len() as f64 / f64::from(*rate));
+                    pass_end = pass_end.max(length);
+                }
+                offset = offset.saturating_add(pass_end);
+                pass_end = Duration::ZERO;
+                if plays > 1 {
+                    plays -= 1;
+                }
+            }
             Err(e) => break Some(Msg::Failed(e.to_string())),
         }
     };
     match (&audio, end.is_some()) {
         (Some(a), true) => {
-            feed(a, true);
+            feed(a, &mut fed, true);
             a.close()
         }
         (Some(a), false) => a.cancel(),

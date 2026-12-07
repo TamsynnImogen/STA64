@@ -79,8 +79,12 @@ impl MediaSource for Fake {
         })))
     }
 
-    fn seek(&mut self, _to: Duration) -> sta_media::Result<Duration> {
-        Err(MediaError::Unsupported("fake".into()))
+    fn seek(&mut self, to: Duration) -> sta_media::Result<Duration> {
+        if !to.is_zero() {
+            return Err(MediaError::Unsupported("fake".into()));
+        }
+        self.step = 0;
+        Ok(Duration::ZERO)
     }
 }
 
@@ -125,7 +129,7 @@ fn app() -> (App, CallLog) {
 
 fn play(app: &mut App, name: &str, target: MovieTarget, skippable: bool) -> MovieId {
     let id = app.world_mut().resource_mut::<MovieIds>().next();
-    app.world_mut().write_message(PlayMovie { id, name: name.into(), target, skippable });
+    app.world_mut().write_message(PlayMovie { id, name: name.into(), target, skippable, plays: 1 });
     id
 }
 
@@ -350,6 +354,83 @@ fn mission_movie_events_play_and_report_done() {
     app.world_mut().write_message(ev(Presentation::StopMovie));
     run_until(&mut app, "stopped", |a| finished(a).len() == 3);
     assert_eq!(finished(&app)[2].2, MovieOutcome::Stopped);
+}
+
+#[test]
+fn bridge_movie_counts_passes_and_stop_then_play_keeps_the_new_clip() {
+    use sta_sim::SimEvent;
+    use sta_sim::present::Presentation;
+    let (mut app, _) = app();
+    let screen = panel(&mut app);
+    app.insert_resource(BridgeScreen { image: screen.clone() });
+    let event = |p| crate::sim_link::SimMsg(SimEvent::Present(p));
+    let clip = |name: &str, plays| event(Presentation::BridgeMovie { name: name.into(), plays });
+
+    app.world_mut().write_message(clip("10v", 2));
+    let mut pass_ends = 0;
+    let mut previous = 0;
+    run_until(&mut app, "two passes", |a| {
+        let movies = a.world().resource::<Movies>();
+        if movies.panel_busy() {
+            let img = a.world().resource::<Assets<Image>>().get(&screen).unwrap();
+            let red = img.data.as_ref().unwrap()[0];
+            if red < previous {
+                pass_ends += 1;
+            }
+            previous = red;
+        }
+        finished(a).len() == 1
+    });
+    assert_eq!(pass_ends, 1);
+    assert_eq!(finished(&app)[0].2, MovieOutcome::Completed);
+
+    app.world_mut().write_message(clip("10v", -1));
+    run_until(&mut app, "loop past two clip lengths", |a| {
+        a.world().resource::<Movies>().panels.iter().any(|p| p.clock >= Duration::from_secs(1))
+    });
+    assert_eq!(finished(&app).len(), 1);
+    app.world_mut().write_message(event(Presentation::StopBridgeMovie));
+    app.world_mut().write_message(clip("40v", 0));
+    run_until(&mut app, "first frame of the next movie", |a| {
+        a.world().resource::<Movies>().panels.iter().any(|p| p.name == "40v" && p.shown == 1)
+    });
+    let pixels = app.world().resource::<Assets<Image>>().get(&screen).unwrap().data.as_ref().unwrap();
+    assert_eq!(pixels[0], 0);
+    run_until(&mut app, "still completes", |a| finished(a).len() == 3);
+    let results: Vec<_> = finished(&app).into_iter().map(|(_, name, outcome)| (name, outcome)).collect();
+    assert_eq!(results, [
+        ("10v".into(), MovieOutcome::Completed),
+        ("10v".into(), MovieOutcome::Stopped),
+        ("40v".into(), MovieOutcome::Completed),
+    ]);
+}
+
+#[test]
+fn armada_one_cinematic_movies_use_the_hud_and_share_the_script_stop() {
+    use sta_sim::SimEvent;
+    use sta_sim::present::{Arg, Presentation};
+
+    let (mut app, _) = app();
+    let bridge = panel(&mut app);
+    let hud = panel(&mut app);
+    app.insert_resource(BridgeScreen { image: bridge.clone() });
+    app.insert_resource(PanelScreen { image: hud.clone(), kind: PanelKind::Cinematic });
+    let send = |app: &mut App, p| app.world_mut().write_message(crate::sim_link::SimMsg(SimEvent::Present(p)));
+    let clip = || Presentation::Call { name: "A1.PlayCinematicMovie".into(), args: vec![Arg::Text("20v".into()), Arg::Int(-1)] };
+    send(&mut app, clip());
+    run_until(&mut app, "HUD clip plays", |app| app.world().resource::<Movies>().panels.iter().any(|p| p.shown > 1));
+    let images = app.world().resource::<Assets<Image>>();
+    assert_eq!(images.get(&hud).unwrap().width(), 4);
+    assert_eq!(images.get(&bridge).unwrap().width(), 1);
+    send(&mut app, Presentation::StopBridgeMovie);
+    run_until(&mut app, "HUD clip stops", |app| finished(app).len() == 1);
+    assert_eq!(finished(&app)[0].2, MovieOutcome::Stopped);
+
+    app.world_mut().remove_resource::<PanelScreen>();
+    send(&mut app, clip());
+    run_until(&mut app, "absent HUD reports completion", |app| finished(app).len() == 2);
+    assert!(matches!(finished(&app)[1].2, MovieOutcome::Failed(_)));
+    assert!(!app.world().resource::<Movies>().busy());
 }
 
 #[test]

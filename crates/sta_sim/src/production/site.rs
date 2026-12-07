@@ -85,6 +85,61 @@ pub fn obstacle_radius(db: &ContentDb, def: ContentKey) -> Fixed {
     }
 }
 
+pub const FORWARD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
+
+pub fn cardinal_heading(turns: u8) -> (Fixed, Fixed) {
+    match turns {
+        1 => (Fixed::ONE, Fixed::ZERO),
+        2 => (Fixed::ZERO, -Fixed::ONE),
+        3 => (-Fixed::ONE, Fixed::ZERO),
+        _ => FORWARD,
+    }
+}
+
+/// The ordinary rig path owns the station's pose. Orbital structures retain their planet bearing.
+pub fn can_rotate(db: &ContentDb, builder: ContentKey, product: ContentKey) -> bool {
+    db.unit(builder).zip(db.unit(product)).is_some_and(|(builder, product)| {
+        (db.rules().a2fo_station_rotation() || db.unit_features(product).station_rotation)
+            && crate::world::EntityKind::build_requires_site(builder, product)
+            && !builder.is_evolver()
+            && crate::world::EntityKind::of_def(product) == crate::world::EntityKind::Station
+            && !super::orbit::is_orbital(product)
+    })
+}
+
+/// Station bounds rotate around the model origin, including asymmetric margins.
+pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
+    let unit = db.unit(def)?;
+    if !db.rules().a2fo_station_rotation() || crate::world::EntityKind::of_def(unit) != crate::world::EntityKind::Station
+        || super::orbit::is_orbital(unit)
+    {
+        return None;
+    }
+    let bounds = unit.repair_bounds?;
+    let scaled = |p| sta_content::repair_geometry::scale_position(p, unit.scale);
+    let min = scaled(bounds.min);
+    let max = scaled(bounds.max);
+    let [west, south, east, north] = unit.station_placement_margins();
+    let add = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()));
+    let subtract = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_sub(b.to_bits()));
+    let neg = |a: Fixed| subtract(Fixed::ZERO, a);
+    let (x0, z0, x1, z1) = (subtract(min.x, west), subtract(min.z, south), add(max.x, east), add(max.z, north));
+    if x0 >= x1 || z0 >= z1 {
+        return None;
+    }
+    let (x0, z0, x1, z1) = match (0..4).find(|&turns| cardinal_heading(turns) == heading)? {
+        1 => (z0, neg(x1), z1, neg(x0)),
+        2 => (neg(x1), neg(z1), neg(x0), neg(z0)),
+        3 => (neg(z1), x0, neg(z0), x1),
+        _ => (x0, z0, x1, z1),
+    };
+    Some(Bounds { min: (add(at.x, x0), add(at.z, z0)), max: (add(at.x, x1), add(at.z, z1)) })
+}
+
+pub fn placement_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Bounds {
+    oriented_station_bounds(db, def, at, heading).unwrap_or_else(|| unit_bounds(db, def, at))
+}
+
 pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
     let r = obstacle_radius(db, def);
     Bounds::centered(at, r, r)
@@ -92,11 +147,15 @@ pub fn unit_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Bounds {
 
 /// A station may omit its permanent footprint. Other map bodies still have physical extent.
 pub fn obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3) -> Option<Bounds> {
+    oriented_obstacle_bounds(db, def, at, FORWARD)
+}
+
+pub fn oriented_obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let unit = db.unit(def)?;
     if unit.fleet_policy.no_footprint && crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Station {
         return None;
     }
-    Some(unit_bounds(db, def, at))
+    Some(placement_bounds(db, def, at, heading))
 }
 
 pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {

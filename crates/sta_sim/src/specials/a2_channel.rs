@@ -2,7 +2,7 @@
 //! visual event; this path advances only the live transfer/boarding effect.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, ContentDb};
+use sta_content::{A2Effect, ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
 use super::{add_capped, target_ok, weapon_at_with};
@@ -175,6 +175,23 @@ impl Sim {
             A2Effect::TractorBeam(tow_distance) => {
                 if !self.tractor_target_disabled(db, w, &source, channel.target) {
                     return false;
+                }
+                if db.profile() == Profile::Sta1Classic {
+                    // The original sets a three-dimensional tow velocity equal to the distance
+                    // beyond targetRange per second (read from the executable, static).
+                    use crate::combat::ordnance_motion::{difference, length, travel};
+                    let toward = difference(source.pos, target.pos);
+                    let distance = length(toward);
+                    if distance > tow_distance && let Some(u) = self.units.get_mut(target.id) {
+                        let pull = travel(toward, (Fixed::ONE - tow_distance / distance) / per_tick);
+                        u.pos.x = u.pos.x + pull.x;
+                        u.pos.y = u.pos.y + pull.y;
+                        u.pos.z = u.pos.z + pull.z;
+                        // The tow now supplies the motion. The scalar impulse speed cannot
+                        // represent its direction, and would otherwise add a second coast.
+                        u.speed = Fixed::ZERO;
+                    }
+                    return true;
                 }
                 let (ahead, distance) = crate::combat::weapons::flat(target.pos, source.pos);
                 let clearance = self.body_radius(source.def) + self.body_radius(target.def);

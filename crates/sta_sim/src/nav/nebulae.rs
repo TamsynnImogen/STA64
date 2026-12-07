@@ -1,4 +1,4 @@
-//! The map's nebulae as the planner sees them, kept from tick to tick while the content and
+//! The map's nebulae and Armada I asteroid footprints, kept from tick to tick while the content and
 //! the regions they come from stay the same (a memo in [`Cache`](super::Cache), outside the
 //! digest and snapshots), with buckets that let the per-unit tests skip far nebulae.
 //!
@@ -21,8 +21,8 @@ pub(crate) struct NebulaPlan {
     /// Held so that its address, which identifies it, cannot be reused by other content.
     content: Option<Arc<ContentDb>>,
     regions: Vec<Region>,
-    pub(super) nebulae: Vec<Nebula>,
-    /// The nebulae's hazards, in order.
+    nebulae: Vec<Nebula>,
+    /// The nebula hazards followed by asteroid planner footprints.
     pub(super) hazards: Arc<[Hazard]>,
     /// The extent of `hazards` (none without any).
     pub(super) extent: Option<Extent>,
@@ -31,20 +31,24 @@ pub(crate) struct NebulaPlan {
 }
 
 impl NebulaPlan {
-    pub(super) fn new(content: Option<Arc<ContentDb>>, regions: &[Region], nebulae: Vec<Nebula>) -> NebulaPlan {
-        let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).collect();
+    pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, nebulae: Vec<Nebula>, asteroids: Vec<Hazard>) -> NebulaPlan {
+        let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).chain(asteroids).collect();
         let extent = hazards.iter().map(hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let buckets = Buckets::new(&nebulae);
-        NebulaPlan { content, regions: regions.to_vec(), nebulae, hazards, extent, buckets }
+        NebulaPlan { content, regions: regions.cloned().collect(), nebulae, hazards, extent, buckets }
     }
 
-    pub(super) fn holds(&self, content: Option<&Arc<ContentDb>>, regions: &[Region]) -> bool {
+    pub(super) fn holds<'a>(&self, content: Option<&Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>) -> bool {
         let same = match (&self.content, content) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        same && self.regions == regions
+        same && self.regions.iter().eq(regions)
+    }
+
+    fn asteroids(&self) -> &[Hazard] {
+        &self.hazards[self.nebulae.len()..]
     }
 
     /// Whether the leg `p`-`goal` of a craft of `body` passes, within its contact distance, a
@@ -52,6 +56,14 @@ impl NebulaPlan {
     /// `goal`. The nebulae the goal lies in are flown into; every other hazard is planned round,
     /// whatever its cost against theirs (#1502).
     pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, floor: u32) -> bool {
+        if self.asteroids().iter().any(|h| {
+            (h.cost == BLOCKED || h.cost > floor && !inside(goal, &h.shape)) && {
+                let (centre, radius) = circle(&h.shape);
+                segment_near(p, goal, centre, radius)
+            }
+        }) {
+            return true;
+        }
         let test = |n: &Nebula| {
             hazard(n, floor) && !inside(goal, &n.core) && {
                 let (c, r) = circle(&n.core);
@@ -73,6 +85,7 @@ impl NebulaPlan {
     /// extent does not hold `anchor`.
     pub(super) fn keeps_out(&self, p: Vec3, anchor: Vec3, floor: u32) -> bool {
         self.nebulae.iter().any(|n| hazard(n, floor) && inside(p, &n.hazard.shape) && !inside(anchor, &n.core))
+            || self.asteroids().iter().any(|h| (h.cost == BLOCKED || h.cost > floor) && inside(p, &h.shape) && !inside(anchor, &h.shape))
     }
 }
 
@@ -228,7 +241,7 @@ mod tests {
                 Nebula { hazard: Hazard { shape, cost }, core }
             })
             .collect();
-        NebulaPlan::new(None, &[], nebulae)
+        NebulaPlan::new(None, std::iter::empty(), nebulae, Vec::new())
     }
 
     #[test]

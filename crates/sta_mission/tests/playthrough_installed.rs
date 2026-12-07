@@ -14,7 +14,7 @@ mod support;
 use std::path::Path;
 use std::sync::Arc;
 
-use sta_mission::campaign::{CampaignBook, VfsHost};
+use sta_mission::campaign::{CampaignBook, MissionHost, VfsHost};
 use sta_mission::playthrough::{Config, Playthrough, play};
 
 /// The install with `conv` mounted over it: its book and host.
@@ -51,6 +51,25 @@ fn dump(p: &Playthrough) -> String {
         .map(|e| format!("{:8.1} {:<12} {}", e.secs(), e.kind, e.what.lines().next().unwrap_or("")))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn a1_headless_campaign_applies_the_maps_technology_tree() {
+    let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
+        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        return;
+    };
+    let vfs = sta_vfs::Vfs::mount_install(Path::new(&install), None).expect("mount install");
+    let book = CampaignBook::load_vfs(&vfs);
+    let host = VfsHost::load(Arc::new(vfs)).expect("installed content");
+    let (campaign, mission) = book.campaigns.iter().find_map(|campaign| {
+        campaign.missions.iter().find(|m| m.stem().eq_ignore_ascii_case("kling4")).map(|mission| (campaign, mission))
+    }).expect("Klingon campaign mission");
+    let (expected, _) = host.content.with_named_map_tech_tree(&host.vfs, mission.stem());
+    let expected = expected.expect("mission has a separate technology tree");
+    let setup = host.game_setup(campaign, mission, 1).expect("mission setup");
+    assert_ne!(host.content.hash(), expected.hash());
+    assert_eq!(setup.content.hash(), expected.hash());
 }
 
 /// An Armada I campaign mission played to a win by its plan: the briefings come in their order,

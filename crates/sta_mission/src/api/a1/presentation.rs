@@ -12,10 +12,11 @@
 //! The scene calls are `Presentation::Call` `A1.PreLoadBridgeScene` /
 //! `A1.SetBridgeSceneRace` with `[Int type, Text race]` and
 //! `A1.ShowBridgeScene` / `A1.ShowBridgeOnScreen` with `[Bool]`, for the
-//! bridge display (MED-03 and UI) to consume. Movies use the typed events:
-//! `PlayBridgeMovie(name, flag)` is `Presentation::Movie { in_panel: true,
-//! skippable: true }`, `StopMovie` is `Presentation::StopMovie`. The flag is
-//! validated and dropped (meaning not measured).
+//! bridge display (MED-03 and UI) to consume. `PlayBridgeMovie` and
+//! `PlayCinematicMovie` cover the bridge screen and the HUD panel. They
+//! share one active movie and use the requested play count. The count falls
+//! at the end of each pass and closes the movie on zero. A count of zero
+//! closes it after rendering the first frame (read from the executable, static).
 //!
 //! # Completion
 //!
@@ -142,44 +143,61 @@ fn plain_call(lua: &Lua, env: &Env, name: &'static str, specs: &'static [&'stati
     })
 }
 
+fn play_movie(lua: &Lua, env: &Env, call: &'static str, bridge: bool) -> mlua::Result<Function> {
+    def(lua, env, call, &["si"], move |_, e, _, a| {
+        let name = a[0].text();
+        if name.is_empty() {
+            return Err(mlua::Error::runtime(format!("A1.{call} requires a movie name")));
+        }
+        let legacy = bridge && e.ctx.borrow().legacy_bridge_movies;
+        if !legacy && e.st.borrow().movie_plays.is_some() {
+            return Ok(Value::Nil);
+        }
+        let plays = if legacy { 1 } else { a[1].int() as i32 };
+        if legacy {
+            e.present(call, Presentation::Movie { name: name.to_owned(), in_panel: true, skippable: true })?;
+        } else if bridge {
+            e.present(call, Presentation::BridgeMovie { name: name.to_owned(), plays })?;
+        } else {
+            e.call(call, vec![Arg::Text(name.to_owned()), Arg::Int(i64::from(plays))])?;
+        }
+        let tick = e.ctx.borrow().view.tick;
+        let mut st = e.st.borrow_mut();
+        st.movie_plays = Some(plays);
+        st.started.retain(|s| s.0 != "movie");
+        st.started.push(("movie", 0, name.to_owned(), tick));
+        Ok(Value::Nil)
+    })
+}
+
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
     // Bridge scenes and movies.
     table.set("PreLoadBridgeScene", bridge_race(lua, env, "PreLoadBridgeScene")?)?;
     table.set("SetBridgeSceneRace", bridge_race(lua, env, "SetBridgeSceneRace")?)?;
     table.set("ShowBridgeScene", flag_call(lua, env, "ShowBridgeScene")?)?;
     table.set("ShowBridgeOnScreen", flag_call(lua, env, "ShowBridgeOnScreen")?)?;
-    table.set("PlayBridgeMovie", def(lua, env, "PlayBridgeMovie", &["si"], |_, e, _, a| {
-        let name = a[0].text();
-        if name.is_empty() {
-            return Err(mlua::Error::runtime("A1.PlayBridgeMovie requires a movie name"));
-        }
-        e.present("PlayBridgeMovie", Presentation::Movie { name: name.to_owned(), in_panel: true, skippable: true })?;
-        let tick = e.ctx.borrow().view.tick;
-        let mut st = e.st.borrow_mut();
-        st.movie_playing = true;
-        st.started.retain(|s| s.0 != "movie");
-        st.started.push(("movie", 0, name.to_owned(), tick));
-        Ok(Value::Nil)
-    })?)?;
+    table.set("PlayBridgeMovie", play_movie(lua, env, "PlayBridgeMovie", true)?)?;
+    table.set("PlayCinematicMovie", play_movie(lua, env, "PlayCinematicMovie", false)?)?;
     table.set("StopMovie", def(lua, env, "StopMovie", &[""], |_, e, _, _| {
-        e.present("StopMovie", Presentation::StopMovie)?;
+        let stop = if e.ctx.borrow().legacy_bridge_movies { Presentation::StopMovie } else { Presentation::StopBridgeMovie };
+        e.present("StopMovie", stop)?;
         let mut st = e.st.borrow_mut();
-        st.movie_playing = false;
+        st.movie_plays = None;
         st.started.retain(|s| s.0 != "movie");
         Ok(Value::Nil)
     })?)?;
     table.set("IsMoviePlaying", def(lua, env, "IsMoviePlaying", &[""], |_, e, _, _| {
-        Ok(Value::Boolean(e.st.borrow().movie_playing))
+        Ok(Value::Boolean(e.st.borrow().movie_plays.is_some()))
     })?)?;
     // Host-side completion reports (not DLL calls). `HostPending()` lists what a
     // host must still report, `{kind, id, name, tick}` oldest first: sounds not
     // yet done or stopped and a movie still playing (as `A2.HostPending`).
     table.set("HostPending", def(lua, env, "HostPending", &[""], |lua, e, _, _| {
         let mut st = e.st.borrow_mut();
-        let (sounds, movie) = (st.sounds_active.clone(), st.movie_playing);
+        let (sounds, movie) = (st.sounds_active.clone(), st.movie_plays);
         st.started.retain(|s| match s.0 {
             "sound" => u32::try_from(s.1).is_ok_and(|id| sounds.contains(&id)),
-            _ => movie,
+            _ => movie.is_some(),
         });
         let out = lua.create_table()?;
         for (i, (kind, id, name, tick)) in st.started.iter().enumerate() {
@@ -188,13 +206,16 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             row.set("id", *id)?;
             row.set("name", name.as_str())?;
             row.set("tick", *tick)?;
+            if *kind == "movie" {
+                row.set("plays", movie)?;
+            }
             out.set(i + 1, row)?;
         }
         Ok(Value::Table(out))
     })?)?;
     table.set("MovieDone", def(lua, env, "MovieDone", &[""], |_, e, _, _| {
         let mut st = e.st.borrow_mut();
-        st.movie_playing = false;
+        st.movie_plays = None;
         st.started.retain(|s| s.0 != "movie");
         Ok(Value::Nil)
     })?)?;

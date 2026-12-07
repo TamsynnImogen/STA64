@@ -221,6 +221,7 @@ fn suspend_clears_transient_input_and_widgets_but_keeps_committed_commands() {
     {
         let mut hud = app.world_mut().resource_mut::<HudState>();
         hud.placing = Some(Armed {
+            turns: 0,
             builder: actor,
             what: sta_sim::ContentKey(1),
             odf: "fx_station".into(),

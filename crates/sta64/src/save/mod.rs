@@ -604,8 +604,7 @@ fn prepare(input: Preparation, extra: Option<&ExtraControllers>, keep_going: imp
     let Preparation { loaded, setup, record, left_out, launch } = input;
     let (sim, controllers, mission) = if let Some(launch) = &launch {
         let initial = sta_sim::Sim::from_setup(&setup);
-        let handle = launch.attach(&setup, &initial)?;
-        let sim = handle.catch_up(initial, &loaded, keep_going)?;
+        let (sim, handle) = launch.restore(&setup, initial, &loaded, keep_going)?;
         if launch.identity(&handle) != loaded.header.mission {
             return Err("the mission's script or one of its dependencies changed".into());
         }

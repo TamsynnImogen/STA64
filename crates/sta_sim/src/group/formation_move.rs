@@ -110,10 +110,11 @@ impl Sim {
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
         }
-        let keep_out = self.nebula_keep_out();
+        let keep_out = self.formation_keep_out();
         let mut steered = Vec::new();
         let rules = self.group_rules();
-        let is_a1 = is_a1_profile(self.content.as_deref());
+        let content = self.content.as_deref();
+        let is_a1 = is_a1_profile(content);
         let far_limit = rules.stuck_far_seconds.saturating_mul(TICK_HZ).max(1);
         let near_limit = rules.stuck_near_seconds.saturating_mul(TICK_HZ).max(1);
         let arrive_floor = crate::kinematics::arrive_distance();
@@ -152,9 +153,12 @@ impl Sim {
                     y: leader_anchor.y + rot.y,
                     z: leader_anchor.z + rot.z,
                 };
-                let slot_point = match &keep_out {
-                    Some(k) if in_transit && k.keeps_out(slot_point, leader_anchor) => leader_anchor,
-                    _ => slot_point,
+                let slot_point = if let Some(k) = &keep_out && in_transit {
+                    let hull = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
+                    let point = if k.keeps_out(slot_point, leader_anchor) { leader_anchor } else { slot_point };
+                    k.clear_black_holes(point, leader_anchor, hull)
+                } else {
+                    slot_point
                 };
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
@@ -211,7 +215,7 @@ impl Sim {
                 }
             }
         }
-        if keep_out.is_none() {
+        if keep_out.is_none() && !is_a1 {
             return Vec::new();
         }
         steered.sort_unstable();

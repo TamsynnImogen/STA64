@@ -76,6 +76,10 @@ impl StartEffects {
         self.rows.insert(at, row);
     }
 
+    fn expire(&mut self, id: EntityId, at: Tick) {
+        self.add(Row { at, id, act: Act::Expire });
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -146,8 +150,10 @@ impl Sim {
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
         let kind = self.owner_kind(u.owner);
-        if def.hidden && let Some(life) = def.life {
-            self.start_effects.add(Row { at: self.clock + life, id, act: Act::Expire });
+        if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
+            self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
+        } else if def.hidden && let Some(life) = def.life {
+            self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
             if let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.replace.as_ref()).filter(|r| {
@@ -155,6 +161,18 @@ impl Sim {
                     || (r.required_officers.is_none() && (def.hidden || kind == Owner::Ai)))
             }) {
                 self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
+            }
+        }
+    }
+
+    /// Earlier snapshots did not track the age of a visible Utritium Ball.
+    /// Start its authored lifetime at the restored clock when no timer exists.
+    pub(crate) fn restore_area_hazard_lifetimes(&mut self) {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return };
+        for unit in self.units.iter() {
+            let Some(def) = db.unit(unit.def).filter(|def| crate::combat::a1_area_cannon::is_area_hazard(db, def)) else { continue };
+            if !self.start_effects.rows.iter().any(|row| row.id == unit.id && row.act == Act::Expire) {
+                self.start_effects.expire(unit.id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
             }
         }
     }
@@ -272,6 +290,7 @@ pub fn unsupported(db: &ContentDb, key: sta_core::ContentKey) -> Vec<String> {
                         }
                     }
                 }
+                None if w.a1_area_cannon.is_some() && crate::combat::a1_area_cannon::is_area_hazard(db, def) => {}
                 None if def.class.0 == "u_ball_obj" || def.hidden => {
                     out.push(format!("{}: {} weapon (class {}) is not simulated", def.odf, w.odf, w.class.0));
                 }

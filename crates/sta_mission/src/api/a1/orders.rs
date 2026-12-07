@@ -8,6 +8,7 @@
 use mlua::{Lua, Table, Value};
 use sta_core::{EntityId, PlayerId};
 use sta_sim::command::{CommandKind, Order};
+use sta_sim::orders::A1OrderMode;
 
 use super::{A, Env, def};
 
@@ -19,9 +20,6 @@ fn send(e: &Env, name: &str, id: EntityId, make: impl FnOnce(Vec<EntityId>) -> O
         Err(mlua::Error::runtime(format!("A1.{name}: object {} has no player owner or the order could not be queued", id.0)))
     }
 }
-
-/// How long after its last shot a unit counts as in attack mode (not measured).
-const ATTACK_MODE_SECONDS: u32 = 3;
 
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     // `Goto(unit, path, int)` moves along the path's points in order;
@@ -97,7 +95,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         let id = a[0].id();
         let Some(owner) = e.ctx.borrow().alive(id).map(|unit| unit.owner) else { return Ok(Value::Nil) };
         let make = |units| match ov {
-            0 => Order::Attack { units, target: a[1].id() },
+            0 => Order::TacticalAttack { units, target: a[1].id() },
             1 => Order::AttackAny { units },
             _ => {
                 let A::Vec(at) = a[1] else { unreachable!("vector overload") };
@@ -163,9 +161,12 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Nil)
     })?)?;
 
-    // Queries over order state the view does not carry.
-    table.set("InStopMode", no_order_state(lua, env, "InStopMode")?)?;
-    table.set("OutOfSpecialAttackMode", no_order_state(lua, env, "OutOfSpecialAttackMode")?)?;
+    table.set("InStopMode", def(lua, env, "InStopMode", &["h"], |_, e, _, a| {
+        Ok(Value::Boolean(order_mode(e, a[0].id()) == Some(A1OrderMode::Stop)))
+    })?)?;
+    table.set("OutOfSpecialAttackMode", def(lua, env, "OutOfSpecialAttackMode", &["h"], |_, e, _, a| {
+        Ok(Value::Boolean(order_mode(e, a[0].id()).is_some_and(|mode| mode != A1OrderMode::SpecialAttack)))
+    })?)?;
     // `InQueue(unit)`: the craft stands in a queue (queue stage above zero; read from the
     // executable, static), which flying under orders never sets (measured). For a wormhole the
     // stage lasts from joining the gate's entry queue to the end of the exit flight (measured):
@@ -174,13 +175,9 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         let id = e.unit("InQueue", a[0].id())?.id;
         Ok(Value::Boolean(e.ctx.borrow().view.transit(id).is_some()))
     })?)?;
-    // `InAttackMode(unit)`: the unit fired a weapon within the last
-    // `ATTACK_MODE_SECONDS` of game clock (stock missions ask it before ordering an idle patrol to engage).
+    // The native query tests the attack process, including an approach before the first shot.
     table.set("InAttackMode", def(lua, env, "InAttackMode", &["h"], |_, e, _, a| {
-        let id = e.unit("InAttackMode", a[0].id())?.id;
-        let c = e.ctx.borrow();
-        let within = u64::from(ATTACK_MODE_SECONDS * sta_core::TICK_HZ);
-        Ok(Value::Boolean(c.last_fired.get(&id).is_some_and(|t| c.view.clock.saturating_sub(*t) <= within)))
+        Ok(Value::Boolean(matches!(order_mode(e, a[0].id()), Some(A1OrderMode::Attack | A1OrderMode::TacticalAttack))))
     })?)?;
     // Ally attack counters (LUA-32): the sim's `[team][byTeam]` order counts.
     table.set("GetAllyShipAttacks", def(lua, env, "GetAllyShipAttacks", &["ii"], |_, e, _, a| {
@@ -192,9 +189,9 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     Ok(())
 }
 
-fn no_order_state(lua: &Lua, env: &Env, name: &'static str) -> mlua::Result<mlua::Function> {
-    def(lua, env, name, &["h"], move |_, e, _, a| {
-        e.unit(name, a[0].id())?;
-        Err(e.no_data(name, "the world view carries no order state"))
-    })
+fn order_mode(env: &Env, id: EntityId) -> Option<A1OrderMode> {
+    let context = env.ctx.borrow();
+    let unit = context.alive(id)?;
+    let modes = &context.view.attrs.a1_order_modes;
+    modes.binary_search_by_key(&unit.id, |row| row.0).ok().map(|i| modes[i].1)
 }

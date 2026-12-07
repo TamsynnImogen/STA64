@@ -58,15 +58,15 @@ impl SectionDigests {
 
 /// Fails to compile when `Entity` gains a field: give it a section below.
 fn _every_entity_field_has_a_section(e: &Entity) {
-    let Entity { id: _, kind: _, mobile_station: _, def: _, owner: _, pos: _, heading: _, speed: _, omega: _, target: _, stats: _, hull: _, shields: _, crew: _, flags: _, progress: _ } = e;
+    let Entity { id: _, kind: _, mobile_station: _, def: _, owner: _, pos: _, heading: _, speed: _, omega: _, a1_flight: _, target: _, stats: _, hull: _, shields: _, crew: _, flags: _, progress: _ } = e;
 }
 
 /// Fails to compile when `Sim` gains a field: decide its section (or that it is
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _,
-        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, ship_upgrades: _, economy: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _, a1_hero_flags: _,
+        bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, ship_upgrades: _, economy: _,
         production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
 }
@@ -137,6 +137,7 @@ impl Sim {
             mode.hash_into(&mut h);
         }
         self.hash_match_flags(&mut h);
+        self.hash_a1_hero_flags(&mut h);
         self.hash_defended_planets(&mut h);
         if let Some(mode) = &self.assault {
             mode.hash_into(&mut h);
@@ -165,6 +166,9 @@ impl Sim {
             h.u64(e.id.0 as u64);
             for f in [e.pos.x, e.pos.y, e.pos.z, e.heading.0, e.heading.1, e.speed, e.omega] {
                 h.fixed(f);
+            }
+            if let Some(flight) = e.a1_flight {
+                flight.hash_into(&mut h);
             }
             match e.target {
                 Some(t) => {
@@ -207,6 +211,7 @@ impl Sim {
         self.wormhole_transit.hash_into(&mut h);
         // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
         self.belts.hash_into(&mut h, &self.regions);
+        self.a1_exploration.hash_into(&mut h);
         h.0
     }
 
@@ -450,6 +455,9 @@ impl Sim {
                     row(Some(id), "group", value);
                 }
                 row(None, "map confinement (hash)", block("confinement", &|h| self.confinement.hash_into(h)));
+                if !self.a1_exploration.is_empty() {
+                    row(None, "Armada I exploration (hash)", block("exploration", &|h| self.a1_exploration.hash_into(h)));
+                }
             }
             "combat" => {
                 for e in self.units.iter() {

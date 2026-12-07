@@ -142,7 +142,7 @@ fn installed_tick(app: &mut App) -> u64 {
         let SimEvent::Present(presentation) = event else { continue; };
         let reply = match presentation {
             Presentation::Sound { id, .. } => MissionReply::SoundDone(id),
-            Presentation::Movie { .. } => MissionReply::MovieDone,
+            Presentation::Movie { .. } | Presentation::BridgeMovie { plays: 0.., .. } => MissionReply::MovieDone,
             Presentation::WaitForKey { id } => MissionReply::EnterKeyDone(id),
             Presentation::Cineractive { on: true, skippable: true } => MissionReply::CineractiveSkipped,
             _ => continue,

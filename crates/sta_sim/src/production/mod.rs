@@ -128,6 +128,7 @@ struct Deploy {
     owner: PlayerId,
     at: Vec3,
     paid: bool,
+    turns: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,6 +444,7 @@ impl Production {
         builder: EntityId,
         what: ContentKey,
         at: Option<Vec3>,
+        turns: u8,
         bounds: Option<&(Vec3, Vec3)>,
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
@@ -463,6 +465,9 @@ impl Production {
         if !self.admits_officer_upgrade(b, bd, product)
             || self.research_block(db, units, builder, bd, product, true).is_some()
         {
+            return false;
+        }
+        if turns > 3 || (turns != 0 && !site::can_rotate(db, bdef, what)) {
             return false;
         }
         let evolves = bd.is_evolver();
@@ -516,12 +521,12 @@ impl Production {
                             && Some(u.id) != parent_planet
                             && u.kind != EntityKind::Projectile
                     })
-                    .filter_map(|u| site::obstacle_bounds(db, u.def, u.pos));
+                    .filter_map(|u| site::oriented_obstacle_bounds(db, u.def, u.pos, u.heading));
                 let reserved = self
                     .deploys
                     .iter()
                     .filter(|(id, _)| *id != builder)
-                    .map(|(_, d)| site::unit_bounds(db, d.def, d.at));
+                    .map(|(_, d)| site::placement_bounds(db, d.def, d.at, site::cardinal_heading(d.turns)));
                 let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
                     let job = self.queues.get(id)?.first()?;
                     Some(site::unit_bounds(db, job.def, units.get(id)?.pos))
@@ -535,7 +540,7 @@ impl Production {
                 };
                 if site::check_bounds(
                     limits,
-                    site::unit_bounds(db, what, at),
+                    site::placement_bounds(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns))),
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)
@@ -561,6 +566,7 @@ impl Production {
                         owner,
                         at,
                         paid: pay_now,
+                        turns,
                     },
                 );
                 // The rig parks beside the site, not on it: the structure
@@ -879,7 +885,7 @@ impl Production {
                 let (planets, _) = orbit::from_entities(db, units);
                 orbit::owner(&planets, d.at).map_or((Fixed::ZERO, Fixed::ONE), |p| orbit::slot(&p, d.at).heading)
             } else {
-                (Fixed::ZERO, Fixed::ONE)
+                site::cardinal_heading(d.turns)
             };
             let mut s = Entity::from_def(def, db.features(), d.owner, d.at, heading);
             s.progress = Some(Fixed::ZERO);
@@ -931,6 +937,14 @@ impl Production {
             h.u64(w.builder.0 as u64);
             h.u64(w.done);
             h.u64(w.ticks);
+        }
+        let rotations = self.rotation_rows();
+        if !rotations.is_empty() {
+            h.u64(rotations.len() as u64);
+            for (builder, turns) in rotations {
+                h.u64(u64::from(builder.0));
+                h.u64(u64::from(turns));
+            }
         }
         self.rallies.hash_into(h);
         if !self.research.is_empty() {
@@ -985,6 +999,27 @@ impl Production {
         }
     }
 
+    pub(crate) fn rotation_rows(&self) -> Vec<(EntityId, u8)> {
+        self.deploys.iter().filter(|(_, job)| job.turns != 0)
+            .map(|(builder, job)| (builder, job.turns)).collect()
+    }
+
+    pub(crate) fn restore_rotations(&mut self, rows: Vec<(EntityId, u8)>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
+        let mut previous = None;
+        for (id, turns) in rows {
+            let job = self.deploys.get_mut(id)?;
+            let builder = units.get(id)?;
+            if previous.is_some_and(|prev| prev >= id) || !(1..=3).contains(&turns)
+                || !site::can_rotate(db?, builder.def, job.def)
+            {
+                return None;
+            }
+            job.turns = turns;
+            previous = Some(id);
+        }
+        Some(())
+    }
+
     #[allow(dead_code)] // the snapshot calls it
     pub(crate) fn from_rec(r: &ProductionRec) -> Option<Production> {
         let mut p = Production {
@@ -1023,6 +1058,7 @@ impl Production {
                     owner: PlayerId(owner),
                     at,
                     paid,
+                    turns: 0,
                 },
             );
         }

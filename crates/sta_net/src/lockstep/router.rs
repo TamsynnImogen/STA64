@@ -7,7 +7,7 @@ use sta_sim::command::{Command, CommandRouter};
 
 use super::transport::{Destination, Incoming, Transport, TransportError};
 use crate::proto::{
-    MAX_SCHEDULE_PER_TURN, Action, DesyncNotice, DropChoice, Message, Occupant, ProtoError, RouterSeed, Scheduled, SeatSeed, SectionReport, SenderKind, SeqSeen, Start, TickDigest,
+    MAX_CHAT_BYTES, MAX_SCHEDULE_PER_TURN, Action, Chat, ChatScope, DesyncNotice, DropChoice, Message, Occupant, ProtoError, RouterSeed, Scheduled, SeatSeed, SectionReport, SenderKind, SeqSeen, Start, TickDigest,
     TurnCommands, TurnConfig,
 };
 
@@ -22,6 +22,20 @@ pub const MAX_QUEUED_TURNS: usize = 128;
 
 /// Unread events kept; later ones are dropped.
 pub const MAX_EVENTS: usize = 1024;
+
+fn seat_bit(seat: PlayerId) -> u8 {
+    1u8.checked_shl(u32::from(seat.0)).unwrap_or(0)
+}
+
+fn chat_text(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim();
+    let mut end = clean.len().min(MAX_CHAT_BYTES);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    clean[..end].trim_end().to_owned()
+}
 
 /// Messages the router does not act on that it holds for the layer above
 /// (rejoin and resync traffic, NET-04): room for one catch-up (parts and
@@ -142,6 +156,8 @@ pub enum RouterEvent {
     },
     /// The transport failed.
     Transport(TransportError),
+    /// A chat line for this seat from another authenticated match peer.
+    Chat(Chat),
     /// `take_ready` was asked for a turn other than the next one.
     OutOfSequence { asked: u32, expected: u32 },
     /// The host named the room's referee (`None`: there is none).
@@ -716,6 +732,7 @@ impl LockstepRouter {
         // desyncs) are never lost to a flood of junk.
         let noise = matches!(e, RouterEvent::Protocol { .. }
                 | RouterEvent::Transport(_)
+                | RouterEvent::Chat(_)
                 | RouterEvent::PeerDesync { .. }
                 | RouterEvent::LocalRejected { .. }
         );
@@ -742,6 +759,31 @@ impl LockstepRouter {
                 Err(e)
             }
         }
+    }
+
+    /// Send chat directly to the named live peer seats. The returned line is
+    /// for the local player's display since the relay does not echo it.
+    pub fn send_chat(&mut self, scope: ChatScope, recipients: &[PlayerId], text: &str) -> Option<Chat> {
+        let text = chat_text(text);
+        if self.spectator || !self.sends(self.me) || text.is_empty() {
+            return None;
+        }
+        let recipients = recipients.iter().copied()
+            .filter(|&seat| seat != self.me && self.sends(seat))
+            .fold(0, |mask, seat| mask | seat_bit(seat));
+        if recipients == 0 {
+            return None;
+        }
+        let line = Chat { from: self.me, scope, recipients, text };
+        let msg = Message::Chat(line.clone());
+        let mut sent = false;
+        for n in 0..crate::proto::MAX_SEATS as u8 {
+            let seat = PlayerId(n);
+            if recipients & seat_bit(seat) != 0 {
+                sent |= self.send_message(Destination::Seat(seat), &msg).is_ok();
+            }
+        }
+        sent.then_some(line)
     }
 
     /// Records that a message from `from` broke a rule.
@@ -823,9 +865,9 @@ impl LockstepRouter {
         }
     }
 
-    /// Handles one message as stamped by the transport. Messages that are
-    /// not the lockstep stream's (lobby, chat, pings) are left to the layers
-    /// above and ignored here.
+    /// Handles one message as stamped by the transport. Chat goes to the
+    /// match UI without entering the command stream. Lobby messages and pings
+    /// are ignored here.
     pub fn receive(&mut self, from: PlayerId, msg: Message) -> Result<(), RouterError> {
         msg.validate().map_err(RouterError::Proto)?;
         let kind = if from == self.host
@@ -851,6 +893,18 @@ impl LockstepRouter {
                 Ok(())
             }
             Message::Turn(rec) => self.receive_turn(from, rec),
+            Message::Chat(mut line) => {
+                if line.from != from {
+                    return Err(RouterError::Proto(ProtoError::Authority("chat sender does not match the connection")));
+                }
+                if !self.spectator && from != self.me && self.sends(from) && line.recipients & seat_bit(self.me) != 0 {
+                    line.text = chat_text(&line.text);
+                    if !line.text.is_empty() {
+                        self.note(RouterEvent::Chat(line));
+                    }
+                }
+                Ok(())
+            }
             Message::Desync(notice)
                 if notice.ours.tick != notice.theirs.tick
                     || !notice

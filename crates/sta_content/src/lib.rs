@@ -14,6 +14,7 @@
 //! [`ContentError::Unsupported`]. [`ContentDb::builder`] and [`fake`] work
 //! without any install. [`legacy`] still serves the map view's scenery ODFs.
 
+mod a1_attack_paths;
 pub mod a1_physics;
 pub mod ammunition;
 pub mod aip;
@@ -56,7 +57,7 @@ pub mod stock_special;
 pub use button_slots::{ButtonSlots, SlotCommand};
 pub use aip::{Aip, AipList, AipValue, AipVar, BuildItem};
 pub use confinement::{ConfinementInitial, ConfinementOverrides, ConfinementRules, ConfinementSpatial};
-pub use a1_physics::{A1Borg, A1Dynamics};
+pub use a1_physics::{A1AttitudeDynamics, A1Borg, A1Dynamics};
 pub use db::{ContentBuilder, ContentDb, DEFAULT_TECH_TREE};
 pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, FederationWeaponDef, FireArc, FxRefs, Hardpoint, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaPathing, OrdnanceCrewLoss, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, WeaponBaseDef, WeaponDef, WeaponKind, WormholeTransitDef};
 pub use explosion::{ChunkCfg, ExplosionDef, ExplosionTable, ShockwaveDef};
@@ -75,7 +76,7 @@ pub use map::{field_radius, nebula_radius};
 pub use repair_geometry::RepairAttachment;
 pub use def::{ResearchSlot, ResearchBuildSlot, SystemUpgrade, UpgradeSystem};
 pub use resources::ResourceModel;
-pub use rules::{A1CombatArea, A1DogfightRules, ApproachRules, AutonomyRules, CfgRules, CrewRules, FieldCfg, GroupCfg, GroupRules, LegacyStart, OfficerLimit, PathingRules, PopulationRules, Rules, ShotCfg, TransporterRules, WarpRoutingRules, TYPED_CFG_KEYS};
+pub use rules::{A1AsteroidPathing, A1BlackHolePathing, A1CombatArea, A1DogfightRules, ApproachRules, AutonomyRules, CfgRules, CrewRules, FieldCfg, GroupCfg, GroupRules, LegacyStart, OfficerLimit, PathingRules, PopulationRules, Rules, ShotCfg, TransporterRules, WarpRoutingRules, TYPED_CFG_KEYS};
 pub use digest::{ContentDigest, DigestEntry, EntryDiff};
 pub use profile::{resolve_features, DetectStep, Detection, Overrides, ROOTS_ASSET_VERSION, FEATURE_NAMES, ODF_KEY_PREFIX};
 pub use techtree::{Availability, BuildOption, CapacityList, Condition, Owned, Requirement, TechEntry, TechState, TechTree, TtSource, Unmet};

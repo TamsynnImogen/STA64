@@ -49,6 +49,7 @@ mod a2;
 mod a1_support;
 pub(crate) mod automatic;
 pub use a1::{EffectView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
+pub use a1::researched_in_view as a1_weapon_researched;
 pub(crate) use a1::pd_enabled;
 pub use a2::{a2_special_can_snap_to_entity, a2_special_ready, a2_special_researched, a2_special_target_ok};
 
@@ -148,6 +149,12 @@ pub(crate) fn with_assimilated<'a, 'iter>(
     }))
 }
 
+/// The stock finale scripts a Mass Transwarp exit beyond the playable map.
+pub(crate) fn authored_a1_gate_exit(db: &ContentDb, player: PlayerId, weapon: &WeaponDef) -> bool {
+    db.profile() == sta_content::Profile::Sta1Classic && player == PlayerId::SCRIPT
+        && weapon.a2_special.is_some_and(|special| special.effect == sta_content::A2Effect::TranswarpGate)
+}
+
 /// Specials in command-slot order, including technology installed on this craft.
 pub fn specials_in_view<'a>(
     db: &'a ContentDb, u: &'a UnitDef, view: &'a crate::WorldView, id: EntityId,
@@ -227,6 +234,28 @@ pub struct SpecialsRec {
 }
 
 impl Specials {
+    fn a1_weapons_damaged(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+        let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
+        let health = def.system_hit_points[index];
+        subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
+    }
+
+    pub(crate) fn a1_cloak_only_weapon_hold(&self, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+        self.muted.get(id).is_some() && !Self::a1_weapons_damaged(id, def, subsystems)
+    }
+
+    /// A script can switch the actual weapons system while a cloak is holding it.
+    pub(crate) fn a1_edit_weapons(&mut self, db: &ContentDb, unit: &crate::Unit, enabled: bool) -> bool {
+        let hold = enabled && self.cloak.get(unit.id).is_some()
+            && self.effective_cloak(db, unit).is_some_and(|cloak| cloak.disable_weapons);
+        if hold {
+            self.muted.insert(unit.id, ());
+        } else {
+            self.muted.remove(unit.id);
+        }
+        !enabled || hold
+    }
+
     pub fn is_empty(&self) -> bool {
         self.energy.is_empty() && self.cloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
     }
@@ -438,6 +467,7 @@ impl Specials {
         &mut self,
         units: &mut Entities,
         db: &ContentDb,
+        subsystems: &crate::combat::damage::Subsystems,
         events: &mut Vec<SimEvent>,
         enhanced: &[EntityId],
     ) {
@@ -532,7 +562,10 @@ impl Specials {
         for id in muted {
             let on = self.cloak.get(id).is_some();
             let enhanced = self.cloak.get(id) == Some(&CloakState::Cloaked) && enhanced.binary_search(&id).is_ok();
-            set_flag(units, id, UnitFlags::WEAPONS_OFF, on && !enhanced);
+            let damaged = db.profile() == sta_content::Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials()
+                && units.get(id).and_then(|unit| db.unit(unit.def))
+                    .is_some_and(|def| Self::a1_weapons_damaged(id, def, subsystems));
+            set_flag(units, id, UnitFlags::WEAPONS_OFF, damaged || on && !enhanced);
             if !on {
                 self.muted.remove(id);
             }
@@ -567,7 +600,8 @@ impl Specials {
         let mut drop: Vec<EntityId> = Vec::new();
         for ev in &events[from..] {
             match *ev {
-                SimEvent::Fired { shooter, .. } if enhanced.binary_search(&shooter).is_err() => drop.push(shooter),
+                SimEvent::Fired { shooter, weapon, .. } if enhanced.binary_search(&shooter).is_err()
+                    && !db.weapon(weapon).is_some_and(|weapon| db.a1_cloaked_special(weapon)) => drop.push(shooter),
                 SimEvent::Hit { target, .. } => {
                     let hit_decloaks = units
                         .get(target)

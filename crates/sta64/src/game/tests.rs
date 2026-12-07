@@ -301,15 +301,24 @@ fn install_skirmish_rig_starts_building() {
             side.skirmish.expect("a skirmish").unwrap_or_else(|e| panic!("{e}"));
             let bounds = side.setup.map.bounds;
             let mut sim = side.sim;
-            if funded {
-                let rich = |r: u8| Command { player: PlayerId::BENCH, seq: 1 + r as u32, kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), r, sta_sim::Fixed::from_int(100_000))) };
-                sim.step(&[rich(0), rich(1), rich(2), rich(3)]);
-            }
+            let balance = sta_sim::Fixed::from_int(if funded { 100_000 } else { 0 });
+            let stock = (0..sta_content::resources::SLOTS)
+                .map(|slot| Command {
+                    player: PlayerId::BENCH,
+                    seq: 1 + slot as u32,
+                    kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), slot as u8, balance)),
+                })
+                .collect::<Vec<_>>();
+            sim.step(&stock);
             let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
             let view = link.curr().clone();
             let rig = view.units.iter().find(|u| u.owner == PlayerId(0) && db.unit(u.def).is_some_and(|d| d.class.0 == "constructionrig")).expect("a rig");
             let bd = db.unit(rig.def).unwrap();
-            let what = bd.build.list.iter().find(|r| db.unit(r.key).is_some_and(|d| d.movement.max_speed == sta_sim::Fixed::ZERO && d.build.ticks > 0)).expect("buildable").clone();
+            let what = bd.build.list.iter().find(|r| db.unit(r.key).is_some_and(|d| {
+                sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Station
+                    && sta_sim::world::EntityKind::build_requires_site(bd, d) && d.build.ticks > 0
+                    && d.build.cost.iter().any(|&cost| cost > sta_sim::Fixed::ZERO)
+            })).expect("buildable");
             let r = a.to_radians();
             let at = sta_sim::Vec3::from_f32([rig.pos.x.to_f32() + d * r.sin(), rig.pos.y.to_f32(), rig.pos.z.to_f32() + d * r.cos()]);
             // Only sites the placement ghost would show clear: the same rule as the sim's.
@@ -326,12 +335,13 @@ fn install_skirmish_rig_starts_building() {
                     started |= matches!(e, SimEvent::BuildStarted { builder, .. } if builder == rig.id);
                     rejected |= matches!(e, SimEvent::Rejected { .. });
                 }
-                if started {
+                if started || rejected {
                     break;
                 }
             }
             println!("{} d{d} a{a} funded {funded}: started {started} rejected {rejected}", what.odf);
-            assert_eq!((started, rejected), (funded, false), "{} {d} {a}", what.odf);
+            let reject_unfunded = db.unit_features(bd).pay_on_queue;
+            assert_eq!((started, rejected), (funded, !funded && reject_unfunded), "{} {d} {a}", what.odf);
         }
     }
     assert!(tried >= 4, "only {tried} clear sites tried");
@@ -367,7 +377,10 @@ fn install_skirmish_freighter_mines_a_moon() {
         let moons: Vec<_> = sta_sim::WorldSource::view(&sim)
             .units
             .iter()
-            .filter_map(|u| db.unit(u.def).filter(|d| d.resource.is_some()).map(|d| (d.odf.clone(), u.id, u.pos)))
+            .filter_map(|u| {
+                let def = db.unit(u.def).filter(|d| sta_sim::world::EntityKind::mineable_def(d))?;
+                Some((def.odf.clone(), u.id, u.pos, def.resource?, def.radius))
+            })
             .collect();
         let mut kinds: Vec<&String> = Vec::new();
         for (odf, ..) in &moons {
@@ -376,7 +389,7 @@ fn install_skirmish_freighter_mines_a_moon() {
             }
         }
         let Some(kind) = kinds.get(nth).map(|k| (*k).clone()) else { break };
-        let (_, moon_id, moon_pos) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
+        let (_, moon_id, moon_pos, resource, moon_radius) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
         // The start gives an outpost; its freighter (the Federation's `fminer`) is built there.
         // Put one beside the moon, on the side of the map's centre, as if built.
         // (`fminer` in stock A2 and FO, `ffreight` in Classic.)
@@ -385,7 +398,24 @@ fn install_skirmish_freighter_mines_a_moon() {
         let (dx, dz) = (centre[0] - moon_pos.x.to_f32(), centre[1] - moon_pos.z.to_f32());
         let len = (dx * dx + dz * dz).sqrt().max(1.0);
         let at = sta_sim::Vec3::from_f32([moon_pos.x.to_f32() + dx / len * 250.0, moon_pos.y.to_f32(), moon_pos.z.to_f32() + dz / len * 250.0]);
-        let fid = sim.spawn_def(key, PlayerId(0), at, (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE)).expect("spawned");
+        let heading = (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE);
+        let fid = sim.spawn_def(key, PlayerId(0), at, heading).expect("spawned");
+        // Stock A2 starbases unload latinum. Other resources need a transfer station
+        // that supplies their authored rate. Give this mining fixture a nearby berth.
+        let takes_cargo = |def: &sta_content::UnitDef| {
+            def.receives_freight() && def.freight_transfer
+                .is_none_or(|rates| rates[usize::from(resource)] > sta_sim::Fixed::ZERO)
+        };
+        let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
+            .min_by_key(|d| (!d.odf.starts_with('f'), d.radius))
+            .unwrap_or_else(|| panic!("no transfer station for {kind} resource {resource}"));
+        let gap = (moon_radius + berth.radius).to_f32() + 480.0;
+        let dock_pos = sta_sim::Vec3::from_f32([
+            moon_pos.x.to_f32() + dx / len * gap,
+            moon_pos.y.to_f32(),
+            moon_pos.z.to_f32() + dz / len * gap,
+        ]);
+        sim.spawn_def(berth.key, PlayerId(0), dock_pos, heading).expect("transfer station");
         let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
         link.tick().unwrap();
         let view = link.curr().clone();
@@ -401,7 +431,7 @@ fn install_skirmish_freighter_mines_a_moon() {
         for _ in 0..30_000 {
             for e in link.tick().unwrap() {
                 rejected |= matches!(e, SimEvent::Rejected { .. });
-                delivered |= matches!(e, SimEvent::Delivered { player, .. } if player == PlayerId(0));
+                delivered |= matches!(e, SimEvent::Delivered { player, resource: slot, .. } if player == PlayerId(0) && slot == resource);
             }
             if delivered {
                 break;
@@ -701,16 +731,18 @@ fn install_map_resource_objects_are_pickable_top_down() {
         nodes.push((u.id, def.odf.clone(), p, r));
     }
     assert!(!nodes.is_empty(), "the map has resource objects");
-    // Nodes whose spheres hold another node's centre may legitimately lose the centre ray.
-    let overlapped: Vec<_> = nodes.iter().filter(|a| nodes.iter().any(|b| b.0 != a.0 && b.2.distance(a.2) < a.3.max(b.3))).map(|a| a.0).collect();
-    for (id, odf, p, r) in nodes {
+    for &(id, ref odf, p, r) in &nodes {
         for off in [Vec3::ZERO, Vec3::X * r * 0.5] {
             let ray = Ray3d::new(p + off + Vec3::Y * 3000.0, Dir3::NEG_Y);
+            let shared_ray = nodes.iter().any(|&(other, _, centre, radius)| {
+                let delta = centre - ray.origin;
+                other != id && delta.y <= 0.0 && delta.x.hypot(delta.z) <= radius
+            });
             let hit = app.world_mut().run_system_once(move |units: crate::input::select::Targetable| crate::input::select::unit_under(Vec2::ZERO, ray, &units)).unwrap();
             // A neighbouring node may share the ray; the one picked is a resource object.
             assert!(hit.is_some(), "{odf} {id:?}: a top-down ray at offset {off:?} (radius {r}) picks nothing");
-            if off == Vec3::ZERO && !overlapped.contains(&id) {
-                assert_eq!(hit, Some(id), "{odf}: the centre ray picks the node itself");
+            if !shared_ray {
+                assert_eq!(hit, Some(id), "{odf}: an unobstructed ray picks the node itself");
             }
         }
     }

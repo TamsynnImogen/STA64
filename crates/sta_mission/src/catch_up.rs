@@ -8,11 +8,14 @@ use sta_ai::AiRequest;
 use sta_core::Tick;
 use sta_sim::{Sim, SimEvent, WorldSource, command::Command, replay::Replay, setup::ControllerState, view::WorldView};
 
-const TRACE_VERSION: u32 = 1;
+const LEGACY_BRIDGE_TRACE_VERSION: u32 = 1;
+const TRACE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Trace {
     frames: Vec<Frame>,
+    #[serde(skip)]
+    legacy_bridge_movies: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -23,6 +26,15 @@ struct Frame {
 }
 
 impl Trace {
+    pub fn with_legacy_bridge_movies(mut self, legacy: bool) -> Self {
+        self.legacy_bridge_movies = legacy;
+        self
+    }
+
+    pub fn legacy_bridge_movies(&self) -> bool {
+        self.legacy_bridge_movies
+    }
+
     /// After a completed simulation tick, in the controller's emission order.
     pub fn record(&mut self, tick: Tick, commands: &[Command], ai: &[AiRequest]) {
         if commands.is_empty() && ai.is_empty() { return; }
@@ -30,17 +42,18 @@ impl Trace {
     }
 
     pub fn save(&self) -> Option<ControllerState> {
-        Some(ControllerState { version: TRACE_VERSION, data: postcard::to_allocvec(self).ok()? })
+        let version = if self.legacy_bridge_movies { LEGACY_BRIDGE_TRACE_VERSION } else { TRACE_VERSION };
+        Some(ControllerState { version, data: postcard::to_allocvec(self).ok()? })
     }
 
     pub fn read(version: u32, bytes: &[u8]) -> Result<Self, String> {
-        if version != TRACE_VERSION {
+        if !matches!(version, LEGACY_BRIDGE_TRACE_VERSION | TRACE_VERSION) {
             return Err(format!("unsupported mission trace version {version}"));
         }
-        let (trace, rest) = postcard::take_from_bytes(bytes)
+        let (trace, rest): (Self, _) = postcard::take_from_bytes(bytes)
             .map_err(|err| format!("the mission trace does not parse: {err}"))?;
         if !rest.is_empty() { return Err("the mission trace has trailing bytes".into()); }
-        Ok(trace)
+        Ok(trace.with_legacy_bridge_movies(version == LEGACY_BRIDGE_TRACE_VERSION))
     }
 }
 

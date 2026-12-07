@@ -48,7 +48,7 @@
 //!
 //! Order each tick: shots in flight move (ascending shot id), then shooters
 //! fire (ascending entity id, hardpoints in definition order).
-//! Bursts, per-beam hardpoint geometry and some ordnance contact shapes are still open.
+//! Bursts and some ordnance contact shapes are still open.
 
 use std::collections::BTreeMap;
 
@@ -277,7 +277,7 @@ pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Featu
 ///   takes the hit (measured, repeated).
 /// - The target is farther than [`BEAM_BREAK_RANGE_FACTOR`] times the weapon's range.
 ///   Both stock games check distance in three dimensions (read from the executables, static).
-///   The sim uses unit centres pending beam hardpoint selection.
+///   Armada I uses the current muzzle and selected target nodes if available.
 /// - The target is phased (`Specials::phased`, the state in which `damage` applies no
 ///   hit): a target that phases during the beam's life and comes back before its end
 ///   takes nothing.
@@ -291,11 +291,14 @@ pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Featu
 /// overlaps the beam segment.
 fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &Beam) -> Option<(&'a Entity, &'a Entity)> {
     let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
-    let (s, t) = (alive(b.shooter).filter(|s| !s.flags.contains(UnitFlags::DYING))?, alive(b.target)?);
+    let s = units.get(b.shooter).filter(|s| !s.flags.contains(UnitFlags::DYING) && (s.hull[1] > Fixed::ZERO
+        || db.unit(s.def).is_some_and(|def| super::a1_area_cannon::is_area_hazard(db, def))))?;
+    let t = alive(b.target)?;
+    let (start, end) = b.endpoints(s, t);
     let distance = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic) {
-        super::ordnance_motion::length(super::ordnance_motion::difference(t.pos, s.pos))
+        super::ordnance_motion::length(super::ordnance_motion::difference(end, start))
     } else {
-        flat(s.pos, t.pos).1
+        flat(start, end).1
     };
     (distance <= b.range * Fixed::from_int(BEAM_BREAK_RANGE_FACTOR) && !specials.phased(db, t)).then_some((s, t))
 }
@@ -373,13 +376,19 @@ pub(crate) struct Beam {
     /// (measured, repeated, no spread; a beam with no `duration` hits on the fire tick and
     /// is never kept).
     pub(super) ends: u64,
-    /// INTERIM: every multiplier STA64 has (the target's damage row, the upgrade and the
-    /// chant factor) is applied at fire and the result carried. In the original the base
-    /// amount is carried and the shooter's side-wide factors are applied at the end (read
-    /// from the executable, static); which of STA64's multipliers are which is not settled.
+    /// Armada I rolls the base damage at launch and applies team upgrades at impact.
     pub(super) damage: Fixed,
     /// The weapon's range. INTERIM: as it was at fire (when it is read is not settled).
     pub(super) range: Fixed,
+    /// The extra snapshot record preserves geometry without changing the legacy row.
+    #[serde(skip)]
+    pub(super) a1_aim: Option<super::a1_beam::BeamAim>,
+}
+
+impl Beam {
+    fn endpoints(&self, shooter: &Entity, target: &Entity) -> (Vec3, Vec3) {
+        self.a1_aim.map_or((shooter.pos, target.pos), |aim| aim.endpoints(shooter, target))
+    }
 }
 
 /// Weapon state of the whole sim.
@@ -522,6 +531,7 @@ impl Weapons {
             ends: tick.saturating_add(weapon.duration.max(1)),
             damage: weapon.damage,
             range: weapon.range,
+            a1_aim: None,
         });
     }
 
@@ -536,6 +546,27 @@ impl Weapons {
             return false;
         }
         self.beams = beams;
+        true
+    }
+
+    pub(crate) fn beam_aims(&self) -> Vec<(usize, super::a1_beam::BeamAim)> {
+        self.beams.iter().enumerate().filter_map(|(index, beam)| beam.a1_aim.map(|aim| (index, aim))).collect()
+    }
+
+    pub(crate) fn restore_beam_aims(&mut self, db: Option<&ContentDb>, aims: Vec<(usize, super::a1_beam::BeamAim)>) -> bool {
+        if aims.is_empty() {
+            return true;
+        }
+        let Some(db) = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return false };
+        if aims.windows(2).any(|pair| pair[0].0 >= pair[1].0) || aims.iter().any(|&(i, aim)| {
+            !aim.valid() || self.beams.get(i).and_then(|b| db.weapon(b.weapon))
+                .is_none_or(|w| !lands_at_end(db.profile(), db.weapon_features(w), w))
+        }) {
+            return false;
+        }
+        for (i, aim) in aims {
+            self.beams[i].a1_aim = Some(aim);
+        }
         true
     }
 
@@ -592,7 +623,13 @@ impl Weapons {
 
     /// The beams in flight as the view shows them, sorted (derived, not state).
     pub(crate) fn beam_rows(&self) -> Vec<crate::view::BeamRow> {
-        let mut rows: Vec<_> = self.beams.iter().map(|b| crate::view::BeamRow { shooter: b.shooter, weapon: b.weapon, target: b.target, ends: b.ends }).collect();
+        let mut rows: Vec<_> = self.beams.iter().map(|b| crate::view::BeamRow {
+            shooter: b.shooter,
+            weapon: b.weapon,
+            target: b.target,
+            ends: b.ends,
+            attachment: b.a1_aim.map(|aim| aim.attachment),
+        }).collect();
         rows.sort_by_key(|r| (r.shooter, r.weapon, r.target, r.ends));
         rows
     }
@@ -625,6 +662,7 @@ impl Weapons {
                 shot.target = new;
             }
         }
+        self.beams.retain(|b| b.target != old || b.a1_aim.is_none());
         for beam in &mut self.beams {
             if beam.target == old {
                 beam.target = new;
@@ -644,6 +682,7 @@ impl Weapons {
         for shot in &mut self.shots {
             if shot.shooter == old { shot.shooter = new; }
         }
+        self.beams.retain(|b| b.shooter != old || b.a1_aim.is_none());
         for beam in &mut self.beams {
             if beam.shooter == old { beam.shooter = new; }
         }
@@ -855,6 +894,13 @@ impl Weapons {
                 h.fixed(b.damage);
                 h.fixed(b.range);
             }
+            for (i, beam) in self.beams.iter().enumerate() {
+                if let Some(aim) = beam.a1_aim {
+                    h.str("armada-one-beam-aim");
+                    h.u64(i as u64);
+                    aim.hash_into(h);
+                }
+            }
         }
     }
 
@@ -874,7 +920,7 @@ impl Weapons {
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]), false);
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]), false, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -884,6 +930,7 @@ impl Weapons {
         units: &Entities,
         db: &ContentDb,
         teams: crate::relations::Diplomacy<'_>,
+        factions: &[(PlayerId, String)],
         perception: &Table<PlayerId>,
         specials: &mut Specials,
         subsystems: &Subsystems,
@@ -895,12 +942,18 @@ impl Weapons {
         // The AI and the idle seats: whose picks may be derelicts.
         (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
         cease_fire: bool,
-    ) -> Vec<(usize, Fixed)> {
+        bounds: Option<(Vec3, Vec3)>,
+    ) -> Vec<(usize, super::damage::ImpactRule)> {
+        use super::damage::ImpactRule;
+
         self.ammunition.reload(tick, units, db);
         let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
-        let mut variance_modifiers = Vec::new();
+        let normal_weapon_tree = db.tech_tree().filter(|_| db.rules().normal_weapon_tech());
+        let mut weapon_availability = BTreeMap::new();
+        let mut impact_rules = Vec::new();
+        let mut a1_area_grid = None;
         let alive = |id: EntityId| units.get(id).filter(|u| u.hull[1] > Fixed::ZERO);
         // An attack on a unit that has started to die ends (#1100: no new shot at it,
         // measured once); shots and beams already on their way still land on it.
@@ -954,7 +1007,7 @@ impl Weapons {
                             Fixed::ONE
                         };
                         if multiplier != Fixed::ONE {
-                            variance_modifiers.push((events.len(), multiplier));
+                            impact_rules.push((events.len(), ImpactRule::Variance(multiplier)));
                         }
                         events.push(SimEvent::Hit {
                             target: s.target,
@@ -979,7 +1032,7 @@ impl Weapons {
                     Fixed::ONE
                 };
                 if multiplier != Fixed::ONE {
-                    variance_modifiers.push((events.len(), multiplier));
+                    impact_rules.push((events.len(), ImpactRule::Variance(multiplier)));
                 }
                 events.push(SimEvent::Hit {
                     target: s.target,
@@ -1025,15 +1078,21 @@ impl Weapons {
                 lasting.push(b);
                 continue;
             }
-            // INTERIM: the facing is taken centre to centre, as for every other hit.
+            let (start, end) = b.endpoints(s, t);
+            let damage = if let Some(location) = b.a1_aim.and_then(|aim| aim.location) {
+                impact_rules.push((events.len(), ImpactRule::A1Beam(location)));
+                b.damage * upgrades.multiplier(s.owner, Effect::WeaponDamage)
+            } else {
+                b.damage
+            };
             events.push(SimEvent::Hit {
                 target: b.target,
                 by: b.shooter,
                 weapon: b.weapon,
-                facing: facing(t.heading, t.pos, s.pos),
+                facing: facing(t.heading, t.pos, start),
                 shield: Fixed::ZERO,
-                hull: b.damage,
-                at: t.pos,
+                hull: damage,
+                at: end,
             });
         }
         self.beams = lasting;
@@ -1046,8 +1105,8 @@ impl Weapons {
         let mut visibility = None;
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
-            // Effect objects (`u_ball_obj`) carry effect spawners, not guns (SIM-28).
-            if def.hardpoints.is_empty() || def.class.0 == "u_ball_obj" {
+            let area_hazard = super::a1_area_cannon::is_area_hazard(db, def);
+            if def.hardpoints.is_empty() || (def.class.0 == "u_ball_obj" && !area_hazard) {
                 continue;
             }
             // A station under construction fires nothing and has no mounts yet; they are
@@ -1113,6 +1172,9 @@ impl Weapons {
                 let Some(w) = db.weapon(key) else {
                     continue;
                 };
+                if area_hazard && w.a1_area_cannon.is_none() {
+                    continue;
+                }
                 let resupply = w.resupply_filter.is_some();
                 let artillery = regular_artillery(w);
                 if point_order.is_some() && !armada1 && !artillery {
@@ -1120,6 +1182,18 @@ impl Weapons {
                 }
                 // Tools and specials do not fire as regular weapons.
                 if (!resupply && !attacks_units(w)) || w.resource.is_some() || cease_fire && !w.fleet_policy.override_cease_fire {
+                    continue;
+                }
+                if !resupply && teams.is_seat(u.owner) && let Some(tree) = normal_weapon_tree
+                    && !*weapon_availability.entry((u.owner, key)).or_insert_with(|| {
+                        if tree.entry(&w.odf).is_none() {
+                            return true;
+                        }
+                        let race = factions.iter().find_map(|(owner, race)| (*owner == u.owner).then_some(race.as_str())).unwrap_or("");
+                        let owned = crate::tech::Owned::with_diplomacy(db, units, teams, u.owner, race);
+                        tree.availability(&w.odf, &owned).is_available()
+                    })
+                {
                     continue;
                 }
                 if resupply && db.tech_tree().is_some_and(|tree| tree.entry(&w.odf).is_some())
@@ -1171,12 +1245,20 @@ impl Weapons {
                 } else {
                     None
                 };
-                let spread = if cannon_search {
+                let a1_area = w.a1_area_cannon.filter(|_| armada1);
+                let spread = if let Some(rule) = a1_area {
+                    if target.is_none() && !area_hazard {
+                        continue;
+                    }
+                    let grid = a1_area_grid.get_or_insert_with(|| super::a1_area_cannon::A1AreaGrid::new(units, db, bounds, teams, perception));
+                    grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
+                        |target| arc.allows(u, target.pos))
+                } else if cannon_search {
                     self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
-                let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search));
+                let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search && a1_area.is_none()));
                 let first = targets.next();
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|target| target.pos)).filter(|&at| {
@@ -1186,12 +1268,12 @@ impl Weapons {
                 } else {
                     None
                 };
-                if impact.is_none() && (artillery || first.is_none()) {
+                if impact.is_none() && (artillery || first.is_none() && a1_area.is_none()) {
                     continue;
                 }
                 // A second mount does not move it, except onto the ordered target.
                 if let Some(t) = first
-                    && !resupply && armada1 && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
+                    && !resupply && armada1 && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
                 {
                     alerts.set_aim(u.id, t.id);
                 }
@@ -1276,13 +1358,13 @@ impl Weapons {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                         continue;
                     }
-                    let damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
+                    let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
                     let team_damage = if stock_upgrades && w.kind == WeaponKind::Projectile {
                         Fixed::ONE
                     } else {
                         upgrades.multiplier(u.owner, Effect::WeaponDamage)
                     };
-                    let damage = damage * team_damage * damage_factor;
+                    let damage = base_damage * team_damage * damage_factor;
                     let damage = match chant {
                         Some(sta_content::A2Effect::DeathChant { damage: factor, .. }) => damage * factor,
                         _ => damage,
@@ -1302,6 +1384,20 @@ impl Weapons {
                             flight,
                         });
                     } else if lands_at_end(db.profile(), features, w) {
+                        let (damage, aim) = if armada1 {
+                            let victim_def = db.unit(t.def);
+                            let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
+                            let (damage, location) = if let Some(victim_def) = rolled {
+                                let damage = super::casualty::varied(base_damage, w.damage_variance, rng) * damage_factor;
+                                let location = super::casualty::a1_locate(t, victim_def, &subsystems.get(t.id).unwrap_or_default(), rng);
+                                (damage, Some(location))
+                            } else {
+                                (damage, None)
+                            };
+                            (damage, super::a1_beam::BeamAim::new(u, def, i, t, victim_def, location))
+                        } else {
+                            (damage, None)
+                        };
                         self.beams.push(Beam {
                             shooter: u.id,
                             weapon: w.key,
@@ -1309,11 +1405,12 @@ impl Weapons {
                             ends: tick.saturating_add(w.duration),
                             damage,
                             range: w.range,
+                            a1_aim: aim,
                         });
                     } else {
                         let face = facing(t.heading, t.pos, u.pos);
                         if stock_upgrades && team_damage != Fixed::ONE {
-                            variance_modifiers.push((events.len(), team_damage));
+                            impact_rules.push((events.len(), ImpactRule::Variance(team_damage)));
                         }
                         events.push(SimEvent::Hit {
                             target: t.id,
@@ -1328,7 +1425,7 @@ impl Weapons {
                 }
             }
         }
-        variance_modifiers
+        impact_rules
     }
 
     /// An `Order::Special` (SIM-34, SIM-35): `slot` counts the unit's

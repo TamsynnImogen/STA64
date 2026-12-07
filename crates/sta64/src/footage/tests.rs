@@ -33,7 +33,7 @@ fn the_first_record_is_start_and_movies_are_logged_by_name() {
     let mut app = app(&sink);
     app.update();
     let w = app.world_mut();
-    w.write_message(PlayMovie { id: MovieId(3), name: "intro.bik".into(), target: MovieTarget::Fullscreen, skippable: true });
+    w.write_message(PlayMovie { id: MovieId(3), name: "intro.bik".into(), target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
     w.write_message(MovieFinished { id: MovieId(3), name: "intro.bik".into(), outcome: MovieOutcome::Skipped });
     w.write_message(MovieFinished { id: MovieId(4), name: "gone.bik".into(), outcome: MovieOutcome::Failed("no file".into()) });
     app.update();

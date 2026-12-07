@@ -70,7 +70,10 @@
 //!
 //! Shields after leaving, Armada II family: see [`shields`] (snapshot format 39).
 //!
-//! Not yet: `disableSensors`, `clearEffects`, the entry voice, the AI's
+//! `disableSensors` holds the craft's damaged scan radius for one second,
+//! renewed while it remains inside the field.
+//!
+//! Not yet: `clearEffects`, the entry voice, the AI's
 //! handling (see TODO.md). A map without nebula effects takes
 //! the early return: no draws, no change to its digests.
 
@@ -378,6 +381,15 @@ impl Sim {
             }
         }
         Inside { rows }
+    }
+
+    pub(crate) fn hold_nebula_sensors(&mut self, inside: &Inside) {
+        let Some(db) = self.content.as_deref().filter(|db| db.nebula_sensor_holds()) else { return };
+        for (id, kinds) in &inside.rows {
+            for &kind in kinds.iter().filter(|&&kind| effects(db, kind).is_some_and(|effects| effects.disable_sensors)) {
+                self.specials.hold_nebula_sensors(*id, kind, self.clock);
+            }
+        }
     }
 
     /// The units inside a kind with `hideContents` this tick, ascending.

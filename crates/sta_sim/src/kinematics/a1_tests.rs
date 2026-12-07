@@ -34,6 +34,7 @@ pub(crate) fn play() -> A1Dynamics {
         yaw_angle_coeff: f(1.2),
         yaw_veloc_coeff: f(0.2),
         roll_rotation_speed: f(0.4),
+        attitude: None,
     }
 }
 
@@ -138,7 +139,7 @@ fn fly_from(mut u: Unit, p: &A1Params, legs: &[Vec3], secs: f64) -> Vec<S> {
     let last = *legs.last().unwrap();
     let mut out = Vec::new();
     for i in 0..(secs * TICK_HZ as f64) as u32 {
-        a1::step(&mut u, p, &queue, None);
+        a1::step(&mut u, p, &queue, None, None);
         if u.target.is_none() && !queue.is_empty() {
             u.target = Some(queue.remove(0));
         }
@@ -323,11 +324,36 @@ fn stopping_at_cruise_coasts_speed_times_the_lag() {
     let p = params();
     let start = u.pos.z;
     for _ in 0..(3 * TICK_HZ) {
-        a1::step(&mut u, &p, &[], None);
+        a1::step(&mut u, &p, &[], None, None);
     }
     let coast = num(u.pos.z - start);
     assert!((coast - A.0 * TAU).abs() < 0.03 * A.0 * TAU, "{coast}");
     assert!(u.speed < f(0.5), "{:?}", u.speed);
+}
+
+#[test]
+fn formation_throttle_slows_the_leader_at_warp_and_followers_take_its_live_speed() {
+    use crate::group::pace::PaceCap;
+
+    let run = |pace, speed| {
+        let mut unit = craft(class(70.0, 35.0));
+        unit.target = Some(pt(0.0, 5000.0));
+        unit.speed = f(speed);
+        for _ in 0..2 * TICK_HZ {
+            a1::step(&mut unit, &params(), &[], None, pace);
+        }
+        num(unit.speed)
+    };
+    let speeds = [
+        (None, 0.0, 70.0),
+        (Some(PaceCap::A1LeaderThrottle(f(0.9))), 0.0, 63.0),
+        (Some(PaceCap::A1FollowerSpeed(f(42.0))), 70.0, 42.0),
+        (Some(PaceCap::A1FollowerSpeed(Fixed::ZERO)), 70.0, 0.01),
+    ];
+    for (pace, initial, expected) in speeds {
+        let actual = run(pace, initial);
+        assert!((expected - actual).abs() < 0.1, "{pace:?}: {actual} vs {expected}");
+    }
 }
 
 /// Emergent: braking starts before the goal, never speeds up again, and the
@@ -415,6 +441,19 @@ fn a_scripted_warp_speed_is_the_cruise_and_below_impulse_only_aligned_legs_slow(
     );
     assert!(turning > 12.0 * 1.2, "{turning}");
     assert!((m - 12.0).abs() < 0.3, "{m}");
+}
+
+#[test]
+fn warp_distance_includes_the_height_to_the_destination() {
+    let mut stats = class(90.0, 35.0);
+    stats.too_close_for_warp = f(400.0);
+    let speed = |height| {
+        let mut unit = craft(stats);
+        unit.target = Some(Vec3 { y: f(height), ..pt(0.0, 300.0) });
+        a1::step(&mut unit, &params(), &[], None, None);
+        unit.speed
+    };
+    assert!(speed(300.0) > speed(0.0) * f(3.0));
 }
 
 #[test]

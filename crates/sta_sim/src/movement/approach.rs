@@ -608,9 +608,11 @@ impl Sim {
     pub(crate) fn steer_attackers(&mut self, gravity: &GravityWells, caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, Plan)> {
         let Some(db) = self.content.clone() else { return Vec::new() };
         let f = db.features();
+        let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let min_warp = db.rules().approach().min_move_warp_distance;
         let mut plans = Vec::new();
         let attacks = self.weapons.attacks();
+        self.a1_maneuvers.retain_attacks(|id| self.weapons.attack_of(id));
         // What the attacker's team sees. A target it cannot see (out of sensor
         // range, or cloaked to it) is flown to where the craft was last steered,
         // at impulse and without warp; the order stands and the approach resumes
@@ -623,7 +625,7 @@ impl Sim {
         let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         for (id, tid) in attacks {
-            if db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
+            if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
             }
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };
@@ -637,7 +639,7 @@ impl Sim {
                     if let Some(u) = self.units.get_mut(id) {
                         u.target = last;
                     }
-                    plans.push((id, Plan::default()));
+                    plans.push((id, Plan { a1_no_warp: armada_one, ..Plan::default() }));
                 }
                 continue;
             }
@@ -650,17 +652,33 @@ impl Sim {
             let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
             let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
             let centre = (dx * dx + dz * dz).sqrt();
-            if self.directors_cut && centre <= range
-                && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def)
-            {
-                let aim = super::directors_cut::pursuit_point(
-                    u, t, centre, r_own + r_t, p.play.turn_radius, db.rules().a1_dogfight(),
-                );
-                self.approach_warp.remove(id);
-                self.units.get_mut(id).expect("attacker exists").target = None;
-                plans.push((id, Plan { dogfight: Some(aim), ..Plan::default() }));
-                continue;
+            if self.directors_cut && let Some(p) = crate::kinematics::a1::combat_params(&db, u.def) {
+                use crate::combat::ordnance_motion::{difference, length};
+                let in_reach = length(difference(t.pos, u.pos)) <= range;
+                let steering = self.a1_maneuvers.steer(u, t, &def.a1_attack_paths, in_reach,
+                    db.rules().a1_combat_area(), p.borg.is_none() && p.play.attitude.is_some(), &mut self.rng)
+                    .or_else(|| in_reach.then(|| crate::kinematics::Dogfight {
+                        aim: super::directors_cut::pursuit_point(u, t, centre, r_own + r_t,
+                            p.play.turn_radius, db.rules().a1_dogfight()),
+                        throttle: Fixed::ONE,
+                        combat_area: None,
+                    }));
+                if let Some(dogfight) = steering {
+                    self.approach_warp.remove(id);
+                    self.units.get_mut(id).expect("attacker exists").target = None;
+                    plans.push((id, Plan { dogfight: Some(dogfight), ..Plan::default() }));
+                    continue;
+                }
             }
+            let job = self.scripted.job(id);
+            let a1_band = (armada_one && !matches!(job, Some(crate::orders::Job::SearchAndDestroy))
+                && crate::kinematics::a1::params(&db, u.def).is_some()).then(|| {
+                use crate::combat::ordnance_motion::{difference, length};
+                let tactical = matches!(job, Some(crate::orders::Job::TacticalAttack | crate::orders::Job::AttackAny));
+                // The common target record supplies half the target radius on the craft approach.
+                let distance = length(difference(t.pos, u.pos)) - r_own - r_t / Fixed::from_int(2);
+                (distance, crate::orders::a1_attack_range(&db, def, tactical))
+            });
             let d = (centre - r_own - r_t).max(Fixed::ZERO);
             let w = range + if t.kind == EntityKind::Craft { r_t } else { Fixed::ZERO };
             let base = w / Fixed::from_int(5) + Fixed::from_int(5);
@@ -670,7 +688,9 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            let closer = d > w - buffer - r_t || centre > range;
+            let closer = a1_band.map_or(d > w - buffer - r_t || centre > range, |(distance, range)| {
+                distance > range - Fixed::from_int(50)
+            });
             let goal = if closer {
                 let off = r_t + r_own + goal_gap();
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
@@ -680,6 +700,16 @@ impl Sim {
                 None
             };
             let (vi, vw, combat) = (u.stats.max_speed, u.stats.warp_speed, u.stats.combat_speed);
+            if let Some((distance, range)) = a1_band {
+                // Attack and AI_Attack choose impulse inside their respective range bands
+                // unless the target is faster than the attacker's impulse speed.
+                plan.a1_no_warp = distance <= range && t.speed <= vi;
+                plan.wants_warp = goal.is_some() && !plan.a1_no_warp && vw > vi;
+                self.approach_warp.remove(id);
+                self.units.get_mut(id).expect("attacker exists").target = goal;
+                plans.push((id, plan));
+                continue;
+            }
             let far = d >= min_warp;
             let phase = self.approach_warp.phase(id);
             let shape = self.warp_shape_on(u);

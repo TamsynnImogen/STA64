@@ -209,6 +209,78 @@ fn armada_one_direct_attack_fires_on_opportunities_without_pursuing_them() {
     assert!(flat(pos(&sim, ship), at) <= n(362));
 }
 
+fn armada_one_attack_fixture() -> Arc<sta_content::ContentDb> {
+    use sta_content::{ContentDb, DefRef, Hardpoint, UnitDef, WeaponDef, WeaponKind};
+
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = n(400);
+    let mut special = WeaponDef::new("special", "phaser", WeaponKind::Beam);
+    special.base.special = Some(true);
+    special.range = n(600);
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = n(100);
+    ship.movement = crate::kinematics::a1_tests::class(90.0, 35.0);
+    ship.radius = n(12);
+    ship.sensor = n(1500);
+    ship.hardpoints = ["gun", "special"].into_iter().map(|weapon| Hardpoint {
+        weapon: DefRef::new(weapon), node: String::new(), arc: None,
+    }).collect();
+    let mut target = UnitDef::new("target", "craft");
+    target.hull = n(100);
+    target.radius = n(12);
+    target.movement = ship.movement;
+    Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .a1_play_physics(Some(crate::kinematics::a1_tests::play()))
+        .unit(ship).unit(target).weapon(gun).weapon(special).build().unwrap())
+}
+
+#[test]
+fn armada_one_point_attacks_switch_to_impulse_at_their_own_weapon_range() {
+    let db = armada_one_attack_fixture();
+    let approach_speed = |tactical, distance| {
+        let mut sim = approach_tests::sim_with(Arc::clone(&db));
+        let ship = sim.spawn_def(db.key("ship").unwrap(), PlayerId(1), Vec3::ZERO, AHEAD).unwrap();
+        let (units, at) = (vec![ship], v(0, distance));
+        let attack = if tactical { Order::TacticalAttackPoint { units, at } } else { Order::AttackPoint { units, at } };
+        let events = run(&mut sim, vec![order(1, 0, attack)], HZ);
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{events:?}");
+        sim.unit(ship).unwrap().speed
+    };
+    // At centre distance 405 the point is within regular range from the craft's surface.
+    for (tactical, distance, expected) in [(false, 405, 23..=24), (false, 600, 80..=90), (true, 600, 23..=24), (true, 1000, 80..=90)] {
+        let speed = approach_speed(tactical, distance);
+        assert!((n(*expected.start())..=n(*expected.end())).contains(&speed), "{tactical} {distance}: {speed:?}");
+    }
+}
+
+#[test]
+fn armada_one_entity_attacks_choose_the_native_warp_band() {
+    use crate::orders::Job;
+
+    let db = armada_one_attack_fixture();
+    for (tactical, range, speed, no_warp) in [(false, 400, 0, true), (false, 400, 25, false),
+        (false, 600, 0, false), (true, 600, 0, true), (true, 600, 25, false)]
+    {
+        let mut sim = approach_tests::sim_with(Arc::clone(&db));
+        let ship = sim.spawn_def(db.key("ship").unwrap(), PlayerId(1), Vec3::ZERO, AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("target").unwrap(), PlayerId(2), v(0, range), AHEAD).unwrap();
+        let units = vec![ship];
+        let attack = if tactical { Order::TacticalAttack { units, target } } else { Order::Attack { units, target } };
+        sim.step(&[order(1, 0, attack)]);
+        assert_eq!(sim.weapons.attack_of(ship), Some(target));
+        assert_eq!(sim.scripted.job(ship), tactical.then_some(&Job::TacticalAttack));
+        sim.units.get_mut(target).unwrap().speed = n(speed);
+        let plans = sim.steer_attackers(&sim.gravity_wells(), &[]);
+        assert_eq!(plans.len(), 1);
+        assert!(sim.unit(ship).unwrap().target.is_some(), "inside the approach band");
+        assert_eq!(plans[0].1.a1_no_warp, no_warp, "{tactical} {range} {speed}");
+
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        assert_eq!(restored.scripted.job(ship), sim.scripted.job(ship));
+        assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest);
+    }
+}
+
 #[test]
 fn armada_one_ai_point_attack_resumes_its_approach_then_pursues_an_enemy() {
     use crate::orders::Job;
