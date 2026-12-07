@@ -8,10 +8,13 @@
 //! - every `standardUnits` entry that resolves to a unit raised no
 //!   "unresolved or unsupported" warning; what the sim does not run of one's
 //!   lifecycle is a warning naming its key (printed);
-//! - no entity with an expiry (`autoExpireTime` / `lifeTimer`) remains, and
-//!   no start pod whose instant weapon fires for its owner remains;
+//! - each instance with an expiry (`autoExpireTime` / `lifeTimer`) retires
+//!   on time, including newly spawned instances of a recurring effect;
+//! - a start pod whose instant weapon replaces its owner retires, while
+//!   weapons that keep the source can continue cycling;
 //! - a race whose list holds a pod that spawns ships (`8472start`) has them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,7 +22,7 @@ use sta_content::race::skirmish_races;
 use sta_content::{ContentDb, OdfIndex, Races};
 use sta_core::{PlayerId, TICK_HZ, TeamId};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::{Sim, WorldSource};
+use sta_sim::{Sim, WorldSource, view::WorldView};
 use sta_vfs::Vfs;
 
 fn installs() -> Vec<(String, PathBuf, Option<String>)> {
@@ -72,17 +75,31 @@ fn installed_start_helpers_run_their_lifecycle() {
             for w in warnings.iter().filter(|w| w.message.contains("standardUnits entry") && !w.message.contains("unresolved")) {
                 eprintln!("{label} {race}: unsupported: {}", w.message);
             }
-            for _ in 0..640 * TICK_HZ {
-                sim.step(&[]);
-            }
-            for u in sim.view().units.iter() {
-                let Some(d) = db.unit(u.def) else { continue };
-                if d.hidden && d.life.is_some() {
-                    failures.push(format!("{label} {race}: {} (owner {}) outlived its expiry", d.odf, u.owner.0));
+            let mut expiry_start = BTreeMap::new();
+            let mut check_expiry = |view: &WorldView| {
+                for unit in &view.units {
+                    let Some(life) = db.unit(unit.def).filter(|def| def.hidden).and_then(|def| def.life) else {
+                        continue;
+                    };
+                    let first_seen = *expiry_start.entry(unit.id).or_insert(view.clock);
+                    assert!(
+                        view.clock.saturating_sub(first_seen) <= life,
+                        "{label} {race}: temporary actor {:?} (owner {}) outlived its timer",
+                        unit.id, unit.owner.0,
+                    );
                 }
+            };
+            let mut view = sim.view();
+            check_expiry(&view);
+            for _ in 0..640 * TICK_HZ {
+                view = sim.step(&[]).view;
+                check_expiry(&view);
+            }
+            for u in &view.units {
+                let Some(d) = db.unit(u.def) else { continue };
                 let kind_idx = if u.owner == PlayerId(1) { 1 } else { 0 };
                 let fires = d.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key)).filter_map(|w| w.replace.as_ref())
-                    .any(|r| r.instant[kind_idx] && r.required_officers.is_none());
+                    .any(|r| r.instant[kind_idx] && r.required_officers.is_none() && !r.options.keep_owner);
                 if d.hidden && fires {
                     failures.push(format!("{label} {race}: start pod {} (owner {}) was never replaced", d.odf, u.owner.0));
                 }
