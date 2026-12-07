@@ -414,8 +414,7 @@ pub fn add_hud(app: &mut App, cfg: &LaunchConfig) {
         (move |bench: ResMut<BenchRes>,
                mut hud: ResMut<HudFeed>,
                mut radar: ResMut<RadarFeed>,
-               mut state: ResMut<HudState>,
-               mut opened: Local<bool>| {
+               mut state: ResMut<HudState>| {
             let mut bench = bench;
             let bench = bench.0.get();
             let selected: Vec<EntityId> = names.iter().filter_map(|n| bench.resolve(n).ok()).collect();
@@ -427,8 +426,8 @@ pub fn add_hud(app: &mut App, cfg: &LaunchConfig) {
             radar.player = hud.player;
             radar.content = hud.content.clone();
             radar.selected = selected;
-            if open && !*opened {
-                *opened = true;
+            if open {
+                // The HUD returns to its top page when the fixture selection first arrives.
                 state.page = Page::Build;
             }
         })

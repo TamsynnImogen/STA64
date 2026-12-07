@@ -199,7 +199,7 @@ fn hud_layout_draws_every_panel_where_the_layout_says() {
 
     let l = Layout::of(&a.out);
     assert_eq!((l.get("screen"), l.get("info"), l.get("page"), l.get("beside")), ("1920x1080", "middle", "Top", "true"), "a yard is a builder: the middle panel");
-    assert_eq!(l.get("cells"), "0:BUILD 1:RALLY 6:STOP");
+    assert_eq!(l.get("cells"), "0:BUILD 1:RALLY 6:STOP 9:RECREW 13:DECOMMISSION 14:TRANSPORT");
     assert!(l.get("strip").starts_with("dilithium="), "{}", l.get("strip"));
     // No panel on another, the grid beside the minimap, everything on the screen.
     let (res, mini, grid, info) = (l.rect("resources"), l.rect("minimap"), l.rect("grid"), l.rect("info_rect"));
@@ -217,8 +217,7 @@ fn hud_layout_draws_every_panel_where_the_layout_says() {
         assert!(n >= 15, "{what} mark ({rgb:06x}): {n} px");
         assert_eq!(near(&off, rgb, 10, r_a), 0, "{what} colour is already in the bare frame");
     }
-    // The grid: five buttons (BUILD STOP LINE COLUMN WEDGE) in lavender, the
-    // empty cells dim; the bare frame has neither.
+    // Enabled command cells are lavender and empty cells are dim.
     let (lav, dim) = (near(&a, LAVENDER, 10, g_a), near(&a, OFF, 24, g_a));
     eprintln!("grid: lavender {lav}, dim {dim}");
     assert!(lav > 4000, "{lav}");
@@ -271,7 +270,7 @@ fn a_group_takes_the_high_panel_and_a_cfg_sizes_it() {
     assert_eq!(rs[1] + rs[3], rg[1] + rg[3], "both stand on the same floor");
     // The grid is where it was, and no longer offers Build (no builder).
     assert_eq!(lg.rect("grid"), ls.rect("grid"));
-    assert_eq!(lg.get("cells"), "2:MOVE 3:ATTACK 6:STOP 7:FORMATIONS");
+    assert_eq!(lg.get("cells"), "1:REPAIR 2:MOVE 3:ATTACK 6:STOP 7:FORMATIONS 13:DECOMMISSION 14:TRANSPORT");
     // Three tiles, each with its hull strip.
     let i = lg.area("info_rect", WIDE.h);
     assert!(near(&g, GOOD, 10, i) > 150, "hull strips");
