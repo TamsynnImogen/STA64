@@ -263,6 +263,19 @@ fn ready_briefing_holds_the_tick_stock_controllers_and_starting_ids_until_enter(
     click(&mut app, Act::Next);
     run(&mut app, 1);
     assert_eq!(app.world().resource::<Deployment>().tip, 1);
+    {
+        let world = app.world_mut();
+        let mut tips = world.query_filtered::<(&SpriteText, &SpriteTextStyle, &ChildOf), With<TipText>>();
+        let (text, style, row) = tips.single(world).unwrap();
+        assert_eq!(text.text, TIPS[1]);
+        assert_eq!(style.wrap, Some(BRIEFING_TEXT_WIDTH));
+        assert!(!style.wrap_parent);
+        let panel = world.get::<ChildOf>(row.parent()).unwrap().parent();
+        assert_eq!(
+            world.get::<BackgroundColor>(panel).unwrap().0,
+            world.resource::<Theme>().panel.with_alpha(0.96),
+        );
+    }
     click(&mut app, Act::Previous);
     run(&mut app, 70);
     assert_eq!(app.world().resource::<Deployment>().tip, 0);
