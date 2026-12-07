@@ -172,7 +172,7 @@ impl Sim {
     pub(super) fn mark_a1_exploration(&mut self) {
         let (Some(grid), Some(db)) = (self.bounds.and_then(Grid::new), self.content.as_deref()) else { return };
         for unit in self.units.iter().filter(|u| u.owner.is_player() && !self.dying.contains(u.id)) {
-            if db.unit(unit.def).is_some_and(|def| def.raw.bool("scout") == Some(true)) {
+            if db.unit(unit.def).is_some_and(|def| def.a1_scout) {
                 self.a1_exploration.mark(unit.owner, grid.cell(unit.pos));
             }
         }

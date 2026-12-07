@@ -160,7 +160,7 @@ fn spawn_offsets_follow_the_reference_heading_and_face_it() {
     let b = s.view.units.iter_mut().find(|unit| unit.id == reference).unwrap();
     b.heading = (Fixed::ONE, Fixed::ZERO);
     let mut rt = runtime(&s);
-    assert_eq!(rt.eval::<bool>("return A2.BuildObject('fx_cruiser', 0, b, 25, 13, 0) > 0").unwrap(), true);
+    assert!(rt.eval::<bool>("return A2.BuildObject('fx_cruiser', 0, b, 25, 13, 0) > 0").unwrap());
     let commands = rt.take_commands();
     assert!(matches!(&commands[..], [Command { kind: CommandKind::Edit(Edit::SpawnRequest { pos, heading, .. }), .. }]
         if *pos == Vec3::from_f32([100.0, 13.0, -25.0]) && *heading == (Fixed::ZERO, Fixed::ONE)), "{commands:?}");

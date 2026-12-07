@@ -195,12 +195,9 @@ fn path_distance_reads_host_paths_and_reports_a_missing_one() {
 fn calls_without_data_raise_and_are_counted_never_guessed() {
     let s = scene();
     let rt = runtime(&s);
-    for (call, name) in [
-        ("A2.IsShipAliveAndOffMap(a)", "IsShipAliveAndOffMap"),
-    ] {
-        let e = rt.eval::<bool>(&format!("return {call}")).expect_err(call).to_string();
-        assert!(e.contains(&format!("A2.{name}")), "{e}");
-    }
+    let error = rt.eval::<bool>("return A2.IsShipAliveAndOffMap(a)")
+        .expect_err("the off-map condition should raise").to_string();
+    assert!(error.contains("A2.IsShipAliveAndOffMap"), "{error}");
     let counted = rt.unsupported();
     assert_eq!(counted.len(), 1, "{counted:?}");
     assert!(counted.iter().all(|(_, n)| *n == 1));

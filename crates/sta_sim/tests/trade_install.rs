@@ -1,5 +1,6 @@
 //! Installed Armada II commerce regression. Set STA64_TEST_TRADE_INSTALL to
 //! a Fleet Operations Roots install with the STA2 Classic mod mounted.
+//! Set `STA64_TEST_TRADE_MOD` when that mod uses a different directory name.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -47,8 +48,8 @@ fn classic_starbase_builds_cargo_and_trading_stations_transfer_a_full_shipment()
     let Ok(root) = std::env::var("STA64_TEST_TRADE_INSTALL") else {
         return;
     };
-    let vfs =
-        Vfs::mount_install(Path::new(&root), Some("STA2 Classic")).expect("mount STA2 Classic");
+    let active_mod = std::env::var("STA64_TEST_TRADE_MOD").unwrap_or_else(|_| "STA2 Classic".into());
+    let vfs = Vfs::mount_install(Path::new(&root), Some(&active_mod)).expect("mount STA2 Classic");
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).expect("installed ODFs");
     let db = Arc::new(db);

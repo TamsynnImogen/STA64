@@ -40,7 +40,10 @@ fn stock_defenders_start_with_the_nearest_colony_and_lose_their_fleet_when_it_fa
             let start = setup.map.start_for(owner.0).unwrap().pos;
             let squared = |pos: Vec3| {
                 let start = start.to_f32();
-                pos.to_f32().into_iter().zip(start).map(|(a, b)| (a - b).powi(2)).sum::<f32>()
+                pos.to_f32().into_iter().zip(start).map(|(a, b)| {
+                    let delta = a - b;
+                    delta * delta
+                }).sum::<f32>()
             };
             assert!(initial.units.iter().filter(|unit| db.unit(unit.def).unwrap().planet_colonizable)
                 .all(|candidate| squared(colony.pos) <= squared(candidate.pos)));
@@ -58,8 +61,9 @@ fn stock_defenders_start_with_the_nearest_colony_and_lose_their_fleet_when_it_fa
             kind: CommandKind::Edit(Edit::Team(planet, PlayerId(0))),
         };
         let mut back = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
-        let lost = sim.step(&[transfer.clone()]);
-        let restored = back.step(&[transfer]);
+        let commands = std::slice::from_ref(&transfer);
+        let lost = sim.step(commands);
+        let restored = back.step(commands);
         assert_eq!(lost.view.digest, restored.view.digest);
         assert_eq!(lost.events, restored.events);
         assert!(lost.events.contains(&SimEvent::DefendedPlanetLost { owner: defender }));

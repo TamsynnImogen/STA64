@@ -116,6 +116,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.hidden = crate::lifecycle::hidden(odf);
     d.invalid_as_target = crate::lifecycle::invalid_as_target(odf);
     d.life = crate::lifecycle::life_ticks(odf);
+    d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
