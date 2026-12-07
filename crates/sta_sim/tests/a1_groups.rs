@@ -51,12 +51,14 @@ fn a1_db_with(cfg_header: &str, extra: &[UnitDef]) -> Arc<ContentDb> {
     let mut fast = UnitDef::new("fx_a1_fast", "craft");
     fast.race = "fx".into();
     fast.movement = MoveStats::from_f32(200.0, 2.0, 2.0, 1.5, 0.3);
+    fast.movement.warp_speed = fx(600);
     fast.hull = fx(300);
     fast.radius = fx(25);
 
     let mut slow = UnitDef::new("fx_a1_slow", "craft");
     slow.race = "fx".into();
     slow.movement = MoveStats::from_f32(100.0, 2.0, 2.0, 1.5, 0.3);
+    slow.movement.warp_speed = fx(300);
     slow.hull = fx(600);
     slow.radius = fx(40);
 
@@ -117,11 +119,11 @@ fn a1_grid_is_axis_aligned_for_orders_from_several_headings_and_offsets_do_not_t
         let g = sim.group_of(u0).expect("group exists");
         assert_eq!(g.members.len(), 4);
 
-        // Offsets are axis-aligned 2x2 grid spaced by 100: (-50,+50), (+50,+50), (-50,-50), (+50,-50).
-        assert_eq!(g.member(u0).unwrap().offset, v(-50, 50));
-        assert_eq!(g.member(u1).unwrap().offset, v(50, 50));
-        assert_eq!(g.member(u2).unwrap().offset, v(-50, -50));
-        assert_eq!(g.member(u3).unwrap().offset, v(50, -50));
+        // The 2x2 grid stays axis aligned and puts its second cell at the click.
+        assert_eq!(g.member(u0).unwrap().offset, v(-100, 0));
+        assert_eq!(g.member(u1).unwrap().offset, v(0, 0));
+        assert_eq!(g.member(u2).unwrap().offset, v(-100, -100));
+        assert_eq!(g.member(u3).unwrap().offset, v(0, -100));
 
         for _ in 0..900 {
             sim.step(&[]);
@@ -142,7 +144,7 @@ fn a1_grid_is_axis_aligned_for_orders_from_several_headings_and_offsets_do_not_t
 }
 
 #[test]
-fn slowest_member_leads_and_slowdown_applies_in_formation_not_group_move() {
+fn lowest_class_warp_speed_leads_and_slowdown_applies_only_in_formation_move() {
     let db = a1_db("float FORMATION_LEADER_SLOWDOWN = 0.9;\n");
     let ahead = (Fixed::ZERO, Fixed::ONE);
 
@@ -205,8 +207,8 @@ fn formations_relative_to_ship_one_warns_once_and_keeps_unrotated_behaviour() {
     sim.step(&[mv(0, &[a, b], v(2500, 0), Some(MoveMode::Formation))]);
     assert!(sim.groups().warned_a1_relative_to_ship());
     let g = sim.group_of(a).unwrap();
-    assert_eq!(g.member(a).unwrap().offset, v(-50, 50));
-    assert_eq!(g.member(b).unwrap().offset, v(50, 50));
+    assert_eq!(g.member(a).unwrap().offset, v(-100, 0));
+    assert_eq!(g.member(b).unwrap().offset, Vec3::ZERO);
 }
 
 /// An authored hazard nebula definition (`nebula_obj`, `pathing_cost` 2000), as the content
@@ -260,12 +262,12 @@ fn outer_members_of_a_group_keep_out_of_a_hazard_nebula_the_leader_passes() {
 fn a_destination_slot_in_a_hazard_nebula_is_flown_into() {
     let db = a1_db_with("float FORMATION_SPACING = 200.0;\n", &[hazard_nebula()]);
     let ahead = (Fixed::ZERO, Fixed::ONE);
-    let (centre, radius) = (v(500, 2000), 200);
+    let (centre, radius) = (v(500, 2000), 150);
     let nebula = Region { kind: RegionKind::Nebula, odf: "fx_hazard".into(), shape: RegionShape::Sphere { centre, radius: fx(radius) } };
     let mut sim = sim_on(db, vec![nebula]);
     let slow = spawn(&mut sim, "fx_a1_slow", v(0, 0), ahead);
     let fast = spawn(&mut sim, "fx_a1_fast", v(200, 0), ahead);
-    sim.step(&[mv(0, &[slow, fast], v(250, 2000), Some(MoveMode::Group))]);
+    sim.step(&[mv(0, &[slow, fast], centre, Some(MoveMode::Group))]);
     for _ in 0..2400 {
         sim.step(&[]);
     }

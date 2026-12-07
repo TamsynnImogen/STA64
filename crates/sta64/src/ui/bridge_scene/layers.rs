@@ -125,6 +125,7 @@ impl LayerClock {
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)] // Bevy injects the system parameters and query.
 pub(super) fn animate(
     state: Res<BridgeState>,
     clock: Option<Res<AnimClock>>,

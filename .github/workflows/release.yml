@@ -27,7 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest,    os: linux,   arch: x86_64,  bin: target/release/sta64 }
+          # Keep both Linux archives on the Ubuntu 24.04 glibc baseline.
+          - { runner: ubuntu-24.04,     os: linux,   arch: x86_64,  bin: target/release/sta64 }
           - { runner: ubuntu-24.04-arm, os: linux,   arch: aarch64, bin: target/release/sta64 }
           - { runner: windows-latest,   os: windows, arch: x86_64,  bin: target/release/sta64.exe }
           - { runner: macos-latest,     os: macos,   arch: aarch64, bin: target/release/sta64 }
@@ -57,6 +58,30 @@ jobs:
         id: pkg
         shell: bash
         run: echo "path=$(packaging/package.sh ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.bin }} ${{ steps.v.outputs.version }} dist)" >> "$GITHUB_OUTPUT"
+      - name: Smoke test packaged executable
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.pkg.outputs.path }}
+          PLATFORM: ${{ matrix.os }}
+        run: |
+          install_dir=$(mktemp -d)
+          scene="$PWD/bench/scenes/synthetic.ini"
+          case "$PLATFORM" in
+            linux)
+              tar -xzf "$ARCHIVE" -C "$install_dir"
+              executable=("$install_dir"/sta64-*/sta64)
+              ;;
+            windows)
+              unzip -q "$ARCHIVE" -d "$install_dir"
+              executable=("$install_dir"/sta64-*/sta64.exe)
+              ;;
+            macos)
+              ditto -x -k "$ARCHIVE" "$install_dir"
+              executable=("$install_dir/STA64.app/Contents/MacOS/sta64")
+              ;;
+          esac
+          cd "$install_dir"
+          "${executable[0]}" --sim-only --scene "$scene" --ticks 300
       - uses: actions/upload-artifact@v4
         with:
           name: sta64-${{ steps.v.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}

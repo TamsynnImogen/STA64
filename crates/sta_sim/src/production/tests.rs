@@ -170,7 +170,13 @@ fn facing_changes_placement_and_survives_pending_and_completed_saves() {
     let mut rig = UnitDef::new("rotation_rig", "constructionrig");
     rig.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
     rig.hull = Fixed::from_int(100);
-    let mut yard = UnitDef::new("rotation_yard", "shipyard");
+    let (yard_content, _) = sta_content::odf::load_with(
+        sta_content::Profile::Sta2Classic,
+        &Default::default(),
+        &["rotation_yard".into()],
+        &mut |_, version| (version == 0).then(|| "classLabel = \"shipyard\"\neastBuffer = 15".into()),
+    ).unwrap();
+    let mut yard = yard_content.units().next().unwrap().clone();
     yard.hull = Fixed::from_int(100);
     yard.build.ticks = 8;
     yard.radius = Fixed::from_int(130);
@@ -179,7 +185,6 @@ fn facing_changes_placement_and_survives_pending_and_completed_saves() {
         min: Vec3::from_f32([-10.0, -5.0, -50.0]),
         max: Vec3::from_f32([20.0, 5.0, 120.0]),
     });
-    yard.raw = Arc::new(sta_odf::resolve("rotation_fixture.odf", &mut |_| Some("eastBuffer = 15".into())).unwrap());
     let legacy = ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
         .unit(rig).unit(yard).build().unwrap();
     let db = Arc::new(legacy.clone().with_rules(legacy.rules().clone().with_a2fo_station_rotation(true)));

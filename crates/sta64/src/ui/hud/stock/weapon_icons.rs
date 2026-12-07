@@ -145,7 +145,6 @@ pub(super) fn spawn(
 
 pub(in crate::ui::hud) fn update_tint(
     feed: Res<HudFeed>,
-    stock: Option<Res<super::StockState>>,
     mut icons: Query<(&WeaponIcon, &mut GuiImage)>,
 ) {
     // Only the single-selection card owns these sprites.

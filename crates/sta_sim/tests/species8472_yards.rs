@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, MapObject, OdfIndex};
 use sta_core::{Fixed, PlayerId, TeamId, Vec3};
-use sta_sim::command::{Command, CommandKind, Edit, Order};
+use sta_sim::command::{Command, CommandKind, Edit, MissionSwitch, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::world::EntityKind;
 use sta_sim::{Sim, SimEvent, WorldSource};
@@ -224,6 +224,13 @@ fn installed_fluidic_gate_builds_through_its_3d_aperture() {
         .iter()
         .any(|item| item.key == product));
 
+    // This fixture counts all actors to catch premature releases. Turn off
+    // ambient Ferengi encounters before the first tick so they cannot add ships.
+    sim.step(&[MissionSwitch::FerengiTrade, MissionSwitch::FerengiSteal].map(|which| Command {
+        player: PlayerId::SCRIPT,
+        seq: which as u32,
+        kind: CommandKind::Edit(Edit::MissionSwitch(which, false)),
+    }));
     fund_biomatter(&mut sim);
     let start = sim.step(&[command(
         1,

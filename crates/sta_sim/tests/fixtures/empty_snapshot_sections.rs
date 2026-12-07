@@ -33,11 +33,24 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 95: stock mine flight state
     0,          // 99: stock torpedo vertical headings
     0,          // 101: Armada I team dilithium maxima
+    0,          // 103: Armada I attack paths in progress
+    0,          // 104: Armada I beam aim records
+    0,          // 107: Armada I allied victory
+    0,          // 110: Armada I hero flags
+    0, 0,       // 112: Armada I exploration and legacy scout flag
+    0,          // 113: Armada I flight state
+    0,          // 114: Armada I scripted special attacks
+    0,          // 115: station rotations
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
+/// The fixture through format 59, before the first groups record.
+pub fn before_groups(bytes: &[u8]) -> &[u8] {
+    bytes.strip_suffix(AFTER_FORMAT_59).expect("empty sections after format 59")
+}
+
 /// The part of an empty-tail fixture before its format 52 move-mode record.
 pub fn before_move_mode(bytes: &[u8]) -> &[u8] {
-    bytes.strip_suffix(AFTER_FORMAT_59).expect("empty sections after format 59")
+    before_groups(bytes)
         .strip_suffix(FROM_EMPTY_MOVE_MODE_TO_FORMAT_59).expect("empty move-mode section")
 }

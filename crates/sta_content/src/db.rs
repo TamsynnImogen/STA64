@@ -335,10 +335,10 @@ impl ContentDb {
                 _ => None,
             }
         }).collect();
-        let a1_phasers = self.defs.iter().filter_map(|(name, def)| {
+        let a1_phasers = self.defs.iter().filter(|(_, def)| {
             matches!(def, Def::Weapon(w) if self.profile == Profile::Sta1Classic
-                && w.kind == crate::WeaponKind::Beam && w.class.0 == "phaser" && w.duration > 0).then(|| name.clone())
-        }).collect();
+                && w.kind == crate::WeaponKind::Beam && w.class.0 == "phaser" && w.duration > 0)
+        }).map(|(name, _)| name.clone()).collect();
         let mut warnings = crate::launch::attach(
             vfs,
             self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }),
@@ -1236,7 +1236,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _, a1_scout: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys

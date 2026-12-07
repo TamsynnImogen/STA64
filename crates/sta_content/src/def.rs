@@ -656,6 +656,8 @@ pub struct UnitDef {
     pub resource: Option<u8>,
     /// Armada I's `infinite` flag on a resource moon.
     pub a1_infinite_moon: bool,
+    /// Stock Armada I's `scout` mark for recording cells in the exploration grid.
+    pub a1_scout: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -977,6 +979,7 @@ impl UnitDef {
             freight_transfer: None,
             resource: None,
             a1_infinite_moon: false,
+            a1_scout: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,

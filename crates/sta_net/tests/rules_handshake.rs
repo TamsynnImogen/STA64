@@ -213,6 +213,24 @@ fn a_unit_whose_geometry_differs_is_refused_with_the_unit_and_the_value() {
 }
 
 #[test]
+fn a_shield_shape_change_is_reported_even_when_the_radius_agrees() {
+    use sta_content::digest::{ContentDigest, DigestEntry};
+
+    let geometry = |axes: &str| ContentDigest::from_entries(vec![DigestEntry::new(
+        "geometry:ship",
+        format!("radius=24.1421356201;shield_centre=[10,10,0];shield_axes={axes};torpedo_origins=[0:12.123456789,10.123456789,0]"),
+    )]);
+    let (host, joiner) = (geometry("[14,14,7]"), geometry("[14,14,8]"));
+    let parts = rules_parts(&RulesIdentity::entries(&joiner)).unwrap();
+    let refusal = rules_refusal(&host, RulesIdentity::digest(&joiner), &parts[0].entries).unwrap();
+    assert_eq!(refusal, Some(Refusal::RulesDiffer(RuleDiff {
+        key: "geometry_detail:shield_axes:ship".into(),
+        host: Some("shield_axes=[14,14,7]".into()),
+        joiner: Some("shield_axes=[14,14,8]".into()),
+    })));
+}
+
+#[test]
 fn a_changed_unit_is_refused_by_its_definition_key() {
     let base = data("unit_base");
     let host = peer(&[("Data", &base)]);
@@ -273,9 +291,15 @@ fn installed_classic_and_enhanced_refuse_and_name_the_differing_key() {
     // The six header keys, and the special-weapon autonomy default (Classic
     // leaves it to the engine, 0; Enhanced sets 1). Its movement autonomy is
     // 1, the engine default, so that key agrees.
-    let mut want: Vec<String> = sta_content::CfgRules::KEYS.iter().chain(&["CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY"]).map(|k| format!("RTS_CFG.h:{k}")).collect();
-    want.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-    assert_eq!(cfg, want);
+    assert_eq!(cfg, [
+        "RTS_CFG.h:BASE_CREW_PER_SEC",
+        "RTS_CFG.h:CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY",
+        "RTS_CFG.h:HARD_AI_COST_HANDICAP",
+        "RTS_CFG.h:HARD_AI_SPEED_HANDICAP",
+        "RTS_CFG.h:REPAIR_SHIP_DISTANCE",
+        "RTS_CFG.h:SHIELD_DAMAGE_PROTECTION",
+        "RTS_CFG.h:cfgFREIGHTERS_PER_NEBULA",
+    ]);
     eprintln!("{} differing keys in all; the first ten:", all.len());
     for d in all.iter().take(10) {
         eprintln!("  {d}");

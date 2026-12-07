@@ -437,8 +437,10 @@ fn trade_panel(
         (Some((heading, totals, colour)), Some((_, mut text, mut tint))) => {
             if text.0 != heading { text.0 = heading; }
             if tint.0 != colour { tint.0 = colour; }
-            if let Ok(mut span) = amounts.single_mut() {
-                if span.0 != totals { span.0 = totals; }
+            if let Ok(mut span) = amounts.single_mut()
+                && span.0 != totals
+            {
+                span.0 = totals;
             }
         }
         (Some((heading, totals, colour)), None) => {

@@ -156,6 +156,7 @@ fn count_frames(mut safe: ResMut<SafeMode>) {
 }
 
 /// Marks that the mesh guard is registered on an app, so the plugins that all call [`register_mesh_guard`] add it once.
+#[cfg(debug_assertions)]
 #[derive(Resource)]
 struct MeshGuardInstalled;
 

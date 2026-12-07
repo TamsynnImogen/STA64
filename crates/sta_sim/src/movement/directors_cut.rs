@@ -56,6 +56,7 @@ impl Maneuvers {
     }
 
     /// Once a craft has started a path it can follow it past the initial attack range.
+    #[allow(clippy::too_many_arguments, reason = "path selection borrows the participants, content rules and seeded RNG separately")]
     pub(super) fn steer(&mut self, craft: &Entity, target: &Entity, paths: &[Arc<[Vec3]>], within_range: bool, area: A1CombatArea, three_dimensional: bool, rng: &mut Rng) -> Option<Dogfight> {
         if paths.is_empty() || target.kind != EntityKind::Craft {
             self.remove(craft.id);

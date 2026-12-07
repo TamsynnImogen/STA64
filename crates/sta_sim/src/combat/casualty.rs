@@ -470,6 +470,7 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
     resolve_after_variance(t, def, db, ctx, pool, d, lc, None)
 }
 
+#[allow(clippy::too_many_arguments, reason = "weapons and hazards share casualty resolution but supply distinct impact rules")]
 fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
     let d = channels.map_or(d, |rule| rule.incoming(d));
     let k = &def.casualty;

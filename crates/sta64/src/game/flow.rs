@@ -205,6 +205,7 @@ type StartServices<'w> = (
     Option<ResMut<'w, LoadProgress>>,
     Option<Res<'w, crate::mcp::Bridge>>,
     Option<Res<'w, crate::mcp::MenuEndpoint>>,
+    Option<Res<'w, TeamColours>>,
 );
 
 /// StartGame: remember the setup, tell the match what it is, show the loading screen.
@@ -215,8 +216,7 @@ fn on_start(
     mut notices: MessageWriter<Notice>,
     net: Option<Res<super::net_match::NetStart>>,
     mission: Option<Res<super::mission_host::MissionLaunch>>,
-    mounted_palette: Option<Res<TeamColours>>,
-    (info, progress, bridge, endpoint): StartServices,
+    (info, progress, bridge, endpoint, mounted_palette): StartServices,
 ) {
     let Some(StartGame(setup, speed, palette, fog, mcp_seat)) = starts.read().last().cloned() else { return };
     let network = net.as_ref().and_then(|start| start.0.as_ref());

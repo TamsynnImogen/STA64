@@ -268,9 +268,11 @@ joiner                         host
   `ContentDb::digest()`) implements it, and `rules_refusal` is the host's
   comparison. Keys are `RTS_CFG.h:<KEY>` for the typed header rules,
   `unit:<odf>` and `weapon:<odf>` for each definition (its tech tree entry
-  included), `geometry:<odf>` for each unit's collision geometry,
+  included), `geometry:<odf>` for each unit's collision radius and
+  `geometry_detail:<field>:<odf>` for its additional geometry fields,
   `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. A large
-  mod's list stays well inside the entry bound.
+  mod's list stays well inside the entry bound. This split is for the rule
+  report. The digest still hashes one canonical geometry entry per unit.
 - **Definition keys (flagged on #401, answered by the D10 amendment).**
   Commands carry `ContentKey`s, which index the name-sorted content table
   (S1), so peers must agree on the set of definitions, not only their

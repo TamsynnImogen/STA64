@@ -68,7 +68,8 @@ fn stock_flags_can_be_towed_to_a_starbase_and_eliminate_the_opponent() {
             player: owner, seq: 1,
             kind: CommandKind::Order(Order::Move { units: vec![tug], to: goal, queue: false, mode: None }),
         };
-        assert_eq!(sim.step(&[travel.clone()]).view.digest, restored.step(&[travel]).view.digest);
+        let orders = std::slice::from_ref(&travel);
+        assert_eq!(sim.step(orders).view.digest, restored.step(orders).view.digest);
         let mut captured = None;
         for _ in 0..18_000 {
             let live = sim.step(&[]);

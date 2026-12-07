@@ -1530,22 +1530,33 @@ pub trait RulesIdentity {
 }
 
 /// The resolved rules of a `ContentDb` (`ContentDb::digest`): SHA-256 over
-/// its keyed entries, and the entries in their canonical rendering
-/// (`RTS_CFG.h:<KEY>`, `unit:<odf>`, `geometry:<odf>`, ...; see
-/// `sta_content::digest`).
+/// its canonical keyed entries. Geometry is split into fields in the rule
+/// report so a shield shape cannot hide a differing radius behind a hash.
 impl RulesIdentity for sta_content::ContentDigest {
     fn digest(&self) -> RulesDigest {
         RulesDigest(self.sha256())
     }
 
     fn entries(&self) -> Vec<RuleEntry> {
-        self.entries()
-            .iter()
-            .map(|e| RuleEntry {
-                key: e.key.clone(),
-                value: e.value.clone(),
-            })
-            .collect()
+        let mut entries = Vec::with_capacity(self.entries().len());
+        for entry in self.entries() {
+            let (Some(unit), Some((radius, details))) = (
+                entry.key.strip_prefix("geometry:"),
+                entry.value.split_once(';'),
+            ) else {
+                entries.push(RuleEntry { key: entry.key.clone(), value: entry.value.clone() });
+                continue;
+            };
+            entries.push(RuleEntry { key: entry.key.clone(), value: radius.into() });
+            // Geometry fields contain only fixed-point numbers and numeric lists.
+            for detail in details.split(';') {
+                let field = detail.split_once('=').map_or(detail, |(field, _)| field);
+                let key = sta_content::digest::key(&format!("geometry_detail:{field}:"), unit);
+                entries.push(RuleEntry { key, value: detail.into() });
+            }
+        }
+        entries.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        entries
     }
 }
 

@@ -733,10 +733,10 @@ impl TechTree {
                 Condition::CapList { name, context } => {
                     if !check_capacity { continue; }
                     // An undefined list was warned about at load; it imposes no limit.
-                    if let Some(list) = self.caps.get(name) {
-                        if !list.allows(state, context.as_deref().unwrap_or(me)) {
-                            out.push(Unmet::CapacityFull(name.clone()));
-                        }
+                    if let Some(list) = self.caps.get(name)
+                        && !list.allows(state, context.as_deref().unwrap_or(me))
+                    {
+                        out.push(Unmet::CapacityFull(name.clone()));
                     }
                 }
             }
