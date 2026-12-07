@@ -74,9 +74,16 @@ pub(crate) fn max_axis(axes: Vec3) -> Fixed {
 
 pub(crate) fn shield_entry(at: Vec3, shift: Vec3, target: &Entity, shield: ShieldGeometry) -> Option<Vec3> {
     let (x, z) = target.heading;
-    let local = crate::group::rotate_offset(difference(at, target.pos), (-x, z));
+    let to_local = |world| match target.a1_flight {
+        Some(flight) => {
+            let [x, y, z] = crate::kinematics::a1::flight::axes(target.heading, flight.pitch, flight.bank);
+            Vec3 { x: dot(world, x), y: dot(world, y), z: dot(world, z) }
+        }
+        None => crate::group::rotate_offset(world, (-x, z)),
+    };
+    let local = to_local(difference(at, target.pos));
     let start = difference(local, shield.centre);
-    let ray = crate::group::rotate_offset(shift, (-x, z));
+    let ray = to_local(shift);
     let end = Vec3 { x: start.x + ray.x, y: start.y + ray.y, z: start.z + ray.z };
     let part = segment_ellipsoid_entry(start, end, shield.axes)?;
     let hit = travel(shift, part);

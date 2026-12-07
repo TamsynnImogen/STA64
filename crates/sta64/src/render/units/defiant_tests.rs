@@ -150,7 +150,7 @@ fn installed_defiant_unit_attaches_visible_hull() {
 }
 
 /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`, default `4alliance`): a skirmish
-/// as the player sees it at the start. Every resource node the local seat sees is drawn from the
+/// with a miner near a resource node. Every resource node the local seat sees is drawn from the
 /// view the way the client does (`sync_units`, `attach_models`, `pick_bodies`, `ensure_icons`) and must be the
 /// unit a click on it picks (left click: selection; right click: Mine order for a miner; the Mine
 /// command's target click: the same pick), from a high and from a low camera, whichever resource it
@@ -179,11 +179,18 @@ fn install_visible_resource_nodes_are_pickable_and_minable() {
     let mut miners: Vec<_> = db.units().filter(|d| d.mines() && d.movement.max_speed > sta_sim::Fixed::ZERO).collect();
     miners.sort_by(|a, b| a.odf.cmp(&b.odf));
     let key = miners.first().expect("a miner in the content").key;
-    let rig = sta_sim::WorldSource::view(&sim).units.iter().find(|u| u.owner == PlayerId(0)).expect("a start unit").pos;
-    let miner_pos = sta_sim::Vec3::from_f32([rig.x.to_f32() + 150.0, rig.y.to_f32(), rig.z.to_f32()]);
-    sim.spawn_def(key, PlayerId(0), miner_pos, (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE)).expect("spawned");
+    let started = sta_sim::WorldSource::view(&sim);
+    let rig = started.units.iter().find(|u| u.owner == PlayerId(0)).expect("a start unit").pos;
+    let node = started.units.iter()
+        .filter(|u| db.unit(u.def).is_some_and(|d| {
+            d.resource.is_some() && sta_sim::world::EntityKind::mineable_def(d)
+        }))
+        .min_by_key(|u| (u.pos.x - rig.x).abs() + (u.pos.z - rig.z).abs())
+        .expect("map has a mineable resource node");
+    let miner_pos = sta_sim::Vec3 { x: node.pos.x - sta_sim::Fixed::from_int(120), ..node.pos };
+    let miner = sim.spawn_def(key, PlayerId(0), miner_pos, (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE)).expect("spawned");
+    sta_sim::WorldSource::step(&mut sim, &[]);
     let view = sta_sim::WorldSource::view(&sim);
-    let miner = view.units.iter().find(|u| u.def == key && u.owner == PlayerId(0)).expect("the miner").id;
 
     struct Frozen(Arc<sta_sim::WorldView>);
     impl sta_sim::WorldSource for Frozen {
@@ -224,9 +231,11 @@ fn install_visible_resource_nodes_are_pickable_and_minable() {
         w.entity_mut(e).insert(GlobalTransform::from(t));
     }
 
-    let seen: Vec<_> = view.visible_to(PlayerId(0)).into_iter().filter(|u| db.unit(u.def).is_some_and(|d| d.resource.is_some())).collect();
+    let seen: Vec<_> = view.visible_to(PlayerId(0)).into_iter().filter(|u| db.unit(u.def).is_some_and(|d| {
+        d.resource.is_some() && sta_sim::world::EntityKind::mineable_def(d)
+    })).collect();
     println!("{} resource nodes visible to seat 0", seen.len());
-    assert!(!seen.is_empty(), "the start sees a resource node");
+    assert!(seen.iter().any(|u| u.id == node.id), "the miner sees the nearby resource node");
     let mut failed = Vec::new();
     for node in seen {
         let at = to_bevy(node.pos.to_f32());

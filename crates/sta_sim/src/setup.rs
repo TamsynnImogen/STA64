@@ -79,6 +79,16 @@ pub struct GameOptions {
     /// On by default. INTERIM, STA64's own: the original's default was not read.
     #[serde(default = "on")]
     pub allow_warp: bool,
+    /// The diplomacy rules selected in an Armada I multiplayer lobby. Local
+    /// games and older recordings have no multiplayer diplomacy mode.
+    #[serde(default)]
+    pub armada_one_diplomacy: Option<ArmadaOneDiplomacy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArmadaOneDiplomacy {
+    Alliances,
+    Teams,
 }
 
 fn on() -> bool {
@@ -87,7 +97,7 @@ fn on() -> bool {
 
 impl Default for GameOptions {
     fn default() -> Self {
-        GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true }
+        GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None }
     }
 }
 

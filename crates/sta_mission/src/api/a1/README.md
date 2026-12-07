@@ -4,16 +4,16 @@ The stock Armada I missions import 213 engine functions by name from
 `Armada.exe` (`docs/MISSION_DLL_API.md`). 41 are the DLLs' own plumbing (hot
 and timer variables, save/load, rule registration): plain Lua variables,
 monitors and tables here. The other 172 imported
-signatures are bound as `A1.<Name>`, one Lua function per name, overloads
-selected by argument count and type. Nothing is bound that no stock DLL
-imports, except two host reports (below) and `A1.paths`.
+signatures are bound as `A1.<Name>`, one Lua function per name, with overloads
+selected by argument count and type. The table also exposes the original
+`PlayCinematicMovie` export, host completion reports and `A1.paths`.
 
 Arguments are strict: exact arity, integral handles, finite numbers, strict
-booleans. A malformed call is a Lua error and queues nothing. Handles are
-this runtime's entity ids; `BuildObject` returns a pending handle (`>=
-0x40000000`) that all `A1` calls and the reused `A2` calls resolve once the
-spawn receipt is in (before that: existence queries say no, other calls
-error). Reads see the last world snapshot, as for `A2`.
+booleans. A malformed call is a Lua error and queues nothing. `BuildObject`
+and `ReplaceObject` return a handle (`>= 0x40000000`) that resolves to an
+entity when its spawn receipt arrives. Armada I object lookups reuse that
+handle for the lifetime of the object so mission scripts can compare it
+directly. Reads see the last world snapshot, as for `A2`.
 
 ## What each call does
 
@@ -48,9 +48,10 @@ error). Reads see the last world snapshot, as for `A2`.
 | `SetBridgeSceneRace(type)` | `Call A1.SetBridgeSceneRace [Int type, Text race]` |
 | `ShowBridgeScene(bool)` | `Call A1.ShowBridgeScene [Bool]` |
 | `ShowBridgeOnScreen(bool)` | `Call A1.ShowBridgeOnScreen [Bool]` |
-| `PlayBridgeMovie(name, int)` | `Movie { name, in_panel: true, skippable: true }` |
-| `StopMovie()` | `StopMovie` |
-| `IsMoviePlaying()` | true from `PlayBridgeMovie` until `StopMovie` or the host's `A1.MovieDone()` |
+| `PlayBridgeMovie(name, int)` | `BridgeMovie { name, plays }`. A positive count gives the number of plays. A negative count loops until stopped. Zero shows the first frame. |
+| `PlayCinematicMovie(name, int)` | Draws in the tactical HUD panel and uses the same play count and active movie state as `PlayBridgeMovie`. |
+| `StopMovie()` | `StopBridgeMovie` |
+| `IsMoviePlaying()` | True while the shared movie is active, until `StopMovie` or the host's `A1.MovieDone()`. |
 
 The race text is empty for type 0 (no `Text` argument is sent).
 
@@ -70,10 +71,9 @@ no effect, and calls that always raise for lack of world-view data.
 
 ## Not measured (guesses are flagged in the code comments)
 
-The third argument of `Goto`/`Stop` (the trailing `int`), the flag of
-`PlayBridgeMovie`, the `bool` of `CountVisibleUnits`, the meaning of bridge type 0, the `TeamRelation` values, the
-restriction masks of `RestrictSpecialFlag`, what `GetLocationOfFlag`
-returns, the `IsCompromised` rule (A2's, shared; read statically from both
+The third argument of `Goto`/`Stop` (the trailing `int`), the
+`bool` of `CountVisibleUnits`, the meaning of bridge type 0, the `TeamRelation` values,
+the `IsCompromised` rule (A2's, shared; read statically from both
 executables), and the delay of `FailMission` /
 `SucceedMission` (retained, not applied).
 
@@ -81,8 +81,8 @@ executables), and the delay of `FailMission` /
 
 - **`A1.paths`**: `name -> { {x=,y=,z=}, ... }`. The API holds no map data.
   `Goto(unit, path)`, `BuildObject(odf, team, path, n)`, `GetLocation(path, i)`,
-  `GetDistance(unit, path, i)` and `CountUnitsNearPoint` read it; an unfilled
-  path is an error naming `A1.paths`.
+  `GetDistance(unit, path, i)` and `CountUnitsNearPoint` read it. A missing
+  host table is an error naming `A1.paths`.
 - **Completion**: `A1.MovieDone()` and `A1.AudioMessageDone(id)` (not DLL
   calls) tell the runtime the client finished. Until then a movie or an audio
   message counts as playing until stopped.
@@ -100,8 +100,8 @@ executables), and the delay of `FailMission` /
 - `InQueue(unit)` answers whether the craft is in a wormhole gate's entry or exit queue
   (queue stage above zero; read from the executable, static; flying under orders and the gate
   queue measured). Yard-launch and dock queues are not covered.
-- `InAttackMode(unit)` answers whether it fired within the last 3 s: the view carries no
-  order state, so it is an approximation (not measured).
+- `InStopMode(unit)` reads the live craft's stop state. `InAttackMode(unit)` reads the
+  regular or tactical attack state, including the approach before the first shot.
 
 ## LUA-30 (sim-backed)
 
@@ -119,8 +119,8 @@ speed; reset restores the class value); `GetWarpSpeed(unit)` answers the current
 nothing and the getters answer 0. The sim keeps the value between 0 and 1000, saves it per unit, resets it
 (with the impulse speed) at the end of a cineractive, and flies a keyed craft's aligned far leg at it even
 below impulse; at or below a crawl a craft has no warp leg (rule from the executable, static; not measured;
-see `sta_sim::warp_override`). `GetWarpSpeed` reads the value queued this tick, else the view's, else the
-class value; it does not see an edit the host has taken but the sim has not applied yet (one tick).
+see `sta_sim::warp_override`). `GetWarpSpeed` sees both queued and submitted edits, including resets
+at the end of a cineractive. With no pending edit it reads the view, then the class default.
 
 `ObstacleAvoidence(on)` is accepted and changes nothing: the engine's switch only reaches a
 steering step that stock Armada I's `RTS_CFG.h` leaves off (`OBSTACLE_AVOIDANCE`; read from the
@@ -158,8 +158,8 @@ as the A2 calls do. An invalid team number raises, as everywhere in A1 (A2 treat
 switches in `unsupported()` as `AI.<call>`. `ResetStrategyCycle` is not exported by
 Armada I.
 
-Queries raise an error naming the missing data (also `strength_team_1`, `strength_team_2`, `hot_float_value`): `InStopMode InAttackMode
-OutOfSpecialAttackMode InQueue UnderAttack
+Queries raise an error naming the missing data (also `strength_team_1`, `strength_team_2`, `hot_float_value`):
+`InQueue UnderAttack
 GetAllyShipAttacks GetAllyStationAttacks
 IsThereARomulanSpyOnShip`.
 
@@ -173,7 +173,11 @@ the handle names no live freighter.
 
 `AI_Team_Load_AIP` queues the file like `Player:loadAIP` for the host's AI seats (AI-06).
 `CineractiveStart/End` set the shared `Cineractive.active` singleton.
-Special flags (`CreateSpecialFlag` ...) are tracked in the runtime only.
+`CreateSpecialFlag` and the flag edits use simulation state. `GetLocationOfFlag`
+reports the current carrier or returns a null handle. Player special transport
+uses the directional relation, range, shield and recipient rules read from the
+original executable. An authored recipient restriction waits for the spawn
+receipt when it names a ship the script just built.
 
 No stock mission was run through this table; the tests use fake content.
 
@@ -195,8 +199,7 @@ labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Ed
 
 `PauseSimulation` / `UnpauseSimulation` send `Edit::ScriptPause` (`sta_sim` `script_pause`). Measured on the
 original: while paused nothing moves, fires, recharges or builds and the game clock stands still, so `GetTime`,
-cooldowns and timed effects keep their time (STA64 also holds `InAttackMode` on the clock; its source in the
-original was not read); the mission's rules, scripts and timers run on, an
+cooldowns and timed effects keep their time. The mission's rules, scripts and timers run on, an
 object built then is there at once and an order given then is carried out after the pause.
 
 ## Dead-handle answers (LUA-21)
@@ -205,9 +208,9 @@ object built then is there at once and an order given then is carried out after 
 does nothing for a dying target, while `Goto` to a dying target (still in the world) ends the unit's order and it
 stops (measured on the original). `GetDistance` (both forms), `GetRealShieldPercent`, `GetCrew` and `GetLocation(handle)` answer the
 executable's constants for a handle that names nothing live (1e30, -33.0, -1.0, the zero vector),
-instead of raising. Read from the executable, static; not measured. A live object of any kind answers
-as before. In the path form `GetDistance(h, path, i)` an absent handle answers 1e30 before the path is looked up; for a
-live handle an unknown path still raises (LUA-18's rule owns it; the exe answers 1e30). Pending `BuildObject` tokens
+instead of raising. Both `GetDistance` overloads measure distance on the map plane. The path form returns
+1e30 for a missing handle or path and clamps the point index to the path's first or last point. These rules
+come from the executable. Pending `BuildObject` tokens
 still raise. A handle that was never alive because of a gap, or that an earlier failed call named, is noted as a
 tainted read (LUA-13); one that was alive and is destroyed answers cleanly.
 

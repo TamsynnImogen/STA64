@@ -139,7 +139,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         // A craft that is dying, dead or removed this tick does nothing (as for no object).
         let Some(unit) = e.ctx.borrow().alive(a[0].id()).cloned() else { return Ok(Value::Nil) };
         let id = unit.id;
-        let craft = { let c = e.ctx.borrow(); c.def(&unit).is_none_or(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft) };
+        let craft = special_forces::can_flag(&e.ctx.borrow(), &unit);
         let gone = special_forces::removed_this_tick(&e.ctx.borrow(), id);
         if craft && !gone {
             special_forces::queue_flag(&e.ctx, "A1.SetSpecialForcesFlag", id, a[1].boolean())?;
@@ -179,7 +179,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let (_, a) = recruit_env.parse("RecruitSpecialForces", &["sii"], &args)?;
         let team = recruit_env.team("RecruitSpecialForces", a[1].int())?;
         let found = special_forces::recruit(&recruit_env.ctx, "A1.RecruitSpecialForces", a[0].text(), |_, u| u.owner == team)?;
-        Ok((found.is_some(), found.map_or(0, |id| i64::from(id.0))))
+        Ok((found.is_some(), recruit_env.handle_value(found)))
     })?)?;
     // Loading rule and action-script DLLs by name: a converted mission is one
     // Lua file, so nothing is loaded; 0 is the failure status.
@@ -229,13 +229,13 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         if !ctx.def(&unit).is_some_and(|def| def.class.0 == "sensor") { return Ok(Value::Integer(0)); }
         let exits = &ctx.view.a1_specials.transwarp_exits;
         let exit = exits.binary_search_by_key(&id, |row| row.0).ok()
-            .and_then(|i| ctx.alive(exits[i].1)).map_or(0, |exit| i64::from(exit.id.0));
-        Ok(Value::Integer(exit))
+            .and_then(|i| ctx.alive(exits[i].1)).map(|exit| exit.id);
+        Ok(e.handle_value(exit))
     })?)?;
     table.set("GetNearestTranswarpGate", def(lua, env, "GetNearestTranswarpGate", &["h"], |_, e, _, a| {
         let Some(origin) = e.ordered("GetNearestTranswarpGate", a[0].id())? else { return Ok(Value::Integer(0)) };
         let ctx = e.ctx.borrow();
-        let mut nearest = (1e30, 0);
+        let mut nearest = (1e30, None);
         for gate in &ctx.view.units {
             if gate.id == origin.id || ctx.alive(gate.id).is_none()
                 || !ctx.def(gate).is_some_and(|def| def.is_transwarp_gate)
@@ -246,10 +246,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             let dz = origin.pos.z.to_f32() - gate.pos.z.to_f32();
             let distance = dx * dx + dz * dz;
             if distance < nearest.0 {
-                nearest = (distance, i64::from(gate.id.0));
+                nearest = (distance, Some(gate.id));
             }
         }
-        Ok(Value::Integer(nearest.1))
+        Ok(e.handle_value(nearest.1))
     })?)?;
 
     // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,

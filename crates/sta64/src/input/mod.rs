@@ -11,6 +11,7 @@ pub mod hover;
 pub mod hover_pick;
 pub mod keys;
 pub mod orders;
+pub(crate) mod right_drag;
 pub mod select;
 
 use bevy::prelude::*;
@@ -52,6 +53,9 @@ impl Plugin for InputPlugin {
             .add_message::<crate::ui::radar::RadarClick>()
             .init_resource::<orders::OrderTargets>()
             .init_resource::<orders::Aim>()
+            .init_resource::<right_drag::OverviewDrag>()
+            .add_systems(Update, (right_drag::load, right_drag::collect).chain()
+                .in_set(crate::app::GameSet::Input).before(orders::order))
             .add_systems(Startup, select::spawn_select_box)
             .add_systems(Update, (
                 select::follow_focus,

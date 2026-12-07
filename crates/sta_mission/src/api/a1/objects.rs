@@ -6,12 +6,13 @@
 
 use mlua::{Lua, Table, Value};
 use sta_core::{EntityId, Fixed, Vec3};
+use sta_sim::a1_hero_flags::{Edit as FlagEdit, Recipient};
 use sta_sim::command::{AlertState, Edit, RegionEdit, Subsystem};
 use sta_sim::present::Presentation;
 use sta_sim::view::UnitView;
 
-use super::{A, Env, Flag, TOKEN_BASE, alias, def, regions};
-use crate::api::{ABSENT_AMOUNT, Ctx, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, dist, pos_f64, vector};
+use super::{A, Env, TOKEN_BASE, alias, def, regions};
+use crate::api::{ABSENT_AMOUNT, Ctx, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, pos_f64, vector};
 
 pub(super) use crate::api::search::stem;
 use crate::api::search::{Query, Seen, near, odf_ok};
@@ -22,10 +23,6 @@ fn filter(a: &A) -> Option<&str> {
         A::Str(s) => Some(s),
         _ => None,
     }
-}
-
-fn handle_value(id: Option<EntityId>) -> Value {
-    Value::Integer(id.map_or(0, |id| i64::from(id.0)))
 }
 
 fn shield_fraction(unit: &UnitView) -> f64 {
@@ -103,7 +100,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let id = c.labels.iter().find(|(_, l)| l.as_str() == wanted).map(|(id, _)| *id).or_else(|| regions::find(&c, wanted));
         // LUA-25: a label the map has and the load did not create is a handle gap.
         let id = id.or_else(|| c.note_unresolved_label("A1", wanted));
-        Ok(handle_value(id))
+        Ok(e.handle_value(id))
     })?)?;
 
     // `IsValid(handle)` is a non-zero test of the handle value, not a lookup: a handle of an
@@ -174,10 +171,17 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                 e.ctx.borrow().dead_handle("A1", "GetDistance", a[0].id())?;
                 return Ok(Value::Number(ABSENT_DISTANCE));
             }
-            Some(pos_f64(e.path_point(lua, "GetDistance", a[1].text(), a[2].int())?))
+            let path = a[1].text();
+            let Some(points) = e.find_path(lua, "GetDistance", path)? else {
+                e.note_absent("GetDistance", path);
+                return Ok(Value::Number(ABSENT_DISTANCE));
+            };
+            let index = usize::try_from(a[2].int().max(0)).unwrap_or(usize::MAX).min(points.len() - 1);
+            Some(pos_f64(points[index]))
         };
-        let (Some(from), Some(to)) = (from, to) else { return Ok(Value::Number(ABSENT_DISTANCE)) };
-        Ok(Value::Number(dist(from, to)))
+        // Both Armada I overloads measure map-plane distance (read from Armada.exe).
+        let (Some((x0, _, z0)), Some((x1, _, z1))) = (from, to) else { return Ok(Value::Number(ABSENT_DISTANCE)) };
+        Ok(Value::Number(((x1 - x0).powi(2) + (z1 - z0).powi(2)).sqrt()))
     })?)?;
 
     // Shield strength now over maximum across the facings, 0..1 (the
@@ -305,44 +309,53 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Integer(i64::from(token)))
     })?)?;
 
-    // Special flags: a named hero tied to one unit. `CreateSpecialFlag(object, name)`
-    // returns the flag id. Restrictions are recorded (the DLLs pass bit masks
-    // 0x20 and 0x400; their meaning is not measured) and have no effect.
+    // An Armada I flag stays with its carrier until a script or player moves it.
     table.set("CreateSpecialFlag", def(lua, env, "CreateSpecialFlag", &["hs"], |_, e, _, a| {
-        let id = a[0].id();
-        if !flag_destination(&e.ctx.borrow(), id) {
+        let (carrier, name) = (a[0].id(), a[1].text());
+        let mut c = e.ctx.borrow_mut();
+        if !flag_destination(&c, carrier) || name.len() > sta_sim::a1_hero_flags::MAX_NAME_BYTES {
             return Ok(Value::Integer(0));
         }
         let mut st = e.st.borrow_mut();
-        st.next_flag += 1;
-        let flag = st.next_flag;
-        st.flags.insert(flag, Flag { unit: id, restrictions: 0 });
-        Ok(Value::Integer(i64::from(flag)))
+        let last = c.view.a1_hero_flags.flags.last().map_or(0, |flag| flag.id);
+        let Some(id) = st.next_flag.max(last).checked_add(1) else { return Ok(Value::Integer(0)); };
+        crate::api::edit_feedback::queue(&mut c, "A1.CreateSpecialFlag",
+            Edit::A1HeroFlag(FlagEdit::Create { id, carrier, name: name.to_owned() }))?;
+        st.next_flag = id;
+        Ok(Value::Integer(i64::from(id)))
     })?)?;
-    table.set("RestrictSpecialFlag", def(lua, env, "RestrictSpecialFlag", &["ii", "iii"], |_, e, _, a| {
-        let mut st = e.st.borrow_mut();
-        if let Some(flag) = flag_mut(&mut st, a[0].int()) {
-            flag.restrictions |= a[1].int();
+    table.set("RestrictSpecialFlag", def(lua, env, "RestrictSpecialFlag", &["ii", "iih", "iis"], |_, e, ov, a| {
+        let mut c = e.ctx.borrow_mut();
+        if let Ok(id) = u32::try_from(a[0].int()) && flag_exists(&c, id) {
+            let recipient = match ov {
+                1 => Some(Recipient::Handle(a[2].id())),
+                2 => c.content.as_ref().and_then(|db| db.key(stem(a[2].text()))
+                    .filter(|&key| db.unit(key).is_some())).map(Recipient::Odf),
+                _ => None,
+            };
+            let mask = a[1].int() as u32;
+            crate::api::edit_feedback::queue(&mut c, "A1.RestrictSpecialFlag", Edit::A1HeroFlag(FlagEdit::Restrict { id, mask, recipient }))?;
         }
         Ok(Value::Nil)
     })?)?;
     table.set("ClearRestrictions", def(lua, env, "ClearRestrictions", &["i"], |_, e, _, a| {
-        let mut st = e.st.borrow_mut();
-        if let Some(flag) = flag_mut(&mut st, a[0].int()) {
-            flag.restrictions = 0;
+        let mut c = e.ctx.borrow_mut();
+        if let Ok(id) = u32::try_from(a[0].int()) && flag_exists(&c, id) {
+            crate::api::edit_feedback::queue(&mut c, "A1.ClearRestrictions", Edit::A1HeroFlag(FlagEdit::Clear { id }))?;
         }
         Ok(Value::Nil)
     })?)?;
     // The original uses null handles and team -1 for an unassigned flag.
     table.set("GetLocationOfFlag", def(lua, env, "GetLocationOfFlag", &["i"], |_, e, _, a| {
-        let unit = flag_carrier(e, a[0].int()).filter(|&id| e.ctx.borrow().unit(id).is_some());
-        Ok(handle_value(unit))
+        let c = e.ctx.borrow();
+        let unit = flag_carrier(&c, a[0].int()).filter(|&id| c.unit(id).is_some());
+        Ok(e.handle_value(unit))
     })?)?;
     table.set("GetRealTeamOfFlag", def(lua, env, "GetRealTeamOfFlag", &["i"], |_, e, _, a| Ok(flag_team(e, a[0].int(), false)))?)?;
     table.set("GetPercievedTeamOfFlag", def(lua, env, "GetPercievedTeamOfFlag", &["i"], |_, e, _, a| Ok(flag_team(e, a[0].int(), true)))?)?;
     table.set("IsRaceOfFlag", def(lua, env, "IsRaceOfFlag", &["is"], |_, e, _, a| {
         let c = e.ctx.borrow();
-        let matches = flag_carrier(e, a[0].int()).and_then(|id| c.unit(id)).is_some_and(|u| {
+        let matches = flag_carrier(&c, a[0].int()).and_then(|id| c.unit(id)).is_some_and(|u| {
             c.view.attrs.races.binary_search_by_key(&u.id, |(id, _)| *id).ok()
                 .map(|i| c.view.attrs.races[i].1.as_str())
                 .or_else(|| c.def(u).map(|def| def.race.as_str())) == Some(a[1].text())
@@ -350,25 +363,26 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Boolean(matches))
     })?)?;
     table.set("TransferFlag", def(lua, env, "TransferFlag", &["ih"], |_, e, _, a| {
-        let to = a[1].id();
-        let c = e.ctx.borrow();
-        if flag_destination(&c, to)
-            && let Some(flag) = flag_mut(&mut e.st.borrow_mut(), a[0].int())
-            && c.unit(flag.unit).is_some()
+        let destination = a[1].id();
+        let mut c = e.ctx.borrow_mut();
+        if flag_destination(&c, destination)
+            && flag_carrier(&c, a[0].int()).is_some_and(|carrier| flag_destination(&c, carrier))
+            && let Ok(id) = u32::try_from(a[0].int())
         {
-            flag.unit = to;
+            crate::api::edit_feedback::queue(&mut c, "A1.TransferFlag", Edit::A1HeroFlag(FlagEdit::Transfer { id, destination }))?;
         }
         Ok(Value::Nil)
     })?)?;
     Ok(())
 }
 
-fn flag_mut(state: &mut super::State, id: i64) -> Option<&mut Flag> {
-    state.flags.get_mut(&u32::try_from(id).ok()?)
+fn flag_exists(c: &Ctx, id: u32) -> bool {
+    c.view.a1_hero_flags.flag(id).is_some() || c.edit_feedback.pending_a1_flag(id).is_some()
 }
 
-fn flag_carrier(e: &Env, id: i64) -> Option<EntityId> {
-    e.st.borrow().flags.get(&u32::try_from(id).ok()?).map(|flag| flag.unit)
+fn flag_carrier(c: &Ctx, id: i64) -> Option<EntityId> {
+    let id = u32::try_from(id).ok()?;
+    c.edit_feedback.pending_a1_flag(id).or_else(|| c.view.a1_hero_flags.flag(id)?.carrier)
 }
 
 fn flag_destination(c: &Ctx, id: EntityId) -> bool {
@@ -380,7 +394,7 @@ fn flag_destination(c: &Ctx, id: EntityId) -> bool {
 
 fn flag_team(e: &Env, flag: i64, perceived: bool) -> Value {
     let c = e.ctx.borrow();
-    let team = flag_carrier(e, flag).and_then(|id| c.unit(id))
+    let team = flag_carrier(&c, flag).and_then(|id| c.unit(id))
         .and_then(|u| if perceived { c.view.perceived_owner(u.id) } else { Some(u.owner) })
         .and_then(|owner| c.player_numbering.encode(owner));
     Value::Integer(team.map_or(-1, i64::from))

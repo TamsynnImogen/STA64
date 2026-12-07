@@ -183,6 +183,8 @@ pub struct BuildTipParts {
     pub hotkey: Option<String>,
     /// The costs in the fixed resource order (dilithium, metal, latinum, biomatter, crew, officers).
     pub cost: Vec<CostPart>,
+    /// Build duration in game seconds, when the A2FO extension is active.
+    pub build_seconds: Option<u32>,
     /// Failing tech-tree conditions, with prerequisite captions ready to localize.
     pub requirements: Vec<sta_content::techtree::Unmet>,
 }
@@ -243,14 +245,24 @@ fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
             format!("{} {name}", c.amount as i64)
         })
         .collect();
-    if entries.is_empty() {
+    if entries.is_empty() && p.build_seconds.is_none() {
         return None;
     }
-    let sep = format!(" {} ", separator(look, COST_SEPARATE_KEY, COST_SEPARATE_FALLBACK));
+    let separator_text = separator(look, COST_SEPARATE_KEY, COST_SEPARATE_FALLBACK);
+    let mut contents = entries.join(&format!(" {separator_text} "));
+    if let Some(seconds) = p.build_seconds {
+        if !contents.is_empty() {
+            contents.push(' ');
+            contents.push_str(&separator_text);
+        }
+        // The sprite font maps the Windows-1252 character to the icon at 0x8a.
+        let unit = if !full { "\u{160}" } else if seconds == 1 { "second" } else { "seconds" };
+        contents.push_str(&format!("{seconds} {unit}"));
+    }
     Some(format!(
         "{} {} {}",
         separator(look, COST_START_KEY, COST_START_FALLBACK),
-        entries.join(&sep),
+        contents,
         separator(look, COST_END_KEY, COST_END_FALLBACK)
     ))
 }
@@ -451,6 +463,7 @@ mod tests {
             verbose: Some("K_VERB".into()),
             hotkey: Some("K_LABEL".into()),
             cost: vec![part("RES_D", 100.0), part("RES_M", 0.0), part("RES_L", 80.0), part("RES_B", 0.0), part("RES_C", 6.0), part("RES_O", 2.0)],
+            build_seconds: None,
             requirements: Vec::new(),
         }
     }
@@ -463,6 +476,16 @@ mod tests {
     #[test]
     fn the_verbose_text_has_the_same_first_line_the_description_and_the_cost_line_with_full_names() {
         assert_eq!(build_verbose(&build_parts(), &build_table), "Zed Class! <F9>\nA long\nparagraph.\n[ 100 dust | 80 lace | 6 hands | 2 bosses ]");
+    }
+
+    #[test]
+    fn a2fo_puts_its_compact_or_verbose_time_before_the_cost_bracket() {
+        let parts = BuildTipParts { build_seconds: Some(42), ..build_parts() };
+        assert!(build_short(&parts, &build_table).ends_with("2 b |42 \u{160} ]"));
+        assert!(build_verbose(&parts, &build_table).ends_with("2 bosses |42 seconds ]"));
+        let parts = BuildTipParts { build_seconds: Some(1), cost: Vec::new(), ..build_parts() };
+        assert!(build_verbose(&parts, &build_table).ends_with("[ 1 second ]"));
+        assert_eq!(crate::ui::sprite_font::windows_1252('\u{160}'), 0x8a);
     }
 
     #[test]

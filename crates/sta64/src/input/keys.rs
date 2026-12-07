@@ -46,6 +46,7 @@ pub enum Action {
     Scout,
     Search,
     Transport,
+    HeroTransport,
     Colonize,
     Decommission,
     /// Toggle the selected units' point defence (UI-31).
@@ -81,7 +82,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 43] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -121,6 +122,7 @@ impl Action {
         Action::Scout,
         Action::Search,
         Action::Transport,
+        Action::HeroTransport,
         Action::Colonize,
         Action::Decommission,
         Action::BuildMenu,
@@ -145,6 +147,7 @@ impl Action {
             Action::Scout => "scout".into(),
             Action::Search => "search".into(),
             Action::Transport => "transport".into(),
+            Action::HeroTransport => "hero_transport".into(),
             Action::Colonize => "colonize".into(),
             Action::Decommission => "decommission".into(),
             Action::PointDefence => "point_defence".into(),
@@ -201,16 +204,17 @@ const MODIFIERS: [Action; 5] = [
 
 fn needs_shift(action: Action, profile: Profile) -> bool {
     matches!((action, profile), (Action::PriorityRepair, Profile::Sta2Classic | Profile::Fo3 | Profile::Native)
-        | (Action::Decommission | Action::Scout | Action::PointDefence | Action::StandDown, Profile::Sta1Classic))
+        | (Action::Decommission | Action::Scout | Action::PointDefence | Action::StandDown | Action::HeroTransport, Profile::Sta1Classic))
 }
 
 // Installed Input.map action keys, with profile-specific cases in game_keys.
-const ORDER_KEYS: [(Action, KeyCode); 12] = [
+const ORDER_KEYS: [(Action, KeyCode); 13] = [
     (Action::Move, KeyCode::KeyM), (Action::OrdersMenu, KeyCode::KeyO),
     (Action::Repair, KeyCode::KeyR), (Action::PriorityRepair, KeyCode::KeyR),
     (Action::Attack, KeyCode::KeyA), (Action::Guard, KeyCode::KeyG),
     (Action::Patrol, KeyCode::KeyP), (Action::Scout, KeyCode::KeyE),
     (Action::Search, KeyCode::KeyK), (Action::Transport, KeyCode::KeyT),
+    (Action::HeroTransport, KeyCode::KeyT),
     (Action::Colonize, KeyCode::Insert), (Action::Decommission, KeyCode::Delete),
 ];
 
@@ -275,7 +279,7 @@ impl KeyBindings {
         let keys = self.keys(action);
         match (action, profile, keys) {
             (PriorityRepair, Sta1Classic, _) => &[],
-            (OrdersMenu | StandDown, profile, _) if profile != Sta1Classic => &[],
+            (OrdersMenu | StandDown | HeroTransport, profile, _) if profile != Sta1Classic => &[],
             (Formation(_), Sta1Classic, _) => &[],
             (PriorityRepair, Fo4 | FleetOps4, [KeyR]) => &[KeyX],
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],

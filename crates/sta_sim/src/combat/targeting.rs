@@ -238,6 +238,7 @@ impl Sim {
             }
             let idle = u.kind == EntityKind::Craft
                 && self.scripted.job(u.id).is_none()
+                && !self.scripted.a1_special_pending(u.id)
                 && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                 && u.target.is_none()
                 && self.weapons.attack_of(u.id).is_none()

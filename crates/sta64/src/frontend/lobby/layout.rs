@@ -74,6 +74,7 @@ pub enum MSlot {
     RoomInfo,
     OpenToggle,
     Status,
+    Diplomacy,
     Leave,
     Launch,
 }
@@ -168,6 +169,7 @@ pub fn region(slot: MSlot) -> Region {
         MSlot::RoomInfo => a(480.0, 292.0, 300.0, 30.0),
         MSlot::OpenToggle => a(480.0, 326.0, 300.0, 34.0),
         MSlot::Status => a(480.0, 368.0, 300.0, 150.0),
+        MSlot::Diplomacy => a(480.0, 522.0, 300.0, 30.0),
         MSlot::Leave => a(24.0, 560.0, 200.0, 34.0),
         MSlot::Launch => a(576.0, 560.0, 200.0, 34.0),
     }

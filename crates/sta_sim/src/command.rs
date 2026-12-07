@@ -147,12 +147,24 @@ pub enum Order {
     RecycleResources { units: Vec<EntityId>, from: TradeResource },
     /// Armada I: stop current activity and hold fire until given another task. Appended tag 29.
     StandDown { units: Vec<EntityId> },
-    /// Fleet Operations communications. Each legal selected unit is transferred once.
+    /// Communications gift. Each legal selected unit is transferred once.
     GiftUnits { units: Vec<EntityId>, to: PlayerId },
-    /// Fleet Operations communications. Slots 0–3 are stock and 4 is crew.
+    /// Communications gift. Slots 0–3 are stock and 4 is crew.
     GiftResource { to: PlayerId, slot: u8, amount: Fixed },
     /// Armada I AI attack: approach the point, then engage nearby enemies.
     TacticalAttackPoint { units: Vec<EntityId>, at: Vec3 },
+    /// Armada I AI attack on an entity, using the tactical weapon range.
+    TacticalAttack { units: Vec<EntityId>, target: EntityId },
+    /// Armada I communications: change the issuing seat's view of another seat.
+    SetDiplomacy { to: PlayerId, relation: crate::view::Relation },
+    /// Armada I communications: allow the issuing seat to share an allied win.
+    SetAlliedVictory(bool),
+    /// Transfer a named Armada I mission flag between live units.
+    TransportHero { source: EntityId, destination: EntityId },
+    /// Armada I mission process that pursues a target until its special can fire.
+    A1SpecialAttack { caster: EntityId, slot: u8, target: Target },
+    /// Place a station with one to three clockwise quarter turns about model up.
+    BuildFacing { builder: EntityId, what: ContentKey, at: Vec3, turns: u8 },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -528,6 +540,8 @@ pub enum Edit {
     A1MapLight { label: String, enabled: bool },
     /// Change when a stock team's craft may automatically fire specials.
     SpecialWeaponPolicy(PlayerId, SpecialWeaponPolicy),
+    /// Create, restrict or move an Armada I mission flag.
+    A1HeroFlag(crate::a1_hero_flags::Edit),
 }
 
 /// Mission-controlled automatic special weapon rules, per seat.
@@ -954,7 +968,9 @@ mod tests {
             (27, Order::AttackMode { units: units.clone(), mode: AttackMode::Circle }),
             (28, Order::RecycleResources { units: units.clone(), from: TradeResource::Metal }),
             (29, Order::StandDown { units: units.clone() }),
-            (32, Order::TacticalAttackPoint { units, at: Vec3::ZERO }),
+            (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
+            (33, Order::TacticalAttack { units, target: EntityId(8) }),
+            (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], tag);

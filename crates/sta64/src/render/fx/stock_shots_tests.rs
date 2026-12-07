@@ -191,7 +191,18 @@ fn the_beam_grows_stands_and_retracts_without_a_fade() {
 }
 
 fn body(centre: Vec3) -> Body {
-    Body { centre, heading: Vec3::NEG_Z, radius: 10.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+    Body { centre, heading: Vec3::NEG_Z, a1_rotation: None, radius: 10.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+}
+
+#[test]
+fn an_armada_one_beam_intersects_the_pitched_shield_surface() {
+    let rotation = crate::render::units::a1_flight_rotation([0.0, 1.0], [0.6, 0.4]);
+    let forward = rotation * Vec3::NEG_Z;
+    assert!(forward.y > 0.5);
+    let hull = Body { shields_up: true, a1_rotation: Some(rotation), ..body(Vec3::ZERO) };
+    let end = beam_end(forward * 200.0, &hull, false);
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, hull.radius);
+    assert!(end.distance(forward * axes.z) < 1e-3, "{end}");
 }
 
 #[test]
@@ -390,6 +401,7 @@ struct Shielded {
     shields_until: Option<u64>,
     /// The views of these ticks (from, until) carry unit 1's beam at unit 2 as one the sim holds (#1068).
     held: Option<(u64, u64, sta_sim::ContentKey)>,
+    attachment: Option<sta_sim::view::BeamAttachment>,
     /// From this tick on unit 1 (the shooter) carries the dying flag.
     dying_from: Option<u64>,
     /// The views of the ticks (from, until) carry a flown torpedo of unit 1 at unit 2 (shot 1) at the place the path
@@ -411,7 +423,9 @@ impl Shielded {
         if let Some((from, until, weapon)) = self.held
             && (from..until).contains(&v.tick)
         {
-            v.beam_rows = vec![sta_sim::view::BeamRow { shooter: EntityId(1), weapon, target: EntityId(2), ends: until }];
+            v.beam_rows = vec![sta_sim::view::BeamRow {
+                shooter: EntityId(1), weapon, target: EntityId(2), ends: until, attachment: self.attachment,
+            }];
         }
         let mut rows = Vec::new();
         for (from, until, id, weapon, path) in &self.flown {
@@ -471,6 +485,7 @@ struct Setup {
     events: Vec<(u64, &'static str, u8, u64)>,
     /// The ticks (from, until) whose views carry the phaser's beam as held by the sim.
     held: Option<(u64, u64)>,
+    attachment: Option<sta_sim::view::BeamAttachment>,
     /// The shooter starts to die at this tick.
     shooter_dying: Option<u64>,
     /// A flown torpedo (ticks from, until, its path), under `ordnance_flight`.
@@ -483,7 +498,7 @@ struct Setup {
 
 impl Setup {
     fn new(rules: ShotCfg) -> Setup {
-        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0 }
+        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, attachment: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0 }
     }
     /// The content has `ordnance_flight` on (and the torpedo a life), and the views carry a flown torpedo on `path`
     /// from tick `from` until `until`.
@@ -554,7 +569,7 @@ impl Setup {
             .add_plugins(SimLinkPlugin)
             .insert_resource(ContentRes(Arc::new(self.db.clone())))
             .insert_resource(SpriteTables(Arc::new(table())))
-            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key("w_torp").unwrap(), *p)).collect() }), Box::new(LocalRouter::new()), PlayerId(0)));
+            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), attachment: self.attachment, dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key("w_torp").unwrap(), *p)).collect() }), Box::new(LocalRouter::new()), PlayerId(0)));
         if let Some(p) = profile {
             app.insert_resource(p);
         }
@@ -861,6 +876,28 @@ fn under_beam_damage_at_end_the_beam_is_drawn_while_the_sim_holds_it_and_not_aft
 }
 
 #[test]
+fn the_phaser_draws_the_simulated_attachments() {
+    let mut setup = Setup::new(ShotCfg::default()).at_end(ShotCfg::default()).fire(4, "w_phaser", 0).held(4, 34);
+    setup.attachment = Some(sta_sim::view::BeamAttachment {
+        mount: 0,
+        muzzle: sta_core::Vec3::from_f32([0.0, 16.0, 20.0]),
+        target: sta_core::Vec3::from_f32([18.0, 12.0, -30.0]),
+    });
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    for _ in 0..20 {
+        app.update();
+    }
+    let beam = shots(&mut app).remove(0);
+    let Geom::Segment { a, b } = beam.geom else { panic!("expected full beam at age {}", age(&app, &beam)); };
+    let clock = app.world().resource::<AnimClock>();
+    let link = app.world().resource::<SimLink>();
+    let shooter = point(link, EntityId(1), clock.alpha()).unwrap();
+    // The source flies along +X and the stationary target faces +Z.
+    assert!((a - shooter).distance(Vec3::new(20.0, 16.0, 0.0)) < 0.001, "muzzle {a}");
+    assert!(b.distance(Vec3::new(18.0, 12.0, -570.0)) < 0.001, "target {b}");
+}
+
+#[test]
 fn under_beam_damage_at_end_a_beam_the_sim_lost_is_drawn_on_to_its_range_while_the_miss_timer_runs_then_ends() {
     let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None };
     // The last frame drawn and its end, for a beam the sim loses at tick 12.
@@ -1041,7 +1078,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
     hit.events.clear();
     let inner = ScriptedSource::from_json5(&src, &hit.db).unwrap();
     let mut app = hit.app(Some(RenderProfile::Stock));
-    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, dying_from: None, flown: Vec::new() }), Box::new(LocalRouter::new()), PlayerId(0));
+    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new() }), Box::new(LocalRouter::new()), PlayerId(0));
     let mut after = Vec::new();
     for _ in 0..24 {
         app.update();
@@ -1631,6 +1668,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         miss: None,
         node: None,
         target_node: None,
+        a1_attachment: None,
         muzzle: Vec3::ZERO,
         per_tick: 0.0,
         to: Vec3::ZERO,

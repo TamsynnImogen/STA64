@@ -86,12 +86,20 @@ pub(crate) fn is_craft(c: &Ctx, u: &UnitView) -> bool {
     c.def(u).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft)
 }
 
+pub(crate) fn can_flag(c: &Ctx, u: &UnitView) -> bool {
+    c.def(u).is_none_or(|def| {
+        let kind = EntityKind::of_def(def);
+        kind == EntityKind::Craft || kind == EntityKind::Station
+            && c.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+    })
+}
+
 /// Whether a script order on `id` is refused: a live craft without the flag.
 pub(crate) fn refuses(c: &Ctx, id: EntityId) -> bool {
     c.alive(id).is_some_and(|u| is_craft(c, u) && !flagged(c, id))
 }
 
-/// Queue the flag edit for a craft (the sim rejects a dying or non-craft id).
+/// Queue the flag edit for a craft, including an Armada I station.
 pub(crate) fn queue_flag(ctx: &Shared, label: &'static str, id: EntityId, on: bool) -> mlua::Result<()> {
     edit_feedback::queue(&mut ctx.borrow_mut(), label, Edit::SpecialForces(id, on))
 }
@@ -117,7 +125,7 @@ pub(crate) fn recruit(
             .filter(|u| !u.flags.contains(UnitFlags::DYING) && u.progress.is_none() && !removed_this_tick(&c, u.id))
             .filter(|u| owned(&c, u))
             .filter(|u| super::search::stem(&c.odf_name(u)).eq_ignore_ascii_case(want))
-            .filter(|u| c.def(u).is_none_or(|d| EntityKind::of_def(d) == EntityKind::Craft))
+            .filter(|u| can_flag(&c, u))
             .find(|u| !flagged(&c, u.id))
             .map(|u| u.id)
     };

@@ -50,8 +50,11 @@ const BORG_SUN: f32 = 0.8;
 const SELF_ILLUM: f32 = 1.8;
 const KNEE: f32 = 0.8;
 const BUMP: f32 = 1.0;
-/// Directional lights the shader takes (Refit's `DIRS`).
-const DIRS: usize = 4;
+const REFIT_DIRS: usize = 4;
+/// Directional lights the Armada I Stock shaders can draw together. Some
+/// shipped maps author more than eight directional lights.
+pub(super) const A1_STOCK_DIRS: usize = 16;
+const DIRS: usize = A1_STOCK_DIRS;
 
 /// The most points kept per hull part for the death sparks (see [`HullSample`]).
 pub const HULL_SAMPLE_MAX: usize = 256;
@@ -386,14 +389,14 @@ fn toggle(keys: Res<ButtonInput<KeyCode>>, mut lighting: ResMut<HullLighting>) {
 ///
 /// The third value is the same colours as the light's own (gamma-space) numbers, which the
 /// Stock look multiplies as the original engine does.
-fn lights(lights: impl Iterator<Item = (Vec3, Vec3, f32, Vec3)>) -> ([Vec4; DIRS], [Vec4; DIRS], [Vec4; DIRS]) {
+fn lights(lights: impl Iterator<Item = (Vec3, Vec3, f32, Vec3)>, limit: usize) -> ([Vec4; DIRS], [Vec4; DIRS], [Vec4; DIRS]) {
     let mut ls: Vec<(Vec3, Vec3, f32, Vec3)> = lights.collect();
     ls.sort_by(|a, b| b.2.total_cmp(&a.2));
     let mut dvec = [Vec4::ZERO; DIRS];
     let mut dcol = [Vec4::ZERO; DIRS];
     let mut raw = [Vec4::ZERO; DIRS];
     let key = ls.first().map_or(1.0, |k| k.2.max(1e-3));
-    for (i, (to, col, lux, rcol)) in ls.into_iter().take(DIRS).enumerate() {
+    for (i, (to, col, lux, rcol)) in ls.into_iter().take(limit).enumerate() {
         dvec[i] = to.extend(0.0);
         let k = if i == 0 { 1.0 } else { lux / key };
         let flag = if i == 0 { 1.0 } else { 0.0 };
@@ -408,7 +411,8 @@ fn lights(lights: impl Iterator<Item = (Vec3, Vec3, f32, Vec3)>) -> ([Vec4; DIRS
 /// a light that is not the map's (a viewer or menu light) cannot light one and not the other while both are Stock.
 pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'a DirectionalLight, Option<&'a crate::map::MapLightSource>)> + Clone) -> Vec<(Vec3, &'a DirectionalLight)> {
     let own = lights.clone().any(|(_, _, s)| s.is_some_and(|s| s.0));
-    lights.filter(|(_, _, s)| !own || s.is_some_and(|s| s.0)).map(|(t, l, _)| (t.back().as_vec3(), l)).collect()
+    lights.filter(|(_, l, s)| !own || (s.is_some_and(|s| s.0) && l.illuminance > 0.0))
+        .map(|(t, l, _)| (t.back().as_vec3(), l)).collect()
 }
 
 /// Each frame: the lights, written into the materials when they changed.
@@ -428,19 +432,23 @@ fn update_view(
     if switches.is_some_and(|s| s.freeze_hull_materials) {
         return;
     }
+    let armada_one = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic);
     let (dvec, dcol, _) = lights(sun.iter().map(|(t, l, _)| {
         let c = l.color.to_linear();
         (t.back().as_vec3(), Vec3::new(c.red, c.green, c.blue), l.illuminance, Vec3::ZERO)
-    }));
+    }), REFIT_DIRS);
     // Stock: the map's own lights, each at its colour (the original sets one D3D light per
     // `dlight`); a scene that has none (the viewer) takes every light as above.
     let own = sun.iter().any(|(_, _, s)| s.is_some_and(|s| s.0));
-    let (sdvec, _, sdcol) = lights(stock_light_set(sun.iter()).into_iter().map(|(to, l)| {
+    let stock_lights = stock_light_set(sun.iter());
+    let stock_limit = if armada_one { A1_STOCK_DIRS } else { REFIT_DIRS };
+    let stock_count = stock_lights.len().min(stock_limit);
+    let (mut sdvec, _, sdcol) = lights(stock_lights.into_iter().map(|(to, l)| {
         let r = l.color.to_srgba();
         (to, Vec3::ZERO, if own { 1.0 } else { l.illuminance }, Vec3::new(r.red, r.green, r.blue))
-    }));
+    }), stock_limit);
+    sdvec[0].w = stock_count as f32;
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
-    let armada_one = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic);
     // A scene with no map (the front-end menu, the viewer, a bench scene) sets the ambient light as a
     // knob for Bevy's renderer (plain white), which is no scene ambient. Under the Armada I rule the
     // ambient is added to the material's, so such a scene takes none (stated default: zero, the
@@ -918,7 +926,7 @@ mod tests {
         let (dvec, dcol, _) = lights([
             (Vec3::X, Vec3::ONE, 1500.0, Vec3::ONE),
             (Vec3::Y, Vec3::new(1.0, 0.5, 0.0), 6000.0, Vec3::new(1.0, 0.7, 0.0)),
-        ].into_iter());
+        ].into_iter(), REFIT_DIRS);
         assert_eq!(dvec[0].truncate(), Vec3::Y);
         assert_eq!(dcol[0], Vec4::new(1.0, 0.5, 0.0, 1.0));
         assert_eq!(dvec[1].truncate(), Vec3::X);

@@ -284,7 +284,7 @@ impl Battle {
         }
         // The beam is held by the sim from the shot to its end.
         if (at::FIRE..at::FIRE + 30).contains(&tick) {
-            v.beam_rows = vec![BeamRow { shooter: EntityId(1), weapon: self.beam, target: EntityId(2), ends: at::FIRE + 30 }];
+            v.beam_rows = vec![BeamRow { shooter: EntityId(1), weapon: self.beam, target: EntityId(2), ends: at::FIRE + 30, attachment: None }];
         }
         // Two torpedoes in flight: the first up to its hit, the second until it expires.
         let mut rows = Vec::new();

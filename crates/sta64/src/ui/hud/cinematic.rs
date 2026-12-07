@@ -1,5 +1,4 @@
-//! The HUD's in-play movie panel (UI-39): the window a mission's `PlayCinematicMovie`
-//! (Armada II) or `PlayBridgeMovie` (Armada I) plays in while the game goes on.
+//! The HUD's in-play movie panel (UI-39) hosts `PlayCinematicMovie` in both games.
 //!
 //! * **Stock HUD** ([`PanelKind::Cinematic`]): the sheet's `cinematicPanelArea` (a screen
 //!   place, so it moves with the sheet in both HUD layouts, like every other panel), the
@@ -7,9 +6,7 @@
 //!   install's gui cfg. A cfg with no visible `cinematicPanelArea` has no panel: nothing is
 //!   registered and the movie plays full screen.
 //! * **Generic HUD** ([`PanelKind::Viewscreen`]): a framed rectangle at STA64's own place
-//!   ([`HudLayout::viewscreen`]), arranged and not measured. The Armada I bridge scene
-//!   (backdrop, layers, the clip's rectangle inside it) is not drawn: its cfg keys give a
-//!   640x480 scene and no key places the clip.
+//!   ([`HudLayout::viewscreen`]). Armada I bridge movies use the bridge overlay.
 //!
 //! The panel registers [`PanelScreen`] with its kind and removes it when it has no rectangle.
 //! It is shown only while a movie plays in a panel, never takes the pointer (play goes on
@@ -381,7 +378,7 @@ cinematicDisplayArea = 20 30 360 240
 
     fn queue_panel_movie(app: &mut App) {
         let image = app.world().resource::<PanelScreen>().image.clone();
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "clip".into(), target: MovieTarget::Panel(image), skippable: true });
+        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "clip".into(), target: MovieTarget::Panel(image), skippable: true, plays: 1 });
     }
 
     #[test]

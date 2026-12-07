@@ -15,8 +15,8 @@ use bevy::window::{ExitCondition, WindowResolution};
 use super::*;
 
 /// Authored cfg: five pieces around a window-coloured piece at the Federation clip rectangle.
-const ART_CFG: &str = "\
-f_bridgeBackground = \"f_bridge_panel\"
+const ART_CFG: &str = r#"
+f_bridgeBackground = "f_bridge_panel"
 f_bridgeBackgroundSize = 7
 f_bridgeBackground_0 = 0 0 640 10
 f_bridgeBackground_1 = 0 10 107 200
@@ -25,11 +25,17 @@ f_bridgeBackground_3 = 220 10 400 200
 f_bridgeBackground_4 = 620 10 20 200
 f_bridgeBackground_5 = 0 210 213 270
 f_bridgeBackground_6 = 213 210 427 270
-";
+f_bridgeLayer0Rect = 360 240 80 40
+f_bridgeLayer0Sprite = "panel_light"
+f_bridgeLayer1Rect = 400 240 40 40
+f_bridgeLayer1Sprite = "panel_sweep"
+"#;
 
 const GREY: [u8; 3] = [200, 200, 200];
 const CLIP: [u8; 3] = [0, 255, 0];
 const SPACE: [u8; 3] = [90, 0, 0];
+const LIGHT: [u8; 3] = [180, 0, 0];
+const SWEEP: [u8; 3] = [0, 170, 0];
 /// The test scene: a square of this side, this far from a camera of this vertical field of view.
 const CUBE: f32 = 2.0;
 const DISTANCE: f32 = 5.0;
@@ -48,11 +54,14 @@ fn solid_tga(rgb: [u8; 3]) -> Vec<u8> {
 
 /// Draws the scene at `physical` and returns the frame.
 fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image {
-    let spr: String = (0..7).map(|i| format!("f_bridge_panel.{i} {} 0 0 1 1\n", if i == 3 { "win" } else { "tile" })).collect();
+    let mut spr: String = (0..7).map(|i| format!("f_bridge_panel.{i} {} 0 0 1 1\n", if i == 3 { "win" } else { "tile" })).collect();
+    spr.push_str("@tmaterial=interface\npanel_light light 0 0 1 1\n@tmaterial=additive\npanel_sweep sweep 0 0 1 1\n");
     let (vfs, _tmp) = mount(&[
         ("sprites/gui_global.spr", spr.into_bytes()),
         ("textures/rgb/tile.tga", solid_tga(GREY)),
         ("textures/rgb/win.tga", solid_tga([255, 0, 255])),
+        ("textures/rgb/light.tga", solid_tga(LIGHT)),
+        ("textures/rgb/sweep.tga", solid_tga(SWEEP)),
     ]);
     let mut app = App::new();
     app.add_plugins(
@@ -63,6 +72,7 @@ fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image 
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<bevy::log::LogPlugin>(),
     );
+    app.add_plugins(AdditiveImagePlugin);
     let logical = (physical.as_vec2() / scale_factor).round().as_uvec2();
     app.world_mut().spawn((
         Window { resolution: WindowResolution::new(logical.x, logical.y).with_scale_factor_override(scale_factor), ..default() },
@@ -109,7 +119,7 @@ fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image 
     }
     app.world_mut().spawn((Camera2d, bevy::ui::IsDefaultUiCamera, Camera { clear_color: ClearColorConfig::Custom(Color::srgb(0.0, 0.0, 1.0)), ..default() }, RenderTarget::from(target.clone()), Msaa::Off));
     if !live {
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(handle), skippable: false });
+        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(handle), skippable: false, plays: 1 });
     }
     app.finish();
     app.cleanup();
@@ -135,6 +145,21 @@ fn near(p: &image::Rgba<u8>, c: [u8; 3]) -> bool {
     (0..3).all(|i| (p[i] as i32 - c[i] as i32).abs() <= 3)
 }
 
+fn behind_opening(size: UVec2, x: u32, y: u32) -> [u8; 3] {
+    let fit = SceneFit::new(size.as_vec2(), CANVAS);
+    let (x, y) = (x as f32, y as f32);
+    let inside = |r: R| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
+    if inside(fit.place([400.0, 240.0, 40.0, 40.0])) {
+        [LIGHT[0], SWEEP[1], 0]
+    } else if inside(fit.place([360.0, 240.0, 80.0, 40.0])) {
+        LIGHT
+    } else if inside(fit.group()) {
+        GREY
+    } else {
+        [0, 0, 0]
+    }
+}
+
 #[test]
 fn the_scene_is_centred_seamless_and_the_clip_fills_only_the_opening() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
@@ -158,14 +183,13 @@ fn the_scene_is_centred_seamless_and_the_clip_fills_only_the_opening() {
         let (g, m) = (l.group, l.movie);
         let (mut cmin, mut cmax, mut clip_n) = ((u32::MAX, u32::MAX), (0u32, 0u32), 0u32);
         for (x, y, p) in rgba.enumerate_pixels() {
-            let inside = (x as f32) >= g.x && (x as f32) < g.right() && (y as f32) >= g.y && (y as f32) < g.bottom();
             let in_clip = (x as f32) >= m.x && (x as f32) < m.right() && (y as f32) >= m.y && (y as f32) < m.bottom();
             if near(p, CLIP) {
                 clip_n += 1;
                 cmin = (cmin.0.min(x), cmin.1.min(y));
                 cmax = (cmax.0.max(x), cmax.1.max(y));
             }
-            let want = if in_clip { CLIP } else if inside { GREY } else { [0, 0, 0] };
+            let want = if in_clip { CLIP } else { behind_opening(size, x, y) };
             assert!(near(p, want), "{size}: pixel ({x},{y}) is {p:?}, wanted {want:?} (group {g:?}, clip {m:?})");
         }
         // The clip's pixels are exactly the opening, drawn once.
@@ -191,13 +215,13 @@ fn the_live_cutscene_fills_the_opening_and_nothing_else() {
             rgba.save(std::path::Path::new(&dir).join(format!("bridge-live-{}x{}.png", size.x, size.y))).unwrap();
         }
         let l = layout(size.as_vec2(), Some(1), CANVAS);
-        let (g, m) = (l.group, l.movie);
+        let m = l.movie;
         let (mut min, mut max) = (Vec2::MAX, Vec2::ZERO);
         for (x, y, p) in rgba.enumerate_pixels() {
             let at = Vec2::new(x as f32, y as f32);
             let inside = |r: R| at.x >= r.x && at.x < r.right() && at.y >= r.y && at.y < r.bottom();
             // The square is lit flat green; the view's default tonemapper dims it.
-            if p[1] > 100 && p[1] > p[0].saturating_mul(2) {
+            if inside(m) && p[1] > 100 && p[1] > p[0].saturating_mul(2) {
                 min = min.min(at);
                 max = max.max(at + 1.0);
             }
@@ -205,7 +229,7 @@ fn the_live_cutscene_fills_the_opening_and_nothing_else() {
                 // The edge of the square may be a blend of the two colours.
                 assert!(near(p, SPACE) || p[1] > 3, "{size}: ({x},{y}) is {p:?} in the opening");
             } else {
-                assert!(near(p, if inside(g) { GREY } else { [0, 0, 0] }), "{size}: ({x},{y}) is {p:?} outside the opening");
+                assert!(near(p, behind_opening(size, x, y)), "{size}: ({x},{y}) is {p:?} outside the opening");
             }
         }
         let want = m.h * CUBE / (2.0 * DISTANCE * (FOV / 2.0).tan());

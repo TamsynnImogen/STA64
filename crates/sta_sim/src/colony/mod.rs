@@ -581,6 +581,7 @@ impl Sim {
             Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
+            | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
             | Order::SearchAndDestroy { units }
@@ -589,7 +590,7 @@ impl Sim {
             | Order::AttackPoint { units, .. }
             | Order::TacticalAttackPoint { units, .. }
             | Order::Guard { units, .. } => (units, false),
-            Order::Build { builder, .. } => (std::slice::from_ref(builder), false),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => (std::slice::from_ref(builder), false),
             _ => return,
         };
         for &id in units {

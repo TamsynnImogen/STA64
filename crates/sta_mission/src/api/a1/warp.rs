@@ -11,11 +11,11 @@
 //! warp speed; `GetImpulseSpeed` is the Armada II getter under the A1 name.
 
 use mlua::{Lua, Table, Value};
-use sta_sim::command::{CommandKind, Edit};
-use sta_sim::present::Presentation;
+use sta_sim::command::Edit;
 use sta_sim::Fixed;
 
 use super::{Env, alias, def};
+use crate::api::edit_feedback::WarpEdit;
 
 /// A live craft's class warp speed, or `None` for anything else.
 fn live_craft(e: &Env, id: sta_sim::EntityId) -> Option<(sta_sim::view::UnitView, Fixed)> {
@@ -40,20 +40,18 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         }
         Ok(Value::Nil)
     })?)?;
-    // What a call queued this tick set (or a cineractive end queued after it reset), else the
-    // view's override, else the class value.
+    // Read queued and submitted edits before falling back to the view or class value.
     table.set("GetWarpSpeed", def(lua, env, "GetWarpSpeed", &["h"], |_, e, _, a| {
         let Some((unit, class)) = live_craft(e, a[0].id()) else { return Ok(Value::Number(0.0)) };
         let c = e.ctx.borrow();
-        let queued = c.commands.iter().rev().find_map(|cmd| match &cmd.kind {
-            CommandKind::Edit(Edit::WarpSpeed(who, to)) if *who == unit.id => {
-                Some(to.map_or(class, |v| v.max(Fixed::ZERO).min(sta_sim::warp_override::MAX_WARP)))
-            }
-            CommandKind::Edit(Edit::Present(Presentation::Cineractive { on: false, .. })) => Some(class),
-            _ => None,
-        });
+        let changed = c.commands.iter().rev().filter_map(WarpEdit::from_command)
+            .find_map(|edit| edit.speed_for(unit.id))
+            .or_else(|| c.edit_feedback.pending_warp(unit.id, c.view.tick));
         let viewed = || c.view.attrs.warp.binary_search_by_key(&unit.id, |r| r.0).ok().map(|i| c.view.attrs.warp[i].1);
-        let speed = queued.or_else(viewed).unwrap_or(class);
+        let speed = match changed {
+            Some(to) => to.map_or(class, |v| v.max(Fixed::ZERO).min(sta_sim::warp_override::MAX_WARP)),
+            None => viewed().unwrap_or(class),
+        };
         Ok(Value::Number(f64::from(speed.to_f32())))
     })?)?;
     table.set("GetImpulseSpeed", alias(lua, env, a2, "GetImpulseSpeed")?)?;

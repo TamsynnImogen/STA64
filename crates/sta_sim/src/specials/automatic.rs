@@ -196,6 +196,7 @@ impl Sim {
         if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
             || unit.is_unfinished() || unit.flags.0 & (UnitFlags::DYING | UnitFlags::WEAPONS_OFF | UnitFlags::CLOAKED).0 != 0
             || self.specials.stasis(unit.id, self.clock) || self.wormhole_transit.is_stuffed(unit.id)
+            || self.scripted.a1_special_pending(unit.id)
             || self.alerts.state(unit.id) == AlertState::Green
         {
             return false;
@@ -206,10 +207,10 @@ impl Sim {
                 return true;
             }
             return self.computer_seat(unit.owner) && !self.switches.get(unit.id).special_forces
-                && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. }));
+                && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)));
         }
         if self.switches.get(unit.id).special_forces
-            || matches!(job, Some(Job::StandDown | Job::Scout { .. }))
+            || matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)))
         {
             return false;
         }

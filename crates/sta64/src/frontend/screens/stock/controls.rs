@@ -83,6 +83,7 @@ fn action_label(action: Action) -> String {
         Action::Scout => tr("Scout (Shift on Armada I)"),
         Action::Search => tr("Search and destroy"),
         Action::Transport => tr("Transport"),
+        Action::HeroTransport => tr("Special transport (Shift on Armada I)"),
         Action::Colonize => tr("Colonize"),
         Action::Decommission => tr("Decommission"),
         Action::PointDefence => tr("Toggle point defence (Shift on Armada I)"),

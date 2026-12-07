@@ -1031,6 +1031,7 @@ fn profile_and_selection_changes_preserve_root_camera_and_state() {
         .unwrap();
     app.world_mut().resource_mut::<HudState>().page = Page::Build;
     app.world_mut().resource_mut::<HudState>().placing = Some(Armed {
+        turns: 0,
         builder: EntityId(1),
         what: station,
         odf: "fx_station".into(),

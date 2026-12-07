@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
-use bevy::window::{CursorOptions, PrimaryWindow};
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use sta_assets::a2fmt::spr::{Animation, Auto, Field, Sprite, SpriteTable};
 
 use super::gui_sprites::{GuiImageSampling, GuiSprites, crop, page};
@@ -164,6 +164,7 @@ pub(crate) fn camera_drag(buttons: &ButtonInput<MouseButton>, orbit: &crate::vie
 #[derive(Default, Debug)]
 pub(crate) struct DragGuard {
     stale: [bool; 2],
+    previous_grab: Option<CursorGrabMode>,
 }
 
 /// The frames of a cursor sprite in texture pixels, its hotspot, and the period. `anim` is the
@@ -329,7 +330,10 @@ fn place(
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
     ui_scale: Option<Res<UiScale>>,
-    (profile, hud, content): (Option<Res<super::profile::UiProfile>>, Option<Res<super::hud::HudConfig>>, Option<Res<crate::sim_link::ContentRes>>),
+    (profile, hud, content, overview_drag): (
+        Option<Res<super::profile::UiProfile>>, Option<Res<super::hud::HudConfig>>,
+        Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::input::right_drag::OverviewDrag>>,
+    ),
     race: Option<Res<crate::game::LocalRace>>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
     // INTERIM (not measured): the animation clock is real time, so it also runs while the game is paused.
@@ -351,7 +355,8 @@ fn place(
     let formats = device.as_ref().map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or_else(CompressedImageFormats::empty);
     let pointer = window.single().ok().and_then(|(w, _)| w.cursor_position());
     let focused = window.single().ok().is_none_or(|(w, _)| w.focused);
-    let dragging = buttons.as_deref().zip(orbit.as_deref()).is_some_and(|(b, o)| camera_drag(b, o, focused, &mut guard));
+    let panning = focused && overview_drag.is_some_and(|drag| drag.dragging());
+    let dragging = panning || buttons.as_deref().zip(orbit.as_deref()).is_some_and(|(b, o)| camera_drag(b, o, focused, &mut guard));
     let art = match (&mounted, pointer) {
         (Some(m), Some(_)) if !dragging => {
             let vfs = &m.0;
@@ -362,6 +367,14 @@ fn place(
         _ => None,
     };
     if let Ok((_, Some(mut options))) = window.single_mut() {
+        if panning {
+            if guard.previous_grab.is_none() {
+                guard.previous_grab = Some(options.grab_mode);
+                options.grab_mode = CursorGrabMode::Locked;
+            }
+        } else if let Some(previous) = guard.previous_grab.take() {
+            options.grab_mode = previous;
+        }
         // Hidden too while the camera is dragged: no OS cursor either.
         let visible = art.is_none() && !dragging;
         if options.visible != visible {

@@ -689,9 +689,9 @@ pub fn update_strips(mut commands: Commands, state: Res<RadarState>, square: Que
     }
 }
 
-pub struct RadarLayersPlugin;
+pub(super) struct AdditiveImagePlugin;
 
-impl Plugin for RadarLayersPlugin {
+impl Plugin for AdditiveImagePlugin {
     fn build(&self, app: &mut App) {
         // Frame runs and tests without the asset server have neither the shader nor the material.
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
@@ -699,6 +699,16 @@ impl Plugin for RadarLayersPlugin {
         }
         if app.get_sub_app(bevy::render::RenderApp).is_some() {
             app.add_plugins(UiMaterialPlugin::<AdditiveImage>::default());
+        }
+    }
+}
+
+pub struct RadarLayersPlugin;
+
+impl Plugin for RadarLayersPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<AdditiveImagePlugin>() {
+            app.add_plugins(AdditiveImagePlugin);
         }
         app.init_resource::<RadarTextures>().init_resource::<LayerState>().init_resource::<RadarStatics>().add_systems(
             Update,

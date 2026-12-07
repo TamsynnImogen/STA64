@@ -224,6 +224,29 @@ impl<'d, 'a> Lifter<'d, 'a> {
             Err(e) => return Err(e),
         };
         *self.cur.engine_calls.entry(plain.clone()).or_insert(0) += 1;
+        if crate::call::OUT_INT_PARAMS.contains(&plain.as_str()) && params.last().is_some_and(|p| p == "AAH") {
+            let pointer = raw.last().expect("out parameter has a slot");
+            let lv = self.a1_ref_lv(pointer, &plain, a)?;
+            let old = args.last().expect("out parameter has a value").clone();
+            let t = self.new_tmp();
+            if lv.tag_is("loc")? {
+                let out = self.new_tmp();
+                stmts.push(tup!["set", &out, old]);
+                stmts.push(tup!["set", &t, tup!["callout", plain.as_str(), Py::List(args)]]);
+                stmts.push(tup!["set", &out, tup!["outval", &out]]);
+                let slot = py_floordiv(-int_of(lv.item(1)?, "-")?, 4)?;
+                self.a1_slot_write(st, stmts, slot, out)?;
+            } else {
+                let test = crate::lift::reads_location(&lv)?;
+                self.snap(st, stmts, &*test, Py::None)?;
+                stmts.push(tup!["set", &t, tup!["callout", plain.as_str(), Py::List(args)]]);
+                stmts.push(tup!["set", &old, tup!["outval", &old]]);
+                st.mem.shift_remove(&lv);
+            }
+            self.clobber(st);
+            st.r.insert("eax".to_owned(), t);
+            return Ok(Flow::Next);
+        }
         let call = tup!["call", plain.as_str(), Py::List(args)];
         if ret == "X" {
             stmts.push(tup!["eval", call]);

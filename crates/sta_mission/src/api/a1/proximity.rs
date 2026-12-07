@@ -19,7 +19,7 @@
 //!   `GetNearestObjectNearPosition(p, r, team, odf, seen_by, perceived, _)`: `seen_by` a team that
 //!   must see the object (-1 none), `perceived` as above; the nearest by ground-plane distance, a
 //!   tie going to the later object.
-//! - `GetNearestStarbase(h, team)`: the nearest live station of the real team (-1 any) by 3D
+//! - `GetNearestStarbase(h, team)`: the nearest live starbase of the real team (-1 any) by 3D
 //!   distance, the centre object included.
 //! - `GetNearestEnemy(h, r)`: craft and stations inside the square of half-side `r` round the object
 //!   (not a circle), live, not itself, seen by its team, whose perceived team is its team's enemy; the
@@ -44,10 +44,6 @@ fn filter(a: &A) -> Option<&str> {
         A::Str(s) => Some(s),
         _ => None,
     }
-}
-
-fn handle_value(id: Option<EntityId>) -> Value {
-    Value::Integer(id.map_or(0, |id| i64::from(id.0)))
 }
 
 /// A craft or station (with no content, a unit counts as a craft).
@@ -139,7 +135,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
 
     table.set("GetNearestEnemy", def(lua, env, "GetNearestEnemy", &["hf"], |_, e, _, a| {
-        let Some(me) = centre(e, "GetNearestEnemy", a[0].id())? else { return Ok(handle_value(None)) };
+        let Some(me) = centre(e, "GetNearestEnemy", a[0].id())? else { return Ok(e.handle_value(None)) };
         let c = e.ctx.borrow();
         let (at, half) = (pos_f64(me.pos), a[1].num());
         let visible = c.visible_ids(me.owner);
@@ -158,13 +154,29 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
                 Some((b, _)) if d > b => best,
                 _ => Some((d, id)),
             });
-        Ok(handle_value(found.map(|(_, id)| id)))
+        Ok(e.handle_value(found.map(|(_, id)| id)))
     })?)?;
 
     let is_station: mlua::Function = a2.get("IsStation")?;
     table.set("GetNearestStarbase", def(lua, env, "GetNearestStarbase", &["hi"], move |_, e, _, a| {
         let team = e.team_filter("GetNearestStarbase", a[1].int())?;
-        let Some(me) = centre(e, "GetNearestStarbase", a[0].id())? else { return Ok(handle_value(None)) };
+        let Some(me) = centre(e, "GetNearestStarbase", a[0].id())? else { return Ok(e.handle_value(None)) };
+        {
+            let c = e.ctx.borrow();
+            if let Some(db) = c.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+                // Armada.exe searches the registry populated by the Starbase constructor.
+                let closest = c.view.units.iter()
+                    .filter(|u| c.alive(u.id).is_some() && team.is_none_or(|t| u.owner == t)
+                        && db.unit(u.def).is_some_and(|def| def.class.0 == "starbase"))
+                    .min_by(|a, b| {
+                        let distance = |u: &sta_sim::view::UnitView| crate::api::dist(pos_f64(me.pos), pos_f64(u.pos));
+                        distance(a).total_cmp(&distance(b)).then(a.id.cmp(&b.id))
+                    })
+                    .map(|u| u.id);
+                drop(c);
+                return Ok(e.handle_value(closest));
+            }
+        }
         // Nearest first (3D), then id.
         let candidates: Vec<EntityId> = {
             let c = e.ctx.borrow();
@@ -180,10 +192,10 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         };
         for id in candidates {
             if is_station.call::<bool>(i64::from(id.0)).map_err(super::rename_error)? {
-                return Ok(handle_value(Some(id)));
+                return Ok(e.handle_value(Some(id)));
             }
         }
-        Ok(handle_value(None))
+        Ok(e.handle_value(None))
     })?)?;
 
     table.set("GetNearestObjectNearMe", def(lua, env, "GetNearestObjectNearMe", &["hfiSib"], |_, e, _, a| {
@@ -194,11 +206,11 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let me = e.ctx.borrow().unit(id).cloned();
         let Some(me) = me else {
             e.ctx.borrow().dead_handle("A1", "GetNearestObjectNearMe", id)?;
-            return Ok(handle_value(None));
+            return Ok(e.handle_value(None));
         };
         let c = e.ctx.borrow();
         let s = Search { centre: pos_f64(me.pos), radius: a[1].num(), team, odf: filter(&a[3]), exclude: me.id, seen_by, perceived: a[5].boolean() };
-        Ok(handle_value(nearest(&c, &s)))
+        Ok(e.handle_value(nearest(&c, &s)))
     })?)?;
 
     table.set("GetNearestObjectNearPosition", def(lua, env, "GetNearestObjectNearPosition", &["vfiSibi"], |_, e, _, a| {
@@ -207,7 +219,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let A::Vec(p) = &a[0] else { unreachable!("spec v") };
         let c = e.ctx.borrow();
         let s = Search { centre: pos_f64(*p), radius: a[1].num(), team, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by, perceived: a[5].boolean() };
-        Ok(handle_value(nearest(&c, &s)))
+        Ok(e.handle_value(nearest(&c, &s)))
     })?)?;
     Ok(())
 }

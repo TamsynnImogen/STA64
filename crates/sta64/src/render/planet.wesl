@@ -15,7 +15,7 @@ struct PlanetParams {
     dcol0: vec4<f32>,         // the key light's colour; a: the cap on the light
     dcol1: vec4<f32>,         // the fill light's colour
     dvec0: vec4<f32>,         // towards the key, world, unit
-    dvec1: vec4<f32>,         // towards the fill
+    dvec1: vec4<f32>,         // xyz: towards the fill; w: Stock count of additional lights
     centre: vec4<f32>,        // the sphere's centre, world
     eye: vec4<f32>,           // the camera, world
     dusk: vec4<f32>,          // rgb: colour where light grazes; a: how far round it wraps
@@ -31,6 +31,8 @@ struct PlanetParams {
     rot0: vec4<f32>,          // the body's rotation: columns taking its own frame to the world (all zero: none)
     rot1: vec4<f32>,
     rot2: vec4<f32>,
+    extra_dvec: array<vec4<f32>, 14>, // the rest of the Armada I Stock map lights
+    extra_dcol: array<vec4<f32>, 14>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> p: PlanetParams;
@@ -323,11 +325,20 @@ fn city(i: FragIn) -> vec4<f32> {
     return vec4<f32>(max(c, vec3<f32>(0.0)) * p.shine.w, a);
 }
 
+fn stock_light(n: vec3<f32>) -> vec3<f32> {
+    var l = vec3<f32>(p.base.w) + p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0);
+    let count = i32(p.dvec1.w);
+    for (var j = 0; j < count; j++) {
+        l += p.extra_dcol[j].rgb * max(dot(n, p.extra_dvec[j].xyz), 0.0);
+    }
+    return min(l, vec3<f32>(1.0));
+}
+
 // The cities under the Stock look: the development texture times the alloc picture (colour and
 // alpha, the engine's stage 1 MODULATE), lit as the ground is and blended over it.
 fn stock_city(i: FragIn) -> vec4<f32> {
     let n = normalize(i.world_position.xyz - p.centre.xyz);
-    let l = min(vec3<f32>(p.base.w) + p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0), vec3<f32>(1.0));
+    let l = stock_light(n);
     let t = textureSample(tex, tex_sampler, i.uv) * textureSample(city_alloc, city_alloc_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     return vec4<f32>(pow(shown, vec3<f32>(2.2)) * p.shine.w, t.a);
@@ -348,7 +359,7 @@ fn stock(i: FragIn) -> vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let n = normalize(i.world_position.xyz - p.centre.xyz);
-    let l = min(vec3<f32>(p.base.w) + p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0), vec3<f32>(1.0));
+    let l = stock_light(n);
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     // shine.w is 1 in sight; a planet out of sight is dimmed by it (#1146).

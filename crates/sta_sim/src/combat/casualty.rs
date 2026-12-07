@@ -102,7 +102,8 @@ enum Spot {
     Hull,
 }
 
-enum A1Location {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum A1Location {
     System(usize),
     Hull,
     Critical,
@@ -140,7 +141,7 @@ fn set_off(t: &mut Entity, ctx: &mut Ctx, n: usize) {
 }
 
 /// `D +- variance`, uniform, never below 0. No draw without a variance.
-fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
+pub(super) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
     if variance <= Fixed::ZERO {
         return damage;
     }
@@ -198,7 +199,7 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
 /// Armada I rolls over the authored system and hull shares. The remaining
 /// share is critical. A destroyed system's share moves to surviving systems,
 /// or to the critical location when no system is able to take it (static).
-fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> A1Location {
+pub(super) fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> A1Location {
     let live = |n| def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, row, n);
     let can_share = |n| live(n) && !row.derelict && !system_off(t, row, n);
     let recipients = ROLL_ORDER.iter().filter(|&&n| can_share(n)).count();
@@ -379,11 +380,11 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
 /// One hit under the casualty model; returns the shield and hull damage it
 /// really did and whether it emptied the pool.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed) -> (Fixed, Fixed, bool) {
+pub(super) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
     // SIM-73 `weapon_target_damage`: the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
     let d = varied(damage, variance * variance_multiplier, ctx.rng);
-    after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default())
+    resolve_after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default(), channels)
 }
 
 /// Armada I allocates the shield-protected part to its one health pool and
@@ -392,15 +393,24 @@ pub(crate) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, 
 /// a craft or station (read from the executable, static).
 pub(crate) fn armada_one_hit(
     t: &mut Entity, def: &UnitDef, weapon: Option<&WeaponDef>, db: &ContentDb, ctx: &mut Ctx,
-    raw_damage: Fixed, variance_multiplier: Fixed,
+    raw_damage: Fixed, rule: Option<super::damage::ImpactRule>,
 ) -> Fixed {
-    let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);
-    let damage = varied(raw_damage, variance * variance_multiplier, ctx.rng);
+    use super::damage::ImpactRule;
+
+    let damage = if matches!(rule, Some(ImpactRule::A1Beam(_))) {
+        raw_damage
+    } else {
+        let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);
+        let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
+        varied(raw_damage, variance * multiplier, ctx.rng)
+    };
     if damage <= Fixed::ZERO {
         return Fixed::ZERO;
     }
-    let row = ctx.subsystems.get(t.id).unwrap_or_default();
-    let location = a1_locate(t, def, &row, ctx.rng);
+    let location = match rule {
+        Some(ImpactRule::A1Beam(location)) => location,
+        _ => a1_locate(t, def, &ctx.subsystems.get(t.id).unwrap_or_default(), ctx.rng),
+    };
     let law = weapon.and_then(|w| w.crew_loss).unwrap_or_default();
     let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).clamp(Fixed::ZERO, Fixed::ONE);
     let shield_damage = if weapon.is_some_and(|w| w.base.ignore_shield == Some(true)) {
@@ -457,6 +467,11 @@ fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, 
 /// [`hit`] after the variance draw: `d` damage with the crew law `lc`. Nebula
 /// damage (SIM-75) enters here with the nebula's own crew-law keys.
 pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss) -> (Fixed, Fixed, bool) {
+    resolve_after_variance(t, def, db, ctx, pool, d, lc, None)
+}
+
+fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
+    let d = channels.map_or(d, |rule| rule.incoming(d));
     let k = &def.casualty;
     let protection = k.shield_protection.or(db.rules().cfg.shield_damage_protection).unwrap_or(Fixed::ONE).max(Fixed::ZERO).min(Fixed::ONE);
     let absorption = ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::ShieldAbsorption);
@@ -482,6 +497,7 @@ pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx:
     let taken = s_part.min(held);
     t.shields.now[pool] = held - taken;
     h = h + (s_part - taken);
+    h = channels.map_or(h, |rule| rule.hull(h));
     let down = taken > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO;
     let mut hull = Fixed::ZERO;
     if h > Fixed::ZERO {

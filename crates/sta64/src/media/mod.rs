@@ -111,6 +111,8 @@ pub struct PlayMovie {
     pub target: MovieTarget,
     /// The player may skip it (Esc and the like); only for fullscreen.
     pub skippable: bool,
+    /// Number of passes. A negative count loops, and zero shows the first frame.
+    pub plays: i32,
 }
 
 /// Stop one movie, or every movie (`None`), playing or waiting. Each reports [`MovieOutcome::Stopped`].
@@ -155,7 +157,7 @@ pub(crate) type OpenFn = dyn Fn(&str) -> Result<locate::Opened, String> + Send +
 pub enum PanelKind {
     /// The stock HUD's cinematic window (`cinematic*Area` of the gui cfg).
     Cinematic,
-    /// The viewscreen panel of the generic (LCARS) HUD, where the Armada I bridge clip goes.
+    /// The viewscreen panel of the generic (LCARS) HUD.
     Viewscreen,
 }
 
@@ -170,8 +172,7 @@ pub struct PanelScreen {
 
 /// The image an Armada I mission's bridge movie (`PlayBridgeMovie`) is written to. The bridge
 /// scene's overlay ([`crate::ui::bridge_scene`]) inserts it while an Armada I game runs and shows
-/// the picture inside the bridge frame; while it exists, a mission's in-panel movie goes here and
-/// not to the HUD's [`PanelScreen`] (that stays for Armada II's `PlayCinematicMovie`).
+/// the picture inside the bridge frame. `PlayCinematicMovie` uses [`PanelScreen`].
 #[derive(Resource, Clone)]
 pub struct BridgeScreen {
     pub image: Handle<Image>,
@@ -198,6 +199,7 @@ struct Player {
     id: MovieId,
     name: String,
     skippable: bool,
+    first_frame_only: bool,
     image: Handle<Image>,
     overlay: Option<Entity>,
     decoder: Decoder,
@@ -233,7 +235,7 @@ impl Movies {
     #[cfg(test)]
     pub(crate) fn busy_for_test() -> Self {
         let mut m = Self::default();
-        m.pending.push_back(PlayMovie { id: MovieId(1), name: String::new(), target: MovieTarget::Fullscreen, skippable: true });
+        m.pending.push_back(PlayMovie { id: MovieId(1), name: String::new(), target: MovieTarget::Fullscreen, skippable: true, plays: 1 });
         m
     }
 
@@ -517,9 +519,10 @@ fn start(req: &PlayMovie, opened: locate::Opened, images: &mut Assets<Image>, co
     let info = opened.movie.info().clone();
     let size = info.video.as_ref().map_or((0, 0), |v| (v.width, v.height));
     info!("movie {:?}: {} ({}x{}, {})", req.name, opened.path, size.0, size.1, info.video.as_ref().map_or("audio only", |v| v.codec.as_str()));
-    let stream = match (&opened.sidecar, info.audio.first()) {
-        (Some((rate, _)), _) => Some(PcmStream::new(*rate)),
-        (None, Some(a)) => Some(PcmStream::new(a.sample_rate)),
+    let stream = match (req.plays, &opened.sidecar, info.audio.first()) {
+        (0, _, _) => None,
+        (_, Some((rate, _)), _) => Some(PcmStream::new(*rate)),
+        (_, None, Some(a)) => Some(PcmStream::new(a.sample_rate)),
         _ => None,
     };
     let image = match &req.target {
@@ -532,11 +535,12 @@ fn start(req: &PlayMovie, opened: locate::Opened, images: &mut Assets<Image>, co
         *img = blank(size.0, size.1);
     }
     let overlay = matches!(req.target, MovieTarget::Fullscreen).then(|| spawn_overlay(commands, req.id, image.clone(), size));
-    let decoder = Decoder::spawn(opened.movie, stream.clone(), opened.sidecar);
+    let decoder = Decoder::spawn(opened.movie, stream.clone(), opened.sidecar, req.plays);
     Player {
         id: req.id,
         name: req.name.clone(),
         skippable: req.skippable,
+        first_frame_only: req.plays == 0,
         image,
         overlay,
         decoder,
@@ -668,6 +672,10 @@ fn step(p: &mut Player, dt: f64, skip: bool, images: &mut Assets<Image>, mixer: 
             }
             if let Some(f) = latest {
                 show(p, f, images);
+                if p.first_frame_only {
+                    // Let the frame reach the viewscreen before closing the player.
+                    return None;
+                }
             }
             if p.shown == 0 && p.waited > STALL_TIMEOUT && p.has_video {
                 return Some(MovieOutcome::Failed("no picture decoded".into()));

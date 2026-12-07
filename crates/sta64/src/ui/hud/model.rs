@@ -12,6 +12,7 @@ use sta_sim::command::{CommandKind, Order};
 use sta_sim::world::EntityKind;
 use sta_sim::movement::{FORM_COLUMN, FORM_LINE, FORM_WEDGE};
 use sta_sim::production::view::{ProductionView, ResearchBlock};
+use sta_sim::view::Relation;
 use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, UnitView, WorldView};
 
 use crate::ui::i18n::{tr, trf, tooltip_key};
@@ -272,7 +273,10 @@ pub enum Act {
     OpenBuild,
     ConfigureModules(ModulePage),
     Communications(Option<PlayerId>),
+    ChatTarget(crate::game::net_match::ChatTarget),
+    SetAlliedVictory(bool),
     GiftUnits(PlayerId),
+    SetDiplomacy(PlayerId, Relation),
     VesselLog,
     LogVessel(EntityId),
     GiftResource { to: PlayerId, slot: u8, amount: i32 },
@@ -287,6 +291,8 @@ pub enum Act {
     Target(TargetMode),
     /// An immediate supported special slot (including untargeted replace weapons).
     Special(u8),
+    /// An immediate special from an Armada I SpeedRail position.
+    RailSpecial(u8),
     /// Armada I's Orders-page Self Destruct: toggles the countdown of every own selected unit
     /// that mounts a self-destruct, each at its own slot ([`commands::self_destruct_units`]).
     SelfDestruct,
@@ -334,6 +340,8 @@ pub enum TargetMode {
     Colonize,
     /// The stock TRANSPORT command: pick a ship or station to beam crew to or board.
     Transport,
+    /// Armada I special transport moves the named flag carried by a unit.
+    HeroTransport,
     /// Roots TRANSPORT_ATTACK: the stock capture command uses eligible ready transporters.
     TransportAttack,
     /// The stock REPAIR command: pick a repair yard, or anywhere for the best one (SIM-40).
@@ -348,6 +356,8 @@ pub enum TargetMode {
     TradeDestination,
     /// A replace weapon whose authored `needTarget` requires a map pick.
     Special(u8),
+    /// An aimed special from an Armada I SpeedRail position.
+    RailSpecial(u8),
     /// The PATROL command: pick a point; each craft loops between where it was and that point.
     Patrol,
     /// The GUARD command: pick the unit to guard.
@@ -451,6 +461,18 @@ impl TechState for HudTechState<'_> {
     fn capacity_count(&self, odf: &str) -> u32 { self.exact.count(odf) }
     fn construction_count(&self, odf: &str) -> u32 {
         self.db.key(odf).map_or(0, |key| self.view.construction_count(self.player, key))
+    }
+    fn module_count(&self, odf: &str) -> u32 {
+        let Some(key) = self.db.key(odf) else { return 0 };
+        self.view.units.iter().filter(|unit| unit.def == key && unit.owner == self.player && finished(unit)
+            && unit.hull[0] > Fixed::ZERO && !unit.flags.contains(sta_sim::view::UnitFlags::DYING)).count() as u32
+    }
+    fn module_race(&self) -> &str {
+        self.view.attrs.seats.iter().find(|seat| seat.player == self.player).and_then(|seat| seat.race.as_deref())
+            .unwrap_or_else(|| self.race())
+    }
+    fn has_module_peer(&self, requirement: &sta_content::techtree::TeamRequirement) -> bool {
+        sta_sim::tech::module_peer_in_view(self.db, self.view, self.player, requirement)
     }
     fn race(&self) -> &str { self.exact.race() }
     fn has_ally(&self, race: &str) -> bool { self.exact.has_ally(race) }
@@ -701,11 +723,18 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
         fallback: names.name(slot).to_lowercase(),
         amount: def.build.cost.get(slot).map_or(0.0, |c| c.to_f32()),
     };
+    let build_seconds = if db.rules().a2fo_build_tooltips() {
+        let hz = u64::from(sta_core::TICK_HZ);
+        u32::try_from(def.build.ticks.saturating_add(hz / 2) / hz).ok()
+    } else {
+        None
+    };
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip").or_else(|| key("verbose")),
         hotkey: key("hotkeyLabel"),
         requirements: requirements.to_vec(),
+        build_seconds,
         cost: vec![
             slot(0, "GUI_CP_DILITHIUM_RES"),
             slot(2, "GUI_CP_METAL_RES"),
@@ -765,7 +794,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Back => (vec!["b_back".into()], false),
         Act::Target(TargetMode::Mine) => (vec!["b_harvest".into()], false),
         Act::Target(TargetMode::Colonize) => (vec!["b_colonize".into()], false),
-        Act::Target(TargetMode::Transport) => (vec!["b_transport".into()], false),
+        Act::Target(TargetMode::Transport | TargetMode::HeroTransport) => (vec!["b_transport".into()], false),
         Act::Target(TargetMode::TransportAttack) => (vec!["b_capture".into()], false),
         Act::Target(TargetMode::Repair) | Act::Order(UnitOrder::Repair) => (vec!["b_repair".into()], false),
         Act::Target(TargetMode::RepairOther) => (vec!["b_repOther".into()], false),
@@ -774,11 +803,11 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
         Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
         Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
-        Act::Target(TargetMode::Special(_)) => (Vec::new(), false),
+        Act::Target(TargetMode::Special(_) | TargetMode::RailSpecial(_)) => (Vec::new(), false),
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::GiftUnits(_) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
+        Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -1175,9 +1204,9 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
     }
     let cells = (0..capacity).filter(|&cell| cell != BACK_CELL);
     let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
-        let status = if row.evolved { "Evolved" } else { "Replaced" };
+        let status = if row.evolved { tr("Evolved") } else { tr("Replaced") };
         let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
-            &trf("{0} vessel log entry {1} at tick {2}", &[&tr(status), &row.log_id.0, &row.clock]));
+            &trf("{0} vessel log entry {1} at tick {2}", &[&status, &row.log_id.0, &row.clock]));
         if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }
         item
     }).collect();
@@ -1216,10 +1245,85 @@ fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) 
         out.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tooltip_key("Choose an ally")));
     } else {
         for (cell, peer) in cells.filter(|&cell| cell != 4).zip(allies) {
-            let label = format!("Player {}", u16::from(peer.id.0) + 1);
+            let label = trf("Player {0}", &[&(u16::from(peer.id.0) + 1)]);
             out.push(button(cell, &label, Act::Communications(Some(peer.id)), &trf("Send gifts to {0}", &[&label])));
         }
         out.push(button(4, &tr("Vessel log"), Act::VesselLog, &tooltip_key("Open the Fleet Operations vessel log")));
+        out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications")));
+    }
+    out
+}
+
+/// Armada I multiplayer choices, through STA64's command grid.
+pub(super) fn a1_communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) -> Vec<Button> {
+    use crate::game::net_match::ChatTarget;
+    use sta_sim::setup::ArmadaOneDiplomacy;
+    let Some(me) = feed.view.player(feed.player).filter(|me| !me.eliminated) else {
+        return vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications"))];
+    };
+    let peers = feed.view.players.iter().filter(|peer| peer.id != feed.player && !peer.eliminated);
+    let diplomacy = feed.view.armada_one_victory;
+    let fixed_teams = diplomacy.is_some_and(|mode| mode.mode == ArmadaOneDiplomacy::Teams);
+    let mut out = Vec::new();
+    if let Some(to) = recipient.filter(|&to| peers.clone().any(|peer| peer.id == to)) {
+        let current = me.relations.iter().find_map(|&(id, relation)| (id == to).then_some(relation));
+        let can_gift = current != Some(Relation::Enemy) && feed.view.player(to).is_some_and(|peer| {
+            !peer.relations.contains(&(feed.player, Relation::Enemy))
+        });
+        for (cell, (label, relation)) in [(tr("Enemy"), Relation::Enemy), (tr("Neutral"), Relation::Neutral), (tr("Ally"), Relation::Ally)].into_iter().enumerate() {
+            let mut item = button(cell, &label, Act::SetDiplomacy(to, relation), &trf("Set your stance toward Player {0}", &[&(u16::from(to.0) + 1)]));
+            if current == Some(relation) {
+                item.look = Look::Locked;
+                item.tip = trf("Current stance toward Player {0}", &[&(u16::from(to.0) + 1)]);
+            } else if fixed_teams {
+                item.look = Look::Locked;
+                item.tip = tr("Teams are fixed for this match.");
+            }
+            out.push(item);
+        }
+        let resources = resource_model(feed);
+        let stock = [
+            (0, resources.name(0), me.resources.first().copied()),
+            (4, "Crew", me.crew),
+        ];
+        for (cell, (slot, name, balance, amount)) in (3..capacity).filter(|&cell| cell != BACK_CELL)
+            .zip(stock.into_iter().flat_map(|(slot, name, balance)| [100, 500].map(|amount| (slot, name, balance, amount))))
+        {
+            let mut item = button(cell, &trf("{0} {1}", &[&amount, &name]), Act::GiftResource { to, slot, amount },
+                &trf("Give up to {0} {1} to Player {2}", &[&amount, &name, &(u16::from(to.0) + 1)]));
+            if !can_gift || balance.is_none_or(|stock| stock <= Fixed::ZERO) {
+                item.look = Look::Locked;
+            }
+            out.push(item);
+        }
+        out.push(button(7, &tr("Private chat"), Act::ChatTarget(ChatTarget::Private(to)), &tr("Choose this player for chat. Press Enter to type.")));
+        let mut give = button(8, &tr("Give units"), Act::GiftUnits(to), &tr("Transfer eligible selected units to this player"));
+        if !can_gift || feed.own_selection().is_empty() {
+            give.look = Look::Locked;
+        }
+        out.push(give);
+        out.push(button(BACK_CELL, &tr("Back"), Act::Communications(None), &tr("Choose another player")));
+    } else {
+        for (cell, peer) in (0..capacity).filter(|&cell| cell != BACK_CELL).zip(peers) {
+            let label = trf("Player {0}", &[&(u16::from(peer.id.0) + 1)]);
+            out.push(button(cell, &label, Act::Communications(Some(peer.id)), &trf("Communicate with {0}", &[&label])));
+        }
+        for (cell, (name, target)) in (out.len()..capacity).filter(|&cell| cell != BACK_CELL)
+            .zip([(tr("Chat to all"), ChatTarget::All), (tr("Chat to allies"), ChatTarget::Allies), (tr("Chat to enemies"), ChatTarget::Enemies)])
+        {
+            out.push(button(cell, &name, Act::ChatTarget(target), &tr("Set chat recipients. Press Enter to type.")));
+        }
+        if let (Some(mode), Some(cell)) = (diplomacy, (0..capacity).find(|&cell| {
+            cell != BACK_CELL && !out.iter().any(|button| button.cell == cell)
+        })) {
+            let on = mode.allows(feed.player);
+            let label = if on { tr("Allied Victory On") } else { tr("Allied Victory Off") };
+            let mut item = button(cell, &label, Act::SetAlliedVictory(!on), &tr("Allow a shared victory with every surviving ally"));
+            if fixed_teams || mode.won(feed.player).is_some() {
+                item.look = Look::Locked;
+            }
+            out.push(item);
+        }
         out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Close communications")));
     }
     out
@@ -1252,10 +1356,12 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
             })
         }
         Act::GiftUnits(to) => (!own.is_empty()).then(|| (CommandKind::Order(Order::GiftUnits { units: own.clone(), to: *to }), own)),
+        Act::SetDiplomacy(to, relation) => Some((CommandKind::Order(Order::SetDiplomacy { to: *to, relation: *relation }), Vec::new())),
+        Act::SetAlliedVictory(allow) => Some((CommandKind::Order(Order::SetAlliedVictory(*allow)), Vec::new())),
         Act::GiftResource { to, slot, amount } => Some((CommandKind::Order(Order::GiftResource {
             to: *to, slot: *slot, amount: Fixed::from_int(*amount),
         }), Vec::new())),
-        Act::VesselLog | Act::LogVessel(_) | Act::Communications(_) | Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
+        Act::VesselLog | Act::LogVessel(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
             (!units.is_empty()).then(|| (CommandKind::Order(Order::Alert { units: units.clone(), level: *level }), units))
@@ -1348,6 +1454,14 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
 /// [`Act::SelfDestruct`] one `Order::Special` per distinct slot among the own selected units
 /// that mount a self-destruct and may toggle it now (the sim toggles each unit on its own).
 pub fn press_commands(feed: &HudFeed, act: &Act) -> Vec<(CommandKind, Vec<EntityId>)> {
+    if let Act::RailSpecial(position) = act {
+        return super::stock::a1::speed::special_orders(feed, *position, None, None)
+            .into_iter().flat_map(|(orders, _)| orders).filter_map(|order| {
+                let Order::Special { units, .. } = &order else { return None };
+                let units = units.clone();
+                Some((CommandKind::Order(order), units))
+            }).collect();
+    }
     let Act::SelfDestruct = act else { return command(feed, act).into_iter().collect() };
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     let mut by_slot: std::collections::BTreeMap<u8, Vec<EntityId>> = std::collections::BTreeMap::new();
@@ -2105,6 +2219,34 @@ mod tests {
             }
         }
         assert!(queues > 0 && places > 0, "the install has queueing builders ({queues}) and placing builders ({places})");
+    }
+
+    #[test]
+    fn installed_roots_build_tooltips_show_the_queue_duration() {
+        use crate::ui::hud::stock::tooltip_text::{build_short, build_verbose};
+
+        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        if !db.rules().a2fo_build_tooltips() {
+            return;
+        }
+        let (builder, product) = db.units().find_map(|builder| {
+            let product = builder.build.list.iter().filter_map(|item| db.unit(item.key))
+                .find(|unit| unit.build.ticks > 0 && unit.build.cost.iter().any(|&cost| cost > Fixed::ZERO))?;
+            Some((builder, product))
+        }).expect("mounted build item with cost and time");
+        let row = unit(&db, 2, &builder.odf, ME.0, 100.0, None);
+        let product_key = product.key;
+        let seconds = (product.build.ticks as f64 / f64::from(sta_core::TICK_HZ)).round() as u32;
+        let feed = feed(db, vec![row], &[2]);
+        let parts = build_tip_parts(&feed, EntityId(2), product_key, &[]).unwrap();
+        let lookup = |key: &str| key.to_owned();
+        assert_eq!(parts.build_seconds, Some(seconds));
+        assert!(build_short(&parts, &lookup).contains(&format!("/{seconds} \u{160}")));
+        let unit = if seconds == 1 { "second" } else { "seconds" };
+        assert!(build_verbose(&parts, &lookup).contains(&format!("/{seconds} {unit}")));
     }
 
     #[test]

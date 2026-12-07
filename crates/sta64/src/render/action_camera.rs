@@ -623,7 +623,7 @@ mod tests {
         assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::layer(GROUND_LAYER))), "the ground camera draws the fog and shroud layers only (no grid)");
         assert_eq!(cams[2].1, None, "the scene camera draws the default layer: never the ground layers");
         let target = MovieTarget::Panel(Handle::default());
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: String::new(), target, skippable: false });
+        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: String::new(), target, skippable: false, plays: 1 });
         app.update();
         assert_eq!(active(&mut app), [false, false, false], "a clip in the panel: quiet");
         app.world_mut().resource_mut::<Movies>().stop_for_test();

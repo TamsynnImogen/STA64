@@ -35,6 +35,23 @@ pub struct A1Dynamics {
     pub yaw_veloc_coeff: Fixed,
     /// `rollRotationSpeed`: a fraction of impulse; sets the turn-rate lag.
     pub roll_rotation_speed: Fixed,
+    /// The angular servo used while flying a three-dimensional combat path.
+    pub attitude: Option<A1AttitudeDynamics>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1AttitudeDynamics {
+    pub pitch_rotation_speed: Fixed,
+    /// Pitch and roll limits in degrees, as authored.
+    pub max_pitch: Fixed,
+    pub max_roll: Fixed,
+    pub yaw_roll_rate: Fixed,
+    pub yaw_roll_angle: Fixed,
+    pub pitch_rate: Fixed,
+    pub pitch_angle: Fixed,
+    pub pitch_velocity_angle: Fixed,
+    pub up_down_inertia: Fixed,
+    pub left_right_inertia: Fixed,
 }
 
 /// A craft's own Borg keys (`borgPhysics` is 1).
@@ -53,7 +70,7 @@ pub struct A1Borg {
 
 /// The executable's loader defaults for an absent key (values read from the
 /// executable, static).
-const DEFAULTS: [(&str, f64); 14] = [
+const DEFAULTS: [(&str, f64); 24] = [
     ("frontBackInertia", 2.0),
     ("maxReverseSpeed", 15.0),
     ("turnRadius", 25.0),
@@ -68,6 +85,16 @@ const DEFAULTS: [(&str, f64); 14] = [
     ("rotationStiffness", 1.0),
     ("tooSlowToTurn", 1.0),
     ("impulseSpeed", -1.0),
+    ("pitchRotationSpeed", 3.5),
+    ("maxPitch", 70.0),
+    ("maxRoll", 30.0),
+    ("sy_rollVelocCoeff", 1.221),
+    ("sy_rollAngleCoeff", 0.174),
+    ("sp_pitchVelocCoeff", 2.0),
+    ("sp_pitchAngleCoeff", -1.774),
+    ("sp_velocAngleCoeff", -2.566),
+    ("upDownInertia", 0.5),
+    ("leftRightInertia", 0.5),
 ];
 
 fn key(num: &mut impl FnMut(&str) -> Option<f64>, name: &str) -> Fixed {
@@ -94,6 +121,18 @@ fn read_dynamics(mut num: impl FnMut(&str) -> Option<f64>) -> A1Dynamics {
         yaw_angle_coeff: key(&mut num, "sy_yawAngleCoeff"),
         yaw_veloc_coeff: key(&mut num, "sy_yawVelocCoeff"),
         roll_rotation_speed: key(&mut num, "rollRotationSpeed"),
+        attitude: Some(A1AttitudeDynamics {
+            pitch_rotation_speed: key(&mut num, "pitchRotationSpeed"),
+            max_pitch: key(&mut num, "maxPitch"),
+            max_roll: key(&mut num, "maxRoll"),
+            yaw_roll_rate: key(&mut num, "sy_rollVelocCoeff"),
+            yaw_roll_angle: key(&mut num, "sy_rollAngleCoeff"),
+            pitch_rate: key(&mut num, "sp_pitchVelocCoeff"),
+            pitch_angle: key(&mut num, "sp_pitchAngleCoeff"),
+            pitch_velocity_angle: key(&mut num, "sp_velocAngleCoeff"),
+            up_down_inertia: key(&mut num, "upDownInertia"),
+            left_right_inertia: key(&mut num, "leftRightInertia"),
+        }),
     }
 }
 
@@ -129,7 +168,16 @@ pub(crate) fn craft_physics(
             Reader { odf: physics?, file: &physics_file, warnings }.num(key)
         }
     };
-    let movement = crate::unit::movement_from_keys(|key| read(key, warnings), true);
+    let movement = crate::unit::movement_from_keys(|key| read(key, warnings).or_else(|| match key {
+        // Read from the executable, static. The native class stores the lead
+        // distance squared and the heading limit in radians.
+        "warpSpeed" => Some(30.0),
+        "tooCloseToTurn" => Some(25.0),
+        "tooCloseForWarp" => Some(100.0),
+        "pathLeadDistance" => Some(f64::from(30.0_f32.sqrt())),
+        "headingCloseEnoughForWarp" => Some(15.0),
+        _ => None,
+    }), true);
     // A craft can use the common play block when its own dynamics are absent.
     let mut optional = Vec::new();
     let dynamics = (movement.max_speed > Fixed::ZERO)
@@ -162,8 +210,38 @@ pub(crate) fn dynamics_text(d: &A1Dynamics) -> String {
     )
 }
 
+pub(crate) fn attitude_text(d: &A1AttitudeDynamics) -> String {
+    let values = [d.pitch_rotation_speed, d.max_pitch, d.max_roll, d.yaw_roll_rate, d.yaw_roll_angle,
+        d.pitch_rate, d.pitch_angle, d.pitch_velocity_angle, d.up_down_inertia, d.left_right_inertia];
+    format!("[{}]", values.into_iter().map(crate::digest::fixed_text).collect::<Vec<_>>().join(","))
+}
+
 /// The digest text of a Borg block.
 pub(crate) fn borg_text(b: &A1Borg) -> String {
     let f = crate::digest::fixed_text;
     format!("[{},{},{},{}]", f(b.max_rotation_speed), f(b.rotation_acceleration), f(b.rotation_stiffness), f(b.too_slow_to_turn))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn craft_flight_limits_cascade_from_the_ship_to_its_physics_file_to_original_defaults() {
+        let odf = |body: &str| sta_odf::resolve("craft", &mut |_| Some(body.to_owned())).unwrap();
+        let unit = odf("impulseSpeed = 20\ntooCloseToTurn = 12\n");
+        let physics = odf("warpSpeed = 0\ntooCloseToTurn = 4\n");
+        let mut warnings = Vec::new();
+        let (defaults, _, _) = craft_physics(&unit, None, "craft.odf", &mut warnings);
+        let (authored, _, _) = craft_physics(&unit, Some(&physics), "craft.odf", &mut warnings);
+        assert_eq!(defaults.warp_speed, Fixed::from_int(30));
+        assert_eq!(authored.warp_speed, Fixed::ZERO);
+        assert_eq!(authored.too_close_to_turn, Fixed::from_int(12));
+        assert_eq!(authored.too_close_for_warp, Fixed::from_int(100));
+        assert_eq!(authored.heading_close_for_warp, Fixed::from_int(15));
+        assert_eq!(authored.path_lead, Fixed::from_f64(f64::from(30.0_f32.sqrt())));
+        let (static_unit, _, _) = craft_physics(&odf(""), None, "craft.odf", &mut warnings);
+        assert_eq!(static_unit, crate::MoveStats::STATIC);
+        assert!(warnings.is_empty());
+    }
 }

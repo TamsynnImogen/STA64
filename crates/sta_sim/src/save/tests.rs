@@ -251,7 +251,8 @@ fn sample_header() -> Header {
             SeatRec { id: PlayerId(3), team: TeamId(2), race: "d".into(), control: ControlRec::Remote },
             SeatRec { id: PlayerId(4), team: TeamId(2), race: "e".into(), control: ControlRec::RemoteAi("r".into()) },
         ],
-        options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false, ..GameOptions::default() },
+        options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false,
+            armada_one_diplomacy: Some(crate::setup::ArmadaOneDiplomacy::Teams), ..GameOptions::default() },
         starts: StartRec::Races { loadouts: 9 },
         seed: 77,
         local_seat: Some(PlayerId(0)),
@@ -262,7 +263,7 @@ fn sample_header() -> Header {
     }
 }
 
-const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d01730203050000016100010101620202616902010163030302016401040201650401720005010001094d0100d209ae2c80e2cfaa060464657363";
+const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d017302030500000161000101016202026169020101630303020164010402016504017200050100010101094d0100d209ae2c80e2cfaa060464657363";
 const GOLDEN_SEAT_CONTROLLER: &str = "010102616903020908";
 const GOLDEN_JOURNAL: &str = "ac020200011e0200";
 const GOLDEN_IN_FLIGHT: &str = "0501000400010107";

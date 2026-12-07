@@ -206,6 +206,7 @@ fn dispatch(
     content: Option<Res<ContentRes>>,
     selection: Option<Res<Selection>>,
     net: Option<Res<NetGame>>,
+    input: Option<Res<input::CheatInput>>,
     network: Option<Res<NetworkedMatch>>,
     scene: Option<Res<crate::frontend::scene::MenuScene>>,
     mission: Option<Res<MissionHandle>>,
@@ -222,7 +223,14 @@ fn dispatch(
         if line.0.is_empty() {
             continue;
         }
-        let result = if net.is_some() || network.is_some() {
+        if let Some(game) = &net {
+            let target = input.as_ref().map(|input| input.chat_target).unwrap_or_default();
+            if !line.0.trim().is_empty() && !game.send_chat(target, &line.0) {
+                notices.write(Notice::new(Severity::Info, "No players received the message"));
+            }
+            continue;
+        }
+        let result = if network.is_some() {
             Err("Cheats are available only in single-player games".to_owned())
         } else if let Some(db) = content.as_ref() {
             match code(db.0.profile(), &line.0) {

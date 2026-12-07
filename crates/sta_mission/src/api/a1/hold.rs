@@ -53,11 +53,13 @@ const HELD: &[&str] = &[
     "PointAt",
     "RemoveObject",
     "ResetWarpSpeed",
+    "RestrictSpecialFlag",
     "SearchAndDestroy",
     "SetCrew",
     "SetImpulseSpeed",
     "SetMaxShields",
     "SetGreenAlert",
+    "SetPerceivedTeam",
     "SetPosition",
     "SetRace",
     "SetRealTeam",
@@ -92,8 +94,7 @@ pub(super) fn token_state(env: &Env, v: &Value) -> Tok {
 }
 
 fn tok(env: &Env, v: &Value) -> Tok {
-    let Value::Integer(n) = v else { return Tok::Other };
-    let Ok(raw) = u32::try_from(*n) else { return Tok::Other };
+    let Some(raw) = super::whole(v).and_then(|n| u32::try_from(n).ok()) else { return Tok::Other };
     if raw < super::TOKEN_BASE {
         return Tok::Other;
     }

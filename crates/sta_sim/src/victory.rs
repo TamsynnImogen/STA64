@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use crate::event::SimEvent;
+use crate::setup::ArmadaOneDiplomacy;
 use crate::world::{Entities, EntityKind, Fnv};
 use serde::{Deserialize, Serialize};
 use crate::relations::Diplomacy;
@@ -132,6 +133,47 @@ impl CollectLatinum {
 #[derive(Debug, Clone, Default)]
 pub struct Victory {
     eliminated: Vec<PlayerId>,
+    pub(crate) armada_one: Option<ArmadaOneVictory>,
+}
+
+/// Armada I multiplayer outcome. The original latches the surviving seats
+/// when they are all mutual allies and, in Alliances mode, have all opted in
+/// to an allied win (read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArmadaOneVictory {
+    pub mode: ArmadaOneDiplomacy,
+    consent: u8,
+    pub winners: Option<u8>,
+}
+
+impl ArmadaOneVictory {
+    fn seat_bit(player: PlayerId) -> u8 {
+        1_u8.checked_shl(u32::from(player.0)).unwrap_or(0)
+    }
+
+    pub fn allows(&self, player: PlayerId) -> bool {
+        player.is_player() && (self.mode == ArmadaOneDiplomacy::Teams || self.consent & Self::seat_bit(player) != 0)
+    }
+
+    pub fn won(&self, player: PlayerId) -> Option<bool> {
+        self.winners.map(|mask| mask & Self::seat_bit(player) != 0)
+    }
+
+    pub(crate) fn new(mode: ArmadaOneDiplomacy) -> Self {
+        Self { mode, consent: 0, winners: None }
+    }
+
+    pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
+        if !sim.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+            return false;
+        }
+        let active = sim.players.iter().filter(|(p, _)| sim.idle_seats.binary_search(p).is_err())
+            .fold(0, |mask, &(p, _)| mask | Self::seat_bit(p));
+        (self.mode == ArmadaOneDiplomacy::Alliances || self.consent == 0)
+            && self.consent & !active == 0
+            && self.winners.is_none_or(|winners| winners & !active == 0
+                && (winners.count_ones() < 2 || self.mode == ArmadaOneDiplomacy::Teams || winners & !self.consent == 0))
+    }
 }
 
 /// Snapshot row (SIM-10 must carry it).
@@ -142,7 +184,7 @@ pub struct VictoryRec {
 
 impl Victory {
     pub fn is_empty(&self) -> bool {
-        self.eliminated.is_empty()
+        self.eliminated.is_empty() && self.armada_one.is_none()
     }
 
     pub fn is_eliminated(&self, p: PlayerId) -> bool {
@@ -196,6 +238,11 @@ impl Victory {
     /// The seats of the one team left, once the game is over.
     pub fn winners(&self, dip: Diplomacy<'_>) -> Option<Vec<PlayerId>> {
         let players = dip.players;
+        if let Some(mode) = self.armada_one {
+            return mode.winners.map(|mask| players.iter().filter_map(|&(p, _)| {
+                (mask & ArmadaOneVictory::seat_bit(p) != 0).then_some(p)
+            }).collect());
+        }
         if self.eliminated.is_empty() {
             return None;
         }
@@ -213,6 +260,12 @@ impl Victory {
         for p in &self.eliminated {
             h.u64(p.0 as u64);
         }
+        if let Some(mode) = self.armada_one {
+            h.str("Armada I multiplayer diplomacy");
+            h.u64(u64::from(mode.mode == ArmadaOneDiplomacy::Teams));
+            h.u64(u64::from(mode.consent));
+            h.u64(mode.winners.map_or(0, |mask| u64::from(mask) + 1));
+        }
     }
 
     pub fn to_rec(&self) -> VictoryRec {
@@ -225,11 +278,46 @@ impl Victory {
         let mut eliminated: Vec<PlayerId> = r.eliminated.iter().map(|&p| PlayerId(p)).collect();
         eliminated.sort();
         eliminated.dedup();
-        Victory { eliminated }
+        Victory { eliminated, armada_one: None }
     }
 }
 
 impl crate::Sim {
+    pub(crate) fn set_allied_victory(&mut self, player: PlayerId, allow: bool) -> bool {
+        let Some(mode) = &mut self.victory.armada_one else { return false };
+        if mode.mode != ArmadaOneDiplomacy::Alliances || mode.winners.is_some() || !player.is_player()
+            || self.idle_seats.binary_search(&player).is_ok() || !self.players.iter().any(|&(p, _)| p == player)
+        {
+            return false;
+        }
+        let bit = ArmadaOneVictory::seat_bit(player);
+        mode.consent = if allow { mode.consent | bit } else { mode.consent & !bit };
+        true
+    }
+
+    pub(crate) fn check_armada_one_victory(&mut self) {
+        let Some(mode) = &mut self.victory.armada_one else { return };
+        if mode.winners.is_some() {
+            return;
+        }
+        let configured = self.players.iter().filter(|(p, _)| self.idle_seats.binary_search(p).is_err())
+            .fold(0, |mask, &(p, _)| mask | ArmadaOneVictory::seat_bit(p));
+        let alive = self.units.iter().filter(|u| Victory::counts_as_asset(self.content.as_deref(), u)
+            && !u.is_unfinished() && !u.flags.contains(crate::view::UnitFlags::DYING))
+            .fold(0, |mask, u| mask | ArmadaOneVictory::seat_bit(u.owner)) & configured;
+        if alive.count_ones() > 1 {
+            if mode.mode == ArmadaOneDiplomacy::Alliances && alive & !mode.consent != 0 {
+                return;
+            }
+            let dip = Diplomacy::new(&self.players, &self.relations);
+            let survivors = self.players.iter().filter(|(p, _)| alive & ArmadaOneVictory::seat_bit(*p) != 0);
+            if survivors.clone().any(|&(a, _)| survivors.clone().any(|&(b, _)| !dip.confirmed_ally(a, b))) {
+                return;
+            }
+        }
+        mode.winners = Some(alive);
+    }
+
     /// Whether `p` has been eliminated.
     pub fn is_eliminated(&self, p: PlayerId) -> bool {
         self.victory.is_eliminated(p)

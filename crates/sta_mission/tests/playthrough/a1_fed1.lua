@@ -30,15 +30,10 @@ con = label("Fedcon1")
 build(con, "fmining", 5850, 1250)
 wait_until(function() return built("fmining") end, 400)
 note("mining station built")
--- the base builds a freighter; a shipyard builds escorts while the fleet fights
+-- The mission's technology tree withholds the shipyard. The Enterprise and
+-- its escorts can fight the Dominion with the starbase's support.
 local base = units{mine = true, odf = "fbase"}[1]
 if base then build(base, "ffreight") end
-con = label("Fedcon1")
-build(con, "fyard", 5300, 1350)
-wait_until(function() return built("fyard") end, 400)
-note("shipyard built")
-local yard = units{mine = true, odf = "fyard"}[1]
-for _ = 1, 4 do build(yard, "fdestroy") end
 hunt({ "zjemdest" }, 900)
 note("Dominion destroyed")
 -- The Premonition comes out of a gate in the north-west, chased by the Borg: the fleet

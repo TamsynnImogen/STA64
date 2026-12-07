@@ -77,12 +77,6 @@ pub(super) const TOKEN_BASE: u32 = 0x4000_0000;
 /// Why a pending `BuildObject` handle cannot be used yet (shared with the lenient alias check).
 const STILL_BEING_BUILT: &str = "is still being built; use it after the next tick";
 
-/// A special-forces flag (`CreateSpecialFlag`): a named hero tied to a unit.
-pub(super) struct Flag {
-    pub unit: EntityId,
-    pub restrictions: i64,
-}
-
 #[derive(Default)]
 pub(super) struct State {
     pub pending: BTreeMap<u32, Rc<SpawnHandle>>,
@@ -90,7 +84,7 @@ pub(super) struct State {
     pub next_sound: u32,
     /// Sounds started and not yet reported done or stopped.
     pub sounds_active: BTreeSet<u32>,
-    pub movie_playing: bool,
+    pub movie_plays: Option<i32>,
     /// Sounds and movies started, for `A1.HostPending`: (kind, id, name, tick).
     pub started: Vec<(&'static str, i64, String, u64)>,
     /// Dilithium a team was last set to this tick, so several writes in one
@@ -98,7 +92,6 @@ pub(super) struct State {
     pub dilithium: BTreeMap<PlayerId, (u64, Fixed)>,
     pub groups: BTreeMap<u32, (String, BTreeSet<i64>)>,
     pub next_group: u32,
-    pub flags: BTreeMap<u32, Flag>,
     pub next_flag: u32,
 }
 
@@ -204,12 +197,22 @@ fn bad(name: &str, index: usize, want: &str) -> mlua::Error {
 }
 
 impl Env {
+    /// Return the same script handle for a built object wherever it is found.
+    fn handle_value(&self, id: Option<EntityId>) -> Value {
+        let raw = id.map_or(0, |id| {
+            self.st.borrow().pending.iter().find_map(|(&token, handle)| {
+                (handle.state.get() == SpawnStatus::Resolved(id)).then_some(token)
+            }).unwrap_or(id.0)
+        });
+        Value::Integer(i64::from(raw))
+    }
+
     /// The entity a pending-spawn token stands for.
     pub fn token(&self, raw: u32) -> Option<Result<EntityId, &'static str>> {
         if raw < TOKEN_BASE {
             return None;
         }
-        let st = self.st.borrow_mut();
+        let st = self.st.borrow();
         let Some(handle) = st.pending.get(&raw).cloned() else {
             return Some(Err("is not a known pending object"));
         };
@@ -576,7 +579,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     seams::install(lua, &env, &a2, &table)?;
     // LUA-30: replace the seam-gap bindings of the same names (before `hold` wraps the table).
     subsystems::install(lua, &env, &table)?;
-    // GetAttackLocation: the Armada II geometry (read from the executable, static).
+    // GetAttackLocation: shared geometry with Armada I's missing-object and placement rules.
     table.set("GetAttackLocation", alias(lua, &env, &a2, "GetAttackLocation")?)?;
     replace_object::install(lua, &env, &table)?;
     warp::install(lua, &env, &a2, &table)?;

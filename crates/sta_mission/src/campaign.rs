@@ -1050,6 +1050,23 @@ pub fn launch_runtime_with_start(
     label_gaps: Vec<crate::map_labels::LabelGap>,
     start_stock: crate::start_stock::StartStock,
 ) -> Result<MissionRuntime, StartError> {
+    launch_runtime_with_bridge_mode(path, reader, seed, seat, setup, sim, paths, label_gaps, start_stock, false)
+}
+
+/// Restore the bridge behavior recorded by a saved controller trace before loading its script.
+#[allow(clippy::too_many_arguments)]
+pub fn launch_runtime_with_bridge_mode(
+    path: &str,
+    reader: ScriptReader,
+    seed: u64,
+    seat: (PlayerId, PlayerNumbering),
+    setup: &GameSetup,
+    sim: &Sim,
+    paths: Vec<(String, Vec<[f32; 3]>)>,
+    label_gaps: Vec<crate::map_labels::LabelGap>,
+    start_stock: crate::start_stock::StartStock,
+    legacy_bridge_movies: bool,
+) -> Result<MissionRuntime, StartError> {
     // A map with no team table: the install header's start for every seat of the game.
     let start_stock = start_stock.or_header(setup.content.rules(), setup.players.iter().map(|p| p.id));
     let cfg = MissionConfig {
@@ -1062,6 +1079,7 @@ pub fn launch_runtime_with_start(
         paths,
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),
+        legacy_bridge_movies,
     };
     let runtime = MissionRuntime::load_with_start(path, seed, cfg, label_gaps, start_stock, move |p| reader(p));
     if let Some(e) = runtime.errors().first() {
@@ -1356,8 +1374,10 @@ impl MissionHost for VfsHost {
         let path = format!("bzn/{}", mission.bzn);
         let bytes = self.vfs.read(&path).ok_or_else(|| format!("{path} missing"))?.map_err(|e| format!("{path}: {e}"))?;
         let bzn = sta_bzn::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
-        let (map, _) = MapDef::from_bzn_in(&bzn, &self.content, &self.vfs, &self.index);
-        Ok(map_setup(map, self.content.clone(), seed))
+        let (content, _) = self.content.with_map_tech_tree(&self.vfs, &bzn.tech_tree_file);
+        let content = content.map_or_else(|| self.content.clone(), Arc::new);
+        let (map, _) = MapDef::from_bzn_in(&bzn, &content, &self.vfs, &self.index);
+        Ok(map_setup(map, content, seed))
     }
 
     fn script(&self, _campaign: &Campaign, mission: &CampaignMission) -> Result<(String, ScriptReader), String> {

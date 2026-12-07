@@ -626,7 +626,7 @@ pub(crate) struct MapHud;
 #[derive(Component)]
 struct FpsText;
 
-/// The map's lights: 0 the key, 1 the fill. Aimed by the map's `dlight` objects.
+/// The map's lights in file order. The first two double as the viewer's defaults.
 #[derive(Component)]
 struct MapLight(usize);
 
@@ -638,6 +638,24 @@ struct AuthoredLight {
 
 #[derive(Resource)]
 struct ArmadaOneLights(Vec<AuthoredLight>);
+
+impl ArmadaOneLights {
+    fn enabled_at(&self, slot: usize, disabled: &[String]) -> Option<&AuthoredLight> {
+        self.0.get(slot).filter(|light| disabled.binary_search(&light.label).is_err())
+    }
+
+    fn spawn_extra(&self, commands: &mut Commands, root: Entity) {
+        // Armada I creates a separate directional light for each authored scene light (static).
+        for (slot, authored) in self.0.iter().enumerate().skip(2) {
+            let mut source = MapLightSource(true);
+            let mut transform = Transform::IDENTITY;
+            let mut light = DirectionalLight::default();
+            aim_map_light(slot, true, Some(authored), &mut source, &mut transform, &mut light);
+            commands.spawn((MapLight(slot), source, light, transform, ChildOf(root),
+                RenderLayers::from_layers(&[0, BACKGROUND_LAYER])));
+        }
+    }
+}
 
 type MapLightQuery<'w, 's> = Query<'w, 's, (&'static MapLight, &'static mut MapLightSource, &'static mut Transform, &'static mut DirectionalLight), Without<Orbit>>;
 
@@ -677,9 +695,8 @@ fn follow_map_lights(
     }
     last.clear();
     last.extend_from_slice(disabled);
-    let enabled = authored.0.iter().filter(|light| disabled.binary_search(&light.label).is_err());
     for (slot, mut source, mut transform, mut light) in &mut lights {
-        aim_map_light(slot.0, !authored.0.is_empty(), enabled.clone().nth(slot.0), &mut source, &mut transform, &mut light);
+        aim_map_light(slot.0, !authored.0.is_empty(), authored.enabled_at(slot.0, disabled), &mut source, &mut transform, &mut light);
     }
 }
 
@@ -810,7 +827,7 @@ impl Plugin for MapPlugin {
                         .run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free),
                     (
-                        pan_keys,
+                        pan_keys.after(crate::app::GameSet::Input),
                         crate::viewer::orbit_camera,
                     ).chain()
                         .run_if(crate::ui::ingame_menu::menu_closed)
@@ -903,10 +920,12 @@ fn sight_gate(
         .id()
 }
 
+pub(crate) const SCENE_FAR: f32 = 400_000.0;
+
 fn setup(mut commands: Commands) {
     let projection = Projection::Perspective(PerspectiveProjection {
         near: 1.0,
-        far: 400_000.0,
+        far: SCENE_FAR,
         ..default()
     });
     // The scene, drawn over the background camera's picture with its own depth.
@@ -1080,6 +1099,7 @@ fn pan_keys(
     settings: Option<Res<crate::frontend::screens::Settings>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    right_drag: Option<Res<crate::input::right_drag::OverviewDrag>>,
     (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
@@ -1117,6 +1137,10 @@ fn pan_keys(
         }
         let step = d * o.dist * time.delta_secs();
         o.focus += step;
+        if let Some(drag) = &right_drag {
+            let delta = drag.displacement(tf.translation.y, limits.start.height);
+            o.focus += right * delta.x - fwd * delta.y;
+        }
         o.focus = o.focus.clamp(limits.lo, limits.hi);
         o.dist = if scripted { o.dist.clamp(50.0, limits.max_dist) } else { limits.clamp_dist(o.dist, o.pitch, o.focus.y) };
     }
@@ -1834,14 +1858,19 @@ fn rebuild(
         });
     }
 
-    // Lights: the map's dlights if it has them, else the defaults.
-    for (ml, mut source, mut tf, mut light) in &mut lights {
+    let armada_one = content.profile() == sta_content::Profile::Sta1Classic;
+    // The two persistent lights have defaults for maps without authored lights.
+    // Any extras from the previous map still in the query leave with its root.
+    for (ml, mut source, mut tf, mut light) in lights.iter_mut().filter(|(ml, ..)| ml.0 < 2) {
         let authored = map_lights.get(ml.0);
-        aim_map_light(ml.0, authored.is_some(), authored, &mut source, &mut tf, &mut light);
+        let has_lights = authored.is_some() || (armada_one && !map_lights.is_empty());
+        aim_map_light(ml.0, has_lights, authored, &mut source, &mut tf, &mut light);
     }
     let map_light_count = map_lights.len();
-    if content.profile() == sta_content::Profile::Sta1Classic {
-        commands.insert_resource(ArmadaOneLights(map_lights));
+    if armada_one {
+        let authored = ArmadaOneLights(map_lights);
+        authored.spawn_extra(&mut commands, root);
+        commands.insert_resource(authored);
     } else {
         commands.remove_resource::<ArmadaOneLights>();
     }
@@ -2085,6 +2114,63 @@ mod a1_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn armada_one_map_lights_keep_their_slots_when_scripts_toggle_them() {
+        use super::*;
+        use sta_sim::command::{Command, CommandKind, Edit};
+        use sta_sim::WorldSource;
+
+        let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
+        let setup = GameSetup {
+            map: Arc::new(MapDef::empty()), content: Arc::new(content),
+            players: Vec::new(), options: Default::default(), seed: 1,
+        };
+        let authored = ArmadaOneLights([Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y]
+            .into_iter().enumerate().map(|(slot, direction)| AuthoredLight {
+                label: format!("lamp_{slot}"), direction, colour: Color::WHITE,
+            }).collect());
+        let mut app = App::new();
+        app.add_systems(Update, follow_map_lights);
+        let root = app.world_mut().spawn(Transform::IDENTITY).id();
+        for slot in 0..2 {
+            app.world_mut().spawn((MapLight(slot), MapLightSource(false), DirectionalLight::default()));
+        }
+        authored.spawn_extra(&mut app.world_mut().commands(), root);
+        app.world_mut().flush();
+        app.insert_resource(authored);
+
+        let lights = |app: &mut App| {
+            let world = app.world_mut();
+            let mut rows: Vec<_> = world.query::<(&MapLight, &MapLightSource, &DirectionalLight, &Transform)>()
+                .iter(world).map(|(slot, source, light, transform)| {
+                    assert!(source.0);
+                    (slot.0, light.illuminance, transform.rotation)
+                }).collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        };
+        app.update();
+        let initial = lights(&mut app);
+        assert_eq!(initial.len(), 5);
+        assert!(initial.iter().all(|(_, lux, _)| *lux > 0.0));
+
+        let mut sim = sta_sim::Sim::from_setup(&setup);
+        sim.step(&[0, 3].map(|slot| Command {
+            player: PlayerId::SCRIPT, seq: slot,
+            kind: CommandKind::Edit(Edit::A1MapLight { label: format!("lamp_{slot}"), enabled: false }),
+        }));
+        app.insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)));
+        app.update();
+        let toggled = lights(&mut app);
+        assert_eq!(toggled[0].1, 0.0);
+        assert_eq!(toggled[3].1, 0.0);
+        for slot in [1, 2, 4] {
+            assert_eq!(toggled[slot], initial[slot]);
+        }
+        app.world_mut().entity_mut(root).despawn();
+        assert_eq!(lights(&mut app).len(), 2);
+    }
+
     #[test]
     fn instant_action_applies_the_full_roster_and_starting_options_for_play_and_observe() {
         use super::*;
@@ -2482,12 +2568,20 @@ mod tests {
 
             // A ship moves when told to (the bench speaks for any seat).
             let view = sim.view();
-            let ship = view.units.iter().find(|u| db.unit(u.def).is_some_and(|d| d.movement.max_speed > Fixed::ZERO));
+            let ship = view.units.iter().find(|u| {
+                u.hull[0] > Fixed::ZERO && u.crew.is_none_or(|crew| crew[0] >= Fixed::ONE)
+                    && db.unit(u.def).is_some_and(sta_sim::world::EntityKind::orderable_def)
+            });
             if let Some(ship) = ship {
-                let to = SimVec3 { x: ship.pos.x + Fixed::from_int(2000), y: ship.pos.y, z: ship.pos.z };
+                let (min, max) = setup.map.bounds;
+                let forward = if ship.pos.x <= (min.x + max.x) / Fixed::from_int(2) { 1 } else { -1 };
+                let x = (ship.pos.x + Fixed::from_int(forward * 2000)).max(min.x).min(max.x);
+                let to = SimVec3 { x, ..ship.pos };
                 let cmd = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Order(Order::Move { units: vec![ship.id], to, queue: false, mode: None }) };
                 let start = ship.pos;
-                let mut v = sim.step(&[cmd]).view;
+                let out = sim.step(&[cmd]);
+                assert!(!out.events.iter().any(|event| matches!(event, sta_sim::SimEvent::Rejected{..})), "{path}: accepted move for {:?}", ship.id);
+                let mut v = out.view;
                 for _ in 0..300 {
                     v = sim.step(&[]).view;
                 }
@@ -2554,8 +2648,10 @@ mod tests {
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
         let db = Arc::new(db);
         let mut tried = 0;
-        for b in db.units().filter(|u| u.movement.max_speed > Fixed::ZERO && u.movement.turn_omega > Fixed::ZERO) {
-            let Some(what) = b.build.list.iter().find(|r| db.unit(r.key).is_some_and(|d| d.movement.max_speed == Fixed::ZERO && d.build.ticks > 0)) else { continue };
+        for b in db.units().filter(|u| sta_sim::world::EntityKind::orderable_def(u) && u.movement.turn_omega > Fixed::ZERO) {
+            let Some(what) = b.build.list.iter().find(|r| db.unit(r.key).is_some_and(|d| {
+                sta_sim::world::EntityKind::build_requires_site(b, d) && d.build.ticks > 0
+            })) else { continue };
             let setup = GameSetup {
                 seed: 5,
                 map: Arc::new(MapDef::empty()),

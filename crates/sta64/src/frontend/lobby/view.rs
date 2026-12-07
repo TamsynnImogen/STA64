@@ -42,6 +42,7 @@ pub enum MpAct {
     CycleResources,
     CycleOfficers,
     ToggleDirectorsCut,
+    ToggleDiplomacy,
     /// The match option "warp allowed" (#1102, #1402): the host's, read-only for a joiner.
     ToggleWarp,
     /// Leave the room.
@@ -458,6 +459,11 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
             cap(ctx, "directors_on", "Director's Cut: Off")
         };
         act_button(p, ctx, MSlot::DirectorsCut, &caption, MpAct::ToggleDirectorsCut, host && open);
+        let (key, fallback) = match view.options.armada_one_diplomacy {
+            Some(sta_sim::setup::ArmadaOneDiplomacy::Teams) => ("alliances_teams_off", "Teams"),
+            _ => ("alliances_teams_on", "Alliances"),
+        };
+        act_button(p, ctx, MSlot::Diplomacy, &cap(ctx, key, fallback), MpAct::ToggleDiplomacy, host && open);
     }
     // The same slot as Director's Cut (different profiles, never together). Where the content offers the option the
     // host sets it while the room is open; a joiner sees the host's choice and cannot change it. STA64's own, INTERIM:

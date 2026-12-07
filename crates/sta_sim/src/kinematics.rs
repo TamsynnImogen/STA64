@@ -236,6 +236,8 @@ pub(crate) struct Plan {
     /// Speed limit in place of `impulseSpeed` (`combatSpeed` on a stock
     /// approach); never above it.
     pub cap: Option<Fixed>,
+    /// The Armada I order requests impulse for this part of its approach.
+    pub a1_no_warp: bool,
     /// In warp: fly straight along the heading toward `warpSpeed`. Under `warp_shape`: the
     /// craft is to be at warp (entering it, or flying it), as [`step_shaped`] runs it.
     pub warp: bool,
@@ -248,8 +250,16 @@ pub(crate) struct Plan {
     pub wants_warp: bool,
     /// With no target: turn to face this point while braking.
     pub face: Option<Vec3>,
-    /// Local pursuit point for Armada I Director’s Cut.
-    pub dogfight: Option<Vec3>,
+    /// Armada I Director’s Cut's pursuit or maneuver for this tick.
+    pub dogfight: Option<Dogfight>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Dogfight {
+    pub aim: Vec3,
+    pub throttle: Fixed,
+    /// A waypoint's outward steering component is cut beyond this band.
+    pub combat_area: Option<sta_content::A1CombatArea>,
 }
 
 /// Speed change per second in and out of warp, as a multiple of `warpSpeed`:
@@ -503,12 +513,39 @@ impl Sim {
         let pace_caps = self.group_pace_caps(caps);
         self.step_drifting_spin();
         let db = self.content.as_deref();
+        let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
-        for u in self.units.iter_mut().filter(|u| (u.mobile() || drifts(db, u)) && !self.dying.contains(u.id)) {
+        for u in self.units.iter_mut().filter(|u| !self.dying.contains(u.id)) {
+            let a1_mover = armada_one && u.kind == crate::world::EntityKind::Craft
+                && u.stats.max_speed > Fixed::ZERO;
+            if !a1_mover && !u.mobile() && !drifts(db, u) {
+                continue;
+            }
             if self.repairs.guided(u.id) || (stock_gates && self.wormhole_transit.in_transit(u.id))
                 || self.wormhole_transit.is_stuffed(u.id)
-            { continue; }
+            {
+                u.a1_flight = None;
+                continue;
+            }
+            let engines_held = self.specials.engines_held(u.id, self.clock);
+            if a1_mover {
+                if self.specials.stasis(u.id, self.clock) {
+                    self.black_hole_drift.remove(u.id);
+                    u.speed = Fixed::ZERO;
+                    u.omega = Fixed::ZERO;
+                    u.a1_flight = None;
+                    continue;
+                }
+                if !u.mobile() || engines_held || u.is_unfinished() {
+                    let previous = u.pos;
+                    u.a1_flight = None;
+                    self.black_hole_drift.coast_a1(u);
+                    crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy);
+                    continue;
+                }
+                self.black_hole_drift.remove(u.id);
+            }
             if !u.mobile() {
                 // Engines offline and still moving: it coasts, held by the same confinement
                 // as a craft under power.
@@ -527,7 +564,7 @@ impl Sim {
                 crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy);
                 continue;
             }
-            if self.specials.engines_held(u.id, self.clock) {
+            if engines_held {
                 u.speed = Fixed::ZERO;
                 u.omega = Fixed::ZERO;
                 continue;
@@ -540,6 +577,9 @@ impl Sim {
             let target = u.target;
             let mut plan = plans.binary_search_by_key(&u.id, |p| p.0).ok().map(|i| plans[i].1);
             let dogfight = plan.is_some_and(|p| p.dogfight.is_some());
+            if !dogfight {
+                u.a1_flight = None;
+            }
             let a1 = db.and_then(|db| {
                 if dogfight {
                     a1::combat_params(db, u.def)
@@ -591,19 +631,25 @@ impl Sim {
                     }
                 }
             }
-            if let Ok(i) = pace_caps.binary_search_by_key(&u.id, |c| c.0) {
-                if let Some(imp) = pace_caps[i].1.impulse {
-                    u.stats.max_speed = u.stats.max_speed.min(imp);
+            use crate::group::pace::PaceCap;
+            let pace = pace_caps.binary_search_by_key(&u.id, |c| c.0).ok().map(|i| pace_caps[i].1);
+            match pace {
+                Some(PaceCap::MaxSpeeds { impulse, warp }) => {
+                    if let Some(imp) = impulse {
+                        u.stats.max_speed = u.stats.max_speed.min(imp);
+                    }
+                    if let Some(wrp) = warp && u.stats.warp_speed > u.stats.max_speed {
+                        u.stats.warp_speed = u.stats.warp_speed.min(wrp).max(u.stats.max_speed + Fixed::from_bits(1));
+                    }
                 }
-                if let Some(wrp) = pace_caps[i].1.warp
-                    && u.stats.warp_speed > u.stats.max_speed
-                {
-                    u.stats.warp_speed = u.stats.warp_speed.min(wrp).max(u.stats.max_speed + Fixed::from_bits(1));
-                }
+                // A mod without a usable play-physics file falls back to the basic mover.
+                Some(PaceCap::A1LeaderThrottle(scale)) if a1.is_none() => u.stats.max_speed = u.stats.max_speed * scale,
+                Some(PaceCap::A1FollowerSpeed(speed)) if a1.is_none() => u.stats.max_speed = u.stats.max_speed.min(speed),
+                _ => {}
             }
             match (&a1, plan) {
                 // Armada I (SIM-66): its own step; no warp phase, no drop-out.
-                (Some(p), plan) => a1::step(u, p, queued, plan),
+                (Some(p), plan) => a1::step(u, p, queued, plan, pace),
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
@@ -638,7 +684,7 @@ pub fn step(model: Model, u: &mut Unit, leg: Leg) {
         Model::Native => native::step(u),
         Model::Smooth => smooth::step(u, leg),
         Model::A1 => match leg.a1 {
-            Some(p) => a1::step(u, p, leg.queued, None),
+            Some(p) => a1::step(u, p, leg.queued, None, None),
             None => native::step(u),
         },
     }

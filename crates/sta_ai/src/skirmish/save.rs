@@ -8,7 +8,7 @@ use super::{
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -52,17 +52,25 @@ impl Controller for SkirmishController {
             pd_on: self.pd_on.clone(),
             distress: self.distress.clone(),
         };
-        let data = postcard::to_allocvec(&state).ok()?;
+        let mut data = postcard::to_allocvec(&state).ok()?;
+        data.extend(postcard::to_allocvec(&(self.strategy_epoch, self.last_strategy_clock)).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
     fn restore_state(&mut self, stored: &ControllerState) -> Result<(), String> {
-        if stored.version != VERSION {
+        if !matches!(stored.version, 1 | VERSION) {
             return Err(format!("skirmish AI state version {} is unsupported", stored.version));
         }
         let (state, tail): (State, _) = postcard::take_from_bytes(&stored.data)
             .map_err(|err| format!("invalid skirmish AI state: {err}"))?;
-        if !tail.is_empty() || state.next_wave == 0 || state.next_wave > state.wave_size {
+        let ((strategy_epoch, last_strategy_clock), tail): ((Tick, Option<Tick>), _) = if stored.version == 1 {
+            ((0, None), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI strategy clock: {err}"))?
+        };
+        if !tail.is_empty() || state.next_wave == 0 || state.next_wave > state.wave_size
+            || last_strategy_clock.is_some_and(|clock| clock < strategy_epoch)
+        {
             return Err("invalid skirmish AI state".into());
         }
         self.rng = state.rng;
@@ -80,6 +88,8 @@ impl Controller for SkirmishController {
         self.pd_attacked = state.pd_attacked;
         self.pd_on = state.pd_on;
         self.distress = state.distress;
+        self.strategy_epoch = strategy_epoch;
+        self.last_strategy_clock = last_strategy_clock;
         Ok(())
     }
 }

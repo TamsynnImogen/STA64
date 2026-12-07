@@ -5,7 +5,7 @@
 //! database, craft that do not move and structures have none, and the Borg
 //! keys come only with `borgPhysics`.
 
-use sta_content::{ContentDb, OdfIndex, Profile};
+use sta_content::{ContentDb, Fixed, OdfIndex, Profile};
 use sta_vfs::Vfs;
 
 #[test]
@@ -32,6 +32,12 @@ fn the_armada_i_install_supplies_the_play_block_and_per_craft_keys() {
     }
     eprintln!("{movers} craft move, {borgs} with Borg keys");
     assert!(movers > 0 && borgs > 0);
+    let fallback = db.units().find(|u| u.movement.max_speed > Fixed::ZERO
+        && u.raw.str("attack_path0").is_none()).expect("a craft with the default attack path");
+    assert_eq!(fallback.a1_attack_paths[0].len(), 9);
+    assert!(fallback.a1_attack_paths[0].iter().any(|point| point.y > Fixed::ZERO));
+    assert!(db.units().any(|unit| !unit.a1_beam_hardpoints.origins.is_empty()));
+    assert!(db.units().any(|unit| !unit.a1_beam_hardpoints.hull.is_empty()));
 }
 
 #[test]
@@ -44,4 +50,6 @@ fn the_same_install_under_another_profile_reads_nothing_of_it() {
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load_as(&vfs, Profile::Native, &index).unwrap();
     assert!(db.a1_play_physics().is_none() && db.units().all(|u| u.a1_borg.is_none()));
+    assert!(db.units().all(|u| u.a1_attack_paths.is_empty()));
+    assert!(db.units().all(|u| u.a1_beam_hardpoints.origins.is_empty()));
 }

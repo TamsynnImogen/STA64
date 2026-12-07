@@ -153,7 +153,7 @@ fn builds(tree: Option<&str>, want: &str, count: i32, crafts: &[(&str, bool)]) -
     view.attrs.special_forces = flagged;
     let mut ai = super::SkirmishController::new(cfg);
     let mut out = Vec::new();
-    ai.plan(&view, &me, &mut out);
+    ai.plan(&view, &me, &mut out, true);
     out.iter()
         .filter_map(|c| match &c.kind {
             CommandKind::Order(Order::Build { what, .. }) => Some(*what),

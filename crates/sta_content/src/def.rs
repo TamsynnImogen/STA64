@@ -249,6 +249,15 @@ pub struct Hardpoint {
     pub arc: Option<FireArc>,
 }
 
+/// Armada I phaser endpoints resolved from their model nodes, in scaled local space.
+#[derive(Debug, Clone, Default)]
+pub struct A1BeamHardpoints {
+    pub origins: Vec<(usize, sta_core::Vec3)>,
+    pub systems: [Vec<sta_core::Vec3>; 5],
+    pub hull: Vec<sta_core::Vec3>,
+    pub critical: Vec<sta_core::Vec3>,
+}
+
 /// A wormhole gate's (`wormhole_obj`) transit keys (#1481): how it opens and closes and how a
 /// craft flies into it. Each `None` where the file has none (or a negative value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -519,6 +528,8 @@ pub struct UnitDef {
     /// Armada I craft-integrator dynamics from this unit's own `physicsFile`.
     /// Present only for mobile units under the effective A1 profile.
     pub a1_combat_dynamics: Option<crate::A1Dynamics>,
+    /// Armada I Director’s Cut maneuver points, in the target's local coordinates.
+    pub a1_attack_paths: Arc<[Arc<[sta_core::Vec3]>]>,
     /// `miningMultiplier` and `resourcesCanHandle` of a class `p_mining` station
     /// (CON-51). `None` for other classes and for a station with neither key.
     pub station_mining: Option<crate::StationMining>,
@@ -589,6 +600,7 @@ pub struct UnitDef {
     pub mine_aim: Option<sta_core::Vec3>,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
     pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
+    pub a1_beam_hardpoints: A1BeamHardpoints,
     /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
     pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
@@ -785,7 +797,7 @@ pub struct NebulaEffects {
     pub disable_shields: bool,
     /// `disableCrew`: life support off inside.
     pub disable_crew: bool,
-    /// `disableSensors`: sensors off inside (read, not applied yet).
+    /// `disableSensors`: use damaged scan range inside and briefly after exit.
     pub disable_sensors: bool,
     /// `disableCloak`: no cloak inside.
     pub disable_cloak: bool,
@@ -816,6 +828,13 @@ pub struct NebulaEffects {
 }
 
 impl UnitDef {
+    /// Armada II's directional class margins, in west, south, east, north order.
+    pub fn station_placement_margins(&self) -> [Fixed; 4] {
+        ["westBuffer", "southBuffer", "eastBuffer", "northBuffer"].map(|key| {
+            self.raw.f32(key).filter(|v| v.is_finite()).map_or(Fixed::ZERO, |v| Fixed::from_f64(v as f64))
+        })
+    }
+
     /// Armada II's yard model animates on dock/undock unless the ODF opts out.
     pub fn animates_repair(&self, profile: crate::Profile) -> bool {
         profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()
@@ -897,6 +916,7 @@ impl UnitDef {
             orbit_time: None,
             a1_borg: None,
             a1_combat_dynamics: None,
+            a1_attack_paths: Arc::default(),
             station_mining: None,
             trade_station: None,
             trade_cargo_capacity: None,
@@ -932,6 +952,7 @@ impl UnitDef {
             hardpoints: Vec::new(),
             mine_aim: None,
             torpedo_origins: Vec::new(),
+            a1_beam_hardpoints: A1BeamHardpoints::default(),
             shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
@@ -1030,6 +1051,7 @@ pub enum A2Target {
 pub enum A2Effect {
     Myotron,
     SensorJammer,
+    ContainmentBreach,
     Polaron,
     RestoreShields(Fixed),
     RestoreEnergy(Fixed),
@@ -1153,6 +1175,7 @@ pub struct WeaponDef {
     pub ammunition_cost: crate::ammunition::Amounts,
     pub resupply_filter: Option<crate::ammunition::TargetFilter>,
     pub custom_arc: Option<crate::fire_arcs::CustomArc>,
+    pub damage_controls: Option<Box<WeaponDamageControls>>,
     pub fleet_policy: FleetWeaponPolicy,
     pub ground_ordnance: Option<GroundOrdnance>,
     pub replacement_keeps_log: bool,
@@ -1196,6 +1219,9 @@ pub struct WeaponDef {
     pub federation: Option<FederationWeaponDef>,
     /// ODF reference authored by a stock special that creates a map object.
     pub stock_object: Option<String>,
+    /// Model scale applied when an Armada I Utritium Beam creates its object.
+    /// Presentation only.
+    pub a1_utritium_scale: Option<Fixed>,
     pub stock_secondary: Option<String>,
     /// Armada II's `assimilatable` technology identifier.
     pub assimilatable: Option<String>,
@@ -1218,6 +1244,8 @@ pub struct WeaponDef {
     /// Indexed reloads used by a Fleet Operations CannonImp mount.
     pub cannon_cycle: Option<CannonCycleDef>,
     pub cannon_targets: Option<CannonTargets>,
+    /// Armada I's `areacannon` launcher, independent of the ordnance class.
+    pub a1_area_cannon: Option<A1AreaCannon>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
@@ -1281,8 +1309,9 @@ pub struct ShotLook {
     /// stays beams-only).
     pub life_span: Option<f32>,
     /// `travelTimeFraction`, beam classes only ([`BEAM_CLASSES`](crate::weapon::BEAM_CLASSES)):
-    /// the share of `lifeSpan` the beam takes to grow out and to retract. The key, else
-    /// [`ShotLook::DEFAULT_TRAVEL_TIME_FRACTION`]. `None` for other classes.
+    /// the share of `lifeSpan` the beam takes to grow out and to retract. Armada I always uses
+    /// [`ShotLook::DEFAULT_TRAVEL_TIME_FRACTION`]. Other profiles read the authored key with
+    /// the same default. `None` for other classes.
     pub travel_time_fraction: Option<f32>,
     /// The muzzle flare, class `phaser` only.
     pub flare: Option<ShotFlare>,
@@ -1343,6 +1372,15 @@ pub struct Lookup {
     pub rows: LookupRows,
 }
 
+/// A2FO's per-weapon permissions and optional per-target damage multipliers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaponDamageControls {
+    pub can_damage_shields: bool,
+    pub can_damage_hull: bool,
+    pub shield: Lookup,
+    pub hull: Lookup,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CannonCycleDef {
     pub delays: Vec<Tick>,
@@ -1361,6 +1399,19 @@ pub struct CannonTargets {
     pub relation: u8,
     pub invalid: u8,
     pub cloaked: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1AreaCannon {
+    pub max_targets: u32,
+    pub relation: A1AreaRelation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum A1AreaRelation {
+    Any,
+    NonEnemies,
+    NonAllies,
 }
 
 /// Fleet Operations 4 shared UniBeam and UniTorpedo effects, in roll order.
@@ -1646,6 +1697,7 @@ impl WeaponDef {
             ammunition_cost: [Fixed::ZERO; 3],
             resupply_filter: None,
             custom_arc: None,
+            damage_controls: None,
             key: ContentKey::NONE,
             odf: odf.to_owned(),
             class: ClassLabel::new(class),
@@ -1666,6 +1718,7 @@ impl WeaponDef {
             a2_special: None,
             federation: None,
             stock_object: None,
+            a1_utritium_scale: None,
             stock_secondary: None,
             assimilatable: None,
             disable_weapons: true,
@@ -1677,6 +1730,7 @@ impl WeaponDef {
             ordnance_defence_targets: None,
             cannon_cycle: None,
             cannon_targets: None,
+            a1_area_cannon: None,
             uni_ordnance: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,

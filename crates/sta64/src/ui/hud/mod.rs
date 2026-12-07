@@ -100,6 +100,7 @@ pub struct HudLayoutRes(pub HudLayout);
 /// sends `Order::Build` with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Armed {
+    pub turns: u8,
     pub builder: EntityId,
     pub what: ContentKey,
     pub odf: String,
@@ -449,14 +450,14 @@ fn hovered_weapon_range(
     buttons: Query<(&GridCell, &crate::ui::theme::WidgetState)>,
     mut gizmos: Gizmos,
 ) {
-    let Some(slot) = buttons.iter().find_map(|(cell, state)| {
+    let Some(weapon) = buttons.iter().find_map(|(cell, state)| {
         if *state != crate::ui::theme::WidgetState::Hovered { return None; }
         match cell.0 {
-            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => Some(slot),
+            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => model::selected_special_weapon(&feed, slot),
+            Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => stock::a1::speed::special_weapon(&feed, position),
             _ => None,
         }
-    }) else { return; };
-    let Some(weapon) = model::selected_special_weapon(&feed, slot).filter(|w| w.fleet_policy.display_range) else { return; };
+    }).filter(|w| w.fleet_policy.display_range) else { return; };
     let range = weapon.fleet_policy.visible_range.unwrap_or(weapon.range).to_f32();
     if range <= 0.0 { return; }
     for unit in feed.own_selection().into_iter().filter_map(|id| feed.view.unit(id)) {
@@ -464,6 +465,24 @@ fn hovered_weapon_range(
         let ring = Isometry3d::new(Vec3::new(x, y + 1.0, -z), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         gizmos.circle(ring, range, Color::srgba(0.38, 0.78, 0.95, 0.62)).resolution(96);
     }
+}
+
+fn rotate_placement(feed: &HudFeed, state: &mut HudState, keys: &ButtonInput<KeyCode>) -> bool {
+    if !keys.just_pressed(KeyCode::KeyR)
+        || keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft,
+            KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
+    {
+        return false;
+    }
+    let Some(armed) = state.placing.as_mut() else { return false };
+    let eligible = feed.content.as_deref().zip(feed.view.unit(armed.builder)).is_some_and(|(db, builder)| {
+        sta_sim::production::site::can_rotate(db, builder.def, armed.what)
+    });
+    if eligible {
+        let step = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 3 } else { 1 };
+        armed.turns = (armed.turns + step) % 4;
+    }
+    eligible
 }
 
 /// The act a build hotkey presses this frame: the build key opens the build page of a selected builder (or
@@ -493,7 +512,13 @@ fn press(
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
-    (menu, scene, profile): (Option<Res<crate::ui::ingame_menu::InGameMenu>>, Option<Res<crate::frontend::scene::MenuScene>>, Option<Res<crate::ui::profile::UiProfile>>),
+    (menu, scene, profile, windows, capture): (
+        Option<Res<crate::ui::ingame_menu::InGameMenu>>,
+        Option<Res<crate::frontend::scene::MenuScene>>,
+        Option<Res<crate::ui::profile::UiProfile>>,
+        Query<&Window, With<bevy::window::PrimaryWindow>>,
+        Option<Res<crate::ui::theme::KitCapture>>,
+    ),
     (feed, stock, avatar): (Res<HudFeed>, Option<Res<stock::StockState>>, Option<Res<avatar::ChoiceState>>),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
@@ -502,9 +527,9 @@ fn press(
     mut changed: MessageWriter<SelectionChanged>,
     mut notices: MessageWriter<Notice>,
     mut targets: ResMut<OrderTargets>,
-    cheat: Option<Res<crate::cheats::input::CheatInput>>,
+    mut cheat: Option<ResMut<crate::cheats::input::CheatInput>>,
 ) {
-    if avatar.is_some_and(|state| state.is_open()) || cheat.is_some_and(|c| c.open || c.blocked_this_frame) {
+    if avatar.is_some_and(|state| state.is_open()) || cheat.as_deref().is_some_and(|c| c.open || c.blocked_this_frame) {
         clicks.read().for_each(drop);
         return;
     }
@@ -518,10 +543,19 @@ fn press(
             .map(|(slot, _)| slot))
         .flatten();
     let mut clicked_pd_slot = None;
-    let mut clicked_special_slot = None;
+    let mut clicked_rail_position = None;
     let mut clicked_order = false;
+    let transport_stop = || {
+        let units = commands::rail_transport(&feed).stop;
+        (!units.is_empty()).then(|| (CommandKind::Order(Order::StopTransport { units: units.clone() }), units))
+    };
+    let rotated = hotkeys.is_some_and(|(keys, _)| {
+        windows.single().ok().is_none_or(|window| window.focused)
+            && capture.as_ref().is_none_or(|capture| !capture.keyboard)
+            && rotate_placement(&feed, &mut state, keys)
+    });
     // A build hotkey is pressed through the path a click on that button takes.
-    let key_act = hotkeys.and_then(|(keys, bindings)| build_hotkey_act(&feed, &state, keys, bindings, command_profile));
+    let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, &state, keys, bindings, command_profile));
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
     for press in presses {
         let act = match &press {
@@ -546,12 +580,17 @@ fn press(
             None => key_act.as_ref().expect("a keyed press carries its act"),
         };
         clicked_order |= matches!(act, Act::Order(_) | Act::Target(_) | Act::NativeOrder(_));
-        if let Act::Special(slot) | Act::Target(TargetMode::Special(slot)) = act {
-            clicked_special_slot = Some(*slot);
+        if let Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) = act {
+            clicked_rail_position = Some(*position);
         }
         match act {
             Act::OpenBuild => state.page = model::open_build_page(&feed),
             Act::Communications(to) => state.page = Page::Communications(*to),
+            Act::ChatTarget(target) => {
+                if let Some(input) = cheat.as_deref_mut() {
+                    input.chat_target = *target;
+                }
+            }
             Act::VesselLog => state.page = Page::VesselLog,
             Act::LogVessel(unit) => {
                 if feed.view.unit(*unit).is_some_and(|u| u.owner == feed.player && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)) {
@@ -597,6 +636,7 @@ fn press(
                 }
                 state.targeting = None;
                 state.placing = Some(Armed {
+                    turns: 0,
                     builder: *builder,
                     what: *what,
                     odf: odf.clone(),
@@ -619,7 +659,7 @@ fn press(
             }
         }
     }
-    if !clicked_order && let Some((keys, bindings)) = hotkeys {
+    if !clicked_order && !rotated && let Some((keys, bindings)) = hotkeys {
         let patrol = if target_mode_available(&feed, TargetMode::Patrol) { TargetMode::Patrol } else { TargetMode::Rally };
         let actions = [
             (Action::Move, Act::Target(TargetMode::Move)),
@@ -633,6 +673,7 @@ fn press(
             (Action::Scout, Act::Order(UnitOrder::Scout)),
             (Action::Search, Act::Order(UnitOrder::SearchAndDestroy)),
             (Action::Transport, Act::Target(TargetMode::Transport)),
+            (Action::HeroTransport, Act::Target(TargetMode::HeroTransport)),
             (Action::Colonize, Act::Target(TargetMode::Colonize)),
             (Action::Decommission, Act::Target(TargetMode::Decommission)),
         ];
@@ -673,17 +714,17 @@ fn press(
             if !crate::input::keys::plain_modifiers(keys) || !keys.just_pressed(key) { continue; }
             let Some(button) = stock::a1::speed::buttons(&feed, None).into_iter()
                 .find(|b| b.cell == stock::a1::speed::RAIL_BASE + index && b.look == model::Look::Ready) else { continue };
-            let slot = match button.act {
-                Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => slot,
+            let position = match button.act {
+                Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => position,
                 _ => continue,
             };
-            if clicked_special_slot == Some(slot) { continue; }
+            if clicked_rail_position == Some(position) { continue; }
             match button.act {
                 Act::Target(mode) => {
                     state.placing = None;
                     state.targeting = Some(mode);
                 }
-                act => if let Some(order) = command(&feed, &act) {
+                act => for order in model::press_commands(&feed, &act) {
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 },
             }
@@ -694,10 +735,10 @@ fn press(
 fn arm_order(state: &mut HudState, notices: &mut MessageWriter<Notice>, mode: TargetMode) {
     state.placing = None;
     state.targeting = Some(mode);
-    let text = if mode == TargetMode::Repair {
-        tr("Repair: click a repair yard, or click empty space to choose a yard (Esc cancels)")
-    } else {
-        trf("{0}: click the map (Esc cancels)", &[&tr(&format!("{mode:?}"))])
+    let text = match mode {
+        TargetMode::Repair => tr("Repair: click a repair yard, or click empty space to choose a yard (Esc cancels)"),
+        TargetMode::HeroTransport => tr("Click a destination for special transport (Esc cancels)"),
+        _ => trf("{0}: click the map (Esc cancels)", &[&tr(&format!("{mode:?}"))]),
     };
     notices.write(Notice::new(Severity::Info, text));
 }
@@ -1013,14 +1054,14 @@ pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
         TargetMode::Guard => Some(A::Guard),
         TargetMode::Mine => Some(A::Mine),
         TargetMode::Colonize => Some(A::Colonize),
-        TargetMode::Transport => Some(A::Transport),
+        TargetMode::Transport | TargetMode::HeroTransport => Some(A::Transport),
         TargetMode::TransportAttack => Some(A::TransportAttack),
         TargetMode::Repair | TargetMode::RepairOther => Some(A::RepairOther),
         TargetMode::TradeSource => Some(A::StartTrade),
         TargetMode::TradeDestination => Some(A::EndTrade),
         TargetMode::Rally => Some(A::SetRallyPoint),
         TargetMode::Decommission => Some(A::Decommission),
-        TargetMode::Special(_) => None,
+        TargetMode::Special(_) | TargetMode::RailSpecial(_) => None,
     };
     match (mode, row, valid) {
         // INTERIM: the table has no invalid name for these two rows (the first row's cursor is drawn for them
@@ -1086,9 +1127,13 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Rally => c.rally,
         TargetMode::Colonize => c.colonize,
         TargetMode::Transport => commands::transport_can_aim(feed, &c),
+        TargetMode::HeroTransport => feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            && feed.selected_units().into_iter().any(|u| u.owner == feed.player && u.hull[0] > sta_core::Fixed::ZERO
+                && !u.flags.contains(UnitFlags::DYING) && feed.view.a1_hero_flags.can_arm(u.id)),
         TargetMode::TransportAttack => c.transport_attack_ready,
         TargetMode::Repair => c.repair,
         TargetMode::Decommission => c.decommission,
+        TargetMode::RailSpecial(position) => stock::a1::speed::special_can_aim(feed, position),
         TargetMode::Special(slot) => c.specials.iter().any(|(s, kind)| *s == slot
             && (matches!(*kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
                 && feed.content.as_deref().is_some_and(|db| feed.own_selection().into_iter().any(|id|
@@ -1197,6 +1242,14 @@ fn target_order(
             // The sim checks range, shields and the target's side for both commands.
             ids = carriers.clone();
             vec![Order::Transport { units: carriers, target: id, attack }]
+        }
+        TargetMode::HeroTransport => {
+            let destination = target?;
+            let db = feed.content.as_deref()?;
+            let source = ids.iter().copied().find(|&source|
+                sta_sim::a1_hero_flags::valid_target(&feed.view, db, feed.player, source, destination))?;
+            ids = vec![source];
+            vec![Order::TransportHero { source, destination }]
         }
         TargetMode::TradeSource | TargetMode::TradeDestination => {
             let id = target?;
@@ -1329,6 +1382,7 @@ fn target_order(
             }
             vec![Order::Special { units: ids.clone(), slot, target: at }]
         }
+        TargetMode::RailSpecial(position) => return stock::a1::speed::special_orders(feed, position, target, point),
     };
     Some((orders, ids))
 }
@@ -2108,7 +2162,7 @@ mod target_tests {
         view.units[0].owner = PlayerId(0);
         view.players = vec![player(0, 0, None)];
         view.players[0].resources = vec![Fixed::from_int(3000)];
-        let armed = Armed { builder: id, what, odf: "fx_station".into() };
+        let armed = Armed { turns: 0, builder: id, what, odf: "fx_station".into() };
         let mut app = click_app(f, HudState { placing: Some(armed), ..Default::default() }, 0.0);
         configure_sets(&mut app);
         app.add_message::<crate::ui::radar::RadarClick>()
@@ -2150,6 +2204,38 @@ mod target_tests {
     }
 
     #[test]
+    fn placement_rotates_once_per_key_press_and_commits_its_facing() {
+        let mut feed = feed(&[1]);
+        let db = feed.content.as_ref().unwrap();
+        feed.content = Some(Arc::new((**db).clone().with_rules(db.rules().clone().with_a2fo_station_rotation(true))));
+        let what = feed.content.as_ref().unwrap().key("fx_station").unwrap();
+        let mut state = HudState {
+            placing: Some(Armed { turns: 0, builder: EntityId(1), what, odf: "fx_station".into() }),
+            ..Default::default()
+        };
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyR);
+        assert!(rotate_placement(&feed, &mut state, &keys));
+        assert_eq!(state.placing.as_ref().unwrap().turns, 1);
+        keys.clear_just_pressed(KeyCode::KeyR);
+        assert!(!rotate_placement(&feed, &mut state, &keys));
+        assert_eq!(state.placing.as_ref().unwrap().turns, 1);
+
+        keys.release(KeyCode::KeyR);
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(KeyCode::KeyR);
+        assert!(rotate_placement(&feed, &mut state, &keys));
+        assert_eq!(state.placing.as_ref().unwrap().turns, 0);
+        keys.release(KeyCode::KeyR);
+        keys.press(KeyCode::KeyR);
+        assert!(rotate_placement(&feed, &mut state, &keys));
+        let at = SimVec3::from_f32([1_000.0, 0.0, 2_000.0]);
+        let (_, order) = ghost::build_order(&feed, None, state.placing.as_ref().unwrap(), at).unwrap();
+        assert!(matches!(order, Order::BuildFacing { builder: EntityId(1), what: def, at: pos, turns: 3 } if def == what && pos == at));
+        assert!(!rotate_placement(&a1_feed(&[1]), &mut state, &keys));
+    }
+
+    #[test]
     fn armed_build_cursor_and_click_agree_on_site_and_cost() {
         let mut f = feed(&[1]);
         let fake = f.content.as_ref().unwrap();
@@ -2166,7 +2252,7 @@ mod target_tests {
         Arc::make_mut(&mut f.view).players = vec![player(1, 1, None)];
         Arc::make_mut(&mut f.view).players[0].resources = vec![Fixed::from_int(3000)];
         let what = f.content.as_ref().unwrap().key("fx_station").unwrap();
-        let armed = Armed { builder: EntityId(1), what, odf: "fx_station".into() };
+        let armed = Armed { turns: 0, builder: EntityId(1), what, odf: "fx_station".into() };
         let mut app = click_app(f, HudState { placing: Some(armed.clone()), ..Default::default() }, 1000.0);
         app.world_mut().run_system_once(armed_cursor).unwrap();
         assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_build");

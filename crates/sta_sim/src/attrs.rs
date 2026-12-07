@@ -84,6 +84,9 @@ pub struct AttrsView {
     /// Explicit combat patterns, sorted by unit ID.
     #[serde(default)]
     pub attack_modes: Vec<(EntityId, crate::command::AttackMode)>,
+    /// Armada I craft in the stop, attack or tactical attack process state.
+    #[serde(default)]
+    pub a1_order_modes: Vec<(EntityId, crate::orders::A1OrderMode)>,
     /// Units committed to finish a priority repair, sorted by unit ID.
     #[serde(default)]
     pub priority_repairs: Vec<EntityId>,
@@ -165,6 +168,7 @@ impl Attrs {
             group_targets: Vec::new(),
             latinum_traded: Vec::new(),
             attack_modes: Vec::new(),
+            a1_order_modes: Vec::new(),
             priority_repairs: Vec::new(),
         }
     }
@@ -210,6 +214,13 @@ impl Attrs {
 const CAP: i64 = 1_000_000_000;
 
 impl crate::Sim {
+    pub(crate) fn crew_capacity(&self, player: PlayerId) -> Option<Fixed> {
+        self.content.as_deref().and_then(|db| {
+            crate::economy::Economy::derived_crew_capacity(&self.units, db, &self.attrs, player)
+                .map(|c| Fixed::from_bits(c.to_bits().saturating_add(self.economy.crew_capacity_adjust(player).to_bits())))
+        })
+    }
+
     /// The seats' derived numbers for the view.
     pub(crate) fn seat_views(&self) -> Vec<SeatView> {
         self.players
@@ -217,10 +228,7 @@ impl crate::Sim {
             .map(|&(player, _)| SeatView {
                 player,
                 race: self.seat_race(player).map(str::to_owned),
-                crew_capacity: self.content.as_deref().and_then(|db| {
-                    crate::economy::Economy::derived_crew_capacity(&self.units, db, &self.attrs, player)
-                        .map(|c| Fixed::from_bits(c.to_bits().saturating_add(self.economy.crew_capacity_adjust(player).to_bits())))
-                }),
+                crew_capacity: self.crew_capacity(player),
                 officer_limit: if self.content.as_deref().is_some_and(sta_content::ContentDb::a1_officers) {
                     self.officer_limit(player)
                 } else {

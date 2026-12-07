@@ -11,12 +11,16 @@
 //! | `min_defense_force` | warships held back at home |
 //! | `min_attack_force` | size of the first wave |
 //! | `max_attack_force` | ceiling of the wave size (waves are drawn between the minimum and it) |
+//! | `MAX_EXEC_ATTACK`, `MAX_EXEC_ATTACK_BASE`, `MAX_EXEC_DEFEND` | Armada I goal counts per class |
+//! | `recompute_strategy_period` | interval between Armada I strategic evaluations |
 //! | `the_build_list` | standing build requests, in order |
 //!
 //! A key that is missing or out of range falls back to the default, so a
 //! half-written AIP still plays.
 
 use sta_content::{Aip, BuildItem};
+
+use super::a1_goals::ArmyGoals;
 
 /// Miners kept without an AIP.
 pub const DEFAULT_MINERS: usize = 3;
@@ -38,6 +42,10 @@ pub struct Params {
     pub defence: usize,
     pub min_attack: usize,
     pub max_attack: usize,
+    pub strategy_period: Option<u64>,
+    pub escorts: SupportGoals,
+    pub exploration: SupportGoals,
+    pub army_goals: ArmyGoals,
     /// Standing build requests (`the_build_list`), in order; empty without an AIP.
     pub build_list: Vec<BuildItem>,
 }
@@ -49,6 +57,10 @@ impl Default for Params {
             defence: DEFAULT_DEFENCE,
             min_attack: DEFAULT_MIN_ATTACK,
             max_attack: DEFAULT_MAX_ATTACK,
+            strategy_period: None,
+            escorts: SupportGoals::default(),
+            exploration: SupportGoals::default(),
+            army_goals: ArmyGoals::default(),
             build_list: Vec::new(),
         }
     }
@@ -83,8 +95,42 @@ impl Params {
         if let Some(v) = count("max_attack_force", 1, 64) {
             self.max_attack = v;
         }
+        if let Some(v) = count("recompute_strategy_period", 1, 1_000_000) {
+            self.strategy_period = Some(v as u64);
+        }
+        self.escorts.overlay(aip, ["escort_priority", "MAX_EXEC_ESCORT", "min_escort_force", "max_escort_force"]);
+        self.exploration.overlay(aip, ["exploration_priority", "MAX_EXEC_EXPLORE", "min_exploration_force", "max_exploration_force"]);
+        self.army_goals.overlay(aip);
         if let Some(list) = aip.build_list("the_build_list") {
             self.build_list = list;
+        }
+    }
+}
+
+/// Armada I AIP priority and limits for one kind of support goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SupportGoals {
+    pub priority: i64,
+    pub limit: usize,
+    pub min: usize,
+    pub max: usize,
+}
+
+impl Default for SupportGoals {
+    fn default() -> Self {
+        Self { priority: 0, limit: 1000, min: 1, max: 1 }
+    }
+}
+
+impl SupportGoals {
+    fn overlay(&mut self, aip: &Aip, [priority, limit, min, max]: [&str; 4]) {
+        if let Some(value) = aip.int(priority) {
+            self.priority = value;
+        }
+        for (key, slot, bound) in [(limit, &mut self.limit, 100_000), (min, &mut self.min, 64), (max, &mut self.max, 64)] {
+            if let Some(value) = aip.int(key).filter(|v| (0..=bound).contains(v)) {
+                *slot = value as usize;
+            }
         }
     }
 }

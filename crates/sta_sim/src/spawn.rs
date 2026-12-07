@@ -50,6 +50,9 @@ impl Sim {
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.content = Some(Arc::clone(&s.content));
+        if s.content.profile() == sta_content::Profile::Sta1Classic {
+            sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);
+        }
         sim.automatic_specials = crate::specials::automatic::Teams::from_setup(s);
         if s.content.profile() == sta_content::Profile::Sta2Classic
             && let sta_content::MapObjective::CollectLatinum { goal } = s.map.objective
@@ -310,7 +313,7 @@ impl Sim {
         if let (Some(unit), Some(db)) = (self.units.get(id), self.content.as_deref())
             && unit.kind == crate::world::EntityKind::Station && !unit.is_unfinished()
             && db.unit(unit.def).is_some_and(|def| def.fleet_policy.keep_footprint)
-            && let Some(bounds) = crate::production::site::obstacle_bounds(db, unit.def, unit.pos)
+            && let Some(bounds) = crate::production::site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading)
             && !self.fleet_ops4.rules.retained_footprints.contains(&bounds)
         {
             self.fleet_ops4.rules.retained_footprints.push(bounds);
@@ -319,6 +322,7 @@ impl Sim {
             return false;
         }
         self.weapons.forget_unit(id);
+        self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);
         self.ranks.remove(id);
         self.fleet_ops4.remove(id, self.clock);
@@ -356,6 +360,7 @@ impl Sim {
         self.black_hole_drift.remove(id);
         self.zero_shield_holds.remove(id);
         self.attrs.remove(id);
+        self.detach_a1_hero_flags(id);
         self.colonies.remove_entity(id);
         self.transports.remove_entity(id);
         self.recrew.remove(id);
@@ -422,6 +427,7 @@ impl Sim {
                 true
             }
             Edit::SpecialWeaponPolicy(team, policy) => self.edit_special_weapon_policy(team, policy),
+            Edit::A1HeroFlag(ref edit) => self.edit_a1_hero_flag(edit),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)
@@ -450,38 +456,7 @@ impl Sim {
                 self.fleet_ops4.rules.cease_fire_until = until;
                 true
             }
-            Edit::SetRelation { from, to, relation } => {
-                let seat = |p: PlayerId| self.players.iter().any(|s| s.0 == p);
-                if from == to || !seat(from) || !seat(to) {
-                    return false;
-                }
-                let default = crate::relations::default_view(&self.players, from, to);
-                let before = crate::relations::Diplomacy::new(&self.players, &self.relations).view(from, to);
-                self.relations.set(from, to, relation, default);
-                if before != relation {
-                    // A commanded attack ends when the shooter's view of the
-                    // target's perceived owner changes (read from the executable,
-                    // static); auto fire re-checks the relation every tick anyway.
-                    let dropped: Vec<EntityId> = self
-                        .weapons
-                        .attacks()
-                        .into_iter()
-                        .filter(|&(shooter, target)| {
-                            self.units.get(shooter).is_some_and(|u| u.owner == from)
-                                && self.units.get(target).is_some_and(|t| self.perception.get(t.id).copied().unwrap_or(t.owner) == to)
-                        })
-                        .map(|(shooter, _)| shooter)
-                        .collect();
-                    self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &dropped);
-                    for id in dropped {
-                        if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
-                            u.target = None;
-                        }
-                        self.approach_warp.end(id);
-                    }
-                }
-                true
-            }
+            Edit::SetRelation { from, to, relation } => self.set_relation(from, to, relation),
             Edit::ForceOntoMap { id, enabled } => self.units.get(id).is_some_and(|u| self.confinement.set(u, enabled)),
             Edit::Damage(id, amount) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
@@ -535,11 +510,11 @@ impl Sim {
                 let Some(u) = self.units.get_mut(id) else {
                     return false;
                 };
-                // `engines_off_drift` (#1031, measured on stock Armada II): the craft does
-                // not stop at once and keeps its order; it coasts (`kinematics::coast`) and
-                // carries the order out when its engines return. It does not turn.
+                // Both stock engines keep momentum and the current order after shutdown.
+                // The Armada II feature applies its own measured drag in the movement step.
                 let drift = u.kind == crate::world::EntityKind::Craft
-                    && self.content.as_deref().is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).engines_off_drift);
+                    && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic
+                        || db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).engines_off_drift);
                 if !on {
                     u.omega = Fixed::ZERO;
                     if !drift {
@@ -550,7 +525,16 @@ impl Sim {
                 u.flags = u.flags.with(UnitFlags::ENGINES_OFF, !on);
                 true
             }
-            Edit::Weapons(id, on) => self.set_flag(id, UnitFlags::WEAPONS_OFF, !on),
+            Edit::Weapons(id, on) => {
+                let held = if let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic
+                    && !db.rules().legacy_a1_cloaked_specials()) && let Some(unit) = self.units.get(id)
+                {
+                    self.specials.a1_edit_weapons(db, unit, on)
+                } else {
+                    !on
+                };
+                self.set_flag(id, UnitFlags::WEAPONS_OFF, held)
+            }
             Edit::MaxSpeed(id, to) => self.edit_max_speed(id, to),
             Edit::WarpSpeed(id, to) => self.edit_warp_speed(id, to),
             Edit::Alert(id, to) => self.edit_alert(id, to),

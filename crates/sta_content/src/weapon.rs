@@ -86,6 +86,35 @@ fn rows_only(r: &mut Reader, key: &str) -> Option<Lookup> {
     if r.odf.has_rows(key) { lookup(r, key).filter(|l| !l.rows.is_empty()) } else { None }
 }
 
+fn damage_controls(r: &mut Reader) -> Option<Box<crate::def::WeaponDamageControls>> {
+    let can_damage_shields = r.flag("canDamageShields").unwrap_or(true);
+    let can_damage_hull = r.flag("canDamageHull").unwrap_or(true);
+    let mut modifier = |key| {
+        let base = Fixed::from_f64(r.num(key).filter(|value| *value >= 0.0).unwrap_or(1.0));
+        let mut rows = Vec::new();
+        for line in r.odf.raw(key).into_iter().chain(r.odf.rows(key)) {
+            // FleetOps lookup rows can follow the fallback on the same line.
+            let mut fields = line.split('"').skip(1);
+            while let (Some(name), Some(value)) = (fields.next(), fields.next()) {
+                let name = name.trim();
+                let value = value.split_whitespace().next().and_then(|number| {
+                    number.trim_end_matches(';').trim_end_matches(['f', 'F']).parse::<f64>().ok()
+                }).filter(|value| value.is_finite() && *value >= 0.0).unwrap_or(1.0);
+                if !name.is_empty() {
+                    rows.push((name.to_ascii_lowercase().into(), Fixed::from_f64(value.min(1.0e9))));
+                }
+            }
+        }
+        Lookup { base, rows: rows.into() }
+    };
+    let shield = modifier("shieldDamageModifier");
+    let hull = modifier("hullDamageModifier");
+    let stock = |table: &Lookup| table.base == Fixed::ONE && table.rows.is_empty();
+    (!(can_damage_shields && can_damage_hull && stock(&shield) && stock(&hull))).then(|| {
+        Box::new(crate::def::WeaponDamageControls { can_damage_shields, can_damage_hull, shield, hull })
+    })
+}
+
 fn uni_ordnance(r: &mut Reader) -> Option<Box<crate::def::UniOrdnanceDef>> {
     let damage_mode = r.odf.i64("damageMode").and_then(|mode| i32::try_from(mode).ok()).unwrap_or(0);
     let rolls = r.odf.i64("affectedSystems").unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
@@ -206,7 +235,7 @@ fn look_num(r: &mut Reader, key: &str) -> Option<f32> {
 /// The ordnance look keys (see [`ShotLook`]). Read from data (key presence); the classes
 /// that read `travelTimeFraction` and the flare keys, and their defaults, are read from the
 /// executable, static.
-fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
+fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
     let light = o.odf.list("lightColor");
     let light = match light[..] {
         [r, g, b, ..] => {
@@ -223,6 +252,14 @@ fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
         falloff_start: look_num(o, "lightFalloffStart").unwrap_or(ShotLight::DEFAULT_FALLOFF_START),
         falloff_range: look_num(o, "lightFalloffRange").unwrap_or(ShotLight::DEFAULT_FALLOFF_RANGE),
     });
+    let travel_time_fraction = BEAM_CLASSES.contains(&class).then(|| {
+        if profile == crate::Profile::Sta1Classic {
+            // Armada.exe Beam::vf17 uses the same tenth for growth and retraction.
+            ShotLook::DEFAULT_TRAVEL_TIME_FRACTION
+        } else {
+            look_num(o, "travelTimeFraction").unwrap_or(ShotLook::DEFAULT_TRAVEL_TIME_FRACTION)
+        }
+    });
     ShotLook {
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
@@ -230,7 +267,7 @@ fn shot_look(o: &mut Reader, class: &str) -> ShotLook {
         radius: look_num(o, "Radius"),
         length: look_num(o, "Length"),
         life_span: look_num(o, "lifeSpan"),
-        travel_time_fraction: BEAM_CLASSES.contains(&class).then(|| look_num(o, "travelTimeFraction").unwrap_or(ShotLook::DEFAULT_TRAVEL_TIME_FRACTION)),
+        travel_time_fraction,
         flare: (class == "phaser").then(|| ShotFlare {
             sprite: o.text("flareSprite").unwrap_or_else(|| ShotFlare::DEFAULT_SPRITE.to_owned()),
             radius_multiplier: look_num(o, "flareRadiusMultiplier").unwrap_or(ShotFlare::DEFAULT_RADIUS_MULTIPLIER),
@@ -273,6 +310,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let mut r = Reader { odf, file: &file, warnings };
     d.ammunition_cost = crate::ammunition::read_costs(&mut r);
     d.custom_arc = crate::fire_arcs::CustomArc::read(&mut r);
+    if !a1 {
+        d.damage_controls = damage_controls(&mut r);
+    }
     d.resupply_filter = (own == "resupplyweapon").then(|| crate::ammunition::TargetFilter::read(&mut r));
     d.range = r.fixed("range");
     d.refire = if odf.raw("shotDelay").is_some() {
@@ -354,6 +394,17 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
     d.base = weapon_base(&mut r);
+    if profile == crate::Profile::Sta1Classic && own == "areacannon" {
+        use crate::def::{A1AreaCannon, A1AreaRelation};
+        // The launcher defaults to 20 hits and no stance filter (static).
+        let max_targets = odf.i64("maxTargets").map_or(20, |n| n.clamp(0, i64::from(i32::MAX)) as u32);
+        let relation = match odf.i64("hitCondition") {
+            Some(1) => A1AreaRelation::NonEnemies,
+            Some(2) => A1AreaRelation::NonAllies,
+            _ => A1AreaRelation::Any,
+        };
+        d.a1_area_cannon = Some(A1AreaCannon { max_targets, relation });
+    }
 
     if own == "resourceweapon" {
         let mut add = [Fixed::ZERO; crate::resources::SLOTS];
@@ -434,7 +485,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         d.damage_variance = o.fixed("damageVariance");
         d.fx = o.text("shotGeometry").or_else(|| o.text("sprite"));
-        d.look = shot_look(&mut o, ord_class.as_deref().unwrap_or(""));
+        d.look = shot_look(&mut o, ord_class.as_deref().unwrap_or(""), profile);
         match kind {
             WeaponKind::Beam => d.duration = o.ticks("lifespan"),
             _ => {
@@ -526,6 +577,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("wormholeID").map(stem),
             _ => None,
         };
+        if profile == crate::Profile::Sta1Classic
+            && matches!(effect, Some(A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. })))
+        {
+            // The original beam sets the created object's three scale axes
+            // directly from scaleValue on its first simulation update.
+            let scale = ordnance.and_then(|odf| odf.f32("scaleValue")).filter(|v| v.is_finite()).unwrap_or(0.1);
+            d.a1_utritium_scale = Some(Fixed::from_f64(f64::from(scale)));
+        }
         d.stock_secondary = match effect {
             Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("multiReqClass0").map(stem),
             Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass1").map(stem),
@@ -636,6 +695,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         }
         (_, Some("myotron")) => A2Effect::Myotron,
         (_, Some("posijammer")) => A2Effect::SensorJammer,
+        ("areacannon", Some("containbreach")) if a1 => A2Effect::ContainmentBreach,
         (_, Some("polerontorpedo")) => A2Effect::Polaron,
         (_, Some("fedshieldemitter")) if !a1 => A2Effect::RestoreShields(Fixed::from_int(100)),
         (_, Some("borgenergyemitter")) if !a1 => A2Effect::RestoreEnergy(Fixed::ZERO),
@@ -655,7 +715,12 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     } else {
         A2Target::Immediate
     };
-    let max_targets = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(u32::MAX, |n| n.min(u32::MAX as f64) as u32);
+    // The Armada I area cannon constructor starts with twenty targets.
+    let max_targets = if effect == A2Effect::ContainmentBreach {
+        l.num("maxTargets").map_or(20, |n| n.clamp(0.0, i32::MAX as f64) as u32)
+    } else {
+        l.num("maxTargets").filter(|n| *n >= 0.0).map_or(u32::MAX, |n| n.min(u32::MAX as f64) as u32)
+    };
     let hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
     let projectile = matches!(own, "launcher" | "areamissile") || matches!(effect,
         A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. }
@@ -672,7 +737,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         let mut o = Reader { odf: ord, file, warnings };
         data.flight = o.ticks("lifeSpan");
         match effect {
-            A2Effect::Myotron | A2Effect::SensorJammer | A2Effect::Polaron | A2Effect::Remodulate |
+            A2Effect::Myotron | A2Effect::SensorJammer | A2Effect::ContainmentBreach | A2Effect::Polaron | A2Effect::Remodulate |
             A2Effect::DeathChant { .. } => {
                 data.duration = o.ticks("specialValue");
             }
@@ -813,6 +878,27 @@ mod tests {
         let (w, warnings) = with_ordnance("classLabel = \"cannon\"\nordName = \"o\"\n", "classLabel = \"photontorpedo\"\ndamageBase = 20\n");
         assert_eq!(w.base, WeaponBaseDef::default());
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn damage_controls_use_weapon_lookups_with_individual_fallbacks() {
+        let weapon = parse("classLabel=\"cannon\"\n\
+            canDamageHull=false\n\
+            shieldDamageModifier=2.0 \"fcruise1.odf\" 0.5 \"bcruise1.odf\" -2\n\
+            \"fdestroy\" 0\n\
+            hullDamageModifier=-1\n\
+            \"bbase\" 0.25f;\n");
+        let controls = weapon.damage_controls.unwrap();
+        assert!(controls.can_damage_shields);
+        assert!(!controls.can_damage_hull);
+        assert_eq!(controls.shield.base, Fixed::from_int(2));
+        assert_eq!(controls.shield.iter().collect::<Vec<_>>(), [
+            ("fcruise1.odf", Fixed::from_f64(0.5)), ("bcruise1.odf", Fixed::ONE), ("fdestroy", Fixed::ZERO),
+        ]);
+        assert_eq!(controls.hull.base, Fixed::ONE);
+        assert_eq!(controls.hull.iter().collect::<Vec<_>>(), [("bbase", Fixed::from_f64(0.25))]);
+        let (other, _) = with_ordnance("classLabel=\"cannon\"\n", "classLabel=\"phaser\"\ncanDamageHull=false\n");
+        assert!(other.damage_controls.is_none());
     }
 
     #[test]
@@ -967,6 +1053,17 @@ mod look_tests {
     }
 
     #[test]
+    fn armada_one_has_a_fixed_beam_travel_time_fraction() {
+        let launcher = sta_odf::resolve("w", &mut |_| Some("classLabel = \"phaser\"\n".into())).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"phaser\"\ntravelTimeFraction = 0.25\n".into())).unwrap();
+        let travel = |profile| {
+            weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.look.travel_time_fraction
+        };
+        assert_eq!(travel(crate::Profile::Sta1Classic), Some(0.1));
+        assert_eq!(travel(crate::Profile::Sta2Classic), Some(0.25));
+    }
+
+    #[test]
     fn only_phasers_have_a_flare_with_defaults_and_overrides() {
         let f = look("phaser", "").flare.unwrap();
         assert_eq!((f.sprite.as_str(), f.radius_multiplier), ("pflare", 1.4));
@@ -1046,6 +1143,53 @@ mod look_tests {
         let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
         assert_eq!(a1.a2_special, a2.a2_special);
         assert_eq!(a1.energy_cost, a2.energy_cost);
+    }
+
+    #[test]
+    fn armada_one_containment_breach_reads_the_area_limit_and_disable_time() {
+        let ordnance = sta_odf::resolve("shot", &mut |_| Some(
+            "classLabel = \"containbreach\"\nspecialValue = 8\nspecialEnergyCost = 50\nlifeSpan = 1\n".to_owned()
+        )).unwrap();
+        for (limit, expected) in [("", 20), ("maxTargets = 4\n", 4), ("maxTargets = -1\n", 0)] {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!(
+                "classLabel = \"areacannon\"\nspecial = 1\nhitCondition = 2\nrange = 400\n{limit}"
+            ))).unwrap();
+            let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+            let a1 = read(crate::Profile::Sta1Classic);
+            assert_eq!(a1.a2_special, Some(A2SpecialDef {
+                target: A2Target::Immediate,
+                effect: A2Effect::ContainmentBreach,
+                duration: sta_core::seconds_to_ticks(8.0),
+                flight: sta_core::seconds_to_ticks(1.0),
+                max_targets: expected,
+                hit_condition: 2,
+                projectile: false,
+            }));
+            assert_eq!(a1.energy_cost, Fixed::from_int(50));
+            assert_eq!(a1.a1_area_cannon, Some(crate::def::A1AreaCannon {
+                max_targets: expected,
+                relation: crate::def::A1AreaRelation::NonAllies,
+            }));
+            assert!(read(crate::Profile::Sta2Classic).a2_special.is_none());
+        }
+    }
+
+    #[test]
+    fn armada_one_regular_area_cannon_uses_launcher_target_rules() {
+        use crate::def::{A1AreaCannon, A1AreaRelation};
+        let ordnance = sta_odf::resolve("bolt", &mut |_| Some("classLabel = \"phaser\"\n".to_owned())).unwrap();
+        for (keys, wanted) in [
+            ("", A1AreaCannon { max_targets: 20, relation: A1AreaRelation::Any }),
+            ("maxTargets = 5\nhitCondition = 2\n", A1AreaCannon { max_targets: 5, relation: A1AreaRelation::NonAllies }),
+            ("maxTargets = -1\nhitCondition = 1\n", A1AreaCannon { max_targets: 0, relation: A1AreaRelation::NonEnemies }),
+        ] {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"areacannon\"\n{keys}"))).unwrap();
+            let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+            let a1 = read(crate::Profile::Sta1Classic);
+            assert_eq!(a1.class.0, "phaser");
+            assert_eq!(a1.a1_area_cannon, Some(wanted));
+            assert!(read(crate::Profile::Sta2Classic).a1_area_cannon.is_none());
+        }
     }
 
     #[test]

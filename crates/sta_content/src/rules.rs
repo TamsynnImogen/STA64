@@ -84,11 +84,93 @@ impl Default for A1CombatArea {
     }
 }
 
+/// Armada I black-hole avoidance and powered craft collision rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1BlackHolePathing {
+    /// An absent cost uses the impassable terrain value.
+    pub cost: Option<i64>,
+    pub safety: Fixed,
+}
+
+impl Default for A1BlackHolePathing {
+    fn default() -> Self {
+        Self { cost: None, safety: Fixed::from_f64(1.5) }
+    }
+}
+
+impl A1BlackHolePathing {
+    const KEYS: [&'static str; 2] = ["BLACKHOLE_PATHING_COST", "BLACKHOLE_PATHING_SAFETY_COEFFICIENT"];
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> Self {
+        let mut rules = Self::default();
+        if cfg.raw(Self::KEYS[0]).is_some_and(|v| !v.trim().eq_ignore_ascii_case("IMPASSABLE_TERRAIN")) {
+            rules.cost = cfg.f32(Self::KEYS[0]).filter(|v| v.is_finite())
+                .map(|v| (v.round() as i64).clamp(-1_000_000_000, 1_000_000_000));
+            if rules.cost.is_none() {
+                warnings.push(Warning::new("RTS_CFG.h", "BLACKHOLE_PATHING_COST is invalid; using impassable terrain"));
+            }
+        }
+        if cfg.raw(Self::KEYS[1]).is_some() {
+            match cfg.f32(Self::KEYS[1]).filter(|v| v.is_finite() && (0.0..=1_000_000.0).contains(v)) {
+                Some(v) => rules.safety = Fixed::from_f64(f64::from(v)),
+                None => warnings.push(Warning::new("RTS_CFG.h", "BLACKHOLE_PATHING_SAFETY_COEFFICIENT is invalid; using the stock value")),
+            }
+        }
+        rules
+    }
+}
+
+/// Armada I's asteroid footprint in the route planner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct A1AsteroidPathing {
+    /// Cost of the swept path of an attached belt.
+    pub belt_cost: i64,
+    /// Total width of each square stamped into the planner.
+    pub width: Fixed,
+}
+
+impl Default for A1AsteroidPathing {
+    fn default() -> Self {
+        Self { belt_cost: 1000, width: Fixed::from_int(200) }
+    }
+}
+
+impl A1AsteroidPathing {
+    pub(crate) const COST_KEY: &str = "ASTEROID_BELT_PATHING_COST";
+    pub(crate) const WIDTH_KEY: &str = "ASTEROID_BELT_PATHING_DISTANCE";
+
+    fn from_cfg(cfg: &CfgH, pathing: PathingRules, warnings: &mut Vec<Warning>) -> Self {
+        let mut result = Self::default();
+        if let Some(raw) = cfg.raw(Self::COST_KEY) {
+            if raw.trim().eq_ignore_ascii_case("IMPASSABLE_TERRAIN") {
+                result.belt_cost = pathing.impassable;
+            } else if let Some(value) = cfg.f32(Self::COST_KEY).filter(|v| v.is_finite()) {
+                result.belt_cost = (value as i64).clamp(-1_000_000_000, 1_000_000_000);
+            } else {
+                warnings.push(Warning::new("RTS_CFG.h", "ASTEROID_BELT_PATHING_COST is invalid; using the executable default"));
+            }
+        }
+        if cfg.raw(Self::WIDTH_KEY).is_some() {
+            if let Some(value) = cfg.f32(Self::WIDTH_KEY).filter(|v| v.is_finite() && (0.0..=1_000_000.0).contains(v)) {
+                result.width = Fixed::from_f64(f64::from(value));
+            } else {
+                warnings.push(Warning::new("RTS_CFG.h", "ASTEROID_BELT_PATHING_DISTANCE is invalid; using the executable default"));
+            }
+        }
+        result
+    }
+}
+
 /// The typed rules. Which `RTS_CFG.h` keys are typed is data-driven: the ones
 /// the sim reads and the ones the installed mods change (see [`CfgRules`]);
 /// [`TYPED_CFG_KEYS`] lists them for the coverage report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
+    normal_weapon_tech: bool,
+    a2fo_build_tooltips: bool,
+    a2fo_station_rotation: bool,
+    a2fo_module_technology: bool,
+    legacy_nebula_sensors: bool,
     custom_fire_arcs: Option<bool>,
     upgrade_pod_maximum_tier: Option<u32>,
     pub officer_limits: Vec<OfficerLimit>,
@@ -137,6 +219,11 @@ pub struct Rules {
     a1_dogfight: A1DogfightRules,
     cloverleaf_radius_modifier: Option<Fixed>,
     a1_combat_area: A1CombatArea,
+    a1_black_hole_pathing: A1BlackHolePathing,
+    a1_asteroid_pathing: A1AsteroidPathing,
+    legacy_a1_movement: bool,
+    legacy_a1_scouting: bool,
+    legacy_a1_cloaked_specials: bool,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
 }
@@ -146,7 +233,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 9 + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 11 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -202,6 +289,10 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 11] = A1AsteroidPathing::COST_KEY;
+    out[TYPED_LEN - 10] = A1AsteroidPathing::WIDTH_KEY;
+    out[TYPED_LEN - 9] = A1BlackHolePathing::KEYS[0];
+    out[TYPED_LEN - 8] = A1BlackHolePathing::KEYS[1];
     out[TYPED_LEN - 7] = FIRE_ARC_KEY;
     out[TYPED_LEN - 6] = FERENGI_VISIT_KEY;
     out[TYPED_LEN - 5] = CLOVERLEAF_RADIUS_KEY;
@@ -951,9 +1042,8 @@ impl GroupCfg {
 /// default is needed so that formation files can be scaled when a header sets
 /// no spacing; its number was read from data while building CON-59, not from
 /// the ADR. What the engine does for an absent key was not read, so all key
-/// defaults are INTERIM. The constants are the ones ADR 0011 names (read from
-/// the executable, static; not measured) and are the same for every profile
-/// until TOOL-26 and TOOL-27 say otherwise.
+/// defaults are INTERIM. Armada I's cluster radius is read from its executable.
+/// The other constants follow ADR 0011.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupRules {
     /// `FORMATION_SPACING`, world units.
@@ -997,7 +1087,7 @@ impl GroupRules {
             leader_slowdown: if profile == Sta1Classic { Fixed::from_f64(0.9f32 as f64) } else { Fixed::ONE },
             default_to_formation_move: !matches!(profile, Fo3 | Sta1Classic),
             formations_relative_to_ship: false,
-            cluster_radius: Fixed::from_int(1200),
+            cluster_radius: Fixed::from_int(if profile == Sta1Classic { 800 } else { 1200 }),
             stuck_far_distance: Fixed::from_int(1000),
             stuck_far_progress: Fixed::from_int(100),
             stuck_far_seconds: 8,
@@ -1039,6 +1129,52 @@ struct StartRule {
 }
 
 impl Rules {
+    pub fn normal_weapon_tech(&self) -> bool {
+        self.normal_weapon_tech
+    }
+
+    pub fn with_normal_weapon_tech(mut self, enabled: bool) -> Self {
+        self.normal_weapon_tech = enabled;
+        self
+    }
+
+    /// Presentation-only support for the installed build-tooltip module.
+    pub fn a2fo_build_tooltips(&self) -> bool {
+        self.a2fo_build_tooltips
+    }
+
+    pub(crate) fn with_a2fo_build_tooltips(mut self, enabled: bool) -> Self {
+        self.a2fo_build_tooltips = enabled;
+        self
+    }
+
+    pub fn a2fo_station_rotation(&self) -> bool {
+        self.a2fo_station_rotation
+    }
+
+    pub fn with_a2fo_station_rotation(mut self, enabled: bool) -> Self {
+        self.a2fo_station_rotation = enabled;
+        self
+    }
+
+    pub fn a2fo_module_technology(&self) -> bool {
+        self.a2fo_module_technology
+    }
+
+    pub fn with_a2fo_module_technology(mut self, enabled: bool) -> Self {
+        self.a2fo_module_technology = enabled;
+        self
+    }
+
+    pub(crate) fn with_legacy_nebula_sensors(mut self) -> Self {
+        self.legacy_nebula_sensors = true;
+        self
+    }
+
+    pub(crate) fn legacy_nebula_sensors(&self) -> bool {
+        self.legacy_nebula_sensors
+    }
+
     /// Minimum interval between neutral trader dispatches to the same station.
     pub fn ferengi_visit_ticks(&self) -> sta_core::Tick {
         self.ferengi_visit_ticks.unwrap_or(DEFAULT_FERENGI_VISIT)
@@ -1152,6 +1288,8 @@ impl Rules {
         rules.shots = ShotCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
+        rules.a1_black_hole_pathing = A1BlackHolePathing::from_cfg(&cfg, &mut warnings);
+        rules.a1_asteroid_pathing = A1AsteroidPathing::from_cfg(&cfg, rules.pathing(), &mut warnings);
         rules.transporter = TransporterRules::from_cfg(&cfg, &mut warnings);
         (rules, warnings)
     }
@@ -1197,6 +1335,64 @@ impl Rules {
     /// The path planner's rules: the header's, else the stock values.
     pub fn pathing(&self) -> PathingRules {
         self.pathing.unwrap_or_default()
+    }
+
+    pub fn a1_black_hole_pathing(&self) -> A1BlackHolePathing {
+        self.a1_black_hole_pathing
+    }
+
+    pub fn a1_asteroid_pathing(&self) -> A1AsteroidPathing {
+        self.a1_asteroid_pathing
+    }
+
+    /// Replays use the movement rules they were recorded with.
+    pub fn legacy_a1_movement(&self) -> bool {
+        self.legacy_a1_movement
+    }
+
+    pub(crate) fn use_legacy_a1_movement(&mut self) {
+        self.legacy_a1_movement = true;
+    }
+
+    pub fn legacy_a1_scouting(&self) -> bool {
+        self.legacy_a1_scouting
+    }
+
+    pub(crate) fn use_legacy_a1_scouting(&mut self) {
+        self.legacy_a1_scouting = true;
+    }
+
+    pub fn legacy_a1_cloaked_specials(&self) -> bool {
+        self.legacy_a1_cloaked_specials
+    }
+
+    pub(crate) fn use_legacy_a1_cloaked_specials(&mut self) {
+        self.legacy_a1_cloaked_specials = true;
+    }
+
+    pub(crate) fn a1_asteroid_digest_entries(&self) -> Vec<DigestEntry> {
+        let rules = self.a1_asteroid_pathing;
+        let defaults = A1AsteroidPathing::default();
+        let mut entries = Vec::new();
+        if rules.belt_cost != defaults.belt_cost {
+            entries.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1AsteroidPathing::COST_KEY), rules.belt_cost.to_string()));
+        }
+        if rules.width != defaults.width {
+            entries.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1AsteroidPathing::WIDTH_KEY), crate::digest::fixed_text(rules.width)));
+        }
+        entries
+    }
+
+    pub(crate) fn a1_black_hole_digest_entries(&self) -> Vec<DigestEntry> {
+        let rules = self.a1_black_hole_pathing;
+        let mut entries = Vec::new();
+        if let Some(cost) = rules.cost.filter(|&cost| cost >= 0 && cost > self.pathing().impassable) {
+            entries.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1BlackHolePathing::KEYS[0]), cost.to_string()));
+        }
+        if rules.safety != A1BlackHolePathing::default().safety {
+            entries.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1BlackHolePathing::KEYS[1]), crate::digest::fixed_text(rules.safety)));
+        }
+        entries
     }
 
     /// Set the path planner's rules (tests and content built in code).
@@ -1516,6 +1712,12 @@ impl Rules {
             "RTS_CFG.h:MP_OFFICER_LIMIT",
             format!("[{}]", self.officer_limits.iter().map(|l| l.value.to_string()).collect::<Vec<_>>().join(",")),
         )];
+        if self.normal_weapon_tech {
+            out.push(DigestEntry::new("module:a2fonormalweapontech", "1"));
+        }
+        if self.a2fo_station_rotation {
+            out.push(DigestEntry::new("module:a2fostationrotation", "1"));
+        }
         if self.ferengi_visit_ticks() != DEFAULT_FERENGI_VISIT {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{FERENGI_VISIT_KEY}"), self.ferengi_visit_ticks().to_string()));
         }
@@ -1827,12 +2029,13 @@ mod group_tests {
     }
 
     #[test]
-    fn the_constants_of_adr_0011_are_the_defaults_of_every_profile() {
+    fn group_defaults_use_each_profiles_cluster_radius() {
         for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo4, Profile::Fo3, Profile::Sta1Classic] {
             let g = GroupRules::defaults(profile);
+            let radius = if profile == Profile::Sta1Classic { 800 } else { 1200 };
             assert_eq!(
                 (g.cluster_radius, g.stuck_far_distance, g.stuck_far_progress, g.stuck_far_seconds, g.stuck_near_distance, g.stuck_near_seconds),
-                (Fixed::from_int(1200), Fixed::from_int(1000), Fixed::from_int(100), 8, Fixed::from_int(500), 16),
+                (Fixed::from_int(radius), Fixed::from_int(1000), Fixed::from_int(100), 8, Fixed::from_int(500), 16),
             );
             assert_eq!((g.replan_distance, g.dissolve_share_percent, g.dissolve_distance), (Fixed::from_int(1500), 75, Fixed::from_int(700)));
         }
@@ -2255,8 +2458,14 @@ mod cfg_tests {
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
+        rules.a1_black_hole_pathing = A1BlackHolePathing { cost: Some(350), safety: Fixed::from_int(2) };
+        rules.a1_asteroid_pathing = A1AsteroidPathing { belt_cost: 201, width: Fixed::from_int(150) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
-        let d = ContentDigest::from_entries(rules.with_population(pop).digest_entries());
+        let rules = rules.with_population(pop);
+        let mut entries = rules.digest_entries();
+        entries.extend(rules.a1_black_hole_digest_entries());
+        entries.extend(rules.a1_asteroid_digest_entries());
+        let d = ContentDigest::from_entries(entries);
         // The dilithium maximum contributes through the effective starting amounts.
         // The group keys (CON-59) resolve against the profile, so they digest through
         // `group_digest_entries` (see `group_tests`).

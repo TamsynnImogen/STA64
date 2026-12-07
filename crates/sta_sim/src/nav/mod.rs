@@ -5,8 +5,10 @@
 //! The planner is the games' own cost grid, read from their data:
 //!
 //! - **Solids** are [`avoid`](crate::avoid)'s (SIM-21): planets, stations,
-//!   `avoidMe` props and asteroid fields, which include Fleet Operations'
-//!   hidden `trigger_blocking` map barriers. Station ownership does not affect
+//!   `avoidMe` props and Armada II family asteroid fields, which include Fleet Operations'
+//!   hidden `trigger_blocking` map barriers. Armada I stamps stationary fields into the planner
+//!   with an impassable square surrounded by a higher-cost shoulder. An asteroid belt marks its
+//!   path once at the configured width and cost. Station ownership does not affect
 //!   routing. A freighter can route into its assigned berth. A cell is blocked when its centre is closer than the
 //!   solid's radius plus the craft's body radius, SIM-21's own contact
 //!   distance (the body rounded up to whole units, so craft of one size share
@@ -96,6 +98,7 @@
 //! two-cell tolerance for a goal at a solid's edge, the cache sizes) are
 //! STA64's implementation limits; no game file carries them.
 
+mod asteroids;
 mod grid;
 mod nebulae;
 
@@ -343,10 +346,11 @@ pub(crate) fn warp_routing(db: Option<&sta_content::ContentDb>, u: &crate::world
     db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).warp_routing)
 }
 
-/// The map's hazard nebulae as [`Sim::nebula_keep_out`] gives them.
+/// The formation hazards from [`Sim::formation_keep_out`].
 pub(crate) struct KeepOut {
     plan: Arc<nebulae::NebulaPlan>,
     floor: u32,
+    black_holes: Vec<Solid>,
 }
 
 impl KeepOut {
@@ -355,6 +359,29 @@ impl KeepOut {
     /// the safety coefficient) that the leader's matching point `anchor` is not in.
     pub(crate) fn keeps_out(&self, p: Vec3, anchor: Vec3) -> bool {
         self.plan.keeps_out(p, anchor, self.floor)
+    }
+
+    /// Keep a shifted lane point outside a powered craft's collision shell.
+    /// The other offsets still apply when the leader is also inside the shell.
+    pub(crate) fn clear_black_holes(&self, mut p: Vec3, anchor: Vec3, hull: Fixed) -> Vec3 {
+        let clearance = hull + Fixed::ONE;
+        for hole in &self.black_holes {
+            let (center, radius) = circle(hole);
+            if !within(anchor, center, radius + clearance) {
+                let (dx, dz) = crate::spatial::push_from_solid(p, clearance, hole);
+                p.x = p.x + dx;
+                p.z = p.z + dz;
+            }
+        }
+        p
+    }
+}
+
+pub(crate) struct ScoutTerrain(Vec<Solid>);
+
+impl ScoutTerrain {
+    pub(crate) fn allows(&self, pos: Vec3) -> bool {
+        !self.0.iter().any(|shape| inside(pos, shape))
     }
 }
 
@@ -370,6 +397,19 @@ impl Sim {
             .as_ref()
             .map(|c| c.rules().pathing())
             .unwrap_or_default()
+    }
+
+    /// An Armada I scout considers goals that are traversable at the default terrain cost.
+    pub(crate) fn a1_scout_terrain(&mut self) -> ScoutTerrain {
+        let rules = self.pathing_rules();
+        let default = cell_cost(rules.default_cost, &rules).max(1);
+        let plan = self.nebula_plan(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules);
+        ScoutTerrain(solids.into_iter().map(|o| o.solid).chain(
+            plan.hazards.iter().chain(&black_holes)
+                .filter(|hazard| hazard.cost == BLOCKED || hazard.cost > default)
+                .map(|hazard| hazard.shape),
+        ).collect())
     }
 
     /// The map's nebulae that cost anything other than open space.
@@ -413,11 +453,34 @@ impl Sim {
     /// [`Sim::nebulae`] with its buckets, from the memo while the content and regions stay.
     fn nebula_plan(&mut self, rules: &PathingRules) -> Arc<nebulae::NebulaPlan> {
         let plan = match self.nav.nebula_plan.take() {
-            Some(m) if m.holds(self.content.as_ref(), &self.regions) => m,
-            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), &self.regions, self.nebulae(rules))),
+            Some(m) if m.holds(self.content.as_ref(), self.planner_regions()) => m,
+            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), self.planner_regions(), self.nebulae(rules), self.asteroid_hazards(rules))),
         };
         self.nav.nebula_plan = Some(Arc::clone(&plan));
         plan
+    }
+
+    fn planner_obstacles(&self, rules: &PathingRules) -> (Vec<crate::avoid::Obstacle>, Vec<Hazard>) {
+        let db = self.content.as_deref();
+        let native_asteroids = self.a1_asteroid_routing();
+        let planned = |o: &crate::avoid::Obstacle| {
+            (!native_asteroids || o.source.is_some() || matches!(o.solid, Solid::Box { .. }))
+                && o.source.and_then(|id| self.units.get(id))
+                .and_then(|e| db.and_then(|db| db.unit(e.def)))
+                .is_none_or(|d| d.stats.add_to_planner != Some(false))
+        };
+        let mut solids: Vec<_> = self.obstacles().into_iter().filter(planned).collect();
+        let holes = self.black_hole_navigation().filter(planned);
+        let cost = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            .and_then(|db| db.rules().a1_black_hole_pathing().cost)
+            .map_or(BLOCKED, |cost| cell_cost(cost, rules));
+        if cost == BLOCKED {
+            solids.extend(holes);
+            (solids, Vec::new())
+        } else {
+            let hazards = holes.map(|hole| Hazard { shape: hole.solid, cost }).collect();
+            (solids, hazards)
+        }
     }
 
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
@@ -433,6 +496,7 @@ impl Sim {
         rules: &PathingRules,
         nebulae: &nebulae::NebulaPlan,
         obstacles: &[crate::avoid::Obstacle],
+        black_holes: &[Hazard],
         wells: &GravityWells,
         routing: &sta_content::WarpRoutingRules,
         default_cost: u32,
@@ -465,25 +529,23 @@ impl Sim {
             && u.kind == EntityKind::Craft
             && u.stats.warp_speed > u.stats.max_speed
             && warp_routing(db, u);
-        let fields: Vec<Hazard> = if use_warp_layer {
+        let mut fields = black_holes.to_vec();
+        if use_warp_layer {
             let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius));
-            wells
+            fields.extend(wells
                 .planet_fields()
                 .iter()
                 .map(|&(centre, radius)| (centre, radius + routing.buffer.max(hull)))
                 .filter(|&(centre, radius)| !within(goal, centre, radius))
-                .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost }));
+        }
         let blocked = solids.iter().any(|s| {
             let (c, r) = circle(s);
             let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
             !own && segment_near(p, goal, c, r + body)
         }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
-            segment_near(p, goal, c, r)
+            (f.cost == BLOCKED || f.cost > default_cost) && segment_near(p, goal, c, r)
         });
         if !blocked {
             return None;
@@ -529,18 +591,8 @@ impl Sim {
         };
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
-        let obstacles: Vec<_> = self
-            .obstacles()
-            .into_iter()
-            .chain(self.black_hole_navigation())
-            .filter(|o| {
-                o.source
-                    .and_then(|id| self.units.get(id))
-                    .and_then(|e| db.and_then(|db| db.unit(e.def)))
-                    .is_none_or(|d| d.stats.add_to_planner != Some(false))
-            })
-            .collect();
-        if nebulae.nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
+        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
         let routing = db.map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -557,6 +609,7 @@ impl Sim {
             &rules,
             &nebulae,
             &obstacles,
+            &black_holes,
             &wells,
             &routing,
             default_cost,
@@ -580,8 +633,8 @@ impl Sim {
 
     /// ADR 0011 G5: of the formation-move followers steering at their slot points this tick
     /// (`followers`), those whose leg to it passes a hazard nebula plan that leg as any craft
-    /// does (#1543); the others are left to SIM-21, as before. Returns the slot points to put
-    /// back after kinematics.
+    /// does (#1543). Armada I followers also route around solid obstacles. Returns the slot
+    /// points to put back after kinematics.
     pub(crate) fn route_formation_followers(&mut self, wells: &GravityWells, followers: &[EntityId]) -> Vec<(EntityId, Vec3)> {
         if followers.is_empty() {
             return Vec::new();
@@ -589,15 +642,19 @@ impl Sim {
         self.route(wells, &[], Some(followers))
     }
 
-    /// The planner's nebulae, to keep group members' points out of them, or `None` while path
-    /// planning is off.
-    pub(crate) fn nebula_keep_out(&mut self) -> Option<KeepOut> {
+    /// Hazards that can cut across a shifted formation lane.
+    pub(crate) fn formation_keep_out(&mut self) -> Option<KeepOut> {
         let rules = self.pathing_rules();
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
             return None;
         }
         let plan = self.nebula_plan(&rules);
-        (!plan.nebulae.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1) })
+        let black_holes = if crate::group::a1::is_a1_profile(self.content.as_deref()) {
+            self.black_hole_navigation().map(|hole| hole.solid).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        (!plan.hazards.is_empty() || !black_holes.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1), black_holes })
     }
 
     /// [`Sim::route_orders`] (`followers`: `None`), or [`Sim::route_formation_followers`].
@@ -608,16 +665,8 @@ impl Sim {
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
-        let db = self.content.clone();
-        let planned = |o: &crate::avoid::Obstacle| {
-            o.source
-                .and_then(|id| self.units.get(id))
-                .and_then(|e| db.as_deref().and_then(|db| db.unit(e.def)))
-                .is_none_or(|d| d.stats.add_to_planner != Some(false))
-        };
-        let obstacles: Vec<_> = self.obstacles().into_iter().chain(self.black_hole_navigation())
-            .filter(|o| planned(o)).collect();
-        if nebulae.nebulae.is_empty() && obstacles.is_empty() && wells.planet_fields().is_empty() {
+        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return Vec::new();
         }
         let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -625,6 +674,7 @@ impl Sim {
         let off_map = cell_cost(rules.off_map_cost, &rules);
         let resolution = ceil_units(rules.resolution).max(1);
         let flows = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content).flows_through_waypoints();
+        let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
             None => self
@@ -651,7 +701,7 @@ impl Sim {
                 self.group_max_body_radius(id)
                     .unwrap_or_else(|| self.body_radius(u.def)),
             );
-            if followers.is_some() && !nebulae.blocks(p, t, body, default_cost) {
+            if followers.is_some() && !armada_one && !nebulae.blocks(p, t, body, default_cost) {
                 continue;
             }
             let wants_warp = self.scripted.is_warp(id)
@@ -665,6 +715,7 @@ impl Sim {
                 &rules,
                 &nebulae,
                 &obstacles,
+                &black_holes,
                 wells,
                 &routing,
                 default_cost,

@@ -548,7 +548,7 @@ fn the_window_has_comm_and_menu_at_their_cfg_places_inside_the_panel_on_every_as
         assert!(rects.contains(&at("cinematicMenuButtonArea")) && rects.contains(&at("cinematicCommButtonArea")));
         let state_of = |act: PanelButton| buttons.iter().find(|(a, ..)| **a == act).map(|(_, _, s)| **s);
         assert_eq!(state_of(PanelButton::Menu), Some(WidgetState::Normal));
-        assert_eq!(state_of(PanelButton::Unavailable), Some(WidgetState::Disabled), "no comm menu in a match");
+        assert_eq!(state_of(PanelButton::Unavailable), Some(WidgetState::Disabled), "no comm menu in single player");
     }
 }
 
@@ -564,6 +564,72 @@ fn menu_opens_the_in_game_menu_and_comm_does_nothing() {
     assert_eq!(app.world().resource::<Messages<OpenInGameMenu>>().len(), 0, "a disabled button sends nothing");
     press(&mut app, menu[0]);
     assert_eq!(app.world().resource::<Messages<OpenInGameMenu>>().len(), 1);
+}
+
+#[test]
+fn the_network_comm_button_can_change_diplomacy_and_gift_with_no_ship_selected() {
+    use crate::cheats::input::CheatInput;
+    use crate::game::net_match::ChatTarget;
+    use crate::ui::hud::stock::buttons::PanelButton;
+    use crate::ui::ingame_menu::NetworkedMatch;
+    use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
+    use sta_sim::view::Relation;
+    use sta_sim::Sim;
+
+    let mut app = app(16.0 / 9.0);
+    let opponent = PlayerId(2);
+    {
+        let mut feed = app.world_mut().resource_mut::<HudFeed>();
+        feed.selected.clear();
+        let local = feed.player;
+        let mut options = GameOptions::default();
+        options.armada_one_diplomacy = Some(ArmadaOneDiplomacy::Alliances);
+        let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
+        let sim = Sim::from_setup(&GameSetup {
+            seed: 1, content, map: Arc::new(sta_content::MapDef::empty()),
+            players: Vec::new(), options,
+        });
+        let view = Arc::make_mut(&mut feed.view);
+        view.armada_one_victory = sim.view().armada_one_victory;
+        let players = &mut view.players;
+        let local_relations = &mut players.iter_mut().find(|player| player.id == local).unwrap().relations;
+        local_relations.retain(|&(peer, _)| peer != opponent);
+        local_relations.push((opponent, Relation::Neutral));
+        players.push(PlayerView {
+            id: opponent, team: TeamId(2), resources: Vec::new(), officers: [Fixed::ZERO; 2],
+            eliminated: false, relations: vec![(local, Relation::Neutral)], crew: None,
+        });
+    }
+    app.insert_resource(NetworkedMatch);
+    app.init_resource::<CheatInput>();
+    app.update();
+    let comm = find::<PanelButton>(&mut app, |b| *b == PanelButton::Communications);
+    assert_eq!(comm.len(), 1);
+    press(&mut app, comm[0]);
+    let allied_victory = cell(&mut app, |act| *act == Act::SetAlliedVictory(true));
+    press(&mut app, allied_victory);
+    let allies = cell(&mut app, |act| *act == Act::ChatTarget(ChatTarget::Allies));
+    press(&mut app, allies);
+    assert_eq!(app.world().resource::<CheatInput>().chat_target, ChatTarget::Allies);
+    let peer = cell(&mut app, |act| *act == Act::Communications(Some(opponent)));
+    press(&mut app, peer);
+    assert_eq!(app.world().resource::<HudState>().page, Page::Communications(Some(opponent)));
+    let private = cell(&mut app, |act| *act == Act::ChatTarget(ChatTarget::Private(opponent)));
+    press(&mut app, private);
+    assert_eq!(app.world().resource::<CheatInput>().chat_target, ChatTarget::Private(opponent));
+
+    let ally = cell(&mut app, |act| *act == Act::SetDiplomacy(opponent, Relation::Ally));
+    press(&mut app, ally);
+    let gift = cell(&mut app, |act| matches!(act, Act::GiftResource { to, slot: 0, amount: 100 } if *to == opponent));
+    press(&mut app, gift);
+    let queue = &app.world().resource::<CommandQueue>().0;
+    assert!(queue.contains(&CommandKind::Order(Order::SetAlliedVictory(true))));
+    assert!(queue.contains(&CommandKind::Order(Order::SetDiplomacy { to: opponent, relation: Relation::Ally })));
+    assert!(queue.contains(&CommandKind::Order(Order::GiftResource { to: opponent, slot: 0, amount: Fixed::from_int(100) })));
+
+    app.world_mut().remove_resource::<NetworkedMatch>();
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
 }
 
 #[test]
@@ -748,13 +814,13 @@ fn a2_gate_and_tractor_use_authored_rail_slots_and_target_rules() {
     let gate = a2_special_feed(A2Effect::TranswarpGate, A2Target::Point, Some(3));
     let button = speed::buttons(&gate, None).into_iter().find(|b| b.cell == speed::RAIL_BASE + 2)
         .expect("gate rail button");
-    assert_eq!(button.act, Act::Target(TargetMode::Special(0)));
+    assert_eq!(button.act, Act::Target(TargetMode::RailSpecial(2)));
     assert_eq!(button.look, Look::Ready);
 
     let tractor = a2_special_feed(A2Effect::TractorBeam(Fixed::from_int(80)), A2Target::Entity, Some(4));
     let button = speed::buttons(&tractor, None).into_iter().find(|b| b.cell == speed::RAIL_BASE + 3)
         .expect("tractor rail button");
-    assert_eq!(button.act, Act::Target(TargetMode::Special(0)));
+    assert_eq!(button.act, Act::Target(TargetMode::RailSpecial(3)));
     assert_eq!(button.look, Look::Ready);
 }
 
@@ -763,12 +829,12 @@ fn shared_specials_use_armada_i_rail_slots_and_target_modes() {
     let area = a2_special_feed(A2Effect::Myotron, A2Target::Immediate, Some(1));
     let button = speed::buttons(&area, None).remove(0);
     assert_eq!(button.cell, speed::RAIL_BASE);
-    assert_eq!(button.act, Act::Special(0));
+    assert_eq!(button.act, Act::RailSpecial(0));
 
     let aimed = a2_special_feed(A2Effect::Polaron, A2Target::Entity, Some(2));
     let button = speed::buttons(&aimed, None).remove(0);
     assert_eq!(button.cell, speed::RAIL_BASE + 1);
-    assert_eq!(button.act, Act::Target(TargetMode::Special(0)));
+    assert_eq!(button.act, Act::Target(TargetMode::RailSpecial(1)));
 }
 
 #[test]
@@ -779,7 +845,7 @@ fn special_rail_uses_authored_slot_and_f2_issues_its_sim_slot() {
     assert_eq!(b[0].cell, speed::RAIL_BASE + 1);
     assert_eq!(b[0].sprite_names, ["b_gtest"]);
     assert_eq!(b[0].tip, "Test tip (F2)");
-    assert_eq!(b[0].act, Act::Special(0));
+    assert_eq!(b[0].act, Act::RailSpecial(1));
     let mut app = rail_app(feed);
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F2);
     app.update();
@@ -788,14 +854,71 @@ fn special_rail_uses_authored_slot_and_f2_issues_its_sim_slot() {
 }
 
 #[test]
+fn rail_specials_use_each_ships_own_slot_including_an_assimilated_provider() {
+    let mut feed = special_rail_feed(A1SpecialKind::Mines, 2);
+    let source = feed.content.as_ref().unwrap();
+    let mine = source.weapon(source.key("gtest").unwrap()).unwrap().clone();
+    let first = source.unit(source.key("test_craft").unwrap()).unwrap().clone();
+    let mut second = UnitDef::new("test_borg", "craft");
+    let mut hidden = WeaponDef::new("hidden_detector", "special", WeaponKind::Beam);
+    hidden.a1_special = Some(A1SpecialDef::new(A1SpecialKind::DetectCloak));
+    second.hardpoints.push(Hardpoint { weapon: DefRef::new("hidden_detector"), node: String::new(), arc: None });
+    let empty = UnitDef::new("test_empty", "craft");
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .features(Profile::Sta1Classic.features()).unit(first).unit(second).unit(empty)
+        .weapon(mine).weapon(hidden).build().unwrap());
+    let view = Arc::make_mut(&mut feed.view);
+    view.units[0].def = db.key("test_craft").unwrap();
+    for (id, name) in [(2, "test_borg"), (3, "test_empty")] {
+        view.units.push(UnitView { id: EntityId(id), def: db.key(name).unwrap(), ..view.units[0].clone() });
+    }
+    view.a1_specials.assimilated = vec![(EntityId(2), db.key("gtest").unwrap())];
+    feed.content = Some(db);
+    feed.selected = vec![EntityId(3), EntityId(1), EntityId(2)];
+
+    let button = speed::buttons(&feed, None).remove(0);
+    assert_eq!((button.cell, button.look), (speed::RAIL_BASE + 1, Look::Ready));
+    let commands = crate::ui::hud::model::press_commands(&feed, &button.act);
+    assert!(matches!(commands.as_slice(), [
+        (CommandKind::Order(Order::Special { slot: 0, .. }), first),
+        (CommandKind::Order(Order::Special { slot: 1, .. }), second),
+    ] if first == &[EntityId(1)] && second == &[EntityId(2)]));
+}
+
+#[test]
+fn regular_and_phase_cloak_supply_their_authored_rail_buttons() {
+    for (class, position) in [("cloakingdevice", 5), ("phasecloakdevice", 1)] {
+        let mut feed = special_rail_feed(A1SpecialKind::Mines, position);
+        let source = feed.content.as_ref().unwrap();
+        let craft = source.unit(source.key("test_craft").unwrap()).unwrap().clone();
+        let mut cloak = WeaponDef::new("gtest", class, WeaponKind::Beam);
+        cloak.raw = source.weapon(source.key("gtest").unwrap()).unwrap().raw.clone();
+        let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+            .features(Profile::Sta1Classic.features()).unit(craft).weapon(cloak).build().unwrap());
+        let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+        unit.def = db.key("test_craft").unwrap();
+        unit.flags = unit.flags.with(UnitFlags::CLOAKED, true);
+        feed.content = Some(db);
+
+        let button = speed::buttons(&feed, None).remove(0);
+        assert_eq!((button.cell, button.act.clone()), (
+            speed::RAIL_BASE + usize::from(position - 1), Act::RailSpecial(position - 1),
+        ));
+        assert!(speed::special_active(&feed, position - 1));
+        assert!(matches!(crate::ui::hud::model::press_commands(&feed, &button.act).as_slice(),
+            [(CommandKind::Order(Order::Special { slot: 0, .. }), units)] if units == &[EntityId(1)]));
+    }
+}
+
+#[test]
 fn passive_detector_has_no_button_and_f5_arms_stasis_point() {
     assert!(speed::buttons(&special_rail_feed(A1SpecialKind::DetectCloak, 0), None).is_empty());
     let mut app = rail_app(special_rail_feed(A1SpecialKind::Stasis, 5));
     let ability = speed::buttons(app.world().resource::<HudFeed>(), None);
-    assert_eq!(ability[0].act, Act::Target(TargetMode::Special(0)));
+    assert_eq!(ability[0].act, Act::Target(TargetMode::RailSpecial(4)));
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F5);
     app.update();
-    assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Special(0)));
+    assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::RailSpecial(4)));
     assert!(app.world().resource::<CommandQueue>().0.is_empty());
 }
 
@@ -917,6 +1040,45 @@ fn transport_shortcut_aims_and_stops_like_the_rail_button() {
     assert_eq!(app.world().resource::<HudState>().targeting, None);
     assert_eq!(app.world().resource::<CommandQueue>().0,
         [CommandKind::Order(Order::StopTransport { units: vec![EntityId(1)] })]);
+}
+
+#[test]
+fn special_transport_shortcut_aims_a_named_flag_without_requiring_a_boarding_party() {
+    use sta_sim::command::{Command, Edit};
+    use sta_sim::setup::{Control, GameSetup, PlayerSetup};
+
+    let db = a1_db();
+    let owner = PlayerId(1);
+    let mut sim = sta_sim::Sim::from_setup(&GameSetup {
+        seed: 2, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(), options: Default::default(),
+        players: vec![PlayerSetup { id: owner, team: TeamId(1), race: String::new(), control: Control::Human }],
+    });
+    let edit = |seq, edit| Command { player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(edit) };
+    let key = db.key("fx_cruiser").unwrap();
+    let spawn = |seq, x| edit(seq, Edit::Spawn {
+        odf: key, player: owner, pos: sta_sim::Vec3::from_f32([x, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE),
+    });
+    let source = EntityId(1);
+    let destination = EntityId(2);
+    let out = sim.step(&[
+        spawn(0, 0.0), spawn(1, 120.0),
+        edit(2, Edit::A1HeroFlag(sta_sim::a1_hero_flags::Edit::Create { id: 1, carrier: source, name: "Envoy".into() })),
+    ]);
+    let mut view = (*out.view).clone();
+    view.units[0].crew = Some([Fixed::ZERO, Fixed::from_int(20)]);
+    let mut app = rail_app(HudFeed { view: Arc::new(view), player: owner, selected: vec![source], content: Some(db), ..Default::default() });
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(KeyCode::KeyT);
+    }
+    app.update();
+    assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::HeroTransport));
+    let feed = app.world().resource::<HudFeed>();
+    let (orders, actors) = crate::ui::hud::target_order(feed, TargetMode::HeroTransport, Some(destination), None).unwrap();
+    assert_eq!(orders, [Order::TransportHero { source, destination }]);
+    assert_eq!(actors, [source]);
+    assert!(crate::ui::hud::target_order(feed, TargetMode::Transport, Some(destination), None).is_none());
 }
 
 #[test]

@@ -119,7 +119,29 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 76 applies stock Armada II planet and nebula cover to beams in flight.
 /// 77 uses snapshot format 100 for inexhaustible Armada I moons.
 /// 78 adds the Armada I dilithium team operations and uses snapshot format 101.
-pub const PROTOCOL_VERSION: u16 = 78;
+/// 79 adds the Armada I tactical entity attack and uses snapshot format 102.
+/// 80 uses snapshot format 103 for Armada I Director’s Cut maneuvers.
+/// 81 uses snapshot format 104 for Armada I phaser attachments and damage rolls.
+/// 82 uses snapshot format 105 for Armada I black-hole pathing and collision.
+/// 83 appends Armada I bridge playback and stop events.
+/// 84 matches Armada I movement cluster separation and slot assignment.
+/// 85 appends Armada I diplomacy and applies its gift rules.
+/// 86 uses snapshot format 106 for Armada I Containment Breach.
+/// 87 applies the Armada I unit gift rules to the existing gift command.
+/// 88 adds Armada I multiplayer diplomacy modes and the Allied Victory command.
+/// 89 uses the craft-grid target list for regular Armada I area cannons.
+/// 90 preserves Armada I coasting velocity and applies black-hole impulses before motion.
+/// 91 uses the Armada I craft grid for area cannon special weapons.
+/// 92 adds Armada I mission flag edits and player special transport.
+/// 93 applies Armada I Utritium Ball damage through its cannon alone.
+/// 94 applies Armada I formation throttle and speed limits during movement.
+/// 95 uses snapshot format 111 for Armada I asteroid routing and formation pace rules.
+/// 96 uses snapshot format 112 for the Armada I exploration grid and scout orders.
+/// 97 uses snapshot format 113 for Armada I dogfighting attitude and velocity.
+/// 98 carries the scripted Armada I special attack command and snapshot format 114.
+/// 99 carries quarter-turn station placement and snapshot format 115.
+/// 100 integrates seeded mining service and the newer simulation rules.
+pub const PROTOCOL_VERSION: u16 = 100;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1913,6 +1935,7 @@ mod tests {
                 options.directors_cut = true;
                 // not the default, so the golden pins the field (#1102)
                 options.allow_warp = false;
+                options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
                 options
             },
             seats: vec![
@@ -1948,6 +1971,10 @@ mod tests {
             slot: PlayerId(0),
             commands: vec![
                 cmd(0, 0),
+                Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::SetAlliedVictory(true)) },
+                Command { player: PlayerId(0), seq: 2, kind: CommandKind::Order(Order::TransportHero {
+                    source: EntityId(4), destination: EntityId(9),
+                }) },
                 cmd(2, 0),
                 colonize_sample(2, 1),
                 transport_sample(2, 2),
@@ -1973,6 +2000,12 @@ mod tests {
                         sta_sim::command::SpecialWeaponPolicy::Interval(sta_core::Fixed::from_int(3)),
                     )),
                 },
+                Command { player: PlayerId::SCRIPT, seq: 12, kind: CommandKind::Edit(Edit::A1HeroFlag(
+                    sta_sim::a1_hero_flags::Edit::Create { id: 1, carrier: EntityId(4), name: "Envoy".into() },
+                )) },
+                Command { player: PlayerId::SCRIPT, seq: 13, kind: CommandKind::Order(Order::A1SpecialAttack {
+                    caster: EntityId(4), slot: 1, target: sta_sim::command::Target::Entity(EntityId(9)),
+                }) },
             ],
             schedule: vec![
                 Scheduled {
@@ -2072,6 +2105,13 @@ mod tests {
                     seq: 2,
                     kind: CommandKind::Order(Order::CancelBuild {
                         builder: EntityId(5), slot: 1, job: sta_sim::command::BuildQueueId(11),
+                    }),
+                }, Command {
+                    player: PlayerId(0),
+                    seq: 3,
+                    kind: CommandKind::Order(Order::BuildFacing {
+                        builder: EntityId(5), what: sta_core::ContentKey(3),
+                        at: Vec3::from_f32([200.0, 0.0, 400.0]), turns: 3,
                     }),
                 }],
                 schedule: vec![],
@@ -2282,7 +2322,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 78);
+        assert_eq!(PROTOCOL_VERSION, 100);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2292,7 +2332,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xbfda_e473_c37f_60b8;
+    const GOLDEN: u64 = 0x2807_3faf_6a3d_9fbe;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2323,6 +2363,9 @@ mod tests {
             (23, Order::Trade { units: vec![EntityId(4)], action: sta_sim::command::TradeAction::Destination(EntityId(9)) }),
             (24, Order::CancelBuild { builder: EntityId(5), slot: 1, job: sta_sim::command::BuildQueueId(11) }),
             (25, Order::StopTransport { units: vec![EntityId(4)] }),
+            (35, Order::SetAlliedVictory(true)),
+            (36, Order::TransportHero { source: EntityId(4), destination: EntityId(9) }),
+            (37, Order::A1SpecialAttack { caster: EntityId(4), slot: 1, target: sta_sim::command::Target::None }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

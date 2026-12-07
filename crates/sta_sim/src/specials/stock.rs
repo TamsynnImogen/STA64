@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
-use sta_content::{A2Effect, A2SpecialDef, ContentDb, WeaponDef};
+use sta_content::{A2Effect, A2SpecialDef, ContentDb, Profile, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{Effect, Shot, Specials, a1, target_ok};
@@ -262,6 +262,20 @@ impl Specials {
                 radius * scale * field_fraction(tick, started, e.until, growth, shrink),
             ))
         })
+    }
+
+    pub(crate) fn a1_utritium_model_scales(&self, db: &ContentDb, now: Tick) -> Vec<(EntityId, Fixed)> {
+        if db.profile() != Profile::Sta1Classic {
+            return Vec::new();
+        }
+        let mut scales: Vec<_> = self.a2.effects.iter().filter_map(|effect| {
+            if effect.until <= now || !matches!(effect.status, super::Status::Stock(Status::Field { .. })) {
+                return None;
+            }
+            Some((effect.target, db.weapon(effect.weapon)?.a1_utritium_scale?))
+        }).collect();
+        scales.sort_unstable_by_key(|row| row.0);
+        scales
     }
 }
 
@@ -1215,7 +1229,9 @@ impl Sim {
                 else {
                     return false;
                 };
-                if kind != FieldKind::Nebula {
+                // The original Armada I ball does its damage through its own
+                // area cannon. The spawning beam leaves no second damage aura.
+                if kind != FieldKind::Nebula && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
                     let frac = field_fraction(self.clock, started, effect.until, growth, shrink);
                     let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
                     let damage = if kind == FieldKind::IonStorm {

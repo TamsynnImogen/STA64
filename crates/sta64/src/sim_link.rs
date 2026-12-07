@@ -530,7 +530,7 @@ impl OrderKind {
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
             Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
-            Order::Build { .. } => OrderKind::Build,
+            Order::Build { .. } | Order::BuildFacing { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
             Order::Special { .. } => OrderKind::Special,
             Order::Cloak { .. } => OrderKind::Cloak,

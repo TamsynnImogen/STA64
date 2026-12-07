@@ -17,9 +17,13 @@
 //! - The stock button and its T shortcut allow aiming whenever the carrier has crew.
 //!   The target pick still checks the carrier's crew floor before issuing an order.
 
-use bevy::prelude::*;
-use sta_content::A2Target;
-use sta_sim::specials::SpecialKind;
+use std::collections::BTreeMap;
+
+use sta_content::{A2Target, A1SpecialKind, ContentDb, WeaponDef};
+use sta_sim::command::{Order, Target};
+use sta_sim::specials::{self, SpecialKind};
+use sta_sim::view::UnitFlags;
+use sta_sim::{EntityId, UnitView, Vec3};
 
 use super::{super::layout::StockLayout, panel_origin};
 use crate::ui::{
@@ -60,6 +64,183 @@ pub(in crate::ui::hud) fn queue_slots(layout: &StockLayout) -> Vec<(usize, R)> {
     (0..SEPARATOR).filter_map(|index| rect(layout, index).map(|r| (index, r))).collect()
 }
 
+#[derive(Clone, Copy)]
+struct Provider<'a> {
+    slot: u8,
+    kind: SpecialKind,
+    weapon: &'a WeaponDef,
+    priority: i64,
+    enabled: bool,
+    active: bool,
+}
+
+impl Provider<'_> {
+    fn matches(self, other: Self) -> bool {
+        let launcher = match (self.weapon.raw.class_label(), other.weapon.raw.class_label()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.kind == other.kind && self.priority == other.priority
+            && self.weapon.class == other.weapon.class && launcher
+    }
+
+    fn aim(self) -> Option<A2Target> {
+        match self.kind {
+            SpecialKind::A1(A1SpecialKind::Gemini | A1SpecialKind::EngineeringTeam) => Some(A2Target::Entity),
+            SpecialKind::A1(A1SpecialKind::Stasis) => Some(A2Target::Point),
+            SpecialKind::A2(target @ (A2Target::Entity | A2Target::Point)) if !self.active => Some(target),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct RailSlot<'a> {
+    provider: Option<Provider<'a>>,
+    conflict: Option<bool>,
+}
+
+fn unit_slots<'a>(feed: &'a HudFeed, db: &'a ContentDb, unit: &UnitView) -> ([RailSlot<'a>; SEPARATOR], i64) {
+    let mut rail = [RailSlot::default(); SEPARATOR];
+    let mut max_priority = 0;
+    let Some(def) = db.unit(unit.def).filter(|_| crate::ui::hud::model::finished(unit)) else {
+        return (rail, max_priority);
+    };
+    for (slot, (kind, weapon)) in specials::specials_in_view(db, def, &feed.view, unit.id).enumerate() {
+        let Ok(slot) = u8::try_from(slot) else { break };
+        let provider_kind = matches!(kind, SpecialKind::A1(_) | SpecialKind::A2(_) | SpecialKind::Cloak)
+            || kind == SpecialKind::PointDefence && weapon.a1_special.is_some();
+        if !provider_kind || kind == SpecialKind::A1(A1SpecialKind::DetectCloak)
+            || crate::ui::hud::avatar::choice_weapon(def, kind, weapon)
+            || db.tech_tree().is_some_and(|t| t.entry(&weapon.odf).map_or(!weapon.campaign_transwarp(), |e| e.withheld))
+        {
+            continue;
+        }
+        let Some(position) = weapon.raw.i64("buttonSlot").filter(|n| (1..=SEPARATOR as i64).contains(n)) else {
+            continue;
+        };
+        let active = specials::a1_special_active(&feed.view, unit.id, slot)
+            || kind == SpecialKind::Cloak && unit.flags.contains(UnitFlags::CLOAKED);
+        let enabled = active || match kind {
+            SpecialKind::Cloak => specials::a1_weapon_researched(&feed.view, db, unit.id, weapon),
+            SpecialKind::A2(_) if db.profile() == sta_content::Profile::Sta1Classic => {
+                specials::a2_special_researched(&feed.view, db, unit.id, slot)
+            }
+            _ if db.profile() == sta_content::Profile::Sta1Classic => {
+                specials::a1_special_researched(&feed.view, db, unit.id, slot)
+            }
+            _ => special_ready(feed, db, unit.id, slot, kind),
+        };
+        let priority = weapon.raw.i64("buttonPriority").unwrap_or_default();
+        max_priority = max_priority.max(priority);
+        // Craft's provider table takes the last visible mount assigned to a position.
+        rail[position as usize - 1].provider = Some(Provider { slot, kind, weapon, priority, enabled, active });
+    }
+    (rail, max_priority)
+}
+
+fn selection_slots(feed: &HudFeed) -> [RailSlot<'_>; SEPARATOR] {
+    let Some(db) = feed.content.as_deref() else { return Default::default() };
+    let mut tables = feed.selected_units().into_iter().filter(|u| u.owner == feed.player)
+        .map(|u| unit_slots(feed, db, u));
+    let Some((mut selected, mut max_priority)) = tables.next() else { return Default::default() };
+    for (other, other_priority) in tables {
+        for (row, incoming) in selected.iter_mut().zip(other) {
+            if row.provider.is_some_and(|mode| mode.priority > 0 && mode.priority < other_priority) {
+                *row = RailSlot::default();
+            }
+            let Some(incoming) = incoming.provider else { continue };
+            if row.conflict == Some(true) || row.conflict == Some(false) && !incoming.enabled
+                || incoming.priority > 0 && incoming.priority < max_priority
+            {
+                continue;
+            }
+            match row.provider {
+                None => {
+                    row.provider = Some(incoming);
+                    max_priority = max_priority.max(incoming.priority);
+                }
+                Some(mut previous) if previous.matches(incoming) => {
+                    previous.enabled |= incoming.enabled;
+                    previous.active &= incoming.active;
+                    row.provider = Some(previous);
+                }
+                Some(previous) if previous.enabled == incoming.enabled => {
+                    *row = RailSlot { provider: None, conflict: Some(incoming.enabled) };
+                }
+                Some(_) if incoming.enabled => {
+                    row.provider = Some(incoming);
+                    max_priority = max_priority.max(incoming.priority);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    selected
+}
+
+fn selected_provider(feed: &HudFeed, position: u8) -> Option<Provider<'_>> {
+    selection_slots(feed).get(usize::from(position))?.provider
+}
+
+pub(in crate::ui::hud) fn special_weapon(feed: &HudFeed, position: u8) -> Option<&WeaponDef> {
+    selected_provider(feed, position).map(|p| p.weapon)
+}
+
+pub(in crate::ui::hud) fn special_active(feed: &HudFeed, position: u8) -> bool {
+    selected_provider(feed, position).is_some_and(|p| p.active)
+}
+
+pub(in crate::ui::hud) fn special_can_aim(feed: &HudFeed, position: u8) -> bool {
+    selected_provider(feed, position).is_some_and(|p| p.enabled && p.aim().is_some())
+}
+
+fn special_ready(feed: &HudFeed, db: &ContentDb, id: EntityId, slot: u8, kind: SpecialKind) -> bool {
+    match kind {
+        SpecialKind::Cloak => true,
+        SpecialKind::A2(_) => specials::a2_special_ready(&feed.view, db, id, slot),
+        _ => specials::a1_special_ready(&feed.view, db, id, slot),
+    }
+}
+
+/// A rail button dispatches its selected provider type through each ship's own slot.
+pub(in crate::ui::hud) fn special_orders(
+    feed: &HudFeed, position: u8, entity: Option<EntityId>, point: Option<Vec3>,
+) -> Option<(Vec<Order>, Vec<EntityId>)> {
+    let db = feed.content.as_deref()?;
+    let selected = selected_provider(feed, position).filter(|p| p.enabled)?;
+    let members: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).filter_map(|u| {
+        let (rows, _) = unit_slots(feed, db, u);
+        let provider = rows.into_iter().filter_map(|row| row.provider).find(|p| p.matches(selected) && p.enabled)?;
+        special_ready(feed, db, u.id, provider.slot, provider.kind).then_some((u.id, provider.slot))
+    }).collect();
+    let target = match selected.aim() {
+        Some(A2Target::Entity) => Target::Entity(entity?),
+        Some(A2Target::Point) if matches!(selected.kind, SpecialKind::A2(_)) && entity.is_some()
+            && members.iter().all(|&(id, slot)| specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot)) =>
+        {
+            Target::Entity(entity?)
+        }
+        Some(A2Target::Point) => Target::Point(point?),
+        _ => Target::None,
+    };
+    let mut slots: BTreeMap<u8, Vec<EntityId>> = BTreeMap::new();
+    let mut actors = Vec::new();
+    for (actor, slot) in members {
+        let legal = match selected.kind {
+            SpecialKind::A1(_) if target != Target::None => specials::a1_special_target_ok(&feed.view, db, actor, slot, target),
+            SpecialKind::A2(_) if target != Target::None => specials::a2_special_target_ok(&feed.view, db, actor, slot, target),
+            _ => true,
+        };
+        if legal {
+            actors.push(actor);
+            slots.entry(slot).or_default().push(actor);
+        }
+    }
+    (!actors.is_empty()).then(|| (slots.into_iter().map(|(slot, units)| Order::Special { units, slot, target }).collect(), actors))
+}
+
 /// The rail's authored special positions and transport button.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> Vec<Button> {
     let caps = commands::shared(feed);
@@ -67,63 +248,24 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
     let word = |key: &str, fallback: &str| {
         strings.map(|s| s.tooltip_text(key)).filter(|t| *t != key).map_or_else(|| fallback.replace('^', ""), |t| t.replace('^', ""))
     };
-    let mut rail: [Option<(bool, i64, Button)>; SEPARATOR] = Default::default();
-    if let Some(db) = feed.content.as_deref() {
-        for (slot, kind) in caps.specials {
-            let mut units = feed.selected_units().into_iter().filter(|u| u.owner == feed.player);
-            let Some(first) = units.next() else { continue };
-            let Some((_, _, weapon)) = db.unit(first.def)
-                .and_then(|def| sta_sim::specials::specials_indexed(db, def).nth(slot as usize)) else { continue };
-            if db.tech_tree().is_some_and(|t| t.entry(&weapon.odf).map_or(!weapon.campaign_transwarp(), |e| e.withheld)) {
-                continue;
-            }
-            let Some(position) = weapon.raw.i64("buttonSlot").filter(|n| (1..=5).contains(n)) else { continue };
-            if !units.all(|u| db.unit(u.def)
-                .and_then(|def| sta_sim::specials::specials_indexed(db, def).nth(slot as usize))
-                .is_some_and(|(_, other_kind, other)| other_kind == kind && other.raw.i64("buttonSlot") == Some(position))) {
-                continue;
-            }
-            let channel_on = feed.own_selection().into_iter().any(|id|
-                sta_sim::specials::a1_special_active(&feed.view, id, slot));
-            let targeted = match kind {
-                SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis) => true,
-                SpecialKind::PointDefence if weapon.a1_special.is_some() => false,
-                SpecialKind::A1(_) => false,
-                SpecialKind::A2(target) => {
-                    !channel_on && matches!(target, A2Target::Entity | A2Target::Point)
-                }
-                _ => continue,
-            };
-            let ready = feed.own_selection().into_iter().any(|id| match kind {
-                SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
-                _ => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
-            });
-            let researched = feed.own_selection().into_iter().all(|id| match kind {
-                SpecialKind::A2(_) => sta_sim::specials::a2_special_researched(&feed.view, db, id, slot),
-                _ => sta_sim::specials::a1_special_researched(&feed.view, db, id, slot),
-            });
-            let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
-            let label = weapon.raw.str("wpnName").unwrap_or(stem);
-            let index = position as usize - 1;
-            let priority = weapon.raw.i64("buttonPriority").unwrap_or(0);
-            let rail_slot = &mut rail[index];
-            if rail_slot.as_ref().is_some_and(|(r, p, _)| (*r, *p) >= (researched, priority)) {
-                continue;
-            }
-            *rail_slot = Some((researched, priority, Button {
-                cell: RAIL_BASE + index,
-                label: tr(label).to_uppercase(),
-                act: if targeted { Act::Target(TargetMode::Special(slot)) } else { Act::Special(slot) },
-                look: if ready { Look::Ready } else { Look::Locked },
-                tip: weapon.raw.str("tooltip").map_or_else(|| tr(label), |tip| word(tip, tip)),
-                verbose: weapon.raw.str("verboseTooltip").map(|tip| word(tip, tip)),
-                sprite_names: vec![format!("b_{stem}")],
-                keep_label: false,
-                requirements: Vec::new(),
-            }));
-        }
-    }
-    let mut out: Vec<_> = rail.into_iter().flatten().map(|(_, _, b)| b).collect();
+    let mut out: Vec<_> = selection_slots(feed).into_iter().enumerate().filter_map(|(index, row)| {
+        let mode = row.provider?;
+        let weapon = mode.weapon;
+        let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
+        let label = weapon.raw.str("wpnName").unwrap_or(stem);
+        let position = index as u8;
+        Some(Button {
+            cell: RAIL_BASE + index,
+            label: tr(label).to_uppercase(),
+            act: if mode.aim().is_some() { Act::Target(TargetMode::RailSpecial(position)) } else { Act::RailSpecial(position) },
+            look: if mode.enabled { Look::Ready } else { Look::Locked },
+            tip: weapon.raw.str("tooltip").map_or_else(|| tr(label), |tip| word(tip, tip)),
+            verbose: weapon.raw.str("verboseTooltip").map(|tip| word(tip, tip)),
+            sprite_names: vec![format!("b_{stem}")],
+            keep_label: false,
+            requirements: Vec::new(),
+        })
+    }).collect();
     if !caps.transport { return out; }
     let label = tr("Transport");
     out.push(

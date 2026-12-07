@@ -135,6 +135,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("ShowBridgeScene", "A1.ShowBridgeScene(true)", Fine),
     ("ShowBridgeOnScreen", "A1.ShowBridgeOnScreen(false)", Fine),
     ("PlayBridgeMovie", "A1.PlayBridgeMovie('intro_a.bik', 1)", Fine),
+    ("PlayCinematicMovie", "A1.PlayCinematicMovie('intro_a.bik', 1)", Fine),
     ("StopMovie", "A1.StopMovie()", Fine),
     ("IsMoviePlaying", "assert(A1.IsMoviePlaying() == false)", Fine),
     // Cineractives and camera.
@@ -189,8 +190,8 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("Special_Attack", "A1.Special_Attack(a, b, 'quantum')", Fine),
     ("Special_Attack", "A1.Special_Attack(a, 'quantum')", Fine),
     ("StopAllShips", "A1.StopAllShips(1, nil, true, true)", Fine),
-    ("InStopMode", "A1.InStopMode(a)", Fail),
-    ("OutOfSpecialAttackMode", "A1.OutOfSpecialAttackMode(a)", Fail),
+    ("InStopMode", "A1.InStopMode(a)", Fine),
+    ("OutOfSpecialAttackMode", "A1.OutOfSpecialAttackMode(a)", Fine),
     ("Mine", "A1.Mine(a, b)", Fine),
     ("GetAttackLocation", "A1.GetAttackLocation(a, b)", Fail),
     ("InAttackMode", "assert(A1.InAttackMode(a) == false)", Fine),
@@ -489,7 +490,7 @@ fn bridge_scene_calls_are_presentation_events_in_call_order() {
     let (mut rt, commands) = run(
         &s,
         "A1.PreLoadBridgeScene(1); A1.SetBridgeSceneRace(4); A1.ShowBridgeScene(true); A1.ShowBridgeOnScreen(true); \
-         A1.PlayBridgeMovie('intro_b.bik', 1); playing = A1.IsMoviePlaying()",
+         A1.PlayBridgeMovie('intro_b.bik', 2); A1.PlayCinematicMovie('other.bik', 0); playing = A1.IsMoviePlaying()",
     );
     assert_eq!(
         presented(&commands),
@@ -498,24 +499,43 @@ fn bridge_scene_calls_are_presentation_events_in_call_order() {
             call("SetBridgeSceneRace", vec![Arg::Int(4), Arg::Text("borg".into())]),
             call("ShowBridgeScene", vec![Arg::Bool(true)]),
             call("ShowBridgeOnScreen", vec![Arg::Bool(true)]),
-            Presentation::Movie { name: "intro_b.bik".into(), in_panel: true, skippable: true },
+            Presentation::BridgeMovie { name: "intro_b.bik".into(), plays: 2 },
         ]
     );
     assert!(rt.eval::<bool>("return playing").unwrap());
+    assert_eq!(rt.eval::<i32>("return A1.HostPending()[1].plays").unwrap(), 2);
     // The host reports completion; a stop request also ends it.
     rt.eval::<()>("A1.MovieDone()").unwrap();
     assert!(!rt.eval::<bool>("return A1.IsMoviePlaying()").unwrap());
-    rt.eval::<()>("A1.PlayBridgeMovie('talk_a.bik', -1); A1.StopMovie()").unwrap();
-    assert!(!rt.eval::<bool>("return A1.IsMoviePlaying()").unwrap());
+    rt.eval::<()>("A1.PlayCinematicMovie('talk_a.bik', -1); A1.StopMovie(); A1.PlayBridgeMovie('still.bik', 0)").unwrap();
+    assert!(rt.eval::<bool>("return A1.IsMoviePlaying()").unwrap());
+    assert_eq!(rt.eval::<i32>("return A1.HostPending()[1].plays").unwrap(), 0);
     assert_eq!(
         presented(&rt.take_commands()),
         vec![
-            Presentation::Movie { name: "talk_a.bik".into(), in_panel: true, skippable: true },
-            Presentation::StopMovie
+            call("PlayCinematicMovie", vec![Arg::Text("talk_a.bik".into()), Arg::Int(-1)]),
+            Presentation::StopBridgeMovie,
+            Presentation::BridgeMovie { name: "still.bik".into(), plays: 0 },
         ]
     );
     let (_, commands) = run(&s, "A1.SetBridgeSceneRace(0)");
     assert_eq!(presented(&commands), vec![call("SetBridgeSceneRace", vec![Arg::Int(0)])]);
+}
+
+#[test]
+fn a_version_one_trace_keeps_its_original_bridge_commands() {
+    let trace = crate::catch_up::Trace::default().with_legacy_bridge_movies(true).save().unwrap();
+    assert_eq!(trace.version, 1);
+    let restored = crate::catch_up::Trace::read(trace.version, &trace.data).unwrap();
+    let cfg = crate::api::MissionConfig { legacy_bridge_movies: restored.legacy_bridge_movies(), ..Default::default() };
+    let mut rt = MissionRuntime::from_source_with("test.lua", "", 3, cfg);
+    rt.eval::<()>("A1.PlayBridgeMovie('talk.bik', -1); A1.PlayBridgeMovie('still.bik', 0); A1.StopMovie()").unwrap();
+    assert_eq!(presented(&rt.take_commands()), [
+        Presentation::Movie { name: "talk.bik".into(), in_panel: true, skippable: true },
+        Presentation::Movie { name: "still.bik".into(), in_panel: true, skippable: true },
+        Presentation::StopMovie,
+    ]);
+    assert_eq!(restored.save().unwrap().version, 1);
 }
 
 #[test]
@@ -735,6 +755,16 @@ fn orders_are_sent_as_the_owner() {
 }
 
 #[test]
+fn ai_attack_on_a_handle_queues_the_tactical_order() {
+    let s = scene();
+    let (_, commands) = run(&s, "A1.AI_Attack(a, b)");
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].kind, CommandKind::Order(Order::TacticalAttack {
+        units: vec![s.ids[0]], target: s.ids[1],
+    }));
+}
+
+#[test]
 fn pause_and_unpause_simulation_queue_the_sims_script_pause() {
     use sta_sim::command::Edit;
     let s = scene();
@@ -820,6 +850,21 @@ fn queries_read_the_view() {
     let distance: f64 = rt.eval("return A1.GetDistance(a, 'Q', 0)").unwrap();
     assert_eq!(distance, 500.0);
     assert_eq!(rt.eval::<i64>("return A1.GetHandle('missing')").unwrap(), 0);
+}
+
+#[test]
+fn distance_uses_the_map_plane_and_clamps_a_path_point() {
+    let mut s = scene();
+    s.view.units.iter_mut().find(|u| u.id == s.ids[1]).unwrap().pos.y = Fixed::from_int(900);
+    let rt = runtime(&s);
+    let distances: (f64, f64, f64, f64) = rt.eval(
+        "A1.paths.High = {{x=30,y=600,z=40}, {x=60,y=-600,z=80}}; \
+         return A1.GetDistance(a, b), A1.GetDistance(a, 'High', -5), \
+                A1.GetDistance(a, 'High', 50), A1.GetDistance(a, 'absent', 0)",
+    ).unwrap();
+    assert_eq!(distances, (100.0, 50.0, 100.0, crate::api::ABSENT_DISTANCE));
+    assert_eq!(rt.absent_paths(), [("absent path 'absent' (A1.GetDistance)".into(), 1)]);
+    assert!(rt.unsupported().is_empty());
 }
 
 #[test]
@@ -943,12 +988,151 @@ fn shield_writes_queue_typed_edits_and_are_not_counted() {
 }
 
 #[test]
-fn seam_gap_queries_name_what_is_missing() {
+fn reserved_queries_do_not_invent_a_live_process_or_spy() {
     let s = scene();
-    let message = fails(&s, "A1.InStopMode(a)");
-    assert!(message.contains("not available") && message.contains("order state"), "{message}");
     let rt = runtime(&s);
+    assert!(!rt.eval::<bool>("return A1.OutOfSpecialAttackMode(0)").unwrap());
     assert!(!rt.eval::<bool>("return A1.IsThereARomulanSpyOnShip(a)").unwrap());
+}
+
+#[test]
+fn stock_starbase_lookup_ignores_a_closer_mining_station() {
+    use sta_content::{Profile, UnitDef};
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(UnitDef::new("mine", "mining"))
+        .unit(UnitDef::new("base", "starbase"))
+        .build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    let mine = sim.spawn_def(db.key("mine").unwrap(), PlayerId(0), Vec3::ZERO, heading).unwrap();
+    let base = sim.spawn_def(db.key("base").unwrap(), PlayerId(0), Vec3::from_f32([250.0, 300.0, 0.0]), heading).unwrap();
+    let cfg = MissionConfig {
+        content: Some(db),
+        view: Some((*sim.view()).clone()),
+        ..MissionConfig::default()
+    };
+    let rt = MissionRuntime::from_source_with("starbase.lua", "", 7, cfg);
+    let result = rt.eval::<i64>(&format!("return A1.GetNearestStarbase({}, -1)", mine.0)).unwrap();
+    assert_eq!(result, i64::from(base.0));
+}
+
+#[test]
+fn recruited_armada_one_sensor_station_opens_its_scripted_transwarp_tunnel() {
+    use sta_sim::setup::Controller;
+    use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, FederationWeaponDef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
+    let mut station = UnitDef::new("gate_station", "sensor");
+    station.hull = Fixed::from_int(500);
+    station.hardpoints.push(Hardpoint { weapon: DefRef::new("gate"), node: "hp01".into(), arc: None });
+    let mut gate = WeaponDef::new("gate", "wormholegen", WeaponKind::Beam);
+    gate.range = Fixed::from_int(1000);
+    gate.federation = Some(FederationWeaponDef::Gate { portal: "portal".into() });
+    gate.a2_special = Some(A2SpecialDef {
+        target: A2Target::Point, effect: A2Effect::TranswarpGate, duration: 100, flight: 0,
+        max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(station).unit(UnitDef::new("portal", "wormhole_obj")).weapon(gate)
+        .build().unwrap());
+    let mut setup = game(&db);
+    Arc::make_mut(&mut setup.map).bounds = (
+        Vec3::from_f32([-500.0, -50.0, -500.0]),
+        Vec3::from_f32([500.0, 50.0, 500.0]),
+    );
+    let mut sim = Sim::from_setup(&setup);
+    let config = MissionConfig {
+        content: Some(db),
+        view: Some((*sim.view()).clone()),
+        ..MissionConfig::default()
+    };
+    let mut rt = MissionRuntime::from_source_with("recruit.lua", "", 7, config);
+    rt.eval::<()>("built = A1.BuildObject('gate_station', 0, 0, 0, 0, 0)").unwrap();
+    let spawned = sim.step(&rt.take_commands());
+    let station = spawned.view.units.first().unwrap().id;
+    rt.think(&spawned.view, &spawned.events, &mut Vec::new());
+    rt.eval::<()>(
+        "ok, gate = A1.RecruitSpecialForces('gate_station', 0, 0)
+         assert(ok and gate == built)
+         A1.Special_Attack(gate, Vector(750, 0, 0), 'gate')",
+    ).unwrap();
+    let result = sim.step(&rt.take_commands());
+    assert!(result.view.is_special_forces(station));
+    assert!(result.events.iter().any(|event| matches!(event, SimEvent::Fired { shooter, .. } if *shooter == station)));
+    rt.think(&result.view, &result.events, &mut Vec::new());
+    assert!(rt.eval::<bool>("return A1.OutOfSpecialAttackMode(gate)").unwrap());
+    let exit = rt.eval::<u32>("return A1.GetTranswarpExitWormhole(gate)").unwrap();
+    assert_eq!(result.view.unit(EntityId(exit)).unwrap().pos.x, Fixed::from_int(750));
+}
+
+#[test]
+fn stock_attack_location_observes_same_tick_placement_and_missing_objects() {
+    use sta_content::{Profile, UnitDef};
+    let mut unit = UnitDef::new("ship", "craft");
+    unit.hull = Fixed::from_int(100);
+    unit.radius = Fixed::from_int(20);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(unit).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let ship = db.key("ship").unwrap();
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    let a = sim.spawn_def(ship, PlayerId(0), Vec3::ZERO, heading).unwrap();
+    let b = sim.spawn_def(ship, PlayerId(1), Vec3::from_f32([0.0, 0.0, 900.0]), heading).unwrap();
+    let cfg = MissionConfig {
+        content: Some(db),
+        view: Some((*sim.view()).clone()),
+        paths: vec![("raised".into(), vec![[350.0, 15.0, 7.0]])],
+        ..MissionConfig::default()
+    };
+    let rt = MissionRuntime::from_source_with("attack-location.lua", &format!("a = {}; b = {}", a.0, b.0), 7, cfg);
+    assert!(rt.eval::<bool>(
+        "local absent = A1.GetAttackLocation(0, b)
+         local before = A1.GetAttackLocation(a, b)
+         A1.SetPosition(a, 'raised')
+         local after = A1.GetAttackLocation(a, 0)
+         return absent.x == 0 and absent.y == 0 and absent.z == 0
+            and before.z == 20 and after.x == 370 and after.y == 15 and after.z == 7",
+    ).unwrap());
+}
+
+#[test]
+fn armada_one_orders_report_stop_and_attack_before_a_shot_is_fired() {
+    use sta_content::{DefRef, Hardpoint, MoveStats, Profile, UnitDef, WeaponDef, WeaponKind};
+    use sta_sim::setup::Controller;
+
+    let mut craft = UnitDef::new("ship", "craft");
+    craft.movement = MoveStats::from_f32(20.0, 1.5, 1.6, 1.6, 0.3);
+    craft.hull = Fixed::from_int(200);
+    craft.sensor = Fixed::from_int(1000);
+    craft.crew = Fixed::from_int(20);
+    craft.hardpoints = vec![Hardpoint { weapon: DefRef::new("gun"), node: "hp01".into(), arc: None }];
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = Fixed::from_int(30);
+    gun.damage = Fixed::ONE;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).weapon(gun).build().unwrap());
+    let mut setup = game(&db);
+    setup.players[0].control = Control::Human;
+    setup.players[1].control = Control::Remote;
+    let mut sim = Sim::from_setup(&setup);
+    let key = db.key("ship").unwrap();
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    let a = sim.spawn_def(key, PlayerId(0), Vec3::ZERO, heading).unwrap();
+    let b = sim.spawn_def(key, PlayerId(1), Vec3::from_f32([0.0, 0.0, 800.0]), heading).unwrap();
+    sim.step(&[]);
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("order-mode.lua", &format!("a = {}; b = {}", a.0, b.0), 7, cfg);
+    assert!(rt.eval::<bool>("return A1.InStopMode(a) and not A1.InAttackMode(a) and not A1.InStopMode(0)").unwrap());
+    let mut pending = Vec::new();
+    rt.eval::<()>("A1.SetSpecialForcesFlag(a, true); A1.Attack(a, b, 1)").unwrap();
+    let issued = rt.take_commands();
+    assert!(issued.iter().any(|command| matches!(&command.kind,
+        CommandKind::Order(Order::Attack { units, target }) if units == &[a] && *target == b)), "{issued:?}");
+    let attack = sim.step(&issued);
+    assert!(!attack.events.iter().any(|event| matches!(event, SimEvent::Fired { .. })));
+    assert!(attack.view.attrs.a1_order_modes.contains(&(a, sta_sim::orders::A1OrderMode::Attack)), "modes {:?} events {:?}", attack.view.attrs.a1_order_modes, attack.events);
+    rt.think(&attack.view, &attack.events, &mut pending);
+    assert!(rt.eval::<bool>("return A1.InAttackMode(a) and not A1.InStopMode(a)").unwrap(), "{:?}", attack.events);
+    rt.eval::<()>("A1.Stop(a, 1)").unwrap();
+    let stop = sim.step(&rt.take_commands());
+    rt.think(&stop.view, &stop.events, &mut pending);
+    assert!(rt.eval::<bool>("return A1.InStopMode(a) and not A1.InAttackMode(a)").unwrap());
 }
 
 #[test]
@@ -982,6 +1166,76 @@ fn special_flags_follow_their_unit() {
     ).unwrap();
 }
 
+#[test]
+fn special_flag_queries_follow_the_player_transport_after_scripted_odf_restrictions() {
+    use sta_content::{Profile, UnitDef};
+    use sta_sim::setup::Controller;
+
+    let ship = |name| UnitDef { hull: Fixed::from_int(100), ..UnitDef::new(name, "craft") };
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(ship("carrier")).unit(ship("passenger")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawn = |sim: &mut Sim, name, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(0),
+        Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let source = spawn(&mut sim, "carrier", 0.0);
+    let destination = spawn(&mut sim, "passenger", 100.0);
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let script = format!("f = A1.CreateSpecialFlag({}, 'Envoy'); A1.RestrictSpecialFlag(f, 16, 'passenger.odf')", source.0);
+    let mut rt = MissionRuntime::from_source_with("flags.lua", &script, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let mut commands = rt.take_commands();
+    assert_eq!(commands.len(), 2);
+    let out = sim.step(&commands);
+    commands.clear();
+    rt.think(&out.view, &out.events, &mut commands);
+    assert_eq!(rt.eval::<u32>("return A1.GetLocationOfFlag(f)").unwrap(), source.0);
+    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::TransportHero { source, destination }) };
+    let out = sim.step(&[order]);
+    rt.think(&out.view, &out.events, &mut commands);
+    assert_eq!(rt.eval::<u32>("return A1.GetLocationOfFlag(f)").unwrap(), destination.0);
+}
+
+#[test]
+fn a_flag_restriction_and_carrier_query_keep_the_handle_of_a_new_ship() {
+    use sta_content::{Profile, UnitDef};
+    use sta_sim::setup::Controller;
+
+    let ship = |name| UnitDef { hull: Fixed::from_int(100), ..UnitDef::new(name, "craft") };
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .unit(ship("carrier")).unit(ship("passenger")).build().unwrap());
+    let mut sim = Sim::from_setup(&game(&db));
+    let spawn = |sim: &mut Sim, name, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(0),
+        Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let source = spawn(&mut sim, "carrier", 0.0);
+    let decoy = spawn(&mut sim, "passenger", 200.0);
+    let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let script = format!("f = A1.CreateSpecialFlag({}, 'Envoy'); h = A1.BuildObject('passenger', 0, 0, 100, 0, 0); \
+                         A1.RestrictSpecialFlag(f, 32, h)", source.0);
+    let mut rt = MissionRuntime::from_source_with("flag-in-new-ship.lua", &script, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let out = sim.step(&rt.take_commands());
+    let receiver = out.events.iter().find_map(|event| match event {
+        SimEvent::ScriptSpawned { id, .. } => Some(*id),
+        _ => None,
+    }).unwrap();
+    let mut commands = Vec::new();
+    rt.think(&out.view, &out.events, &mut commands);
+    assert!(matches!(commands.as_slice(), [Command { kind: CommandKind::Edit(Edit::A1HeroFlag(
+        sta_sim::a1_hero_flags::Edit::Restrict { recipient: Some(sta_sim::a1_hero_flags::Recipient::Handle(id)), .. })), .. }]
+        if *id == receiver));
+    sim.step(&commands);
+    commands.clear();
+
+    for (seq, destination) in [decoy, receiver].into_iter().enumerate() {
+        let out = sim.step(&[Command { player: PlayerId(0), seq: seq as u32,
+            kind: CommandKind::Order(Order::TransportHero { source, destination }) }]);
+        rt.think(&out.view, &out.events, &mut commands);
+        let carrier = if destination == decoy { source } else { receiver };
+        assert_eq!(out.view.a1_hero_flags.flag(1).unwrap().carrier, Some(carrier));
+    }
+    assert!(rt.eval::<bool>("return A1.GetLocationOfFlag(f) == h").unwrap());
+}
+
 /// BuildObject returns a pending handle that every A1 call resolves once the
 /// host has delivered the spawn receipt.
 #[test]
@@ -998,7 +1252,7 @@ fn build_object_handles_resolve_after_the_receipt() {
     assert!(!rt.eval::<bool>("return A1.Exists(h)").unwrap());
     assert!(rt.eval::<()>("A1.GetLocation(h)").is_err());
     // A script flags what it orders (LUA-28): the flag is held with the order.
-    rt.eval::<()>("A1.SetSpecialForcesFlag(h, true); A1.SetRedAlert(h); A1.SetGreenAlert(h); A1.SetYellowAlert(h); A1.Stop(h, 1)").expect("held");
+    rt.eval::<()>("A1.SetSpecialForcesFlag(h, true); A1.SetPerceivedTeam(h, 0); A1.SetRedAlert(h); A1.SetGreenAlert(h); A1.SetYellowAlert(h); A1.Stop(h, 1)").expect("held");
     // IsValid is a non-zero test of the handle, also for a spawn that is still pending.
     assert!(rt.eval::<bool>("return A1.IsValid(h)").unwrap());
     let first = rt.take_commands();
@@ -1018,6 +1272,7 @@ fn build_object_handles_resolve_after_the_receipt() {
     assert!(rt.eval::<bool>("return A1.IsAlive(h) and A1.Exists(h)").unwrap());
     assert!(rt.take_commands().is_empty());
     let held = later;
+    assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::PerceivedTeam(id, PlayerId(0)))).count(), 1);
     assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Order(Order::Stop { units: vec![id] })).count(), 1, "{held:?}");
     for state in [AlertState::Red, AlertState::Green, AlertState::Yellow] {
         assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::Alert(id, state))).count(), 1, "{state:?}: {held:?}");

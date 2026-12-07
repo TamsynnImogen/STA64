@@ -151,6 +151,36 @@ fn special(id: EntityId, slot: u8, target: Target) -> Command {
     )
 }
 
+#[test]
+fn scripted_special_cast_approaches_resumes_the_move_and_survives_a_save() {
+    use crate::orders::A1OrderMode;
+
+    let mut sim = world(None, &[K::Stasis]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let destination = pos(-900);
+    let move_order = order(1, Order::move_to(vec![caster], destination, false));
+    let target = Target::Point(pos(800));
+    let attack = order(PlayerId::SCRIPT.0, Order::A1SpecialAttack { caster, slot: 0, target });
+    let started = sim.step(&[move_order, attack]);
+    assert!(started.view.attrs.a1_order_modes.contains(&(caster, A1OrderMode::SpecialAttack)));
+    assert!(!started.events.iter().any(|event| matches!(event, SimEvent::Fired { .. })));
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+    assert!(loaded.view().attrs.a1_order_modes.contains(&(caster, A1OrderMode::SpecialAttack)));
+    for _ in 0..350 {
+        let tick = sim.step(&[]);
+        assert_eq!(tick.view.digest, loaded.step(&[]).view.digest);
+        if tick.events.iter().any(|event| matches!(event, SimEvent::Fired { shooter, target: at, .. } if *shooter == caster && *at == target)) {
+            assert!(tick.view.attrs.a1_order_modes.contains(&(caster, A1OrderMode::Other)));
+            assert_eq!(sim.units.get(caster).unwrap().target, Some(destination));
+            return;
+        }
+    }
+    panic!("the A1 craft never finished the scripted cast");
+}
+
 fn rejected(events: &[SimEvent]) -> bool {
     events
         .iter()

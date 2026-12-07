@@ -16,6 +16,7 @@ pub struct ModuleSlot {
     pub group: i32,
     pub kind: u8,
     pub requires: Option<String>,
+    pub technology_entry: Option<String>,
     pub sprite: Option<String>,
     pub tooltip: Option<String>,
     pub rect: Option<[i32; 4]>,
@@ -48,6 +49,8 @@ impl BuildModules {
                 group: config.i64(&key("Group")).and_then(|n| i32::try_from(n).ok()).unwrap_or(0),
                 kind,
                 requires: text("RequiredTechnology").map(stem).filter(|name| name != "null"),
+                technology_entry: text("TechnologyEntry").or_else(|| text("PseudoTechnology"))
+                    .map(stem).filter(|name| !name.is_empty() && name != "null"),
                 sprite: text("ButtonSprite").map(str::to_owned),
                 tooltip: text("ButtonTooltip").map(str::to_owned),
                 rect: config.list(&key("ButtonRect")).into_iter().map(str::parse::<i32>)
@@ -77,13 +80,13 @@ impl BuildModules {
 
     pub fn slots(&self) -> &[ModuleSlot] { &self.slots }
 
-    fn selected_types(&self, mask: u64, unlocked: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+    fn selected_types(&self, mask: u64, unlocked: impl Fn(&ModuleSlot) -> bool) -> Option<Vec<u8>> {
         if self.slots.len() < 64 && mask >> self.slots.len() != 0 { return None; }
         let mut groups = BTreeSet::new();
         let mut types = Vec::new();
         for (index, slot) in self.slots.iter().enumerate() {
             if mask & (1 << index) == 0 { continue; }
-            if !groups.insert(slot.group) || !slot.requires.as_deref().is_none_or(&unlocked) { return None; }
+            if !groups.insert(slot.group) || !unlocked(slot) { return None; }
             types.push(slot.kind);
         }
         types.sort_unstable();
@@ -95,7 +98,7 @@ impl BuildModules {
     }
 
     /// Toggle one slot, replacing another selection in its group if present.
-    pub fn select(&self, mask: u64, index: usize, unlocked: impl Fn(&str) -> bool) -> Option<u64> {
+    pub fn select(&self, mask: u64, index: usize, unlocked: impl Fn(&ModuleSlot) -> bool) -> Option<u64> {
         let slot = self.slots.get(index)?;
         let bit = 1 << index;
         if mask & bit != 0 { return Some(mask & !bit); }
@@ -106,18 +109,18 @@ impl BuildModules {
     }
 
     /// The authored product of the selected modules, in build slot order.
-    pub fn product(&self, mask: u64, unlocked: impl Fn(&str) -> bool) -> Option<ContentKey> {
+    pub fn product(&self, mask: u64, unlocked: impl Fn(&ModuleSlot) -> bool) -> Option<ContentKey> {
         let types = self.selected_types(mask, unlocked)?;
         self.products.iter().find(|p| p.types == types).map(|p| p.def.key).filter(|&key| key != ContentKey::NONE)
     }
 
     /// Check that a direct build command for a module product can be assembled
     /// using a distinct unlocked group for every type in its code.
-    pub fn permits_product(&self, what: ContentKey, unlocked: impl Fn(&str) -> bool) -> bool {
+    pub fn permits_product(&self, what: ContentKey, unlocked: impl Fn(&ModuleSlot) -> bool) -> bool {
         if !self.products.iter().any(|p| p.def.key == what) { return true; }
         let groups: Vec<_> = self.slots.iter().map(|slot| slot.group).collect::<BTreeSet<_>>().into_iter().collect();
         let mut available = BTreeMap::<u8, u64>::new();
-        for slot in self.slots.iter().filter(|slot| slot.requires.as_deref().is_none_or(&unlocked)) {
+        for slot in self.slots.iter().filter(|slot| unlocked(slot)) {
             let group = groups.binary_search(&slot.group).expect("authored group");
             *available.entry(slot.kind).or_default() |= 1 << group;
         }
@@ -136,6 +139,27 @@ impl BuildModules {
         let products = self.products.iter().map(|p| group(Canon::new().list("types", p.types.iter().map(ToString::to_string))
             .text("product", &p.def.odf)));
         group(Canon::new().list("slots", slots).list("limits", limits).list("products", products))
+    }
+}
+
+impl ModuleSlot {
+    /// Unsatisfied gates shared by the configuration buttons and build admission.
+    pub fn missing_technology(&self, db: &crate::ContentDb, state: &dyn crate::TechState) -> Option<String> {
+        let native = self.requires.as_deref().filter(|tech| state.count(tech) == 0)
+            .map(|tech| crate::techtree::module_technology::object_label(db, tech));
+        let extension = self.technology_entry.as_deref().filter(|_| db.rules().a2fo_module_technology()).and_then(|name| {
+            let Some(tree) = db.tech_tree() else { return Some(name.to_owned()) };
+            if tree.has_module_technology(name) {
+                return tree.module_missing(name, db, state);
+            }
+            // A real project uses the extension's older recursive technology gate.
+            let backed = db.key(name).is_some_and(|key| db.unit(key).is_some());
+            (!backed || !tree.availability(name, state).is_available()).then(|| crate::techtree::module_technology::object_label(db, name))
+        });
+        match (native, extension) {
+            (Some(native), Some(extension)) => Some(format!("{native} AND ({extension})")),
+            (part, None) | (None, part) => part,
+        }
     }
 }
 
@@ -167,8 +191,8 @@ mod tests {
         let builds: Vec<_> = ["first", "second", "excess"].into_iter().enumerate()
             .map(|(i, name)| DefRef { odf: name.into(), key: ContentKey(i as u32 + 1) }).collect();
         let modules = BuildModules::read(&yard, &config, &builds).unwrap();
-        let unlocked = |name: &str| name == "lab";
-        let locked = |_: &str| false;
+        let unlocked = |slot: &ModuleSlot| slot.requires.as_deref().is_none_or(|name| name == "lab");
+        let locked = |slot: &ModuleSlot| slot.requires.is_none();
         assert_eq!(modules.product(0b0110, locked), Some(ContentKey(1)));
         assert_eq!(modules.select(0b1001, 3, locked), Some(0b0001), "removal still works after a prerequisite is lost");
         assert_eq!(modules.select(0b0001, 1, locked), Some(0b0010), "one choice in group zero");

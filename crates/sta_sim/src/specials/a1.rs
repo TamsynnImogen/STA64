@@ -89,6 +89,9 @@ pub struct SpecialView {
     pub scrambled: Vec<(PlayerId, Tick)>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
+    /// Craft whose weapons are held only by their own cloak, in entity order.
+    #[serde(default)]
+    pub cloak_weapon_holds: Vec<EntityId>,
     /// Active transwarp gate exits, indexed by the station that opened them.
     #[serde(default)]
     pub transwarp_exits: Vec<(EntityId, EntityId)>,
@@ -142,7 +145,7 @@ fn special<'a>(
     Some((mount, w, w.a1_special?))
 }
 
-pub(super) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
+pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
     // Widen before squaring. Stock Temporal weapons have a 99,999 unit
     // cast range, and a point received over the wire can be much farther.
     if radius < Fixed::ZERO {
@@ -298,7 +301,7 @@ pub fn a1_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, s
         || researched_in_view(view, db, unit, w)
 }
 
-pub(super) fn researched_in_view(view: &WorldView, db: &ContentDb, unit: EntityId, w: &WeaponDef) -> bool {
+pub fn researched_in_view(view: &WorldView, db: &ContentDb, unit: EntityId, w: &WeaponDef) -> bool {
     let Some(u) = view.unit(unit) else { return false };
     let Some(def) = db.unit(u.def) else { return false };
     researched(db, w, &ViewTech { db, view, player: u.owner, race: &def.race })
@@ -535,6 +538,7 @@ impl State {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
             romulan_spies: Vec::new(),
+            cloak_weapon_holds: Vec::new(),
             transwarp_exits: Vec::new(),
             statuses: self
                 .holds

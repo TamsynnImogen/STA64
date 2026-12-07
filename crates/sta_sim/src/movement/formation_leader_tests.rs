@@ -20,9 +20,9 @@ fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-fn db() -> Arc<ContentDb> {
+fn db(profile: Profile) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
-    let mut b = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for w in fake.weapons() {
         b = b.weapon(w.clone());
     }
@@ -34,7 +34,7 @@ fn db() -> Arc<ContentDb> {
 
 /// Three cruisers of player 1 in line formation, ordered 3000 along x.
 fn formation() -> (Sim, Vec<EntityId>) {
-    let d = db();
+    let d = db(Profile::Fo4);
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1), seat(2)], options: GameOptions::default() });
     let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, i * 200), (Fixed::ONE, Fixed::ZERO)).unwrap()).collect();
@@ -89,4 +89,78 @@ fn the_followers_reach_their_slots_when_the_leader_is_sent_elsewhere() {
         assert!(gap(now, *at) < 40.0, "{id:?} ended {} from its slot", gap(now, *at));
     }
     assert!(sim.unit(ids[0]).unwrap().pos.z.to_f32() < -1000.0, "the leader went its own way");
+}
+
+#[test]
+fn armada_one_forms_three_dimensional_clusters_and_uses_the_clicked_grid_cell() {
+    let db = db(Profile::Sta1Classic);
+    let seat = PlayerId(0);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 7,
+        map: Arc::new(MapDef::empty()),
+        content: db.clone(),
+        players: vec![PlayerSetup { id: seat, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let frigate = db.key("fx_frigate").unwrap();
+    let [high, low, far_above] = [(frigate, [0.0, 140.0, 0.0]), (cruiser, [50.0, 40.0, 0.0]), (cruiser, [0.0, 940.0, 0.0])].map(|(class, pos)| {
+        sim.spawn_def(class, seat, Vec3::from_f32(pos), (Fixed::ONE, Fixed::ZERO)).unwrap()
+    });
+    sim.step(&[Command {
+        player: seat,
+        seq: 1,
+        kind: CommandKind::Order(Order::Move {
+            units: vec![high, low, far_above],
+            to: Vec3::from_f32([5000.0, 300.0, 0.0]),
+            queue: false,
+            mode: None,
+        }),
+    }]);
+    let first = sim.groups().of_entity(low).unwrap();
+    assert_eq!(first.leader, high, "the class warp speeds tie even though the cruiser is slower at impulse");
+    assert_eq!(first.destination, Vec3::from_f32([5000.0, 40.0, 0.0]));
+    assert_eq!(first.member(low).unwrap().offset, v(-100, 0));
+    assert_eq!(first.member(high).unwrap().offset, Vec3::ZERO);
+    let second = sim.groups().of_entity(far_above).unwrap();
+    assert_eq!(second.destination, Vec3::from_f32([5000.0, 40.0, -200.0]));
+}
+
+#[test]
+fn armada_one_paces_a_formation_follower_at_equal_three_dimensional_distance() {
+    use crate::command::MoveMode;
+    use crate::group::pace::PaceCap;
+
+    let db = db(Profile::Sta1Classic);
+    let seat = PlayerId(0);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 7,
+        map: Arc::new(MapDef::empty()),
+        content: db.clone(),
+        players: vec![PlayerSetup { id: seat, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let cruiser = db.key("fx_cruiser").unwrap();
+    let [first, second] = [v(0, 0), v(0, 80)].map(|pos| {
+        sim.spawn_def(cruiser, seat, pos, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    });
+    sim.step(&[Command { player: seat, seq: 1, kind: CommandKind::Order(Order::Move {
+        units: vec![first, second], to: v(5000, 0), queue: false, mode: Some(MoveMode::Formation),
+    }) }]);
+    let leader = sim.groups().of_entity(first).unwrap().leader;
+    let follower = if leader == first { second } else { first };
+    let lead = sim.units.get_mut(leader).unwrap();
+    lead.pos = Vec3::ZERO;
+    lead.target = Some(v(100, 0));
+    lead.speed = Fixed::from_int(7);
+    let follow = sim.units.get_mut(follower).unwrap();
+    follow.pos = Vec3::ZERO;
+    follow.target = Some(Vec3::from_f32([10.0, 100.0, 0.0]));
+    let authority = sim.group_rules().leader_slowdown;
+    assert_eq!(sim.group_pace_caps(&[]), [(leader, PaceCap::A1LeaderThrottle(authority))]);
+
+    sim.units.get_mut(follower).unwrap().target = Some(Vec3::from_f32([0.0, 100.0, 0.0]));
+    let mut expected = [(leader, PaceCap::A1LeaderThrottle(authority)), (follower, PaceCap::A1FollowerSpeed(Fixed::from_int(7)))];
+    expected.sort_by_key(|(id, _)| *id);
+    assert_eq!(sim.group_pace_caps(&[]), expected);
 }

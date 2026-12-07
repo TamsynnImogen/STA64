@@ -291,6 +291,46 @@ fn nebula_regeneration_waits_for_an_empty_shield_pool_hold() {
 }
 
 #[test]
+fn sensor_nebula_uses_damaged_scan_and_preserves_the_one_second_hold_across_saves() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let source = content_in(false, Some(profile));
+        let mut builder = ContentDb::builder().profile(profile).features(source.features().clone());
+        for weapon in source.weapons() { builder = builder.weapon(weapon.clone()); }
+        for unit in source.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_cruiser" {
+                unit.stats.damaged_scan = Some(Fixed::from_int(100));
+            }
+            builder = builder.unit(unit);
+        }
+        let db = Arc::new(builder.unit(nebula("sensor_haze", "disableSensors = 1")).build().unwrap());
+        let mut sim = sim_with(vec![neb("sensor_haze", v(1000, 1000), 120)], db.clone());
+        let ship = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+        let target = put(&mut sim, "fx_frigate", 2, v(1500, 1300));
+        let sees_target = |sim: &Sim| sim.view().visible_to(PlayerId(1)).into_iter().any(|unit| unit.id == target);
+        assert!(sees_target(&sim));
+        sim.step(&[]);
+        assert_eq!(sim.view().sensor_range_overrides, [(ship, Fixed::from_int(100))]);
+        assert!(!sees_target(&sim));
+        assert!(!sim.subsystem_state(ship, Subsystem::Sensors).unwrap().0);
+
+        let depart = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(
+            crate::command::Edit::Position(ship, v(1000, 1300)),
+        ) };
+        sim.step(&[depart]);
+        assert!(!sees_target(&sim));
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        run(&mut loaded, TICK_HZ - 3);
+        assert!(!sees_target(&loaded));
+        assert_eq!(loaded.view().sensor_range_overrides, [(ship, Fixed::from_int(100))]);
+        loaded.step(&[]);
+        assert!(sees_target(&loaded));
+        assert!(loaded.view().sensor_range_overrides.is_empty());
+        assert!(loaded.subsystem_state(ship, Subsystem::Sensors).unwrap().0);
+    }
+}
+
+#[test]
 fn weapons_hold_fire_inside() {
     let fired = |regions: Vec<Region>| {
         let mut s = sim(regions);

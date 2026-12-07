@@ -171,3 +171,70 @@ fn damage_run_digest_is_pinned() {
     assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0xd6ad_d7d8_86e1_d03d);
     assert_eq!(sim.digest(), 0xb22e_2e8e_bc35_a2e7);
 }
+
+#[test]
+fn a2fo_damage_permissions_and_target_multipliers_use_the_live_shield_pool() {
+    use sta_content::def::WeaponDamageControls;
+    use sta_content::{ContentDb, DefRef, Hardpoint, Lookup, Profile, ShieldDef, UnitDef, WeaponDef, WeaponKind};
+
+    let points = Fixed::from_int;
+    for profile in [Profile::Native, Profile::Sta2Classic] {
+        for (can_shield, can_hull, shield_scale, first, second) in [
+            (true, true, 2, (30, 10), (0, 40)),
+            (true, false, 2, (30, 0), (0, 0)),
+            (false, true, 2, (0, 0), (0, 40)),
+            (false, false, 2, (0, 0), (0, 0)),
+            (true, true, 0, (0, 0), (0, 40)),
+        ] {
+            let mut beam = WeaponDef::new("beam", "phaser", WeaponKind::Beam);
+            beam.damage = points(20);
+            beam.range = points(700);
+            beam.refire = 30;
+            let ship = UnitDef { hull: points(200), crew: points(30), sensor: points(800),
+                hardpoints: vec![Hardpoint { weapon: DefRef::new("beam"), node: "hp01".into(), arc: None }],
+                ..UnitDef::new("shooter", "craft") };
+            let target = UnitDef { hull: points(200), crew: points(30), shields: ShieldDef { max: points(30), ..ShieldDef::default() },
+                ..UnitDef::new("target", "craft") };
+            let build = |weapon: WeaponDef| Arc::new(ContentDb::builder().profile(profile).unit(ship.clone())
+                .unit(target.clone()).weapon(weapon).build().unwrap());
+            let old_db = build(beam.clone());
+            beam.damage_controls = Some(Box::new(WeaponDamageControls {
+                can_damage_shields: can_shield,
+                can_damage_hull: can_hull,
+                shield: Lookup { base: points(4), rows: [("TARGET.odf".into(), points(shield_scale))].into() },
+                hull: Lookup { base: points(3), rows: [("TARGET.odf".into(), points(2))].into() },
+            }));
+            let db = build(beam);
+            let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: String::new(), control: Control::Idle };
+            let setup = GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+                players: vec![seat(1), seat(2)], options: GameOptions::default() };
+            let spawn = |sim: &mut Sim, odf, p, z| {
+                sim.spawn_def(db.key(odf).unwrap(), PlayerId(p), Vec3 { z: points(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap()
+            };
+            let mut old = Sim::from_setup(&GameSetup { content: old_db.clone(), ..setup.clone() });
+            let old_bytes = old.snapshot();
+            old = Sim::from_snapshot(&old_bytes, Some(db.clone())).unwrap();
+            assert_eq!(old.content.as_ref().unwrap().hash(), old_db.hash());
+            let mut sim = Sim::from_setup(&setup);
+            let shooter = spawn(&mut sim, "shooter", 1, 0);
+            let target = spawn(&mut sim, "target", 2, 250);
+            let fire = Command { player: PlayerId(1), seq: 0,
+                kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+            let mut hits = Vec::new();
+            for tick in 0..180 {
+                let commands = if tick == 0 { std::slice::from_ref(&fire) } else { &[] };
+                for event in sim.step(commands).events {
+                    if let SimEvent::Hit { target: id, shield, hull, .. } = event && id == target {
+                        hits.push((shield, hull));
+                    }
+                }
+                if hits.len() == 1 {
+                    sim.units.get_mut(target).unwrap().shields.now.fill(Fixed::ZERO);
+                }
+                if hits.len() >= 2 { break }
+            }
+            let expected = [first, second].map(|(s, h)| (points(s), points(h)));
+            assert_eq!(hits, expected, "{profile:?}, permissions {can_shield}/{can_hull}, shield scale {shield_scale}");
+        }
+    }
+}

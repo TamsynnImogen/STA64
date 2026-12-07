@@ -165,6 +165,57 @@ fn station_evolution_has_a_site_and_stop_cancels_the_cocoon() {
     assert!(sim.view().units.iter().any(|u| u.def == key(&sim, "fx_evolved_station") && u.pos == at));
 }
 
+#[test]
+fn facing_changes_placement_and_survives_pending_and_completed_saves() {
+    let mut rig = UnitDef::new("rotation_rig", "constructionrig");
+    rig.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    rig.hull = Fixed::from_int(100);
+    let mut yard = UnitDef::new("rotation_yard", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.build.ticks = 8;
+    yard.radius = Fixed::from_int(130);
+    yard.scale = Fixed::ONE;
+    yard.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+        min: Vec3::from_f32([-10.0, -5.0, -50.0]),
+        max: Vec3::from_f32([20.0, 5.0, 120.0]),
+    });
+    yard.raw = Arc::new(sta_odf::resolve("rotation_fixture.odf", &mut |_| Some("eastBuffer = 15".into())).unwrap());
+    let legacy = ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .unit(rig).unit(yard).build().unwrap();
+    let db = Arc::new(legacy.clone().with_rules(legacy.rules().clone().with_a2fo_station_rotation(true)));
+    assert_ne!(db.hash(), legacy.hash());
+    assert!(!db.with_legacy_feature_rules(legacy.hash()).unwrap().rules().a2fo_station_rotation());
+
+    let mut sim = game_with_content(db.clone());
+    let builder = spawn(&mut sim, "rotation_rig", v(300, 300));
+    let what = key(&sim, "rotation_yard");
+    let at = v(1_300, 1_000);
+    sim.bounds = Some((v(0, 0), v(2_000, 1_050)));
+    assert!(!build(&mut sim, builder, "rotation_yard", Some(at)), "the long north side crosses the edge");
+    let rotated = Order::BuildFacing { builder, what, at, turns: 1 };
+    let output = sim.step(&[cmd(P0, 8, CommandKind::Order(rotated))]);
+    assert!(!output.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+    assert_eq!(sim.production_view()[0].site.as_ref().unwrap().heading, (Fixed::ONE, Fixed::ZERO));
+    let footprint = site::placement_bounds(&db, what, at, (Fixed::ONE, Fixed::ZERO));
+    assert_eq!(footprint.min, (Fixed::from_int(1_250), Fixed::from_int(965)));
+    assert_eq!(footprint.max, (Fixed::from_int(1_420), Fixed::from_int(1_010)));
+
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    assert_eq!(loaded.production.rotation_rows(), [(builder, 1)]);
+    for _ in 0..1_200 {
+        sim.step(&[]);
+        loaded.step(&[]);
+        if sim.units.iter().any(|unit| unit.def == what && !unit.is_unfinished()) {
+            break;
+        }
+    }
+    assert_eq!(loaded.snapshot(), sim.snapshot());
+    let yard = loaded.units.iter().find(|unit| unit.def == what && !unit.is_unfinished()).expect("yard finished");
+    assert_eq!(yard.heading, (Fixed::ONE, Fixed::ZERO));
+    assert!(loaded.obstacles().iter().any(|obstacle| obstacle.source == Some(yard.id) &&
+        matches!(obstacle.solid, crate::spatial::Solid::Box { min, max } if (min.x, min.z) == footprint.min && (max.x, max.z) == footprint.max)));
+}
+
 fn cmd(player: PlayerId, seq: u32, kind: CommandKind) -> Command {
     Command { player, seq, kind }
 }

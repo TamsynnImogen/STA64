@@ -798,6 +798,23 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
     Transform::IDENTITY.looking_to(z, y).rotation
 }
 
+pub(super) fn a1_flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
+    let (sin, cos) = pitch.sin_cos();
+    Transform::IDENTITY.looking_to(Vec3::new(heading[0] * cos, sin, -heading[1] * cos), Vec3::Y).rotation
+        * Quat::from_rotation_z(bank)
+}
+
+pub(super) fn interpolated_a1_attitude(link: &SimLink, id: EntityId, alpha: f32) -> Option<[f32; 2]> {
+    let old = link.prev().appearance.a1_attitude(id);
+    let new = link.curr().appearance.a1_attitude(id);
+    if old.is_none() && new.is_none() {
+        return None;
+    }
+    let [p0, b0] = old.unwrap_or_default().map(|angle| angle.to_f32());
+    let [p1, b1] = new.unwrap_or_default().map(|angle| angle.to_f32());
+    Some([p0 + (p1 - p0) * alpha, b0 + (b1 - b0) * alpha])
+}
+
 /// Place each unit between its last two ticks.
 pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut scaled: Local<HashSet<Entity>>, mut q: Query<(Entity, &SimEntity, &mut Transform)>) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
@@ -816,19 +833,22 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
+                if pose.is_none() && let Some(attitude) = interpolated_a1_attitude(&link, u.0, alpha) {
+                    return a1_flight_rotation(h, attitude);
+                }
                 let level = (1.0 - pitch * pitch).max(0.0).sqrt();
                 Transform::IDENTITY.looking_to(Vec3::new(h[0] * level, pitch, -h[1] * level), Vec3::Y).rotation
             },
             research_rotation,
         );
-        // Only units with a wormhole row are scaled here, and set back once the row is gone
-        // (several ticks may pass between two frames, so the last view cannot say which those were).
-        let scale = match pose {
-            Some((_, scale)) => {
-                scaled.insert(e);
-                Some(scale)
-            }
-            None => scaled.remove(&e).then_some(Vec3::ONE),
+        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| Vec3::splat(scale.to_f32()));
+        // Reset our overrides after their view rows disappear, even when
+        // several simulation ticks have passed between rendered frames.
+        let scale = if pose.is_some() || model_scale.is_some() {
+            scaled.insert(e);
+            Some(pose.map_or(Vec3::ONE, |(_, scale)| scale) * model_scale.unwrap_or(Vec3::ONE))
+        } else {
+            scaled.remove(&e).then_some(Vec3::ONE)
         };
         if let Some(scale) = scale
             && tf.scale != scale
@@ -1165,6 +1185,25 @@ mod view_tests {
 
     fn view(tick: u64, units: Vec<UnitView>, visibility: Vec<(PlayerId, Vec<EntityId>)>) -> WorldView {
         WorldView { tick, units, visibility, ..WorldView::default() }
+    }
+
+    #[test]
+    fn a_temporary_model_scale_is_drawn_and_then_cleared() {
+        let mut scaled = view(0, vec![unit(1, 0, 100, UnitFlags::default())], Vec::new());
+        let id = EntityId(1);
+        scaled.appearance.model_scales.push((id, Fixed::from_f64(0.3)));
+        let ordinary = view(1, scaled.units.clone(), Vec::new());
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Views(vec![scaled, ordinary.clone()], 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.0 }, 0))
+            .add_systems(Update, place);
+        let entity = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY)).id();
+        app.update();
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().scale, Vec3::splat(0.3));
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(ordinary));
+        app.update();
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().scale, Vec3::ONE);
     }
 
     /// #1552: an idle Armada I gate is drawn at its closed scale and grows with its row; a craft

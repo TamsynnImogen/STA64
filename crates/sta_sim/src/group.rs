@@ -11,10 +11,9 @@
 //! - **Clustering (G1).** In ascending [`EntityId`] order, each craft joins
 //!   the nearest existing cluster of the same formation whose centroid is
 //!   within [`GroupRules::cluster_radius`](sta_content::GroupRules::cluster_radius)
-//!   (1200, executable constant), else starts a new cluster. When an order
-//!   splits into multiple clusters, their destinations are placed side by side
-//!   across the mean bearing from the ordered craft to the target, spaced by
-//!   `FORMATION_SPACING * ceil(sqrt(n))`.
+//!   (1200 in the Armada II family, 800 in 3D in Armada I), else starts a new
+//!   cluster. A split places the groups across the mean bearing at intervals
+//!   of `FORMATION_SPACING * ceil(sqrt(n))`. Armada I starts at the clicked point.
 //! - **Formations and slot assignment (G3).** When the content ships formation
 //!   files (`!db.formations().is_empty()`), slots are taken in file order from
 //!   the chosen formation (or [`BuiltIn::Sheet`] if no `.frm` matches). The
@@ -427,7 +426,7 @@ impl Groups {
         &mut self,
         id: EntityId,
         units: &Entities,
-        is_a1: bool,
+        db: Option<&ContentDb>,
     ) -> Option<(EntityId, Vec3)> {
         let pos = self.groups.iter().position(|g| g.contains(id))?;
         let g = &mut self.groups[pos];
@@ -440,14 +439,15 @@ impl Groups {
         }
         let mut takeover = None;
         if g.leader == id {
-            if is_a1 {
-                a1::elect_a1_leader(g, units);
+            let armada_one = db.filter(|d| d.profile() == Profile::Sta1Classic);
+            if let Some(db) = armada_one {
+                a1::elect_a1_leader(g, units, db);
             } else {
                 g.elect_leader();
             }
             if g.mode == MoveMode::Formation {
                 let leader_pos = units.get(g.leader).map_or(g.destination, |u| u.pos);
-                takeover = Some((g.leader, leader_destination_target(g, leader_pos, is_a1)));
+                takeover = Some((g.leader, leader_destination_target(g, leader_pos, armada_one.is_some())));
             }
         }
         g.recompute_pace(units);
@@ -782,7 +782,7 @@ impl Cluster {
 /// Group `ids` (ascending, all present) into clusters by same formation and
 /// nearest centroid within `cluster_radius` (ADR 0011 G1; evidence: read from
 /// the executable, static, not measured).
-fn build_clusters(sim: &Sim, ids: &[EntityId], cluster_radius: Fixed) -> Vec<Cluster> {
+fn build_clusters(sim: &Sim, ids: &[EntityId], cluster_radius: Fixed, is_a1: bool) -> Vec<Cluster> {
     let r = cluster_radius.to_bits().max(0) as u128;
     let r_sq = r.saturating_mul(r);
     let mut clusters: Vec<Cluster> = Vec::new();
@@ -794,8 +794,10 @@ fn build_clusters(sim: &Sim, ids: &[EntityId], cluster_radius: Fixed) -> Vec<Clu
             .enumerate()
             .filter(|(_, c)| c.formation == form)
             .filter_map(|(idx, c)| {
-                let d_sq = dist_sq_xz(pos, c.centroid());
-                (d_sq <= r_sq).then_some((d_sq, idx))
+                let centroid = c.centroid();
+                let distance = if is_a1 { a1::dist_sq_xyz(pos, centroid) } else { dist_sq_xz(pos, centroid) };
+                let near = if is_a1 { distance < r_sq } else { distance <= r_sq };
+                near.then_some((distance, idx))
             })
             .min();
         if let Some((_, idx)) = best {
@@ -1061,8 +1063,7 @@ impl Sim {
     /// Remove `id` from its group, and if a new leader takes over a formation
     /// group, give it the stored destination (G9).
     pub(crate) fn leave_group(&mut self, id: EntityId) {
-        let is_a1 = a1::is_a1_profile(self.content.as_deref());
-        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units, is_a1)
+        if let Some((new_leader, dest)) = self.groups.leave(id, &self.units, self.content.as_deref())
             && formation_move::is_formation_move_profile(self.content.as_deref())
             && let Some(u) = self.units.get_mut(new_leader)
         {
@@ -1130,8 +1131,12 @@ impl Sim {
             );
         }
 
-        let clusters = build_clusters(self, ids, rules.cluster_radius);
-        let dests = cluster_destinations(&clusters, to, rules.formation_spacing);
+        let clusters = build_clusters(self, ids, rules.cluster_radius, is_a1);
+        let dests = if is_a1 {
+            a1::cluster_destinations(self, &clusters, ids, to, rules.formation_spacing)
+        } else {
+            cluster_destinations(&clusters, to, rules.formation_spacing)
+        };
 
         let mut targets: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(ids.len());
         for (cluster, cluster_dest) in clusters.into_iter().zip(dests) {
@@ -1172,7 +1177,7 @@ impl Sim {
                 (GroupFormation::Fallback(FORM_NONE), members, leader)
             } else if is_a1 {
                 let (members, leader) =
-                    a1::assign_a1_slots(self, &cluster.members, centroid, rules.formation_spacing);
+                    a1::assign_a1_slots(self, &cluster.members, rules.formation_spacing);
                 (GroupFormation::Fallback(FORM_NONE), members, leader)
             } else if has_formations && !explicit_sim02 {
                 let db = self.content.as_deref().expect("checked above");
@@ -1367,7 +1372,7 @@ impl Sim {
             return;
         }
         let units: &[EntityId] = match order {
-            Order::GiftUnits { .. } | Order::GiftResource { .. } => return,
+            Order::GiftUnits { .. } | Order::GiftResource { .. } | Order::SetDiplomacy { .. } | Order::SetAlliedVictory(_) => return,
             // Handled by `plan_group_move` before targets are written.
             Order::Move { .. } | Order::MoveWarp { .. } => return,
             // Non-movement toggles, formation preference, and station-only orders
@@ -1378,6 +1383,8 @@ impl Sim {
             | Order::Autonomy { .. }
             | Order::Rally { .. }
             | Order::Recrew { .. }
+            | Order::TransportHero { .. }
+            | Order::A1SpecialAttack { .. }
             | Order::Alert { .. }
             | Order::AttackMode { .. }
             | Order::RecycleResources { .. }
@@ -1387,6 +1394,7 @@ impl Sim {
             Order::Stop { units }
             | Order::StandDown { units }
             | Order::Attack { units, .. }
+            | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }
             | Order::Patrol { units, .. }
             | Order::SearchAndDestroy { units }
@@ -1401,7 +1409,7 @@ impl Sim {
             | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
-            Order::Build { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
         for &id in units {
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
@@ -1420,7 +1428,7 @@ impl Sim {
             return;
         }
         let rules = self.group_rules();
-        let is_a1 = a1::is_a1_profile(self.content.as_deref());
+        let armada_one = self.content.as_deref().filter(|db| db.profile() == Profile::Sta1Classic);
         let formation_profile = formation_move::is_formation_move_profile(self.content.as_deref());
         let mut i = 0;
         while i < self.groups.groups.len() {
@@ -1469,8 +1477,8 @@ impl Sim {
                         let g = &mut self.groups.groups[i];
                         let mut takeover = None;
                         if !g.contains(g.leader) {
-                            if is_a1 {
-                                a1::elect_a1_leader(g, &self.units);
+                            if let Some(db) = armada_one {
+                                a1::elect_a1_leader(g, &self.units, db);
                             } else {
                                 g.elect_leader();
                             }
@@ -1479,7 +1487,7 @@ impl Sim {
                                     self.units.get(g.leader).map_or(g.destination, |u| u.pos);
                                 takeover = Some((
                                     g.leader,
-                                    leader_destination_target(g, leader_pos, is_a1),
+                                    leader_destination_target(g, leader_pos, armada_one.is_some()),
                                 ));
                             }
                         }

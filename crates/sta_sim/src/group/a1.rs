@@ -1,16 +1,15 @@
 //! Armada I group movement rules (SIM-80, ADR 0011 G2, G3, G6, G7, G8).
 //!
-//! Evidence: read from the executable, static, partly inferred (which member
-//! leads), not measured (TOOL-27); G6 stuck-follower fallback applies as
-//! STA64's own.
+//! Evidence: read from the executable, static. The G6 stuck-follower
+//! fallback is STA64's own.
 
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::command::MoveMode;
-use crate::group::formation_move::flat_dist_xz;
-use crate::group::{FollowerState, Group, Member, ceil_sqrt, dist_sq_xz};
+use crate::group::pace::PaceCap;
+use crate::group::{Cluster, FollowerState, Group, Member, ceil_sqrt, dist_sq_xz};
 use crate::world::Entities;
 
 /// Whether `db` selects the Armada I classic profile.
@@ -18,51 +17,64 @@ pub(crate) fn is_a1_profile(db: Option<&ContentDb>) -> bool {
     db.is_some_and(|d| d.profile() == Profile::Sta1Classic)
 }
 
-/// Assign Armada I square-grid slots (`ceil(sqrt(n))` cells a side,
-/// `FORMATION_SPACING` apart, aligned to the map axes, each cell to the
-/// nearest remaining craft) and elect the slowest member as leader (G2, G3, G8).
-pub(crate) fn assign_a1_slots(
-    sim: &Sim,
-    member_ids: &[EntityId],
-    centroid: Vec3,
-    spacing: Fixed,
-) -> (Vec<Member>, EntityId) {
+pub(super) fn dist_sq_xyz(a: Vec3, b: Vec3) -> u128 {
+    let dy = u128::from(a.y.to_bits().abs_diff(b.y.to_bits()));
+    dist_sq_xz(a, b).saturating_add(dy * dy)
+}
+
+/// Armada I places the first cluster at the click. Later clusters advance to
+/// the right of the mean bearing by the previous cluster's grid width.
+pub(super) fn cluster_destinations(sim: &Sim, clusters: &[Cluster], ids: &[EntityId], to: Vec3, spacing: Fixed) -> Vec<Vec3> {
+    let mut next = Vec3 { y: flight_middle(sim), ..to };
+    let mean = ids.iter().filter_map(|&id| sim.unit(id))
+        .map(|u| crate::kinematics::atan2(to.z - u.pos.z, to.x - u.pos.x))
+        .fold(Fixed::ZERO, |sum, angle| sum + angle) / Fixed::from_int(ids.len() as i32);
+    let (cos, sin) = crate::kinematics::rotate_by((Fixed::ONE, Fixed::ZERO), mean);
+    clusters.iter().map(|cluster| {
+        let here = next;
+        let width = spacing * Fixed::from_int(ceil_sqrt(cluster.members.len()));
+        next.x = next.x + sin * width;
+        next.z = next.z - cos * width;
+        here
+    }).collect()
+}
+
+fn flight_middle(sim: &Sim) -> Fixed {
+    let area = sim.content.as_deref().map_or_else(sta_content::A1CombatArea::default, |db| db.rules().a1_combat_area());
+    (area.floor + area.ceiling) / Fixed::from_int(2)
+}
+
+/// Place the square grid at the group's minimum X and Z to pick the nearest
+/// remaining craft in 3D. The clicked cell is `side / 2` along each axis
+/// (read from the executable, static).
+pub(super) fn assign_a1_slots(sim: &Sim, member_ids: &[EntityId], spacing: Fixed) -> (Vec<Member>, EntityId) {
     let n = member_ids.len();
     let side = ceil_sqrt(n).max(1) as usize;
-    let two = Fixed::from_int(2);
-    let half_side = Fixed::from_int(side as i32 - 1) / two;
+    let middle = Fixed::from_int((side / 2) as i32);
 
-    let mut remaining: Vec<(EntityId, Vec3, Fixed)> = member_ids
+    let mut remaining: Vec<(EntityId, Vec3)> = member_ids
         .iter()
-        .map(|&id| {
-            let (pos, spd) = sim
-                .unit(id)
-                .map_or((Vec3::ZERO, Fixed::ZERO), |u| (u.pos, u.stats.max_speed));
-            (id, pos, spd)
-        })
+        .map(|&id| (id, sim.unit(id).map_or(Vec3::ZERO, |u| u.pos)))
         .collect();
+    let min_x = remaining.iter().map(|&(_, pos)| pos.x).min().unwrap_or_default();
+    let min_z = remaining.iter().map(|&(_, pos)| pos.z).min().unwrap_or_default();
+    let y = flight_middle(sim);
 
     let mut assigned = Vec::with_capacity(n);
     for idx in 0..n {
         let row = idx / side;
         let col = idx % side;
-        let offset = Vec3 {
-            x: (Fixed::from_int(col as i32) - half_side) * spacing,
-            y: Fixed::ZERO,
-            z: (half_side - Fixed::from_int(row as i32)) * spacing,
-        };
-        let cell_world = Vec3 {
-            x: centroid.x + offset.x,
-            y: centroid.y + offset.y,
-            z: centroid.z + offset.z,
-        };
+        let x = Fixed::from_int(col as i32);
+        let z = Fixed::from_int((side - row - 1) as i32);
+        let offset = Vec3 { x: (x - middle) * spacing, y: Fixed::ZERO, z: (z - middle) * spacing };
+        let cell_world = Vec3 { x: min_x + x * spacing, y, z: min_z + z * spacing };
         let pick = remaining
             .iter()
             .enumerate()
-            .min_by_key(|(_, (id, pos, _))| (dist_sq_xz(*pos, cell_world), *id))
+            .min_by_key(|(_, (id, pos))| (dist_sq_xyz(*pos, cell_world), *id))
             .map(|(i, _)| i)
             .expect("remaining is non-empty");
-        let (entity, _, _) = remaining.remove(pick);
+        let (entity, _) = remaining.remove(pick);
         assigned.push(Member {
             entity,
             slot: idx as u16,
@@ -72,31 +84,27 @@ pub(crate) fn assign_a1_slots(
         });
     }
 
-    // G2 (Armada I, partly inferred): the slowest member leads (tie-break: EntityId).
-    let leader = assigned
-        .iter()
-        .min_by_key(|m| {
-            let spd = sim
-                .unit(m.entity)
-                .map_or(Fixed::ZERO, |u| u.stats.max_speed);
-            (spd, m.entity)
-        })
-        .expect("cluster has at least one member")
-        .entity;
+    let leader = choose_leader(&assigned, &sim.units, sim.content.as_deref())
+        .expect("cluster has at least one member");
     assigned.sort_by_key(|m| m.entity);
     (assigned, leader)
 }
 
-/// Re-elect the slowest remaining member as leader on leader loss under
-/// Armada I (G2, G9).
-pub(crate) fn elect_a1_leader(g: &mut Group, units: &Entities) {
-    if let Some(best) = g.members.iter().min_by_key(|m| {
-        let spd = units
-            .get(m.entity)
-            .map_or(Fixed::ZERO, |u| u.stats.max_speed);
-        (spd, m.entity)
-    }) {
-        g.leader = best.entity;
+/// The lowest class warp speed leads. Transient speed changes leave this
+/// ordering intact (read from the executable, static).
+fn choose_leader(members: &[Member], units: &Entities, db: Option<&ContentDb>) -> Option<EntityId> {
+    members.iter().min_by_key(|m| {
+        let speed = units.get(m.entity)
+            .and_then(|u| db.and_then(|db| db.unit(u.def)))
+            .map_or(Fixed::ZERO, |d| d.movement.warp_speed);
+        (speed, m.entity)
+    }).map(|m| m.entity)
+}
+
+/// Re-elect a leader from the surviving members of an Armada I group.
+pub(super) fn elect_a1_leader(g: &mut Group, units: &Entities, db: &ContentDb) {
+    if let Some(best) = choose_leader(&g.members, units, Some(db)) {
+        g.leader = best;
     }
     let leader = g.leader;
     if let Some(m) = g.members.iter_mut().find(|m| m.entity == leader) {
@@ -106,20 +114,13 @@ pub(crate) fn elect_a1_leader(g: &mut Group, units: &Entities) {
 
 impl Sim {
     /// Armada I pace caps (ADR 0011 G7):
-    /// - Leader's speed × `FORMATION_LEADER_SLOWDOWN` only while a follower is
-    ///   in a formation move (`MoveMode::Formation` with > 1 member).
-    /// - A follower nearer its target than the leader is to its aim point is
-    ///   capped at the leader's speed; otherwise uncapped.
-    /// - In `MoveMode::Group`, neither leader nor followers are capped.
-    pub(crate) fn a1_group_pace_caps(
-        &self,
-        nebula_caps: &[(EntityId, (Fixed, Fixed))],
-    ) -> Vec<(EntityId, crate::group::pace::PaceCap)> {
-        if self.groups.is_empty() {
-            return Vec::new();
-        }
-        let rules = self.group_rules();
-        let slowdown = rules.leader_slowdown.max(Fixed::ZERO);
+    /// The leader's throttle authority is multiplied by `FORMATION_LEADER_SLOWDOWN`.
+    /// A follower at least as close to its current aim point in XYZ as the leader
+    /// is to its aim point takes the leader's current speed as a ceiling.
+    pub(super) fn a1_group_pace_caps(&self, nebula_caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, PaceCap)> {
+        let slowdown = self.group_rules().leader_slowdown;
+        let legacy = self.content.as_deref().is_some_and(|db| db.rules().legacy_a1_movement());
+        let distance = if legacy { dist_sq_xz } else { dist_sq_xyz };
         let mut out = Vec::new();
 
         for g in &self.groups.groups {
@@ -129,15 +130,17 @@ impl Sim {
             let Some(leader_u) = self.units.get(g.leader) else {
                 continue;
             };
-            let leader_cap = (leader_u.stats.max_speed * slowdown).max(Fixed::ZERO);
-            let leader_neb = nebula_caps
-                .binary_search_by_key(&g.leader, |c| c.0)
-                .ok()
-                .map_or(Fixed::from_bits(i64::MAX), |i| nebula_caps[i].1.0);
-            let leader_speed = leader_u.stats.max_speed.min(leader_neb).min(leader_cap);
-            out.push((g.leader, crate::group::pace::PaceCap { impulse: Some(leader_cap), warp: None }));
+            let leader_speed = if legacy {
+                let impulse = leader_u.stats.max_speed * slowdown;
+                out.push((g.leader, PaceCap::MaxSpeeds { impulse: Some(impulse), warp: None }));
+                let nebula = nebula_caps.binary_search_by_key(&g.leader, |c| c.0).ok().map_or(impulse, |i| nebula_caps[i].1.0);
+                leader_u.stats.max_speed.min(impulse).min(nebula)
+            } else {
+                out.push((g.leader, PaceCap::A1LeaderThrottle(slowdown)));
+                leader_u.speed
+            };
 
-            let leader_dist = flat_dist_xz(leader_u.pos, leader_u.target.unwrap_or(leader_u.pos));
+            let leader_dist = distance(leader_u.pos, leader_u.target.unwrap_or(leader_u.pos));
             for m in &g.members {
                 if m.entity == g.leader || m.state.solo_target.is_some() {
                     continue;
@@ -145,9 +148,11 @@ impl Sim {
                 let Some(u) = self.units.get(m.entity) else {
                     continue;
                 };
-                let follower_dist = flat_dist_xz(u.pos, u.target.unwrap_or(u.pos));
-                if follower_dist < leader_dist {
-                    out.push((m.entity, crate::group::pace::PaceCap { impulse: Some(leader_speed), warp: None }));
+                let follower_dist = distance(u.pos, u.target.unwrap_or(u.pos));
+                if legacy && follower_dist < leader_dist {
+                    out.push((m.entity, PaceCap::MaxSpeeds { impulse: Some(leader_speed), warp: None }));
+                } else if !legacy && follower_dist <= leader_dist {
+                    out.push((m.entity, PaceCap::A1FollowerSpeed(leader_speed)));
                 }
             }
         }

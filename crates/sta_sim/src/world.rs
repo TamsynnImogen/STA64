@@ -187,6 +187,7 @@ pub struct Entity {
     pub speed: Fixed,
     /// Current turn rate, radians per second; positive turns from +X toward +Z.
     pub omega: Fixed,
+    pub(crate) a1_flight: Option<crate::kinematics::a1::flight::Flight>,
     /// Where it is moving to.
     pub target: Option<Vec3>,
     /// Copied from the definition at spawn, so movement never looks it up.
@@ -231,6 +232,7 @@ impl Entity {
             heading: unit_heading(heading),
             speed: Fixed::ZERO,
             omega: Fixed::ZERO,
+            a1_flight: None,
             target: None,
             stats,
             hull: [Fixed::ZERO; 2],
@@ -337,6 +339,9 @@ impl Entity {
             self.omega,
         ] {
             h.fixed(f);
+        }
+        if let Some(flight) = self.a1_flight {
+            flight.hash_into(h);
         }
         match self.target {
             Some(t) => {

@@ -69,7 +69,13 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         }
         Ok(Value::Nil)
     })?)?;
-    table.set("SetPerceivedTeam", super::alias(lua, env, a2, "SetPerceivedTeam")?)?;
+    table.set("SetPerceivedTeam", def(lua, env, "SetPerceivedTeam", &["hi"], |_, e, _, a| {
+        if let Some(unit) = e.ordered("SetPerceivedTeam", a[0].id())? {
+            let to = e.team("SetPerceivedTeam", a[1].int())?;
+            e.edit("SetPerceivedTeam", Edit::PerceivedTeam(unit.id, to))?;
+        }
+        Ok(Value::Nil)
+    })?)?;
 
     table.set("SetRelation", def(lua, env, "SetRelation", &["iii"], |_, e, _, a| {
         let (from, to) = (e.team("SetRelation", a[0].int())?, e.team("SetRelation", a[1].int())?);

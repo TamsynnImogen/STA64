@@ -82,7 +82,8 @@ use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
 
-pub use params::Params;
+pub use params::{Params, SupportGoals};
+pub use a1_goals::ArmyGoals;
 
 /// Registry name of the skirmish AI.
 pub const SKIRMISH: &str = "skirmish";
@@ -195,7 +196,12 @@ impl SkirmishConfig {
     fn for_instant_action(setup: &GameSetup, player: PlayerId) -> Option<Self> {
         let mut cfg = Self::from_setup(setup, player)?;
         if let Some(plan) = setup.content.instant_action_aip(&cfg.race) {
-            cfg.params = Params::from_aip(plan);
+            let mut params = Params::from_aip(plan);
+            if setup.content.profile() == sta_content::Profile::Sta1Classic {
+                // In Armada I min_resource_force is the defence assigned to moon sites.
+                params.miners = cfg.params.miners;
+            }
+            cfg.params = params;
         }
         Some(cfg)
     }
@@ -307,6 +313,8 @@ enum OrderKey {
     Move(i64, i64),
     Attack(EntityId),
     Mine(EntityId),
+    Escort(EntityId),
+    Scout,
 }
 
 /// An order sent and not yet known to have been accepted.
@@ -373,6 +381,9 @@ struct Foe {
     id: EntityId,
     pos: Vec3,
     armed: bool,
+    base: bool,
+    intrinsic_value: Fixed,
+    strength: Fixed,
 }
 
 /// The skirmish AI of one seat.
@@ -381,6 +392,8 @@ pub struct SkirmishController {
     cfg: SkirmishConfig,
     instant_action: bool,
     period: Tick,
+    strategy_epoch: Tick,
+    last_strategy_clock: Option<Tick>,
     rng: u64,
     seq: u32,
     /// Orders sent, by seq, until a rejection could no longer come.
@@ -423,6 +436,8 @@ impl SkirmishController {
             cfg,
             instant_action: false,
             period,
+            strategy_epoch: 0,
+            last_strategy_clock: None,
             rng,
             seq: 0,
             sent: BTreeMap::new(),
@@ -449,6 +464,30 @@ impl SkirmishController {
         let (lo, hi) = (self.cfg.params.min_attack.max(1), self.cfg.params.max_attack.max(1));
         self.wave_size = self.wave_size.clamp(lo, hi);
         self.next_wave = self.next_wave.clamp(lo, self.wave_size);
+    }
+
+    fn a1_strategy_period(&self) -> Option<Tick> {
+        self.cfg.params.strategy_period.filter(|&period| {
+            period > 0 && self.cfg.content.profile() == sta_content::Profile::Sta1Classic
+        })
+    }
+
+    fn a1_strategy_due(&self, clock: Tick) -> bool {
+        let Some((period, elapsed)) = self.a1_strategy_period().zip(clock.checked_sub(self.strategy_epoch)) else {
+            return false;
+        };
+        // The native cycle staggers by one-based team number (Armada I executable, static).
+        let team = u64::from(self.cfg.player.0) + 1;
+        self.last_strategy_clock != Some(clock) && (elapsed % 1_000_000) % period == team
+    }
+
+    pub(crate) fn reset_a1_strategy_cycle(&mut self, clock: Tick) -> bool {
+        if self.cfg.content.profile() != sta_content::Profile::Sta1Classic {
+            return false;
+        }
+        self.strategy_epoch = clock;
+        self.last_strategy_clock = None;
+        self.a1_strategy_period().is_some()
     }
 
     /// Number this controller's commands from `base` (clear of another sender
@@ -588,7 +627,7 @@ impl SkirmishController {
         }
     }
 
-    fn plan(&mut self, view: &WorldView, me: &PlayerView, out: &mut Vec<Command>) {
+    fn plan(&mut self, view: &WorldView, me: &PlayerView, out: &mut Vec<Command>, economy_due: bool) {
         let db = Arc::clone(&self.cfg.content);
         let seat = self.cfg.player;
         let mut own: Vec<Own> = Vec::new();
@@ -629,9 +668,17 @@ impl SkirmishController {
                 if u.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO) {
                     continue;
                 }
+                let Some(def) = db.unit(u.def) else { continue };
                 let role = role_of(&db, u.def);
-                if role != Role::Other || is_station(&db, u.def) {
-                    foes.push(Foe { id: u.id, pos: u.pos, armed: role == Role::Warship });
+                let kind = EntityKind::of_def(def);
+                if role != Role::Other || kind == EntityKind::Station
+                    || (db.profile() == sta_content::Profile::Sta1Classic && kind == EntityKind::Craft)
+                {
+                    foes.push(Foe {
+                        id: u.id, pos: u.pos, armed: role == Role::Warship, base: def.is_starbase,
+                        intrinsic_value: def.stats.intrinsic_value.unwrap_or(Fixed::from_f64(0.5)),
+                        strength: a1_goals::combat_strength(def, u.hull[1]),
+                    });
                 }
             } else if view.player(u.owner).is_none() {
                 // Neutral: a mining node, once somebody's sensors reach it.
@@ -659,9 +706,15 @@ impl SkirmishController {
             Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n }
         };
 
-        self.economy(view, me, &own, &flagged, out);
-        self.mine(view.tick, me, &own, home, out);
-        self.military(view.tick, &own, &foes, &stations, home, out);
+        if economy_due {
+            self.economy(view, me, &own, &flagged, out);
+            self.mine(view.tick, me, &own, home, out);
+        }
+        let period = self.a1_strategy_period();
+        if period.is_none() || self.a1_strategy_due(view.clock) {
+            self.military(view.tick, &own, &foes, &stations, home, out);
+            self.last_strategy_clock = period.map(|_| view.clock);
+        }
     }
 
     /// Orders for the builders: yards queue units, rigs deploy stations.
@@ -1043,10 +1096,22 @@ impl SkirmishController {
 
     /// Defence and attack waves.
     fn military(&mut self, tick: Tick, own: &[Own], foes: &[Foe], stations: &[Vec3], home: Vec3, out: &mut Vec<Command>) {
-        let ships: Vec<Own> = own.iter().filter(|o| o.role == Role::Warship).copied().collect();
+        let a1 = self.cfg.content.profile() == sta_content::Profile::Sta1Classic;
+        let a1_rules = self.cfg.params.army_goals;
+        let geography = self.cfg.map.as_ref().filter(|_| a1).map_or_else(a1_goals::Geography::default, |map| {
+            let bases = own.iter().filter(|unit| unit.finished && self.cfg.content.unit(unit.def).is_some_and(|def| def.is_starbase))
+                .map(|unit| unit.pos);
+            a1_goals::Geography::new(map.bounds, bases, foes)
+        });
+        let attack_goals = a1.then(|| a1_goals::attacks(foes, &self.cfg.nodes, &geography, a1_rules));
+        let wave_limit = attack_goals.as_ref().map_or(usize::MAX, |goals| {
+            if a1_rules.attack_enabled() { goals.len().max(1) } else { 0 }
+        });
+        self.waves.truncate(wave_limit);
+        let ships: Vec<Own> = own.iter().filter(|o| o.role == Role::Warship && (!a1 || o.finished)).copied().collect();
         let in_wave: BTreeSet<EntityId> = self.waves.iter().flat_map(|w| w.members.iter().copied()).collect();
         let free: Vec<Own> = ships.iter().filter(|s| !in_wave.contains(&s.id)).copied().collect();
-        let keep = self.cfg.params.defence.min(free.len());
+        let keep = if a1 && a1_rules.defence_limit == 0 { 0 } else { self.cfg.params.defence.min(free.len()) };
         let (guard, spare) = free.split_at(keep);
 
         // Which way is the enemy: the nearest of its starts.
@@ -1058,13 +1123,54 @@ impl SkirmishController {
         };
 
         let radius = Fixed::from_int(DEFEND_RADIUS);
-        let threatened = |f: &&Foe| dist(f.pos, home) <= radius || stations.iter().any(|&s| dist(f.pos, s) <= radius);
+        let defence = if a1 {
+            let stations: Vec<_> = own.iter().filter(|o| o.finished && is_station(&self.cfg.content, o.def))
+                .map(|station| station.pos).collect();
+            a1_goals::defend(&stations, foes, radius, &geography, a1_rules)
+        } else {
+            Vec::new()
+        };
+        let threatened = |f: &&Foe| {
+            if a1 {
+                defence.iter().any(|&station| dist(f.pos, station) <= radius)
+            } else {
+                dist(f.pos, home) <= radius || stations.iter().any(|&station| dist(f.pos, station) <= radius)
+            }
+        };
         let threats: Vec<&Foe> = foes.iter().filter(threatened).collect();
+        if threats.is_empty() && let Some(goals) = &attack_goals && !goals.is_empty() {
+            let keep = if a1_rules.defence_limit == 0 { 0 } else { self.cfg.params.defence.min(ships.len()) };
+            let (guard, spare) = ships.split_at(keep);
+            for g in guard {
+                self.go(tick, out, g.id, guard_at);
+            }
+            let support = self.assign_a1_support(tick, own, foes, spare, &geography, out);
+            let mut available: Vec<_> = spare.iter().copied().filter(|ship| !support.contains(&ship.id)).collect();
+            self.waves.clear();
+            for (index, goal) in goals.iter().enumerate() {
+                let force = goal.take_force(&mut available, &self.cfg.content, self.cfg.params.min_attack,
+                    a1_rules.distance_match_modifier);
+                if force.is_empty() {
+                    continue;
+                }
+                for ship in &force {
+                    self.engage(tick, out, ship, &goal.target(ship.pos));
+                }
+                let members = force.iter().map(|ship| ship.id).collect();
+                self.waves.push(Wave { members, goal: index });
+            }
+            for ship in available {
+                self.go(tick, out, ship.id, rally_at);
+            }
+            return;
+        }
         if threats.is_empty() {
             for g in guard {
                 self.go(tick, out, g.id, guard_at);
             }
-            for s in spare {
+            let support = self.assign_a1_support(tick, own, foes, spare, &geography, out);
+            let spare = spare.iter().filter(|ship| !support.contains(&ship.id));
+            for s in spare.clone() {
                 self.go(tick, out, s.id, rally_at);
             }
             let size = self.next_wave.min(self.cfg.params.max_attack).max(1);
@@ -1072,9 +1178,11 @@ impl SkirmishController {
             // yard would otherwise join the wave from where it stands and reach the
             // enemy alone, long after the others.
             let gathered = Fixed::from_int(RALLY_GATHERED);
-            let ready: Vec<&Own> = spare.iter().filter(|s| dist(s.pos, rally_at) <= gathered).collect();
-            if ready.len() >= size && !starts.is_empty() {
-                let members: BTreeSet<EntityId> = ready.iter().take(size).map(|s| s.id).collect();
+            let ready: Vec<&Own> = spare.filter(|s| dist(s.pos, rally_at) <= gathered).collect();
+            if self.waves.len() < wave_limit && ready.len() >= size
+                && (!starts.is_empty() || attack_goals.as_ref().is_some_and(|goals| !goals.is_empty()))
+            {
+                let members: BTreeSet<EntityId> = ready.into_iter().take(size).map(|s| s.id).collect();
                 self.waves.push(Wave { members, goal: 0 });
                 // The ceiling grows by one a wave up to the AIP's
                 // `max_attack_force`; each wave is anything from the AIP's
@@ -1091,13 +1199,16 @@ impl SkirmishController {
         }
 
         let mut waves = std::mem::take(&mut self.waves);
-        for w in &mut waves {
+        for (index, w) in waves.iter_mut().enumerate() {
             let crew: Vec<Own> = ships.iter().filter(|s| w.members.contains(&s.id)).copied().collect();
             let n = Fixed::from_int(crew.len().max(1) as i32);
             let sum = crew.iter().fold((Fixed::ZERO, Fixed::ZERO), |a, s| (a.0 + s.pos.x, a.1 + s.pos.z));
             let centre = Vec3 { x: sum.0 / n, y: Fixed::ZERO, z: sum.1 / n };
-            // Armed enemies first, then anything, nearest to the wave.
-            let target = foes.iter().min_by_key(|f| (!f.armed, dist(centre, f.pos), f.id)).copied();
+            let target = if let Some(goals) = &attack_goals {
+                goals.get(w.goal).or_else(|| goals.get(index)).map(|goal| goal.target(centre))
+            } else {
+                foes.iter().min_by_key(|f| (!f.armed, dist(centre, f.pos), f.id)).copied()
+            };
             match target {
                 Some(t) => crew.iter().for_each(|s| self.engage(tick, out, s, &t)),
                 None => {
@@ -1116,6 +1227,8 @@ impl SkirmishController {
 }
 
 mod save;
+mod a1_goals;
+mod a1_support;
 
 /// What a [`SkirmishController`] does on a call (LUA-20: a mission script can switch a seat's
 /// strategic AI off and ask for a prompt replan).
@@ -1135,14 +1248,17 @@ impl SkirmishController {
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.absorb(view.tick, events);
         let Some(me) = view.player(self.cfg.player) else { return };
-        let due = view.tick.is_multiple_of(self.period);
-        if me.eliminated || !(due || mode == Think::FullNow) {
+        let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
+        let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);
+        if me.eliminated || !(regular || strategy) {
             return;
         }
         if mode != Think::UnitsOnly {
-            self.plan(view, me, out);
+            self.plan(view, me, out, regular);
         }
-        self.point_defence(view, me, out);
+        if regular {
+            self.point_defence(view, me, out);
+        }
     }
 }
 

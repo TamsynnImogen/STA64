@@ -720,8 +720,8 @@ impl MapDef {
 
 /// Armada I (#1482): the belt the asteroid field `index` of the map (at `pos`, to be region `region`)
 /// moves along. Its class payload binds it to the first path with that label (labels compared
-/// exactly); a path that is not of the asteroid-belt type, has a speed of 0 or fewer than two points
-/// leaves the field where it is (read from the executable, static). Its place on the path is worked
+/// exactly). A path with fewer than two points or of a different type leaves the field unbound.
+/// A zero-speed path reserves its lane in the planner while the field stays in place. Its place on the path is worked
 /// out again here, as the original does at load ([`BeltPath::attach`]). Armada II and Fleet Operations
 /// never move a field whatever their paths' belt speed says (their belt-move code has no caller; read
 /// from the executable, static): their maps have no such binding here.
@@ -730,7 +730,7 @@ fn belt_of(m: &sta_bzn::Map, index: usize, pos: Vec3, paths: &mut Vec<(usize, Be
     let binding = a1.belt_bindings.get(index)?.as_ref()?;
     let (at, path) = a1.paths.iter().enumerate().find(|(_, p)| p.label == binding.label)?;
     let speed = path.asteroid_belt_speed;
-    if path.path_type != BELT_PATH_TYPE || speed == 0.0 || !speed.is_finite() || path.points.len() < 2 {
+    if path.path_type != BELT_PATH_TYPE || !speed.is_finite() || path.points.len() < 2 {
         return None;
     }
     let slot = match paths.iter().position(|(i, _)| *i == at) {
@@ -925,8 +925,8 @@ mod tests {
     }
 
     /// #1482: an Armada I asteroid field bound to an asteroid-belt path with a speed gets a belt: its place on
-    /// the path worked out at load; fields of one path share it. A path of another type, a speed of 0, an
-    /// unknown label and no binding leave a field where it is.
+    /// the path worked out at load; fields of one path share it. A zero-speed binding keeps its
+    /// path for the planner. A path of another type, an unknown label and no binding are skipped.
     #[test]
     fn an_armada_one_field_bound_to_a_belt_path_moves_on_it() {
         let db = crate::fake::db();
@@ -963,11 +963,12 @@ mod tests {
         });
         let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
         assert_eq!(c.map.regions.len(), 6);
-        assert_eq!(c.map.belt_paths.len(), 1, "the two belt fields share the first path of that label");
+        assert_eq!(c.map.belt_paths.len(), 2, "the two belt fields share the first path of that label, beside the stopped path");
         assert_eq!(c.map.belt_paths[0].speed, Fixed::from_f64(f64::from(0.1f32)));
+        assert_eq!(c.map.belt_paths[1].speed, Fixed::ZERO);
         let near = |a: Fixed, b: f64| (a.to_f32() as f64 - b).abs() < 1e-3;
         let b = &c.map.belts;
-        assert_eq!(b.iter().map(|b| (b.region, b.path)).collect::<Vec<_>>(), [(0, 0), (1, 0)]);
+        assert_eq!(b.iter().map(|b| (b.region, b.path)).collect::<Vec<_>>(), [(0, 0), (1, 0), (2, 1)]);
         assert!(near(b[0].t, 1.1) && near(b[0].offset.x, 0.0) && near(b[0].offset.z, 10.0), "{:?}", b[0]);
         assert!(near(b[1].t, 0.0) && b[1].offset == Vec3::ZERO, "{:?}", b[1]);
         // Without the Armada I body (an Armada II map) nothing moves.

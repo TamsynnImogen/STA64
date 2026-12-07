@@ -192,6 +192,8 @@ pub struct MissionConfig {
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     /// The world before the first tick, so a script's load-time finds work.
     pub view: Option<WorldView>,
+    /// Retain one-pass bridge playback when restoring a version-one mission trace.
+    pub legacy_bridge_movies: bool,
 }
 
 /// An objective's progress.
@@ -234,6 +236,7 @@ pub(crate) type MissionReader = Arc<Mutex<dyn Fn(&str) -> Option<Vec<u8>> + Send
 pub(crate) struct Ctx {
     pub seat: PlayerId,
     pub player_numbering: PlayerNumbering,
+    pub legacy_bridge_movies: bool,
     pub seed: u64,
     pub save_enabled: bool,
     pub chat_disabled: bool,
@@ -298,8 +301,6 @@ pub(crate) struct Ctx {
     pub label_gaps: label_gap::LabelGaps,
     pub ai_requests_taken: usize,
     pub playback: Playback,
-    /// The game clock tick each object last fired a weapon (`A1.InAttackMode`).
-    pub last_fired: BTreeMap<EntityId, u64>,
     /// Presentation requests a script made with a start delay (a fade's `delay`), by the view
     /// tick they are due: queued as `Edit::Present` at the first update on or after it (LUA-17).
     pub delayed: Vec<(u64, sta_sim::present::Presentation)>,
@@ -358,6 +359,7 @@ impl Ctx {
         Ctx {
             seat: cfg.seat.unwrap_or(PlayerId(0)),
             player_numbering: cfg.player_numbering,
+            legacy_bridge_movies: cfg.legacy_bridge_movies,
             seed,
             content: cfg.content,
             labels: cfg.labels,
@@ -401,7 +403,6 @@ impl Ctx {
             taint: taint::Taint::default(),
             ai_requests_taken: 0,
             playback: Playback::default(),
-            last_fired: BTreeMap::new(),
             delayed: Vec::new(),
             cine: crate::cineractive::Cineractive::default(),
             start_view: Vec::new(),

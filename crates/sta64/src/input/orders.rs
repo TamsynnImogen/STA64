@@ -40,7 +40,10 @@ pub fn order(
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    (pointer, hud): (Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>),
+    (pointer, hud, drag): (
+        Option<Res<crate::ui::hud::HudPointer>>, Option<Res<crate::ui::hud::HudState>>,
+        Option<Res<super::right_drag::OverviewDrag>>,
+    ),
     local: Option<Res<crate::render::units::LocalPlayer>>,
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
@@ -69,7 +72,8 @@ pub fn order(
         queue.0.push(CommandKind::Order(Order::Formation { units: own.clone(), kind }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation });
     }
-    if !buttons.just_pressed(MouseButton::Right) || !crate::ui::hud::map_input_free(pointer, hud) {
+    let right_click = drag.map_or_else(|| buttons.just_pressed(MouseButton::Right), |drag| drag.click(&buttons));
+    if !right_click || !crate::ui::hud::map_input_free(pointer, hud) {
         return;
     }
     let Some(AimState { cursor, ray, .. }) = aim.0 else { return };

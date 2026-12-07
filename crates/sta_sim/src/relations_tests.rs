@@ -153,6 +153,95 @@ fn rejected_edits_and_default_normalisation() {
 }
 
 #[test]
+fn armada_one_communications_apply_directional_diplomacy_and_capped_gifts() {
+    use sta_content::{ContentDb, CrewRules, Profile, Rules, UnitDef};
+    let profile = Profile::Sta1Classic;
+    let n = Fixed::from_int;
+    let rules = Rules::from_header("int cfgMaxDilithium = 100;").0.with_crew(CrewRules {
+        starting_capacity: Some(200), max_crew: Some(200), clamps_stock: true, races: Vec::new(),
+    });
+    let mut craft = UnitDef::new("test_scout", "craft");
+    craft.hull = n(500);
+    craft.crew = n(30);
+    let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+        .unit(craft).build().unwrap().with_rules(rules));
+    let [a, b] = [PlayerId(1), PlayerId(2)];
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db.clone(),
+        players: [a, b].map(|id| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control: Control::Human }).into(),
+        options: GameOptions::default(),
+    });
+    let kind = db.key("test_scout").unwrap();
+    sim.spawn_def(kind, a, at(0, 0), AHEAD).unwrap();
+    sim.spawn_def(kind, b, at(5000, 0), AHEAD).unwrap();
+    sim.economy.set_stock(a, [n(80), n(0), n(0), n(0)]);
+    sim.economy.set_stock(b, [n(90), n(0), n(0), n(0)]);
+    sim.economy.edit_team_crew(a, n(75));
+    sim.economy.edit_team_crew(b, n(140));
+    let order = |seq, order| Command { player: a, seq, kind: CommandKind::Order(order) };
+    let first = sim.step(&[
+        order(1, Order::GiftResource { to: b, slot: 0, amount: n(200) }),
+        order(2, Order::GiftResource { to: b, slot: 4, amount: n(75) }),
+        order(3, Order::SetDiplomacy { to: b, relation: Relation::Ally }),
+    ]);
+    let giver = first.view.player(a).unwrap();
+    let receiver = first.view.player(b).unwrap();
+    assert_eq!((giver.resources[0], receiver.resources[0]), (n(0), n(100)));
+    assert_eq!((giver.crew, receiver.crew), (Some(n(0)), Some(n(200))));
+    assert_eq!(giver.relations, [(b, Relation::Ally)]);
+    assert_eq!(receiver.relations, [(a, Relation::Enemy)]);
+    assert!(!sim.gift_resource(a, b, 1, n(1)));
+    assert!(!sim.set_diplomacy(a, a, Relation::Ally));
+    assert!(!fixture().sim.set_diplomacy(a, b, Relation::Ally));
+}
+
+#[test]
+fn armada_one_unit_gifts_allow_neutral_facilities_and_one_builder() {
+    use sta_content::{ContentDb, Profile, UnitDef};
+    let profile = Profile::Sta1Classic;
+    let unit = |name, class| {
+        let mut unit = UnitDef::new(name, class);
+        unit.hull = Fixed::from_int(100);
+        unit
+    };
+    let mut base = unit("base", "starbase");
+    base.is_starbase = true;
+    let db = Arc::new(ContentDb::builder().profile(profile)
+        .unit(base).unit(unit("facility", "shipyard"))
+        .unit(unit("rig", "constructionrig")).unit(unit("ship", "craft"))
+        .build().unwrap());
+    let [from, to] = [PlayerId(1), PlayerId(2)];
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db.clone(),
+        players: [from, to].map(|id| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control: Control::Human }).into(),
+        options: GameOptions::default(),
+    });
+    let mut spawn = |name, owner, x| sim.spawn_def(db.key(name).unwrap(), owner, at(x, 0), AHEAD).unwrap();
+    let base = spawn("base", from, 0);
+    let yard = spawn("facility", from, 500);
+    let rig = spawn("rig", from, 1000);
+    let other_rig = spawn("rig", from, 1500);
+    let ship = spawn("ship", from, 2000);
+    let owned_by_recipient = spawn("ship", to, 3000);
+    assert!(sim.set_diplomacy(from, to, Relation::Ally));
+    assert!(!sim.gift_units(from, to, &[ship]));
+    assert!(sim.set_diplomacy(to, from, Relation::Neutral));
+    assert!(sim.gift_units(from, to, &[other_rig, base, ship, owned_by_recipient, yard, rig, ship]));
+    for id in [yard, rig, ship] {
+        assert_eq!(sim.unit(id).unwrap().owner, to);
+        assert_eq!(sim.perceived_owner(id), Some(to));
+    }
+    for id in [base, other_rig] {
+        assert_eq!(sim.unit(id).unwrap().owner, from);
+    }
+    assert!(!sim.gift_units(from, to, &[other_rig]));
+}
+
+#[test]
 fn snapshot_round_trip_continues_identically_and_replays_deterministically() {
     let cmds = [rel(1, 2, Relation::Neutral), rel(3, 1, Relation::Ally)];
     let run = |snap_at: Option<u32>| {

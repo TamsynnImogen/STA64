@@ -39,7 +39,7 @@ pub fn ghost_site(
     builder: EntityId,
     cursor: Vec3,
 ) -> GhostSite {
-    ghost_site_with_context(db, bounds, view, what, builder, cursor, &[], &[])
+    ghost_site_with_context(db, bounds, view, what, builder, cursor, 0, &[], &[])
 }
 
 /// Includes typed map regions and live pending reservations, which are not
@@ -52,10 +52,11 @@ pub fn ghost_site_with_context(
     what: ContentKey,
     builder: EntityId,
     cursor: Vec3,
+    turns: u8,
     regions: &[sta_content::Region],
     production: &[sta_sim::production::view::ProductionView],
 ) -> GhostSite {
-    let facing = (Fixed::ZERO, Fixed::ONE);
+    let facing = site::cardinal_heading(turns);
     let pending: Vec<_> = production
         .iter()
         .filter(|row| row.builder != builder)
@@ -107,14 +108,14 @@ pub fn ghost_site_with_context(
                 sta_sim::world::EntityKind::of_def(def) != sta_sim::world::EntityKind::Projectile
             })
         })
-        .filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos));
+        .filter_map(|unit| site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading));
     let reserved = pending
         .iter()
-        .map(|site| site::unit_bounds(db, site.def, site.pos));
+        .map(|pending| site::placement_bounds(db, pending.def, pending.pos, pending.heading));
     let limits = if parent.is_some() { None } else { bounds };
     let status = site::check_bounds(
         limits,
-        site::unit_bounds(db, what, at),
+        site::placement_bounds(db, what, at, heading),
         others
             .chain(reserved)
             .chain(regions.iter().filter_map(site::region_bounds))
@@ -271,7 +272,7 @@ mod tests {
         assert_eq!((g.status, g.at), (Ok(()), v(1275, 0)));
         assert_ne!(ghost_site(&db, None, &sim.view(), what, rig, g.at).at, g.at, "a second snap moves it: the scenario");
         let feed = HudFeed { view: sim.view(), player: PlayerId(0), selected: vec![rig], content: Some(db.clone()), ..Default::default() };
-        let armed = Armed { builder: rig, what, odf: "fx_orbital".into() };
+        let armed = Armed { turns: 0, builder: rig, what, odf: "fx_orbital".into() };
         assert_eq!(site_status(&feed, None, &armed, cursor), (g.at, Ok(())));
         let (site_at, order) = build_order(&feed, None, &armed, cursor).unwrap();
         assert_eq!(site_at, g.at);
@@ -337,7 +338,7 @@ mod tests {
         spawn_at(&mut sim, &db, "fx_station", v(3000, 3000));
         fund(&mut sim);
         let feed = HudFeed { view: sim.view(), player: PlayerId(0), selected: vec![rig], content: Some(db.clone()), ..Default::default() };
-        let armed = Armed { builder: rig, what, odf: "fx_station".into() };
+        let armed = Armed { turns: 0, builder: rig, what, odf: "fx_station".into() };
         let diagonal = v(3074, 3074);
         assert_eq!(ghost_site(&db, None, &feed.view, what, rig, diagonal).status, Err(SiteError::Blocked));
         assert_eq!(build_order(&feed, None, &armed, diagonal), Err(SiteError::Blocked));
@@ -364,14 +365,14 @@ mod tests {
         assert_eq!(reserved.site.as_ref().unwrap().entity, None);
         assert!(!reserved.jobs[0].started);
         let view = sim.view();
-        assert_eq!(ghost_site_with_context(&db, None, &view, what, first, pending_at, &[], &production).status, Ok(()),
+        assert_eq!(ghost_site_with_context(&db, None, &view, what, first, pending_at, 0, &[], &production).status, Ok(()),
             "the armed rig's own reservation is omitted");
         let encroaching = v(3074, 3074);
-        assert_eq!(ghost_site_with_context(&db, None, &view, what, second, encroaching, &[], &production).status,
+        assert_eq!(ghost_site_with_context(&db, None, &view, what, second, encroaching, 0, &[], &production).status,
             Err(SiteError::Blocked));
         assert!(!build(&mut sim, second, what, encroaching));
         let touching = v(3075, 3000);
-        assert_eq!(ghost_site_with_context(&db, None, &view, what, second, touching, &[], &production).status, Ok(()));
+        assert_eq!(ghost_site_with_context(&db, None, &view, what, second, touching, 0, &[], &production).status, Ok(()));
         assert!(build(&mut sim, second, what, touching));
     }
 
@@ -387,7 +388,7 @@ mod tests {
         let what = db.key("fx_station").unwrap();
         fund(&mut sim);
         for at in [v(4100, 4000), v(5110, 5000)] {
-            assert_eq!(ghost_site_with_context(&db, None, &sim.view(), what, rig, at, &regions, &[]).status,
+            assert_eq!(ghost_site_with_context(&db, None, &sim.view(), what, rig, at, 0, &regions, &[]).status,
                 Err(SiteError::Blocked));
             assert!(!build(&mut sim, rig, what, at));
         }

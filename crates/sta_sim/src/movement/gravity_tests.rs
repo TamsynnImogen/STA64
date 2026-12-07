@@ -164,35 +164,45 @@ fn black_hole_field_suppresses_move_warp_and_allows_reentry_after_exit() {
     assert_warp_is_suppressed_inside_authored_field("blackhole_obj");
 }
 
-#[test]
-fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius() {
-    use crate::view::UnitFlags;
-
+fn a1_black_hole_fixture(force: i32) -> (Sim, Arc<ContentDb>) {
     let mut craft = UnitDef::new("craft", "craft");
     craft.hull = n(100);
     craft.radius = n(2);
     craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
     craft.movement.warp_speed = n(60);
     let mut well = UnitDef::new("well", "blackhole_obj");
-    well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(50), event_radius: n(10), force: n(50) });
+    well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(50), event_radius: n(10), force: n(force) });
     let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).unit(well).build().unwrap());
     let player = PlayerId(1);
-    let mut sim = Sim::from_setup(&GameSetup {
+    let sim = Sim::from_setup(&GameSetup {
         seed: 5,
         map: Arc::new(sta_content::MapDef::empty()),
         content: Arc::clone(&db),
         players: vec![PlayerSetup { id: player, team: TeamId(1), race: "st".into(), control: Control::Idle }],
         options: GameOptions::default(),
     });
+    (sim, db)
+}
+
+#[test]
+fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius() {
+    use crate::view::UnitFlags;
+
+    let (mut sim, db) = a1_black_hole_fixture(50);
+    let player = PlayerId(1);
     let heading = (Fixed::ZERO, Fixed::ONE);
     sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
     let key = db.key("craft").unwrap();
     let active = sim.spawn_def(key, player, at(30, 0, 0), heading).unwrap();
+    let repelled = sim.spawn_def(key, player, at(0, 300, 16), heading).unwrap();
+    let disabled_inside_shell = sim.spawn_def(key, player, at(-16, 0, 0), heading).unwrap();
     let disabled = sim.spawn_def(key, player, at(-30, 0, 0), heading).unwrap();
     let coasting = sim.spawn_def(key, player, at(0, 0, -20), heading).unwrap();
-    let captured = sim.spawn_def(key, player, at(0, 300, 16), heading).unwrap();
-    let flags = &mut sim.units.get_mut(disabled).unwrap().flags;
-    *flags = flags.with(UnitFlags::ENGINES_OFF, true);
+    let captured = sim.spawn_def(key, player, at(0, 300, 10), heading).unwrap();
+    for id in [disabled, disabled_inside_shell] {
+        let flags = &mut sim.units.get_mut(id).unwrap().flags;
+        *flags = flags.with(UnitFlags::ENGINES_OFF, true);
+    }
     let coasting_unit = sim.units.get_mut(coasting).unwrap();
     coasting_unit.flags = coasting_unit.flags.with(UnitFlags::ENGINES_OFF, true);
     coasting_unit.speed = n(50);
@@ -202,16 +212,112 @@ fn armada_one_black_hole_pulls_a_disabled_craft_and_captures_at_the_event_radius
     assert!(sim.events.iter().any(|event| matches!(event,
         crate::SimEvent::Destroyed { id, cause: crate::event::Removal::BlackHole { .. }, .. } if *id == captured)));
     assert_eq!(sim.units.get(active).unwrap().pos, at(30, 0, 0));
-    let first = sim.units.get(disabled).unwrap().pos.x;
-    let advance = first - n(-30);
-    assert!(advance > Fixed::from_f64(0.1) && advance < Fixed::from_f64(0.2), "{advance:?}");
-    let warp_pull = sim.units.get(coasting).unwrap().pos.z - n(-20);
-    assert!((warp_pull - n(10) / n(TICK_HZ as i32)).abs() < Fixed::from_f64(0.001), "{warp_pull:?}");
+    assert_eq!(sim.units.get(repelled).unwrap().pos, at(0, 300, 17));
+    assert_eq!(sim.units.get(disabled_inside_shell).unwrap().pos, at(-16, 0, 0));
+    let pulled = sim.unit(disabled).unwrap();
+    assert_eq!(pulled.pos, at(-30, 0, 0));
+    let velocity = sim.black_hole_drift.velocity(pulled);
+    let hz = n(TICK_HZ as i32);
+    assert!((velocity.x - n(50) / hz * (n(50) / n(30)) * (n(50) / n(30))).abs() < Fixed::from_f64(0.001));
+    assert_eq!((velocity.y, velocity.z), (Fixed::ZERO, Fixed::ZERO));
+    let warp_speed = sim.black_hole_drift.velocity(sim.unit(coasting).unwrap()).z;
+    assert!((warp_speed - n(60)).abs() < Fixed::from_f64(0.001), "{warp_speed:?}");
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
-    sim.step_black_holes();
-    restored.step_black_holes();
-    assert!(sim.units.get(disabled).unwrap().pos.x - first > advance);
-    assert_eq!(restored.digest(), sim.digest());
+    sim.step_kinematics(&[], &[], &[]);
+    restored.step_kinematics(&[], &[], &[]);
+    let advance = sim.unit(disabled).unwrap().pos.x - n(-30);
+    assert!((advance - (velocity.x - Fixed::ONE / hz) / hz).abs() < Fixed::from_f64(0.001));
+    assert_eq!(restored.snapshot(), sim.snapshot());
+}
+
+#[test]
+fn armada_one_black_hole_drift_at_warp_speed_survives_restore() {
+    use crate::view::UnitFlags;
+
+    let (mut sim, db) = a1_black_hole_fixture(2500);
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let craft = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(-30, 20, 0), heading).unwrap();
+    let unit = sim.units.get_mut(craft).unwrap();
+    unit.flags = unit.flags.with(UnitFlags::ENGINES_OFF, true);
+    assert!(sim.edit_warp_speed(craft, Some(n(100))));
+
+    assert!(sim.step_black_holes().is_empty());
+    let unit = sim.unit(craft).unwrap();
+    let initial_velocity = sim.black_hole_drift.velocity(unit);
+    assert_eq!(unit.pos, at(-30, 20, 0));
+    assert!((unit.speed - n(100)).abs() < Fixed::from_f64(0.001));
+    assert!(initial_velocity.x > n(80) && initial_velocity.y < n(-50));
+    let before_reset = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    assert_eq!(before_reset.digest(), sim.digest());
+
+    // The script can reset warp speed while a velocity from the last tick is still held.
+    assert!(sim.edit_warp_speed(craft, None));
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    for _ in 0..8 {
+        sim.step_kinematics(&[], &[], &[]);
+        restored.step_kinematics(&[], &[], &[]);
+        assert_eq!(sim.step_black_holes(), restored.step_black_holes());
+        assert_eq!(sim.snapshot(), restored.snapshot());
+    }
+}
+
+#[test]
+fn armada_one_engine_shutdown_keeps_momentum_and_resumes_the_order() {
+    use crate::command::Edit;
+
+    let (mut sim, db) = a1_black_hole_fixture(0);
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    let key = db.key("craft").unwrap();
+    let craft = sim.spawn_def(key, PlayerId(1), Vec3::ZERO, heading).unwrap();
+    let destination = at(0, 0, 1000);
+    move_warp(&mut sim, craft, destination);
+    let unit = sim.units.get_mut(craft).unwrap();
+    unit.speed = n(55);
+    let origin = unit.pos;
+    let toggle = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Engines(craft, on)) };
+    sim.step(&[toggle(false)]);
+    for _ in 1..TICK_HZ {
+        sim.step(&[]);
+    }
+    let unit = sim.unit(craft).unwrap();
+    let tolerance = Fixed::from_f64(0.001);
+    assert_eq!(unit.target, Some(destination));
+    assert!((unit.speed - n(53)).abs() < tolerance, "{:?}", unit.speed);
+    assert!((unit.pos.z - origin.z - n(54)).abs() < tolerance, "{:?}", unit.pos);
+
+    // An unpowered craft can spin without steering its existing velocity.
+    let lurch = unit.pos;
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::AngularVelocity(craft, n(2))) }]);
+    let unit = sim.unit(craft).unwrap();
+    assert_ne!(unit.heading, heading);
+    assert_eq!(unit.pos.x, lurch.x);
+    assert!(unit.pos.z > lurch.z);
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    sim.step(&[toggle(true)]);
+    restored.step(&[toggle(true)]);
+    assert_eq!(sim.snapshot(), restored.snapshot());
+    assert_eq!(sim.unit(craft).unwrap().target, Some(destination));
+}
+
+#[test]
+fn armada_one_black_hole_uses_the_authored_safety_radius_for_powered_ships() {
+    let (mut sim, db) = a1_black_hole_fixture(0);
+    let (rules, warnings) = sta_content::Rules::from_header("float BLACKHOLE_PATHING_SAFETY_COEFFICIENT = 2.5;");
+    assert!(warnings.is_empty());
+    let configured = Arc::new((*db).clone().with_rules(rules));
+    assert_ne!(db.hash(), configured.hash());
+    let previous = crate::snapshot::chain::legacy(&sim.snapshot(), crate::snapshot::chain::A1_ALLIED_VICTORY,
+        crate::snapshot::PRE_A1_BLACK_HOLE_PATHING_FORMAT);
+    sim = Sim::from_snapshot(&previous, Some(configured)).unwrap();
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let craft = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 20, 18), heading).unwrap();
+
+    assert!(sim.step_black_holes().is_empty());
+    assert_eq!(sim.unit(craft).unwrap().pos, at(0, 20, 27));
+    assert!(matches!(sim.black_hole_navigation().next().map(|o| o.solid),
+        Some(crate::spatial::Solid::Sphere { radius, .. }) if radius == n(25)));
 }
 
 fn a2_black_hole_fixture(hole: bool) -> Arc<ContentDb> {
