@@ -606,14 +606,19 @@ fn refresh_controls(
     }
 }
 
+const BRIEFING_WIDTH: f32 = 560.0;
+const BRIEFING_INSET: f32 = 22.0;
+const BRIEFING_BORDER: f32 = 1.0;
+const BRIEFING_TEXT_WIDTH: f32 = BRIEFING_WIDTH - 2.0 * (BRIEFING_INSET + BRIEFING_BORDER);
+
 fn briefing_text(theme: &Theme, text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    // The briefing owns its text width. The text node can already be stretched
+    // to that width by the column even when its glyphs still need wrapping.
     sprite_text_styled(
         text,
         size,
         color,
-        SpriteTextStyle::role(font_role(theme, size))
-            .wrapped(405.0)
-            .wrap_to_parent(),
+        SpriteTextStyle::role(font_role(theme, size)).wrapped(BRIEFING_TEXT_WIDTH),
     )
 }
 
@@ -641,17 +646,17 @@ pub(super) fn spawn_briefing(
             position_type: PositionType::Absolute,
             top: Val::Px(32.0),
             right: Val::Px(32.0),
-            width: Val::Px(455.0),
+            width: Val::Px(BRIEFING_WIDTH),
             max_width: Val::Percent(90.0),
             max_height: Val::Percent(84.0),
             overflow: Overflow::clip(),
-            border: UiRect::all(Val::Px(1.0)),
-            padding: UiRect::all(Val::Px(22.0)),
+            border: UiRect::all(Val::Px(BRIEFING_BORDER)),
+            padding: UiRect::all(Val::Px(BRIEFING_INSET)),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(13.0),
             ..default()
         },
-        BackgroundColor(t.panel_hi.with_alpha(0.96)),
+        BackgroundColor(t.panel.with_alpha(0.96)),
         BorderColor::all(t.accent2.with_alpha(0.40)),
     ))
     .with_children(|panel| {
@@ -697,9 +702,9 @@ pub(super) fn spawn_briefing(
                 ..default()
             })
             .with_children(|row| {
-                row.spawn((Act::Previous, button(t, "Previous tip", 128.0)));
-                row.spawn((Act::Next, button(t, "Next tip", 112.0)));
-                row.spawn((Act::Skip, button(t, "Skip cinematic", 148.0)));
+                row.spawn((Act::Previous, button(t, "Previous tip", 172.0)));
+                row.spawn((Act::Next, button(t, "Next tip", 132.0)));
+                row.spawn((Act::Skip, button(t, "Skip cinematic", 184.0)));
             });
         panel
             .spawn(Node {
@@ -709,7 +714,7 @@ pub(super) fn spawn_briefing(
             })
             .with_children(|row| {
                 row.spawn((Act::Enter, disabled_button(t, "Enter Battle", 204.0)));
-                row.spawn((Act::Options, button(t, "Deployment options", 190.0)));
+                row.spawn((Act::Options, button(t, "Deployment options", 246.0)));
             });
         panel
             .spawn((

@@ -2,8 +2,7 @@
 //!
 //! `STA64_UI_SCREEN=<name>` draws a screen over the bench scene
 //! `bench/scenes/hud.ini` on the fake content (`frontend/screens/frame.rs`);
-//! this looks for the LCARS theme's colours where the screen stands, and for
-//! the bare scene everywhere else.
+//! this checks each screen's palette and the unobstructed parts of the scene.
 //!
 //! Needs a real GPU, so it is opt-in like the other frame tests: it prints
 //! `SKIP` and passes unless `STA64_GPU_TESTS=1`; `sta64` exits 77 without a
@@ -111,13 +110,13 @@ fn screen_line(out: &Output) -> Option<String> {
 // Theme colours (`ui/theme/tokens.rs`).
 const GOLD: u32 = 0xf4b84c; // title, selection, the bottom bars
 const LAVENDER: u32 = 0x9c9cde; // buttons, the frame's elbows
+const MAIN_BUTTON: u32 = 0x101216;
+const BUTTON_OFF: u32 = 0x2e2e44;
 
-/// The Instant Action panel is 960 units wide of a 1920-unit screen: the
-/// middle half of the frame, whatever the scene is behind it.
-const PANEL: Area = (W / 4 - 4, 0, W * 3 / 4 + 4, H);
+const FRAME: Area = (0, 0, W, H);
 
 #[test]
-fn instant_action_is_drawn_in_the_middle_of_the_frame() {
+fn instant_action_draws_both_setup_panes_under_the_title() {
     let Some(bare) = shoot("bare", None) else { return };
     let Some(a) = shoot("setup", Some("setup")) else { return };
     assert!(errors(&a.out).is_empty(), "shader or pipeline errors: {:?}", errors(&a.out));
@@ -126,28 +125,38 @@ fn instant_action_is_drawn_in_the_middle_of_the_frame() {
     assert_eq!(a.png, a2.png, "the screen's frame must repeat byte for byte");
     assert_ne!(a.png, bare.png, "the screen must change the frame");
 
-    // Buttons and elbows in lavender, the title and the bars in gold; neither colour is in the bare scene.
-    let (lav, gold) = (near(&a, LAVENDER, 10, PANEL), near(&a, GOLD, 10, PANEL));
-    eprintln!("panel: lavender {lav} px, gold {gold} px");
-    assert!(lav > 8000, "lavender {lav}");
-    assert!(gold > 300, "gold {gold}");
-    assert_eq!(near(&bare, LAVENDER, 10, PANEL), 0);
-    assert_eq!(near(&bare, GOLD, 10, PANEL), 0);
-    // The screen clears nothing of its own: the scene shows either side of the panel.
-    assert_eq!(changed(&a, &bare, (0, 0, W / 4 - 8, H)), 0);
-    assert_eq!(changed(&a, &bare, (W * 3 / 4 + 8, 0, W, H)), 0);
+    // The player controls fill the left pane and the match controls the right.
+    assert!(near(&a, LAVENDER, 10, (38, 65, 726, 308)) > 8000);
+    assert!(near(&a, LAVENDER, 10, (746, 65, 1241, 558)) > 8000);
+    assert!(near(&a, GOLD, 10, (520, 18, 760, 51)) > 200, "the centred title is missing");
+    assert!(near(&a, GOLD, 10, FRAME) > 300);
+    assert_eq!(near(&bare, LAVENDER, 10, FRAME), 0);
+    assert_eq!(near(&bare, GOLD, 10, FRAME), 0);
+    // The margin and the gap between the two panes still show the bare scene.
+    for area in [(0, 80, 30, 670), (730, 80, 742, 540), (1250, 80, W, 670)] {
+        assert_eq!(changed(&a, &bare, area), 0, "the scene changed in {area:?}");
+    }
 }
 
 #[test]
 fn each_screen_has_its_own_frame() {
     let Some(setup) = shoot("each-setup", Some("setup")) else { return };
     let mut pngs = vec![setup.png.clone()];
-    for (name, expect) in [("main", "Main"), ("single", "SinglePlayer"), ("map", "MapSelect"), ("settings", "Settings"), ("mods", "ModSelect")] {
+    let palette = [
+        ("main", "Main", [(MAIN_BUTTON, 20000), (GOLD, 400)]),
+        ("single", "SinglePlayer", [(LAVENDER, 2000), (BUTTON_OFF, 10000)]),
+        ("map", "MapSelect", [(LAVENDER, 2000), (GOLD, 400)]),
+        ("settings", "Settings", [(LAVENDER, 2000), (GOLD, 80)]),
+        ("mods", "ModSelect", [(LAVENDER, 2000), (GOLD, 400)]),
+    ];
+    for (name, expect, colours) in palette {
         let Some(s) = shoot(&format!("each-{name}"), Some(name)) else { return };
         assert!(errors(&s.out).is_empty(), "{name}: {:?}", errors(&s.out));
         assert_eq!(screen_line(&s.out), Some(format!("screen: {expect}")), "{name}");
-        assert!(near(&s, LAVENDER, 10, (0, 0, W, H)) > 2000, "{name}: no lavender");
-        assert!(near(&s, GOLD, 10, (0, 0, W, H)) > 400, "{name}: no gold");
+        for (colour, minimum) in colours {
+            let pixels = near(&s, colour, 10, FRAME);
+            assert!(pixels > minimum, "{name}: {pixels} pixels of #{colour:06x}");
+        }
         assert!(!pngs.contains(&s.png), "{name} looks like another screen");
         pngs.push(s.png);
     }
