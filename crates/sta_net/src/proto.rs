@@ -141,7 +141,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 98 carries the scripted Armada I special attack command and snapshot format 114.
 /// 99 carries quarter-turn station placement and snapshot format 115.
 /// 100 integrates seeded mining service and the newer simulation rules.
-pub const PROTOCOL_VERSION: u16 = 100;
+/// 101 ends Armada I attacks when a weapon hit leaves the target derelict.
+pub const PROTOCOL_VERSION: u16 = 101;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2333,7 +2334,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 100);
+        assert_eq!(PROTOCOL_VERSION, 101);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2343,7 +2344,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x2807_3faf_6a3d_9fbe;
+    const GOLDEN: u64 = 0x3997_41cc_b07c_daee;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
