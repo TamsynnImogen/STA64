@@ -1,7 +1,7 @@
 //! Fleet Ops' navigation column with STA64's title, controls and live scene.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
-use bevy::math::Vec2;
+use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 
 use super::layout::{Slot, contain_fit, region};
@@ -22,6 +22,11 @@ pub(crate) struct MainMenuButton;
 
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct MainMenuLabel;
+
+/// A campaign card of the Roots Single Player picture: the picture's own tile is the button,
+/// so the node draws nothing and [`paint`] keeps it clear.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct PictureCard;
 
 /// The mod's version number in the picture's corner.
 #[derive(Component, Debug, Clone, Copy)]
@@ -45,6 +50,33 @@ fn at(p: &mut Box_<'_>, slot: Slot, b: Vec2, content: impl Bundle) {
         },
         children![content],
     ));
+}
+
+/// One campaign card on the Roots picture: the whole tile `r` is the click area, no button is
+/// drawn, and the name is centred on it in the mod's medium sprite font (the sans-serif the
+/// main menu uses). `act` is `None` for a locked card, which shows its locked text and stays off.
+/// Interim: tile rectangles are the arranged stock card regions. Grade: arranged.
+pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>, size: f32) {
+    let on = act.is_some();
+    let mut entity = p.spawn((
+        Placed(slot), MainMenuButton, PictureCard, UiButton,
+        if on { WidgetState::Normal } else { WidgetState::Disabled },
+        BackgroundColor(Color::NONE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        children![(MainMenuLabel, caption(text, size, if on { WHITE } else { DIM }, FontRole::Medium))],
+    ));
+    if let Some(act) = act {
+        entity.insert((act, Focusable));
+    }
 }
 
 fn caption(text: impl Into<String>, size: f32, color: Color, role: FontRole) -> impl Bundle {
@@ -89,7 +121,7 @@ const CAP_PER_EM: f32 = 0.7;
 /// Whether the front page is laid out on the Roots picture: the picture carries the title and
 /// the panel, so no title or divider is drawn and the buttons sit in the panel. Interim: decided
 /// by the content profile and the stock look, not read from the picture. Grade: arranged.
-fn on_picture(ctx: &Ctx) -> bool {
+pub(super) fn on_picture(ctx: &Ctx) -> bool {
     ctx.stock_look() && ctx.data.content.profile() == sta_content::Profile::Fo4
 }
 
@@ -231,7 +263,7 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     }
 }
 
-type PaintedButton = (Entity, &'static WidgetState, &'static Children, &'static mut BackgroundColor, Has<ImageNode>);
+type PaintedButton = (Entity, &'static WidgetState, &'static Children, &'static mut BackgroundColor, Has<ImageNode>, Has<PictureCard>);
 
 /// Restore the dark fallback if the mounted install has no usable button art.
 pub(crate) fn paint(
@@ -239,8 +271,8 @@ pub(crate) fn paint(
     mut buttons: Query<PaintedButton, With<MainMenuButton>>,
     mut labels: Query<&mut SpriteText, With<MainMenuLabel>>,
 ) {
-    for (entity, state, children, mut background, has_art) in &mut buttons {
-        let wanted = if has_art { Color::NONE } else { BUTTON_BACK };
+    for (entity, state, children, mut background, has_art, card) in &mut buttons {
+        let wanted = if has_art || card { Color::NONE } else { BUTTON_BACK };
         if background.0 != wanted {
             background.0 = wanted;
         }
