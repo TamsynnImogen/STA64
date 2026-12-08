@@ -5,12 +5,14 @@ Keep the bundle and evidence in the invited tester channel. Use your own install
 ## Install and launch
 
 1. Verify the archive against the SHA-256 supplied with your invitation. Extract the whole archive to a new writable folder. Keep the executable, launchers and any `Data` folder in their original locations.
-2. In a Testbed bundle, run `./run-testbed.sh Sandbox` on Linux, `run-testbed.bat Sandbox` from Command Prompt on Windows, or `./run-testbed.command Sandbox` from Terminal on macOS. Replace `Sandbox` with the group in the [Native checklist](native.md). To launch an engine-only build on macOS, open the enclosed app. Use its `Contents/MacOS/sta64` executable to pass arguments.
-3. For a clean-install test, use a fresh OS account, or on Linux point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at new directories before launching. Keep previous installs and saves in place. Record the build shown in the game or log.
+2. In a Testbed bundle, run `./run-testbed.sh Sandbox` on Linux, `run-testbed.bat Sandbox` from Command Prompt on Windows, or `./run-testbed.command Sandbox` from Terminal on macOS. Replace `Sandbox` with the group in the [Native checklist](native.md). In an engine-only bundle, run `./sta64` on Linux, `sta64.exe` on Windows, or open the enclosed macOS app. Use its `Contents/MacOS/sta64` executable to pass arguments.
+3. For a clean-install test, use a fresh OS account or set `STA64_CONFIG_DIR` and `STA64_DATA_DIR` to new writable directories before launching. Keep previous installs and saves in place. Record the full revision from `BUILD-COMMIT` beside the executable.
 4. Start Testbed Scenarios from Single Player. Use Instant Action for a regular skirmish. Finish or exit and start a second match without relaunching the engine.
 5. Start with default graphics settings. Record Stock or Refit rendering, the selected HUD, display resolution, scaling, window mode and any changed bindings before running a UI or performance test.
 
-On Linux, check the startup log for a missing runtime library if the binary exits before the menu. On Windows, run from a terminal to preserve startup output. On macOS, report the exact Gatekeeper or launch message if the app cannot start.
+- Linux builds use the Ubuntu 24.04 runtime baseline. On Ubuntu 24.04, the required shared libraries come from `libasound2t64`, `libudev1` and `libwayland-client0`. Keep the active graphics driver and desktop runtime installed. If the loader reports a missing library, record the terminal message.
+- Windows x86-64 builds require the Microsoft Visual C++ v14 x64 runtime and a working graphics driver. Run from a terminal to preserve startup output. [Microsoft runtime downloads](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+- On macOS, report the exact Gatekeeper or launch message if the app cannot start.
 
 ## Mount a game you own
 
@@ -44,7 +46,9 @@ Use **P** for pass, **F** for fail, **NT** for not tested and **NA** for not app
 
 In the match, press **Ctrl+F12** and note the capture folder shown on screen. Send the capture and the filled result row privately. Include the exact command, selected units, expected and actual outcomes, repeat rate, and a save just before the action if available. Add screenshots or video of user-owned content only through the agreed private channel. For freezes and launch failures, include the final log and describe what the screen last showed.
 
-Default locations are `~/.local/share/sta64` on Linux, `%LOCALAPPDATA%\sta64` on Windows, and `~/Library/Application Support/sta64` on macOS. Look in `captures` and `logs` under the appropriate location. Review attachments for personal paths and game data before sending. Keep original game executables, archives and mission scripts outside reports and bundles.
+Open **Esc → Diagnostics** during a match to see the session log path. The `logs` directory holds `session-*.txt`, `panic-*.txt` and `fatal-exit-*.txt`. For a crash, attach the matching report and session log.
+
+The default data directories are `~/.local/share/sta64` on Linux, `%LOCALAPPDATA%\sta64` on Windows, and `~/Library/Application Support/sta64` on macOS. Look under `logs` and `captures` there, or in the configured data location if you set an override. Review attachments for personal paths and game data before sending. Keep original game executables, archives and mission scripts outside reports and bundles.
 
 ## Known alpha limits
 

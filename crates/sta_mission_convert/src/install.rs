@@ -47,12 +47,17 @@ pub struct Env {
 
 impl Env {
     /// The process' environment: `STA64_DATA_DIR`, `XDG_DATA_HOME`, ... as `data_dir` reads them,
-    /// the checkout this crate was built in (when it still exists) and its `target` folder and
-    /// `CARGO_TARGET_DIR`.
+    /// the development checkout when it still exists, its `target` folder,
+    /// and `CARGO_TARGET_DIR`. Packaged builds have no development checkout.
     pub fn from_process() -> Env {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let repo_root = resolve(&repo).ok().filter(|r| r.is_dir());
+        let repo_root = match option_env!("STA64_PACKAGE_COMMIT") {
+            Some(_) => None,
+            None => {
+                let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+                resolve(&repo).ok().filter(|r| r.is_dir())
+            }
+        };
         let mut target_dirs: Vec<PathBuf> = repo_root.iter().map(|r| r.join("target")).collect();
         target_dirs.extend(get("CARGO_TARGET_DIR").map(PathBuf::from));
         Env { data_dir: data_dir(&get, std::env::consts::OS), repo_root, target_dirs }

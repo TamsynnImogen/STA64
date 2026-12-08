@@ -75,7 +75,10 @@ impl RunConfig {
     /// (Galaxy -> cruiser, Borg cube -> frigate, class M planet -> moon),
     /// the repository's `bench/` directories and a temporary data directory.
     pub fn fake() -> RunConfig {
-        let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
+        let bench = match option_env!("STA64_PACKAGE_COMMIT") {
+            Some(_) => PathBuf::from("bench"),
+            None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench"),
+        };
         let aliases = [
             ("fgalaxy", "fx_cruiser"),
             ("bbattle1", "fx_frigate"),
