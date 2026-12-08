@@ -876,7 +876,7 @@ mod tests {
         let mut b = crate::ContentDb::builder();
         let mut unit = crate::UnitDef::new("t_miner", "freighter");
         for (name, class) in slots {
-            let mut w = WeaponDef::new(*name, *class, WeaponKind::Beam);
+            let mut w = WeaponDef::new(name, class, WeaponKind::Beam);
             w.fx = Some(format!("{name}_model"));
             b = b.weapon(w);
             unit.hardpoints.push(crate::Hardpoint { weapon: crate::DefRef::new(*name), node: "hp01".into(), arc: None });
