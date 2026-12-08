@@ -65,7 +65,7 @@ impl Berth {
 
 /// The approach must reach beyond the smooth model's minimum turn distance.
 pub(super) fn arrival(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed {
-    if authored || mining_range(db, def).is_some() {
+    if authored || mining_range(db, def, None).is_some() {
         let turn_gap = db
             .unit(def)
             .map_or(Fixed::ZERO, |d| d.movement.too_close_to_turn);

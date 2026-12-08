@@ -60,6 +60,12 @@ pub(crate) fn odf_key(odf: &Odf, slot: usize, prefix: &str, suffix: &str) -> Str
     }
 }
 
+/// The stock slot a resource node's unit definition yields: a latinum field by its class, else its
+/// `resource` key, dilithium when it names none.
+pub fn def_node_slot(def: &crate::UnitDef) -> usize {
+    if def.class.0 == "latinum" { LATINUM } else { usize::from(def.resource.unwrap_or(0)) }
+}
+
 /// The slot a resource node's ODF fills: the first slot (in id order) whose
 /// `amt<slot>` is positive. Fleet Operations 4.0's tritanium moon holds
 /// `amtlatinum` and `amtbiomatter`, Roots' holds `amtmetal` and

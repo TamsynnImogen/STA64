@@ -144,11 +144,7 @@ fn cfg_of(db: &ContentDb, def: ContentKey) -> Option<Cfg> {
 
 /// Resource id a node gives.
 fn node_resource(db: &ContentDb, def: ContentKey) -> u8 {
-    let Some(d) = db.unit(def) else { return 0 };
-    if d.class.0 == "latinum" {
-        return 1;
-    }
-    d.resource.unwrap_or(0)
+    db.unit(def).map_or(0, |d| sta_content::resources::def_node_slot(d) as u8)
 }
 
 /// What a fresh node holds. The Armada II family reads `amt<slot>` from the
@@ -175,8 +171,6 @@ fn is_infinite(db: &ContentDb, def: ContentKey) -> bool {
     })
 }
 
-/// Ordnance class of a mining beam (`classLabel = "minebm"`).
-const MINING_BEAM_CLASS: &str = "minebm";
 /// RTS_CFG `ANCHOR_PURSUIT_POINT_ANGLE` (pi/6 in every install): the pursuit point on the orbit is
 /// this far ahead of the freighter. cos and sin of it.
 const PURSUIT_COS: Fixed = Fixed::from_bits(3_719_550_787);
@@ -202,18 +196,19 @@ const DOCK_ARRIVE: i32 = 40;
 /// A loaded freighter on a moon keeps circling while it is within this many ranges of the node.
 const ORBIT_BAND: Fixed = Fixed::from_bits(6_442_450_944); // 1.5
 
-/// Range of the freighter's mining weapon: the first hardpoint whose ordnance is a mining beam.
-pub fn mining_range(db: &ContentDb, def: ContentKey) -> Option<Fixed> {
-    db.unit(def)?.hardpoints.iter().find_map(|hp| {
-        let w = db.weapon(hp.weapon.key)?;
-        (w.class.0 == MINING_BEAM_CLASS && w.range > Fixed::ZERO).then_some(w.range)
-    })
+/// Range of the freighter's mining weapon for a node of `node` (none: dilithium's weapon): the
+/// weapon `sta_content::weapon::mining_hardpoint` picks, the one the renderer draws.
+pub fn mining_range(db: &ContentDb, def: ContentKey, node: Option<ContentKey>) -> Option<Fixed> {
+    let unit = db.unit(def)?;
+    let slot = node.map_or(sta_content::resources::DILITHIUM, |n| node_resource(db, n).into());
+    let w = db.weapon(unit.hardpoints.get(sta_content::weapon::mining_hardpoint(db, unit, slot)?)?.weapon.key)?;
+    (w.range > Fixed::ZERO).then_some(w.range)
 }
 
 /// Distance from the node's centre at which a freighter starts to work: the surface gap under
 /// `range - 15` when it has a mining beam, else 150 from the centre.
 fn work_distance(db: &ContentDb, miner: ContentKey, node: ContentKey) -> Fixed {
-    match mining_range(db, miner) {
+    match mining_range(db, miner, Some(node)) {
         Some(r) => {
             let radii = db.unit(miner).map_or(Fixed::ZERO, |d| d.radius) + db.unit(node).map_or(Fixed::ZERO, |d| d.radius);
             (r - Fixed::from_int(APPROACH_SLACK) + radii).max(Fixed::ONE)
@@ -718,7 +713,7 @@ impl Economy {
                         let np = node_pos.unwrap();
                         let work = work_distance(db, def, node_def);
                         if working.contains_key(&m.node) || contested.get(&m.node).is_some_and(|&c| c != id) {
-                            let range = mining_range(db, def);
+                            let range = mining_range(db, def, Some(node_def));
                             let gap = Fixed::from_int(MINER_WAIT_GAP);
                             let wait_range = range.map(|r| r + gap);
                             if dist(pos, np) <= wait_range.map_or(work, |r| work.max(r) + gap) {
@@ -754,7 +749,7 @@ impl Economy {
                             break;
                         }
                         // Round the resource, for as long as the beam works.
-                        if let (Some(range), Some(np)) = (mining_range(db, def), node_pos) {
+                        if let (Some(range), Some(np)) = (mining_range(db, def, Some(node_def)), node_pos) {
                             set_target(units, id, orbit_point(db, id, def, pos, node_def, np, range));
                         }
                         // CON-51: a planet's node at or below its `trickleAmount` is held there and
@@ -783,7 +778,7 @@ impl Economy {
                         let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload) else {
                             // Retain a beamless freighter's last leg. A beam miner
                             // clears its old orbit point when there is no receiver.
-                            if mining_range(db, def).is_some() {
+                            if mining_range(db, def, Some(node_def)).is_some() {
                                 set_target(units, id, None);
                             }
                             break;
@@ -797,7 +792,7 @@ impl Economy {
                         // (Not when the station lies inside the orbit band, or the freighter sits on the
                         // node's centre: there is no outer side to wait for.)
                         if ticket.joined.is_none()
-                            && let (Some(range), Some(np)) = (mining_range(db, def), node_pos)
+                            && let (Some(range), Some(np)) = (mining_range(db, def, Some(node_def)), node_pos)
                             && db.unit(node_def).is_none_or(|d| d.class.0 != "latinum")
                             && dist(pos, np) <= range * ORBIT_BAND
                             && dist(at, np) > range * ORBIT_BAND

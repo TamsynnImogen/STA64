@@ -41,6 +41,18 @@ pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shiel
 /// The ordnance class of a mining beam (freighters' and orbital stations').
 pub const MINING_BEAM_CLASS: &str = "minebm";
 
+/// Index into `unit.hardpoints` of the mining weapon a miner uses on a node of resource `slot`:
+/// weapon slot 1 for dilithium, slot 2 for any other resource, chosen by weapon index, not by
+/// key (read from the executable, static). A chosen slot without a mining beam falls back to the
+/// first mining beam, so one-beam units and mods are unchanged; `None` when there is none.
+pub fn mining_hardpoint(db: &crate::ContentDb, unit: &crate::UnitDef, slot: usize) -> Option<usize> {
+    let mines = |i: usize| {
+        unit.hardpoints.get(i).and_then(|hp| db.weapon(hp.weapon.key)).is_some_and(|w| w.class.0 == MINING_BEAM_CLASS)
+    };
+    let want = usize::from(slot != crate::resources::DILITHIUM);
+    if mines(want) { Some(want) } else { (0..unit.hardpoints.len()).find(|&i| mines(i)) }
+}
+
 /// Weapon classes that shoot down ordnance.
 const POINT_DEFENCE: &[&str] = &["ordnancedefenseweapon", "pointdefenselaser"];
 
@@ -859,6 +871,53 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn miner_db(slots: &[(&str, &str)]) -> (crate::ContentDb, crate::UnitDef) {
+        let mut b = crate::ContentDb::builder();
+        let mut unit = crate::UnitDef::new("t_miner", "freighter");
+        for (name, class) in slots {
+            let mut w = WeaponDef::new(*name, *class, WeaponKind::Beam);
+            w.fx = Some(format!("{name}_model"));
+            b = b.weapon(w);
+            unit.hardpoints.push(crate::Hardpoint { weapon: crate::DefRef::new(*name), node: "hp01".into(), arc: None });
+        }
+        let db = b.unit(unit).build().unwrap();
+        let unit = db.unit(db.key("t_miner").unwrap()).unwrap().clone();
+        (db, unit)
+    }
+
+    fn picked(db: &crate::ContentDb, u: &crate::UnitDef, slot: usize) -> Option<String> {
+        let i = mining_hardpoint(db, u, slot)?;
+        db.weapon(u.hardpoints[i].weapon.key)?.fx.clone()
+    }
+
+    #[test]
+    fn two_beams_follow_the_resource() {
+        let (db, u) = miner_db(&[("t_blue", "minebm"), ("t_brown", "minebm")]);
+        assert_eq!(picked(&db, &u, crate::resources::DILITHIUM).as_deref(), Some("t_blue_model"));
+        for slot in [crate::resources::LATINUM, crate::resources::METAL, crate::resources::BIOMATTER] {
+            assert_eq!(picked(&db, &u, slot).as_deref(), Some("t_brown_model"));
+        }
+    }
+
+    #[test]
+    fn one_beam_serves_every_resource() {
+        let (db, u) = miner_db(&[("t_only", "minebm")]);
+        for slot in 0..4 {
+            assert_eq!(mining_hardpoint(&db, &u, slot), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_weapon_that_is_no_mining_beam_is_not_picked() {
+        let (db, u) = miner_db(&[("t_gun", "phaser"), ("t_beam", "minebm")]);
+        assert_eq!(mining_hardpoint(&db, &u, crate::resources::DILITHIUM), Some(1), "slot 1 is no beam: the first beam");
+        assert_eq!(mining_hardpoint(&db, &u, crate::resources::METAL), Some(1));
+        let (db, u) = miner_db(&[("t_beam", "minebm"), ("t_gun", "phaser")]);
+        assert_eq!(mining_hardpoint(&db, &u, crate::resources::METAL), Some(0), "slot 2 is no beam: the first beam");
+        let (db, u) = miner_db(&[("t_gun", "phaser")]);
+        assert_eq!(mining_hardpoint(&db, &u, 0), None);
+    }
 
     fn parse(text: &str) -> WeaponDef {
         let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();

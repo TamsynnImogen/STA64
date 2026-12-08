@@ -48,7 +48,7 @@ impl Plugin for OrbitalBeamPlugin {
 pub fn is_firing(db: &ContentDb, unit: &UnitView) -> bool {
     unit.progress.is_none()
         && !unit.flags.contains(UnitFlags::DYING)
-        && db.unit(unit.def).is_some_and(|d| orbit::is_orbital(d) && mining_weapon(db, d).is_some())
+        && db.unit(unit.def).is_some_and(|d| orbit::is_orbital(d) && mining_weapon(db, d, sta_content::resources::DILITHIUM).is_some())
 }
 
 fn fire(mut beams: ResMut<Beams>, link: Res<SimLink>, content: Res<ContentRes>, clock: Res<AnimClock>, mut shots: MessageWriter<MiningShot>) {
@@ -63,7 +63,8 @@ fn fire(mut beams: ResMut<Beams>, link: Res<SimLink>, content: Res<ContentRes>, 
     let now = clock.now();
     for s in stations {
         let Some(planet) = orbit::on_ring(&planets, s.pos) else { continue };
-        let Some(wp) = db.unit(s.def).and_then(|d| mining_weapon(db, d)) else { continue };
+        let slot = view.unit(planet.id).and_then(|p| db.unit(p.def)).map_or(sta_content::resources::DILITHIUM, sta_content::resources::def_node_slot);
+        let Some(wp) = db.unit(s.def).and_then(|d| mining_weapon(db, d, slot)) else { continue };
         let next = beams.0.entry(s.id).or_insert(now);
         if now >= *next {
             shots.write(MiningShot { shooter: s.id, weapon: wp.key, node: planet.id });
