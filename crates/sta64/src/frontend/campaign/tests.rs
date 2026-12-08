@@ -1232,3 +1232,53 @@ fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
     assert!(!stock_modal(None, ScreenLayout::Stock));
     assert!(!stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Plain));
 }
+
+/// The Single Player cards of a Roots look: (slot, rect, text, colour of the label, clickable,
+/// background) of every `Placed(Card)` node.
+fn card_nodes(app: &mut App) -> Vec<(Slot, Rect, String, bool, Color, bool)> {
+    use crate::frontend::screens::stock::MainMenuLabel;
+    let cards: Vec<(Entity, Slot)> = app.world_mut().query::<(Entity, &crate::frontend::screens::stock::Placed)>().iter(app.world()).filter(|(_, p)| matches!(p.0, Slot::Card(_))).map(|(e, p)| (e, p.0)).collect();
+    cards
+        .into_iter()
+        .map(|(e, slot)| {
+            let label = app.world().get::<Children>(e).unwrap().iter().find(|c| app.world().get::<MainMenuLabel>(*c).is_some()).expect("a centred name");
+            let text = app.world().get::<crate::ui::sprite_font::SpriteText>(label).unwrap().text.clone();
+            let kit = app.world().get::<crate::ui::theme::UiButton>(e).is_some();
+            let clear = app.world().get::<BackgroundColor>(e).map(|b| b.0).unwrap_or(Color::NONE);
+            let n = app.world().get::<Node>(e).unwrap();
+            let centred = n.align_items == AlignItems::Center && n.justify_content == JustifyContent::Center;
+            (slot, node_rect(app, e), text, kit && app.world().get::<CampaignAct>(e).is_some(), clear, centred)
+        })
+        .collect()
+}
+
+#[test]
+fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centred_and_locked_ones_stay_off() {
+    let dir = authored_mount_for("roots-cards", true, "fleetops");
+    for (name, w, h) in [("4:3", 1600u32, 1200u32), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
+        let mut app = art_app(&dir, false, fixture(false, None), (w, h));
+        app.world_mut().resource_mut::<ScreenData>().content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        go(&mut app, Screen::SinglePlayer);
+        let b = fit_box(Vec2::new(w as f32, h as f32));
+        let cards = card_nodes(&mut app);
+        assert_eq!(cards.len(), 4, "{name}");
+        for (slot, rect, text, clickable, background, centred) in cards {
+            let Slot::Card(i) = slot else { unreachable!() };
+            let want = stock_region(slot).px(b);
+            assert!((rect.min - want.min).length() < 0.01 && (rect.max - want.max).length() < 0.01, "{name}: card {i} covers its whole tile");
+            assert_eq!(background, Color::NONE, "{name}: card {i} draws no button");
+            assert!(centred, "{name}: card {i} name centred");
+            assert_eq!(clickable, i < 2, "{name}: card {i}: open cards click, locked ones stay off");
+            assert!(!text.is_empty(), "{name}: card {i}");
+        }
+        // The open card still opens its mission list.
+        press(&mut app, CampaignAct::Card(1));
+        assert_eq!(screen(&app), Screen::Missions, "{name}");
+    }
+    // The same data under the other theme keeps the kit buttons.
+    let mut app = art_app(&dir, true, fixture(false, None), (1920, 1080));
+    app.world_mut().resource_mut::<ScreenData>().content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+    go(&mut app, Screen::SinglePlayer);
+    assert!(app.world_mut().query::<&crate::frontend::screens::stock::PictureCard>().iter(app.world()).next().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
