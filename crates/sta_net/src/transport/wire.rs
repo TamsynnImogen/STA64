@@ -12,7 +12,8 @@
 //! anything is buffered, no decoder indexes past what it has checked, and no
 //! error is a panic.
 
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use crate::proto::{peek_header, HEADER_LEN, MAX_FRAME_BYTES, MAX_SEATS};
@@ -512,6 +513,40 @@ pub struct ReadStats {
 }
 
 const CHUNK: usize = 4096;
+/// Allow the connection loop to check its deadlines and shutdown flag.
+pub(super) const READ_POLL: Duration = Duration::from_millis(50);
+
+pub(super) fn configure_read_poll(socket: &TcpStream) -> io::Result<()> {
+    // Winsock documents that a timed-out blocking receive leaves the socket
+    // in an indeterminate state. Wait for readiness before reading there.
+    socket.set_read_timeout(if cfg!(windows) { None } else { Some(READ_POLL) })
+}
+
+#[cfg(windows)]
+struct ReadySocket<'a>(&'a mut TcpStream);
+
+#[cfg(windows)]
+impl Read for ReadySocket<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use std::{os::windows::io::AsRawSocket, ptr::null_mut};
+        use windows_sys::Win32::Networking::WinSock::{FD_SET, SOCKET, TIMEVAL, WSAGetLastError, select};
+
+        let mut readers = FD_SET { fd_count: 1, ..FD_SET::default() };
+        readers.fd_array[0] = self.0.as_raw_socket() as SOCKET;
+        let timeout = TIMEVAL { tv_sec: 0, tv_usec: READ_POLL.subsec_micros() as i32 };
+        // SAFETY: the stream keeps the socket live through the call. The
+        // pointers refer to initialized values and select only reads timeout.
+        let ready = unsafe { select(0, &mut readers, null_mut(), null_mut(), &timeout) };
+        match ready {
+            0 => Err(ErrorKind::WouldBlock.into()),
+            // SAFETY: get the Winsock error for the failed call on this thread.
+            n if n < 0 => Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() })),
+            // Each connection has one reader. Readiness can also report EOF
+            // or a socket error, which TcpStream::read reports as usual.
+            _ => self.0.read(buf),
+        }
+    }
+}
 
 impl EnvelopeReader {
     pub fn new() -> EnvelopeReader {
@@ -531,6 +566,13 @@ impl EnvelopeReader {
     /// The read timeouts seen so far.
     pub fn read_stats(&self) -> ReadStats {
         self.stats
+    }
+
+    pub(super) fn poll_socket(&mut self, socket: &mut TcpStream) -> Result<Polled, ReadError> {
+        #[cfg(windows)]
+        return self.poll(&mut ReadySocket(socket));
+        #[cfg(not(windows))]
+        self.poll(socket)
     }
 
     fn take_complete(&mut self) -> Result<Option<Vec<u8>>, ReadError> {
@@ -590,14 +632,8 @@ impl EnvelopeReader {
                 Ok(Polled::Idle)
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => Ok(Polled::Idle),
-            // Known residual risk: Windows documents the socket state as
-            // indeterminate after a receive timeout, so a pending overlapped
-            // receive could complete into a dropped buffer and lose bytes.
-            // That would show up as a framing or length error and close the
-            // connection (it fails closed), as it could for ordinary timeouts
-            // before this arm existed. The pause keeps a socket that fails
-            // this way at once, every time, from spinning its thread until
-            // the caller's wall-clock deadline.
+            // Readers supplied by callers may still use receive timeouts on
+            // Windows. Pace the retry so a pending error cannot spin the loop.
             Err(e) if spurious_pending(&e) => {
                 self.stats.spurious += 1;
                 self.stats.partial_spurious += u64::from(!self.buf.is_empty());
@@ -657,6 +693,49 @@ impl TokenBucket {
 mod tests {
     use super::*;
     use crate::proto::{encode, Message};
+
+    #[test]
+    fn socket_poll_keeps_partial_envelopes_across_idle_intervals() {
+        use std::io::Write;
+        use std::net::{Shutdown, TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut receiver, _) = listener.accept().unwrap();
+        configure_read_poll(&receiver).unwrap();
+        if cfg!(windows) {
+            assert_eq!(receiver.read_timeout().unwrap(), None);
+        }
+        let mut reader = EnvelopeReader::new();
+        let first = envelope(vec![1, 2, 3]);
+        let second = envelope(vec![4, 5, 6]);
+        sender.write_all(&first[..2]).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while reader.buffered() < 2 {
+            assert!(Instant::now() < deadline, "partial header never arrived");
+            assert!(matches!(reader.poll_socket(&mut receiver), Ok(Polled::Idle)));
+        }
+        for _ in 0..3 {
+            assert!(matches!(reader.poll_socket(&mut receiver), Ok(Polled::Idle)));
+            assert_eq!(reader.buffered(), 2);
+        }
+        assert!(reader.read_stats().partial_timeouts >= 3);
+
+        sender.write_all(&first[2..]).unwrap();
+        sender.write_all(&second).unwrap();
+        sender.shutdown(Shutdown::Write).unwrap();
+        for expected in [[1, 2, 3], [4, 5, 6]] {
+            loop {
+                assert!(Instant::now() < deadline, "complete envelope never arrived");
+                if let Polled::Payload(bytes) = reader.poll_socket(&mut receiver).unwrap() {
+                    assert_eq!(bytes, expected);
+                    break;
+                }
+            }
+        }
+        assert!(matches!(reader.poll_socket(&mut receiver), Err(ReadError::Closed)));
+    }
 
     /// Yields scripted reads: bytes, or an OS error code.
     struct Script(std::collections::VecDeque<Result<Vec<u8>, i32>>);

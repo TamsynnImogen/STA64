@@ -5889,6 +5889,7 @@ dependencies = [
  "sta_core",
  "sta_sim",
  "sta_vfs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
