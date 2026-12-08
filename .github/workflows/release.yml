@@ -47,9 +47,6 @@ jobs:
       - name: Linux deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
       - name: Version
         id: v
         shell: bash
@@ -64,6 +61,11 @@ jobs:
           echo "STA64_GIT_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
           echo "STA64_PACKAGE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Remap build source paths
+        run: python packaging/release_paths.py
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
       - name: Build
         run: cargo build --locked --release -p sta64
       - name: Package
@@ -82,7 +84,14 @@ jobs:
           PLATFORM: ${{ matrix.os }}
         run: |
           install_dir=$(mktemp -d)
-          scene="$PWD/bench/scenes/synthetic.ini"
+          source_root="$PWD"
+          cp bench/scenes/synthetic.ini "$install_dir/smoke.ini"
+          profile_dir="$install_dir/profile"
+          if [[ "$PLATFORM" == windows ]]; then
+            profile_dir=$(cygpath -m "$profile_dir")
+          fi
+          export STA64_CONFIG_DIR="$profile_dir/config"
+          export STA64_DATA_DIR="$profile_dir/data"
           python - "$ARCHIVE" <<'PY'
           import hashlib
           import sys
@@ -109,8 +118,20 @@ jobs:
               ;;
           esac
           cd "$install_dir"
-          test "$(cat "$(dirname "${executable[0]}")/BUILD-COMMIT")" = "$STA64_PACKAGE_COMMIT"
-          "${executable[0]}" --sim-only --scene "$scene" --ticks 300
+          binary_dir=$(dirname "${executable[0]}")
+          test "$(cat "$binary_dir/BUILD-COMMIT")" = "$STA64_PACKAGE_COMMIT"
+          legal_dir="$binary_dir"
+          if [[ "$PLATFORM" == macos ]]; then
+            legal_dir="$binary_dir/../Resources"
+          fi
+          for notice in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt; do
+            test -s "$legal_dir/$notice"
+          done
+          python "$source_root/packaging/release_paths.py" --check "${executable[0]}"
+          "${executable[0]}" --sim-only --scene "$install_dir/smoke.ini" --ticks 300
+          "${executable[0]}" --install-root "$install_dir/missing-game" --mission-report > mount-report.txt
+          grep -F 'Not mounted:' mount-report.txt
+          test -n "$(find profile/data/logs -name 'session-*.txt' -print -quit)"
       - uses: actions/upload-artifact@v4
         with:
           name: sta64-${{ steps.v.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}
