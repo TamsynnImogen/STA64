@@ -9,7 +9,7 @@
 //! every recipient a seat's frames precede its departure marker, which is what
 //! the drop protocol of NET.md section 8 relies on.
 //!
-//! Standard library only: one accept thread, and a reader and a writer thread
+//! One accept thread, and a reader and a writer thread
 //! per connection. Every peer is hostile: bounded buffers, a handshake
 //! deadline, an idle deadline, a deadline for a half-sent envelope, a byte
 //! rate per connection, and limits per address on connections, rooms and
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use super::wire::{
     ClientMsg, EnvelopeReader, Polled, ReadError, ReadStats, RefuseReason, RoomCode, ServerMsg,
-    TokenBucket,
+    READ_POLL, TokenBucket, configure_read_poll,
 };
 use crate::proto::MAX_SEATS;
 
@@ -318,8 +318,6 @@ fn set_cause(slot: &CauseSlot, cause: CloseCause) {
     slot.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(cause);
 }
 
-/// How long a blocked read waits before the loop looks at its deadlines.
-const POLL: Duration = Duration::from_millis(50);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 type ConnId = u64;
@@ -722,8 +720,8 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
                     });
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(POLL / 5),
-            Err(_) => thread::sleep(POLL),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(READ_POLL / 5),
+            Err(_) => thread::sleep(READ_POLL),
         }
     }
 }
@@ -1063,7 +1061,7 @@ fn read_msg(
         if reader.partial_age().is_some_and(|a| a > cfg.frame_timeout) {
             return Err(CloseCause::FrameTimeout);
         }
-        match reader.poll(sock) {
+        match reader.poll_socket(sock) {
             Ok(Polled::Payload(p)) => {
                 *last_rx = Instant::now();
                 return ClientMsg::decode(&p).map_err(|e| CloseCause::DecodeFailed(e.to_string()));
@@ -1123,11 +1121,10 @@ fn serve(stream: TcpStream, ip: IpAddr, shared: &Arc<Shared>) {
     };
     let _ = stream.set_nodelay(true);
     // The listener is non-blocking (so `accept` can poll the stop flag); a
-    // stream accepted from it inherits that on Windows and the BSDs, where
-    // the read timeout below would then be ignored and every connection's
-    // reader would spin instead of sleeping in the kernel.
+    // stream accepted from it inherits that on Windows and the BSDs. Both
+    // the read polling and the bounded writes below expect blocking sockets.
     if stream.set_nonblocking(false).is_err()
-        || stream.set_read_timeout(Some(POLL)).is_err()
+        || configure_read_poll(&stream).is_err()
         || stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err()
     {
         record(0, bare(CloseCause::SetupFailed));

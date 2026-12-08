@@ -17,6 +17,9 @@ postcard.workspace = true
 # sta_vfs.
 getrandom.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock"] }
+
 [dev-dependencies]
 # In-process peers mount synthetic and installed layers (CON-35 tests).
 sta_vfs.workspace = true

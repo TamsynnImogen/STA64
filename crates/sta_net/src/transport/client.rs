@@ -25,7 +25,7 @@ use sta_core::PlayerId;
 
 use super::wire::{
     ClientMsg, EnvelopeReader, Polled, ReadError, RefuseReason, RoomCode, ServerMsg, WireError,
-    ALL_SEATS,
+    ALL_SEATS, configure_read_poll,
 };
 use crate::lockstep::{Destination, Incoming, Transport, TransportError};
 use crate::proto::{self, MAX_SEATS};
@@ -311,8 +311,6 @@ impl Drop for NetTransport {
     }
 }
 
-const POLL: Duration = Duration::from_millis(50);
-
 fn connect(
     addr: impl ToSocketAddrs,
     request: &ClientMsg,
@@ -333,7 +331,7 @@ fn connect(
         ConnectError::Io(last.unwrap_or_else(|| std::io::Error::other("no address")))
     })?;
     let _ = stream.set_nodelay(true);
-    stream.set_read_timeout(Some(POLL)).map_err(ConnectError::Io)?;
+    configure_read_poll(&stream).map_err(ConnectError::Io)?;
     stream
         .set_write_timeout(Some(opts.handshake_timeout))
         .map_err(ConnectError::Io)?;
@@ -349,7 +347,7 @@ fn connect(
         if Instant::now() >= deadline {
             return Err(ConnectError::Timeout);
         }
-        let payload = match reader.poll(&mut stream) {
+        let payload = match reader.poll_socket(&mut stream) {
             Ok(Polled::Payload(p)) => p,
             Ok(Polled::Idle) => continue,
             Err(ReadError::Closed) => {
@@ -448,7 +446,7 @@ fn read_loop(mut sock: TcpStream, mut reader: EnvelopeReader, opts: &ClientOptio
         if reader.partial_age().is_some_and(|a| a > opts.frame_timeout) {
             return shared.close(CloseReason::TimedOut, false);
         }
-        let payload = match reader.poll(&mut sock) {
+        let payload = match reader.poll_socket(&mut sock) {
             Ok(Polled::Payload(p)) => p,
             Ok(Polled::Idle) => continue,
             Err(ReadError::Closed) => return shared.close(CloseReason::RelayClosed, false),
