@@ -231,7 +231,7 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
         EntityKind::Station => Role::Yard,
         EntityKind::Craft if d.class.0 == "constructionrig" => Role::Rig,
         EntityKind::Craft if d.mines() => Role::Miner,
-        EntityKind::Craft if !d.hardpoints.is_empty() => Role::Warship,
+        EntityKind::Craft if sta_sim::combat::weapons::can_attack(db, d) => Role::Warship,
         _ => Role::Other,
     }
 }
