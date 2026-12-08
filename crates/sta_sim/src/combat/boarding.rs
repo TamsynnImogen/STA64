@@ -785,10 +785,8 @@ impl Sim {
     pub(crate) fn restore_carrier_shields(&mut self, carriers: &[EntityId]) {
         for &id in carriers {
             let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
-            if let Some(u) = self.units.get_mut(id).filter(|u| alive(u) && !derelict) {
-                if !u.shields.armour {
-                    u.shields.set_fraction(Fixed::ONE);
-                }
+            if let Some(u) = self.units.get_mut(id).filter(|u| alive(u) && !derelict && !u.shields.armour) {
+                u.shields.set_fraction(Fixed::ONE);
             }
         }
     }
