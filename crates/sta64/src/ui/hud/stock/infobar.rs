@@ -92,7 +92,7 @@ impl InfoStyle {
     }
 
     pub(super) fn healthy(&self) -> Color {
-        self.healthy.unwrap_or_else(|| healthy_colour())
+        self.healthy.unwrap_or_else(healthy_colour)
     }
 
     pub(super) fn color(&self, race: &str, ratio: Option<f32>) -> Color {

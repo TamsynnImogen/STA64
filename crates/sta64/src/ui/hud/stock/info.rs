@@ -1139,7 +1139,7 @@ pub(in crate::ui::hud) fn update(
             } else {
                 slot_status(status.as_deref(), s.id, icon.0)
             };
-            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(|| super::infobar::healthy_colour(), |st| st.info_style.healthy()));
+            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(super::infobar::healthy_colour, |st| st.info_style.healthy()));
             if image.color != tint {
                 image.color = tint;
             }
