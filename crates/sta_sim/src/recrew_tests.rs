@@ -600,9 +600,19 @@ fn installed_station_recrew_records_a_binary_replay() {
         control.units.get(id).unwrap().def,
         recorded.sim().units.get(id).unwrap().def
     );
+    // Keep headroom for Armada I's passive crew income in both simulations.
+    // At the cap, only the seat spending on Recrew would get the income.
+    let starting_pool = db
+        .rules()
+        .crew()
+        .filter(|rules| rules.clamps_stock)
+        .and_then(|_| {
+            crate::economy::Economy::derived_crew_capacity(&control.units, &db, &control.attrs, ME)
+        })
+        .map_or(n(1_000_000), |capacity| capacity / n(2));
     let initialise = [
         edit(0, Edit::UnitCrew(id, half)),
-        edit(1, Edit::TeamCrew(ME, n(1_000_000))),
+        edit(1, Edit::TeamCrew(ME, starting_pool)),
     ];
     assert!(
         !recorded
