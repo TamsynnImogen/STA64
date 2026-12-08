@@ -1042,14 +1042,20 @@ fn writer(
 fn read_msg(
     sock: &mut TcpStream,
     reader: &mut EnvelopeReader,
-    cfg: &RelayConfig,
     shared: &Shared,
+    cause: &CauseSlot,
     deadline: Option<Instant>,
     last_rx: &mut Instant,
 ) -> Result<ClientMsg, CloseCause> {
+    let cfg = &shared.cfg;
     loop {
         if shared.stop.load(Ordering::SeqCst) {
             return Err(CloseCause::RelayShutdown);
+        }
+        // A kick or writer failure can shut down the socket without waking a
+        // Winsock read poll. Honor the cause recorded by that thread directly.
+        if let Some(recorded) = cause.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            return Err(recorded.clone());
         }
         let now = Instant::now();
         if deadline.is_some_and(|d| now >= d) {
@@ -1264,8 +1270,8 @@ fn serve_loop(
     let first = read_msg(
         sock,
         reader,
-        cfg,
         shared,
+        cause,
         Some(Instant::now() + cfg.handshake_timeout),
         &mut last_rx,
     );
@@ -1340,7 +1346,7 @@ fn serve_loop(
     let mut bucket = TokenBucket::new(cfg.bytes_per_sec, cfg.burst_bytes.max(70_000));
     let mut frames = TokenBucket::new(cfg.frames_per_sec, cfg.burst_frames.max(1));
     loop {
-        let msg = match read_msg(sock, reader, cfg, shared, None, &mut last_rx) {
+        let msg = match read_msg(sock, reader, shared, cause, None, &mut last_rx) {
             Ok(m) => m,
             Err(cause) => return end(cause),
         };
