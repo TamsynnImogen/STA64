@@ -22,7 +22,7 @@ use crate::ui::{
 #[derive(Component, Clone, Copy)]
 pub(in crate::ui::hud) struct SelectionReadout(EntityId, Field);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Field {
     Crew,
     Officers,
@@ -173,10 +173,20 @@ pub(in crate::ui::hud) fn update(
             .and_then(|(unit, def)| {
                 field.value(unit, def).map(|(value, share)| {
                     // The native text-and-icon readout uses the faction's thresholds for crew and energy.
-                    let colour = if share > 0.0 {
-                        state.info_style.color(&def.race, Some(share))
+                    let layout = state.layout.as_ref();
+                    let fixed = match field {
+                        Field::Energy => layout.and_then(|l| l.colour("specialEnergyIconColor")),
+                        Field::Officers => layout.and_then(|l| l.colour("officerIconColor")),
+                        Field::Crew => None,
+                    };
+                    // Crew takes the sheet's `systemIcon*Color` tier; energy and officers their fixed keys.
+                    let colour = if let Some(fixed) = fixed {
+                        fixed
+                    } else if share > 0.0 {
+                        let layout = layout.filter(|_| field == Field::Crew);
+                        super::infobar::percent_colour(layout, None, None, &state.info_style, &def.race, Some(share))
                     } else {
-                        Color::srgb(0.2, 0.2, 0.2)
+                        layout.filter(|_| field == Field::Crew).and_then(|l| l.colour("systemIconDestroyedColor")).unwrap_or(Color::srgb(0.2, 0.2, 0.2))
                     };
                     (value, colour)
                 })

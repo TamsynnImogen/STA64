@@ -267,12 +267,28 @@ fn value_color(
     race: &str,
     status: Option<f32>,
 ) -> Color {
+    let fixed = (field == InfoBarField::Energy).then_some("specialEnergyIconColor");
+    percent_colour(layout, Some(&format!("{}_color", field.key())), fixed, style, race, status)
+}
+
+/// The colour of a percentage value and its icon (hull, shields, crew, special energy, officers):
+/// the field's own key, else a fixed-colour key (`specialEnergyIconColor`, `officerIconColor`), else
+/// for a percentage the `systemIcon*Color` of its tier (destroyed at zero, healthy above 50%, low
+/// above 25%, critical below), else the faction's palette (`InfoStyle`).
+pub(super) fn percent_colour(
+    layout: Option<&StockLayout>,
+    explicit: Option<&str>,
+    fixed: Option<&str>,
+    style: &InfoStyle,
+    race: &str,
+    status: Option<f32>,
+) -> Color {
     if let Some(layout) = layout {
-        if let Some(color) = layout.colour(&format!("{}_color", field.key())) {
+        if let Some(color) = explicit.and_then(|key| layout.colour(key)) {
             return color;
         }
-        let key = if field == InfoBarField::Energy {
-            Some("specialEnergyIconColor")
+        let key = if fixed.is_some() {
+            fixed
         } else {
             status.filter(|ratio| ratio.is_finite()).map(|ratio| {
                 if ratio <= 0.0 {
@@ -543,5 +559,18 @@ mod tests {
             ),
             Color::srgb(0.0, 1.0, 0.0)
         );
+    }
+
+    /// The info panel's crew value and icon take the sheet's tier colours; no key keeps the faction palette.
+    #[test]
+    fn the_crew_value_takes_the_sheets_system_icon_colours() {
+        let cfg = sta_content::GuiCfg::parse("crew.cfg", "systemIconHealthyColor=0.1 0.2 0.9\nsystemIconLowColor=0.9 0.5 0.1\n").0.layout_auto();
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let style = InfoStyle::default();
+        let crew = |layout: Option<&StockLayout>, ratio| percent_colour(layout, None, None, &style, "", Some(ratio));
+        assert_eq!(crew(Some(&layout), 1.0), Color::srgb(0.1, 0.2, 0.9));
+        assert_eq!(crew(Some(&layout), 0.4), Color::srgb(0.9, 0.5, 0.1));
+        assert_eq!(crew(Some(&layout), 0.1), style.color("", Some(0.1)), "no Critical key: the palette");
+        assert_eq!(crew(None, 1.0), healthy_colour(), "no sheet: vanilla green");
     }
 }

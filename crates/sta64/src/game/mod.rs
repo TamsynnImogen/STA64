@@ -193,10 +193,14 @@ pub fn gui_layout(vfs: &sta_vfs::Vfs, name: &str) -> Option<sta_content::GuiLayo
     Some(layout)
 }
 
-/// The key a mod's sheet may leave unstated while the base game's sheet of the same name states it.
-const BASE_LAYER_KEYS: [&str; 1] = ["systemIconHealthyColor"];
+/// The keys a mod's sheet may leave unstated while the base game's sheet of the same name states them (each key on its own).
+const BASE_LAYER_KEYS: [&str; 12] = [
+    "systemIconHealthyColor", "systemIconLowColor", "systemIconCriticalColor", "systemIconDisabledColor", "systemIconDestroyedColor",
+    "weaponIconColor", "weaponIconLowColor", "weaponIconCriticalColor", "weaponIconDisabledColor", "weaponIconDestroyedColor",
+    "specialEnergyIconColor", "officerIconColor",
+];
 
-/// Where the mod's sheet (as resolved above, includes and all) states none of `BASE_LAYER_KEYS`,
+/// Where the mod's sheet (as resolved above, includes and all) leaves a key of `BASE_LAYER_KEYS` unstated,
 /// take it from the same file one layer down: each name is read from the next layer that has it
 /// below the winning one (read from data; a mod's own value always wins).
 fn fill_from_base_layer(vfs: &sta_vfs::Vfs, name: &str, layout: &mut sta_content::GuiLayout) {
@@ -611,6 +615,10 @@ mod base_layer_tests {
 
     /// A mod layer over a base layer, authored sheets: (mod text, base text) -> the healthy colour.
     fn healthy(tag: &str, mod_sheet: Option<&str>, base_sheet: Option<&str>) -> Option<(f32, f32, f32)> {
+        key_of(tag, "systemIconHealthyColor", mod_sheet, base_sheet)
+    }
+
+    fn key_of(tag: &str, key: &str, mod_sheet: Option<&str>, base_sheet: Option<&str>) -> Option<(f32, f32, f32)> {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("sta64-base-layer-{tag}-{}-{nonce}", std::process::id()));
         let (m, b) = (root.join("mod"), root.join("base"));
@@ -625,7 +633,7 @@ mod base_layer_tests {
         vfs.push_dir("base".into(), b).unwrap();
         let layout = gui_layout(&vfs, "gui_test.cfg").unwrap();
         fs::remove_dir_all(root).unwrap();
-        layout.colours.iter().find(|(k, _)| k.eq_ignore_ascii_case("systemIconHealthyColor")).map(|(_, c)| (c.r, c.g, c.b))
+        layout.colours.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, c)| (c.r, c.g, c.b))
     }
 
     #[test]
@@ -636,6 +644,17 @@ mod base_layer_tests {
     #[test]
     fn a_mod_value_wins_over_the_base_layer() {
         assert_eq!(healthy("win", Some("systemIconHealthyColor=1 0 0\n"), Some("systemIconHealthyColor=0.25 0.5 1\n")), Some((1.0, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn every_key_of_the_family_is_filled_on_its_own() {
+        let base = "systemIconLowColor=0.1 0.2 0.3\nweaponIconColor=0.4 0.5 0.6\nweaponIconCriticalColor=0.7 0.8 0.9\nofficerIconColor=1 1 0\n";
+        let modded = Some("weaponIconCriticalColor=1 0 0\n");
+        assert_eq!(key_of("k1", "systemIconLowColor", modded, Some(base)), Some((0.1, 0.2, 0.3)));
+        assert_eq!(key_of("k2", "weaponIconColor", modded, Some(base)), Some((0.4, 0.5, 0.6)));
+        assert_eq!(key_of("k3", "weaponIconCriticalColor", modded, Some(base)), Some((1.0, 0.0, 0.0)), "the mod's own key wins");
+        assert_eq!(key_of("k4", "officerIconColor", modded, Some(base)), Some((1.0, 1.0, 0.0)));
+        assert_eq!(key_of("k5", "weaponIconLowColor", modded, Some(base)), None);
     }
 
     #[test]
