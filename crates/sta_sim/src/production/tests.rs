@@ -110,6 +110,44 @@ fn evolution_charges_once_and_consumes_the_embryo_at_completion() {
 }
 
 #[test]
+fn a_built_research_pod_keeps_its_inherited_race_across_saves() {
+    let mut yard = UnitDef::new("fixture_yard", "shipyard");
+    yard.race = "fixture_race".into();
+    yard.hull = Fixed::from_int(100);
+    yard.build.list = vec![sta_content::DefRef::new("fixture_pod")];
+    let mut pod = UnitDef::new("fixture_pod", "pod");
+    pod.hull = Fixed::from_int(100);
+    pod.build.ticks = 1;
+    let mut prop = UnitDef::new("fixture_prop", "prop");
+    prop.hull = Fixed::from_int(100);
+    let profile = sta_content::Profile::Fo4;
+    let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+        .unit(yard).unit(pod).unit(prop).build().unwrap());
+    let mut sim = game_with_content(db.clone());
+    let yard = spawn(&mut sim, "fixture_yard", v(100, 100));
+    assert!(build(&mut sim, yard, "fixture_pod", None));
+    let pod_key = key(&sim, "fixture_pod");
+    let pod = (0..10).find_map(|_| {
+        let out = sim.step(&[]);
+        out.view.units.iter().find(|u| u.def == pod_key && u.progress.is_none()).map(|u| u.id)
+    }).expect("research pod completed");
+    assert_eq!(sim.unit_race(pod), Some("fixture_race"));
+    assert_eq!(sim.unit(pod).unwrap().kind, EntityKind::Prop);
+
+    let bytes = sim.snapshot();
+    let mut restored = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
+    assert_eq!(restored.unit_race(pod), Some("fixture_race"));
+    assert_eq!(restored.snapshot(), bytes);
+    for _ in 0..30 {
+        assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest);
+    }
+    let prop = spawn(&mut sim, "fixture_prop", v(250, 100));
+    assert_eq!(sim.unit(prop).unwrap().kind, EntityKind::Prop);
+    sim.attrs.set_race(prop, "fixture_race");
+    assert!(matches!(Sim::from_snapshot(&sim.snapshot(), Some(db)), Err(crate::snapshot::SnapshotError::Corrupt(_))));
+}
+
+#[test]
 fn fleet_ops_build_yard_launches_one_ship_and_refunds_the_paid_waiting_job() {
     let mut yard = UnitDef::new("fixture_yard", "buildyard");
     yard.hull = Fixed::from_int(100);
