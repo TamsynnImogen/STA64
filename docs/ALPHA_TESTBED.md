@@ -13,7 +13,7 @@ STA64Testbed.sta                 base mod: standalone=1, Profile=native
                                  units, weapons, tech tree, effects, sounds,
                                  every test map, scenario Lua, credits
 STA64Testbed_Combat.sta          child mods: ParentMod=STA64Testbed and a
-STA64Testbed_Defence.sta         [Features] section that sets all 42 switches
+STA64Testbed_Defence.sta         [Features] section that sets every native switch
 STA64Testbed_Behaviour.sta       (on for the group, off otherwise), plus the
 STA64Testbed_Economy.sta         group's maps in front of the list
 STA64Testbed_Production.sta
@@ -49,13 +49,14 @@ mod).
 | Fleet | `breeders`, `collective_xp`, `squadrons`, `wreckage`, `craft_identity` |
 | Sandbox | all of the above |
 
-The `[Features]` sections are generated from this table by
-`tools/testbed/gen_children.py`; a test fails if a switch in `FEATURE_NAMES` is
-in no group, so a new switch cannot be forgotten.
+`tools/testbed/gen_children.py` generates the `[Features]` sections. Its check
+verifies that each switch in `FEATURE_NAMES` belongs to a group or has a fixed
+setting across the Testbed.
 
-Each scenario map's briefing lists its switches and their state on main
-(from [NATIVE_FEATURES.md](NATIVE_FEATURES.md)): a switch whose system is still
-`todo` is listed as "not expected to work yet", so testers do not report it.
+Each mission briefing lists its group's switches and their implementation
+status. [NATIVE_FEATURES.md](NATIVE_FEATURES.md) records the wider engine scope
+and original-game parity. Some engine features need compatible ships, weapons
+or maps to exercise them.
 
 ## Assets: distributable only
 

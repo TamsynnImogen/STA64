@@ -11,4 +11,4 @@ Record build, OS, CPU, GPU, RAM, VRAM, driver, renderer, display resolution, fra
 | P-05 | Ten launches and exits within one engine process | Record load-to-control time and RAM/VRAM on each return to the menu. Try changing maps and factions after several launches. | NT |
 | P-06 | Clean extraction per OS | Record archive and executable byte sizes, checksum result, missing runtime files, first launch time and ability to launch a match. | NT |
 
-Record unavailable counters as NT. For a developer-run measurement, use the repository's frame log and simulation tick tools described in [TESTBENCH.md](../TESTBENCH.md). UTC timestamps and a capture help tie an unusually slow sample to the game state.
+Record unavailable counters as NT. For a developer-run measurement, use the repository's frame log and simulation tick tools. UTC timestamps and a capture help tie an unusually slow sample to the game state. [Testbench documentation](https://github.com/TamsynnImogen/STA64/blob/main/docs/TESTBENCH.md)

@@ -5,7 +5,7 @@ Keep the bundle and evidence in the invited tester channel. Use your own install
 ## Install and launch
 
 1. Verify the archive against the SHA-256 supplied with your invitation. Extract the whole archive to a new writable folder. Keep the executable, launchers and any `Data` folder in their original locations.
-2. On Linux, run `./run-testbed.sh Sandbox` from the Testbed folder. On Windows, run `run-testbed.bat Sandbox` from Command Prompt. Replace `Sandbox` with the group in the [Native checklist](native.md). On macOS, open the enclosed app for the engine build. Use its `Contents/MacOS/sta64` executable for arguments.
+2. In a Testbed bundle, run `./run-testbed.sh Sandbox` on Linux, `run-testbed.bat Sandbox` from Command Prompt on Windows, or `./run-testbed.command Sandbox` from Terminal on macOS. Replace `Sandbox` with the group in the [Native checklist](native.md). To launch an engine-only build on macOS, open the enclosed app. Use its `Contents/MacOS/sta64` executable to pass arguments.
 3. For a clean-install test, use a fresh OS account, or on Linux point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at new directories before launching. Keep previous installs and saves in place. Record the build shown in the game or log.
 4. Start Testbed Scenarios from Single Player. Use Instant Action for a regular skirmish. Finish or exit and start a second match without relaunching the engine.
 5. Start with default graphics settings. Record Stock or Refit rendering, the selected HUD, display resolution, scaling, window mode and any changed bindings before running a UI or performance test.
