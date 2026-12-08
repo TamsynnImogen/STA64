@@ -1369,13 +1369,35 @@ fn move_shows_in_the_stock_palette_only_where_the_install_command_list_names_it(
 }
 
 #[test]
-fn menu_openers_sort_between_the_commands_and_the_special_weapons() {
-    let native = NativeCommands { groups: vec!["ai".into(), "orders".into()], ..default() };
+fn menu_openers_sit_in_fixed_cells_between_the_commands() {
+    let native = NativeCommands { groups: vec!["ai".into(), "orders".into(), "trade".into()], ..default() };
     let key = |act: Act| menu_opener_key(&native, &act).unwrap();
-    let (orders, ai, formations) = (key(Act::OpenNativeMenu(1)), key(Act::OpenNativeMenu(0)), key(Act::OpenFormations));
-    assert!(orders.0 < command_rank("TRANSPORT"), "orders before transport");
-    assert!(command_rank("TRANSPORT") < formations.0 && formations < ai && ai.0 < 9);
+    let (orders, ai, formations, build, trade) =
+        (key(Act::OpenNativeMenu(1)), key(Act::OpenNativeMenu(0)), key(Act::OpenFormations), key(Act::OpenBuild), key(Act::OpenNativeMenu(2)));
+    assert!(orders < formations && formations < build && build < ai && ai < trade);
     assert!(menu_opener_key(&native, &Act::Stop).is_none());
+}
+
+#[test]
+fn commands_follow_the_cells_their_data_names_before_the_special_weapons() {
+    let db = content();
+    let feed = feed(&db);
+    let record = |odf: &str, command: &str, cell: [usize; 2]| NativeCommand {
+        odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some(cell), menu: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), needs_target: true, param: None,
+        tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+    };
+    let position = |native: &NativeCommands, act: Act| buttons(&feed, Page::Top, native).iter().position(|b| b.act == act);
+    // Both share the native command-type priority; the cells decide.
+    let mut native = NativeCommands::default();
+    native.commands.insert("stop".into(), record("stop", "STOP", [2, 1]));
+    native.commands.insert("patrol".into(), record("patrol", "PATROL", [0, 0]));
+    let (stop, patrol) = (position(&native, Act::Stop), position(&native, Act::Target(TargetMode::Patrol)));
+    assert!(stop.is_some() && patrol.is_some(), "{stop:?} {patrol:?}");
+    assert!(patrol < stop, "the cell (0, 0) comes before the cell (2, 1)");
+    native.commands.insert("stop".into(), record("stop", "STOP", [0, 0]));
+    native.commands.insert("patrol".into(), record("patrol", "PATROL", [0, 2]));
+    assert!(position(&native, Act::Stop) < position(&native, Act::Target(TargetMode::Patrol)));
 }
 
 #[test]
@@ -2660,4 +2682,38 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
     let top = buttons(&feed, Page::Top, &native);
     assert_eq!(opener(&native), 0, "{:?}", top.iter().map(|b| &b.act).collect::<Vec<_>>());
     assert_eq!(top.iter().filter(|b| matches!(b.act, Act::OpenNativeMenu(_))).count(), 1);
+}
+
+/// Install-gated (`STA64_TEST_ROOTS_INSTALL`, no mod: the install's own `Data`): the bars the stock game shows
+/// for a starbase and a capital ship, as lists of the commands' own button names and menu names (lookup names,
+/// read at run time; evidence: stock play, 2026-12-08).
+#[test]
+fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, Vec3};
+    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+        .filter(|install| install.active_mod.is_none())
+        .and_then(|install| install.mount()) else { return };
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
+    let native = NativeCommands::load(&vfs);
+    let player = PlayerId(1);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+        players: vec![PlayerSetup { id: player, team: TeamId(1), race: "fed".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    for (odf, expected) in [
+        ("fbase", "RECREW,menu orders,TRANSPORT,BUILD,RALLY,menu ai,ACTIVATE BASTION,BUY DILITHIUM,BUY TRITANIUM,BUY SUPPLIES"),
+        ("flbattleship", "REPAIR,STOP,menu orders,TRANSPORT,FORMATIONS,menu ai"),
+    ] {
+        let Some(def) = db.key(odf) else { continue };
+        let id = sim.spawn_def(def, player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let feed = HudFeed { view: sim.view(), player, selected: vec![id], content: Some(db.clone()), ..default() };
+        let bar: Vec<String> = buttons(&feed, Page::Top, &native).iter().map(|b| match &b.act {
+            Act::OpenNativeMenu(m) => format!("menu {}", native.menu_name(*m).unwrap_or("?")),
+            _ => b.label.clone(),
+        }).collect();
+        assert_eq!(bar.join(","), expected, "{odf}");
+    }
 }

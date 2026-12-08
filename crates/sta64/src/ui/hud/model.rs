@@ -1107,6 +1107,9 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
                 | sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis)
             );
         if *kind == sta_sim::specials::SpecialKind::Replace && special_targeted(feed, *slot).is_none() { continue; }
+        // The stock palette draws special-weapon buttons for slots 1 to 10 only (read from the executable, static):
+        // a replace weapon whose `buttonSlot` key says 0 has no button.
+        if *kind == sta_sim::specials::SpecialKind::Replace && weapon.is_some_and(|w| w.raw.i64("buttonSlot") == Some(0)) { continue; }
         let act = if targeted { Act::Target(TargetMode::Special(*slot)) } else { Act::Special(*slot) };
         let mut b = if *kind == sta_sim::specials::SpecialKind::PointDefence {
             let Some((state, ready)) = point_defence_state(feed, *slot) else { continue };
