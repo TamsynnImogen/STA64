@@ -44,6 +44,11 @@ fn world(tech: Option<&str>, cases: &[K]) -> Sim {
 }
 
 fn world_with(tech: Option<&str>, cases: &[K], shot_speed: Fixed) -> Sim {
+    world_reflecting(tech, cases, shot_speed, None)
+}
+
+/// As [`world_with`], with the reflector's authored reflection chances (A2 profiles read them; `None` is A1's).
+fn world_reflecting(tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_chance: Option<(Fixed, Fixed)>) -> Sim {
     let mut builder = ContentDb::builder()
         .profile(Profile::Sta1Classic)
         .features(Profile::Sta1Classic.features());
@@ -79,6 +84,7 @@ fn world_with(tech: Option<&str>, cases: &[K], shot_speed: Fixed) -> Sim {
             hit_condition: 2,
             shields_returned: Fixed::ONE / Fixed::from_int(2),
             detect_class: 3,
+            reflect_chance,
             ..A1SpecialDef::new(kind)
         });
         weapon_names.push(name);
@@ -383,6 +389,25 @@ fn the_view_lists_each_hold_as_a_status_with_its_end() {
     }
     let out = sim.step(&[special(caster, 3, Target::None)]);
     assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
+}
+
+/// A reflector authored with a reflection ratio of zero reflects nothing; it is a switch other rules read (a yard's
+/// repeat build), so the view draws nothing for it: no status and no effect row. The press still turns it on,
+/// which the button shows (`active`). Measured on the original (a yard with it on draws nothing).
+#[test]
+fn a_reflector_that_reflects_nothing_draws_nothing_but_stays_on() {
+    let mut sim = world_reflecting(None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ZERO, Fixed::ZERO)));
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert!(a1_special_active(&out.view, caster, 0), "the switch is on");
+    assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
+    assert!(out.view.a1_specials.effects.is_empty(), "{:?}", out.view.a1_specials.effects);
+    // A real reflector still draws.
+    let mut sim = world_reflecting(None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ONE / Fixed::from_int(2), Fixed::ZERO)));
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let out = sim.step(&[special(caster, 0, Target::None)]);
+    assert_eq!(out.view.a1_specials.statuses.len(), 1);
+    assert_eq!(out.view.a1_specials.effects.len(), 1);
 }
 
 #[test]
