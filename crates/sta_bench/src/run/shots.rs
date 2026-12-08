@@ -147,6 +147,12 @@ mod tests {
         d
     }
 
+    fn run_fixture() -> run::CaseResult {
+        let mut cfg = RunConfig::fake();
+        cfg.scene_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/scenes");
+        run::run_scenario(&Arc::new(cfg), &Scenario::parse(SCENARIO).unwrap(), "t")
+    }
+
     const SCENARIO: &str = "# t\n\nScene: planet\n\n\
         1. Take a screenshot called \"a\"\n\
         2. Run 10 ticks\n\
@@ -161,8 +167,7 @@ mod tests {
     /// tick 20 two levels brighter (mean difference 2).
     #[test]
     fn judge_settles_the_steps_from_the_frames() {
-        let sc = Scenario::parse(SCENARIO).unwrap();
-        let mut case = run::run_scenario(&Arc::new(RunConfig::fake()), &sc, "t");
+        let mut case = run_fixture();
         assert!(case.passed, "{}", case.summary());
         assert_eq!(case.shots.len(), 3);
         let d = dir("judge");
@@ -183,8 +188,7 @@ mod tests {
 
     #[test]
     fn a_missing_frame_fails_its_step() {
-        let sc = Scenario::parse(SCENARIO).unwrap();
-        let mut case = run::run_scenario(&Arc::new(RunConfig::fake()), &sc, "t");
+        let mut case = run_fixture();
         let d = dir("missing");
         write_png(&d.join(tick_file(0)), &flat(1)).unwrap();
         judge(&mut case, &d);
