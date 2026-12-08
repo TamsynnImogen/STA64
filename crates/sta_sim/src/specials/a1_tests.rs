@@ -393,7 +393,7 @@ fn the_view_lists_each_hold_as_a_status_with_its_end() {
 
 /// A reflector authored with a reflection ratio of zero reflects nothing; it is a switch other rules read (a yard's
 /// repeat build), so the view draws nothing for it: no status and no effect row. The press still turns it on,
-/// which the button shows (`active`). Measured on the original (a yard with it on draws nothing).
+/// which the button shows (`active`). Read from the executable, static (the effect is skipped for ratio zero); a yard with it on in play draws nothing.
 #[test]
 fn a_reflector_that_reflects_nothing_draws_nothing_but_stays_on() {
     let mut sim = world_reflecting(None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ZERO, Fixed::ZERO)));

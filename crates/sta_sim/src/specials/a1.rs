@@ -535,7 +535,7 @@ impl State {
 
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
         // A reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules read
-        // (a yard's repeat build), and the original draws nothing for it (measured: a yard with it on). It stays in
+        // (a yard's repeat build), and the original skips the shield effect for it (read from the executable, static; matches a yard with it on in play). It stays in
         // `active` so its button shows the on state, but gets no status and no effect row, which the renderer draws.
         let draws = |key: ContentKey| !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
         SpecialView {
