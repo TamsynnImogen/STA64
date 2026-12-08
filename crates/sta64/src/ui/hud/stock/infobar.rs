@@ -57,9 +57,10 @@ pub(super) struct InfoStyle {
     healthy: Option<Color>,
 }
 
-/// The healthy colour of the crew, energy and system icons where the install's HUD data states none.
+/// The healthy colour of the crew, energy and system icons where no HUD sheet states one: the last
+/// resort after the mod's sheet and the base game's sheet of the same name (`game::gui_layout`).
 /// Green, except for the Fleet Operations 4 profile on the Roots engine, which draws them pale blue
-/// (measured from a stock frame; the profile's own HUD data states no colour, so this is a constant).
+/// (measured from a stock frame).
 pub(in crate::ui::hud) fn healthy_colour(profile: Profile) -> Color {
     if profile == Profile::FleetOps4 { Color::srgb(108.0 / 255.0, 152.0 / 255.0, 244.0 / 255.0) } else { Color::srgb(0.0, 1.0, 0.0) }
 }
