@@ -113,6 +113,34 @@ fn saved_skirmish_planners_continue_issuing_the_same_orders() {
 }
 
 #[test]
+fn saved_wave_with_a_hard_minimum_above_the_aip_cap_restores() {
+    let setup = setup(7, sta_content::fake::db());
+    let (aip, warnings) = Aip::parse("small-wave.aip", "int max_attack_force = 1;\nint min_attack_force = 1;");
+    assert!(warnings.is_empty());
+    let config = || {
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
+        cfg.params.min_attack = 3;
+        cfg
+    };
+    let mut live = SkirmishController::new(config());
+    live.raise_ceiling_and_draw();
+    assert_eq!((live.wave_size, live.next_wave), (1, 3));
+
+    let mut restored = SkirmishController::new(config());
+    let record = live.save_state().unwrap();
+    restored.restore_state(&record).unwrap();
+    assert_eq!(restored.save_state().unwrap(), record);
+    for _ in 0..5 {
+        live.raise_ceiling_and_draw();
+        restored.raise_ceiling_and_draw();
+        assert_eq!(restored.save_state(), live.save_state());
+    }
+
+    live.next_wave = 2;
+    assert!(restored.restore_state(&live.save_state().unwrap()).is_err());
+}
+
+#[test]
 fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let setup = setup(7, ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
     let (aip, warnings) = Aip::parse("phase.aip", "int recompute_strategy_period = 8;");
