@@ -205,6 +205,7 @@ fn armed(other: Control) -> (Sim, EntityId, EntityId) {
     // All hull: a derelict of these ships survives any hit, so a test sees who fires.
     for u in fake.units() {
         let mut u = u.clone();
+        u.shields.max = Fixed::ZERO;
         u.casualty.hull_hit_percent = Some(Fixed::from_int(100));
         b = b.unit(u);
     }
@@ -306,4 +307,28 @@ fn an_attack_ends_when_its_target_latches_derelict() {
     assert_eq!(sim.weapons.attack_of(ship), Some(other), "a crew write that does not latch");
     script(&mut sim, Edit::UnitCrew(other, Fixed::ZERO));
     assert_eq!(sim.weapons.attack_of(ship), None);
+}
+
+#[test]
+fn a_weapon_hit_that_empties_the_crew_ends_the_attack_after_restore() {
+    let (mut sim, ship, target) = armed(Control::Remote);
+    let db = sim.content.clone().unwrap();
+    let unit = sim.units.get_mut(target).unwrap();
+    unit.hull[0] = Fixed::from_int(5);
+    unit.crew.as_mut().unwrap()[0] = Fixed::ONE;
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    let order = |seq| Command {
+        player: PlayerId(0),
+        seq,
+        kind: CommandKind::Order(crate::command::Order::Attack { units: vec![ship], target }),
+    };
+    for battle in [&mut sim, &mut restored] {
+        assert!(fires_at(battle, ship, target, vec![order(0)]));
+        assert!(derelict(battle, target), "the hull-location hit depleted the final crew");
+        assert_eq!(battle.units.get(target).unwrap().hull[0], A1_HEALTH_ZERO);
+        assert_eq!(battle.weapons.attack_of(ship), None, "the existing attack ended");
+        assert!(fires_at(battle, ship, target, vec![order(1)]), "a new attack can target the derelict");
+        assert_eq!(battle.weapons.attack_of(ship), Some(target));
+    }
+    assert_eq!(sim.snapshot(), restored.snapshot());
 }

@@ -807,9 +807,26 @@ impl Sim {
             // Pause station recovery for incoming positive hits, including
             // casualty hits whose final hull-damage event may become zero.
             self.recrew.note_hits(&self.units, &db, &self.events[from..], self.clock);
+            // Armada I ends an attack when its target loses its last crew to a hit.
+            // A new attack can still be ordered against a unit that was already derelict.
+            let mut crewed_targets = Vec::new();
+            if db.profile() == sta_content::Profile::Sta1Classic {
+                crewed_targets.extend(self.events[from..].iter().filter_map(|event| match event {
+                    SimEvent::Hit { target, .. }
+                        if !self.subsystems.get(*target).is_some_and(|row| row.derelict) => Some(*target),
+                    _ => None,
+                }));
+                crewed_targets.sort_unstable();
+                crewed_targets.dedup();
+            }
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &impact_rules);
+            for target in crewed_targets {
+                if self.subsystems.get(target).is_some_and(|row| row.derelict) {
+                    self.a1_drop_attacks_on(target);
+                }
+            }
             self.apply_uni_ordnance(&db, from);
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));
