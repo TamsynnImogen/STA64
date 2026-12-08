@@ -188,7 +188,43 @@ pub fn gui_layout(vfs: &sta_vfs::Vfs, name: &str) -> Option<sta_content::GuiLayo
     for w in warnings.iter().take(5) {
         debug!("hud cfg: {w}");
     }
-    Some(cfg.layout_auto())
+    let mut layout = cfg.layout_auto();
+    fill_from_base_layer(vfs, name, &mut layout);
+    Some(layout)
+}
+
+/// The keys a mod's sheet may leave unstated while the base game's sheet of the same name states them (each key on its own).
+const BASE_LAYER_KEYS: [&str; 12] = [
+    "systemIconHealthyColor", "systemIconLowColor", "systemIconCriticalColor", "systemIconDisabledColor", "systemIconDestroyedColor",
+    "weaponIconColor", "weaponIconLowColor", "weaponIconCriticalColor", "weaponIconDisabledColor", "weaponIconDestroyedColor",
+    "specialEnergyIconColor", "officerIconColor",
+];
+
+/// Where the mod's sheet (as resolved above, includes and all) leaves a key of `BASE_LAYER_KEYS` unstated,
+/// take it from the same file one layer down: each name is read from the next layer that has it
+/// below the winning one (read from data; a mod's own value always wins).
+fn fill_from_base_layer(vfs: &sta_vfs::Vfs, name: &str, layout: &mut sta_content::GuiLayout) {
+    let missing: Vec<&str> = BASE_LAYER_KEYS.into_iter().filter(|k| !layout.colours.keys().any(|have| have.eq_ignore_ascii_case(k))).collect();
+    if missing.is_empty() {
+        return;
+    }
+    let mut load = |n: &str| {
+        let p = format!("misc/{}", n.rsplit(['/', '\\']).next()?);
+        let below = vfs.resolve_all(&p);
+        let (layer, source) = *below.get(1).or_else(|| below.first())?;
+        let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let (base, _) = sta_content::GuiCfg::load(name, &mut load);
+    if base.files().is_empty() {
+        return;
+    }
+    let base = base.layout_auto();
+    for key in missing {
+        if let Some((k, c)) = base.colours.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+            layout.colours.insert(k.clone(), *c);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -569,6 +605,61 @@ mod gui_selection_tests {
         assert!(app.world().resource::<HudConfig>().gui.is_none());
         assert!(app.world().resource::<GuiSkin>().table.is_none());
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod base_layer_tests {
+    use super::*;
+    use std::fs;
+
+    /// A mod layer over a base layer, authored sheets: (mod text, base text) -> the healthy colour.
+    fn healthy(tag: &str, mod_sheet: Option<&str>, base_sheet: Option<&str>) -> Option<(f32, f32, f32)> {
+        key_of(tag, "systemIconHealthyColor", mod_sheet, base_sheet)
+    }
+
+    fn key_of(tag: &str, key: &str, mod_sheet: Option<&str>, base_sheet: Option<&str>) -> Option<(f32, f32, f32)> {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("sta64-base-layer-{tag}-{}-{nonce}", std::process::id()));
+        let (m, b) = (root.join("mod"), root.join("base"));
+        for (dir, text) in [(&m, mod_sheet), (&b, base_sheet)] {
+            fs::create_dir_all(dir.join("misc")).unwrap();
+            if let Some(text) = text {
+                fs::write(dir.join("misc/gui_test.cfg"), text).unwrap();
+            }
+        }
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("mod".into(), m).unwrap();
+        vfs.push_dir("base".into(), b).unwrap();
+        let layout = gui_layout(&vfs, "gui_test.cfg").unwrap();
+        fs::remove_dir_all(root).unwrap();
+        layout.colours.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, c)| (c.r, c.g, c.b))
+    }
+
+    #[test]
+    fn a_mod_sheet_without_the_key_takes_the_base_layer_value() {
+        assert_eq!(healthy("fill", Some("screenWidth=1600\nscreenHeight=1200\n"), Some("systemIconHealthyColor=0.25 0.5 1\n")), Some((0.25, 0.5, 1.0)));
+    }
+
+    #[test]
+    fn a_mod_value_wins_over_the_base_layer() {
+        assert_eq!(healthy("win", Some("systemIconHealthyColor=1 0 0\n"), Some("systemIconHealthyColor=0.25 0.5 1\n")), Some((1.0, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn every_key_of_the_family_is_filled_on_its_own() {
+        let base = "systemIconLowColor=0.1 0.2 0.3\nweaponIconColor=0.4 0.5 0.6\nweaponIconCriticalColor=0.7 0.8 0.9\nofficerIconColor=1 1 0\n";
+        let modded = Some("weaponIconCriticalColor=1 0 0\n");
+        assert_eq!(key_of("k1", "systemIconLowColor", modded, Some(base)), Some((0.1, 0.2, 0.3)));
+        assert_eq!(key_of("k2", "weaponIconColor", modded, Some(base)), Some((0.4, 0.5, 0.6)));
+        assert_eq!(key_of("k3", "weaponIconCriticalColor", modded, Some(base)), Some((1.0, 0.0, 0.0)), "the mod's own key wins");
+        assert_eq!(key_of("k4", "officerIconColor", modded, Some(base)), Some((1.0, 1.0, 0.0)));
+        assert_eq!(key_of("k5", "weaponIconLowColor", modded, Some(base)), None);
+    }
+
+    #[test]
+    fn neither_layer_stating_the_key_leaves_it_to_the_profile_constant() {
+        assert_eq!(healthy("none", Some("screenWidth=1600\n"), Some("screenWidth=640\n")), None);
     }
 }
 

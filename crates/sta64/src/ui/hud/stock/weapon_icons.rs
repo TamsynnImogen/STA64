@@ -6,7 +6,7 @@ use sta_content::{Availability, ContentDb};
 use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
 use super::super::{HudFeed, model::tech_state};
-use super::node;
+use super::{StockLayout, node};
 use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
 
 /// Consecutive weapon entries retain their one-based ODF labels, including after
@@ -23,8 +23,8 @@ pub(in crate::ui::hud) struct WeaponIcon {
 }
 
 // The negative and tech-locked colours are the native icon's own colour constants, and the depleted underlay
-// is a literal colour of its own (read from the executable, static). The ready colour is the profile's healthy
-// colour (`infobar::healthy_colour`).
+// is a literal colour of its own (read from the executable, static). The ready colour is `ready_tint`
+// (the sheet's `weaponIcon*Color` keys, else the vanilla green `infobar::healthy_colour`).
 const NEGATIVE: Color = Color::srgb(1.0, 1.0, 0.0);
 const TECH_LOCKED: Color = Color::srgb(0.5, 0.5, 0.5);
 
@@ -41,6 +41,20 @@ fn weapon_tint(locked: bool, energy: Fixed, cost: Fixed, ready: Color) -> Color 
         let charge = energy.to_f32() / cost.to_f32();
         Color::srgb(0.25 * (1.0 - charge), 0.2 + 0.8 * charge, 0.0)
     }
+}
+
+/// The colour of a weapon icon that has its energy, by the weapons system's state: `weaponIconColor`
+/// and its Low, Critical, Disabled and Destroyed variants, each falling back to the matching
+/// `systemIcon*Color`, then to the healthy tier's colour, then to the vanilla green (modding guide).
+fn ready_tint(layout: Option<&StockLayout>, health: Fixed, on: bool) -> Color {
+    let tier = super::info::system_icon_key(health, on);
+    let weapon_key = match tier.as_str() {
+        "systemIconHealthyColor" => "weaponIconColor".to_owned(),
+        other => other.replacen("systemIcon", "weaponIcon", 1),
+    };
+    let colour = |key: &str| layout.and_then(|l| l.colour(key));
+    let healthy = || colour("weaponIconColor").or_else(|| colour("systemIconHealthyColor")).unwrap_or_else(super::infobar::healthy_colour);
+    colour(&weapon_key).or_else(|| colour(&tier)).unwrap_or_else(healthy)
 }
 
 fn icon_position(raw: &sta_odf::Odf, slot: usize) -> Option<Vec2> {
@@ -145,6 +159,8 @@ pub(super) fn spawn(
 
 pub(in crate::ui::hud) fn update_tint(
     feed: Res<HudFeed>,
+    status: Option<Res<crate::ui::hud::status::StatusFeed>>,
+    state: Option<Res<super::StockState>>,
     mut icons: Query<(&WeaponIcon, &mut GuiImage)>,
 ) {
     // Only the single-selection card owns these sprites.
@@ -163,6 +179,12 @@ pub(in crate::ui::hud) fn update_tint(
     let tech = db
         .tech_tree()
         .map(|tree| (tree, tech_state(&feed, db, &def.race, unit.owner)));
+    // The weapons system is index 1 of the sim's system order.
+    let (health, on) = status
+        .as_deref()
+        .and_then(|s| s.systems.iter().find(|v| v.entity == unit.id))
+        .map_or((Fixed::ONE, true), |v| (v.health[1], v.on[1]));
+    let ready = ready_tint(state.as_deref().and_then(|st| st.layout.as_ref()), health, on);
     for (icon, mut image) in &mut icons {
         let Some(weapon) = db.weapon(icon.weapon) else {
             continue;
@@ -174,7 +196,7 @@ pub(in crate::ui::hud) fn update_tint(
                     Availability::Locked { .. } | Availability::Withheld
                 )
             });
-        let color = weapon_tint(locked, energy, weapon.energy_cost, super::infobar::healthy_colour(db.profile()));
+        let color = weapon_tint(locked, energy, weapon.energy_cost, ready);
         if image.color != color {
             image.color = color;
         }
@@ -207,9 +229,9 @@ mod tests {
     #[test]
     fn weapon_tints_follow_native_palette_with_live_charge() {
         let f = Fixed::from_int;
-        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        assert_eq!(super::super::infobar::healthy_colour(), Color::srgb(0.0, 1.0, 0.0));
+        let blue = Color::srgb(0.0, 0.25, 1.0);
         assert_eq!(weapon_tint(false, f(10), f(10), blue), blue);
-        assert_ne!(blue, Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(0), f(0), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(0), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.25, 0.2, 0.0));
@@ -219,6 +241,30 @@ mod tests {
         );
         assert_eq!(weapon_tint(false, f(-1), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(1.0, 1.0, 0.0));
         assert_eq!(weapon_tint(true, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.5, 0.5, 0.5));
+    }
+
+    fn sheet(text: &str) -> StockLayout {
+        StockLayout::new(&sta_content::GuiCfg::parse("t.cfg", text).0.layout_auto(), Vec2::new(1600.0, 1200.0))
+    }
+
+    #[test]
+    fn weapon_keys_fall_back_to_system_keys_then_to_vanilla() {
+        let f = Fixed::from_f64;
+        let vanilla = Color::srgb(0.0, 1.0, 0.0);
+        let sheet_full = sheet("weaponIconColor=0.1 0.2 0.3\nweaponIconLowColor=0.4 0.4 0.4\nsystemIconHealthyColor=0.9 0.9 0.9\nsystemIconCriticalColor=0.7 0.1 0.1\nsystemIconLowColor=0.8 0.8 0.0\n");
+        // The weapon key itself wins over the system key.
+        assert_eq!(ready_tint(Some(&sheet_full), Fixed::ONE, true), Color::srgb(0.1, 0.2, 0.3));
+        assert_eq!(ready_tint(Some(&sheet_full), f(0.4), true), Color::srgb(0.4, 0.4, 0.4));
+        // No weapon key for the state: the matching systemIcon key.
+        assert_eq!(ready_tint(Some(&sheet_full), f(0.1), true), Color::srgb(0.7, 0.1, 0.1));
+        let system_only = sheet("systemIconHealthyColor=0.9 0.9 0.9\nsystemIconLowColor=0.8 0.8 0.0\n");
+        assert_eq!(ready_tint(Some(&system_only), Fixed::ONE, true), Color::srgb(0.9, 0.9, 0.9));
+        assert_eq!(ready_tint(Some(&system_only), f(0.4), true), Color::srgb(0.8, 0.8, 0.0));
+        // No key for a state: the healthy tier's colour, as before.
+        assert_eq!(ready_tint(Some(&system_only), Fixed::ZERO, true), Color::srgb(0.9, 0.9, 0.9));
+        // No key anywhere: vanilla.
+        assert_eq!(ready_tint(Some(&sheet("")), Fixed::ONE, true), vanilla);
+        assert_eq!(ready_tint(None, f(0.1), false), vanilla);
     }
 
     #[test]

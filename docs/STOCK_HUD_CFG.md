@@ -285,6 +285,13 @@ The existing A2FOCraftIdentity GUI palette commands are also honoured:
 strictly above 50%, above 25%, and positive through 25%; zero percent uses the
 destroyed colour. Each missing palette command leaves its native fallback.
 This reuses the existing extension interface and does not load its binary.
+The info panel's crew value and icon take the same tiers, and `officerIconColor` colours the officers
+readout. Subsystem icons and their value text take `systemIconHealthyColor`, `systemIconLowColor`,
+`systemIconCriticalColor`, `systemIconDisabledColor` and `systemIconDestroyedColor`. Weapon icons take
+`weaponIconColor`, `weaponIconLowColor`, `weaponIconCriticalColor`, `weaponIconDisabledColor` and
+`weaponIconDestroyedColor` by the weapons system's state; a missing weapon key falls back to the matching
+`systemIcon*Color`, then to the healthy tier, then to the native green. Each of these keys not set in a mod's
+sheet is read from the same-named sheet one layer down.
 No subsystem-disabled state is fabricated from the currently exposed unit pools.
 
 Explicit numeric text and icon tint overrides may be supplied with these
