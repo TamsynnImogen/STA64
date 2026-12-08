@@ -6,10 +6,17 @@
 # linux   -> sta64-<version>-linux-<arch>.tar.gz   (sta64, desktop entry, icon, README, licences)
 # windows -> sta64-<version>-windows-<arch>.zip    (sta64.exe with its embedded icon, README, licences)
 # macos   -> sta64-<version>-macos-<arch>.zip      (STA64.app: Info.plist, icns, binary, licences)
+# The archive and a SHA-256 sidecar use SOURCE_DATE_EPOCH or the checkout's commit time.
+# Set STA64_PACKAGE_COMMIT to the full source revision used to compile the binary.
 # Prints the artefact path. Used by .github/workflows/release.yml; runs locally too.
 set -euo pipefail
 os=${1:?os}; arch=${2:?arch}; bin=${3:?binary}; ver=${4:?version}; out=${5:?out dir}
 root=$(cd "$(dirname "$0")/.." && pwd)
+[[ $ver =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || { echo "Invalid release version: $ver" >&2; exit 2; }
+[[ $arch =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Invalid release architecture: $arch" >&2; exit 2; }
+revision=${STA64_PACKAGE_COMMIT:-}
+[[ -z $revision || $revision =~ ^[0-9a-f]{40}$ ]] || { echo "STA64_PACKAGE_COMMIT must be a full Git revision" >&2; exit 2; }
+epoch=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}
 name="sta64-$ver-$os-$arch"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -28,25 +35,43 @@ copy_mcp() {
     cp "$root/docs/MCP.md" "$d/docs/"
 }
 
+copy_tester_docs() {
+    mkdir -p "$1/docs/alpha-testing"
+    cp "$root"/docs/alpha-testing/*.md "$1/docs/alpha-testing/"
+    cp "$root/docs/FO_PROFILE_DETECTION.md" "$1/docs/"
+    cp "$root/README.md" "$1/"
+}
+
+write_archive() {
+    "${PYTHON:-python3}" "$root/packaging/write_archive.py" "$1" "$2" "$epoch"
+    echo "$2"
+}
+
+record_revision() {
+    if [[ -n $revision ]]; then
+        printf '%s\n' "$revision" > "$1/BUILD-COMMIT"
+    fi
+}
+
 case "$os" in
 linux)
     d="$stage/$name"; mkdir -p "$d"
     cp "$bin" "$d/sta64"; chmod +x "$d/sta64"; strip "$d/sta64" 2>/dev/null || true
     cp "$root/packaging/linux/sta64.desktop" "$d/"
     cp "$root/assets/icons/STA64.png" "$d/sta64.png"
-    cp "$root/README.md" "$d/"
+    copy_tester_docs "$d"
     copy_mcp "$d"
     copy_licences "$d"
-    tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
-    echo "$out/$name.tar.gz" ;;
+    record_revision "$d"
+    write_archive "$d" "$out/$name.tar.gz" ;;
 windows)
     d="$stage/$name"; mkdir -p "$d"
     cp "$bin" "$d/sta64.exe"
-    cp "$root/README.md" "$d/"
+    copy_tester_docs "$d"
     copy_mcp "$d"
     copy_licences "$d"
-    (cd "$stage" && 7z a -tzip -bso0 "$out/$name.zip" "$name")
-    echo "$out/$name.zip" ;;
+    record_revision "$d"
+    write_archive "$d" "$out/$name.zip" ;;
 macos)
     app="$stage/STA64.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$bin" "$app/Contents/MacOS/sta64"; chmod +x "$app/Contents/MacOS/sta64"
@@ -57,10 +82,10 @@ macos)
         sips -z $((s * 2)) $((s * 2)) "$root/assets/icons/STA64.png" --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
     done
     iconutil -c icns "$iconset" -o "$app/Contents/Resources/STA64.icns"
+    copy_tester_docs "$app/Contents/Resources"
     copy_mcp "$app/Contents/Resources"
     copy_licences "$app/Contents/Resources"
-    cp "$root/README.md" "$stage/"
-    (cd "$stage" && ditto -c -k --keepParent STA64.app "$out/$name.zip")
-    echo "$out/$name.zip" ;;
+    record_revision "$app/Contents/MacOS"
+    write_archive "$app" "$out/$name.zip" ;;
 *) echo "unknown os $os" >&2; exit 2 ;;
 esac
