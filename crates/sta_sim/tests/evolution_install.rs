@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, MapObject, OdfIndex};
 use sta_core::{Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
-use sta_sim::command::{Command, CommandKind, Edit, Order};
+use sta_sim::command::{Command, CommandKind, Edit, MissionSwitch, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::world::EntityKind;
 use sta_sim::{Sim, SimEvent, WorldSource};
@@ -47,13 +47,20 @@ fn game(db: Arc<ContentDb>, embryo_odf: &str, embryo_at: Vec3) -> (Sim, sta_core
         race: "species8472".into(),
         control: Control::Human,
     };
-    let sim = Sim::from_setup(&GameSetup {
+    let mut sim = Sim::from_setup(&GameSetup {
         seed: 17,
         map: Arc::new(map),
         content: db,
         players: vec![seat(0), seat(1)],
         options: GameOptions::default(),
     });
+    // This fixture counts every actor to detect an early product or a
+    // duplicate. Keep ambient ships out of the empty map before its first tick.
+    sim.step(&[MissionSwitch::FerengiTrade, MissionSwitch::FerengiSteal].map(|which| Command {
+        player: PlayerId::SCRIPT,
+        seq: which as u32,
+        kind: CommandKind::Edit(Edit::MissionSwitch(which, false)),
+    }));
     let embryo = sim
         .view()
         .units
