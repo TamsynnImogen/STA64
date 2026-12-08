@@ -333,21 +333,26 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     }
-    // Stock A2 compacts visible buttons by command-type priority (read from the executable),
-    // not by preferredPosition alone. Equal-priority ordering uses the authored
-    // preferred position then shared action order; native qsort ties are unspecified.
+    // The stock palette is a grid: a command sits at the cell its `preferredPosition` names, a menu opener at a
+    // fixed cell (`menu_opener_key`), and the special weapons follow in `buttonSlot` order. Empty cells are
+    // compacted away. INTERIM (measured: the stock Roots bars of a station and a ship, from stock play; the
+    // cell order of the openers is inferred from those two). The native command-type priority
+    // (`command_rank`) only breaks ties between commands that share a cell.
     buttons.sort_by_key(|b| {
+        if let Some(slot) = special_button_slot(feed, &b.act) {
+            return (1, slot, 0, b.cell as i64);
+        }
         let meta = metadata(native, &b.act);
         if meta.is_none()
-            && let Some(key) = menu_opener_key(native, &b.act)
+            && let Some((row, col, tie)) = menu_opener_key(native, &b.act)
         {
-            return key;
+            return (0, row, col, tie);
         }
-        let rank = meta.map_or(9, |m| command_rank(&m.command));
-        let position = meta
-            .and_then(|m| m.preferred)
-            .map_or((usize::MAX, b.cell), |[x, y]| (y, x));
-        (rank, position)
+        let rank = i64::from(meta.map_or(9, |m| command_rank(&m.command)));
+        match meta.and_then(|m| m.preferred) {
+            Some([col, row]) => (0, row as i64, col as i64, rank),
+            None => (0, i64::MAX / 2, rank, b.cell as i64),
+        }
     });
     // Back is navigation, so it follows every command in a native submenu.
     if matches!(page, Page::Native(_)) {
@@ -366,15 +371,25 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     buttons
 }
 
-/// Sort key of a menu opener on the stock bar: the orders menu follows the immediate commands and precedes
-/// Transport, the formations opener and any other menu follow Transport, ahead of the special weapons.
-/// INTERIM (not measured; the stock order seen in a playtest of the Roots profile, stated by the user):
-/// no rule from the install's data is known that gives this order.
-fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(u8, (usize, usize))> {
+/// The `buttonSlot` of the special weapon a button fires; `i64::MAX` when the weapon names none, so that it
+/// follows the numbered ones. Read from data (the weapon ODF key); the order itself is the stock palette's slot
+/// order (read from the executable, static).
+fn special_button_slot(feed: &HudFeed, act: &Act) -> Option<i64> {
+    let (Act::Special(slot) | Act::Target(TargetMode::Special(slot))) = act else { return None };
+    Some(model::selected_special_weapon(feed, *slot).and_then(|w| w.raw.i64("buttonSlot")).unwrap_or(i64::MAX))
+}
+
+/// Grid cell (row, column, tie) of a menu opener on the stock bar. INTERIM (measured from the stock Roots
+/// station and ship bars only; no key in the install's data gives these cells, the engine places its menu
+/// buttons itself): the orders menu sits in the second row, the formations menu and the build menu in the third,
+/// the AI menu and any other menu below them.
+fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(i64, i64, i64)> {
     match act {
-        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((5, (usize::MAX, 0))),
-        Act::OpenNativeMenu(id) => Some((7, (1, *id as usize))),
-        Act::OpenFormations => Some((7, (0, 0))),
+        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((1, 1, 0)),
+        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("ai")) => Some((3, 0, 0)),
+        Act::OpenNativeMenu(id) => Some((3, 1 + i64::from(*id), 0)),
+        Act::OpenFormations => Some((2, 1, 0)),
+        Act::OpenBuild => Some((2, 1, 1)),
         _ => None,
     }
 }
