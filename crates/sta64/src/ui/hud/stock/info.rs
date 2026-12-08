@@ -170,17 +170,6 @@ fn system_slot_visible(def: &sta_content::UnitDef, slot: usize) -> bool {
 /// static). Blend the two green values by health for STA64's single tint.
 pub(super) fn system_tint(layout: Option<&StockLayout>, health: sta_sim::Fixed, on: bool, healthy: Color) -> Color {
     let h = health.to_f32().clamp(0.0, 1.0);
-    let key = if !on {
-        "systemIconDisabledColor"
-    } else if h <= 0.0 {
-        "systemIconDestroyedColor"
-    } else if h > 0.5 {
-        "systemIconHealthyColor"
-    } else if h > 0.25 {
-        "systemIconLowColor"
-    } else {
-        "systemIconCriticalColor"
-    };
     let fallback = if !on {
         Color::srgb(0.2, 0.2, 0.2)
     } else if h == 1.0 {
@@ -191,7 +180,25 @@ pub(super) fn system_tint(layout: Option<&StockLayout>, health: sta_sim::Fixed, 
         let c = healthy.to_srgba();
         Color::srgb(c.red * scale, c.green * scale, c.blue * scale)
     };
-    layout.and_then(|l| l.colour(key)).unwrap_or(fallback)
+    layout.and_then(|l| l.colour(&system_icon_key(health, on))).unwrap_or(fallback)
+}
+
+/// The `systemIcon*Color` key for a subsystem's state: disabled, destroyed (zero), healthy above 50%,
+/// low above 25%, critical at or below (read from the modding guide).
+pub(super) fn system_icon_key(health: sta_sim::Fixed, on: bool) -> String {
+    let h = health.to_f32().clamp(0.0, 1.0);
+    let state = if !on {
+        "Disabled"
+    } else if h <= 0.0 {
+        "Destroyed"
+    } else if h > 0.5 {
+        "Healthy"
+    } else if h > 0.25 {
+        "Low"
+    } else {
+        "Critical"
+    };
+    format!("systemIcon{state}Color")
 }
 
 /// CFG slots follow the HUD's order. Units absent from the feed are whole and on.
@@ -1139,7 +1146,7 @@ pub(in crate::ui::hud) fn update(
             } else {
                 slot_status(status.as_deref(), s.id, icon.0)
             };
-            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(|| super::infobar::healthy_colour(sta_content::Profile::Native), |st| st.info_style.healthy()));
+            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(super::infobar::healthy_colour, |st| st.info_style.healthy()));
             if image.color != tint {
                 image.color = tint;
             }
@@ -1160,6 +1167,8 @@ pub(in crate::ui::hud) fn update(
             } else {
                 Color::srgb(0.2, 0.2, 0.2)
             };
+            // A sheet's `systemIcon*Color` also colours the value text.
+            let tint = if missing { tint } else { layout.and_then(|l| l.colour(&system_icon_key(health, on))).unwrap_or(tint) };
             if text.text != label {
                 text.text = label;
             }
@@ -2013,11 +2022,11 @@ mod tests {
         assert_eq!(slot_tint(None, EntityId(5), 4), Color::srgb(0.0, 0.25, 0.0));
         assert_eq!(slot_tint(None, EntityId(5), 0), Color::srgb(0.2, 0.2, 0.2));
         assert_eq!(slot_tint(None, EntityId(5), 2), Color::srgb(0.0, 1.0, 0.0));
-        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        let blue = Color::srgb(0.0, 0.25, 1.0);
         let (health, on) = slot_status(Some(&feed), EntityId(9), 3);
-        assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the profile's healthy colour");
+        assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the given healthy colour");
         let (health, on) = slot_status(Some(&feed), EntityId(5), 3);
-        assert_eq!(system_tint(None, health, on, blue), Color::srgb(0.0, 0.0, 0.3125), "damage keeps the hue");
+        assert_eq!(system_tint(None, health, on, blue), { let c = blue.to_srgba(); Color::srgb(c.red * 0.3125, c.green * 0.3125, c.blue * 0.3125) }, "damage keeps the hue");
         assert_eq!(slot_tint(None, EntityId(9), 3), Color::srgb(0.0, 1.0, 0.0), "an unlisted unit is whole");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 1).0), "50");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 4).0), "0");
