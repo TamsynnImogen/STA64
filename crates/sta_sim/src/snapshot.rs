@@ -1391,7 +1391,14 @@ impl Sim {
         };
         {
             let v = attrs.view();
-            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
+            // Production also gives research pods their builder's race.
+            let can_store_race = |unit: &Entity| {
+                can_store_craft_state(unit)
+                    || (unit.kind == EntityKind::Prop
+                        && content.as_deref().and_then(|db| db.unit(unit.def))
+                            .is_some_and(|def| def.class.0 == "pod"))
+            };
+            if v.races.iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_race)) {
                 return Err(SnapshotError::Corrupt("attribute entity is not a craft or station".into()));
             }
             if v.player_races.iter().any(|(p, _)| !b.players.iter().any(|(id, _)| id == p)) {
