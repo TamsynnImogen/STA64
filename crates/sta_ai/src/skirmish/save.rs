@@ -68,7 +68,13 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI strategy clock: {err}"))?
         };
-        if !tail.is_empty() || state.next_wave == 0 || state.next_wave > state.wave_size
+        // The Hard preset can raise the minimum above the mounted AIP's cap.
+        // The draw then records the minimum and dispatch still applies the cap.
+        let minimum = self.cfg.params.min_attack.max(1);
+        let cap = self.cfg.params.max_attack;
+        let capped_wave = cap > 0 && cap < minimum
+            && (state.wave_size, state.next_wave) == (cap, minimum);
+        if !tail.is_empty() || state.next_wave == 0 || (state.next_wave > state.wave_size && !capped_wave)
             || last_strategy_clock.is_some_and(|clock| clock < strategy_epoch)
         {
             return Err("invalid skirmish AI state".into());
