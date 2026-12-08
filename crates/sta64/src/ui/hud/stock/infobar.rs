@@ -59,10 +59,11 @@ pub(super) struct InfoStyle {
 
 /// The healthy colour of the crew, energy and system icons where no HUD sheet states one: the last
 /// resort after the mod's sheet and the base game's sheet of the same name (`game::gui_layout`).
-/// Green, except for the Fleet Operations 4 profile on the Roots engine, which draws them pale blue
-/// (measured from a stock frame).
-pub(in crate::ui::hud) fn healthy_colour(profile: Profile) -> Color {
-    if profile == Profile::FleetOps4 { Color::srgb(108.0 / 255.0, 152.0 / 255.0, 244.0 / 255.0) } else { Color::srgb(0.0, 1.0, 0.0) }
+/// Green: the vanilla default, used only when no sheet in any layer states `systemIconHealthyColor`
+/// (stated by a maintainer, matching vanilla data, where no stock sheet sets the key). A game that sets
+/// the key, such as Roots per faction, supplies it through the sheet lookup.
+pub(in crate::ui::hud) fn healthy_colour() -> Color {
+    Color::srgb(0.0, 1.0, 0.0)
 }
 
 impl InfoStyle {
@@ -87,11 +88,11 @@ impl InfoStyle {
             });
             thresholds.insert(race.stem.clone(), (yellow, red));
         }
-        Self { races, thresholds, healthy: Some(healthy_colour(Profile::detect(vfs))) }
+        Self { races, thresholds, healthy: Some(healthy_colour()) }
     }
 
     pub(super) fn healthy(&self) -> Color {
-        self.healthy.unwrap_or_else(|| healthy_colour(Profile::Native))
+        self.healthy.unwrap_or_else(|| healthy_colour())
     }
 
     pub(super) fn color(&self, race: &str, ratio: Option<f32>) -> Color {
@@ -379,15 +380,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_healthy_colour_follows_the_profile() {
+    fn the_healthy_colour_fallback_is_green_for_every_profile() {
         let green = Color::srgb(0.0, 1.0, 0.0);
         assert_eq!(InfoStyle::default().color("any", Some(1.0)), green);
-        assert_eq!(healthy_colour(Profile::Sta2Classic), green);
-        let blue = healthy_colour(Profile::FleetOps4);
-        assert_ne!(blue, green);
-        assert_eq!(blue, Color::srgb(108.0 / 255.0, 152.0 / 255.0, 244.0 / 255.0));
-        let style = InfoStyle { healthy: Some(blue), ..Default::default() };
-        assert_eq!(style.color("any", Some(1.0)), blue);
+        assert_eq!(healthy_colour(), green);
+        let custom = Color::srgb(0.0, 0.25, 1.0);
+        let style = InfoStyle { healthy: Some(custom), ..Default::default() };
+        assert_eq!(style.color("any", Some(1.0)), custom);
         assert_eq!(style.color("any", Some(-1.0)), Color::srgb(0.2, 0.2, 0.2));
     }
 

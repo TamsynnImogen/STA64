@@ -1139,7 +1139,7 @@ pub(in crate::ui::hud) fn update(
             } else {
                 slot_status(status.as_deref(), s.id, icon.0)
             };
-            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(|| super::infobar::healthy_colour(sta_content::Profile::Native), |st| st.info_style.healthy()));
+            let tint = system_tint(layout, health, on, state.as_deref().map_or_else(|| super::infobar::healthy_colour(), |st| st.info_style.healthy()));
             if image.color != tint {
                 image.color = tint;
             }
@@ -2013,9 +2013,9 @@ mod tests {
         assert_eq!(slot_tint(None, EntityId(5), 4), Color::srgb(0.0, 0.25, 0.0));
         assert_eq!(slot_tint(None, EntityId(5), 0), Color::srgb(0.2, 0.2, 0.2));
         assert_eq!(slot_tint(None, EntityId(5), 2), Color::srgb(0.0, 1.0, 0.0));
-        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        let blue = Color::srgb(0.0, 0.25, 1.0);
         let (health, on) = slot_status(Some(&feed), EntityId(9), 3);
-        assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the profile's healthy colour");
+        assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the given healthy colour");
         let (health, on) = slot_status(Some(&feed), EntityId(5), 3);
         assert_eq!(system_tint(None, health, on, blue), { let c = blue.to_srgba(); Color::srgb(c.red * 0.3125, c.green * 0.3125, c.blue * 0.3125) }, "damage keeps the hue");
         assert_eq!(slot_tint(None, EntityId(9), 3), Color::srgb(0.0, 1.0, 0.0), "an unlisted unit is whole");

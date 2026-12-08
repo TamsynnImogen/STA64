@@ -23,7 +23,7 @@ pub(in crate::ui::hud) struct WeaponIcon {
 }
 
 // The negative and tech-locked colours are the native icon's own colour constants, and the depleted underlay
-// is a literal colour of its own (read from the executable, static). The ready colour is the profile's healthy
+// is a literal colour of its own (read from the executable, static). The ready colour is the healthy
 // colour (`infobar::healthy_colour`).
 const NEGATIVE: Color = Color::srgb(1.0, 1.0, 0.0);
 const TECH_LOCKED: Color = Color::srgb(0.5, 0.5, 0.5);
@@ -174,7 +174,7 @@ pub(in crate::ui::hud) fn update_tint(
                     Availability::Locked { .. } | Availability::Withheld
                 )
             });
-        let color = weapon_tint(locked, energy, weapon.energy_cost, super::infobar::healthy_colour(db.profile()));
+        let color = weapon_tint(locked, energy, weapon.energy_cost, super::infobar::healthy_colour());
         if image.color != color {
             image.color = color;
         }
@@ -207,9 +207,9 @@ mod tests {
     #[test]
     fn weapon_tints_follow_native_palette_with_live_charge() {
         let f = Fixed::from_int;
-        let blue = super::super::infobar::healthy_colour(sta_content::Profile::FleetOps4);
+        assert_eq!(super::super::infobar::healthy_colour(), Color::srgb(0.0, 1.0, 0.0));
+        let blue = Color::srgb(0.0, 0.25, 1.0);
         assert_eq!(weapon_tint(false, f(10), f(10), blue), blue);
-        assert_ne!(blue, Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(0), f(0), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(10), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(weapon_tint(false, f(0), f(10), Color::srgb(0.0, 1.0, 0.0)), Color::srgb(0.25, 0.2, 0.0));
