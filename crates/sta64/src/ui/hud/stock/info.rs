@@ -2017,7 +2017,7 @@ mod tests {
         let (health, on) = slot_status(Some(&feed), EntityId(9), 3);
         assert_eq!(system_tint(None, health, on, blue), blue, "a whole system takes the profile's healthy colour");
         let (health, on) = slot_status(Some(&feed), EntityId(5), 3);
-        assert_eq!(system_tint(None, health, on, blue), Color::srgb(0.0, 0.0, 0.3125), "damage keeps the hue");
+        assert_eq!(system_tint(None, health, on, blue), { let c = blue.to_srgba(); Color::srgb(c.red * 0.3125, c.green * 0.3125, c.blue * 0.3125) }, "damage keeps the hue");
         assert_eq!(slot_tint(None, EntityId(9), 3), Color::srgb(0.0, 1.0, 0.0), "an unlisted unit is whole");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 1).0), "50");
         assert_eq!(health_label(slot_status(Some(&feed), EntityId(5), 4).0), "0");

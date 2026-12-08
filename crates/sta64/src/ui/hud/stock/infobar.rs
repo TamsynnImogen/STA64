@@ -58,10 +58,10 @@ pub(super) struct InfoStyle {
 }
 
 /// The healthy colour of the crew, energy and system icons where the install's HUD data states none.
-/// Green, except for the Fleet Operations 4 profile on the Roots engine, which draws them blue
-/// (INTERIM, not measured: stated by the user from a playtest, no frame or data key read).
+/// Green, except for the Fleet Operations 4 profile on the Roots engine, which draws them pale blue
+/// (measured from a stock frame; the profile's own HUD data states no colour, so this is a constant).
 pub(in crate::ui::hud) fn healthy_colour(profile: Profile) -> Color {
-    if profile == Profile::FleetOps4 { Color::srgb(0.0, 0.0, 1.0) } else { Color::srgb(0.0, 1.0, 0.0) }
+    if profile == Profile::FleetOps4 { Color::srgb(108.0 / 255.0, 152.0 / 255.0, 244.0 / 255.0) } else { Color::srgb(0.0, 1.0, 0.0) }
 }
 
 impl InfoStyle {
@@ -384,6 +384,7 @@ mod tests {
         assert_eq!(healthy_colour(Profile::Sta2Classic), green);
         let blue = healthy_colour(Profile::FleetOps4);
         assert_ne!(blue, green);
+        assert_eq!(blue, Color::srgb(108.0 / 255.0, 152.0 / 255.0, 244.0 / 255.0));
         let style = InfoStyle { healthy: Some(blue), ..Default::default() };
         assert_eq!(style.color("any", Some(1.0)), blue);
         assert_eq!(style.color("any", Some(-1.0)), Color::srgb(0.2, 0.2, 0.2));
