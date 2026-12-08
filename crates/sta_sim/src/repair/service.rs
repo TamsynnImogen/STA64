@@ -352,7 +352,7 @@ impl Sim {
             return true;
         }
         let pools = if u.shields.directional { 4 } else { 1 };
-        if u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().any(|s| *s < u.shields.max) {
+        if u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max) {
             return true;
         }
         let row = self.subsystems.get(id).unwrap_or_default();
@@ -642,8 +642,9 @@ impl Sim {
         if u.shields.max > Fixed::ZERO {
             let gain = mul(mul(per_tick(shield_rate), Fixed::from_int(50)), scale);
             let pools = if u.shields.directional { 4 } else { 1 };
-            for s in &mut u.shields.now[..pools] {
-                *s = (*s + gain).min(u.shields.max);
+            let caps = u.shields.caps();
+            for (pool, cap) in u.shields.now[..pools].iter_mut().zip(caps) {
+                *pool = (*pool + gain).min(cap);
             }
         }
     }

@@ -117,7 +117,7 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
         }
         // Hold disabled shields at zero even after loading an older snapshot which stored the
         // off bit alongside charged pools, or a script tried to refill a disabled generator.
-        if subsystems.get(u.id).is_some_and(|r| r.off & (1 << system(Subsystem::Shields)) != 0) {
+        if !u.shields.armour && subsystems.get(u.id).is_some_and(|r| r.off & (1 << system(Subsystem::Shields)) != 0) {
             u.shields.now.fill(Fixed::ZERO);
             continue;
         }
@@ -126,7 +126,8 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             continue;
         }
         let Some(def) = db.unit(u.def) else { continue };
-        let (rate, max) = (def.shields.recharge, u.shields.max);
+        let rate = def.shields.recharge;
+        let caps = u.shields.caps();
         if rate <= Fixed::ZERO {
             continue;
         }
@@ -146,6 +147,7 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
         #[allow(clippy::needless_range_loop)] // `pool` addresses the parallel per-pool arrays
         for pool in 0..pools {
             let now = &mut u.shields.now[pool];
+            let max = caps[pool];
             if !held[pool] && *now < max {
                 *now = (*now + rate).min(max);
             }
@@ -256,7 +258,7 @@ pub(crate) fn apply(
             let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
-            let bypass = specials.shields_held(target, tick) || weapon_def
+            let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
             let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
             let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
@@ -515,9 +517,7 @@ impl Sim {
             return false;
         }
         let u = self.units.get_mut(id).expect("live ship");
-        let level = u.shields.max * fraction.max(Fixed::ZERO).min(Fixed::ONE);
-        let pools = if u.shields.directional { 4 } else { 1 };
-        u.shields.now[..pools].fill(level);
+        u.shields.set_fraction(fraction.clamp(Fixed::ZERO, Fixed::ONE));
         true
     }
 
@@ -530,8 +530,7 @@ impl Sim {
         let u = self.units.get_mut(id).expect("live ship");
         let max = max.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000));
         u.shields.max = max;
-        let pools = if u.shields.directional { 4 } else { 1 };
-        u.shields.now[..pools].fill(max);
+        u.shields.set_fraction(Fixed::ONE);
         true
     }
 
@@ -549,7 +548,10 @@ impl Sim {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
                 if sub == Subsystem::Shields && !on {
-                    self.units.get_mut(id).expect("live ship").shields.now.fill(Fixed::ZERO);
+                    let shields = &mut self.units.get_mut(id).expect("live ship").shields;
+                    if !shields.armour {
+                        shields.now.fill(Fixed::ZERO);
+                    }
                 }
                 true
             }

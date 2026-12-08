@@ -15,6 +15,9 @@ pub struct SystemAppearance {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppearanceView {
+    /// Hull-local yaw and pitch for locally simulated mount models, in radians.
+    #[serde(skip)]
+    pub turret_angles: Vec<((EntityId, u8), [Fixed; 2])>,
     /// Owning-seat faction from the resolved setup. Missing means unknown.
     pub factions: Vec<(PlayerId, String)>,
     /// Only definition-backed live craft/stations. A zero-HP system is unknown.
@@ -94,6 +97,7 @@ impl Sim {
             })
             .collect();
         AppearanceView {
+            turret_angles: self.weapons.turret_angles(),
             factions: self.appearance_factions.clone(),
             systems,
             projections: self.specials.a2.federation.projections(),

@@ -148,7 +148,7 @@ impl Sim {
         let old_shields = source.shields.view();
         let faces = if unit.shields.directional { 4 } else { 1 };
         for (face, old) in old_shields.iter().take(faces).enumerate() {
-            unit.shields.now[face] = scaled(*old, [unit.shields.now[face], unit.shields.max]);
+            unit.shields.now[face] = scaled(*old, unit.shields.view()[face]);
         }
         if let (Some(old), Some(crew)) = (source.crew, &mut unit.crew) {
             crew[0] = scaled(old, *crew);

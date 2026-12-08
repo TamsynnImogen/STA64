@@ -133,7 +133,8 @@ impl EntityKind {
     }
 }
 
-/// Shield strength now and at most. With directional shields each facing
+/// Shield strength now and at most. For authored facings, `max` is the combined
+/// capacity; otherwise it is the maximum of each active pool. With directional shields each facing
 /// (fore, aft, port, starboard) is its own pool of `max`; without, only
 /// `now[0]` is used and views show it on all four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -141,6 +142,9 @@ pub struct Shields {
     pub now: [Fixed; 4],
     pub max: Fixed,
     pub directional: bool,
+    /// Authored (unscaled) strengths. Rehydrated from content on load.
+    pub(crate) facing_template: Option<[Fixed; 4]>,
+    pub(crate) armour: bool,
 }
 
 impl Shields {
@@ -155,13 +159,45 @@ impl Shields {
             now,
             max,
             directional,
+            facing_template: None,
+            armour: false,
+        }
+    }
+
+    pub(crate) fn caps(&self) -> [Fixed; 4] {
+        let Some(template) = self.facing_template else { return [self.max; 4] };
+        let total = template.into_iter().fold(Fixed::ZERO, |a, b| a + b);
+        if total <= Fixed::ZERO || total == self.max {
+            return template;
+        }
+        let max = i128::from(self.max.to_bits());
+        let total = i128::from(total.to_bits());
+        let mut caps = template.map(|cap| Fixed::from_bits((max * i128::from(cap.to_bits()) / total) as i64));
+        if let Some(last) = template.iter().rposition(|cap| *cap > Fixed::ZERO) {
+            let scaled = caps.iter().copied().fold(Fixed::ZERO, |a, b| a + b);
+            caps[last] = caps[last] + (self.max - scaled);
+        }
+        caps
+    }
+
+    pub(crate) fn configure(&mut self, def: &UnitDef, features: &Features) {
+        self.facing_template = def.shield_facings.filter(|_| features.directional_shields);
+        self.armour = self.facing_template.is_some() && def.shields_as_armour;
+    }
+
+    pub(crate) fn set_fraction(&mut self, fraction: Fixed) {
+        let caps = self.caps();
+        let count = if self.directional { 4 } else { 1 };
+        for (now, max) in self.now[..count].iter_mut().zip(caps) {
+            *now = max * fraction;
         }
     }
 
     /// `[now, max]` per facing, as [`UnitView::shields`] has it.
     pub fn view(&self) -> [[Fixed; 2]; 4] {
         if self.directional {
-            self.now.map(|n| [n, self.max])
+            let caps = self.caps();
+            std::array::from_fn(|i| [self.now[i], caps[i]])
         } else {
             [[self.now[0], self.max]; 4]
         }
@@ -275,7 +311,11 @@ impl Entity {
         e.hull = [def.initial_hull.unwrap_or(def.hull), def.hull];
         e.shields = Shields::full(def.shields.max, features.directional_shields);
         let strength = def.initial_shields.unwrap_or(def.shields.max);
-        e.shields.now = if e.shields.directional {
+        e.shields.configure(def, features);
+        e.shields.now = if e.shields.facing_template.is_some() {
+            let share = (strength / def.shields.max).clamp(Fixed::ZERO, Fixed::ONE);
+            e.shields.caps().map(|cap| cap * share)
+        } else if e.shields.directional {
             [strength; 4]
         } else {
             [strength, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]

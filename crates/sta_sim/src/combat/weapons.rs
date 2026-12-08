@@ -100,6 +100,8 @@ pub fn in_arc(heading: (Fixed, Fixed), arc: Option<FireArc>, from: Vec3, to: Vec
 pub(super) struct ArcGate {
     legacy: Option<FireArc>,
     custom: Option<sta_content::fire_arcs::CustomArc>,
+    /// Traverse limits in radians in the same hull-local frame as the arc.
+    traverse: Option<[[Fixed; 2]; 2]>,
 }
 
 impl ArcGate {
@@ -107,12 +109,17 @@ impl ArcGate {
         Self {
             legacy: legacy.filter(|_| db.features().fire_arcs),
             custom: weapon.custom_arc.filter(|_| db.rules().custom_fire_arcs()),
+            traverse: None,
         }
     }
 
     pub(super) fn allows(self, owner: &Entity, target: Vec3) -> bool {
-        self.custom.map_or_else(|| in_arc(owner.heading, self.legacy, owner.pos, target),
-            |arc| arc.allows(owner.heading, owner.pos, target))
+        let in_arc = self.custom.map_or_else(|| in_arc(owner.heading, self.legacy, owner.pos, target),
+            |arc| arc.allows(owner.heading, owner.pos, target));
+        in_arc && self.traverse.is_none_or(|[yaw, pitch]| {
+            let [azimuth, angle] = turret_bearing(owner, target, Fixed::ZERO);
+            azimuth >= yaw[0] && azimuth <= yaw[1] && angle >= pitch[0] && angle <= pitch[1]
+        })
     }
 }
 
@@ -366,6 +373,36 @@ pub(crate) struct Shot {
     pub(super) flight: Option<super::flight::Flight>,
 }
 
+fn radians(degrees: Fixed) -> Fixed {
+    degrees * crate::kinematics::pi() / Fixed::from_int(180)
+}
+
+fn wrap_radians(angle: Fixed) -> Fixed {
+    let pi = crate::kinematics::pi();
+    if angle > pi {
+        angle - pi - pi
+    } else if angle < -pi {
+        angle + pi + pi
+    } else {
+        angle
+    }
+}
+
+fn turret_bearing(owner: &Entity, at: Vec3, fallback_yaw: Fixed) -> [Fixed; 2] {
+    use super::ordnance_motion::{difference, length};
+    use crate::kinematics::atan2;
+
+    let delta = difference(at, owner.pos);
+    let (hx, hz) = owner.heading;
+    let distance = length(Vec3 { y: Fixed::ZERO, ..delta });
+    let yaw = if distance == Fixed::ZERO {
+        fallback_yaw
+    } else {
+        atan2(delta.x * hz - delta.z * hx, delta.x * hx + delta.z * hz)
+    };
+    [yaw, atan2(delta.y, distance)]
+}
+
 /// A beam in flight under `beam_damage_at_end`: fired, its damage not yet applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Beam {
@@ -397,6 +434,7 @@ pub struct Weapons {
     pub(crate) ammunition: super::ammunition::Ammunition,
     /// What each unit was ordered to attack.
     attack: Table<EntityId>,
+    turret_angles: BTreeMap<(EntityId, u8), [Fixed; 2]>,
     mounts: Table<Vec<Mount>>,
     pub(super) cannon_cycles: BTreeMap<(EntityId, u8), CannonProgress>,
     pub(super) cannon_history: BTreeMap<(EntityId, u8), Vec<EntityId>>,
@@ -457,6 +495,7 @@ impl Weapons {
         Some(Weapons {
             ammunition: Default::default(),
             attack: Table::from_rows(r.attack)?,
+            turret_angles: BTreeMap::new(),
             mounts: Table::from_rows(r.mounts)?,
             cannon_cycles: BTreeMap::new(),
             cannon_history: BTreeMap::new(),
@@ -480,6 +519,7 @@ impl Weapons {
 
     pub(crate) fn forget_unit(&mut self, id: EntityId) {
         self.ammunition.forget(id);
+        self.turret_angles.retain(|&(unit, _), _| unit != id);
         self.cannon_cycles.retain(|&(shooter, _), _| shooter != id);
         self.cannon_history.retain(|&(shooter, _), targets| {
             targets.retain(|&target| target != id);
@@ -692,6 +732,51 @@ impl Weapons {
         self.attack.get(unit).copied()
     }
 
+    pub(crate) fn turret_angles(&self) -> Vec<((EntityId, u8), [Fixed; 2])> {
+        self.turret_angles.iter().map(|(&id, &aim)| (id, aim)).collect()
+    }
+
+    pub(crate) fn restore_turret_angles(
+        &mut self, rows: Vec<((EntityId, u8), [Fixed; 2])>, units: &Entities, db: Option<&ContentDb>,
+    ) -> Option<()> {
+        if !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            return None;
+        }
+        for &((id, slot), [yaw, pitch]) in &rows {
+            let unit = db?.unit(units.get(id)?.def)?;
+            let mount = unit.turret_mounts.iter().find(|mount| mount.slot == slot)?;
+            let [left, right] = mount.yaw_limits.map(radians);
+            let [low, high] = mount.pitch_limits.map(radians);
+            if yaw < left || yaw > right || pitch < low || pitch > high
+            {
+                return None;
+            }
+        }
+        self.turret_angles = rows.into_iter().collect();
+        Some(())
+    }
+
+    fn aim_turret(&mut self, unit: &Entity, mount: &sta_content::def::TurretMount, target: Option<&Entity>) -> bool {
+        let rest = [radians(mount.rest_yaw), radians(mount.rest_pitch)];
+        let aim = self.turret_angles.entry((unit.id, mount.slot)).or_insert(rest);
+        let wanted = match target {
+            Some(target) => turret_bearing(unit, target.pos, aim[0]),
+            None if mount.return_to_rest => rest,
+            None => return false,
+        };
+        let full_sweep = mount.yaw_limits == [-180, 180].map(Fixed::from_int);
+        let yaw_error = |delta| if full_sweep { wrap_radians(delta) } else { delta };
+        let rate = [mount.yaw_rate, mount.pitch_rate].map(|rate| radians(rate) / Fixed::from_int(TICK_HZ as i32));
+        aim[0] = aim[0] + yaw_error(wanted[0] - aim[0]).clamp(-rate[0], rate[0]);
+        if full_sweep {
+            aim[0] = wrap_radians(aim[0]);
+        }
+        aim[1] = aim[1] + (wanted[1] - aim[1]).clamp(-rate[1], rate[1]);
+        let tolerance = radians(Fixed::from_f64(1.5));
+        target.is_some() && yaw_error(wanted[0] - aim[0]).abs() <= tolerance
+            && (wanted[1] - aim[1]).abs() <= tolerance
+    }
+
     /// The units ordered to attack `target`, ascending.
     pub(crate) fn attackers_of(&self, target: EntityId) -> Vec<EntityId> {
         self.attack.iter().filter(|&(_, &t)| t == target).map(|(id, _)| id).collect()
@@ -809,6 +894,7 @@ impl Weapons {
     pub(crate) fn is_empty(&self) -> bool {
         self.ammunition.is_empty() && self.attack.is_empty()
             && self.mounts.is_empty()
+            && self.turret_angles.is_empty()
             && self.cannon_cycles.is_empty()
             && self.cannon_history.is_empty()
             && self.shots.is_empty()
@@ -819,6 +905,16 @@ impl Weapons {
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         self.ammunition.hash_into(h);
+        if !self.turret_angles.is_empty() {
+            h.str("native-turret-angles");
+            h.u64(self.turret_angles.len() as u64);
+            for (&(unit, slot), &[yaw, pitch]) in &self.turret_angles {
+                h.u64(unit.0 as u64);
+                h.u64(u64::from(slot));
+                h.fixed(yaw);
+                h.fixed(pitch);
+            }
+        }
         if !self.cannon_history.is_empty() {
             h.str("fleet-ops-cannon-target-history");
             h.u64(self.cannon_history.len() as u64);
@@ -1164,14 +1260,13 @@ impl Weapons {
                 .chain(extra.into_iter().take(256usize.saturating_sub(def.hardpoints.len())).map(|weapon| (weapon, None)));
             for (i, (key, hardpoint_arc)) in weapons.enumerate() {
                 let temporary = i >= def.hardpoints.len();
-                if if temporary { !specials.fleet_extra_ready(u.id, key, tick) }
-                    else { self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) }
-                {
+                let turret = def.turret_mounts.iter().find(|mount| usize::from(mount.slot) == i);
+                let cooling = if temporary { !specials.fleet_extra_ready(u.id, key, tick) }
+                    else { self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) };
+                let Some(w) = db.weapon(key) else { continue };
+                if turret.is_none() && cooling {
                     continue;
                 }
-                let Some(w) = db.weapon(key) else {
-                    continue;
-                };
                 if area_hazard && w.a1_area_cannon.is_none() {
                     continue;
                 }
@@ -1208,7 +1303,10 @@ impl Weapons {
                 }
                 let affordable = self.ammunition.affordable(u, def, w.ammunition_cost);
                 if affordable == 0 { continue; }
-                let arc = ArcGate::for_mount(db, w, hardpoint_arc);
+                let mut arc = ArcGate::for_mount(db, w, hardpoint_arc);
+                if let Some(mount) = turret {
+                    arc.traverse = Some([mount.yaw_limits.map(radians), mount.pitch_limits.map(radians)]);
+                }
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1245,6 +1343,12 @@ impl Weapons {
                 } else {
                     None
                 };
+                if let Some(mount) = turret && !self.aim_turret(u, mount, target) {
+                    continue;
+                }
+                if cooling {
+                    continue;
+                }
                 let a1_area = w.a1_area_cannon.filter(|_| armada1);
                 let spread = if let Some(rule) = a1_area {
                     if target.is_none() && !area_hazard {

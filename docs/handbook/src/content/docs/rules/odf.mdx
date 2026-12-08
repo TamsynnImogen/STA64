@@ -6,6 +6,11 @@ sources:
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
+  - crates/sta_content/src/odf.rs
+  - crates/sta_content/src/unit.rs
+  - crates/sta_sim/src/combat/weapons.rs
+  - crates/sta_sim/src/combat/damage.rs
+  - crates/sta64/src/render/turrets.rs
   - docs/data/odf_keys.csv
 adr:
   - "0004 D1"
@@ -70,6 +75,66 @@ changes whitespace unless you ask it to group the keys.
 Mods you adapt for STA64 should still load on their original engine. Add only
 keys the original engines ignore, or leave them out (D3).
 :::
+
+### Hull-mounted turrets
+
+With the `turrets` [feature](../native-features/), a unit can link a separate
+turret definition for each mount. Indices 0 through 64 can be sparse.
+
+```ini title="watchship.odf"
+turret0 = "deck_mount"
+turretHardpoint0 = "hp_bow_mount"
+turret3 = "deck_mount"
+turretHardpoint3 = "hp_stern_mount"
+```
+
+```ini title="deck_mount.odf"
+classLabel = "turret"
+weapon1 = "deck_cannon"
+turretYawMin = -160
+turretYawMax = 160
+turretPitchMin = -8
+turretPitchMax = 50
+turretYawRate = 90
+turretPitchRate = 60
+turretRestYaw = 0
+turretRestPitch = 0
+turretReturnToRest = 1
+```
+
+Use degrees for angles and degrees per second for traverse rates. Zero aim
+points along the hull's forward axis. Each mount acquires a target and fires
+within its own limits and the weapon's hull-relative fire arc. Reload and
+traverse are independent per mount. Mounted weapons share the parent unit's
+subsystems and damage state.
+
+To animate the mount, author a glTF node with the `turretHardpointN` name for
+yaw, a child named `<node>_pitch` for elevation, and a descendant named
+`<node>_muzzle` for the shot effect. Align the pivots with the hull axes at
+zero aim. The hull-local aim rules are the same for headless matches and
+matches with custom art.
+
+### Directional shields and armour
+
+With the `directional_shields` [feature](../native-features/),
+`directionalShields = 1` sets up independent fore, aft, port and starboard
+capacities. A hit consumes its facing before it damages the hull. Missing or
+zero capacity entries share the remainder of `maxShields`. Omit `maxShields`
+when all four entries are positive to derive the total from them.
+
+```ini title="watchship.odf"
+maxShields = 240
+directionalShields = 1
+forwardShieldStrength = 90
+aftShieldStrength = 30
+portShieldStrength = 60
+starboardShieldStrength = 60
+```
+
+Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
+and hull impact effects. Conventional quad shields use the unit's normal
+`shieldRate`. This contract covers quad mode. Units without an authored quad
+layout retain the profile's usual shield behaviour.
 
 ## Reference
 

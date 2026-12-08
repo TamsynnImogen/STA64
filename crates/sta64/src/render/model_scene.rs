@@ -300,6 +300,11 @@ fn spawn_impl(
     let mut min = Vec3::splat(f32::MAX);
     let mut max = Vec3::splat(f32::MIN);
 
+    let turret_nodes = if !legacy && let Some(odf) = odf {
+        super::turrets::authored_nodes(odf)
+    } else {
+        HashMap::new()
+    };
     let mut entities: Vec<Option<Entity>> = vec![None; model.nodes.len()];
     // Parents precede children only by chance in files; walk the tree from roots.
     let mut stack: Vec<usize> = model.roots().collect::<Vec<_>>();
@@ -317,6 +322,9 @@ fn spawn_impl(
         ));
         e.insert(crate::render::appearance::ModelNode { root, index: i });
         if !legacy { e.insert(NativeNode); }
+        if let Some((mount, axis)) = turret_nodes.get(&node.name.to_ascii_lowercase()) {
+            e.insert(super::turrets::Pivot::new(root, mount.clone(), *axis, base.rotation));
+        }
 
         if let Some(&(matrix, scale)) = anims.get(&node.name.to_ascii_lowercase()) {
             let matrices = |keys: &[Matrix34]| -> Vec<Transform> {

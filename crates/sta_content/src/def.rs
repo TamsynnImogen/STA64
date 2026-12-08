@@ -249,6 +249,20 @@ pub struct Hardpoint {
     pub arc: Option<FireArc>,
 }
 
+/// An articulated weapon on a native unit. Rates and pitch limits are degrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurretMount {
+    pub slot: u8,
+    pub node: String,
+    pub yaw_rate: Fixed,
+    pub pitch_rate: Fixed,
+    pub rest_yaw: Fixed,
+    pub rest_pitch: Fixed,
+    pub yaw_limits: [Fixed; 2],
+    pub pitch_limits: [Fixed; 2],
+    pub return_to_rest: bool,
+}
+
 /// Armada I phaser endpoints resolved from their model nodes, in scaled local space.
 #[derive(Debug, Clone, Default)]
 pub struct A1BeamHardpoints {
@@ -554,6 +568,10 @@ pub struct UnitDef {
     /// Resolved shockwave of this unit's Armada II self-destruct explosion.
     pub self_destruct_blast: Option<SelfDestructBlast>,
     pub shields: ShieldDef,
+    /// A2FO quad shield capacities: forward, aft, port, starboard.
+    pub shield_facings: Option<[Fixed; 4]>,
+    /// Draw this capacity as physical armour, without energy effects.
+    pub shields_as_armour: bool,
     /// Authored starting hull; `None` starts at the hull maximum.
     pub initial_hull: Option<Fixed>,
     /// Authored starting shield strength per pool; `None` starts at maximum.
@@ -596,6 +614,7 @@ pub struct UnitDef {
     /// Sensor range, units.
     pub sensor: Fixed,
     pub hardpoints: Vec<Hardpoint>,
+    pub turret_mounts: Vec<TurretMount>,
     /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
     pub mine_aim: Option<sta_core::Vec3>,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
@@ -932,6 +951,8 @@ impl UnitDef {
             hull: Fixed::ZERO,
             self_destruct_blast: None,
             shields: ShieldDef::default(),
+            shield_facings: None,
+            shields_as_armour: false,
             initial_hull: None,
             initial_shields: None,
             crew: Fixed::ZERO,
@@ -952,6 +973,7 @@ impl UnitDef {
             system_upgrade: None,
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
+            turret_mounts: Vec::new(),
             mine_aim: None,
             torpedo_origins: Vec::new(),
             a1_beam_hardpoints: A1BeamHardpoints::default(),

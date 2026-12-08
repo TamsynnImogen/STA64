@@ -297,6 +297,10 @@ pub(super) fn spawn_impacts(
     // is `stock_hull_hits.rs`' spark (Refit's streaks are not drawn then).
     let stock = super::stock_explosions::stock_explosions(profile.as_deref(), effects.as_deref());
     let stock_hits = super::stock_hull_hits::stock_hull_hits(profile.as_deref(), effects.as_deref());
+    let is_armour = |id| content.as_ref().zip(link.as_ref()).is_some_and(|(content, link)| {
+        link.curr().unit(id).or_else(|| link.prev().unit(id))
+            .and_then(|unit| content.0.unit(unit.def)).is_some_and(|def| def.shields_as_armour)
+    });
     for SimMsg(ev) in msgs.read() {
         match ev {
             SimEvent::GroundImpact { weapon, at } => {
@@ -346,7 +350,8 @@ pub(super) fn spawn_impacts(
                         Transform::from_translation(origin),
                     )
                 };
-                if ripple && shield.to_f32() > 0.0 {
+                let armour = is_armour(*target);
+                if !armour && ripple && shield.to_f32() > 0.0 {
                     let held = content.as_ref().and_then(|c| c.0.weapon(*weapon)).filter(|d| d.kind == WeaponKind::Beam).map(|d| d.duration as f32 / TICK_HZ as f32);
                     let secs = held.map_or(shield::keep_time(), |h| h + shield::FADE_OUT);
                     let (mut b, a, t) = mk(ImpactKind::Shield, 0, ticks(secs), s.pos, Vec3::ZERO, Color::WHITE);
@@ -375,7 +380,12 @@ pub(super) fn spawn_impacts(
                     queue.0.push(request);
                     continue;
                 }
-                if hull.to_f32() > 0.0 && stock_hits && !flashes {
+                if armour && (*shield > sta_sim::Fixed::ZERO || *hull > sta_sim::Fixed::ZERO) {
+                    let size = (s.radius * 0.14).max(4.0);
+                    for i in 0..HIT_SPARKS {
+                        cmds.spawn(spark(*target, tick, i, at, dir, size, s));
+                    }
+                } else if hull.to_f32() > 0.0 && stock_hits && !flashes {
                     // A hit on a unit already dying draws none; the lethal hit itself does (`Dying` follows it).
                     if !dying.0.contains(target)
                         && let (Some(store), Some(sprites)) = (store.as_mut(), sprites.as_ref())
@@ -395,7 +405,7 @@ pub(super) fn spawn_impacts(
             }
             // Under the Stock look nothing is drawn for shields going down yet (the lasting bands wait for the
             // sim's zero-shield hold, #1101): the Refit shell is not the original's (#1041).
-            SimEvent::ShieldsDown { id, facing } if shell => {
+            SimEvent::ShieldsDown { id, facing } if shell && !is_armour(*id) => {
                 let known = seen.0.get(id).copied();
                 if known.is_none() && fog.is_some() {
                     continue;

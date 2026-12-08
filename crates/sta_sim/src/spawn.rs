@@ -495,7 +495,11 @@ impl Sim {
                     return false;
                 };
                 u.hull[0] = u.hull[1];
-                u.shields = crate::world::Shields::full(u.shields.max, u.shields.directional);
+                if u.shields.facing_template.is_some() {
+                    u.shields.set_fraction(Fixed::ONE);
+                } else {
+                    u.shields = crate::world::Shields::full(u.shields.max, u.shields.directional);
+                }
                 self.subsystems.repair(id);
                 true
             }
@@ -1003,6 +1007,7 @@ mod tests {
                 now: [37, 23, 11, 7].map(Fixed::from_int),
                 max: Fixed::from_int(80),
                 directional,
+                ..Default::default()
             };
             let shields = u.shields;
             // Direct application isolates the edit from normal regeneration.

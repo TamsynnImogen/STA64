@@ -156,7 +156,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// Format 112 stores Armada I's shared exploration grid and scout orders.
 /// Format 113 stores the velocity and attitude of Armada I dogfighting craft.
 /// Format 114 stores Armada I's pending scripted special attack process.
-pub const FORMAT_VERSION: u16 = 115;
+/// Format 116 appends the deterministic traverse of hull-mounted weapons.
+pub const FORMAT_VERSION: u16 = 116;
+const PRE_NATIVE_TURRET_FORMAT: u16 = 115;
 const PRE_STATION_ROTATION_FORMAT: u16 = 114;
 const PRE_A1_SPECIAL_ATTACK_FORMAT: u16 = 113;
 pub(crate) const PRE_A1_FLIGHT_FORMAT: u16 = 112;
@@ -305,7 +307,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -661,6 +663,8 @@ impl EntityRec {
             shields: Shields {
                 now: self.shields_now,
                 max: self.shields_max,
+                facing_template: None,
+                armour: false,
                 directional: self.shields_directional,
             },
             flags: self.flags,
@@ -812,6 +816,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&flight).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.scripted.a1_special_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.production.rotation_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.turret_angles()).expect("snapshot serialises"));
         out
     }
 
@@ -1249,6 +1254,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (turret_angles, rest) = if format > PRE_NATIVE_TURRET_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1311,6 +1321,7 @@ impl Sim {
                 let Some(unit) = units.get_mut(id) else { continue };
                 if let Some(def) = db.unit(unit.def) {
                     unit.mobile_station = unit.kind == EntityKind::Station && def.allows_station_motion();
+                    unit.shields.configure(def, db.unit_features(def));
                     unit.stats.warp_speed = def.movement.warp_speed;
                     unit.stats.too_close_for_warp = def.movement.too_close_for_warp;
                     unit.stats.heading_close_for_warp = def.movement.heading_close_for_warp;
@@ -1406,6 +1417,7 @@ impl Sim {
             }
         }
         let mut weapons = Weapons::from_rec(b.weapons).ok_or_else(|| corrupt("weapons"))?;
+        weapons.restore_turret_angles(turret_angles, &units, content.as_deref()).ok_or_else(|| corrupt("native turret angles"))?;
         weapons.ammunition = crate::combat::ammunition::Ammunition::restore(ammunition, &units, content.as_deref(), clock)
             .ok_or_else(|| corrupt("ammunition or resupply weapon state"))?;
         weapons.restore_cannon_progress(cannon_progress, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp cycle"))?;

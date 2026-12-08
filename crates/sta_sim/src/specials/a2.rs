@@ -1226,8 +1226,9 @@ impl Sim {
             A2Effect::RestoreShields(amount) => {
                 if let Some(u) = self.units.get_mut(id) {
                     let count = if u.shields.directional { 4 } else { 1 };
-                    for shield in &mut u.shields.now[..count] {
-                        *shield = add_capped(*shield, amount, u.shields.max);
+                    let caps = u.shields.caps();
+                    for (shield, cap) in u.shields.now[..count].iter_mut().zip(caps) {
+                        *shield = add_capped(*shield, amount, cap);
                     }
                 }
                 None
@@ -1390,11 +1391,12 @@ impl Sim {
         let gain = rate / ticks;
         u.hull[0] = add_capped(u.hull[0], gain, u.hull[1]);
         let count = if u.shields.directional { 4 } else { 1 };
+        let caps = u.shields.caps();
         let pools = &mut u.shields.now[..count];
-        for now in pools.iter_mut() {
-            *now = add_capped(*now, gain, u.shields.max);
+        for (now, cap) in pools.iter_mut().zip(caps) {
+            *now = add_capped(*now, gain, cap);
         }
-        let full = u.hull[0] == u.hull[1] && pools.iter().all(|&s| s == u.shields.max);
+        let full = u.hull[0] == u.hull[1] && pools.iter().zip(caps).all(|(&now, cap)| now == cap);
         !full
             && (cost == Fixed::ZERO || self.specials.energy_of(id).is_some_and(|e| e > Fixed::ZERO))
     }
