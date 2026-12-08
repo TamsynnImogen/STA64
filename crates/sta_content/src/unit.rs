@@ -104,7 +104,67 @@ fn resource_id(text: &str) -> u8 {
 /// Weapon and build references carry ODF names only; [`crate::odf::load_with`]
 /// drops those that are not defined and fills the arcs.
 pub fn unit_def(name: &str, odf: &Odf, phys: Option<&Odf>, warnings: &mut Vec<Warning>) -> UnitDef {
-    unit_def_for_profile(name, odf, phys, crate::Profile::Native, warnings)
+    let mut unit = unit_def_for_profile(name, odf, phys, crate::Profile::Native, warnings);
+    if odf.bool("Feature_directional_shields") != Some(false) {
+        directional_shields(&mut unit, odf, &format!("{}.odf", stem(name)), warnings);
+    }
+    unit
+}
+
+/// Resolve an explicitly authored quad policy after the unit's features.
+pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warnings: &mut Vec<Warning>) {
+    match odf.i64("directionalShields") {
+        Some(1) => {}
+        Some(0) => return,
+        None if odf.raw("directionalShields").is_none() => return,
+        _ => {
+            warnings.push(Warning::new(file, "directionalShields expects 0 or quad mode 1"));
+            return;
+        }
+    }
+    let keys = ["forwardShieldStrength", "aftShieldStrength", "portShieldStrength", "starboardShieldStrength"];
+    let mut reader = Reader { odf, file, warnings };
+    let values = keys.map(|key| reader.num(key));
+    let max = odf.raw("maxShield").map(|_| "maxShield")
+        .or_else(|| odf.raw("maxShields").map(|_| "maxShields"));
+    let authored_max = max.and_then(|key| reader.num(key));
+    let valid = |n: f64| (0.0..=1_000_000_000.0).contains(&n);
+    let invalid = keys.iter().zip(values).any(|(key, n)| odf.raw(key).is_some() && !n.is_some_and(valid))
+        || (max.is_some() && !authored_max.is_some_and(valid));
+    let explicit = values.map(|n| n.filter(|n| *n > 0.0));
+    let allocated = explicit.iter().flatten().sum::<f64>();
+    let mut unset = explicit.iter().filter(|n| n.is_none()).count();
+    let total = authored_max.or_else(|| (unset == 0).then_some(allocated));
+    let Some(total) = total.filter(|&n| !invalid && valid(n) && n > 0.0 && n >= allocated - 1e-6
+        && (unset > 0 || (n - allocated).abs() <= 1e-6)) else {
+        reader.warnings.push(Warning::new(file, "directional shield strengths do not form a valid maxShields total"));
+        return;
+    };
+    let total = Fixed::from_f64(total);
+    let values = explicit.map(|value| value.map(Fixed::from_f64));
+    let used = values.iter().flatten().copied().fold(Fixed::ZERO, |sum, value| sum + value);
+    let mut remaining = total - used;
+    let mut facings = values.map(|value| {
+        if let Some(value) = value {
+            return value;
+        }
+        let share = remaining.max(Fixed::ZERO) / Fixed::from_int(unset as i32);
+        remaining = remaining - share;
+        unset -= 1;
+        share
+    });
+    if let Some(last) = facings.iter().rposition(|&n| n > Fixed::ZERO) {
+        facings[last] = facings[last] + remaining;
+    }
+    if total == Fixed::ZERO || facings.iter().any(|&n| n < Fixed::ZERO) {
+        return;
+    }
+    def.shield_facings = Some(facings);
+    def.shields.max = total;
+    def.shields_as_armour = odf.bool("STA64_shieldsAsArmour") == Some(true);
+    if def.shields_as_armour {
+        def.shields.recharge = Fixed::ZERO;
+    }
 }
 
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, profile: crate::Profile, warnings: &mut Vec<Warning>) -> UnitDef {

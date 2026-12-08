@@ -327,7 +327,7 @@ pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Load
 /// Build the database from ODFs found by `stems`. [`load`] is this over an
 /// install; tests give an in-memory loader.
 pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>) -> Result<(ContentDb, Vec<Warning>)> {
-    load_with_a1(profile, mod_overrides, stems, loader, false)
+    load_with_a1(profile, mod_overrides, stems, loader, false, false)
 }
 
 fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
@@ -365,7 +365,7 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
-fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, a1_module: bool) -> Result<(ContentDb, Vec<Warning>)> {
+fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, a1_module: bool, extension_shields: bool) -> Result<(ContentDb, Vec<Warning>)> {
     let mut warnings = Vec::new();
     for name in &mod_overrides.unknown {
         warnings.push(Warning::new("info.ini", format!("[Features] {name} is not a feature switch")));
@@ -574,7 +574,14 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         {
             native.insert("pay_on_queue", on);
         }
-        def.features = Some(features_of(&file, odf, &native, &mut warnings));
+        if extension_shields && mod_overrides.get("directional_shields").is_none()
+            && odf.i64("directionalShields") == Some(1)
+        {
+            native.insert("directional_shields", true);
+        }
+        let unit_features = features_of(&file, odf, &native, &mut warnings);
+        let (directional, mounted) = (unit_features.directional_shields, unit_features.turrets);
+        def.features = Some(unit_features);
         // References to ODFs that are not definitions are dropped and listed,
         // so the database always builds.
         // Build an index into the surviving mount slots for the renderer.
@@ -600,6 +607,56 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             h.arc = h.arc.or_else(|| weapon_arcs.get(&w).copied().flatten());
             true
         });
+        if directional {
+            crate::unit::directional_shields(&mut def, odf, &file, &mut warnings);
+        }
+        if mounted {
+            let mut used_nodes = BTreeSet::new();
+            for (index, turret_name) in numbered(odf, "turret") {
+                let node_key = format!("turretHardpoint{index}");
+                let turret = (index <= 64).then(|| get(turret_name.trim().trim_matches('"').trim(), &mut warnings, loader)).flatten();
+                let mount = odf.str(&node_key).map(str::trim).filter(|node| !node.is_empty())
+                    .zip(turret.as_ref().filter(|t| t.class_label().is_some_and(|c| c.eq_ignore_ascii_case("turret"))));
+                let Some((node, turret)) = mount.filter(|_| index <= 64) else {
+                    warnings.push(Warning::new(&file, format!("turret{index}: expected a complete mount pair (0 through 64) and a turret ODF")));
+                    continue;
+                };
+                let gun = turret.str("weapon1").map(stem).filter(|w| weapon_names.contains(w));
+                let Some(gun) = gun else {
+                    warnings.push(Warning::new(&file, format!("turret{index}: weapon1 is unresolved")));
+                    continue;
+                };
+                let Ok(slot) = u8::try_from(def.hardpoints.len()) else {
+                    warnings.push(Warning::new(&file, "too many weapon hardpoints; remaining turret mounts skipped"));
+                    break;
+                };
+                if !used_nodes.insert(node.to_ascii_lowercase()) {
+                    warnings.push(Warning::new(&file, format!("turret{index}: mount node {node:?} is already in use")));
+                    continue;
+                }
+                let read = |key, fallback: f32, min: f32, max: f32| {
+                    Fixed::from_f64(turret.f32(key).filter(|n| n.is_finite())
+                        .unwrap_or(fallback).clamp(min, max) as f64)
+                };
+                let mut yaw_limits = [read("turretYawMin", -180., -180., 180.), read("turretYawMax", 180., -180., 180.)];
+                let mut pitch_limits = [read("turretPitchMin", -10., -90., 90.), read("turretPitchMax", 85., -90., 90.)];
+                yaw_limits.sort();
+                pitch_limits.sort();
+                def.hardpoints.push(crate::Hardpoint {
+                    arc: weapon_arcs.get(&gun).copied().flatten(),
+                    weapon: DefRef::new(gun),
+                    node: format!("{node}_muzzle"),
+                });
+                def.turret_mounts.push(crate::def::TurretMount {
+                    slot, node: node.to_owned(), yaw_rate: read("turretYawRate", 90., 0., 720.),
+                    pitch_rate: read("turretPitchRate", 60., 0., 720.),
+                    rest_yaw: read("turretRestYaw", 0., -180., 180.).clamp(yaw_limits[0], yaw_limits[1]),
+                    rest_pitch: read("turretRestPitch", 0., -90., 90.).clamp(pitch_limits[0], pitch_limits[1]),
+                    yaw_limits, pitch_limits,
+                    return_to_rest: turret.bool("turretReturnToRest").unwrap_or(true),
+                });
+            }
+        }
         if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
             let blast_name = if odf.raw("selfDestruct").is_some() {
                 def.stats.self_destruct.clone()
@@ -687,7 +744,19 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
 /// Build the database from every ODF of a mounted install.
 pub fn load(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(ContentDb, Vec<Warning>)> {
     let stems: Vec<String> = index.iter().map(|(s, _)| s.to_owned()).collect();
-    let (db, mut warnings) = load_with_a1(profile, &Overrides::from_vfs(vfs), &stems, &mut |n, v| index.load(vfs, n, v), crate::profile::a1_compat(vfs))?;
+    let mut overrides = Overrides::from_vfs(vfs);
+    if profile.is_armada2() && overrides.get("turrets").is_none()
+        && crate::profile::a2fo_module_selected(vfs, "A2FOTurrets")
+    {
+        overrides.insert("turrets", true);
+    }
+    let extension_shields = profile.is_armada2()
+        && crate::profile::a2fo_module_selected(vfs, "A2FODirectionalShields")
+        && crate::profile::a2fo_module_selected(vfs, "A2FOWeaponDamageControls");
+    let (db, mut warnings) = load_with_a1(
+        profile, &overrides, &stems, &mut |n, v| index.load(vfs, n, v),
+        crate::profile::a1_compat(vfs), extension_shields,
+    )?;
     // #1153: the chunk settings of the effective `ART_CFG.h` (self-includes expanded, ADR 0004 D11).
     let mut table = db.explosions().clone();
     if let Some(cfg) = crate::layered::cfg_h(vfs, "ART_CFG.h") {

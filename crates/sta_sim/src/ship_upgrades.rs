@@ -117,10 +117,13 @@ impl Default for Stats {
 }
 
 fn apply_shield_capacity(ship: &mut Entity, max: Fixed, fill: bool) {
-    for now in &mut ship.shields.now[..if ship.shields.directional { 4 } else { 1 }] {
-        *now = if fill && *now == ship.shields.max { max } else { (*now).min(max) };
-    }
+    let old = ship.shields.caps();
     ship.shields.max = max;
+    let caps = ship.shields.caps();
+    let pools = if ship.shields.directional { 4 } else { 1 };
+    for (i, now) in ship.shields.now[..pools].iter_mut().enumerate() {
+        *now = if fill && *now == old[i] { caps[i] } else { (*now).min(caps[i]) };
+    }
 }
 
 impl Sim {

@@ -265,9 +265,10 @@ fn take_shields(shields: &mut Shields, mut amount: Fixed) {
 
 fn give_shields(shields: &mut Shields, mut amount: Fixed) {
     let n = count(shields);
-    for pool in &mut shields.now[..n] {
-        let gain = amount.min((shields.max - *pool).max(Fixed::ZERO));
-        *pool = add_capped(*pool, gain, shields.max);
+    let caps = shields.caps();
+    for (pool, cap) in shields.now[..n].iter_mut().zip(caps) {
+        let gain = amount.min((cap - *pool).max(Fixed::ZERO));
+        *pool = add_capped(*pool, gain, cap);
         amount = amount - gain;
         if amount <= Fixed::ZERO {
             break;

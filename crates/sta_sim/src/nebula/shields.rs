@@ -167,9 +167,9 @@ impl Sim {
             let on = self.subsystem_state(id, Subsystem::Shields).is_some_and(|(on, _)| on);
             if let Some(u) = self.units.get_mut(id).filter(|_| on && !derelict) {
                 let pools = if u.shields.directional { 4 } else { 1 };
-                let max = u.shields.max;
-                for (now, was) in u.shields.now[..pools].iter_mut().zip(entry) {
-                    *now = was.min(max);
+                let caps = u.shields.caps();
+                for ((now, was), cap) in u.shields.now[..pools].iter_mut().zip(entry).zip(caps) {
+                    *now = was.min(cap);
                 }
             }
         }

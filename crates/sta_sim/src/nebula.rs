@@ -430,12 +430,12 @@ impl Sim {
                 if e.regen > Fixed::ZERO && !derelict
                     && let Some(u) = self.units.get_mut(id)
                 {
-                    let (gain, max) = (e.regen * dt(), u.shields.max);
+                    let gain = e.regen * dt();
+                    let caps = u.shields.caps();
                     let pools = if u.shields.directional { 4 } else { 1 };
-                    for pool in 0..pools {
-                        let now = &mut u.shields.now[pool];
-                        if *now < max && (self.zero_shield_holds.until(id, pool) <= self.clock || *now > Fixed::ZERO) {
-                            *now = (*now + gain).min(max);
+                    for (pool, (now, cap)) in u.shields.now[..pools].iter_mut().zip(caps).enumerate() {
+                        if *now < cap && (self.zero_shield_holds.until(id, pool) <= self.clock || *now > Fixed::ZERO) {
+                            *now = (*now + gain).min(cap);
                         }
                     }
                 }

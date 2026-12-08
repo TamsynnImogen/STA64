@@ -301,7 +301,8 @@ fn fill_single(p: &mut EntityCommands, theme: &Theme, s: &Single, size: Vec2, fe
         p.with_child((ValueText::Population(s.id), text(population, theme.small_size, theme.text)));
     }
     if let Some(sh) = s.shield {
-        p.with_child(bar_row(theme, &tr("Shield"), sh, format!("{}%", (sh * 100.0).round() as i32), bar, ValueBar::Shield, ValueText::Shield, ReadoutTarget(s.id, Readout::Shields)));
+        let label = if def.is_some_and(|d| d.shields_as_armour) { "Armour" } else { "Shield" };
+        p.with_child(bar_row(theme, &tr(label), sh, format!("{}%", (sh * 100.0).round() as i32), bar, ValueBar::Shield, ValueText::Shield, ReadoutTarget(s.id, Readout::Shields)));
     }
     if let Some(pr) = s.progress {
         p.with_child(bar_row(theme, &tr("Built"), pr, format!("{}%", (pr * 100.0).round() as i32), bar, ValueBar::Built, ValueText::Built, ReadoutTarget(s.id, Readout::Construction)));

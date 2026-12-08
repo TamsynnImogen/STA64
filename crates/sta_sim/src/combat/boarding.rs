@@ -145,7 +145,10 @@ fn pool_down(e: &Entity, derelict: bool) -> bool {
     }
     let (now, max) = if e.shields.max > Fixed::ZERO {
         let pools = if e.shields.directional { 4 } else { 1 };
-        (e.shields.now[..pools].iter().fold(Fixed::ZERO, |a, &s| a + s), e.shields.max * Fixed::from_int(pools as i32))
+        (
+            e.shields.now[..pools].iter().copied().fold(Fixed::ZERO, |sum, n| sum + n),
+            e.shields.caps()[..pools].iter().copied().fold(Fixed::ZERO, |sum, n| sum + n),
+        )
     } else {
         (e.hull[0], e.hull[1])
     };
@@ -782,11 +785,8 @@ impl Sim {
     pub(crate) fn restore_carrier_shields(&mut self, carriers: &[EntityId]) {
         for &id in carriers {
             let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
-            if let Some(u) = self.units.get_mut(id).filter(|u| alive(u) && !derelict) {
-                let pools = if u.shields.directional { 4 } else { 1 };
-                for now in &mut u.shields.now[..pools] {
-                    *now = u.shields.max;
-                }
+            if let Some(u) = self.units.get_mut(id).filter(|u| alive(u) && !derelict && !u.shields.armour) {
+                u.shields.set_fraction(Fixed::ONE);
             }
         }
     }

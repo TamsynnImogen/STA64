@@ -59,9 +59,15 @@ impl Sim {
             return None;
         }
         if let Some(shields) = properties.shields {
-            let max = shields[0][1];
+            let mut expected = unit.shields;
+            expected.max = if expected.facing_template.is_some() {
+                shields.iter().map(|pool| pool[1]).fold(Fixed::ZERO, |sum, cap| sum + cap)
+            } else {
+                shields[0][1]
+            };
             if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
-                || shields.iter().any(|&p| !pair(p) || p[1] != max)
+                || expected.max > MAX_VALUE
+                || shields.iter().zip(expected.caps()).any(|(&p, cap)| !pair(p) || p[1] != cap)
                 || (!unit.shields.directional && shields.iter().any(|&p| p != shields[0]))
             {
                 return None;
@@ -191,7 +197,11 @@ impl Sim {
         }
         if let Some(shields) = properties.shields {
             let actor = next.units.get_mut(id)?;
-            actor.shields.max = shields[0][1];
+            actor.shields.max = if actor.shields.facing_template.is_some() {
+                shields.iter().map(|pool| pool[1]).fold(Fixed::ZERO, |sum, cap| sum + cap)
+            } else {
+                shields[0][1]
+            };
             if actor.shields.directional {
                 actor.shields.now = shields.map(|p| p[0]);
             } else {

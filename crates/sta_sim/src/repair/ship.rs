@@ -67,7 +67,7 @@ impl Sim {
         let pools = if u.shields.directional { 4 } else { 1 };
         u.hull[0] < u.hull[1]
             || (0..5).any(|n| def.system_hit_points[n] > Fixed::ZERO && row.damage[n] > 0)
-            || (shields && u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().any(|s| *s < u.shields.max))
+            || (shields && u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max))
     }
 
     /// Whether `ship` may beam `target` now.

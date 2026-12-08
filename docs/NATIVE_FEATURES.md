@@ -77,9 +77,9 @@ hard-coded.
 | Weapons, damage controls, normal weapon tech | FOH, A2X `weapon_damage_controls`, `normal_weapon_tech` | `Features::weapon_damage_controls` (switch only); weapons, damage and shields in `sta_sim/src/combat` run regardless of it | partial |
 | Point-defence cycles (numbered firing cycles) | FOH, A2X `point_defense_cycles` | `sta_sim/src/combat/pd.rs` | done |
 | Fire arcs | A2X `fire_arcs` | `sta_sim/src/combat/weapons.rs` (`in_arc`, hardpoint arcs); the sim does not read `fire_arcs`, per-ODF switch is parsed only | partial |
-| Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | `sta_sim/src/world.rs` (`Shields::full` with `directional_shields`) | done |
+| Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | `sta_content/src/unit.rs` resolves authored quad capacities. `sta_sim/src/world.rs` and `combat/damage.rs` apply per-facing damage and recharge. `STA64_shieldsAsArmour` disables passive recharge and uses hull impacts. | done |
 | Energy systems | A2X `energy_systems` | `Features::energy_systems` (switch only); point-defence energy is the separate `pd_energy` rule | partial |
-| Turrets, linked hull turrets | A2X `turrets` | `Features::turrets` (switch only in the sim); turret animation in `sta64/src/render/anim.rs` | partial |
+| Turrets, linked hull turrets | A2X `turrets` | Indexed hull-mounted weapons in `sta_content/src/odf.rs`, deterministic traverse in `sta_sim/src/combat/weapons.rs` and glTF pivot posing in `sta64/src/render/turrets.rs`. Mounts share the hull damage state. | done |
 | Team-change weapons | A2X | `sta_sim/src/ownership.rs` (`team_change_weapons`) | done |
 | Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial |
 | Officer capacity per profile | FO, A1 | `Features::officer_capacity` (switch only); crew accounting in `sta_sim/src/attrs.rs`, `recrew.rs` | partial |

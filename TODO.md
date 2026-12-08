@@ -7,6 +7,8 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 
 ## Needs your check
 
+- [?] SIM-82 mounted combat (#1673): inspect a glTF turret tracking with separate yaw and elevation, then hit a unit with unequal quad shields from two sides. Check that physical armour uses the hull impact while ordinary shields show the struck facing.
+
 - [?] Armada I Director's Cut: enable it in Instant Action Advanced or as a multiplayer host. Attacking ships use their own `physicsFile`. Ship-to-ship attacks can fly the authored XYZ `attack_path<N>` points in the target's heading frame and save their progress. Compare pass spacing with the original and try saving and loading the Instant Action settings.
 - [ ] Armada I Director's Cut: match native attack-chain role assignment, handoff between pursuit and authored paths, target pitch and roll, and the original Game Settings behavior in campaign.
 

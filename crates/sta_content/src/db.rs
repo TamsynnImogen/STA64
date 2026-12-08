@@ -1232,8 +1232,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
-        model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _,
+        model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _, a1_scout: _,
@@ -2357,6 +2357,25 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
                 {
                     out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));
+                }
+                if let Some(facings) = u.shield_facings {
+                    let mut entry = Canon::new();
+                    entry.list("facings", facings.map(fixed_text));
+                    entry.list("armour", [u8::from(u.shields_as_armour).to_string()]);
+                    out.push(DigestEntry::new(digest::key("quad-shield-facings:", name), entry.finish()));
+                }
+                if !u.turret_mounts.is_empty() {
+                    let mut entry = Canon::new();
+                    entry.list("mounts", u.turret_mounts.iter().map(|mount| {
+                        let [left, right] = mount.yaw_limits;
+                        let [low, high] = mount.pitch_limits;
+                        format!("[{},{},{},{},{},{},{},{},{}]", mount.slot,
+                            fixed_text(mount.yaw_rate), fixed_text(mount.pitch_rate),
+                            fixed_text(mount.rest_yaw), fixed_text(mount.rest_pitch),
+                            fixed_text(left), fixed_text(right), fixed_text(low), fixed_text(high))
+                    }));
+                    entry.list("return_to_rest", u.turret_mounts.iter().map(|mount| u8::from(mount.return_to_rest).to_string()));
+                    out.push(DigestEntry::new(digest::key("native-turrets:", name), entry.finish()));
                 }
                 if let Some(role) = u.ferengi_role {
                     let value = match role {

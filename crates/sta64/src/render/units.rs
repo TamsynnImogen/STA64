@@ -176,6 +176,10 @@ impl Plugin for UnitsRenderPlugin {
                     .after(TransformSystems::Propagate)
                     .run_if(resource_exists::<SimLink>),
             );
+        app.add_systems(
+            PostUpdate,
+            super::turrets::track.before(TransformSystems::Propagate).run_if(resource_exists::<SimLink>),
+        );
         app.add_systems(Last, diagnostics::trace);
     }
 }
