@@ -115,9 +115,10 @@ fn moon_shell_look(
         if part.kind != MoonKind::Shell || stock != is_dark {
             continue;
         }
+        // The view can queue the removal of this moon and its children in the same update.
         let mut c = commands.entity(e);
         if stock {
-            c.remove::<(MoonDark, crate::render::hulls::HullSource)>().insert(MeshMaterial3d(part.source.clone()));
+            c.try_remove::<(MoonDark, crate::render::hulls::HullSource)>().try_insert(MeshMaterial3d(part.source.clone()));
         } else {
             let two_sided = standard.get(&part.source).is_some_and(|m| m.double_sided);
             let handle = match &*dark {
@@ -128,8 +129,8 @@ fn moon_shell_look(
                     h
                 }
             };
-            c.insert((MoonDark, MeshMaterial3d(handle)))
-                .remove::<(MeshMaterial3d<crate::render::hulls::HullMaterial>, crate::render::hulls::HullSource)>();
+            c.try_insert((MoonDark, MeshMaterial3d(handle)))
+                .try_remove::<(MeshMaterial3d<crate::render::hulls::HullMaterial>, crate::render::hulls::HullSource)>();
         }
     }
 }
@@ -548,6 +549,42 @@ mod tests {
         app.update();
         assert_eq!(material(&app, shell), own.id());
         assert!(app.world().get::<MoonDark>(shell).is_none());
+    }
+
+    #[test]
+    fn changing_a_moon_shell_tolerates_removal_of_its_parent_in_the_same_update() {
+        #[derive(Component)]
+        struct ReplacedMoon;
+
+        fn remove_replaced_moons(mut commands: Commands, moons: Query<Entity, With<ReplacedMoon>>) {
+            for moon in &moons {
+                commands.entity(moon).despawn();
+            }
+        }
+
+        let mut app = App::new();
+        let mut effects = ProfileEffects::default();
+        effects.register_stock(Effect::Scenery);
+        app.insert_resource(effects)
+            .insert_resource(RenderProfile::Refit)
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, (remove_replaced_moons, moon_shell_look).chain_ignore_deferred());
+        let own = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let moon = app.world_mut().spawn(ReplacedMoon).id();
+        let removed = app.world_mut().spawn((ChildOf(moon), MoonPart { source: own.clone(), kind: MoonKind::Shell })).id();
+        let retained = app.world_mut().spawn(MoonPart { source: own.clone(), kind: MoonKind::Shell }).id();
+
+        app.update();
+        assert!(app.world().get_entity(removed).is_err());
+        assert!(app.world().get::<MoonDark>(retained).is_some());
+
+        let moon = app.world_mut().spawn(ReplacedMoon).id();
+        let removed = app.world_mut().spawn((ChildOf(moon), MoonPart { source: own.clone(), kind: MoonKind::Shell }, MoonDark)).id();
+        app.insert_resource(RenderProfile::Stock);
+        app.update();
+        assert!(app.world().get_entity(removed).is_err());
+        assert!(app.world().get::<MoonDark>(retained).is_none());
+        assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(retained).map(|m| m.0.id()), Some(own.id()));
     }
 
     #[derive(Resource, Default)]

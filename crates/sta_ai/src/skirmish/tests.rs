@@ -1030,6 +1030,51 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     assert_eq!(out.len(), 2, "after OrderAbandoned the AI sends it again");
 }
 
+#[test]
+fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
+    let fake = sta_content::fake::db();
+    let cruiser = fake.unit(fake.key("fx_cruiser").unwrap()).unwrap();
+    let miner = fake.unit(fake.key("fx_miner").unwrap()).unwrap();
+    let mut unarmed = cruiser.clone();
+    unarmed.odf = "test_unarmed".into();
+    unarmed.hardpoints.clear();
+    let mut civilian = miner.clone();
+    civilian.odf = "test_armed_civilian".into();
+    civilian.miner_off = true;
+    civilian.hardpoints.clone_from(&cruiser.hardpoints);
+    let mut mining = civilian.clone();
+    mining.odf = "test_armed_miner".into();
+    mining.miner_off = false;
+    let mut forbidden = cruiser.clone();
+    forbidden.odf = "test_attack_disabled".into();
+    forbidden.stats.can_attack = Some(false);
+    let mut special = cruiser.clone();
+    special.odf = "test_special_only".into();
+    special.hardpoints.truncate(1);
+    special.hardpoints[0].weapon = DefRef::new("test_special");
+    let mut special_weapon = fake.weapon(fake.key("fx_beam").unwrap()).unwrap().clone();
+    special_weapon.odf = "test_special".into();
+    special_weapon.base.special = Some(true);
+
+    let mut builder = ContentDb::builder();
+    for weapon in fake.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let db = builder.weapon(special_weapon)
+        .unit(cruiser.clone()).unit(unarmed).unit(civilian).unit(mining).unit(forbidden).unit(special)
+        .build().unwrap();
+    for (name, role) in [
+        ("fx_cruiser", Role::Warship),
+        ("test_unarmed", Role::Other),
+        ("test_armed_civilian", Role::Warship),
+        ("test_armed_miner", Role::Miner),
+        ("test_attack_disabled", Role::Other),
+        ("test_special_only", Role::Other),
+    ] {
+        assert_eq!(fleet_role(&db, db.key(name).unwrap()), role, "{name}");
+    }
+}
+
 /// AI-05: a warship whose ODF says `collisionRadius = 2` plays no fleet role; any other value,
 /// or none, keeps it a warship.
 #[test]
