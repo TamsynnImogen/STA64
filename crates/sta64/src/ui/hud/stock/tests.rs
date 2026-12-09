@@ -2680,18 +2680,141 @@ infoEnergyIcon = 8 95 24 24
 
 #[test]
 fn an_install_formations_menu_replaces_the_shared_formations_opener() {
-    let db = content();
-    let feed = feed(&db);
-    let opener = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().filter(|b| b.act == Act::OpenFormations).count();
+    let db = Arc::new(sta_content::fake::db_with_formations());
+    let mut feed = feed(&db);
+    let view = Arc::make_mut(&mut feed.view);
+    let mut second = view.units[0].clone();
+    second.id = EntityId(2);
+    view.units.push(second);
+    feed.selected.push(EntityId(2));
+
+    let opener = |native: &NativeCommands| {
+        buttons(&feed, Page::Top, native).iter().filter(|b| b.act == Act::OpenFormations).count()
+    };
     assert_eq!(opener(&NativeCommands::default()), 1);
     let mut native = NativeCommands { groups: vec!["formations".into()], ..Default::default() };
     native.commands.insert("move".into(), NativeCommand {
-        odf: "move.odf".into(), command: "GO".into(), button: "b_move".into(), preferred: Some([0, 0]),
-        menu: Some("formations".into()), ..Default::default()
+        odf: "move.odf".into(),
+        command: "GO".into(),
+        button: "b_move".into(),
+        preferred: Some([0, 0]),
+        menu: Some("formations".into()),
+        ..Default::default()
     });
+    native.commands.insert("arc".into(), NativeCommand {
+        odf: "arc.odf".into(),
+        command: "SET_FORMATION".into(),
+        menu: Some("formations".into()),
+        param: Some(1),
+        ..Default::default()
+    });
+
     let top = buttons(&feed, Page::Top, &native);
-    assert_eq!(opener(&native), 0, "{:?}", top.iter().map(|b| &b.act).collect::<Vec<_>>());
-    assert_eq!(top.iter().filter(|b| matches!(b.act, Act::OpenNativeMenu(_))).count(), 1);
+    assert_eq!(opener(&native), 0);
+    let menus: Vec<_> = top.iter().filter_map(|b| match b.act {
+        Act::OpenNativeMenu(id) => Some(id),
+        _ => None,
+    }).collect();
+    assert_eq!(menus.len(), 1);
+    let submenu = buttons(&feed, Page::Native(menus[0]), &native);
+    assert!(submenu.iter().any(|b| b.act == Act::Target(TargetMode::Move)));
+    let arc = submenu.iter().find(|b| b.sprite_names == ["b_arc"]).expect("authored formation button");
+    let kind = sta_sim::group::content_formation_kind(0).unwrap();
+    assert_eq!(arc.look, Look::Ready);
+    assert_eq!(model::command(&feed, &arc.act).unwrap().0, CommandKind::Order(Order::Formation {
+        units: vec![EntityId(1), EntityId(2)],
+        kind,
+    }));
+}
+
+#[test]
+fn installed_stock_formation_orders_reach_a_moving_group() {
+    use crate::input::orders::{Ground, GroundAt, OrderOut, OrderTargets, ground_order};
+    use crate::testsupport::{Kind, find};
+    use sta_sim::command::Command;
+    use sta_sim::group::{GroupFormation, decode_content_formation_kind};
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, Vec3 as SimVec3};
+
+    for kind in [Kind::StockSecond, Kind::Fo327, Kind::ModFamily] {
+        let Some(vfs) = find(kind).and_then(|install| install.mount()) else {
+            sta_testkit::skip(&format!("set {} for the stock formation HUD", kind.variable()));
+            continue;
+        };
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        let db = Arc::new(db);
+        let native = NativeCommands::load(&vfs);
+        let player = PlayerId(1);
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 37,
+            map: Arc::new(sta_content::fake::two_bases()),
+            content: db.clone(),
+            players: vec![PlayerSetup {
+                id: player,
+                team: TeamId(1),
+                race: "fixture".into(),
+                control: Control::Human,
+            }],
+            options: GameOptions::default(),
+        });
+        let ship = db.units().find(|def|
+            sta_sim::world::EntityKind::orderable_def(def) && def.movement.max_speed > Fixed::ZERO
+        ).expect("the installation has a mobile ship");
+        let selected = [5000.0, 5080.0].map(|x| sim.spawn_def(
+            ship.key, player, SimVec3::from_f32([x, 0.0, 5000.0]), (Fixed::ZERO, Fixed::ONE),
+        ).unwrap()).to_vec();
+        let feed = HudFeed {
+            view: sim.view(),
+            player,
+            selected: selected.clone(),
+            content: Some(db.clone()),
+            ..Default::default()
+        };
+
+        let openers: Vec<_> = buttons(&feed, Page::Top, &native).into_iter().filter_map(|button| {
+            match button.act {
+                Act::OpenFormations => Some(Page::Formations),
+                Act::OpenNativeMenu(id) if native.menu_name(id) == Some("formations") => Some(Page::Native(id)),
+                _ => None,
+            }
+        }).collect();
+        assert_eq!(openers.len(), 1, "{kind:?}: one visible formations opener");
+        let (action, formation) = buttons(&feed, openers[0], &native).into_iter().find_map(|button| {
+            match button.act {
+                Act::Formation(choice) if button.look == Look::Ready =>
+                    decode_content_formation_kind(choice).map(|id| (button.act, id)),
+                _ => None,
+            }
+        }).expect("the indicated stock palette offers an installed formation");
+        let (choose, _) = model::command(&feed, &action).unwrap();
+
+        let mut queue = CommandQueue::default();
+        ground_order(&Ground {
+            content: Some(&db),
+            view: &feed.view,
+            me: player,
+            own: &selected,
+            queue_mod: false,
+            mode_flip: false,
+            warp: false,
+        }, GroundAt::Map(Vec2::new(5000.0, 8000.0)), &mut OrderOut {
+            queue: &mut queue,
+            targets: &mut OrderTargets::default(),
+            issued: &mut Vec::new(),
+        });
+        assert_eq!(queue.0.len(), 1, "one group move command");
+        let movement = queue.0.remove(0);
+        let output = sim.step(&[
+            Command { player, seq: 0, kind: choose },
+            Command { player, seq: 1, kind: movement },
+        ]);
+        assert!(!output.events.iter().any(|e| matches!(e, sta_sim::SimEvent::Rejected { .. })));
+        let group = sim.group_of(selected[0]).expect("an active movement group");
+        assert_eq!(group.formation, GroupFormation::Content(formation));
+        assert_eq!(group.members.len(), selected.len());
+        eprintln!("{kind:?} ({:?}): stock formation command reached the movement group", db.profile());
+    }
 }
 
 /// Install-gated (`STA64_TEST_ROOTS_INSTALL`, no mod: the install's own `Data`): the bars the stock game shows
