@@ -13,3 +13,7 @@ Mount a stock Armada I installation. Record the release and log's detected profi
 | A1-07 | Send a group through a wormhole both ways. Check entry, exit, continued orders and gated/scripted warp where the scenario offers it. Mark colonisation or other unavailable mechanics NA. | NT |
 | A1-08 | Allow an AI to mine, build, expand and attack. Test a skirmish win and a loss. In a mission exercise one scripted objective and a return to menu. | NT |
 | A1-09 | Save during construction or flight, reload and finish that order. Exit to the main menu, launch a different map and verify the new match has fresh state. | NT |
+
+### Onboard repair (#1574)
+
+Use a ship and a crewed station with known subsystem hit points and repair times. Record the game clock as each repair point comes back. Repeat with full crew and with crew in the yellow or red band. Destroy the subsystem, save halfway through its repair, then reload. It should stay offline until the last point returns. Repeat after a derelict has been recrewed. Test scripted disable, repair-facility acceleration and repair special weapons separately.
