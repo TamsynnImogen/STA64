@@ -486,6 +486,28 @@ fn visible_cells(p: &PaletteLayout, hud: R) -> Vec<R> {
         .collect()
 }
 
+/// The tint palette of a button: its command ODF's colours, or, for a special weapon (which has none), the
+/// shared button ODF's lit tint.
+fn button_colors(act: &Act, native: &NativeCommands) -> GuiButtonColors {
+    let mut colors = GuiButtonColors::default();
+    if let Some(meta) = metadata(native, act) {
+        colors.normal = meta.normal.unwrap_or(colors.normal);
+        colors.hovered = meta.hovered.unwrap_or(colors.hovered);
+        colors.pressed = meta.pressed.unwrap_or(colors.pressed);
+        colors.disabled = meta.disabled.unwrap_or(colors.disabled);
+        colors.active = meta.active.unwrap_or(colors.active);
+    } else if let Act::Special(_) = act {
+        colors.active = native.button_active.unwrap_or(colors.active);
+    }
+    colors
+}
+
+/// Whether a special's button is lit: any selected unit has it on (a switch such as a yard's repeat build, a
+/// toggled point defence, a channelled special).
+fn special_lit(feed: &HudFeed, slot: u8) -> bool {
+    feed.own_selection().into_iter().any(|id| sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_button(
     commands: &mut Commands,
@@ -502,14 +524,7 @@ fn spawn_button(
     } else {
         WidgetState::Normal
     };
-    let mut colors = GuiButtonColors::default();
-    if let Some(meta) = metadata(native, &b.act) {
-        colors.normal = meta.normal.unwrap_or(colors.normal);
-        colors.hovered = meta.hovered.unwrap_or(colors.hovered);
-        colors.pressed = meta.pressed.unwrap_or(colors.pressed);
-        colors.disabled = meta.disabled.unwrap_or(colors.disabled);
-        colors.active = meta.active.unwrap_or(colors.active);
-    }
+    let colors = button_colors(&b.act, native);
     let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode))
         || b.act == Act::Target(TargetMode::Transport) && feed.is_some_and(|f| super::commands::rail_transport(f).lit);
     let mut tip = Tooltip::new(b.tip.clone());
@@ -896,9 +911,7 @@ pub(super) fn active(
                 !units.is_empty() && units.into_iter().all(|(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot))
             }
             Act::RailSpecial(position) => a1::speed::special_active(&feed, *position),
-            Act::Special(slot) if state.profile.is_some() => feed.own_selection().into_iter().any(|id|
-                sta_sim::specials::a1_special_active(&feed.view, id, *slot)
-                    || feed.view.point_defence_on(id, *slot)),
+            Act::Special(slot) if state.profile.is_some() => special_lit(&feed, *slot),
             _ => false,
         };
         if active.0 != next {

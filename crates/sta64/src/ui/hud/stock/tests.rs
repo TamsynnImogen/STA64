@@ -2717,3 +2717,24 @@ fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
         assert_eq!(bar.join(","), expected, "{odf}");
     }
 }
+
+/// A yard's repeat-build switch is a special whose on state shows on its own button: lit while any selected unit
+/// has it on, in the shared button ODF's tint, and not lit when it is off.
+#[test]
+fn a_special_switch_button_is_lit_and_tinted_only_while_the_switch_is_on() {
+    let db = content();
+    let mut feed = feed(&db);
+    assert!(!special_lit(&feed, 3), "off: not lit");
+    Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(1), 3)];
+    assert!(special_lit(&feed, 3), "on: lit");
+    assert!(!special_lit(&feed, 2), "another slot stays dark");
+    feed.selected.clear();
+    assert!(!special_lit(&feed, 3), "a unit that is not selected lights nothing");
+
+    let blue = Color::srgba(0.5, 0.5, 1.0, 1.0);
+    let native = NativeCommands { button_active: Some(blue), ..default() };
+    assert_eq!(button_colors(&Act::Special(3), &native).active, blue);
+    assert_eq!(button_colors(&Act::Special(3), &NativeCommands::default()).active, GuiButtonColors::default().active);
+    // Other buttons keep their own palette: the shared tint is for specials only.
+    assert_eq!(button_colors(&Act::Back, &native).active, GuiButtonColors::default().active);
+}

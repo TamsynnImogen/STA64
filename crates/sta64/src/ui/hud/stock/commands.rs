@@ -15,7 +15,15 @@ pub struct NativeCommands {
     pub groups: Vec<String>,
     /// The ODF stems the install's own command list (`allcommands`) names; `None` when it has no such list.
     pub listed: Option<BTreeSet<String>>,
+    /// The `colorActive` of the install's shared button ODF: the on tint of a button that has no command ODF of its
+    /// own (a special weapon's). Read from data (the key); which file it is and that the engine tints a lit special
+    /// with it is read from the executable, static, and measured (a lit special is blue).
+    pub button_active: Option<Color>,
 }
+
+/// The shared button ODF every command ODF includes and the engine reads for the other buttons (a lookup name of
+/// the original's; read from the executable, static). A mod may provide its own.
+const BUTTON_ODF: &str = "button.odf";
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeCommand {
@@ -181,6 +189,7 @@ impl NativeCommands {
             commands,
             groups: groups.into_iter().collect(),
             listed,
+            button_active: resolve(BUTTON_ODF).and_then(|odf| colour(&odf, "colorActive")),
         }
     }
 
@@ -297,6 +306,17 @@ mod tests {
             Some(Color::srgba(0.0, 1.0, 0.0, 1.0))
         );
         assert!(loaded.groups.is_empty());
+    }
+
+    #[test]
+    fn the_shared_button_odf_gives_the_on_tint_of_buttons_without_a_command() {
+        let install = Install::new("shared_button");
+        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.5 0.5 1.0\n");
+        let loaded = NativeCommands::load(&install.mount(None));
+        assert_eq!(loaded.button_active, Some(Color::srgba(0.5, 0.5, 1.0, 1.0)));
+        let bare = Install::new("no_shared_button");
+        bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
+        assert_eq!(NativeCommands::load(&bare.mount(None)).button_active, None);
     }
 
     #[test]

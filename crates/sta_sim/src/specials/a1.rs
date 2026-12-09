@@ -534,6 +534,10 @@ impl State {
     }
 
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
+        // A reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules read
+        // (a yard's repeat build), and the original skips the shield effect for it (read from the executable, static; matches a yard with it on in play). It stays in
+        // `active` so its button shows the on state, but gets no status and no effect row, which the renderer draws.
+        let draws = |key: ContentKey| !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
         SpecialView {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
@@ -550,7 +554,7 @@ impl State {
                         timed(StatusKind::EnginesDisabled, h.engines),
                         timed(StatusKind::Stasis, h.stasis),
                         (h.clone_until != 0).then_some(StatusView { unit, kind: StatusKind::Clone, until: Some(h.clone_until) }),
-                        h.reflector.map(|_| StatusView { unit, kind: StatusKind::Reflector, until: None }),
+                        h.reflector.filter(|&(_, key)| draws(key)).map(|_| StatusView { unit, kind: StatusKind::Reflector, until: None }),
                     ]
                 })
                 .flatten()
@@ -597,7 +601,7 @@ impl State {
                         }),
                 )
                 .chain(self.holds.iter().filter_map(|(id, hold)| {
-                    let (_, weapon) = hold.reflector?;
+                    let (_, weapon) = hold.reflector.filter(|&(_, key)| draws(key))?;
                     let u = units.get(id)?;
                     let radius = db?.unit(u.def)?.radius;
                     Some(EffectView {
