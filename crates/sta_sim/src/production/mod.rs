@@ -120,6 +120,7 @@ struct Item {
     done: u64,
     started: bool,
     paid: bool,
+    repeated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,7 +297,7 @@ impl Production {
             return false;
         }
         self.last_job_id = id;
-        let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid };
+        let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid, repeated: false };
         match self.queues.get_mut(builder.id) {
             Some(q) => q.push(item),
             None => { self.queues.insert(builder.id, vec![item]); }
@@ -673,7 +674,9 @@ impl Production {
         events: &mut Vec<SimEvent>,
         confinement: &mut crate::boundary::state::Confinement,
         bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
+        tech: crate::tech::BuildContext<'_>,
         paused: impl Fn(EntityId) -> bool,
+        repeat_active: impl Fn(EntityId) -> bool,
     ) -> Completions {
         let mut completed = Completions::default();
         if self.is_empty() {
@@ -730,6 +733,11 @@ impl Production {
                 head.done = head.done.saturating_add(1);
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
                 if head.done >= ticks_of(db, head.def).saturating_add(delay) {
+                    // The Roots hook sees the pre-completion count, including the
+                    // item about to finish. Queue-full completion clears one slot.
+                    let repeat = !evolves && !single_use && builder.is_some_and(|b| {
+                        q.len() < db.build_queue_limit(b) as usize && !db.unit_features(b).pay_on_queue
+                    }) && repeat_active(yard);
                     let Item { def, owner, .. } = q.remove(0);
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
@@ -789,6 +797,13 @@ impl Production {
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
+                        if repeat && let Some(job_id) = self.last_job_id.checked_add(1) {
+                            self.last_job_id = job_id;
+                            self.queues.get_mut(yard).expect("queue still present").push(Item {
+                                id: BuildQueueId(job_id), def, owner, done: 0,
+                                started: false, paid: false, repeated: true,
+                            });
+                        }
                         if evolves || single_use {
                             completed.replaced_builders.push((yard, id));
                         }
@@ -798,6 +813,17 @@ impl Production {
                         }
                     }
                 }
+            }
+            let head = self.queues.get(yard).and_then(|q| q.first());
+            if let Some(head) = head.filter(|h| h.repeated)
+                && !crate::tech::repeat_allowed(db, units, self, tech, yard, head.def)
+            {
+                let queue = self.queues.get_mut(yard).expect("head just checked");
+                queue.remove(0);
+                if queue.is_empty() {
+                    self.queues.remove(yard);
+                }
+                continue;
             }
             // SIM-26: a waiting head starts only once its officers fit.
             let admitted = match self.queues.get(yard).and_then(|q| q.first()) {
@@ -812,6 +838,7 @@ impl Production {
             {
                 head.paid = true;
                 head.started = true;
+                head.repeated = false;
                 head.done = 0;
                 events.push(SimEvent::BuildStarted {
                     builder: yard,
@@ -876,7 +903,7 @@ impl Production {
                 // Starting the build turns the embryo at the site into a
                 // cocoon (read from the executable, static). The product is constructed only when the build finishes.
                 self.last_job_id = id.0;
-                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true }]);
+                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, repeated: false }]);
                 events.push(SimEvent::BuildStarted { builder: rig, what: d.def });
                 continue;
             }
@@ -917,7 +944,7 @@ impl Production {
                 h.u64(i.def.0 as u64);
                 h.u64(i.owner.0 as u64);
                 h.u64(i.done);
-                h.u64(i.started as u64 | (i.paid as u64) << 1);
+                h.u64(i.started as u64 | (i.paid as u64) << 1 | (i.repeated as u64) << 2);
                 h.u64(i.id.0);
             }
         }
@@ -1021,6 +1048,41 @@ impl Production {
     }
 
     #[allow(dead_code)] // the snapshot calls it
+    /// Repeated jobs are marked while waiting for admission. The base queue
+    /// record remains readable in older snapshot formats.
+    pub(crate) fn repeat_jobs(&self) -> Vec<u64> {
+        let mut ids: Vec<_> = self.queues.iter().flat_map(|(_, queue)| queue.iter())
+            .filter(|item| item.repeated).map(|item| item.id.0).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub(crate) fn restore_repeat_jobs(&mut self, ids: &[u64], db: Option<&ContentDb>, units: &Entities) -> Option<()> {
+        if ids.is_empty() {
+            return Some(());
+        }
+        let db = db.filter(|db| matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4))?;
+        if ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        let mut marked = 0;
+        let yards: Vec<_> = self.queues.iter().map(|(id, _)| id).collect();
+        for yard in yards {
+            for item in self.queues.get_mut(yard)? {
+                if ids.binary_search(&item.id.0).is_err() {
+                    continue;
+                }
+                let builder = db.unit(units.get(yard)?.def)?;
+                if item.started || item.paid || db.unit_features(builder).pay_on_queue {
+                    return None;
+                }
+                item.repeated = true;
+                marked += 1;
+            }
+        }
+        (marked == ids.len()).then_some(())
+    }
+
     pub(crate) fn from_rec(r: &ProductionRec) -> Option<Production> {
         let mut p = Production {
             rallies: rally::Rallies::from_rec(&r.rallies)?,
@@ -1041,6 +1103,7 @@ impl Production {
                     done,
                     started,
                     paid,
+                    repeated: false,
                 });
             }
             p.queues.insert(EntityId(*id), items);

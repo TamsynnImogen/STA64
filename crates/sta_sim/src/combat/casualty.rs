@@ -91,6 +91,7 @@ pub(crate) struct Ctx<'a> {
 /// System indices follow `UnitDef::system_hit_points`.
 const ENGINES: usize = 0;
 const WEAPONS: usize = 1;
+const SHIELDS: usize = 2;
 const LIFE_SUPPORT: usize = 3;
 /// The engine's roll order: engines, life support, weapons, shield generator, sensors.
 const ROLL_ORDER: [usize; 5] = [ENGINES, LIFE_SUPPORT, WEAPONS, 2, 4];
@@ -110,7 +111,7 @@ pub(crate) enum A1Location {
 }
 
 /// Saturating `a x b` for non-negative quantities.
-fn mul(a: Fixed, b: Fixed) -> Fixed {
+pub(super) fn mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(((i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32).clamp(0, i128::from(i64::MAX)) as i64)
 }
 
@@ -124,7 +125,7 @@ fn system_dead(def: &UnitDef, row: &SubsystemRow, n: usize) -> bool {
     hp > Fixed::ZERO && row.damage[n] >= hp.to_bits()
 }
 
-fn system_off(t: &Entity, row: &SubsystemRow, n: usize) -> bool {
+pub(super) fn system_off(t: &Entity, row: &SubsystemRow, n: usize) -> bool {
     match n {
         ENGINES => t.flags.contains(UnitFlags::ENGINES_OFF),
         WEAPONS => t.flags.contains(UnitFlags::WEAPONS_OFF),
@@ -132,12 +133,17 @@ fn system_off(t: &Entity, row: &SubsystemRow, n: usize) -> bool {
     }
 }
 
-fn set_off(t: &mut Entity, ctx: &mut Ctx, n: usize) {
+pub(super) fn switch_system(t: &mut Entity, row: &mut SubsystemRow, n: usize, on: bool) {
     match n {
-        ENGINES => t.flags = t.flags.with(UnitFlags::ENGINES_OFF, true),
-        WEAPONS => t.flags = t.flags.with(UnitFlags::WEAPONS_OFF, true),
-        _ => ctx.subsystems.edit(t.id, |r| r.off |= 1 << n),
+        ENGINES => t.flags = t.flags.with(UnitFlags::ENGINES_OFF, !on),
+        WEAPONS => t.flags = t.flags.with(UnitFlags::WEAPONS_OFF, !on),
+        _ if on => row.off &= !(1 << n),
+        _ => row.off |= 1 << n,
     }
+}
+
+fn set_off(t: &mut Entity, ctx: &mut Ctx, n: usize) {
+    ctx.subsystems.edit(t.id, |row| switch_system(t, row, n, false));
 }
 
 /// `D +- variance`, uniform, never below 0. No draw without a variance.
@@ -199,9 +205,11 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
 /// Armada I rolls over the authored system and hull shares. The remaining
 /// share is critical. A destroyed system's share moves to surviving systems,
 /// or to the critical location when no system is able to take it (static).
-pub(super) fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> A1Location {
-    let live = |n| def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, row, n);
-    let can_share = |n| live(n) && !row.derelict && !system_off(t, row, n);
+pub(super) fn a1_locate(t: &Entity, def: &UnitDef, subsystems: &super::damage::Subsystems, rng: &mut Rng) -> A1Location {
+    let row = subsystems.get(t.id).unwrap_or_default();
+    let disabled = subsystems.a1_recovery(t.id).damage_disabled;
+    let live = |n| def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, &row, n) && disabled & (1 << n) == 0;
+    let can_share = |n| live(n) && !row.derelict && !system_off(t, &row, n);
     let recipients = ROLL_ORDER.iter().filter(|&&n| can_share(n)).count();
     let freed = ROLL_ORDER.iter().filter(|&&n| !live(n))
         .fold(Fixed::ZERO, |sum, &n| sum + def.casualty.system_hit_percent[n]);
@@ -225,15 +233,24 @@ pub(super) fn a1_locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut
 
 /// A whole-point Armada I system hit. When it destroys the subsystem,
 /// the system is disabled and its authored crew casualties apply.
-fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, n: usize, damage: Fixed) -> bool {
+fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, n: usize, damage: Fixed) -> bool {
     let h = Fixed::from_int((damage.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
     let hp = def.system_hit_points[n];
+    if h <= Fixed::ZERO || hp <= Fixed::ZERO {
+        return false;
+    }
     let old = ctx.subsystems.get(t.id).unwrap_or_default();
     let next = (Fixed::from_bits(old.damage[n]) + h).min(hp);
-    if h > Fixed::ZERO {
-        ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
-    }
+    ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
     if next >= hp {
+        if super::damage::a1_health(t, def, db) {
+            let mut progress = ctx.subsystems.a1_recovery(t.id);
+            progress.remaining[n] = Fixed::ONE;
+            if !system_off(t, &old, n) {
+                progress.damage_disabled |= 1 << n;
+            }
+            ctx.subsystems.set_a1_recovery(t.id, progress);
+        }
         set_off(t, ctx, n);
         let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
         kill_crew(t, ctx, percent_of(def.casualty.system_crew_loss[n], crew) + Fixed::ONE)
@@ -260,7 +277,7 @@ impl crate::Sim {
             return self.kill_by_damage(id);
         };
         let Some(def) = db.unit(unit.def) else { return false };
-        let latched = armada_one_system_hit(unit, def, &mut Ctx {
+        let latched = armada_one_system_hit(unit, def, db, &mut Ctx {
             upgrades: &Default::default(),
             subsystems: &mut self.subsystems,
             rng: &mut self.rng,
@@ -369,7 +386,8 @@ pub(crate) fn a1_derelict_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx
 /// except those that are dead.
 pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
     let row = ctx.subsystems.get(t.id).unwrap_or_default();
-    let dead = |n| system_dead(def, &row, n);
+    let damaged_off = ctx.subsystems.a1_recovery(t.id).damage_disabled;
+    let dead = |n| system_dead(def, &row, n) || damaged_off & (1 << n) != 0;
     t.flags = t.flags.with(UnitFlags::ENGINES_OFF, dead(ENGINES)).with(UnitFlags::WEAPONS_OFF, dead(WEAPONS));
     ctx.subsystems.edit(t.id, |r| {
         r.derelict = false;
@@ -409,7 +427,7 @@ pub(crate) fn armada_one_hit(
     }
     let location = match rule {
         Some(ImpactRule::A1Beam(location)) => location,
-        _ => a1_locate(t, def, &ctx.subsystems.get(t.id).unwrap_or_default(), ctx.rng),
+        _ => a1_locate(t, def, ctx.subsystems, ctx.rng),
     };
     let law = weapon.and_then(|w| w.crew_loss).unwrap_or_default();
     let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).clamp(Fixed::ZERO, Fixed::ONE);
@@ -441,7 +459,7 @@ pub(crate) fn armada_one_hit(
         A1Location::System(n) => {
             let points = ctx.subsystems.a1_whole_damage(t.id, residual);
             let protected = n == ENGINES && t.flags.contains(UnitFlags::IMMORTAL);
-            if points > Fixed::ZERO && !protected && armada_one_system_hit(t, def, ctx, n, points) {
+            if points > Fixed::ZERO && !protected && armada_one_system_hit(t, def, db, ctx, n, points) {
                 a1_empty_health(t);
             }
             false
@@ -526,6 +544,27 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
         }
     }
     (taken, hull, down)
+}
+
+/// Armada I performs onboard system repair before its life-support drain.
+pub(crate) fn step_a1_recovery(units: &mut Entities, db: &ContentDb, subsystems: &mut super::damage::Subsystems, specials: &crate::specials::Specials, tick: sta_core::Tick) {
+    if db.profile() != sta_content::Profile::Sta1Classic {
+        return;
+    }
+    for (id, row) in subsystems.to_rows() {
+        if !row.damage.iter().any(|&damage| damage > 0) {
+            continue;
+        }
+        let Some(t) = units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else { continue };
+        let Some(def) = db.unit(t.def).filter(|d| super::damage::a1_health(t, d, db)) else { continue };
+        let holds = if specials.stasis(id, tick) {
+            0b1_1111
+        } else {
+            (u8::from(specials.engines_held(id, tick)) << ENGINES)
+                | (u8::from(specials.shields_held(id, tick)) << SHIELDS)
+        };
+        super::a1_recovery::step(t, def, db, subsystems, row, holds);
+    }
 }
 
 /// Once per tick: the life-support drain and the derelict latch's upkeep.

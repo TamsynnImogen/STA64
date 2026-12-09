@@ -1494,7 +1494,7 @@ impl Weapons {
                             let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
                             let (damage, location) = if let Some(victim_def) = rolled {
                                 let damage = super::casualty::varied(base_damage, w.damage_variance, rng) * damage_factor;
-                                let location = super::casualty::a1_locate(t, victim_def, &subsystems.get(t.id).unwrap_or_default(), rng);
+                                let location = super::casualty::a1_locate(t, victim_def, subsystems, rng);
                                 (damage, Some(location))
                             } else {
                                 (damage, None)

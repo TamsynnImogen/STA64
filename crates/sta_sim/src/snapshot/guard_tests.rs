@@ -47,7 +47,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 116);
+    assert_eq!(FORMAT_VERSION, 117);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -56,6 +56,14 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
         stale[4..6].copy_from_slice(&old.to_le_bytes());
         assert!(matches!(Sim::from_snapshot(&stale, sim.content.clone()), Err(SnapshotError::FormatVersion { found }) if found == old));
     }
+}
+
+#[test]
+fn format_116_roundtrips_without_the_new_recovery_or_repeat_records() {
+    let sim = guarded();
+    let before = chain::legacy(&sim.snapshot(), chain::LEN - 2, PRE_A1_RECOVERY_FORMAT);
+    let loaded = Sim::from_snapshot(&before, sim.content.clone()).unwrap();
+    assert_eq!(loaded.digest(), sim.digest());
 }
 
 #[test]

@@ -619,6 +619,14 @@ impl State {
 }
 
 impl Specials {
+    /// Roots' production hook tests the live missile reflector and its ratio.
+    pub(crate) fn repeat_build_active(&self, db: &ContentDb, id: EntityId) -> bool {
+        matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+            && self.a1.holds.get(id).and_then(|held| held.reflector)
+                .and_then(|(_, weapon)| db.weapon(weapon)?.a1_special)
+                .is_some_and(|rule| rule.reflect_missile && rule.reflect_chance.is_some_and(|(ratio, _)| ratio == Fixed::ZERO))
+    }
+
     pub(crate) fn stasis(&self, id: EntityId, now: Tick) -> bool {
         self.a1.holds.get(id).is_some_and(|h| h.stasis > now)
     }

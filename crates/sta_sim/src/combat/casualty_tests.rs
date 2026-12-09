@@ -563,7 +563,8 @@ fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
     assert!(sim.dying_ends(id).is_none());
 
     let health = sim.view().unit(id).unwrap().hull;
-    sim.step(&[hit(3, Some(Subsystem::Weapons))]);
+    // Inspect the hit before the tick advances the onboard repair timer.
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::A1Destroy { id, system: Some(Subsystem::Weapons) }));
     assert_eq!(sim.subsystem_state(id, Subsystem::Weapons), Some((false, fx(70.0))));
     assert_eq!(crew(&sim, id), 224.0);
     assert_eq!(sim.view().unit(id).unwrap().hull, health);
@@ -577,4 +578,17 @@ fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
     assert_eq!(live.view.digest, back.view.digest);
     assert_eq!(live.events, back.events);
     assert!(live.events.iter().any(|e| matches!(e, SimEvent::Dying { id: victim, .. } | SimEvent::Destroyed { id: victim, .. } if *victim == id)));
+}
+
+#[test]
+fn yard_repair_brings_an_armada_one_system_online_only_at_full_health() {
+    use crate::command::{Edit, Subsystem};
+
+    let db = db(&Cfg { profile: Profile::Sta1Classic, hp: 70.0, ..Cfg::default() });
+    let (mut sim, id) = sim(&db, 3);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::A1Destroy { id, system: Some(Subsystem::Weapons) }));
+    sim.yard_repair_system(id, 1, fx(50.0));
+    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons), Some((false, fx(20.0))));
+    sim.yard_repair_system(id, 1, fx(20.0));
+    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons), Some((true, Fixed::ZERO)));
 }
