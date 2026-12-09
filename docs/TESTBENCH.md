@@ -841,13 +841,21 @@ sta64 --install-root <install> --mission-render <map stem> --plan <plan.lua> \
   `crates/sta_mission/src/playthrough.rs`), resumed every 15 ticks over the client's own sim and
   mission runtime; its orders are the local player's commands. Nothing jumps the script: it reaches
   its ending through its own objectives and flags. Prompts that wait for the player's Enter or OK
-  (message boxes, the objectives panel, Enter waits) are answered with Enter a few frames after they
-  open, as the sim-only playthrough's stand-in host answers them. The renderer attaches to that run rather than
+  (message boxes, the objectives panel, Enter waits) are answered with the Enter key, pressed a few
+  frames after they open, as the sim-only playthrough's stand-in host answers them (the frame count
+  differs from the stand-in's tick count, so a plan that waits on a prompt can drift by those
+  frames). The plan is resumed at exactly the ticks the sim-only run resumes it, every multiple of
+  15 ticks: each frame's step stops on the next such tick, also during fast-forward, and the
+  orders reach the sim on the next tick as there. The first resume is at tick 15 here, not 0,
+  because the opening tick runs inside the first in-game frame; a plan cannot act at tick 0
+  (`control()` needs tick 2). A test compares both timelines on an authored mission. The renderer attaches to that run rather than
   loading a save made at the point: a save would have to come from such a run too, the client
   refuses to save during a cutscene or movie, and a mission's AI plans are not in a save. Plans are
   written outside the repository (they name a stock mission's labels).
 - **Test aid, not play: `--keep-alive <label,..>`.** Makes the map units of those labels immortal
-  (they keep one hull point) once the mission is in game, for a plan that follows the script's steps
+  (they keep one hull point) once the mission is in game, including units that appear later under
+  the label (applied when they appear); a label that matches no unit logs a warning, once, in the
+  console and in `plan.jsonl`. It is for a plan that follows the script's steps
   but cannot win its fights. The script still runs every step itself; the aid is logged in
   `plan.jsonl`, and a report must say it was used. There is no "win now" or jump to a script state.
 - **Fast-forward.** Before `--fast-until <secs>` each frame runs 8 sim ticks, after it one; Bevy's

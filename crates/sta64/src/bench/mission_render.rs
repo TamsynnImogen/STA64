@@ -262,12 +262,17 @@ impl Run {
 }
 
 /// The plan the human seat plays by, once the mission is in game.
-struct PlanRun {
+pub(crate) struct PlanRun {
     source: Option<String>,
     plan: Option<Plan>,
+    /// The tick of the last resume.
     last: Option<u64>,
-    /// The `--keep-alive` aid has been applied.
-    aided: bool,
+    /// The ticks the plan was resumed at.
+    pub(crate) resumes: Vec<u64>,
+    /// Units the `--keep-alive` aid has been applied to.
+    aided: std::collections::BTreeSet<sta_sim::EntityId>,
+    /// Labels already warned about.
+    warned: std::collections::BTreeSet<String>,
 }
 
 impl Plugin for MissionRenderPlugin {
@@ -302,7 +307,7 @@ impl Plugin for MissionRenderPlugin {
             last_report: 0,
             exit: None,
         })
-        .insert_non_send(PlanRun { source, plan: None, last: None, aided: false })
+        .insert_non_send(PlanRun { source, plan: None, last: None, resumes: Vec::new(), aided: Default::default(), warned: Default::default() })
         // Read whether or not the app plays movies (a test app may have no media plugin).
         .add_message::<crate::media::PlayMovie>()
         .add_message::<crate::media::MovieFinished>()
@@ -458,16 +463,22 @@ fn drive_plan(
         return;
     }
     let plans = &mut *plans;
-    if !plans.aided {
-        plans.aided = true;
+    if !run.opts.keep_alive.is_empty() {
         let labels = handle.with(|rt| rt.labels());
         for name in &run.opts.keep_alive.clone() {
-            let found: Vec<_> = labels.iter().filter(|(_, l)| l == name).map(|(id, _)| *id).collect();
+            let found: Vec<_> = labels.iter().filter(|(id, l)| l == name && plans.aided.insert(*id)).map(|(id, _)| *id).collect();
             for id in &found {
                 link.submit_sandbox(sta_sim::command::CommandKind::Edit(sta_sim::command::Edit::Immortal(*id, true)));
             }
-            let what = format!("test aid, not play: --keep-alive {name} ({} unit{})", found.len(), if found.len() == 1 { "" } else { "s" });
-            log_plan(&mut run, &Event { tick: link.real_curr().tick, kind: "aid", what });
+            let tick = link.real_curr().tick;
+            if !found.is_empty() {
+                let what = format!("test aid, not play: --keep-alive {name} ({} unit{})", found.len(), if found.len() == 1 { "" } else { "s" });
+                log_plan(&mut run, &Event { tick, kind: "aid", what });
+            } else if plans.warned.insert(name.clone()) && !labels.iter().any(|(_, l)| l == name) {
+                let what = format!("WARNING: --keep-alive {name} matches no unit; units that appear later under that label are covered when they do");
+                eprintln!("mission render: {what}");
+                log_plan(&mut run, &Event { tick, kind: "aid-warning", what });
+            }
         }
     }
     if plans.plan.is_none()
@@ -483,21 +494,30 @@ fn drive_plan(
         }
     }
     let Some(plan) = plans.plan.as_mut() else { return };
+    // Exactly the sim-only playthrough's rule: at a tick that is a multiple of PLAN_EVERY, once.
+    // `pace` stops the frame's ticks on those ticks, so none is stepped over.
     let tick = link.real_curr().tick;
-    let due = tick / PLAN_EVERY;
-    if plans.last == Some(due) {
+    if !tick.is_multiple_of(PLAN_EVERY) || plans.last == Some(tick) {
         return;
     }
-    plans.last = Some(due);
-    let view = link.real_curr().clone();
-    let (labels, objectives, cineractive) = handle.with(|rt| (rt.labels(), rt.objectives(), rt.cineractive().active));
-    let world = PlanWorld { view: &view, content: &content.0, labels: labels.iter().map(|(id, l)| (*id, l.as_str())).collect(), objectives: &objectives, cineractive };
+    plans.last = Some(tick);
     let mut events = Vec::new();
-    for cmd in plan.resume(&world, tick, &mut events) {
-        link.submit(cmd.kind);
-    }
+    resume_plan(plan, &mut link, &handle, &content.0, &mut events);
+    plans.resumes.push(tick);
     for e in &events {
         log_plan(&mut run, e);
+    }
+}
+
+/// One resume of the plan over the client's sim link and mission runtime; its orders are the
+/// local player's commands, taken by the sim on the next tick (as the sim-only run's are).
+pub(crate) fn resume_plan(plan: &mut Plan, link: &mut SimLink, handle: &MissionHandle, content: &sta_content::ContentDb, events: &mut Vec<Event>) {
+    let tick = link.real_curr().tick;
+    let view = link.real_curr().clone();
+    let (labels, objectives, cineractive) = handle.with(|rt| (rt.labels(), rt.objectives(), rt.cineractive().active));
+    let world = PlanWorld { view: &view, content, labels: labels.iter().map(|(id, l)| (*id, l.as_str())).collect(), objectives: &objectives, cineractive };
+    for cmd in plan.resume(&world, tick, events) {
+        link.submit(cmd.kind);
     }
 }
 
@@ -648,18 +668,29 @@ fn write_dump(world: &mut World, reasons: Vec<String>, png: Option<String>, mut 
 
 /// The next frame's step: held while a dump settles, fast before `--fast-until` (stopping exactly
 /// at a `--dump-at` time or the end of the fast part), else one tick.
-fn pace(run: Res<Run>, link: Option<Res<SimLink>>, mut clock: ResMut<AnimClock>, mut strategy: ResMut<TimeUpdateStrategy>) {
+fn pace(run: Res<Run>, plans: NonSend<PlanRun>, link: Option<Res<SimLink>>, mut clock: ResMut<AnimClock>, mut strategy: ResMut<TimeUpdateStrategy>) {
     let ticks = if run.holding() || !run.pending.is_empty() {
         0
+    } else if link.is_none() {
+        // The front end, the loading screens: real frames, one tick of time each.
+        1
     } else {
         let tick = link.map_or(0, |l| l.real_curr().tick);
         let at = |secs: f64| (secs * f64::from(sta_core::TICK_HZ)).ceil() as u64;
         let fast_end = at(run.opts.fast_until);
-        if tick < fast_end {
+        let ticks = if tick < fast_end {
             let next = run.opts.dump_at.get(run.next_at).map_or(u64::MAX, |s| at(*s)).min(fast_end);
             next.saturating_sub(tick).clamp(1, u64::from(FAST_TICKS)) as u32
         } else {
             1
+        };
+        // Stop on the next tick the plan is resumed at, whatever the frame's step, so the plan
+        // sees and orders at exactly the ticks the sim-only run's does.
+        if plans.plan.is_some() || plans.source.is_some() {
+            let to_boundary = PLAN_EVERY - tick % PLAN_EVERY;
+            ticks.min(to_boundary as u32)
+        } else {
+            ticks
         }
     };
     let step = step_of(ticks);

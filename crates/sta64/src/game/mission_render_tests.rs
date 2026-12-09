@@ -98,6 +98,65 @@ fn the_dump_at_a_scripted_shot_holds_the_presentation_state_of_that_moment() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Invented: orders the first unit about every two seconds once it has control.
+const ORDER_PLAN: &str = "wait_until(control, 30)\nlocal u = units{}[1]\nfor i = 1, 6 do\n  move(u, 100 * i, 200)\n  wait(2)\nend\nnote('done')\n";
+
+/// The plan's timeline of a render run (8 ticks a frame before `--fast-until`) equals that of a
+/// run that steps the same sim one tick at a time and resumes the plan at `tick % PLAN_EVERY == 0`,
+/// as the sim-only playthrough does: the same events at the same ticks, the same orders.
+#[test]
+fn the_render_runs_plan_timeline_equals_a_tick_by_tick_run() {
+    use sta_mission::playthrough::{Event, PLAN_EVERY, Plan};
+    let dir = temp_dir("mission-render-timeline");
+    let plan_path = dir.join("plan.lua");
+    std::fs::write(&plan_path, ORDER_PLAN).unwrap();
+    let opts = Opts { mission: "syn_tut1".into(), plan: Some(plan_path), fast_until: 1000.0, stop_at: Some(14.0), ..Opts::default() };
+    let mut app = app(with_tutorial_script("script = {}\nMMM.register(function(t)\n  if t > 1e9 then Mission:finish(true, 0) end\nend)\n"));
+    app.add_plugins(crate::input::camera_cinematic::CinematicCameraPlugin).add_systems(Update, content);
+    app.world_mut().spawn((crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }, Transform::default()));
+    app.add_plugins(MissionRenderPlugin { opts, dir: dir.join("out"), size: (320, 180), render: false });
+    run_out(&mut app);
+    let end = app.world().resource::<SimLink>().real_curr().tick;
+    let plans = app.world().non_send::<crate::bench::mission_render::PlanRun>();
+    let resumes = plans.resumes.clone();
+    // The opening tick runs in the first in-game frame, so tick 0 itself is not seen (nothing is
+    // asked of a plan at tick 0: `control()` needs tick 2).
+    let first = resumes[0] / PLAN_EVERY;
+    assert!(first <= 1 && resumes.iter().copied().eq((first..).map(|k| k * PLAN_EVERY).take(resumes.len())), "every plan boundary is hit, none stepped over: {resumes:?}");
+    assert!(resumes.last().is_some_and(|t| t + PLAN_EVERY > end), "up to the end {end}: {resumes:?}");
+    let timeline = |text: &str| -> Vec<(u64, String, String)> {
+        text.lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|v| v["kind"] == "order" || v["kind"] == "plan")
+            .map(|v| (v["tick"].as_u64().unwrap(), v["kind"].as_str().unwrap().to_owned(), v["what"].as_str().unwrap().to_owned()))
+            .collect()
+    };
+    let rendered = timeline(&std::fs::read_to_string(dir.join("out/plan.jsonl")).unwrap());
+    assert!(rendered.iter().filter(|e| e.1 == "order").count() >= 3, "the plan gave orders: {rendered:?}");
+
+    // The reference: the same sim and script, one tick per step.
+    let world = app.world();
+    let launch = world.resource::<crate::game::mission_host::MissionLaunch>();
+    let data = world.resource::<ScreenData>();
+    let setup = launch.setup(sta_content::fake::two_bases(), data.content.clone());
+    let (sim, _) = Sim::from_setup_with_warnings(&setup);
+    let handle = launch.attach(&setup, &sim).expect("the synthetic script loads");
+    let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), launch.player()).with_controllers(vec![handle.controller()]);
+    let mut plan = Plan::new(ORDER_PLAN, &[]).unwrap();
+    let mut events: Vec<Event> = Vec::new();
+    while link.real_curr().tick <= end {
+        if link.real_curr().tick.is_multiple_of(PLAN_EVERY) {
+            crate::bench::mission_render::resume_plan(&mut plan, &mut link, &handle, &data.content, &mut events);
+        }
+        link.tick();
+    }
+    let reference: Vec<_> = events.iter().filter(|e| e.kind == "order" || e.kind == "plan").map(|e| (e.tick, e.kind.to_owned(), e.what.clone())).collect();
+    let n = rendered.len().min(reference.len());
+    assert_eq!(rendered[..n], reference[..n], "the same events at the same ticks");
+    assert!(n + 1 >= rendered.len().max(reference.len()), "{} against {} events", rendered.len(), reference.len());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// With a GPU: the same run drawn offscreen, a PNG per dump of the requested size.
 #[test]
 fn with_a_gpu_each_dump_writes_its_frame() {
