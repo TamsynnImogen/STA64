@@ -176,6 +176,8 @@ pub struct LoadProgress {
     /// Frames since the load began; the marks' tick.
     frame: u32,
     done_at: Option<u32>,
+    /// Seconds since the load finished, counted by [`LoadProgress::tick_for`].
+    done_secs: f32,
     last_tens: u32,
     marks: Vec<Mark>,
 }
@@ -271,17 +273,26 @@ impl LoadProgress {
     /// One frame of the screen: the marks' clock, and the end of a finished
     /// load's hold, after which the screen goes.
     pub fn tick(&mut self) {
-        self.tick_held(HOLD_FRAMES);
+        self.tick_for(None, 0.0);
     }
 
-    /// [`tick`](Self::tick) with the finished screen held for `hold` frames (the stock look
-    /// takes the content's own delay).
-    pub fn tick_held(&mut self, hold: u32) {
+    /// [`tick`](Self::tick) with `dt` seconds passed. With `hold` the finished screen stays
+    /// that many seconds of real time (the stock look takes the content's own delay), else
+    /// the screen's own number of frames.
+    pub fn tick_for(&mut self, hold: Option<f32>, dt: f32) {
         if !self.active {
             return;
         }
         self.frame += 1;
-        if self.done_at.is_some_and(|at| self.frame >= at + hold) {
+        let over = match hold {
+            Some(secs) if self.done_at.is_some() => {
+                self.done_secs += dt;
+                self.done_secs >= secs
+            }
+            Some(_) => false,
+            None => self.done_at.is_some_and(|at| self.frame >= at + HOLD_FRAMES),
+        };
+        if over {
             self.active = false;
         }
     }
@@ -460,8 +471,8 @@ fn apply_reports(mut reports: MessageReader<LoadReport>, mut progress: ResMut<Lo
     }
 }
 
-fn tick_progress(mut progress: ResMut<LoadProgress>, stock: Res<StockLoadScreen>) {
-    progress.tick_held(stock.plan.as_ref().and_then(|p| p.hold_frames).unwrap_or(HOLD_FRAMES));
+fn tick_progress(mut progress: ResMut<LoadProgress>, stock: Res<StockLoadScreen>, time: Res<Time<Real>>) {
+    progress.tick_for(stock.plan.as_ref().and_then(|p| p.hold_secs), time.delta_secs());
 }
 
 /// The marks of this load, as they come, to stdout (the bench's log) and, when
@@ -1281,21 +1292,35 @@ mod tests {
         let texts: Vec<String> = app.world_mut().query::<&SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
         assert_eq!(texts, ["Invented advice"]);
         assert_eq!(count::<GuiImage>(&mut app), 1, "the tip's sprite");
-        // 500 ms is 30 frames of hold.
-        for s in LoadStage::ALL {
-            app.world_mut().write_message(LoadReport::finished(s));
-        }
-        app.update();
-        for _ in 0..29 {
-            app.update();
-        }
-        assert_eq!(count::<LoadingRoot>(&mut app), 1, "still held");
-        for _ in 0..3 {
-            app.update();
-        }
-        assert_eq!(count::<LoadingRoot>(&mut app), 0);
-        assert!(app.world().resource::<StockLoadScreen>().plan.is_none(), "the next load picks again");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The delay (500 ms) is wall-clock time, whatever the frame rate.
+    #[test]
+    fn the_hold_is_real_time_at_any_frame_rate() {
+        for fps in [30.0f64, 60.0, 144.0] {
+            let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / fps)));
+            app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
+            app.update();
+            for s in LoadStage::ALL {
+                app.world_mut().write_message(LoadReport::finished(s));
+            }
+            let mut elapsed = 0.0;
+            let mut gone_at = None;
+            for _ in 0..400 {
+                app.update();
+                elapsed += 1.0 / fps;
+                if count::<LoadingRoot>(&mut app) == 0 {
+                    gone_at = Some(elapsed);
+                    break;
+                }
+            }
+            let t = gone_at.unwrap_or_else(|| panic!("never went at {fps} fps"));
+            assert!((0.5 - 1.0 / fps..=0.5 + 3.0 / fps).contains(&t), "{fps} fps: gone after {t}s");
+            assert!(app.world().resource::<StockLoadScreen>().plan.is_none(), "the next load picks again");
+            std::fs::remove_dir_all(root).ok();
+        }
     }
 
     #[test]

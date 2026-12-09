@@ -60,15 +60,13 @@ pub const TIP_TEXT_SIZE: f32 = 22.0;
 // INTERIM: the sprite key gives one size only; the screen draws the sprite square, that
 // fraction of the window's width (the sprite's anchor is its top left corner).
 
-/// Neutral defaults for a key the ODF lacks; the ODF states every real value.
-const DEFAULT_BAR: [f32; 4] = [0.02, 0.94, 0.96, 0.03];
-const DEFAULT_TIP_POS: [f32; 2] = [0.25, 0.10];
+// INTERIM: what the original does for an absent key is not read; these are our own
+// window-fraction placeholders (x, y of the window; widths of the window's width).
+const DEFAULT_BAR: [f32; 4] = [0.05, 0.9, 0.9, 0.04];
+const DEFAULT_TIP_POS: [f32; 2] = [0.3, 0.1];
 const DEFAULT_TIP_WIDTH: f32 = 0.4;
-const DEFAULT_SPRITE_POS: [f32; 2] = [0.11, 0.10];
+const DEFAULT_SPRITE_POS: [f32; 2] = [0.2, 0.1];
 const DEFAULT_SPRITE_SIZE: f32 = 0.07;
-
-/// Frames per second the hold is counted in (the screen counts frames, like its marks).
-const HOLD_FPS: f32 = 60.0;
 
 /// The bar's look and place.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,17 +142,26 @@ impl Default for TipLayout {
 pub struct LoadScreenCfg {
     pub bar: BarCfg,
     pub tip_layout: TipLayout,
-    /// Tips `0..numberOfTips` that the ODF gives a string for.
-    pub tips: Vec<TipCfg>,
+    /// One slot per declared tip (`numberOfTips`); a tip the ODF gives no string for is a gap,
+    /// which the pick can still land on (exe, static: `Random(numberOfTips)`).
+    pub tips: Vec<Option<TipCfg>>,
 }
 
+/// Three numbers, split on blanks, commas, semicolons and brackets (the install's own
+/// separator is checked by the install-gated test).
 fn rgb(odf: &sta_odf::Odf, key: &str) -> Option<[f32; 3]> {
-    let v: Vec<f32> = odf.list(key).iter().filter_map(|s| s.trim_end_matches(['f', ',', ';']).parse().ok()).collect();
+    let text = odf.str(key)?;
+    let v: Vec<f32> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']'))
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.trim_end_matches('f').parse().ok())
+        .collect();
     (v.len() >= 3).then(|| [v[0], v[1], v[2]].map(|c| c.clamp(0.0, 1.0)))
 }
 
 fn frac(odf: &sta_odf::Odf, key: &str, default: f32) -> f32 {
-    odf.f32(key).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default)
+    // INTERIM: a fraction outside 0..1 is clamped to the window; the original's behaviour is unknown.
+    odf.f32(key).filter(|v| v.is_finite() && *v >= 0.0).map_or(default, |v| v.min(1.0))
 }
 
 impl LoadScreenCfg {
@@ -167,7 +174,11 @@ impl LoadScreenCfg {
             color_end: rgb(odf, KEY_COLOR_END).or_else(|| rgb(odf, KEY_COLOR_START)),
             alpha_start: frac(odf, KEY_ALPHA_START, d.alpha_start).min(1.0),
             alpha_end: frac(odf, KEY_ALPHA_END, d.alpha_end).min(1.0),
-            rect: [frac(odf, KEY_BAR_X, d.rect[0]), frac(odf, KEY_BAR_Y, d.rect[1]), frac(odf, KEY_BAR_WIDTH, d.rect[2]), frac(odf, KEY_BAR_HEIGHT, d.rect[3])],
+            rect: {
+                let [x, y] = [frac(odf, KEY_BAR_X, d.rect[0]), frac(odf, KEY_BAR_Y, d.rect[1])];
+                // INTERIM: the bar is kept inside the window.
+                [x, y, frac(odf, KEY_BAR_WIDTH, d.rect[2]).min(1.0 - x), frac(odf, KEY_BAR_HEIGHT, d.rect[3]).min(1.0 - y)]
+            },
             vertical: odf.bool(KEY_BAR_VERTICAL).unwrap_or(false),
             invert: odf.bool(KEY_BAR_INVERT).unwrap_or(false),
         };
@@ -181,7 +192,7 @@ impl LoadScreenCfg {
         // Bounded so a hostile count cannot make a long list of lookups.
         let count = odf.i64(KEY_TIP_COUNT).unwrap_or(0).clamp(0, 4096) as usize;
         let tips = (0..count)
-            .filter_map(|n| {
+            .map(|n| {
                 let text_key = odf.str(&format!("{TIP_PREFIX}{n}")).filter(|s| !s.trim().is_empty())?.to_owned();
                 let sprite = odf.str(&format!("{TIP_PREFIX}{n}{TIP_SPRITE_SUFFIX}")).filter(|s| !s.trim().is_empty()).map(str::to_owned);
                 Some(TipCfg { text_key, sprite })
@@ -199,16 +210,16 @@ impl LoadScreenCfg {
     }
 }
 
-/// The hold after the load, in frames, from `ART_CFG.h`'s delay in milliseconds. `None` where
+/// The hold after the load, in seconds, from `ART_CFG.h`'s delay in milliseconds. `None` where
 /// the file has no usable value (the screen's own hold stands).
-pub fn hold_frames(vfs: &Vfs) -> Option<u32> {
+pub fn hold_secs(vfs: &Vfs) -> Option<f32> {
     let text = vfs.read("ART_CFG.h").and_then(Result::ok)?;
     let cfg = sta_assets::cfg_h::CfgH::parse(&String::from_utf8_lossy(&text));
-    delay_to_frames(cfg.f32(KEY_LOAD_DELAY)?)
+    delay_to_secs(cfg.f32(KEY_LOAD_DELAY)?)
 }
 
-fn delay_to_frames(ms: f32) -> Option<u32> {
-    (ms.is_finite() && ms >= 0.0).then(|| (ms * HOLD_FPS / 1000.0).ceil() as u32)
+fn delay_to_secs(ms: f32) -> Option<f32> {
+    (ms.is_finite() && ms >= 0.0).then_some(ms / 1000.0)
 }
 
 /// Pick a tip of `count`, uniformly, from a seed. Not part of the sim: the caller seeds it
@@ -300,7 +311,7 @@ pub struct StockPlan {
     pub cfg: LoadScreenCfg,
     pub tip: Option<usize>,
     pub quads: Vec<LogoQuad>,
-    pub hold_frames: Option<u32>,
+    pub hold_secs: Option<f32>,
 }
 
 impl StockPlan {
@@ -315,11 +326,11 @@ impl StockPlan {
             .and_then(|(path, _)| sta_assets::load_sod(vfs, &path).ok())
             .map(|sod| logo_quads(&parts_of(&sod)))
             .unwrap_or_default();
-        Some(StockPlan { cfg, tip, quads, hold_frames: hold_frames(vfs) })
+        Some(StockPlan { cfg, tip, quads, hold_secs: hold_secs(vfs) })
     }
 
     pub fn current_tip(&self) -> Option<&TipCfg> {
-        self.cfg.tips.get(self.tip?)
+        self.cfg.tips.get(self.tip?)?.as_ref()
     }
 }
 
@@ -368,9 +379,9 @@ pub(crate) mod tests {
         assert_eq!(cfg.bar.rect, [0.1, 0.8, 0.5, 0.05]);
         assert!(!cfg.bar.vertical && !cfg.bar.invert);
         assert_eq!(cfg.tip_layout, TipLayout { text_pos: [0.3, 0.2], text_width: 0.5, sprite_pos: [0.1, 0.15], sprite_size: 0.06 });
-        // tip2 has no string: left out; tip1 has no sprite: text only.
-        let keys: Vec<_> = cfg.tips.iter().map(|t| (t.text_key.as_str(), t.sprite.as_deref())).collect();
-        assert_eq!(keys, [("INVENTED_A", Some("invented_sprite_a")), ("INVENTED_B", None), ("plain words", Some("invented_sprite_c"))]);
+        // tip2 has no string: a gap; tip1 has no sprite: text only.
+        let keys: Vec<_> = cfg.tips.iter().map(|t| t.as_ref().map(|t| (t.text_key.as_str(), t.sprite.as_deref()))).collect();
+        assert_eq!(keys, [Some(("INVENTED_A", Some("invented_sprite_a"))), Some(("INVENTED_B", None)), None, Some(("plain words", Some("invented_sprite_c")))]);
     }
 
     #[test]
@@ -387,6 +398,14 @@ pub(crate) mod tests {
         let bad = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarWidth = -3\nnumberOfTips = -2\n"));
         assert_eq!(bad.bar.rect, DEFAULT_BAR);
         assert!(bad.tips.is_empty());
+        // Out of range is clamped into the window.
+        let wide = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarPositionX = 0.25\nloadbarWidth = 7\nloadbarPositionY = 0.5\nloadbarHeight = 3\n"));
+        assert_eq!(wide.bar.rect, [0.25, 0.5, 0.75, 0.5]);
+        // Colour separators: blanks, commas, brackets.
+        for text in ["0.1 0.2 0.3", "0.1\t0.2\t0.3", "0.1, 0.2, 0.3", "(0.1,0.2,0.3)", "0.1f 0.2f 0.3f", "0.1;0.2;0.3"] {
+            let c = LoadScreenCfg::parse(&odf(&format!("[LoadScreen]\nloadbarColorStart = \"{text}\"\n")));
+            assert_eq!(c.bar.color_start, Some([0.1, 0.2, 0.3]), "{text}");
+        }
     }
 
     #[test]
@@ -441,12 +460,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn delay_becomes_frames() {
-        assert_eq!(delay_to_frames(0.0), Some(0));
-        assert_eq!(delay_to_frames(1000.0), Some(60));
-        assert_eq!(delay_to_frames(2500.0), Some(150));
-        assert_eq!(delay_to_frames(-1.0), None);
-        assert_eq!(delay_to_frames(f32::NAN), None);
+    fn delay_becomes_seconds() {
+        assert_eq!(delay_to_secs(0.0), Some(0.0));
+        assert_eq!(delay_to_secs(2500.0), Some(2.5));
+        assert_eq!(delay_to_secs(-1.0), None);
+        assert_eq!(delay_to_secs(f32::NAN), None);
+    }
+
+    #[test]
+    fn the_pick_covers_the_declared_count_gaps_included() {
+        let cfg = LoadScreenCfg::parse(&odf("[LoadScreen]\nnumberOfTips = 6\ntip0 = \"A\"\ntip5 = \"F\"\n"));
+        assert_eq!(cfg.tips.len(), 6);
+        let plan = |seed| StockPlan { cfg: cfg.clone(), tip: pick_tip(cfg.tips.len(), seed), quads: vec![], hold_secs: None };
+        let shown: Vec<bool> = (0..300).map(|s| plan(s).current_tip().is_some()).collect();
+        assert!(shown.iter().any(|&b| b) && shown.iter().any(|&b| !b), "gaps are picked too");
+        let hits = shown.iter().filter(|&&b| b).count();
+        assert!((60..140).contains(&hits), "about a third of picks land on a string: {hits}");
     }
 
     fn part(x: [f32; 2], y: [f32; 2], texture: &str) -> LogoPart {
@@ -497,11 +526,11 @@ pub(crate) mod tests {
         let cfg = LoadScreenCfg::load(&vfs).unwrap();
         assert_eq!(cfg.bar.rect[2], 0.25, "the mod's file replaces the base file");
         assert_eq!(cfg.tips.len(), 1);
-        assert_eq!(cfg.tips[0].text_key, "MOD_TIP");
-        assert_eq!(hold_frames(&vfs), Some(60));
+        assert_eq!(cfg.tips[0].as_ref().unwrap().text_key, "MOD_TIP");
+        assert_eq!(hold_secs(&vfs), Some(1.0));
         let plan = StockPlan::build(&vfs, true, 3).unwrap();
         assert_eq!(plan.tip, Some(0));
-        assert_eq!(plan.hold_frames, Some(60));
+        assert_eq!(plan.hold_secs, Some(1.0));
         assert!(plan.quads.is_empty(), "no model: the screen keeps its own backdrop");
         std::fs::remove_dir_all(root).ok();
     }
@@ -515,7 +544,7 @@ pub(crate) mod tests {
         let (root, vfs) = mount(&[("odf/system/loadscreen.odf", SAMPLE)], &[]);
         assert!(StockPlan::build(&vfs, false, 1).is_none(), "the native look is untouched");
         assert!(StockPlan::build(&vfs, true, 1).is_some());
-        assert_eq!(hold_frames(&vfs), None, "no ART_CFG.h: the screen's own hold");
+        assert_eq!(hold_secs(&vfs), None, "no ART_CFG.h: the screen's own hold");
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -527,11 +556,12 @@ pub(crate) mod tests {
             return;
         };
         let cfg = LoadScreenCfg::load(&vfs).expect("the install has the loading-screen ODF");
-        assert!(cfg.bar.rect[2] > 0.0 && cfg.bar.rect[3] > 0.0);
-        assert!(!cfg.tips.is_empty(), "tips are listed");
-        assert!(hold_frames(&vfs).is_some(), "the delay key is in ART_CFG.h");
+        assert!(cfg.bar.color_start.is_some() && cfg.bar.color_end.is_some(), "the colour format parses");
+        assert!(cfg.bar.rect[2] > 0.0 && cfg.bar.rect[3] > 0.0, "bar size parsed");
+        assert!(!cfg.tips.is_empty(), "the tip count parsed");
+        assert!(cfg.tips.iter().any(Option::is_some), "tips have strings");
+        assert!(hold_secs(&vfs).is_some(), "the delay key is in the art config");
         let plan = StockPlan::build(&vfs, true, 1).unwrap();
-        assert!(plan.current_tip().is_some());
         assert!(!plan.quads.is_empty(), "the logo model gives a backdrop");
         assert!(plan.quads.iter().all(|q| q.rect.iter().all(|v| (-1e-4..=1.0001).contains(v))), "{:?}", plan.quads);
     }
