@@ -224,8 +224,26 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     }
-    if page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_))) {
-        let formations: Vec<_> = native.formations().collect();
+    // An authored formations opener uses Page::Native, but its SET_FORMATION
+    // buttons still need the same mapping as the shared formations page.
+    let native_formation_menu = match page {
+        Page::Native(id) => native.menu_name(id).filter(|name| name.eq_ignore_ascii_case("formations")),
+        _ => None,
+    };
+    let shared_formation_page = page == Page::Formations && buttons.iter().any(|b| matches!(b.act, Act::Formation(_)));
+    let native_formation_page = native_formation_menu.is_some()
+        && super::commands::shared(feed).move_order
+        && feed.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Sta1Classic);
+    if shared_formation_page || native_formation_page {
+        let formations: Vec<_> = native
+            .formations()
+            .filter(|record| {
+                native_formation_menu.is_none_or(|menu| {
+                    record.menu.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(menu))
+                        && selected.iter().any(|u| u.owner == feed.player && orders::source_allowed(feed, record, u))
+                })
+            })
+            .collect();
         if !formations.is_empty() {
             buttons.retain(|b| !matches!(b.act, Act::Formation(_)));
             let content_formations = feed.content.as_deref().map(|db| db.formations());
@@ -269,7 +287,9 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     }
     let mut groups = Vec::new();
     buttons.retain(|button| {
-        if matches!(page, Page::Build | Page::Formations) {
+        if matches!(page, Page::Build | Page::Formations)
+            || native_formation_page && matches!(button.act, Act::Formation(_) | Act::NativeFormation(_))
+        {
             return true;
         }
         let record = metadata(native, &button.act);

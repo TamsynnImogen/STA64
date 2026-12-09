@@ -520,3 +520,33 @@ fn the_working_range_follows_the_weapon_the_resource_picks() {
     let one = db.key("fx_orbiter").unwrap();
     assert_eq!(mining_range(&db, one, Some(ore)), Some(Fixed::from_int(100)), "one beam serves every resource");
 }
+
+#[test]
+fn saved_mining_and_unloading_expose_their_effects_without_changing_ticks() {
+    let mut live = orbit_game();
+    let moon = spawn(&mut live, "fx_moon", NEUTRAL, v(0, 0));
+    spawn(&mut live, "fx_station", PlayerId(0), v(1500, 0));
+    let miner = spawn(&mut live, "fx_orbiter", PlayerId(0), v(600, 0));
+    assert!(mine(&mut live, 0, miner, moon));
+
+    for phase in [MinerPhase::Mining, MinerPhase::Unloading] {
+        until(&mut live, miner, phase, 4000);
+        let mut restored = Sim::from_snapshot(&live.snapshot(), live.content().cloned()).unwrap();
+        let effects = restored.active_mining_effects();
+        match effects.as_slice() {
+            [SimEvent::MinerPhase { id, phase: saved_phase, node, dock }] => {
+                assert_eq!((*id, *saved_phase, *node), (miner, phase, moon));
+                assert_eq!(dock.is_some(), phase == MinerPhase::Unloading);
+            }
+            _ => panic!("unexpected mining effects: {effects:?}"),
+        }
+        assert_eq!(restored.snapshot(), live.snapshot());
+
+        for _ in 0..32 {
+            let expected = live.step(&[]);
+            let actual = restored.step(&[]);
+            assert_eq!(actual.events, expected.events);
+            assert_eq!(restored.digest(), live.digest());
+        }
+    }
+}

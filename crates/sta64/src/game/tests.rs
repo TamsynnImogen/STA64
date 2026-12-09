@@ -300,6 +300,7 @@ fn install_skirmish_rig_starts_building() {
             let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
             side.skirmish.expect("a skirmish").unwrap_or_else(|e| panic!("{e}"));
             let bounds = side.setup.map.bounds;
+            let regions = &side.setup.map.regions;
             let mut sim = side.sim;
             let balance = sta_sim::Fixed::from_int(if funded { 100_000 } else { 0 });
             let stock = (0..sta_content::resources::SLOTS)
@@ -321,13 +322,13 @@ fn install_skirmish_rig_starts_building() {
             })).expect("buildable");
             let r = a.to_radians();
             let at = sta_sim::Vec3::from_f32([rig.pos.x.to_f32() + d * r.sin(), rig.pos.y.to_f32(), rig.pos.z.to_f32() + d * r.cos()]);
-            // Only sites the placement ghost would show clear: the same rule as the sim's.
-            let clear = sta_sim::production::site::check_site(&db, Some(&bounds), what.key, at, sta_sim::production::site::view_obstacles(&db, &view, Some(rig.id)));
-            if clear.is_err() {
-                println!("{} d{d} a{a}: site {clear:?}, skipped", what.odf);
-                continue;
-            }
-            tried += 1;
+            // Use the live placement ghost's oriented footprints and map regions.
+            // The older square-footprint helper can miss an overlapping structure.
+            let ghost = crate::placement::ghost_site_with_context(
+                &db, Some(&bounds), &view, what.key, rig.id, at, 0, regions, link.production(),
+            );
+            let clear = ghost.status.is_ok();
+            tried += usize::from(clear);
             link.submit(CommandKind::Order(Order::Build { builder: rig.id, what: what.key, at: Some(at) }));
             let (mut started, mut rejected) = (false, false);
             for _ in 0..3000 {
@@ -339,9 +340,13 @@ fn install_skirmish_rig_starts_building() {
                     break;
                 }
             }
-            println!("{} d{d} a{a} funded {funded}: started {started} rejected {rejected}", what.odf);
+            println!("{} d{d} a{a} clear {clear} funded {funded}: started {started} rejected {rejected}", what.odf);
             let reject_unfunded = db.unit_features(bd).pay_on_queue;
-            assert_eq!((started, rejected), (funded, !funded && reject_unfunded), "{} {d} {a}", what.odf);
+            assert_eq!(
+                (started, rejected),
+                (clear && funded, !clear || !funded && reject_unfunded),
+                "{} {d} {a} site {:?}", what.odf, ghost.status,
+            );
         }
     }
     assert!(tried >= 4, "only {tried} clear sites tried");

@@ -8,6 +8,7 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 ## Needs your check
 
 - [?] SIM-82 mounted combat (#1673): inspect a glTF turret tracking with separate yaw and elevation, then hit a unit with unequal quad shields from two sides. Check that physical armour uses the hull impact while ordinary shields show the struck facing.
+- [ ] SIM-82 mounted projectiles (#1673): an authored two-turret glTF fixture tracked and fired from both slots, but both simulated projectile rows started at the hull centre. Verify the visible muzzle and add a regression for the simulated launch position before treating that part of native combat as accepted.
 
 - [?] Armada I Director's Cut: enable it in Instant Action Advanced or as a multiplayer host. Attacking ships use their own `physicsFile`. Ship-to-ship attacks can fly the authored XYZ `attack_path<N>` points in the target's heading frame and save their progress. Compare pass spacing with the original and try saving and loading the Instant Action settings.
 - [ ] Armada I Director's Cut: match native attack-chain role assignment, handoff between pursuit and authored paths, target pitch and roll, and the original Game Settings behavior in campaign.
@@ -219,6 +220,9 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 - [?] FO4 AI startup (#806): start a fresh Federation versus Klingon skirmish. The computer's avatar starter should change into its authored productive station, then begin building. Check that the human starter remains available for manual avatar selection. The automatic AI owner gate is backed by static original-hook evidence and headless tests; graphical acceptance remains manual.
 
 - [?] Reveal bindings (UI-49, #868): rebind `reveal_modifier`, `reveal_fog` and `reveal_shroud` in the existing settings file, restart and check the new combinations. Defaults stay Alt+F/V; the modifier is required and comma-separated keys are alternatives. Check menu/cheat entry capture and multiplayer refusal. A graphical binding editor is not part of this change.
+
+- [?] Stock formation menu (#1596): in Armada II Classic and Roots, select a mixed-speed group and check that the Formations opener shows the installed choices. Choose one and give a new move order. Compare both move modes, then attack, reform and save while moving.
+- [?] Mining after load: save during beam fire and again during unloading. On each load, check that the beam or dock pose returns before the next phase. Confirm that the hold and stock continue from the saved amounts.
 
 ### Playtest checks from the 2026-11-14/15 merges
 
