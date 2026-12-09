@@ -547,6 +547,8 @@ pub struct UnitDef {
     /// `miningMultiplier` and `resourcesCanHandle` of a class `p_mining` station
     /// (CON-51). `None` for other classes and for a station with neither key.
     pub station_mining: Option<crate::StationMining>,
+    /// Authored `resourcesCanHandle` for stock Armada II freighters.
+    pub mining_resources: Option<[bool; crate::resources::SLOTS]>,
     /// Trade rules for `trading_station` class units.
     pub trade_station: Option<TradeStationDef>,
     /// Cargo capacity for `cargo_ship` class units.
@@ -900,6 +902,13 @@ impl UnitDef {
         !self.miner_off && (self.miner || self.class.0 == "freighter")
     }
 
+    /// Whether this miner can collect the node's resolved resource slot.
+    pub fn can_mine_resource(&self, slot: usize) -> bool {
+        self.mines() && self.mining_resources.is_none_or(|mask| {
+            mask.get(slot).copied().unwrap_or(false)
+        })
+    }
+
     /// [`avoid_me`](UnitDef::avoid_me) (the field).
     pub fn avoid_me(&self) -> bool {
         self.avoid_me
@@ -939,6 +948,7 @@ impl UnitDef {
             a1_combat_dynamics: None,
             a1_attack_paths: Arc::default(),
             station_mining: None,
+            mining_resources: None,
             trade_station: None,
             trade_cargo_capacity: None,
             ferengi_role: None,

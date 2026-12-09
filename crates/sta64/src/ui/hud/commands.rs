@@ -240,10 +240,13 @@ pub fn recrew_stations(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     }).collect()
 }
 
-/// The members of `ids` that can take a Mine order (the rest of a mixed selection do not receive it).
-pub fn miners(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
+/// Mobile members of `ids` that can mine the chosen resource slot.
+pub fn miners(feed: &HudFeed, ids: &[EntityId], slot: usize) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| one(db, &feed.view, u).mine)).collect()
+    ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| {
+        one(db, &feed.view, u).move_order
+            && db.unit(u.def).is_some_and(|def| def.can_mine_resource(slot))
+    })).collect()
 }
 
 /// The members of `ids` that can take a Repair order (the rest of a mixed selection do not receive it).

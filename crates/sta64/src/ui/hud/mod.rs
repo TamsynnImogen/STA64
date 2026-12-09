@@ -1208,8 +1208,10 @@ fn target_order(
             let u = feed.view.unit(id)?;
             let db = feed.content.as_deref()?;
             let def = db.unit(u.def)?;
-            if u.flags.contains(UnitFlags::DYING) || !EntityKind::mineable_def(def) { return None; }
-            let miners = commands::miners(feed, &ids);
+            if u.flags.contains(UnitFlags::DYING) || !EntityKind::mineable_def(def) || def.fleet_policy.ignore_interface {
+                return None;
+            }
+            let miners = commands::miners(feed, &ids, sta_content::resources::def_node_slot(def));
             if miners.is_empty() { return None; }
             // Only the miners take part: they are the units the order is reported for and whose targets are cleared.
             ids = miners.clone();
@@ -1760,6 +1762,42 @@ mod target_tests {
         let f = feed(&[3]);
         assert!(matches!(target_order(&f, TargetMode::Rally, None, p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Rally { builders, at: Target::Point(_) }] if builders == &[EntityId(3)])));
         assert!(matches!(target_order(&f, TargetMode::Rally, Some(EntityId(4)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Rally { at: Target::Entity(EntityId(4)), .. }])));
+    }
+
+    #[test]
+    fn armed_mining_orders_only_the_mobile_freighters_that_can_handle_the_resource() {
+        let mut f = feed(&[2, 6]);
+        let fake = f.content.take().unwrap();
+        let profile = sta_content::Profile::Sta2Classic;
+        let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+        for weapon in fake.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in fake.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_miner" {
+                let mut other = unit.clone();
+                other.odf = "fx_other_miner".into();
+                builder = builder.unit(other);
+                unit.mining_resources = Some([false, true, false, false]);
+            }
+            builder = builder.unit(unit);
+        }
+        let db = Arc::new(builder.build().unwrap());
+        let mut other = f.view.unit(EntityId(2)).unwrap().clone();
+        other.id = EntityId(6);
+        other.def = db.key("fx_other_miner").unwrap();
+        other.flags = other.flags.with(UnitFlags::BUILDING, true);
+        Arc::make_mut(&mut f.view).units.push(other);
+        f.content = Some(db);
+        assert!(mine_available(&f));
+        assert!(target_order(&f, TargetMode::Mine, Some(EntityId(5)), None).is_none());
+
+        let other = Arc::make_mut(&mut f.view).units.last_mut().unwrap();
+        other.flags = other.flags.with(UnitFlags::BUILDING, false);
+        let (orders, ids) = target_order(&f, TargetMode::Mine, Some(EntityId(5)), None).unwrap();
+        assert_eq!(ids, [EntityId(6)]);
+        assert_eq!(orders, [Order::Mine { units: vec![EntityId(6)], node: EntityId(5) }]);
     }
 
     #[test]

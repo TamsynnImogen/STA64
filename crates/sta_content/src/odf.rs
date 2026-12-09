@@ -716,6 +716,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), &model, &mut warnings);
+        if profile == Profile::Sta2Classic && def.class.0 == "freighter" && def.mines() {
+            def.mining_resources = crate::orbital_income::resource_mask(&file, odf, &model, &mut warnings);
+        }
         builder = builder.unit(def);
     }
 
@@ -922,6 +925,32 @@ mod tests {
         assert_eq!(station.free_unit.as_deref(), Some("freighter"));
         assert_eq!(station.station_mining.unwrap().multiplier, None);
         assert_eq!(station.station_mining.unwrap().can_handle, Some([false, false, true, false]));
+    }
+
+    #[test]
+    fn stock_freighter_resources_are_resolved_without_changing_other_profiles_or_missing_keys() {
+        let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\n";
+        let authored = format!("{ship}resourcesCanHandle = \"DILITHIUM\" \"tritan\"\n");
+        let load = |profile, text: &str| {
+            load_with(profile, &Overrides::default(), &["prospector".into()], &mut |name, _| {
+                (name == "prospector.odf").then(|| text.to_owned())
+            }).unwrap().0
+        };
+        let stock = load(Profile::Sta2Classic, &authored);
+        let fallback = load(Profile::Sta2Classic, ship);
+        let miner = stock.unit(stock.key("prospector").unwrap()).unwrap();
+        assert_eq!(miner.mining_resources, Some([true, true, false, false]));
+        assert!(miner.can_mine_resource(crate::resources::DILITHIUM));
+        assert!(miner.can_mine_resource(crate::resources::LATINUM));
+        assert!(!miner.can_mine_resource(crate::resources::METAL));
+        let miner = fallback.unit(fallback.key("prospector").unwrap()).unwrap();
+        assert!(miner.can_mine_resource(crate::resources::METAL));
+        assert_ne!(stock.hash(), fallback.hash());
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::FleetOps4, Profile::Fo4] {
+            let authored = load(profile, &authored);
+            assert_eq!(authored.unit(authored.key("prospector").unwrap()).unwrap().mining_resources, None);
+            assert_eq!(authored.hash(), load(profile, ship).hash());
+        }
     }
 
     #[test]
