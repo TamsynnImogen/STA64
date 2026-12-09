@@ -464,6 +464,13 @@ pub fn drive(
     overlay.built = Some(built);
 }
 
+impl BridgeOverlay {
+    /// How the scene on screen is laid out and what its opening shows; `None` when none is drawn.
+    pub fn drawn(&self) -> Option<(Mode, Picture)> {
+        self.entity.and(self.built.as_ref()).map(|b| (b.mode, b.picture))
+    }
+}
+
 /// Take the scene off the screen and forget what its opening showed.
 fn remove(commands: &mut Commands, overlay: &mut BridgeOverlay, live: &mut BridgeLive) {
     if let Some(e) = overlay.entity.take() {

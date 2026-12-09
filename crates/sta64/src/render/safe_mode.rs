@@ -127,7 +127,7 @@ pub fn handler(error: &RenderError, main: &mut World, _render: &mut World) -> Re
 /// map, with no control channel and no MCP seat. Not the viewer, a bench scene or a control or MCP session.
 pub fn plays(cfg: &crate::app::LaunchConfig) -> bool {
     use crate::app::Mode;
-    matches!(cfg.mode(), Mode::FrontEnd | Mode::Game | Mode::Map) && cfg.control.is_none() && cfg.mcp_seat.is_none() && cfg.mcp_endpoint.is_none()
+    matches!(cfg.mode(), Mode::FrontEnd | Mode::Game | Mode::Map) && cfg.mission_render.is_none() && cfg.control.is_none() && cfg.mcp_seat.is_none() && cfg.mcp_endpoint.is_none()
 }
 
 /// Install the handler on the play app (see [`plays`]; never on tests, the bench or the viewer).

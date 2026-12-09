@@ -515,6 +515,14 @@ struct MessageQueue(VecDeque<MessageBox>);
 #[derive(Resource, Default)]
 struct EnterWaits(VecDeque<u32>);
 
+/// A message box, the objectives panel or an Enter wait of the mission is waiting for the player's
+/// Enter (or OK): what a scripted player answers (the headless mission renderer).
+pub(crate) fn waits_for_enter(world: &World) -> bool {
+    world.get_resource::<MessageQueue>().is_some_and(|q| !q.0.is_empty())
+        || world.get_resource::<ObjectivesView>().is_some_and(|v| v.visible)
+        || world.get_resource::<EnterWaits>().is_some_and(|e| !e.0.is_empty())
+}
+
 fn text_of(strings: Option<&Strings>, text: &str) -> String {
     // A string id resolves in the mounted table; anything else is shown as given.
     strings.map_or(text, |s| s.game_text(text)).to_owned()

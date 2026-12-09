@@ -172,6 +172,9 @@ pub struct LaunchConfig {
     /// `--footage-log [<path>]`: write the footage event log (docs/FOOTAGE_LOG.md); `Some("")`: no path
     /// given (the default place). `STA64_FOOTAGE_LOG` asks for it too.
     pub footage_log: Option<String>,
+    /// `--mission-render <map>` and its options: a campaign mission played through the whole client,
+    /// drawn offscreen, with frames and presentation state dumped on triggers (`bench::mission_render`).
+    pub mission_render: Option<crate::bench::mission_render::Opts>,
     /// Arguments not understood, kept for the warning.
     pub unknown: Vec<String>,
 }
@@ -222,6 +225,13 @@ Test bench (docs/TESTBENCH.md):
   --perf <out.json>        with --headless --install-content: a performance run of the scene's map (docs/TESTBENCH.md,
                            Performance runs; --perf-frames, --perf-warmup, --perf-reps, --perf-variants, --perf-camera)
   --postfx <a,b,..>        opt-in post effects: bloom smaa fxaa vignette chromatic exposure aces reinhard cinematic (F8 cycles)
+
+  --mission-render <map>   play a campaign mission (the converted missions of the user data) through the whole client,
+                           drawn offscreen at --frame-size, and dump PNG frames and presentation state (docs/TESTBENCH.md,
+                           Mission frames); --plan <plan.lua> (the scripted player, as tools/mission_playthrough.py),
+                           --dump-on shot,cineractive,bridge,movie,fade,title|all, --dump-at <secs,..>, --dump-every <n>,
+                           --fast-until <secs>, --stop-at <secs>, --frame-dir <dir> (default: the user data dir);
+                           test aid, not play: --keep-alive <label,..> makes those map units immortal
 
   --footage-log [<path>]   write a timestamped JSONL event log for cutting footage (file, folder, or the default place under
                            the user data dir; STA64_FOOTAGE_LOG=<path>|1 does the same; docs/FOOTAGE_LOG.md)
@@ -354,6 +364,12 @@ impl LaunchConfig {
                 "--perf" | "--perf-frames" | "--perf-warmup" | "--perf-reps" | "--perf-variants" | "--perf-camera" | "--perf-systems" | "--perf-no-sync" => {
                     let v = if a == "--perf-systems" || a == "--perf-no-sync" { None } else { value(&mut args) };
                     if let Err(e) = cfg.perf.get_or_insert_with(Default::default).set(&a, v.as_deref()) {
+                        cfg.unknown.push(e);
+                    }
+                }
+                f if crate::bench::mission_render::FLAGS.contains(&f) => {
+                    let v = value(&mut args);
+                    if let Err(e) = cfg.mission_render.get_or_insert_with(Default::default).set(f, v.as_deref()) {
                         cfg.unknown.push(e);
                     }
                 }

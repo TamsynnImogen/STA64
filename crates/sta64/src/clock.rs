@@ -122,6 +122,14 @@ impl AnimClock {
         self.mode
     }
 
+    /// A bench clock's frame step from now on (0 holds anim time and the sim still); a wall clock
+    /// is left as it is. The headless mission renderer paces its run with it.
+    pub fn set_bench_step(&mut self, step: f64) {
+        if let ClockMode::Bench { step: s } = &mut self.mode {
+            *s = step.max(0.0);
+        }
+    }
+
     pub fn set_match_speed(&mut self, speed: MatchSpeed) {
         self.speed = speed;
     }

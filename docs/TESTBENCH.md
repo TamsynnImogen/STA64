@@ -822,6 +822,56 @@ the capture tick only.
 5. Put the capture's tick, digest and the folder name in the issue, not the
    folder itself.
 
+## Mission frames (`--mission-render`)
+
+Frames and presentation state of a campaign mission while its script plays, drawn by the whole
+client offscreen: mission script, titles, fades, the cineractive camera, the bridge scene, movies,
+sky, units and HUD. For reproducing cutscene and presentation bugs without a window. Install-gated:
+it plays the converted missions of the player's user data (convert them first, in the game or with
+`tools/convert_install_missions.py`); nothing of the game is in the repository.
+
+```sh
+sta64 --install-root <install> --mission-render <map stem> --plan <plan.lua> \
+  --dump-on shot,bridge,movie,fade --fast-until 780 --frame-size 1280x720 [--frame-dir <dir>]
+```
+
+- **Reaching a point by real play.** The mission is started as a player starts it (front end,
+  loading screen, match). The human seat is played by a playthrough plan, the same Lua file
+  `tools/mission_playthrough.py --plan` takes (its functions are in the prelude of
+  `crates/sta_mission/src/playthrough.rs`), resumed every 15 ticks over the client's own sim and
+  mission runtime; its orders are the local player's commands. Nothing jumps the script: it reaches
+  its ending through its own objectives and flags. Prompts that wait for the player's Enter or OK
+  (message boxes, the objectives panel, Enter waits) are answered with Enter a few frames after they
+  open, as the sim-only playthrough's stand-in host answers them. The renderer attaches to that run rather than
+  loading a save made at the point: a save would have to come from such a run too, the client
+  refuses to save during a cutscene or movie, and a mission's AI plans are not in a save. Plans are
+  written outside the repository (they name a stock mission's labels).
+- **Test aid, not play: `--keep-alive <label,..>`.** Makes the map units of those labels immortal
+  (they keep one hull point) once the mission is in game, for a plan that follows the script's steps
+  but cannot win its fights. The script still runs every step itself; the aid is logged in
+  `plan.jsonl`, and a report must say it was used. There is no "win now" or jump to a script state.
+- **Fast-forward.** Before `--fast-until <secs>` each frame runs 8 sim ticks, after it one; Bevy's
+  clocks advance by the same simulated time, so fades, titles, movies and the camera stay in step.
+  `--stop-at <secs>` ends the run early; otherwise it ends when the mission is over.
+- **Dumps.** `--dump-on` kinds: `shot` (each script shot), `cineractive` (on and off), `bridge`
+  (the bridge-scene calls), `movie` (movie requests, and the client's movie start and end), `fade`
+  (requests and their end), `title`, or `all`; `--dump-at <secs,..>` sim times; `--dump-every <n>`
+  frames after `--fast-until`. At a dump the sim and every clock hold while the picture settles,
+  then `NNNN-tick-TTTTTT.png` is written with one line in `state.jsonl`: the reasons, tick, fade
+  alpha and colour, cineractive, bridge state and the overlay's mode and picture, movies (busy,
+  fullscreen, panel, bridge screen), the cinematic camera and every camera (kind, order, active,
+  target, position), visible units and meshes, and the sky entities. `plan.jsonl` has the plan's
+  notes and orders. Default folder: `mission-frames/<stem>-<unix secs>` in the user data directory.
+- **Movies** play as in a window (the decoder fills the panels and the bridge screen at the
+  simulated time) and their ends reach the script by the normal path; audio goes to the null
+  backend, no sound device opens.
+- **Offscreen.** A primary window of `--frame-size` with no window system behind it: every camera
+  made for the window draws into the frame image, the highest-ordered one carries the UI.
+  Campaign progress and settings files are neither read nor written. Exit 77 without a GPU.
+
+Code: `crates/sta64/src/bench/mission_render.rs`; test on an authored mission:
+`game/mission_render_tests.rs` (state lines without a GPU; frames with `STA64_GPU_TESTS=1`).
+
 ## Reproducing a desync (`sta-bench desync`, NET-06)
 
 Two peers of a lockstep game disagree. Each wrote `<stem>.star` (a replay of

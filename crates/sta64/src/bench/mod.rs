@@ -14,6 +14,7 @@
 
 pub mod frames;
 pub mod marks;
+pub mod mission_render;
 mod pair_view;
 pub mod perf;
 
