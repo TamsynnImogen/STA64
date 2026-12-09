@@ -47,7 +47,7 @@ hard-coded.
 | Nebula renderer | A2X `nebula_renderer` | `sta64/src/render/nebula.rs`, `nebula.wesl` | done |
 | Muzzle flashes, animated hardpoints | A2X | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
 | Shell display | A2X `shell_display` | `render/fx/shield.rs`, `stock_shield_hits.rs`, `persistent_shields.rs` | done |
-| Stock shield-impact tint | Armada II and Fleet Ops 4 engine, mounted `RTS_CFG.h` | `stock_shield_hits.rs` | Partial. Stock A2 cap tint and beam refresh, plus the FO4 and Roots header switch. Windowed comparison pending. |
+| Stock shield-impact tint | Armada II and Fleet Ops 4 engine, mounted `RTS_CFG.h` | `stock_shield_hits.rs` | Partial. Stock A2 cap tint and beam refresh. FO4 and Roots use the header tint switch and the authored normal and critical cap models. Windowed comparison pending. |
 | View distance | A2X `view_distance` | `render/lod_switch.rs`, `render/quality.rs` | partial |
 | Sprite/emitter interpretation | Refit `render3d` | `sta_assets/src/spr_anim.rs`, `render/sprites`, `render/particles.rs` | partial |
 | Selection, fog of war rendering | Refit `render3d` | `render/fog.rs`, `fog_gpu.rs`, `input/select.rs` | done |
