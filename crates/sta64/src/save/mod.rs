@@ -397,7 +397,7 @@ fn save_match(
     let tick = sim.tick;
     let mission = env.mission_launch.as_deref().zip(env.mission_handle.as_deref());
     let info = SaveInfo {
-        build_id: crate::capture::build_info().version,
+        build_id: crate::platform::diagnostic_build(),
         install_key,
         mod_key,
         map: Some(MapId { path, hash }),

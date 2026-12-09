@@ -89,14 +89,15 @@ fn a_repeated_xml_gate_reopens_in_game_and_recordings_keep_their_rules() {
 
     let (snapshot_new, replay_new, digest_new) = record_at_capacity(&corrected, true);
     assert_ne!(digest_new, digest);
-    assert!(matches!(
-        Sim::from_snapshot(&snapshot, Some(corrected.content.clone())),
-        Err(SnapshotError::ContentMismatch { .. }),
-    ));
-    assert!(matches!(
-        replay.play(corrected.content.clone()),
-        Err(ReplayError::ContentMismatch { .. }),
-    ));
+    let error = Sim::from_snapshot(&snapshot, Some(corrected.content.clone())).expect_err("different snapshot rules refused");
+    assert!(matches!(error, SnapshotError::ContentMismatch { .. }));
+    assert!(error.to_string().contains("Use the STA64 build, installation and mods used when saving"));
+    let error = replay.play(corrected.content.clone()).expect_err("different replay rules refused");
+    assert!(matches!(error, ReplayError::ContentMismatch { .. }));
+    let diagnostic = error.to_string();
+    assert!(diagnostic.contains(&format!("replay expects content rules {:#018x}", replay.content_hash)), "{diagnostic}");
+    assert!(diagnostic.contains(&format!("mounted rules have digest {:#018x}", corrected.content.hash())), "{diagnostic}");
+    assert!(diagnostic.contains("Use the STA64 build, installation and mods used when recording"));
     let mut restored = Sim::from_snapshot(&snapshot_new, Some(corrected.content.clone())).unwrap();
     let mut replayed = Replay::decode(&replay_new.encode()).unwrap().play(corrected.content).unwrap();
     assert_eq!(restored.view().digest, digest_new);
