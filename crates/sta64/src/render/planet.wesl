@@ -9,6 +9,8 @@
 // colony's alloc picture, blended over the ground as the engine's second pass is; the
 // Refit look adds `city_night`, Refit's own night-side lights (the original has none).
 
+import bevy_pbr::render::mesh_view_bindings::view;
+
 struct PlanetParams {
     base: vec4<f32>,          // the material's constant term (rgb)
     mat_diffuse: vec4<f32>,   // the material's diffuse colour (rgb)
@@ -17,7 +19,6 @@ struct PlanetParams {
     dvec0: vec4<f32>,         // towards the key, world, unit
     dvec1: vec4<f32>,         // xyz: towards the fill; w: Stock count of additional lights
     centre: vec4<f32>,        // the sphere's centre, world
-    eye: vec4<f32>,           // the camera, world
     dusk: vec4<f32>,          // rgb: colour where light grazes; a: how far round it wraps
     haze: vec4<f32>,          // rgb: the atmosphere at the limb; a: its exponent
     shine: vec4<f32>,         // x glint, y glint exponent, z city lights, w exposure
@@ -92,7 +93,7 @@ fn light_term(col_in: vec3<f32>, dir: vec3<f32>, n: vec3<f32>, ns: vec3<f32>, v:
 fn shade_n(wp: vec3<f32>, ns: vec3<f32>, key: f32) -> Sky {
     var s: Sky;
     let n = normalize(wp - p.centre.xyz);
-    let v = normalize(p.eye.xyz - wp);
+    let v = normalize(view.world_position - wp);
     let rim = pow(1.0 - saturate(dot(n, v)), p.haze.a);
     s.light = p.base.rgb;
     s.glow = vec3<f32>(0.0);
@@ -133,8 +134,9 @@ fn cloud(i: FragIn) -> vec4<f32> {
 // Light scattered toward the eye along each line of sight past the limb: thickest
 // just over the ground's edge, gone at the top, brighter looking toward the key.
 fn halo_light(i: FragIn) -> vec4<f32> {
-    let d = normalize(i.world_position.xyz - p.eye.xyz);
-    let lowest = p.eye.xyz + d * dot(p.centre.xyz - p.eye.xyz, d);
+    let eye = view.world_position;
+    let d = normalize(i.world_position.xyz - eye);
+    let lowest = eye + d * dot(p.centre.xyz - eye, d);
     let r = lowest - p.centre.xyz;
     let b = length(r);
     let h = (b - p.halo.x) / (p.halo.y - p.halo.x);

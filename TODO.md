@@ -8,6 +8,7 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 ## Needs your check
 
 - [?] SIM-82 mounted combat (#1673): inspect a glTF turret tracking with separate yaw and elevation, then hit a unit with unequal quad shields from two sides. Check that physical armour uses the hull impact while ordinary shields show the struck facing.
+- [ ] SIM-82 mounted projectiles (#1673): an authored two-turret glTF fixture tracked and fired from both slots, but both simulated projectile rows started at the hull centre. Verify the visible muzzle and add a regression for the simulated launch position before treating that part of native combat as accepted.
 
 - [?] Armada I Director's Cut: enable it in Instant Action Advanced or as a multiplayer host. Attacking ships use their own `physicsFile`. Ship-to-ship attacks can fly the authored XYZ `attack_path<N>` points in the target's heading frame and save their progress. Compare pass spacing with the original and try saving and loading the Instant Action settings.
 - [ ] Armada I Director's Cut: match native attack-chain role assignment, handoff between pursuit and authored paths, target pitch and roll, and the original Game Settings behavior in campaign.
@@ -219,6 +220,9 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 - [?] FO4 AI startup (#806): start a fresh Federation versus Klingon skirmish. The computer's avatar starter should change into its authored productive station, then begin building. Check that the human starter remains available for manual avatar selection. The automatic AI owner gate is backed by static original-hook evidence and headless tests; graphical acceptance remains manual.
 
 - [?] Reveal bindings (UI-49, #868): rebind `reveal_modifier`, `reveal_fog` and `reveal_shroud` in the existing settings file, restart and check the new combinations. Defaults stay Alt+F/V; the modifier is required and comma-separated keys are alternatives. Check menu/cheat entry capture and multiplayer refusal. A graphical binding editor is not part of this change.
+
+- [?] Stock formation menu (#1596): in Armada II Classic and Roots, select a mixed-speed group and check that the Formations opener shows the installed choices. Choose one and give a new move order. Compare both move modes, then attack, reform and save while moving.
+- [?] Mining after load: save during beam fire and again during unloading. On each load, check that the beam or dock pose returns before the next phase. Confirm that the hold and stock continue from the saved amounts.
 
 ### Playtest checks from the 2026-11-14/15 merges
 
@@ -1559,11 +1563,13 @@ AIP:
 - [ ] `[A1]` The AIP loader reads `min_attack_force`, `max_attack_force`, `min_defense_force` and `min_resource_force`. Implement the native task assignment, including moon defence for `min_resource_force`. Trace other stock keys and their consumers, including `MAX_EVAL_*`, `MAX_EXEC_ATTACK_BASE`, `MAX_EXEC_ESCORT`, `MAX_EXEC_EXPLORE`, `MAX_EXEC_RESOURCE`, `max_perimeter_force`, `min_perimeter_force`, `patrol_one_in_n`, `recompute_strategy_period`, `threat_proximity_modifier`, and `[A2]` `MAX_SCOUTING`, `recycle_units`.
 
 TT (line forms are covered: `<odf> 0`, `<odf> N <prereq>...`, `-1`, `-2`, `#include`, names without `.odf`):
+- [?] Fleet Operations 4 keeps repeated positive groups as alternatives through layered text includes. Verify mounted text-tree overrides and original withholding order before extending the rule to other Fleet Operations profiles (#1688).
 - [ ] `[A2]` tech flags (`gTech...`) parse as withheld items; check that finishing the research makes the flag available. Not verified either way.
 - [ ] `[A2]` game-option techtrees not named: `earlytech.tt`, `nosci.tt`, `nospweap.tt`, `nosuper.tt`, `demotech.tt`. `[FO]` `devtech.tt`.
 - [ ] `[A2]` mission techtrees `a2_<race>02..10.tt`: load each once.
 
 XML (Fleet Operations techtree):
+- [?] Fleet Operations 4 rules digest changed when repeated XML groups were preserved. Historical format 74–76 fixtures refuse the corrected rules. Fresh saves and replays match their own rules, and a malformed map include keeps the default tree. Retest a historical played match with its matching build and content when a fixture becomes available (#1688).
 - [ ] `[FO]` not in `techtree.rs`: `customEval` with requirement `ID`, `numSatisfied`, `countConstructions` (default true) on `cap` and `capacityList`, `contextODF` on `capList`, the `<enemy>` condition, `<parentInclude/>`. Stock FO 4 data uses none of them; mods can.
 - [ ] `[FO]` rules to verify: names compare without case; booleans are `true`/`false` or a number (non-zero true); an ODF name that resolves to nothing skips the element; an include of the file's own name reads the next mod level down; a capacity pool sums negative weights first, then fails as soon as the running total passes `maxCapValue`; pool names are matched without case, newest definition first.
 - [ ] `[FO]` `race` on `<object>` is used twice in FO data; find what the game does with it.

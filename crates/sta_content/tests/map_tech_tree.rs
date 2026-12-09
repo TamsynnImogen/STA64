@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use sta_content::{ContentDb, TechTree, UnitDef};
+use sta_content::{Availability, ContentDb, Owned, Profile, TechTree, UnitDef};
 use sta_vfs::Vfs;
 
 struct Tmp(PathBuf);
@@ -25,6 +25,16 @@ fn mount(name: &str) -> (Tmp, Vfs) {
     w("Data/techtree/tech1.tt", "yard.odf 0\nship.odf 1 yard.odf\nbig.odf 1 yard.odf\n");
     w("Data/techtree/small.tt", "#include tech1.tt\nbig.odf -1\n");
     w("Data/techtree/empty.tt", "// nothing\n");
+    w("Data/techtree/broken.xml", "<techtree><object ODF='ship'></techtree>");
+    w("Data/techtree/partial.xml", "<techtree><object ODF='ship'/><include File='broken.xml'/></techtree>");
+    w("Data/techtree/alternates.tt", "#include tech1.tt\nship 2 lab lab\nship 0\nyard -2\nbig -1\n");
+    w("Data/techtree/fleet_flags.xml", r#"<techtree>
+        <object ODF="off" buildPossible="-0.0"/>
+        <object ODF="ship"><requirement><obj mustNotHave="-2.5">yard</obj></requirement></object>
+        <object ODF="other" buildPossible="false"/>
+        <object ODF="race_tag" race="other"/>
+        <object ODF="race_gate" race="other"><requirement race="test"><obj>yard</obj></requirement></object>
+        </techtree>"#);
     w("Data/Mods/M/info.ini", "[mod]\n");
     let vfs = Vfs::mount_install(&d, Some("M")).unwrap();
     (Tmp(d), vfs)
@@ -80,6 +90,20 @@ fn a_tree_the_install_lacks_or_without_entries_keeps_the_default_and_warns() {
     }
 }
 
+#[test]
+fn a_malformed_mounted_tree_cannot_publish_partial_build_permissions() {
+    let (_tmp, vfs) = mount("broken");
+    let error = TechTree::from_vfs(&vfs, "partial").unwrap_err().to_string();
+    assert!(error.contains("broken.xml") && error.contains("malformed xml"), "{error}");
+
+    let db = base(&vfs);
+    let (overridden, warnings) = db.with_map_tech_tree(&vfs, "partial.xml");
+    assert!(overridden.is_none());
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("current tree stays"), "{warnings:?}");
+    assert!(db.tech_tree().unwrap().entry("big").is_some());
+}
+
 /// A mission game's content is rebuilt from the same map name, so its digest is the live game's;
 /// the default tree's digest differs, which a snapshot's content check refuses.
 #[test]
@@ -89,4 +113,65 @@ fn rebuilding_the_content_from_the_map_gives_the_same_digest() {
     let reloaded = base(&vfs).with_map_tech_tree(&vfs, "small.tt").0.unwrap();
     assert_eq!(live.digest(), reloaded.digest());
     assert_ne!(live.digest(), base(&vfs).digest());
+}
+
+#[test]
+fn fleet_ops_4_map_text_tree_keeps_alternatives_while_other_profiles_keep_the_last_row() {
+    let (_tmp, vfs) = mount("alternates");
+    let load = |profile| {
+        let content = ContentDb::builder().profile(profile).build().unwrap();
+        content.with_map_tech_tree(&vfs, "TECHTREE\\ALTERNATES.TT").0.unwrap()
+    };
+    let fleet = load(Profile::FleetOps4);
+    let tree = fleet.tech_tree().unwrap();
+    let empty = Owned::new("test");
+    let yard = Owned::new("test").with("yard", 1);
+    let lab = Owned::new("test").with("lab", 1);
+
+    assert_eq!(tree.prerequisites("ship"), ["yard", "lab"]);
+    assert!(!tree.availability("ship", &empty).is_available());
+    assert!(tree.availability("ship", &yard).is_available());
+    assert!(tree.availability("ship", &lab).is_available());
+    assert_eq!(tree.availability("yard", &yard), Availability::Withheld);
+    assert!(tree.entry("yard").unwrap().dependency_build_possible);
+    assert_eq!(tree.availability("big", &yard), Availability::Withheld);
+    assert!(!tree.entry("big").unwrap().dependency_build_possible);
+
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+        let legacy = load(profile);
+        let tree = legacy.tech_tree().unwrap();
+        assert!(tree.prerequisites("ship").is_empty(), "{profile:?}");
+        assert!(tree.availability("ship", &empty).is_available(), "{profile:?}");
+    }
+}
+
+#[test]
+fn fleet_ops_4_map_xml_uses_numeric_flags_and_requirement_race() {
+    let (_tmp, vfs) = mount("fleet_flags");
+    let load = |profile| {
+        let db = ContentDb::builder().profile(profile).build().unwrap();
+        db.with_map_tech_tree(&vfs, "fleet_flags.xml").0.unwrap()
+    };
+    let empty = Owned::new("test");
+    let with_yard = Owned::new("test").with("yard", 1);
+    let foreign = Owned::new("other").with("yard", 1);
+    let fleet = load(Profile::FleetOps4);
+    let tree = fleet.tech_tree().unwrap();
+    assert_eq!(tree.availability("off", &empty), Availability::Withheld);
+    assert!(tree.availability("ship", &empty).is_available());
+    assert!(!tree.availability("ship", &with_yard).is_available());
+    assert_eq!(tree.availability("other", &empty), Availability::Withheld);
+    assert!(tree.availability("race_tag", &empty).is_available());
+    assert!(tree.availability("race_gate", &with_yard).is_available());
+    assert!(!tree.availability("race_gate", &foreign).is_available());
+
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+        let db = load(profile);
+        let tree = db.tech_tree().unwrap();
+        assert!(tree.availability("off", &empty).is_available(), "{profile:?}");
+        assert!(!tree.availability("ship", &empty).is_available(), "{profile:?}");
+        assert!(tree.availability("ship", &with_yard).is_available(), "{profile:?}");
+        assert!(!tree.availability("race_tag", &empty).is_available(), "{profile:?}");
+        assert!(tree.availability("race_gate", &foreign).is_available(), "{profile:?}");
+    }
 }

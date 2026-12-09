@@ -76,12 +76,12 @@ hard-coded.
 |---|---|---|---|
 | Weapons, damage controls, normal weapon tech | FOH, A2X `weapon_damage_controls`, `normal_weapon_tech` | `Features::weapon_damage_controls` (switch only); weapons, damage and shields in `sta_sim/src/combat` run regardless of it | partial |
 | Point-defence cycles (numbered firing cycles) | FOH, A2X `point_defense_cycles` | `sta_sim/src/combat/pd.rs` | done |
-| Fire arcs | A2X `fire_arcs` | `sta_sim/src/combat/weapons.rs` (`in_arc`, hardpoint arcs); the sim does not read `fire_arcs`, per-ODF switch is parsed only | partial |
+| Fire arcs | A2X `fire_arcs` | `sta_sim/src/combat/weapons.rs` gates legacy hardpoint arcs using the weapon override, then the firing unit's resolved setting. Enabled custom arcs take precedence, and turret traverse limits still apply. | implemented, verified with synthetic firing tests |
 | Directional shields (fore/aft, port/starboard) | A2X `directional_shields`, `always_shields` | `sta_content/src/unit.rs` resolves authored quad capacities. `sta_sim/src/world.rs` and `combat/damage.rs` apply per-facing damage and recharge. `STA64_shieldsAsArmour` disables passive recharge and uses hull impacts. | done |
 | Energy systems | A2X `energy_systems` | `Features::energy_systems` (switch only); point-defence energy is the separate `pd_energy` rule | partial |
-| Turrets, linked hull turrets | A2X `turrets` | Indexed hull-mounted weapons in `sta_content/src/odf.rs`, deterministic traverse in `sta_sim/src/combat/weapons.rs` and glTF pivot posing in `sta64/src/render/turrets.rs`. Mounts share the hull damage state. | done |
+| Turrets, linked hull turrets | A2X `turrets` | Indexed hull-mounted weapons in `sta_content/src/odf.rs`, deterministic traverse in `sta_sim/src/combat/weapons.rs` and glTF pivot posing in `sta64/src/render/turrets.rs`. Mounts share the hull damage state. | Traverse and firing are implemented. In an authored two-mount glTF fixture, both simulated projectiles still launched at the hull centre. |
 | Team-change weapons | A2X | `sta_sim/src/ownership.rs` (`team_change_weapons`) | done |
-| Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial |
+| Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial. Mining beams and unload poses resume from saved phases. Stock Armada II freighters honour authored `resourcesCanHandle` in player and AI mining orders. |
 | Officer capacity per profile | FO, A1 | `Features::officer_capacity` (switch only); crew accounting in `sta_sim/src/attrs.rs`, `recrew.rs` | partial |
 | Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | `Features::multi_yard_builds` (switch only); `sta_sim/src/production` | partial |
 | Construction rig: deploy → weld → reveal | FO | `Features::construction_rigs` (switch only) | partial |

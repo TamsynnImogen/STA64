@@ -21,9 +21,9 @@
 //!   reverse of a stock-drawn shot's flight direction; for a shot with no stock drawing, from the target
 //!   toward the shooter (INTERIM, not established).
 //! - **Armada I's single pool** counts as the shields, though the view holds it as hull: [`a1_pool_up`], [`a1_flash`].
-//! - **The model** is the default shield-hit model ([`DEFAULT_MODEL`]), found through the mounted files
-//!   (a mod's replacement included): a spherical cap, drawn at its finest level of detail (INTERIM: the original
-//!   switches level by distance), two-sided, additive.
+//! - **The model** comes from the mounted files. Fleet Operations 4 and Roots choose the unit's
+//!   `ShieldHitCritical` at or below 20 percent and `ShieldHit` above it. Their generic cap is
+//!   `shield_hit`. Stock uses `xshldx01`. Caps use the finest available mesh detail and additive blending.
 //! - **Frame** (read from the executable, static; the scale measured to about 2 percent): the target's
 //!   transform, then the shield ellipsoid's axes divided by the model's database radius, then the rotation
 //!   that turns the cap's pole toward the hit on the ellipsoid's unit sphere. The database radius is the
@@ -32,13 +32,14 @@
 //!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
-//!   (1 - f, f, 0), f the shield fraction, frozen for the cap's life even if the shields fall meanwhile.
+//!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
+//!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
 //!   Projectiles take f after their damage: the view's pool after that tick. Beams take f before their
 //!   damage (the original applies a beam's damage at the end of its life): under `beam_damage_at_end`, where the
 //!   sim does the same, the view's pool of the side the beam lands on when the beam arrives
 //!   ([`beam_side_fraction`], #1068); otherwise the view's pool plus the absorbed damage of that beam's `Hit`
-//!   (INTERIM, for every profile without the switch). A beam's per-tick
-//!   refresh of f while it lives is not drawn (not measured).
+//!   (INTERIM, for every profile without the switch). Stock Armada II refreshes the fraction
+//!   from the whole shield pool while the beam remains attached (static); a detached cap keeps its last tint.
 //! - **Blend.** Added exactly (the texture's alpha darkens nothing; measured), two-sided, depth test on
 //!   (measured), depth write off (INTERIM: not established).
 //! - **Edges.** The default cap's 32-pixel animation frames produce visible polygonal edges on large
@@ -51,7 +52,7 @@
 //!   own age within this lifetime, fading as it reaches the rim.
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
 //!   per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
-//!   per-tick colour refresh. A cap is drawn only while its target is visible.
+//!   refresh outside stock Armada II. A cap is drawn only while its target is visible.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -60,7 +61,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::model::{Model, NodeKind};
 use sta_assets::spr_anim;
-use sta_content::{A1SpecialKind, ContentDb, WeaponDef};
+use sta_content::{A1SpecialKind, ContentDb, Profile, UnitDef, WeaponDef};
 use sta_sim::command::Target;
 use sta_sim::specials::StatusKind;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
@@ -77,6 +78,30 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 /// The shield-hit model STA64 looks up when an ordnance names no other (`shieldGeometryName` is not typed yet; no
 /// data key names this one; read from the executable, static). A mod's mounted files may replace it.
 pub const DEFAULT_MODEL: &str = "xshldx01";
+const FLEET_OPS_MODEL: &str = "shield_hit";
+const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritical"];
+
+fn uses_fleet_ops_caps(profile: Profile) -> bool {
+    matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+}
+
+fn default_cap_model(profile: Profile) -> &'static str {
+    if uses_fleet_ops_caps(profile) { FLEET_OPS_MODEL } else { DEFAULT_MODEL }
+}
+
+fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
+    let name = def.raw.str(key)?.trim();
+    (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
+}
+
+fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
+    uses_fleet_ops_caps(profile).then_some(())?;
+    // The original stores the fraction as a float and compares it to a
+    // wider 0.2 constant. Widening here preserves the same boundary.
+    let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];
+    cap_model_name(def?, key)
+}
+
 /// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
 pub const DEFAULT_DURATION: f32 = 0.8;
 /// The colour gain, times texel times (1 - f, f, 0) (measured on the original; the static reading had none).
@@ -152,6 +177,11 @@ pub fn beam_side_fraction(view: &sta_sim::WorldView, shooter: EntityId, target: 
 pub fn cap_colour(f: f32) -> Vec3 {
     let f = f.clamp(0.0, 1.0);
     GAIN * Vec3::new(1.0 - f, f, 0.0)
+}
+
+/// The neutral tint preserves the mounted texture's colour at every shield level.
+fn impact_colour(damage_tint: bool, fraction: f32) -> Vec3 {
+    if damage_tint { cap_colour(fraction) } else { Vec3::splat(GAIN) }
 }
 
 /// A cap's life in ticks: the ordnance's `shieldDuration` (seconds), else the default.
@@ -398,15 +428,24 @@ pub struct ShieldCap {
     pub born: f64,
     /// Ticks it lives.
     pub life: f32,
-    /// The shield fraction it was made with, frozen (the colour is made from it; the tests read it).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Chosen when the cap is created. Damage-tint updates keep this model.
+    pub model: Option<String>,
+    /// The last sampled shield fraction. Attached stock Armada II beams can refresh it.
     pub fraction: f32,
-    /// Linear RGB factor: gain times (1 - f, f, 0), frozen.
+    /// Linear RGB factor multiplied by the shield texture.
     pub colour: Vec3,
     /// The pole, in the ellipsoid's unit-sphere space (the target's frame).
     pub dir: Vec3,
     /// Its target is visible: only then it is drawn.
     pub shown: bool,
+}
+
+/// Mounted Fleet Operations impact caps indexed by resolved model stem.
+#[derive(Resource, Default)]
+pub(super) struct ShieldCapModels(HashMap<String, ShieldCapAssets>);
+
+fn assets_for_cap<'a>(default: &'a ShieldCapAssets, models: Option<&'a ShieldCapModels>, cap: &ShieldCap) -> &'a ShieldCapAssets {
+    models.and_then(|models| models.0.get(cap.model.as_deref()?)).unwrap_or(default)
 }
 
 /// The visual child of a cap and the material it was given.
@@ -536,6 +575,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
             .unwrap_or_else(|| {
                 link.curr().unit(r.target).map_or(0.0, |u| view_fraction(u, a1))
             });
+        let target = link.curr().unit(r.target).and_then(|u| content.0.unit(u.def));
         cmds.spawn((
             ShieldCap {
                 target: r.target,
@@ -547,8 +587,9 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 },
                 born: r.born,
                 life: cap_life_ticks(def),
+                model: impact_model(content.0.profile(), target, f),
                 fraction: f,
-                colour: cap_colour(f),
+                colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
                 shown: true,
             },
@@ -565,8 +606,10 @@ pub(super) fn update_caps(
     offsets: Option<Res<crate::render::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
     link: Res<SimLink>,
+    content: Res<ContentRes>,
     ctx: StockShots,
     assets: Option<Res<ShieldCapAssets>>,
+    models: Option<Res<ShieldCapModels>>,
     visibility: Query<&InheritedVisibility>,
     shots: Query<&StockShot>,
     mut caps: Query<(Entity, &mut ShieldCap, &mut Transform, &mut Visibility, Option<&CapVisual>), Without<CapMesh>>,
@@ -588,6 +631,14 @@ pub(super) fn update_caps(
             let beam = shots.iter().find(|s| s.path == ShotPath::Ribbon && s.shooter == cap.shooter && s.weapon == cap.weapon && s.fired == fired && s.target == Target::Entity(cap.target));
             if let Some(b) = beam {
                 cap.dir = dir_toward(rot, axes, b.beam_end_now() - centre);
+                let view = link.real_curr();
+                if content.0.profile() == sta_content::Profile::Sta2Classic
+                    && view.beams_at(cap.shooter, cap.weapon, cap.target).next().is_some()
+                    && let Some(target) = view.unit(cap.target)
+                {
+                    cap.fraction = view_fraction(target, false);
+                    cap.colour = cap_colour(cap.fraction);
+                }
             }
         }
         cap.shown = ctx.object_visible(cap.target, &visibility);
@@ -595,7 +646,8 @@ pub(super) fn update_caps(
         if *vis != want {
             *vis = want;
         }
-        let Some(r_db) = assets.as_ref().map(|a| a.r_db) else { continue };
+        let Some(default) = assets.as_deref() else { continue };
+        let r_db = assets_for_cap(default, models.as_deref(), &cap).r_db;
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
         let (frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
@@ -612,10 +664,12 @@ pub(super) fn update_caps(
 pub(super) fn attach_visuals(
     mut cmds: Commands,
     assets: Res<ShieldCapAssets>,
+    models: Option<Res<ShieldCapModels>>,
     caps: Query<(Entity, &ShieldCap), Without<CapVisual>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     for (e, cap) in &caps {
+        let assets = assets_for_cap(&assets, models.as_deref(), cap);
         let style = if assets.smooth_ripple { 2.0 } else { 1.0 };
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
@@ -627,19 +681,33 @@ pub(super) fn attach_visuals(
 /// Authored flipbooks use the game clock. The continuous ripple expands from its own impact.
 pub(super) fn animate_caps(
     clock: Res<AnimClock>, tables: Option<Res<SpriteTables>>, assets: Res<ShieldCapAssets>,
+    models: Option<Res<ShieldCapModels>>,
     caps: Query<&ShieldCap>, visuals: Query<(&MeshMaterial3d<StockShotMaterial>, &ChildOf), With<CapMesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     let now = clock.now();
-    let animation = assets.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o));
-    let rect = tables.map(|t| flipbook_rect(&t.0, animation, now as f32));
+    let frame = |assets: &ShieldCapAssets| {
+        let animation = assets.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o));
+        tables.as_ref().map(|t| flipbook_rect(&t.0, animation, now as f32))
+    };
+    let default_rect = frame(&assets);
+    let mut model_rects = HashMap::new();
     for (h, parent) in &visuals {
+        let Ok(cap) = caps.get(parent.parent()) else { continue };
         let Some(material) = mats.get(&h.0) else { continue };
+        let model = models.as_ref().and_then(|models| models.0.get_key_value(cap.model.as_deref()?));
+        let assets = model.map_or(assets.as_ref(), |(_, assets)| assets);
         let mut params = material.params;
-        if assets.smooth_ripple && let Ok(cap) = caps.get(parent.parent()) {
+        params.tint = cap.colour.extend(1.0);
+        if assets.smooth_ripple {
             params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
-        } else if let Some(rect) = rect {
-            params.rect = rect;
+        } else {
+            let rect = model.map_or(default_rect, |(name, assets)| {
+                *model_rects.entry(name.as_str()).or_insert_with(|| frame(assets))
+            });
+            if let Some(rect) = rect {
+                params.rect = rect;
+            }
         }
         if params != material.params && let Some(mut material) = mats.get_mut(&h.0) {
             material.params = params;
@@ -664,31 +732,46 @@ impl CapLoadState {
 pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<CapLoadState>) {
     *state = CapLoadState::default();
     cmds.remove_resource::<ShieldCapAssets>();
+    cmds.remove_resource::<ShieldCapModels>();
 }
 
 /// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
     vfs: Res<crate::viewer::Mounted>,
+    content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
     mut state: ResMut<CapLoadState>,
 ) {
     state.tried = true;
-    let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, DEFAULT_MODEL, "shield hit model") else {
-        debug!("stock shield hits: no {DEFAULT_MODEL} model; using the procedural ripple");
-        return;
+    let profile = content.0.profile();
+    let default = default_cap_model(profile);
+    let mut load = |name: &str| {
+        let (_, model) = super::mining_beam::load_named_model(&vfs.0, name, "shield hit model")?;
+        let geo = cap_geometry(&model)?;
+        let texture = loader.loader().colour(geo.texture.as_deref()?, false)?;
+        Some(ShieldCapAssets {
+            mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
+            r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
+        })
     };
-    let Some(geo) = cap_geometry(&model) else {
-        warn!("stock shield hits: {DEFAULT_MODEL} has no geometry; using the procedural ripple");
-        return;
-    };
-    let Some(texture) = geo.texture.as_deref().and_then(|t| loader.loader().colour(t, false)) else {
-        warn!("stock shield hits: no texture for {DEFAULT_MODEL}; using the procedural ripple");
+    let Some(assets) = load(default) else {
+        debug!("stock shield hits: no usable {default} cap; using the procedural ripple");
         return;
     };
     state.loaded = true;
-    cmds.insert_resource(ShieldCapAssets { mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook, r_db: geo.r_db, smooth_ripple: geo.smooth_ripple });
+    cmds.insert_resource(assets);
+    if uses_fleet_ops_caps(profile) {
+        let names: BTreeSet<_> = content.0.units().flat_map(|unit| {
+            FLEET_OPS_HIT_KEYS.into_iter().filter_map(|key| cap_model_name(unit, key))
+        }).filter(|name| name != default).collect();
+        let models = names.into_iter().filter_map(|name| {
+            let assets = load(&name)?;
+            Some((name, assets))
+        }).collect();
+        cmds.insert_resource(ShieldCapModels(models));
+    }
 }
 
 pub struct StockShieldHitsPlugin;

@@ -789,7 +789,9 @@ fn a_save_that_cannot_be_loaded_here_is_refused_with_its_reason_and_the_match_is
     other.world_mut().write_message(LoadMatch { path });
     other.update();
     let out = drain::<LoadOutcome>(&mut other);
-    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains("other content")), "{out:?}");
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }]
+        if reason.contains("other content") && reason.contains(&crate::platform::diagnostic_build())
+        && reason.contains("the installation and mods used when saving")), "{out:?}");
     settle(&mut other, 40);
     assert_eq!(state(&other), AppState::InGame, "the running match is still running");
     let _ = std::fs::remove_dir_all(&dir);

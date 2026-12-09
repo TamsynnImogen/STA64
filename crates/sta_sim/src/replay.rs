@@ -114,7 +114,7 @@ impl std::fmt::Display for ReplayError {
         match self {
             ReplayError::BadMagic => write!(f, "not a replay file"),
             ReplayError::FormatVersion { found } if *found < FORMAT_VERSION => {
-                write!(f, "replay format {found} is from an older STA64 and cannot be read (this build reads format {FORMAT_VERSION})")
+                write!(f, "replay format {found} is from an older STA64 (this build reads format {FORMAT_VERSION}). Play it with the build that recorded it.")
             }
             ReplayError::FormatVersion { found } => {
                 write!(f, "replay format {found}, expected {FORMAT_VERSION}")
@@ -127,7 +127,7 @@ impl std::fmt::Display for ReplayError {
             ReplayError::ContentMismatch { expected, found } => {
                 write!(
                     f,
-                    "content hash {found:#018x}, replay was recorded with {expected:#018x}"
+                    "replay expects content rules {expected:#018x}. The mounted rules have digest {found:#018x}. Use the STA64 build, installation and mods used when recording."
                 )
             }
             ReplayError::StartsNeedRaces => {

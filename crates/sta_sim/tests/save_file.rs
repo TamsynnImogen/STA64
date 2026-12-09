@@ -709,7 +709,7 @@ fn other_content_is_refused_naming_where_it_came_from() {
     let (_, bytes) = a_save();
     let other = content_with_formations();
     assert_ne!(other.hash(), content().hash(), "the two authored databases differ");
-    let e = load(&bytes, other, map_source()).err().expect("refused");
+    let e = load(&bytes, other.clone(), map_source()).err().expect("refused");
     match &e {
         SaveError::ContentMismatch { saved, given, lineage, .. } => {
             assert_eq!(*saved, content().hash());
@@ -718,9 +718,17 @@ fn other_content_is_refused_naming_where_it_came_from() {
         }
         e => panic!("{e:?}"),
     }
-    assert!(e.to_string().contains("other content"), "{e}");
+    let message = e.to_string();
+    assert!(message.contains("other content"), "{message}");
+    assert!(message.contains(&format!("expects native rules {:#018x}", content().hash())), "{message}");
+    assert!(message.contains(&format!("mounted native rules have digest {:#018x}", other.hash())), "{message}");
+    assert!(message.contains("Open it with STA64 test-build and the installation and mods used when saving"), "{message}");
     // The same refusal, from the header alone, is what the load list shows.
-    assert_eq!(read_header(&bytes).unwrap().refusal(Some(&content_with_formations())), Some(e));
+    let mut header = read_header(&bytes).unwrap();
+    assert_eq!(header.refusal(Some(&other)), Some(e));
+    header.build_id.clear();
+    let message = header.refusal(Some(&other)).unwrap().to_string();
+    assert!(message.contains("the STA64 build that saved it"), "{message}");
 }
 
 #[test]

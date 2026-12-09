@@ -156,6 +156,7 @@ pub const READ_CFG_KEYS: &[&str] = &[
     // The Stock look's weapon shots (`ShotCfg`, render only): the beam miss lifetime and the team colour flag.
     "BEAM_MISS_LIFETIME",
     "NORMAL_WEAPON_TEAM_COLOR",
+    "SHIELD_EFFECT_DAMAGE_COLORED",
     // #1153: the chunk settings (`ChunkCfg`, typed, not applied yet).
     "ST3D_CHUNK_MANAGER_MAX_CHUNKS",
     "ST3D_CHUNK_SIZE_FACTOR",

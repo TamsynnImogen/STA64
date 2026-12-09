@@ -338,7 +338,7 @@ impl std::fmt::Display for SnapshotError {
         match self {
             SnapshotError::BadMagic => write!(f, "not a snapshot"),
             SnapshotError::FormatVersion { found } if *found < FORMAT_VERSION => {
-                write!(f, "snapshot format {found} is from an older STA64 and cannot be read (this build reads formats {PRE_DIRECTORS_CUT_FORMAT} to {FORMAT_VERSION})")
+                write!(f, "snapshot format {found} is from an older STA64 (this build reads formats {PRE_DIRECTORS_CUT_FORMAT} to {FORMAT_VERSION}). Open it with the build that saved it.")
             }
             SnapshotError::FormatVersion { found } => {
                 write!(f, "snapshot format {found}, expected {FORMAT_VERSION}")
@@ -349,7 +349,7 @@ impl std::fmt::Display for SnapshotError {
             SnapshotError::ContentMismatch { saved, given } => {
                 write!(
                     f,
-                    "snapshot content hash {saved:#018x}, given database {given:#018x}"
+                    "snapshot expects content rules {saved:#018x}. The mounted rules have digest {given:#018x}. Use the STA64 build, installation and mods used when saving."
                 )
             }
             SnapshotError::Corrupt(why) => write!(f, "corrupt snapshot: {why}"),

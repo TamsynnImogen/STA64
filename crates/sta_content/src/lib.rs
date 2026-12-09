@@ -101,6 +101,9 @@ pub enum ContentError {
     /// means the layer below and is not one).
     #[error("include cycle: {0}")]
     IncludeCycle(String),
+    /// A mounted XML tree could not be read in full.
+    #[error("{0}")]
+    MalformedTechTree(Warning),
 }
 
 /// Content loading's result.

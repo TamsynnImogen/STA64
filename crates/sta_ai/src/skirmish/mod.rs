@@ -683,7 +683,7 @@ impl SkirmishController {
             } else if view.player(u.owner).is_none() {
                 // Neutral: a mining node, once somebody's sensors reach it.
                 if let Some(d) = db.unit(u.def).filter(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface) {
-                    let res = if d.class.0 == "latinum" { 1 } else { d.resource.unwrap_or(0) };
+                    let res = sta_content::resources::def_node_slot(d) as u8;
                     self.nodes.insert(u.id, (u.pos, res));
                 }
             }
@@ -1073,10 +1073,12 @@ impl SkirmishController {
                 let on_res = self.mining.values().filter(|n| self.nodes.get(n).is_some_and(|x| x.1 == res)).count();
                 stock(res) + Fixed::from_int(MINER_LOAD * on_res as i32)
             };
+            let Some(def) = self.cfg.content.unit(m.def) else { continue };
             let best = self
                 .nodes
                 .iter()
                 .filter(|(id, _)| load(**id) < MINERS_PER_NODE)
+                .filter(|(_, (_, res))| def.can_mine_resource(usize::from(*res)))
                 .min_by_key(|(id, v)| (res_load(v.1), dist(home, v.0), **id))
                 .map(|(&id, _)| id);
             if let Some(node) = best {

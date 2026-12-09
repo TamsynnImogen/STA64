@@ -1462,7 +1462,7 @@ fn rebuild(
     let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain([star_odf.as_str()])));
     // The minimap's regions and scenery. Prefer definitions with SOD geometry attached.
     let armada1_radar = content.profile() == sta_content::Profile::Sta1Classic || sta_content::profile::a1_compat(&vfs.0);
-    commands.insert_resource(crate::ui::radar_layers::RadarStatics::of_map(&map, armada1_radar, |name| {
+    commands.insert_resource(crate::ui::radar_layers::RadarStatics::of_map(&map, &map_def.regions, armada1_radar, |name| {
         content.key(name).and_then(|key| content.unit(key)).or_else(|| db.key(name).and_then(|key| db.unit(key)))
     }));
     let formats = device
@@ -2273,7 +2273,7 @@ mod tests {
         let with = sta_bzn::Map { team_colours: vec![[0, 0], [2, 3]], ..Default::default() };
         let mut app = App::new();
         app.add_systems(Update, run);
-        let mut go = |app: &mut App, map: &sta_bzn::Map, skirmish: bool| {
+        let go = |app: &mut App, map: &sta_bzn::Map, skirmish: bool| {
             app.insert_resource(Step(map.clone(), skirmish));
             app.update();
             app.world().get_resource::<MapTeamColours>().cloned()

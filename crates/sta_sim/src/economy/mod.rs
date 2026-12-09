@@ -299,6 +299,37 @@ pub struct EconomyRec {
     pub miners: Vec<(u32, u32, u8, i64, i64, u8)>,
 }
 
+impl crate::Sim {
+    /// Current phases that the client draws after loading a save. These are
+    /// presentation data only. A resumed tick emits the same events as a live tick.
+    pub fn active_mining_effects(&self) -> Vec<SimEvent> {
+        let Some(db) = self.content() else {
+            return Vec::new();
+        };
+        self.economy
+            .miners
+            .iter()
+            .filter_map(|(id, miner)| {
+                let dock = match miner.phase {
+                    Phase::Mining => None,
+                    Phase::Unloading => {
+                        let ticket = self.economy.docks.get(id)?;
+                        let station = self.units.get(ticket.station)?;
+                        Some(dock::Berth::of(db, station).pos)
+                    }
+                    _ => return None,
+                };
+                Some(SimEvent::MinerPhase {
+                    id,
+                    phase: miner.phase.announced(),
+                    node: miner.node,
+                    dock,
+                })
+            })
+            .collect()
+    }
+}
+
 pub(super) fn capacity_for(db: &ContentDb, def: ContentKey, resource: u8, default: Fixed) -> Fixed {
     use sta_content::resources::{BIOMATTER, LATINUM, METAL};
     db.unit(def).and_then(|d| match usize::from(resource) {
@@ -505,12 +536,17 @@ impl Economy {
         ids.sort();
         ids.dedup();
         ids.retain(|&id| {
-            let (node, res) = if let Some(target) = explicit {
-                target
+            let Some(u) = units.get(id) else { return false };
+            let Some(def) = db.unit(u.def) else { return false };
+            let (node, res) = if let Some((node, res)) = explicit {
+                if !def.can_mine_resource(usize::from(res)) {
+                    return false;
+                }
+                (node, res)
             } else {
-                let Some(u) = units.get(id) else { return false };
                 let Some(target) = self.nearest_mining_node(db, units, u.pos, |n| {
-                    !player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface)
+                    def.can_mine_resource(usize::from(node_resource(db, n.def)))
+                        && (!player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface))
                 }) else {
                     return false;
                 };
@@ -569,13 +605,14 @@ impl Economy {
         miner: EntityId,
     ) {
         let Some(s) = units.get(station) else { return };
-        let Some(u) = units.get(miner).filter(|u| u.owner == s.owner && cfg_of(db, u.def).is_some()) else { return };
+        let Some(u) = units.get(miner).filter(|u| u.owner == s.owner) else { return };
+        let Some(miner_def) = db.unit(u.def).filter(|d| d.mines()) else { return };
         let Some(def) = db.unit(s.def) else { return };
         let handles = def.station_mining.and_then(|m| m.can_handle)
             .unwrap_or([true, false, false, false]);
         let nearest = self.nearest_mining_node(db, units, s.pos, |n| {
             let slot = usize::from(node_resource(db, n.def));
-            handles.get(slot).copied().unwrap_or(false)
+            handles.get(slot).copied().unwrap_or(false) && miner_def.can_mine_resource(slot)
         }).map(|n| n.id);
         if let Some(node) = nearest {
             self.order_mine(db, units, u.owner, &[miner], node);

@@ -300,6 +300,7 @@ fn install_skirmish_rig_starts_building() {
             let side = crate::map::build_sim(&bzn, &map_name, &db, &index, &vfs, Some(0), Some((&cfg, &races)));
             side.skirmish.expect("a skirmish").unwrap_or_else(|e| panic!("{e}"));
             let bounds = side.setup.map.bounds;
+            let regions = &side.setup.map.regions;
             let mut sim = side.sim;
             let balance = sta_sim::Fixed::from_int(if funded { 100_000 } else { 0 });
             let stock = (0..sta_content::resources::SLOTS)
@@ -321,13 +322,13 @@ fn install_skirmish_rig_starts_building() {
             })).expect("buildable");
             let r = a.to_radians();
             let at = sta_sim::Vec3::from_f32([rig.pos.x.to_f32() + d * r.sin(), rig.pos.y.to_f32(), rig.pos.z.to_f32() + d * r.cos()]);
-            // Only sites the placement ghost would show clear: the same rule as the sim's.
-            let clear = sta_sim::production::site::check_site(&db, Some(&bounds), what.key, at, sta_sim::production::site::view_obstacles(&db, &view, Some(rig.id)));
-            if clear.is_err() {
-                println!("{} d{d} a{a}: site {clear:?}, skipped", what.odf);
-                continue;
-            }
-            tried += 1;
+            // Use the live placement ghost's oriented footprints and map regions.
+            // The older square-footprint helper can miss an overlapping structure.
+            let ghost = crate::placement::ghost_site_with_context(
+                &db, Some(&bounds), &view, what.key, rig.id, at, 0, regions, link.production(),
+            );
+            let clear = ghost.status.is_ok();
+            tried += usize::from(clear);
             link.submit(CommandKind::Order(Order::Build { builder: rig.id, what: what.key, at: Some(at) }));
             let (mut started, mut rejected) = (false, false);
             for _ in 0..3000 {
@@ -339,21 +340,25 @@ fn install_skirmish_rig_starts_building() {
                     break;
                 }
             }
-            println!("{} d{d} a{a} funded {funded}: started {started} rejected {rejected}", what.odf);
+            println!("{} d{d} a{a} clear {clear} funded {funded}: started {started} rejected {rejected}", what.odf);
             let reject_unfunded = db.unit_features(bd).pay_on_queue;
-            assert_eq!((started, rejected), (funded, !funded && reject_unfunded), "{} {d} {a}", what.odf);
+            assert_eq!(
+                (started, rejected),
+                (clear && funded, !clear || !funded && reject_unfunded),
+                "{} {d} {a} site {:?}", what.odf, ghost.status,
+            );
         }
     }
     assert!(tried >= 4, "only {tried} clear sites tried");
 }
 
 /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`): on a real skirmish map the
-/// player's freighter, right-clicked on each kind of resource moon the map places (dilithium,
-/// tritanium, ...), is ordered to mine it, the sim accepts and the freighter fills its hold and
-/// unloads at a dock.
+/// player's freighter mines and unloads each resource kind it can handle. An incompatible
+/// resource gives no context Mine order, and a direct Mine order is refused.
 #[test]
 fn install_skirmish_freighter_mines_a_moon() {
-    use sta_sim::command::CommandKind;
+    use sta_sim::command::{Command, CommandKind, Edit, Order};
+    use sta_sim::view::Relation;
     let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
@@ -379,7 +384,8 @@ fn install_skirmish_freighter_mines_a_moon() {
             .iter()
             .filter_map(|u| {
                 let def = db.unit(u.def).filter(|d| sta_sim::world::EntityKind::mineable_def(d))?;
-                Some((def.odf.clone(), u.id, u.pos, def.resource?, def.radius))
+                def.resource?;
+                Some((def.odf.clone(), u.id, u.pos, sta_content::resources::def_node_slot(def), def.radius))
             })
             .collect();
         let mut kinds: Vec<&String> = Vec::new();
@@ -394,7 +400,8 @@ fn install_skirmish_freighter_mines_a_moon() {
         // Put one beside the moon, on the side of the map's centre, as if built.
         // (`fminer` in stock A2 and FO, `ffreight` in Classic.)
         let key = ["fminer", "ffreight"].iter().filter_map(|n| db.key(n)).find(|&k| db.unit(k).is_some_and(|d| d.mines())).expect("the Federation miner");
-        assert!(db.unit(key).is_some_and(|d| d.mines()));
+        let miner = db.unit(key).expect("freighter definition");
+        let supported = miner.mining_resources.is_none_or(|mask| mask.get(resource).copied().unwrap_or(false));
         let (dx, dz) = (centre[0] - moon_pos.x.to_f32(), centre[1] - moon_pos.z.to_f32());
         let len = (dx * dx + dz * dz).sqrt().max(1.0);
         let at = sta_sim::Vec3::from_f32([moon_pos.x.to_f32() + dx / len * 250.0, moon_pos.y.to_f32(), moon_pos.z.to_f32() + dz / len * 250.0]);
@@ -402,20 +409,30 @@ fn install_skirmish_freighter_mines_a_moon() {
         let fid = sim.spawn_def(key, PlayerId(0), at, heading).expect("spawned");
         // Stock A2 starbases unload latinum. Other resources need a transfer station
         // that supplies their authored rate. Give this mining fixture a nearby berth.
-        let takes_cargo = |def: &sta_content::UnitDef| {
-            def.receives_freight() && def.freight_transfer
-                .is_none_or(|rates| rates[usize::from(resource)] > sta_sim::Fixed::ZERO)
-        };
-        let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
-            .min_by_key(|d| (!d.odf.starts_with('f'), d.radius))
-            .unwrap_or_else(|| panic!("no transfer station for {kind} resource {resource}"));
-        let gap = (moon_radius + berth.radius).to_f32() + 480.0;
-        let dock_pos = sta_sim::Vec3::from_f32([
-            moon_pos.x.to_f32() + dx / len * gap,
-            moon_pos.y.to_f32(),
-            moon_pos.z.to_f32() + dz / len * gap,
-        ]);
-        sim.spawn_def(berth.key, PlayerId(0), dock_pos, heading).expect("transfer station");
+        if supported {
+            let takes_cargo = |def: &sta_content::UnitDef| {
+                def.receives_freight() && def.freight_transfer
+                    .is_none_or(|rates| rates[resource] > sta_sim::Fixed::ZERO)
+            };
+            let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
+                .min_by_key(|d| (!d.odf.starts_with('f'), d.radius))
+                .unwrap_or_else(|| panic!("no transfer station for {kind} resource {resource}"));
+            let gap = (moon_radius + berth.radius).to_f32() + 480.0;
+            let dock_pos = sta_sim::Vec3::from_f32([
+                moon_pos.x.to_f32() + dx / len * gap,
+                moon_pos.y.to_f32(),
+                moon_pos.z.to_f32() + dz / len * gap,
+            ]);
+            sim.spawn_def(berth.key, PlayerId(0), dock_pos, heading).expect("transfer station");
+        }
+        // A nearby enemy base can destroy the freighter or its transfer station.
+        // Keep the mounted map and check delivery independently of combat.
+        let truce = [(0, 1), (1, 0)].map(|(from, to)| Command {
+            player: PlayerId::BENCH,
+            seq: u32::from(from),
+            kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Neutral }),
+        });
+        sim.step(&truce);
         let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
         link.tick().unwrap();
         let view = link.curr().clone();
@@ -423,15 +440,31 @@ fn install_skirmish_freighter_mines_a_moon() {
         let moon = view.unit(moon_id).expect("the moon");
         assert_eq!(moon.owner, sta_sim::world::NEUTRAL);
         // The right-click on the moon: a Mine order, which the sim accepts.
-        let order = crate::input::context::context_order(Some(&*db), &view, PlayerId(0), &[freighter.id], moon.id)
-            .unwrap_or_else(|| panic!("a freighter right-clicked on {kind} mines it"));
-        assert!(matches!(&order, sta_sim::command::Order::Mine { node, .. } if *node == moon.id));
+        let order = crate::input::context::context_order(Some(&*db), &view, PlayerId(0), &[freighter.id], moon.id);
+        if !supported {
+            assert!(order.is_none(), "a freighter cannot mine {kind} by right-clicking");
+            link.submit(CommandKind::Order(Order::Mine { units: vec![fid], node: moon_id }));
+            let mut rejected = false;
+            for _ in 0..600 {
+                for event in link.tick().unwrap() {
+                    rejected |= matches!(event, SimEvent::Rejected { player, .. } if player == PlayerId(0));
+                    assert!(!matches!(event, SimEvent::MinerPhase { id, .. } if id == fid), "{kind} began mining");
+                }
+            }
+            assert!(rejected, "direct Mine on {kind} was accepted");
+            let cargo = link.cargo().iter().find(|row| row.entity == fid).expect("freighter cargo");
+            assert_eq!(cargo.amount, sta_sim::Fixed::ZERO, "{kind} entered the cargo hold");
+            println!("{kind}: slot {resource} refused as authored");
+            continue;
+        }
+        let order = order.unwrap_or_else(|| panic!("a freighter right-clicked on {kind} mines it"));
+        assert!(matches!(&order, Order::Mine { node, .. } if *node == moon.id));
         link.submit(CommandKind::Order(order));
         let (mut rejected, mut delivered) = (false, false);
         for _ in 0..30_000 {
             for e in link.tick().unwrap() {
                 rejected |= matches!(e, SimEvent::Rejected { .. });
-                delivered |= matches!(e, SimEvent::Delivered { player, resource: slot, .. } if player == PlayerId(0) && slot == resource);
+                delivered |= matches!(e, SimEvent::Delivered { player, resource: slot, .. } if player == PlayerId(0) && usize::from(slot) == resource);
             }
             if delivered {
                 break;
@@ -447,13 +480,11 @@ fn install_skirmish_freighter_mines_a_moon() {
         }).collect();
         println!("{kind}: moon {moon_id:?} at {:?} start {at:?} end {f:?} rejected {rejected} delivered {delivered} regions {inside:?}", moon_pos);
         tried.push(kind.clone());
-        // A freighter next to a hostile base can be shot before it delivers: delivery is only
-        // required of one that is still alive.
-        if rejected || (f.is_some() && !delivered) {
+        if rejected || !delivered {
             failed.push(kind);
         }
     }
-    assert!(!tried.is_empty(), "the map places resource moons");
+    assert!(!tried.is_empty(), "the map places a resource the freighter can mine");
     assert!(failed.is_empty(), "no mining of {failed:?} (tried {tried:?})");
 }
 

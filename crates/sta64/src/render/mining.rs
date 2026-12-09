@@ -27,7 +27,7 @@ use bevy::prelude::*;
 use sta_content::{ContentDb, UnitDef};
 use sta_sim::{ContentKey, EntityId, MinerPhase, SimEvent, TICK_HZ, Tick};
 
-use crate::app::GameSet;
+use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
 use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
@@ -46,6 +46,10 @@ pub struct MiningShot {
     pub weapon: ContentKey,
     pub node: EntityId,
 }
+
+/// Mining and docking presentation at the saved tick, sent only to the renderer.
+#[derive(Message)]
+pub(crate) struct MiningRestore(pub Vec<SimEvent>);
 
 /// How the renderer sees one freighter's mining weapon, from data.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,17 +101,29 @@ pub struct MiningPlugin;
 
 impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Miners>().init_resource::<VisualOffsets>().add_message::<SimMsg>().add_message::<MiningShot>().add_systems(
-            Update,
-            (track, animate)
-                .chain()
-                .after(crate::render::units::place)
-                .before(crate::render::fx::weapons::spawn_fx)
-                .in_set(GameSet::Interpolate)
-                .distributive_run_if(resource_exists::<SimLink>)
-                .distributive_run_if(resource_exists::<ContentRes>),
-        );
+        app.init_resource::<Miners>()
+            .init_resource::<VisualOffsets>()
+            .add_message::<SimMsg>()
+            .add_message::<MiningShot>()
+            .add_message::<MiningRestore>()
+            .add_systems(OnEnter(AppState::Loading), reset)
+            .add_systems(OnExit(AppState::InGame), reset)
+            .add_systems(
+                Update,
+                (track, animate)
+                    .chain()
+                    .after(crate::render::units::place)
+                    .before(crate::render::fx::weapons::spawn_fx)
+                    .in_set(GameSet::Interpolate)
+                    .distributive_run_if(resource_exists::<SimLink>)
+                    .distributive_run_if(resource_exists::<ContentRes>),
+            );
     }
+}
+
+fn reset(mut miners: ResMut<Miners>, mut offsets: ResMut<VisualOffsets>) {
+    miners.0.clear();
+    offsets.0.clear();
 }
 
 fn smooth(x: f64) -> f32 {
@@ -122,14 +138,22 @@ fn point(link: &SimLink, id: EntityId, alpha: f32) -> Option<Vec3> {
 /// Reads the sim's phase announcements.
 fn track(
     mut msgs: MessageReader<SimMsg>,
+    mut restores: MessageReader<MiningRestore>,
     mut miners: ResMut<Miners>,
-    offsets: Res<VisualOffsets>,
+    mut offsets: ResMut<VisualOffsets>,
     link: Res<SimLink>,
     content: Res<ContentRes>,
     clock: Res<AnimClock>,
 ) {
     let now = clock.now();
-    for SimMsg(ev) in msgs.read() {
+    let restored = restores.read().last();
+    if restored.is_some() {
+        miners.0.clear();
+        offsets.0.clear();
+    }
+    let saved = restored.into_iter().flat_map(|state| &state.0).map(|event| (event, true));
+    let live = msgs.read().map(|SimMsg(event)| (event, false));
+    for (ev, from_save) in saved.chain(live) {
         let SimEvent::MinerPhase { id, phase, node, dock } = ev else { continue };
         let db = &content.0;
         let unit = link.curr().unit(*id).and_then(|u| db.unit(u.def));
@@ -156,7 +180,7 @@ fn track(
                 phase: *phase,
                 node: *node,
                 dock,
-                since: now,
+                since: if from_save { now - glide.unwrap_or_default() } else { now },
                 weapon,
                 glide,
                 from_offset,
@@ -465,6 +489,33 @@ mod tests {
     fn xz(app: &App, e: Entity) -> Vec2 {
         let t = app.world().get::<Transform>(e).unwrap().translation;
         Vec2::new(t.x, t.z)
+    }
+
+    #[test]
+    fn loading_resumes_a_beam_or_berth_without_waiting_for_a_phase_change() {
+        let (mut app, entity) = cycle("{ at: 0, pos: { x: 0, y: 0, z: 570 } }");
+        app.update();
+        let saved = |phase, dock| MiningRestore(vec![SimEvent::MinerPhase {
+            id: EntityId(2),
+            phase,
+            node: EntityId(1),
+            dock,
+        }]);
+        app.world_mut().write_message(saved(MinerPhase::Mining, None));
+        app.update();
+        assert!(app.world().resource::<Miners>().0.contains_key(&EntityId(2)));
+        let mut query = app.world_mut().query::<&WeaponFx>();
+        assert!(query.iter(app.world()).any(|fx| fx.kind == FxKind::Beam && fx.shooter == EntityId(2)));
+
+        let berth = sta_sim::Vec3::from_f32([0.0, 0.0, 600.0]);
+        app.world_mut().write_message(saved(MinerPhase::Unloading, Some(berth)));
+        app.update();
+        assert!(xz(&app, entity).distance(Vec2::new(0.0, -600.0)) < 1.0);
+
+        app.world_mut().write_message(MiningRestore(Vec::new()));
+        app.update();
+        assert!(app.world().resource::<Miners>().0.is_empty());
+        assert!(xz(&app, entity).distance(Vec2::new(0.0, -570.0)) < 1.0);
     }
 
     /// The beam is up for as long as the sim says the freighter mines (shot after shot, not

@@ -113,6 +113,56 @@ fn saved_skirmish_planners_continue_issuing_the_same_orders() {
 }
 
 #[test]
+fn skirmish_freighters_choose_a_compatible_resource_even_when_the_wrong_slot_ranks_first() {
+    use sta_content::resources::{DILITHIUM, METAL};
+
+    let base = sta_content::fake::db();
+    let mut builder = ContentDb::builder()
+        .profile(sta_content::Profile::Sta2Classic)
+        .features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_miner" {
+            unit.mining_resources = Some([true, true, false, false]);
+        }
+        builder = builder.unit(unit);
+    }
+    let mut ore = sta_content::UnitDef::new("fx_ore", "planet");
+    ore.resource = Some(METAL as u8);
+    let mut setup = setup(7, builder.unit(ore).build().unwrap());
+    setup.map = Arc::new(sta_content::MapDef::empty());
+    let mut sim = Sim::from_setup(&setup);
+    let db = &setup.content;
+    let position = |x| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("fx_station").unwrap(), P0, position(0), heading).unwrap();
+    let miner = sim.spawn_def(db.key("fx_miner").unwrap(), P0, position(0), heading).unwrap();
+    let ore = sim.spawn_def(db.key("fx_ore").unwrap(), sta_sim::world::NEUTRAL, position(10), heading).unwrap();
+    let moon = sim.spawn_def(db.key("fx_moon").unwrap(), sta_sim::world::NEUTRAL, position(100), heading).unwrap();
+    sim.step(&[Command {
+        player: PlayerId::BENCH,
+        seq: 0,
+        kind: CommandKind::Edit(Edit::Cargo(P0, DILITHIUM as u8, Fixed::from_int(1000))),
+    }]);
+
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+    let view = sim.view();
+    assert!(view.visible_to(P0).into_iter().any(|u| u.id == ore));
+    assert!(view.visible_to(P0).into_iter().any(|u| u.id == moon));
+    let mut out = Vec::new();
+    ai.think_as(&view, &[], &mut out, Think::FullNow);
+    let mining: Vec<_> = out.iter().filter_map(|command| match &command.kind {
+        CommandKind::Order(Order::Mine { units, node }) => Some((units.as_slice(), *node)),
+        _ => None,
+    }).collect();
+    assert_eq!(mining, [([miner].as_slice(), moon)]);
+    assert!(!sim.step(&out).events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+}
+
+#[test]
 fn saved_wave_with_a_hard_minimum_above_the_aip_cap_restores() {
     let setup = setup(7, sta_content::fake::db());
     let (aip, warnings) = Aip::parse("small-wave.aip", "int max_attack_force = 1;\nint min_attack_force = 1;");

@@ -94,7 +94,18 @@ pub(crate) fn resolve_station(
         return None;
     }
     let multiplier = (class == "p_mining").then(|| read_nonneg(file, odf, "miningMultiplier", warnings)).flatten();
-    let can_handle = odf.raw("resourcesCanHandle").map(|raw| {
+    let can_handle = resource_mask(file, odf, model, warnings);
+    let mining = StationMining { multiplier, can_handle };
+    (!mining.is_empty()).then_some(mining)
+}
+
+pub(crate) fn resource_mask(
+    file: &str,
+    odf: &Odf,
+    model: &ResourceModel,
+    warnings: &mut Vec<Warning>,
+) -> Option<[bool; SLOTS]> {
+    odf.raw("resourcesCanHandle").map(|raw| {
         let mut mask = [false; SLOTS];
         for word in raw.split_whitespace().map(|w| w.trim_matches('"')).filter(|w| !w.is_empty()) {
             let lower = word.to_ascii_lowercase();
@@ -104,9 +115,7 @@ pub(crate) fn resolve_station(
             }
         }
         mask
-    });
-    let mining = StationMining { multiplier, can_handle };
-    (!mining.is_empty()).then_some(mining)
+    })
 }
 
 /// The node keys; `None` when the node has none of them.

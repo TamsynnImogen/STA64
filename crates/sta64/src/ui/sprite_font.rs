@@ -2621,7 +2621,6 @@ mod tests {
         let text = "Federation campaign";
         for k in 1..=3u32 {
             let lay = font.layout_physical(text, k, None, Align::Left);
-            let mut pen = 0.0f32;
             for (q, ch) in lay.quads.iter().zip(text.chars()) {
                 assert_eq!(q.rect.map(|v| v.fract()), [0.0; 4], "{ch}: {:?} at {k}x", q.rect);
                 assert_eq!(q.rect[2], font.glyph(windows_1252(ch)).unwrap().1.w * k as f32, "{ch}: width is the strip's advance x {k}");
