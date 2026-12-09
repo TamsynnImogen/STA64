@@ -49,8 +49,12 @@
 //!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
 //!   a hard cut on the game clock in the original (measured). The reconstructed ring uses the hit's
 //!   own age within this lifetime, fading as it reaches the rim.
-//! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
-//!   per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
+//! - **Strength and quiet** (#1621; measured on stock Armada II, one weapon, one ship, four strengths; medium confidence, so
+//!   INTERIM beyond the rules above): the hit's colour follows the remaining strength through green, yellow and orange to red
+//!   as [`cap_colour`] gives it (a code rule, not a configuration key: no sprite or data key selects a colour per band), nothing
+//!   of the shield is drawn between hits while it holds, and at zero the shields-down effect (`stock_shields_down.rs`) stays. How
+//!   size and brightness change with strength, and a hit at full strength, are not measured.
+//! - **Not drawn here**: the per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
 //!   per-tick colour refresh. A cap is drawn only while its target is visible.
 
 use std::collections::{BTreeSet, HashMap};

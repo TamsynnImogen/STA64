@@ -152,6 +152,51 @@ fn the_colour_follows_the_shield_fraction_with_the_gain() {
     assert_eq!(cap_colour(-1.0), cap_colour(0.0));
 }
 
+/// Hue in degrees of a linear RGB triple (0 = red, 120 = green).
+fn hue(c: Vec3) -> f32 {
+    let (max, min) = (c.max_element(), c.min_element());
+    if max <= min {
+        return 0.0;
+    }
+    let h = if max == c.y { 2.0 + (c.z - c.x) / (max - min) } else { (c.y - c.z) / (max - min) };
+    (h * 60.0).rem_euclid(360.0)
+}
+
+#[test]
+fn the_hit_colour_passes_through_the_bands_seen_on_the_original_as_the_shield_falls() {
+    // Authored from the bench note of #1621 (measured, stock Armada II, one weapon and one ship; INTERIM): the hit's hue at a
+    // given strength, within the slack the beam's own colour in the measured box allows.
+    for (f, seen) in [(0.69, 82.0), (0.49, 69.0), (0.27, 27.0), (0.0, 0.0)] {
+        let h = hue(cap_colour(f));
+        assert!((h - seen).abs() < 15.0, "strength {f}: hue {h}, seen {seen}");
+    }
+    // Green falls away and red grows as the pool empties, with no step back.
+    let steps: Vec<Vec3> = (0..=20).map(|i| cap_colour(1.0 - i as f32 / 20.0)).collect();
+    assert!(steps.windows(2).all(|w| w[1].y <= w[0].y && w[1].x >= w[0].x));
+    assert_eq!(hue(cap_colour(1.0)), 120.0);
+}
+
+#[test]
+fn a_hit_at_each_strength_makes_a_cap_of_that_strengths_colour_and_nothing_is_drawn_between_hits() {
+    for (now, f) in [(69, 0.69), (49, 0.49), (27, 0.27), (0, 0.0)] {
+        let mut scene = Scene::new(1).fire(4, "w_torp").hit(20, "w_torp", 10, 10);
+        scene.pool = [now, 100];
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        let mut drawn = Vec::new();
+        for frame in 0..90 {
+            app.update();
+            let live = caps(&mut app);
+            // Before the hit, and after the cap's one-second life has run out, nothing of the shield is drawn.
+            if frame < 18 || frame > 20 + TICK_HZ as usize + 2 {
+                assert!(live.is_empty() && shells(&mut app) == 0, "frame {frame}: a shield drawing between hits");
+            }
+            drawn.extend(live);
+        }
+        assert!(!drawn.is_empty(), "no cap at strength {f}");
+        assert!(drawn.iter().all(|c| c.colour == cap_colour(f)), "strength {f}");
+    }
+}
+
 #[test]
 fn a_beams_level_is_what_the_view_shows_plus_what_its_hit_took() {
     // After the tick the pool shows 30 of 100; the beam's hit took 20 from it: the level before the beam is 0.5.
@@ -933,7 +978,7 @@ fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
 }
 
 #[test]
-fn shields_going_down_draws_nothing_under_stock_yet_and_the_shell_under_refit() {
+fn shields_going_down_without_the_hold_draws_no_bands_under_stock_and_the_shell_under_refit() {
     let down = |profile| {
         let mut scene = Scene::new(1);
         scene.events.push((10, "ShieldsDown: { id: 2, facing: 1 }".into()));

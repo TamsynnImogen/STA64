@@ -241,6 +241,17 @@ fn the_effect_is_there_while_the_pool_is_at_zero_after_the_event_and_gone_when_i
 }
 
 #[test]
+fn the_effect_stays_while_the_pool_is_held_at_zero_with_no_further_hit() {
+    // Held at zero from tick 10 (authored; INTERIM: the original's held-zero effect was seen on one ship, #1621).
+    fn held(tick: u64) -> [i32; 4] {
+        if tick >= 10 { [60, 0, 60, 60] } else { [60; 4] }
+    }
+    let (rows, _) = run(true, Some(RenderProfile::Stock), held, &down(10, 1), None, 200);
+    assert!(rows[..9].iter().all(Vec::is_empty));
+    assert!(rows[12..].iter().all(|r| r == &[2]), "the effect must not lapse while the pool stays at zero");
+}
+
+#[test]
 fn nothing_under_the_remaster_look_which_keeps_its_shell() {
     let (rows, shells) = run(true, Some(RenderProfile::Refit), one_pool, &down(10, 1), None, 60);
     assert!(rows.iter().all(Vec::is_empty));
