@@ -84,7 +84,7 @@ fn armada_one() -> Scene {
         .unit(UnitDef::new("t_target", "cruiser"))
         .build()
         .unwrap();
-    Scene { db, pool: [0, 0], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
+    Scene { db, pool: [0, 0], pool_change: None, target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
 }
 
 /// The caps' fractions, and the most impact flares and hull-hit sparks shown at once, over a second.
@@ -150,6 +150,14 @@ fn the_colour_follows_the_shield_fraction_with_the_gain() {
     // Out of range is clamped, never negative.
     assert_eq!(cap_colour(1.5), cap_colour(1.0));
     assert_eq!(cap_colour(-1.0), cap_colour(0.0));
+}
+
+#[test]
+fn a_neutral_impact_tint_preserves_the_mounted_art_even_at_low_shields() {
+    for fraction in [0.0, 0.01, 0.25, 0.75, 1.0] {
+        assert_eq!(impact_colour(false, fraction), Vec3::splat(GAIN));
+        assert_eq!(impact_colour(true, fraction), cap_colour(fraction));
+    }
 }
 
 #[test]
@@ -459,6 +467,10 @@ fn content(duration: i32) -> ContentDb {
 
 /// [`content`] with the beam landing at the end of a thirty-tick life (`beam_damage_at_end`) when `at_end`.
 fn content_with(duration: i32, at_end: bool) -> ContentDb {
+    content_for_profile(duration, at_end, sta_content::Profile::Native)
+}
+
+fn content_for_profile(duration: i32, at_end: bool, profile: sta_content::Profile) -> ContentDb {
     let mut features = sta_content::Features::default();
     features.beam_damage_at_end = at_end;
     let phaser = |d: i32| {
@@ -474,6 +486,7 @@ fn content_with(duration: i32, at_end: bool) -> ContentDb {
     ign_beam.odf = "w_phaser_ign".into();
     ign_beam.base.ignore_shield = Some(true);
     ContentBuilder::default()
+        .profile(profile)
         .features(features)
         .weapon(phaser(duration))
         .weapon(ign_beam)
@@ -493,6 +506,7 @@ fn content_with(duration: i32, at_end: bool) -> ContentDb {
 struct Shielded {
     inner: ScriptedSource,
     pool: [i32; 2],
+    pool_change: Option<(Tick, [i32; 2])>,
     /// Another pool for each facing (fore, aft, port, starboard) instead of `pool` on all four.
     sides: Option<[[i32; 2]; 4]>,
     /// The sim holds unit 1's beam at unit 2 in the views of these ticks (from, until, weapon).
@@ -512,7 +526,8 @@ impl Shielded {
             v.beam_rows = vec![sta_sim::view::BeamRow { shooter: EntityId(1), weapon, target: EntityId(2), ends: until, attachment: None }];
         }
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
-            let pools = self.sides.unwrap_or([self.pool; 4]);
+            let pool = self.pool_change.filter(|&(tick, _)| v.tick >= tick).map_or(self.pool, |(_, pool)| pool);
+            let pools = self.sides.unwrap_or([pool; 4]);
             u.shields = pools.map(|p| [Fixed::from_int(p[0]), Fixed::from_int(p[1])]);
         }
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
@@ -542,6 +557,7 @@ struct Scene {
     db: ContentDb,
     /// The pool unit 2 shows: `[now, max]`.
     pool: [i32; 2],
+    pool_change: Option<(Tick, [i32; 2])>,
     target_def: &'static str,
     /// The tick unit 2 is removed from the view.
     target_until: Option<u64>,
@@ -557,7 +573,7 @@ struct Scene {
 
 impl Scene {
     fn new(duration: i32) -> Scene {
-        Scene { db: content(duration), pool: [30, 100], target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
+        Scene { db: content(duration), pool: [30, 100], pool_change: None, target_def: "t_target", target_until: None, events: Vec::new(), sides: None, held: None, hull: None, disrupted: false }
     }
     /// The beam fired at tick 4 lands at the end of its thirty-tick life (`beam_damage_at_end`), which the sim holds it for.
     fn at_end(mut self, duration: i32) -> Scene {
@@ -598,7 +614,7 @@ impl Scene {
             .add_plugins(SimLinkPlugin)
             .insert_resource(ContentRes(Arc::new(self.db.clone())))
             .insert_resource(SpriteTables(Arc::new(SpriteTable::parse(TABLE.as_bytes()))))
-            .insert_resource(SimLink::new(Box::new(Shielded { inner, pool: self.pool, sides: self.sides, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), hull: self.hull, disrupted: self.disrupted }), Box::new(LocalRouter::new()), PlayerId(0)));
+            .insert_resource(SimLink::new(Box::new(Shielded { inner, pool: self.pool, pool_change: self.pool_change, sides: self.sides, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), hull: self.hull, disrupted: self.disrupted }), Box::new(LocalRouter::new()), PlayerId(0)));
         if let Some(p) = profile {
             app.insert_resource(p);
         }
@@ -675,6 +691,35 @@ fn a_stock_beam_makes_one_cap_when_it_arrives_with_the_level_before_its_damage_a
     // A hard cut after its second: alive for as many frames as ticks it lives (give or take the frame it is made in).
     assert!((TICK_HZ as usize - 1..=TICK_HZ as usize + 1).contains(frames), "{frames} frames");
     assert!(caps(&mut app).is_empty(), "the cap is gone");
+}
+
+#[test]
+fn stock_a2_refreshes_an_attached_beam_tint_and_keeps_the_sample_after_detachment() {
+    let mut scene = Scene::new(2).at_end(2);
+    scene.db = content_for_profile(2, true, sta_content::Profile::Sta2Classic);
+    scene.pool = [75, 100];
+    scene.pool_change = Some((16, [25, 100]));
+    let scene = scene.fire(4, "w_phaser");
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    for _ in 0..15 { app.update(); }
+    assert_eq!(caps(&mut app)[0].colour, cap_colour(0.75));
+    for _ in 0..10 { app.update(); }
+    assert_eq!(caps(&mut app)[0].colour, cap_colour(0.25));
+    for _ in 0..15 { app.update(); }
+    assert_eq!(caps(&mut app)[0].colour, cap_colour(0.25));
+}
+
+#[test]
+fn a_fleet_ops_cap_consumes_the_mounted_damage_tint_switch() {
+    let mut scene = Scene::new(1);
+    let mut rules = sta_content::Rules::default();
+    rules.shots.shield_effect_damage_colored = Some(false);
+    scene.db = content_for_profile(1, false, sta_content::Profile::Fo4).with_rules(rules);
+    let scene = scene.hit(4, "w_torp", 5, 0);
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    let seen = run(&mut app, 8);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0.colour, Vec3::splat(GAIN));
 }
 
 #[test]

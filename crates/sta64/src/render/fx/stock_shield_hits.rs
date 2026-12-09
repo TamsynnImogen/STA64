@@ -32,13 +32,14 @@
 //!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
-//!   (1 - f, f, 0), f the shield fraction, frozen for the cap's life even if the shields fall meanwhile.
+//!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
+//!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
 //!   Projectiles take f after their damage: the view's pool after that tick. Beams take f before their
 //!   damage (the original applies a beam's damage at the end of its life): under `beam_damage_at_end`, where the
 //!   sim does the same, the view's pool of the side the beam lands on when the beam arrives
 //!   ([`beam_side_fraction`], #1068); otherwise the view's pool plus the absorbed damage of that beam's `Hit`
-//!   (INTERIM, for every profile without the switch). A beam's per-tick
-//!   refresh of f while it lives is not drawn (not measured).
+//!   (INTERIM, for every profile without the switch). Stock Armada II refreshes the fraction
+//!   from the whole shield pool while the beam remains attached (static); a detached cap keeps its last tint.
 //! - **Blend.** Added exactly (the texture's alpha darkens nothing; measured), two-sided, depth test on
 //!   (measured), depth write off (INTERIM: not established).
 //! - **Edges.** The default cap's 32-pixel animation frames produce visible polygonal edges on large
@@ -51,7 +52,7 @@
 //!   own age within this lifetime, fading as it reaches the rim.
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
 //!   per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
-//!   per-tick colour refresh. A cap is drawn only while its target is visible.
+//!   refresh outside stock Armada II. A cap is drawn only while its target is visible.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -152,6 +153,11 @@ pub fn beam_side_fraction(view: &sta_sim::WorldView, shooter: EntityId, target: 
 pub fn cap_colour(f: f32) -> Vec3 {
     let f = f.clamp(0.0, 1.0);
     GAIN * Vec3::new(1.0 - f, f, 0.0)
+}
+
+/// The neutral tint preserves the mounted texture's colour at every shield level.
+fn impact_colour(damage_tint: bool, fraction: f32) -> Vec3 {
+    if damage_tint { cap_colour(fraction) } else { Vec3::splat(GAIN) }
 }
 
 /// A cap's life in ticks: the ordnance's `shieldDuration` (seconds), else the default.
@@ -398,10 +404,9 @@ pub struct ShieldCap {
     pub born: f64,
     /// Ticks it lives.
     pub life: f32,
-    /// The shield fraction it was made with, frozen (the colour is made from it; the tests read it).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The last sampled shield fraction. Attached stock Armada II beams can refresh it.
     pub fraction: f32,
-    /// Linear RGB factor: gain times (1 - f, f, 0), frozen.
+    /// Linear RGB factor multiplied by the shield texture.
     pub colour: Vec3,
     /// The pole, in the ellipsoid's unit-sphere space (the target's frame).
     pub dir: Vec3,
@@ -548,7 +553,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 born: r.born,
                 life: cap_life_ticks(def),
                 fraction: f,
-                colour: cap_colour(f),
+                colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
                 shown: true,
             },
@@ -565,6 +570,7 @@ pub(super) fn update_caps(
     offsets: Option<Res<crate::render::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
     link: Res<SimLink>,
+    content: Res<ContentRes>,
     ctx: StockShots,
     assets: Option<Res<ShieldCapAssets>>,
     visibility: Query<&InheritedVisibility>,
@@ -588,6 +594,14 @@ pub(super) fn update_caps(
             let beam = shots.iter().find(|s| s.path == ShotPath::Ribbon && s.shooter == cap.shooter && s.weapon == cap.weapon && s.fired == fired && s.target == Target::Entity(cap.target));
             if let Some(b) = beam {
                 cap.dir = dir_toward(rot, axes, b.beam_end_now() - centre);
+                let view = link.real_curr();
+                if content.0.profile() == sta_content::Profile::Sta2Classic
+                    && view.beams_at(cap.shooter, cap.weapon, cap.target).next().is_some()
+                    && let Some(target) = view.unit(cap.target)
+                {
+                    cap.fraction = view_fraction(target, false);
+                    cap.colour = cap_colour(cap.fraction);
+                }
             }
         }
         cap.shown = ctx.object_visible(cap.target, &visibility);
@@ -636,9 +650,13 @@ pub(super) fn animate_caps(
     for (h, parent) in &visuals {
         let Some(material) = mats.get(&h.0) else { continue };
         let mut params = material.params;
-        if assets.smooth_ripple && let Ok(cap) = caps.get(parent.parent()) {
-            params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
-        } else if let Some(rect) = rect {
+        if let Ok(cap) = caps.get(parent.parent()) {
+            params.tint = cap.colour.extend(1.0);
+            if assets.smooth_ripple {
+                params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
+            }
+        }
+        if !assets.smooth_ripple && let Some(rect) = rect {
             params.rect = rect;
         }
         if params != material.params && let Some(mut material) = mats.get_mut(&h.0) {
