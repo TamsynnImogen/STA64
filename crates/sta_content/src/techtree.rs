@@ -23,6 +23,8 @@
 //!   unlocks when any race's upgrade exists) and one group is a plain AND.
 //! - A requirement's conditions all hold together. `race="x"` on a
 //!   requirement is a condition too: the player must be race `x`.
+//! - Repeated XML objects keep the earlier requirement groups. The later
+//!   declaration supplies the flags and can set a new custom expression.
 //! - `<obj>` needs the named ODF owned (`mustNotHave="true"` inverts it),
 //!   `<ally>` and `<enemy>` test one other team and its holdings, `<capList>` names a
 //!   `<capacitylist>`: it holds while the owned members' `capValue`s, each
@@ -967,6 +969,9 @@ impl<'a> Xml<'a> {
                 "-->"
             } else if r.starts_with("<?") {
                 "?>"
+            } else if r.starts_with("<!DOCTYPE") {
+                self.skip_doctype()?;
+                continue;
             } else if r.starts_with("<!") && !r.starts_with("<![CDATA[") {
                 ">"
             } else {
@@ -977,6 +982,37 @@ impl<'a> Xml<'a> {
                 None => return self.err("unterminated comment or declaration"),
             }
         }
+    }
+
+    /// Fleet Operations skips the entire declaration, including its internal subset.
+    fn skip_doctype(&mut self) -> XmlResult<()> {
+        self.i += "<!DOCTYPE".len();
+        let mut quote = None;
+        let mut brackets = 0usize;
+        while let Some(ch) = self.rest().chars().next() {
+            if quote.is_none() && self.rest().starts_with("<!--") {
+                let Some(end) = self.rest().find("-->") else {
+                    return self.err("unterminated comment in DOCTYPE");
+                };
+                self.i += end + "-->".len();
+                continue;
+            }
+            self.i += ch.len_utf8();
+            if let Some(delimiter) = quote {
+                if ch == delimiter {
+                    quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '[' => brackets += 1,
+                ']' => brackets = brackets.saturating_sub(1),
+                '>' if brackets == 0 => return Ok(()),
+                _ => {}
+            }
+        }
+        self.err("unterminated DOCTYPE")
     }
 
     fn name(&mut self) -> XmlResult<String> {
@@ -1054,11 +1090,43 @@ impl<'a> Xml<'a> {
     }
 }
 
-fn unescape(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_owned();
+fn unescape(mut text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    while let Some((before, after)) = text.split_once('&') {
+        out.push_str(before);
+        text = after;
+        if let Some(end) = text.find([';', '&'])
+            && text.as_bytes()[end] == b';'
+            && let Some(ch) = character_reference(&text[..end])
+        {
+            out.push(ch);
+            text = &text[end + 1..];
+        } else {
+            out.push('&');
+        }
     }
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    out.push_str(text);
+    out
+}
+
+fn character_reference(name: &str) -> Option<char> {
+    match name {
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "amp" => Some('&'),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let (digits, radix) = number
+                .strip_prefix(['x', 'X'])
+                .map_or((number, 10), |hex| (hex, 16));
+            if !digits.chars().all(|ch| ch.is_digit(radix)) {
+                return None;
+            }
+            char::from_u32(u32::from_str_radix(digits, radix).ok()?).filter(|&ch| ch != '\0')
+        }
+    }
 }
 
 fn parse_document(text: &str) -> XmlResult<Node> {
@@ -1153,7 +1221,13 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         warnings.push(Warning::new(name, "<object> without ODF"));
         return;
     };
-    let mut requirements = Vec::new();
+    let (mut requirements, previous_eval) = match tree.entries.remove(&odf) {
+        Some(previous) => {
+            warnings.push(Warning::new(name, format!("{odf}: listed twice, combining requirement groups")));
+            (previous.requirements, previous.custom_eval)
+        }
+        None => (Vec::new(), None),
+    };
     if let Some(race) = n.attr("race") {
         requirements.push(Requirement {
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
@@ -1214,7 +1288,10 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         requirements.push(req);
     }
     let raw_expression = n.attr("customEval").filter(|v| !v.trim().is_empty());
-    let custom_eval = raw_expression.and_then(|text| TechExpression::parse(text, |id| requirements.iter().any(|req| req.id == Some(id))));
+    let custom_eval = match raw_expression {
+        Some(text) => TechExpression::parse(text, |id| requirements.iter().any(|req| req.id == Some(id))),
+        None => previous_eval,
+    };
     let invalid = raw_expression.is_some() && custom_eval.is_none();
     if invalid { warnings.push(Warning::new(name, format!("{odf}: invalid customEval"))); }
     let entry = TechEntry {
@@ -1224,9 +1301,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         requirements,
         custom_eval,
     };
-    if tree.entries.insert(odf.clone(), entry).is_some() {
-        warnings.push(Warning::new(name, format!("{odf}: listed twice, the later one wins")));
-    }
+    tree.entries.insert(odf, entry);
 }
 
 #[cfg(test)]
@@ -1290,6 +1365,67 @@ mod tests {
         assert!(tree.availability("from_legacy", &owned).is_available());
         assert!(!tree.availability("station", &owned).is_available());
         assert!(tree.availability("station", &owned.with("core", 1)).is_available());
+    }
+
+    #[test]
+    fn fleet_xml_skips_a_doctype_with_quoted_identifiers_and_an_internal_subset() {
+        let xml = r#"<?xml version="1.0"?>
+            <!DOCTYPE techtree SYSTEM "schema>fixture" [
+                <!-- ] > inside a comment -->
+                <!ELEMENT techtree ANY>
+                <!ENTITY fixture "value ] >">
+            ]>
+            <techtree><object ODF="station"/></techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(tree.availability("station", &Owned::new("test")), Availability::Available);
+    }
+
+    #[test]
+    fn fleet_xml_decodes_decimal_and_hex_references_once() {
+        let xml = r#"<techtree><object ODF="stati&#111;n">
+            <requirement><obj>c&#x6f;r&#X65;</obj></requirement>
+            </object></techtree>"#;
+        let (tree, warnings) = TechTree::parse("test.xml", xml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(tree.prerequisites("station"), ["core"]);
+        assert!(tree.availability("station", &Owned::new("test").with("core", 1)).is_available());
+        assert_eq!(unescape("&amp;#111; &local; &#x110000; &amp;lt;"), "&#111; &local; &#x110000; &lt;");
+    }
+
+    #[test]
+    fn fleet_xml_repeated_objects_keep_requirements_from_the_parent_and_local_file() {
+        let mut load = |name: &str, level| match (name, level) {
+            ("tech1.xml", 0) => Some(r#"<techtree><parentInclude/>
+                <object ODF="ship"><requirement><obj>dock</obj></requirement></object>
+                <object ODF="SHIP"><requirement><obj>lab</obj></requirement></object>
+                </techtree>"#.to_owned()),
+            ("tech1.xml", 1) => Some(r#"<techtree>
+                <object ODF="ship" buildPossible="false"><requirement><obj>base</obj></requirement></object>
+                </techtree>"#.to_owned()),
+            _ => None,
+        };
+        let (tree, warnings) = TechTree::load_layered("tech1.xml", &mut load).unwrap();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(tree.prerequisites("ship"), ["base", "dock", "lab"]);
+        for building in ["base", "dock", "lab"] {
+            assert!(tree.availability("ship", &Owned::new("test").with(building, 1)).is_available());
+        }
+        assert!(!tree.availability("ship", &Owned::new("test")).is_available());
+    }
+
+    #[test]
+    fn fleet_xml_repeated_objects_preserve_or_replace_a_custom_expression() {
+        let xml = |expression| format!(r#"<techtree>
+            <object ODF="ship" customEval="1"><requirement ID="1"><obj>base</obj></requirement></object>
+            <object ODF="ship" {expression}><requirement ID="2"><obj>dock</obj></requirement></object>
+            </techtree>"#);
+        let query = |expression| {
+            let (tree, _) = TechTree::parse("test.xml", &xml(expression));
+            tree.availability("ship", &Owned::new("test").with("base", 1)).is_available()
+        };
+        assert!(query(""));
+        assert!(!query(r#"customEval="1 and 2""#));
     }
 
     #[test]
