@@ -100,6 +100,121 @@ fn automatic_mining_selects_each_freighters_nearest_live_node() {
     assert_eq!(sim.economy.miners.get(b).unwrap().node, right);
 }
 
+fn mining_fixture(mask: Option<[bool; sta_content::resources::SLOTS]>) -> sta_content::ContentDb {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder()
+        .profile(sta_content::Profile::Sta2Classic)
+        .features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_miner" {
+            unit.mining_resources = mask;
+        } else if unit.odf == "fx_station" {
+            unit.station_mining = Some(sta_content::StationMining {
+                multiplier: None,
+                can_handle: Some([true, false, true, false]),
+            });
+        }
+        builder = builder.unit(unit);
+    }
+    let mut ore = sta_content::UnitDef::new("fx_ore", "planet");
+    ore.resource = Some(sta_content::resources::METAL as u8);
+    builder.unit(ore).build().unwrap()
+}
+
+#[test]
+fn mining_admission_uses_the_freighters_resource_mask_without_replacing_a_valid_job() {
+    let mut sim = game_with_content(mining_fixture(Some([true, true, false, false])));
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    let station = spawn(&mut sim, "fx_station", owner, v(0, 0));
+    let ore = spawn(&mut sim, "fx_ore", NEUTRAL, v(10, 0));
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(100, 0));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let view = sim.view();
+    assert_eq!(crate::context::context_order(Some(&db), &view, owner, &[miner], ore), None);
+    let order = crate::context::context_order(Some(&db), &view, owner, &[miner], moon);
+    assert_eq!(order, Some(Order::Mine { units: vec![miner], node: moon }));
+    assert!(crate::context::takers(Some(&db), &view, &Order::Mine { units: vec![miner], node: ore }).is_empty());
+    assert!(!mine(&mut sim, 0, miner, ore));
+    assert!(sim.economy.miners.get(miner).is_none());
+
+    sim.economy.start_free_miner(&db, &sim.units, station, miner);
+    assert_eq!(sim.economy.miners.get(miner).unwrap().node, moon);
+    assert!(mine(&mut sim, 0, miner, EntityId::NONE));
+    assert_eq!(sim.economy.miners.get(miner).unwrap().node, moon);
+    let before = sim.economy.miners.get(miner).unwrap().cargo;
+    assert!(before > Fixed::ZERO);
+    assert!(!mine(&mut sim, 0, miner, ore));
+    let active = sim.economy.miners.get(miner).unwrap();
+    assert_eq!(active.node, moon);
+    assert!(active.cargo > before);
+    assert!(!run(&mut sim, 600).is_empty());
+    assert!(stock(&sim, 0, sta_content::resources::DILITHIUM) > Fixed::ZERO);
+    assert_eq!(stock(&sim, 0, sta_content::resources::METAL), Fixed::ZERO);
+}
+
+#[test]
+fn mining_capability_keeps_compatible_save_and_replay_rules() {
+    use crate::replay::{Recorder, Replay, ReplayError};
+    use crate::snapshot::SnapshotError;
+
+    let setup = |mask| GameSetup {
+        seed: 3,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::new(mining_fixture(mask)),
+        players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    };
+    let old = setup(None);
+    let current = setup(Some([true, true, false, false]));
+    let record = |setup: &GameSetup, node_name| {
+        let mut recorder = Recorder::with_interval(setup, 1);
+        let spawn = |seq, odf, player| cmd(PlayerId::BENCH, seq, CommandKind::Edit(crate::command::Edit::Spawn {
+            odf: setup.content.key(odf).unwrap(),
+            player,
+            pos: Vec3::ZERO,
+            heading: (Fixed::ZERO, Fixed::ONE),
+        }));
+        let view = recorder.step(&[
+            spawn(1, "fx_station", PlayerId(0)),
+            spawn(2, "fx_miner", PlayerId(0)),
+            spawn(3, node_name, NEUTRAL),
+        ]).view;
+        let id = |name| view.units.iter().find(|u| u.def == setup.content.key(name).unwrap()).unwrap().id;
+        let out = recorder.step(&[cmd(PlayerId(0), 4, CommandKind::Order(Order::Mine {
+            units: vec![id("fx_miner")],
+            node: id(node_name),
+        }))]);
+        assert!(!out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+        for _ in 0..60 {
+            recorder.step(&[]);
+        }
+        let snapshot = recorder.sim().snapshot();
+        (snapshot, Replay::decode(&recorder.finish().encode()).unwrap())
+    };
+    let (old_save, old_replay) = record(&old, "fx_ore");
+    assert!(old_replay.play(old.content).is_ok());
+    assert!(matches!(Sim::from_snapshot(&old_save, Some(current.content.clone())), Err(SnapshotError::ContentMismatch { .. })));
+    assert!(matches!(old_replay.play(current.content.clone()), Err(ReplayError::ContentMismatch { .. })));
+
+    let (save, replay) = record(&current, "fx_moon");
+    let mut saved = Sim::from_snapshot(&save, Some(current.content.clone())).unwrap();
+    let mut replayed = replay.play(current.content).unwrap();
+    let mut deliveries = 0;
+    for _ in 0..600 {
+        let saved = saved.step(&[]);
+        let replayed = replayed.step(&[]);
+        assert_eq!(saved.events, replayed.events);
+        assert_eq!(saved.view.digest, replayed.view.digest);
+        deliveries += saved.events.iter().filter(|e| matches!(e, SimEvent::Delivered { resource: 0, .. })).count();
+    }
+    assert!(deliveries > 0);
+}
+
 fn stock(sim: &Sim, p: u8, res: usize) -> Fixed {
     let view = sim.view();
     let pv: &PlayerView = view.players.iter().find(|x| x.id == PlayerId(p)).unwrap();

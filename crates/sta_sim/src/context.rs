@@ -26,10 +26,9 @@
 //!
 //! Resources are known by what the content says they are (the sim's own
 //! [`EntityKind`] rule on class), whoever owns them; miners by the same test
-//! the sim uses (class `freighter`, or `miner 1`). Not modelled: which
-//! resource kinds a miner class can mine (every miner votes Mine on every
-//! resource), a freighter's vote on its drop-off station, and the originals'
-//! transport vote. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
+//! the sim uses, including authored resource restrictions. The freighter's
+//! vote on its drop-off station and the originals' transport vote remain
+//! unmodelled. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
 //! order the HUD's armed Colonize command gives (the originals' vote, read from the executable, static).
 //!
 //! Repair-other (SIM-41): a repair ship votes Repair on a damaged ship (hull short) of its own
@@ -46,12 +45,16 @@ use crate::world::EntityKind;
 use crate::PlayerId;
 
 /// A resource node: a moon, asteroid or latinum field, by its definition.
-fn is_resource(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
+fn mining_slot(db: &ContentDb, view: &WorldView, id: EntityId) -> Option<usize> {
+    view.unit(id).and_then(|u| db.unit(u.def))
+        .filter(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
+        .map(sta_content::resources::def_node_slot)
 }
 
-fn is_miner(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.mines())
+fn can_mine(db: &ContentDb, view: &WorldView, id: EntityId, slot: Option<usize>) -> bool {
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
+        slot.map_or_else(|| d.mines(), |slot| d.can_mine_resource(slot))
+    })
 }
 
 /// A mobile colony ship, as the HUD's armed Colonize command takes it.
@@ -97,7 +100,13 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         None => ids.to_vec(),
     };
     match order {
-        Order::Mine { units, .. } => keep(units, &|db, id| is_miner(db, view, id)),
+        Order::Mine { units, node } => {
+            let slot = db.and_then(|db| mining_slot(db, view, *node));
+            if db.is_some() && *node != EntityId::NONE && slot.is_none() {
+                return Vec::new();
+            }
+            keep(units, &|db, id| can_mine(db, view, id, slot))
+        }
         Order::Colonize { units, .. } => keep(units, &|db, id| view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| is_colonist(db, d))),
         Order::Trade { units, .. } => keep(units, &|db, id| is_cargo_ship(db, view, id)),
         Order::Attack { units, .. } => keep(units, &|db, id| is_armed(db, view, id)),
@@ -243,7 +252,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let trade_station = t.owner.is_player()
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
         && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
-    let resource = is_resource(db, view, target);
+    let resource = mining_slot(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);
     let damaged_friend = is_friend(view, me, t.owner)
@@ -252,7 +261,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let vote = own
         .iter()
         .filter_map(|&id| {
-            if resource && is_miner(db, view, id) {
+            if resource.is_some() && can_mine(db, view, id, resource) {
                 Some(Vote::Mine)
             } else if colonizable && may_colonize(db, view, id, t.owner) {
                 Some(Vote::Colonize)
