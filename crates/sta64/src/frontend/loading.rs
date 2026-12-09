@@ -59,7 +59,10 @@ use sta_content::MapDef;
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use crate::ui::i18n::tr;
+use super::loading_stock::{self, StockLoadScreen, StockPlan};
+use crate::ui::i18n::{Strings, tr};
+use crate::ui::gui_sprites::{GuiImage, GuiImageSource};
+use crate::ui::profile::UiProfile;
 use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::render::textures::{Loader, TextureCache};
 use crate::ui::theme::{Fill, ProgressBar, Theme, ThemePlugin, mix};
@@ -268,11 +271,17 @@ impl LoadProgress {
     /// One frame of the screen: the marks' clock, and the end of a finished
     /// load's hold, after which the screen goes.
     pub fn tick(&mut self) {
+        self.tick_held(HOLD_FRAMES);
+    }
+
+    /// [`tick`](Self::tick) with the finished screen held for `hold` frames (the stock look
+    /// takes the content's own delay).
+    pub fn tick_held(&mut self, hold: u32) {
         if !self.active {
             return;
         }
         self.frame += 1;
-        if self.done_at.is_some_and(|at| self.frame >= at + HOLD_FRAMES) {
+        if self.done_at.is_some_and(|at| self.frame >= at + hold) {
             self.active = false;
         }
     }
@@ -396,6 +405,10 @@ struct RingDot(usize);
 #[derive(Component)]
 struct LoadingBar;
 
+/// The stock look's fill, placed in window fractions each frame.
+#[derive(Component)]
+struct StockBarFill;
+
 /// What the screen put up, for the layout log and for tests.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct ScreenSky {
@@ -416,6 +429,7 @@ impl Plugin for LoadingPlugin {
             .init_resource::<LoadingConfig>()
             .init_resource::<LoadingTarget>()
             .init_resource::<ScreenSky>()
+            .init_resource::<StockLoadScreen>()
             .init_resource::<UiScale>()
             .add_systems(
                 Update,
@@ -427,6 +441,8 @@ impl Plugin for LoadingPlugin {
                     hide_screen,
                     fit_scale,
                     update_screen,
+                    update_stock_bar,
+                    fit_stock_box,
                     turn_sky,
                     tick_progress,
                     log_marks,
@@ -444,8 +460,8 @@ fn apply_reports(mut reports: MessageReader<LoadReport>, mut progress: ResMut<Lo
     }
 }
 
-fn tick_progress(mut progress: ResMut<LoadProgress>) {
-    progress.tick();
+fn tick_progress(mut progress: ResMut<LoadProgress>, stock: Res<StockLoadScreen>) {
+    progress.tick_held(stock.plan.as_ref().and_then(|p| p.hold_frames).unwrap_or(HOLD_FRAMES));
 }
 
 /// The marks of this load, as they come, to stdout (the bench's log) and, when
@@ -661,11 +677,12 @@ fn show_screen(
     vfs: Option<Res<Mounted>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    images: Option<ResMut<Assets<Image>>>,
+    mut images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<RenderDevice>>,
-    (cache, mut fallback_cache): (Option<ResMut<TextureCache>>, Local<TextureCache>),
+    (mut cache, mut fallback_cache): (Option<ResMut<TextureCache>>, Local<TextureCache>),
     mut screen_sky: ResMut<ScreenSky>,
     deployment: Option<Res<super::deployment::Deployment>>,
+    (profile, strings, mut stock): (Option<Res<UiProfile>>, Option<Res<Strings>>, ResMut<StockLoadScreen>),
 ) {
     let briefing = deployment.as_ref().filter(|d| d.show_briefing());
     if (deployment.is_some() && briefing.is_none())
@@ -674,10 +691,36 @@ fn show_screen(
         return;
     }
     let t = &*theme;
+    let formats = device.as_ref().map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
+
+    // The stock look (the content's loading-screen ODF, on a stock UI profile), read once per load.
+    if briefing.is_none()
+        && stock.plan.is_none()
+        && let Some(v) = vfs.as_deref()
+    {
+        let seed = stock.next_seed();
+        stock.plan = StockPlan::build(&v.0, profile.as_deref().is_some_and(|p| p.is_stock()), seed);
+    }
+    let plan = if briefing.is_none() { stock.plan.clone() } else { None };
+    let mut logo = Vec::new();
+    if let Some(plan) = &plan
+        && let (Some(v), Some(imgs)) = (vfs.as_deref(), images.as_deref_mut())
+    {
+        let mut loader = Loader { vfs: &v.0, cache: cache.as_deref_mut().unwrap_or(&mut fallback_cache), images: imgs, formats };
+        logo = plan.quads.iter().filter_map(|q| Some((q.rect, loader.colour(&q.texture, false)?))).collect();
+        if logo.len() != plan.quads.len() {
+            logo.clear(); // part of a picture is worse than the screen's own backdrop
+        }
+    }
+    let tip = plan.as_ref().and_then(|p| {
+        let tip = p.current_tip()?;
+        Some((loading_stock::tip_text(strings.as_deref(), &tip.text_key), tip.sprite.clone()))
+    });
+
     let mut cam = commands.spawn((
         LoadingCamera,
         Camera3d::default(),
-        Camera { order: 20, clear_color: ClearColorConfig::Custom(t.panel), ..default() },
+        Camera { order: 20, clear_color: ClearColorConfig::Custom(if plan.is_some() { Color::BLACK } else { t.panel }), ..default() },
         Msaa::Off,
         RenderLayers::layer(LOADING_LAYER),
         Transform::IDENTITY,
@@ -689,14 +732,14 @@ fn show_screen(
 
     // The map's sky, six faces about the camera, when the install has them.
     let mut faces = 0;
-    if let (Some(vfs), Some(mut meshes), Some(mut materials), Some(mut images)) = (vfs, meshes, materials, images) {
+    if logo.is_empty()
+        && let (Some(vfs), Some(mut meshes), Some(mut materials), Some(mut images)) = (vfs, meshes, materials, images)
+    {
         let background = briefing.and_then(|d| d.sky()).unwrap_or(&info.background);
         let prefix = background.trim_end_matches(".sod").trim_end_matches(".SOD").to_owned();
         let has = |n: &str| sta_assets::find_texture(&vfs.0, n).is_some();
         if !prefix.is_empty() && (has(&format!("{prefix}0")) || has(&format!("{prefix}.1"))) {
-            let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
             let sky = commands.spawn((LoadingSky, Transform::from_scale(Vec3::splat(5.0)), Visibility::default())).id();
-            let mut cache = cache;
             let cache = cache.as_deref_mut().unwrap_or(&mut fallback_cache);
             let mut loader = Loader { vfs: &vfs.0, cache, images: &mut images, formats };
             faces = crate::render::space::sky_faces(&mut commands, &mut meshes, &mut materials, &mut loader, &prefix, sky);
@@ -708,8 +751,14 @@ fn show_screen(
     screen_sky.faces = faces;
 
     commands.spawn((LoadingRoot, fill_node(), UiTargetCamera(cam), GlobalZIndex(i32::MAX - 8), Pickable::IGNORE)).with_children(|p| {
-        if faces == 0 && briefing.is_none() {
+        if !logo.is_empty() {
+            spawn_stock_picture(p, &logo);
+        } else if faces == 0 && briefing.is_none() {
             spawn_backdrop(p, t);
+        }
+        if let Some(plan) = &plan {
+            spawn_stock_chrome(p, t, plan, tip, progress.fraction());
+            return;
         }
         if let Some(deployment) = briefing {
             super::deployment::spawn_briefing(p, t, deployment, &info);
@@ -719,6 +768,89 @@ fn show_screen(
         }
         spawn_foot(p, t, &progress);
     });
+}
+
+/// The logo model's quads, in a 4:3 box centred on black (the box is fitted by [`fit_stock_box`]).
+fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[([f32; 4], Handle<Image>)]) {
+    p.spawn((fill_node(), BackgroundColor(Color::BLACK), Pickable::IGNORE));
+    p.spawn((StockPictureBox, fill_node(), Pickable::IGNORE)).with_children(|b| {
+        for ([x, y, w, h], image) in logo {
+            b.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(x * 100.0),
+                    top: Val::Percent(y * 100.0),
+                    width: Val::Percent(w * 100.0),
+                    height: Val::Percent(h * 100.0),
+                    ..default()
+                },
+                ImageNode::new(image.clone()),
+                Pickable::IGNORE,
+            ));
+        }
+    });
+}
+
+/// The stock look's bar and tip, placed in fractions of the window.
+fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, t: &Theme, plan: &StockPlan, tip: Option<(String, Option<String>)>, fraction: f32) {
+    let pct = |v: f32| Val::Percent(v * 100.0);
+    if let Some((words, sprite)) = tip {
+        let l = &plan.cfg.tip_layout;
+        if let Some(sprite) = sprite {
+            p.spawn((
+                Node { position_type: PositionType::Absolute, left: pct(l.sprite_pos[0]), top: pct(l.sprite_pos[1]), width: pct(l.sprite_size), aspect_ratio: Some(1.0), ..default() },
+                GuiImage::new(sprite).with_source(GuiImageSource::SharedSprites),
+                Pickable::IGNORE,
+            ));
+        }
+        if !words.trim().is_empty() {
+            p.spawn((
+                Node { position_type: PositionType::Absolute, left: pct(l.text_pos[0]), top: pct(l.text_pos[1]), width: pct(l.text_width), ..default() },
+                Pickable::IGNORE,
+            ))
+            .with_children(|c| {
+                c.spawn(text(words, loading_stock::TIP_TEXT_SIZE, Color::WHITE));
+            });
+        }
+    }
+    let bar = &plan.cfg.bar;
+    p.spawn((StockBarFill, stock_fill_node(bar.fill_rect(fraction)), BackgroundColor(bar.color_at(fraction, t.fill)), Pickable::IGNORE));
+}
+
+fn stock_fill_node([x, y, w, h]: [f32; 4]) -> Node {
+    let pct = |v: f32| Val::Percent(v * 100.0);
+    Node { position_type: PositionType::Absolute, left: pct(x), top: pct(y), width: pct(w), height: pct(h), ..default() }
+}
+
+/// The picture box is 4:3, contained in the window and centred; the bars are the black behind it.
+#[derive(Component)]
+struct StockPictureBox;
+
+fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes: Query<&mut Node, With<StockPictureBox>>) {
+    let size = window.map_or(Vec2::new(16.0, 9.0), |w| Vec2::new(w.width(), w.height()));
+    let [x, y, w, h] = super::screens::stock::layout::contain_fit(size, loading_stock::PICTURE_ASPECT);
+    let pct = |v: f32| Val::Percent(v * 100.0);
+    for mut n in &mut boxes {
+        let (left, top, width, height) = (pct(x), pct(y), pct(w), pct(h));
+        if (n.left, n.top, n.width, n.height) != (left, top, width, height) {
+            (n.left, n.top, n.width, n.height) = (left, top, width, height);
+        }
+    }
+}
+
+/// The stock bar's fill and colour follow the progress.
+fn update_stock_bar(
+    progress: Res<LoadProgress>, stock: Res<StockLoadScreen>, theme: Res<Theme>,
+    mut fill: Query<(&mut Node, &mut BackgroundColor), With<StockBarFill>>,
+) {
+    let Some(plan) = &stock.plan else { return };
+    for (mut node, mut color) in &mut fill {
+        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction()));
+        if (node.left, node.top, node.width, node.height) != (want.left, want.top, want.width, want.height) {
+            (node.left, node.top, node.width, node.height) = (want.left, want.top, want.width, want.height);
+        }
+        color.0 = plan.cfg.bar.color_at(progress.fraction(), theme.fill);
+    }
 }
 
 /// Put the sky's faces on the screen's own render layer, so no other camera draws
@@ -755,9 +887,12 @@ fn despawn_all(mut commands: Commands, parts: &Query<Entity, ScreenParts>) {
 /// Take the screen down once the load is over.
 fn hide_screen(
     commands: Commands, progress: Res<LoadProgress>, parts: Query<Entity, ScreenParts>,
-    deployment: Option<Res<super::deployment::Deployment>>,
+    deployment: Option<Res<super::deployment::Deployment>>, mut stock: ResMut<StockLoadScreen>,
 ) {
     if deployment.as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
+        if stock.plan.is_some() && !progress.is_active() {
+            stock.plan = None; // the next load picks its own tip
+        }
         despawn_all(commands, &parts);
     }
 }
@@ -1118,5 +1253,61 @@ mod tests {
         assert_eq!(count::<LoadingRoot>(&mut app), 1);
         let texts: Vec<String> = app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect();
         assert!(texts.iter().any(|t| t == "Another"), "{texts:?}");
+    }
+
+    fn stock_app(files: &[(&str, &str)], profile: UiProfile) -> (App, std::path::PathBuf) {
+        let (root, vfs) = loading_stock::tests::mount(files, &[]);
+        let mut app = app();
+        app.insert_resource(Mounted(vfs)).insert_resource(profile);
+        app.update(); // the strings table is read from the mount
+        (app, root)
+    }
+
+    const STOCK_ODF: &str = "[LoadScreen]\nloadbarColorStart = \"0.4 0.2 0.0\"\nloadbarColorEnd = \"0.4 0.2 0.0\"\nloadbarPositionX = 0.1\nloadbarPositionY = 0.9\nloadbarWidth = 0.8\nloadbarHeight = 0.04\nnumberOfTips = 1\ntip0 = \"INVENTED_TIP\"\ntip0Sprite = \"invented_sprite\"\n";
+
+    #[test]
+    fn the_stock_look_draws_the_contents_bar_and_tip_and_holds_its_delay() {
+        let (mut app, root) = stock_app(&[("odf/system/loadscreen.odf", STOCK_ODF), ("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n"), ("Dynamic_Localized_Strings.h", "\"INVENTED_TIP\", \"Invented advice\"")], UiProfile::FleetOps);
+        app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
+        app.update();
+        assert_eq!(count::<StockBarFill>(&mut app), 1);
+        assert_eq!(count::<LoadingBar>(&mut app), 0, "the theme bar is not drawn");
+        assert_eq!(count::<RingDot>(&mut app), 0);
+        let (node, color) = app.world_mut().query_filtered::<(&Node, &BackgroundColor), With<StockBarFill>>().single(app.world()).unwrap();
+        // A quarter of the load, 0.8 of the window wide: 20 percent.
+        assert_eq!((node.left, node.top, node.height), (Val::Percent(10.0), Val::Percent(90.0), Val::Percent(4.0)));
+        assert!(matches!(node.width, Val::Percent(w) if (w - 20.0).abs() < 1e-3), "{:?}", node.width);
+        assert_eq!(color.0, Color::srgba(0.4, 0.2, 0.0, 1.0));
+        let texts: Vec<String> = app.world_mut().query::<&SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+        assert_eq!(texts, ["Invented advice"]);
+        assert_eq!(count::<GuiImage>(&mut app), 1, "the tip's sprite");
+        // 500 ms is 30 frames of hold.
+        for s in LoadStage::ALL {
+            app.world_mut().write_message(LoadReport::finished(s));
+        }
+        app.update();
+        for _ in 0..29 {
+            app.update();
+        }
+        assert_eq!(count::<LoadingRoot>(&mut app), 1, "still held");
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(count::<LoadingRoot>(&mut app), 0);
+        assert!(app.world().resource::<StockLoadScreen>().plan.is_none(), "the next load picks again");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn without_the_odf_or_on_the_native_look_the_screen_is_unchanged() {
+        for (files, profile) in [(vec![("ART_CFG.h", "float LOAD_DELAY = 500.0;\r\n")], UiProfile::FleetOps), (vec![("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Lcars)] {
+            let (mut app, root) = stock_app(&files, profile);
+            app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
+            app.update();
+            assert_eq!(count::<StockBarFill>(&mut app), 0);
+            assert_eq!(count::<LoadingBar>(&mut app), 1);
+            assert_eq!(count::<RingDot>(&mut app), layout::DOTS);
+            std::fs::remove_dir_all(root).ok();
+        }
     }
 }
