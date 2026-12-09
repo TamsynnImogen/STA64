@@ -236,14 +236,16 @@ pub(super) fn a1_locate(t: &Entity, def: &UnitDef, subsystems: &super::damage::S
 fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, n: usize, damage: Fixed) -> bool {
     let h = Fixed::from_int((damage.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
     let hp = def.system_hit_points[n];
-    if h <= Fixed::ZERO || hp <= Fixed::ZERO {
+    if h <= Fixed::ZERO {
         return false;
     }
     let old = ctx.subsystems.get(t.id).unwrap_or_default();
     let next = (Fixed::from_bits(old.damage[n]) + h).min(hp);
     ctx.subsystems.edit(t.id, |r| r.damage[n] = next.to_bits());
     if next >= hp {
-        if super::damage::a1_health(t, def, db) {
+        // Scripted destruction can switch off a zero-HP system. It has
+        // no points to repair, so only real damage starts a recovery timer.
+        if hp > Fixed::ZERO && super::damage::a1_health(t, def, db) {
             let mut progress = ctx.subsystems.a1_recovery(t.id);
             progress.remaining[n] = Fixed::ONE;
             if !system_off(t, &old, n) {
