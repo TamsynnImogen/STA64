@@ -193,6 +193,7 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
         assert_eq!(loads(&file).err(), Some(want.clone()));
         let msg = want.to_string();
         assert!(msg.contains("not migrated"), "{msg}");
+        assert!(msg.contains("Open it with the build that saved it"), "{msg}");
     }
 }
 

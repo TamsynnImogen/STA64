@@ -140,22 +140,22 @@ impl std::fmt::Display for SaveError {
             SaveError::NotASave => write!(f, "not a STA64 save file"),
             SaveError::ContainerVersion { found, expected } => write!(
                 f,
-                "save container version {found} is from {} STA64 (this build reads version {expected}). Open it with the build that saved it.",
+                "save container version {found} is from {} STA64 (this build reads version {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::SnapshotFormat { found, expected } => write!(
                 f,
-                "the save holds snapshot format {found} from {} STA64 (this build reads format {expected}). Open it with the build that saved it.",
+                "the save holds snapshot format {found} from {} STA64 (this build reads format {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::ReplayFormat { found, expected } => write!(
                 f,
-                "the save holds replay format {found} from {} STA64 (this build reads format {expected}). Open it with the build that saved it.",
+                "the save holds replay format {found} from {} STA64 (this build reads format {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::SeamRev { found, expected } => write!(
                 f,
-                "the save was made against seam revision {found} from {} STA64 (this build is {expected}). Open it with the build that saved it.",
+                "the save was made against seam revision {found} from {} STA64 (this build is {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::Damaged(why) => write!(f, "the save file is damaged: {why}"),
