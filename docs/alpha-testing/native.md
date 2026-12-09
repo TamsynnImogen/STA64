@@ -14,3 +14,5 @@ Use the matching group launcher and select **Single Player → Testbed Scenarios
 | N-08 | Sandbox · all test switches except A1 compatibility | Use a free-play match for formation, repair, recrewing, boarding and supported traversal. Save during activity, reload, exit to menu, and launch another group. | NT |
 
 Breeders, squadrons, wreckage and craft identity are declared switches with incomplete or absent engine behaviour. Related systems can operate independently of a switch. Use the shipped briefing to record the expected status and report failures of implemented behaviour. For each report record the group, map, factions, orders, briefing text for the switch, results and capture.
+
+For a mounted-turret fixture, use two separately named yaw pivots and pitch nodes. Put a target above and to one side of the ship and another astern. Save while the mounts traverse, then compare their angles, firing and shield impacts after loading. Record the visible muzzle flash and the launched projectile separately. The two-mount QA fixture fired from both slots, but both simulated projectiles started at the hull centre.
