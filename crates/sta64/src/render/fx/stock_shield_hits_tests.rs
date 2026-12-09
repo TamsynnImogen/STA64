@@ -161,6 +161,27 @@ fn a_neutral_impact_tint_preserves_the_mounted_art_even_at_low_shields() {
 }
 
 #[test]
+fn fleet_operations_selects_the_authored_critical_cap_at_or_below_twenty_percent() {
+    let mut unit = UnitDef::new("fixture", "craft");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |name| match name {
+        "fixture" | "fixture.odf" => Some("#include \"parent.odf\"\nShieldHitCritical = \"CRITICAL.SOD\"".into()),
+        "parent" | "parent.odf" => Some("ShieldHit = \"Normal\"".into()),
+        _ => None,
+    }).unwrap());
+    for profile in [Profile::Fo4, Profile::FleetOps4] {
+        let just_below = f32::from_bits(0.2_f32.to_bits() - 1);
+        for (fraction, expected) in [(1.0, "normal"), (0.2, "normal"), (just_below, "critical"), (0.01, "critical")] {
+            assert_eq!(impact_model(profile, Some(&unit), fraction).as_deref(), Some(expected));
+        }
+        assert_eq!(default_cap_model(profile), FLEET_OPS_MODEL);
+    }
+    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Fo3, Profile::Native] {
+        assert_eq!(impact_model(profile, Some(&unit), 0.01), None);
+        assert_eq!(default_cap_model(profile), DEFAULT_MODEL);
+    }
+}
+
+#[test]
 fn a_beams_level_is_what_the_view_shows_plus_what_its_hit_took() {
     // After the tick the pool shows 30 of 100; the beam's hit took 20 from it: the level before the beam is 0.5.
     assert_eq!(beam_fraction_before(30.0, 20.0, 100.0), 0.5);
@@ -1139,6 +1160,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         follows: None,
         born: 0.0,
         life,
+        model: None,
         fraction: f,
         colour: cap_colour(f),
         dir,
@@ -1226,10 +1248,26 @@ fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_dat
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, DEFAULT_MODEL, "test") else {
-        panic!("the default shield-hit model {DEFAULT_MODEL} is not in the install at {root}");
+    let default = default_cap_model(Profile::detect(&vfs));
+    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, default, "test") else {
+        panic!("the default shield-hit model {default} is not in the install at {root}");
     };
     eprintln!("the default shield-hit model resolved to {path}");
+    if uses_fleet_ops_caps(Profile::detect(&vfs)) {
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (content, _) = ContentDb::load(&vfs, &index).unwrap();
+        let variants = content.units().filter_map(|def| {
+            let ordinary = impact_model(content.profile(), Some(def), 1.0)?;
+            let critical = impact_model(content.profile(), Some(def), 0.1)?;
+            (ordinary != critical).then_some((ordinary, critical))
+        });
+        assert!(variants.into_iter().any(|(normal, critical)| {
+            [normal, critical].iter().all(|name| {
+                crate::render::fx::mining_beam::load_named_model(&vfs, name, "test").is_some()
+            })
+        }), "the mounted profile needs a craft with distinct normal and critical cap models");
+    }
+
     let r_db = database_radius(&model).expect("the model has meshes");
     assert!(r_db > 0.0, "{r_db}");
     let (min, max) = model.bounds().unwrap();
