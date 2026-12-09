@@ -1019,15 +1019,23 @@ impl SkirmishController {
             .filter(|unit| unit.id != builder)
             .filter(|unit| unit.owner == self.cfg.player || view.player(unit.owner).is_none()
                 || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()));
-        let obstacles: Vec<_> = known().filter_map(|unit| site::obstacle_bounds(db, unit.def, unit.pos))
-            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::unit_bounds(db, def, at)))
-            .chain(map.regions.iter().filter_map(site::region_bounds))
+        // The AI issues plain Build orders, which place the station facing forward.
+        let placement = |def, at| site::placement_bounds(db, def, at, site::FORWARD);
+        let obstacles: Vec<_> = known()
+            .filter_map(|unit| site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading))
+            .chain(self.rig_jobs.values().map(|&(def, _, at)| placement(def, at)))
+            .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
+                let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
+                    .is_ok_and(|row| view.region_rows[row].1.removed);
+                if removed { None } else { site::region_bounds(region) }
+            }))
+            .chain(view.retained_footprints.iter().copied())
             .collect();
         // Try the next rings in the same order as the planner's old candidates.
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
         let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
             let at = self.site(n);
-            site::check_bounds(Some(&map.bounds), site::unit_bounds(db, what, at), obstacles.iter().copied())
+            site::check_bounds(Some(&map.bounds), placement(what, at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
