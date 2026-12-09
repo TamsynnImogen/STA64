@@ -221,6 +221,7 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 - [?] Reveal bindings (UI-49, #868): rebind `reveal_modifier`, `reveal_fog` and `reveal_shroud` in the existing settings file, restart and check the new combinations. Defaults stay Alt+F/V; the modifier is required and comma-separated keys are alternatives. Check menu/cheat entry capture and multiplayer refusal. A graphical binding editor is not part of this change.
 
 - [?] Stock formation menu (#1596): in Armada II Classic and Roots, select a mixed-speed group and check that the Formations opener shows the installed choices. Choose one and give a new move order. Compare both move modes, then attack, reform and save while moving.
+- [?] Mining after load: save during beam fire and again during unloading. On each load, check that the beam or dock pose returns before the next phase. Confirm that the hold and stock continue from the saved amounts.
 
 ### Playtest checks from the 2026-11-14/15 merges
 

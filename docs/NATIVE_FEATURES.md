@@ -81,7 +81,7 @@ hard-coded.
 | Energy systems | A2X `energy_systems` | `Features::energy_systems` (switch only); point-defence energy is the separate `pd_energy` rule | partial |
 | Turrets, linked hull turrets | A2X `turrets` | Indexed hull-mounted weapons in `sta_content/src/odf.rs`, deterministic traverse in `sta_sim/src/combat/weapons.rs` and glTF pivot posing in `sta64/src/render/turrets.rs`. Mounts share the hull damage state. | done |
 | Team-change weapons | A2X | `sta_sim/src/ownership.rs` (`team_change_weapons`) | done |
-| Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial |
+| Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial. Mining beams and unload poses resume from saved phases. |
 | Officer capacity per profile | FO, A1 | `Features::officer_capacity` (switch only); crew accounting in `sta_sim/src/attrs.rs`, `recrew.rs` | partial |
 | Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | `Features::multi_yard_builds` (switch only); `sta_sim/src/production` | partial |
 | Construction rig: deploy → weld → reveal | FO | `Features::construction_rigs` (switch only) | partial |

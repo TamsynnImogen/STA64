@@ -802,6 +802,7 @@ struct Resume<'w, 's> {
     clock: Option<ResMut<'w, crate::clock::AnimClock>>,
     active: Option<Res<'w, ActiveMatch>>,
     scene: Option<Res<'w, crate::frontend::scene::MenuScene>>,
+    mining: MessageWriter<'w, crate::render::mining::MiningRestore>,
 }
 
 /// The build has put the match's link up: the prepared game replaces what it was built with.
@@ -826,6 +827,7 @@ fn finish_pending_load(
     }
     commands.remove_resource::<PendingLoad>();
     let Some(p) = pending.prepared.lock().ok().and_then(|mut g| g.take()) else { return };
+    r.mining.write(crate::render::mining::MiningRestore(p.sim.active_mining_effects()));
     link.restore(Restored { sim: p.sim, replay: p.replay, controllers: p.controllers, in_flight: p.in_flight.commands, next_seq: p.in_flight.next_seq });
     if let Some(handle) = p.mission {
         commands.insert_resource(handle.removals());
@@ -863,6 +865,7 @@ impl Plugin for SavePlugin {
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
+            .add_message::<crate::render::mining::MiningRestore>()
             .add_message::<Notice>()
             .add_message::<LeaveMatch>()
             .add_message::<StartGame>()
