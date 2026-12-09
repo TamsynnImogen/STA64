@@ -289,7 +289,7 @@ impl ContentDb {
         }
         // The skirmish tree: `tech1`, from the top-most layer that has one.
         // A map may name another (CON-07/UI); `with_tech_tree` swaps it.
-        match TechTree::from_vfs(vfs, DEFAULT_TECH_TREE) {
+        match TechTree::from_vfs_for_profile(vfs, DEFAULT_TECH_TREE, profile) {
             Ok(Some((tree, w))) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 warnings.extend(w);
                 Ok((db.with_tech_tree(tree), warnings))
@@ -538,7 +538,7 @@ impl ContentDb {
         if stem.is_empty() || stem == "none" || self.tech.as_ref().is_some_and(|t| file_stem(&t.name) == stem) {
             return (None, Vec::new());
         }
-        match TechTree::from_vfs(vfs, &stem) {
+        match TechTree::from_vfs_for_profile(vfs, &stem, self.profile) {
             Ok(Some((tree, w))) if !tree.is_empty() || (self.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 (Some(self.clone().with_tech_tree(tree)), w)
             }

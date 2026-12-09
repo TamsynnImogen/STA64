@@ -7,7 +7,8 @@
 //!   line, `<odf> <N> <prerequisite odf>x N`. `0` means buildable from the
 //!   start, `N > 0` needs all `N` listed ODFs to exist, `-1` and `-2` withhold
 //!   the item (mission techtrees use `-1`); see [`TechEntry::dependency_build_possible`]. `#include other.tt` pulls in a base
-//!   file; a file's own entries override what it includes. `//` and `/* */`
+//!   file. Stock and native text trees keep the last entry. Fleet Operations
+//!   4 retains repeated requirement groups as alternatives. `//` and `/* */`
 //!   are comments.
 //! - `.xml` (Fleet Operations): `<object ODF="x.odf">` with `<requirement>`
 //!   children, and `<capacitylist>` tables.
@@ -46,7 +47,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{ContentDb, ContentError, Warning};
+use crate::{ContentDb, ContentError, Profile, Warning};
 
 mod custom_eval;
 pub(crate) mod module_technology;
@@ -314,7 +315,7 @@ impl TechTree {
     /// finds nothing and is dropped. [`load_layered`](TechTree::load_layered)
     /// is the layered form, where a loop is an error.
     pub fn load(name: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> (TechTree, Vec<Warning>) {
-        let (tree, warnings, _) = Self::load_inner(name, &mut |n, v| if v == 0 { load(n) } else { None });
+        let (tree, warnings, _) = Self::load_inner(name, &mut |n, v| if v == 0 { load(n) } else { None }, false);
         (tree, warnings)
     }
 
@@ -324,21 +325,23 @@ impl TechTree {
     /// inherits the copy below it, as ODFs do. Include cycles and malformed
     /// XML are errors.
     pub fn load_layered(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> Result<(TechTree, Vec<Warning>), String> {
-        match Self::load_inner(name, load) {
+        match Self::load_inner(name, load, false) {
             (_, _, Some(ContentError::IncludeCycle(chain))) => Err(chain),
             (_, _, Some(error)) => Err(error.to_string()),
             (tree, warnings, None) => Ok((tree, warnings)),
         }
     }
 
-    fn load_inner(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> (TechTree, Vec<Warning>, Option<ContentError>) {
+    fn load_inner(
+        name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>, merge_text_groups: bool,
+    ) -> (TechTree, Vec<Warning>, Option<ContentError>) {
         let mut tree = TechTree { name: name.to_owned(), ..Default::default() };
         let mut warnings = Vec::new();
         let mut failure = None;
         match load(name, 0) {
             Some(text) => {
                 let mut stack = vec![(tech_file_key(name), 0)];
-                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut failure);
+                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut failure, merge_text_groups);
             }
             None => warnings.push(Warning::new(name, "not found")),
         }
@@ -383,6 +386,12 @@ impl TechTree {
     /// and an include cycle or malformed XML refuses the whole tree. `None`
     /// means no such tree is mounted.
     pub fn from_vfs(vfs: &sta_vfs::Vfs, stem: &str) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
+        Self::from_vfs_for_profile(vfs, stem, Profile::detect(vfs))
+    }
+
+    pub(crate) fn from_vfs_for_profile(
+        vfs: &sta_vfs::Vfs, stem: &str, profile: Profile,
+    ) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
         let Some(path) = Self::find(vfs, stem) else { return Ok(None) };
         let (dir, name) = match path.rsplit_once('/') {
             Some((d, n)) => (format!("{d}/"), n.to_owned()),
@@ -400,7 +409,7 @@ impl TechTree {
             }
             None
         };
-        let (tree, warnings, failure) = Self::load_inner(&name, &mut load);
+        let (tree, warnings, failure) = Self::load_inner(&name, &mut load, profile == Profile::FleetOps4);
         match failure {
             Some(error) => Err(error),
             None => Ok(Some((tree, warnings))),
@@ -820,6 +829,7 @@ fn apply_tt(
     stack: &mut Vec<(String, usize)>,
     warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
+    merge_text_groups: bool,
 ) {
     tree.files.push(name.to_owned());
     let text = strip_comments(text);
@@ -835,7 +845,7 @@ fn apply_tt(
             if let Some(inc) = rest.strip_prefix("include") {
                 let inc = inc.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
                 let target = if tech_file_key(inc) == own_key { version + 1 } else { 0 };
-                apply_include(name, inc, target, load, tree, stack, warnings, failure);
+                apply_include(name, inc, target, load, tree, stack, warnings, failure, merge_text_groups);
             }
             // Any other `#` line is a comment.
             continue;
@@ -857,10 +867,10 @@ fn apply_tt(
         if n <= 0 && !deps.is_empty() {
             warnings.push(Warning::new(name, format!("{key}: lists prerequisites but says {n}")));
         }
-        if !own.insert(key.clone()) {
+        if !merge_text_groups && !own.insert(key.clone()) {
             warnings.push(Warning::new(name, format!("{key}: listed twice, the later line wins")));
         }
-        let requirements = if n > 0 && !deps.is_empty() {
+        let mut requirements = if n > 0 && !deps.is_empty() {
             vec![Requirement {
                 conditions: deps.into_iter().map(|odf| Condition::Have { odf, must_not: false }).collect(),
                 ..Default::default()
@@ -869,6 +879,14 @@ fn apply_tt(
             Vec::new()
         };
         tree.sources.insert(key.clone(), TtSource { file: name.to_owned(), version, line: line_no + 1 });
+        if merge_text_groups && let Some(previous) = tree.entries.get_mut(&key) {
+            // Fleet Ops 4 keeps earlier alternatives when a later row adds a
+            // group. Retain STA64's existing withholding flags.
+            previous.withheld = n < 0;
+            previous.dependency_build_possible = n != -1;
+            previous.requirements.append(&mut requirements);
+            continue;
+        }
         tree.entries.insert(
             key.clone(),
             TechEntry { odf: key, withheld: n < 0, dependency_build_possible: n != -1, requirements, custom_eval: None },
@@ -885,12 +903,13 @@ fn apply_file(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
+    merge_text_groups: bool,
 ) {
     if name.to_ascii_lowercase().ends_with(".xml") {
         tree.files.push(name.to_owned());
-        parse_xml(name, version, text, load, tree, stack, warnings, failure);
+        parse_xml(name, version, text, load, tree, stack, warnings, failure, merge_text_groups);
     } else {
-        apply_tt(name, version, text, load, tree, stack, warnings, failure);
+        apply_tt(name, version, text, load, tree, stack, warnings, failure, merge_text_groups);
     }
 }
 
@@ -899,6 +918,7 @@ fn apply_include(
     from: &str, name: &str, version: usize, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
+    merge_text_groups: bool,
 ) {
     let key = tech_file_key(name);
     if stack.contains(&(key.clone(), version)) {
@@ -909,7 +929,7 @@ fn apply_include(
     }
     if let Some(text) = load(name, version) {
         stack.push((key, version));
-        apply_file(name, version, &text, load, tree, stack, warnings, failure);
+        apply_file(name, version, &text, load, tree, stack, warnings, failure, merge_text_groups);
         stack.pop();
     } else if version == 0 {
         warnings.push(Warning::new(from, format!("include not found: {name}")));
@@ -1151,6 +1171,7 @@ fn parse_xml(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
+    merge_text_groups: bool,
 ) {
     let root = match parse_document(text) {
         Ok(r) => r,
@@ -1177,10 +1198,10 @@ fn parse_xml(
             "include" => {
                 if let Some(file) = child.attr("File").map(str::trim).filter(|file| !file.is_empty()) {
                     let target = if tech_file_key(file) == tech_file_key(name) { version + 1 } else { 0 };
-                    apply_include(name, file, target, load, tree, stack, warnings, failure);
+                    apply_include(name, file, target, load, tree, stack, warnings, failure, merge_text_groups);
                 }
             }
-            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, failure),
+            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, failure, merge_text_groups),
             other => warnings.push(Warning::new(name, format!("unknown element <{other}>"))),
         }
     }
