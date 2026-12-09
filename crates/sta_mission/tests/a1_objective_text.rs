@@ -77,9 +77,9 @@ fn referenced(missions: &Path) -> BTreeSet<String> {
 }
 
 #[test]
-fn every_objective_text_a_converted_a1_mission_issues_resolves() {
+fn every_objective_text_a_converted_a1_mission_issues_resolves_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     let conv = support::convert(Path::new(&install), "a1-objective-text", &[], false);

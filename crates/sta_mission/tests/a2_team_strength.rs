@@ -1,21 +1,14 @@
 //! LUA-38: the engine's team strength variables on a tiny converted-shaped mission.
 //!
-//! The mission text wraps the converter's real prelude and engine (`tools/dsl_to_lua.py`), with the
+//! The mission text wraps the prelude and engine emitted by the Rust converter, with the
 //! variables bound as the converted Armada II missions bind them and rules shaped as the stock AI
 //! plan switches are (a strength comparison against 2.0, a flag per plan, one load per switch).
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use sta_mission::api::{MissionConfig, PlayerNumbering};
 use sta_mission::runtime::MissionRuntime;
+use sta_mission_convert::prelude::{ENGINE, PRELUDE};
 use sta_sim::setup::Controller;
 use sta_sim::view::{UnitFlags, UnitView, WorldView};
-
-const CONVERTER: &str = include_str!("../../../tools/dsl_to_lua.py");
-
-fn block(name: &str) -> &'static str {
-    let start = CONVERTER.find(&format!("{name} = r\"\"\"")).expect("block") + name.len() + 7;
-    let end = CONVERTER[start..].find("\"\"\"").expect("end of block");
-    &CONVERTER[start..start + end]
-}
 
 fn mission() -> String {
     mission_of("")
@@ -67,7 +60,7 @@ Mission.rules[#Mission.rules + 1] = { name = 'TimeGatedRule', action = 'gated', 
     when = function(S, O) return Mission.time ~= nil and Mission.time > 60.0 end }
 "#;
     let head = head.replace("{game}", game);
-    format!("{head}{}\n{body}\n{}\n", block("PRELUDE"), block("ENGINE"))
+    format!("{head}{PRELUDE}\n{body}\n{ENGINE}\n")
 }
 
 fn unit(id: u32, owner: PlayerId, now: i32, max: i32, dying: bool) -> UnitView {

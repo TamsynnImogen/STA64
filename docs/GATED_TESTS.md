@@ -61,6 +61,10 @@ until they are renamed (a follow-up), and an `#[ignore]`d gated test is never ru
 A test that needs an install writes `SKIP: ...` and returns when it cannot run, never `unwrap`s a missing mod or
 file, and has `install` in its name so the runner finds it.
 
+For Armada I and II, the converted-campaign checks use the Rust converter and report a skip
+when their respective mount is missing. The authored mission-runtime tests for AI team strength
+and terminating actions also use the Lua emitted by the Rust converter.
+
 ## Armada I full-match plans
 
 The Armada I campaign regression discovers its mission maps by position in the first story campaign.
