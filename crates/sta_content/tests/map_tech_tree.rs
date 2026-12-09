@@ -25,6 +25,8 @@ fn mount(name: &str) -> (Tmp, Vfs) {
     w("Data/techtree/tech1.tt", "yard.odf 0\nship.odf 1 yard.odf\nbig.odf 1 yard.odf\n");
     w("Data/techtree/small.tt", "#include tech1.tt\nbig.odf -1\n");
     w("Data/techtree/empty.tt", "// nothing\n");
+    w("Data/techtree/broken.xml", "<techtree><object ODF='ship'></techtree>");
+    w("Data/techtree/partial.xml", "<techtree><object ODF='ship'/><include File='broken.xml'/></techtree>");
     w("Data/Mods/M/info.ini", "[mod]\n");
     let vfs = Vfs::mount_install(&d, Some("M")).unwrap();
     (Tmp(d), vfs)
@@ -78,6 +80,20 @@ fn a_tree_the_install_lacks_or_without_entries_keeps_the_default_and_warns() {
         assert!(new.is_none(), "{name}");
         assert_eq!(&digest, base(&vfs).digest(), "{name}");
     }
+}
+
+#[test]
+fn a_malformed_mounted_tree_cannot_publish_partial_build_permissions() {
+    let (_tmp, vfs) = mount("broken");
+    let error = TechTree::from_vfs(&vfs, "partial").unwrap_err().to_string();
+    assert!(error.contains("broken.xml") && error.contains("malformed xml"), "{error}");
+
+    let db = base(&vfs);
+    let (overridden, warnings) = db.with_map_tech_tree(&vfs, "partial.xml");
+    assert!(overridden.is_none());
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("current tree stays"), "{warnings:?}");
+    assert!(db.tech_tree().unwrap().entry("big").is_some());
 }
 
 /// A mission game's content is rebuilt from the same map name, so its digest is the live game's;

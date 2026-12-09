@@ -289,23 +289,26 @@ impl ContentDb {
         }
         // The skirmish tree: `tech1`, from the top-most layer that has one.
         // A map may name another (CON-07/UI); `with_tech_tree` swaps it.
-        match TechTree::from_vfs(vfs, DEFAULT_TECH_TREE)? {
-            // Load what parses; the warnings (mostly duplicate entries in
-            // Fleet Operations' files) are the caller's to show.
-            Some((tree, w)) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
+        match TechTree::from_vfs(vfs, DEFAULT_TECH_TREE) {
+            Ok(Some((tree, w))) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 warnings.extend(w);
                 Ok((db.with_tech_tree(tree), warnings))
             }
-            // Unreadable or empty: no gating rather than gating everything.
-            Some((_, w)) => {
+            Ok(Some((_, w))) => {
                 warnings.extend(w);
                 warnings.push(Warning::new(DEFAULT_TECH_TREE, "tech tree has no entries; building is not gated"));
                 Ok((db, warnings))
             }
-            None => {
+            Ok(None) => {
                 warnings.push(Warning::new(DEFAULT_TECH_TREE, "no tech tree found; building is not gated"));
                 Ok((db, warnings))
             }
+            Err(crate::ContentError::MalformedTechTree(warning)) => {
+                warnings.push(warning);
+                warnings.push(Warning::new(DEFAULT_TECH_TREE, "tech tree is malformed; building is not gated"));
+                Ok((db, warnings))
+            }
+            Err(error) => Err(error),
         }
     }
 

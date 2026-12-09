@@ -46,7 +46,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{ContentDb, Warning};
+use crate::{ContentDb, ContentError, Warning};
 
 mod custom_eval;
 pub(crate) mod module_technology;
@@ -321,28 +321,29 @@ impl TechTree {
     /// Load over layered files (D11). `load(name, version)` returns the
     /// `version`-th copy of `name` counting down from the highest-priority
     /// layer (0 = the copy normally seen). A file including its own name
-    /// inherits the copy below it, as ODFs do; includes of other names that
-    /// lead back to a file being read are an error naming the chain.
+    /// inherits the copy below it, as ODFs do. Include cycles and malformed
+    /// XML are errors.
     pub fn load_layered(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> Result<(TechTree, Vec<Warning>), String> {
         match Self::load_inner(name, load) {
-            (_, _, Some(cycle)) => Err(cycle),
+            (_, _, Some(ContentError::IncludeCycle(chain))) => Err(chain),
+            (_, _, Some(error)) => Err(error.to_string()),
             (tree, warnings, None) => Ok((tree, warnings)),
         }
     }
 
-    fn load_inner(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> (TechTree, Vec<Warning>, Option<String>) {
+    fn load_inner(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> (TechTree, Vec<Warning>, Option<ContentError>) {
         let mut tree = TechTree { name: name.to_owned(), ..Default::default() };
         let mut warnings = Vec::new();
-        let mut cycle = None;
+        let mut failure = None;
         match load(name, 0) {
             Some(text) => {
                 let mut stack = vec![(tech_file_key(name), 0)];
-                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut cycle);
+                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut failure);
             }
             None => warnings.push(Warning::new(name, "not found")),
         }
         tree.finish(&mut warnings);
-        (tree, warnings, cycle)
+        (tree, warnings, failure)
     }
 
     /// The file, layer copy and line that set `odf`'s entry.
@@ -379,7 +380,8 @@ impl TechTree {
     /// Load the tree [`find`](TechTree::find) names. Includes resolve beside
     /// the including file, then under `techtree/`, then by bare name; a file
     /// that includes its own name inherits the copy in the layer below (D11),
-    /// and a true include cycle is an error. `None` when no such tree is mounted.
+    /// and an include cycle or malformed XML refuses the whole tree. `None`
+    /// means no such tree is mounted.
     pub fn from_vfs(vfs: &sta_vfs::Vfs, stem: &str) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
         let Some(path) = Self::find(vfs, stem) else { return Ok(None) };
         let (dir, name) = match path.rsplit_once('/') {
@@ -398,7 +400,11 @@ impl TechTree {
             }
             None
         };
-        TechTree::load_layered(&name, &mut load).map(Some).map_err(crate::ContentError::IncludeCycle)
+        let (tree, warnings, failure) = Self::load_inner(&name, &mut load);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(Some((tree, warnings))),
+        }
     }
 
     /// Parse one `.tt` or `.xml` text with no includes available.
@@ -813,7 +819,7 @@ fn apply_tt(
     tree: &mut TechTree,
     stack: &mut Vec<(String, usize)>,
     warnings: &mut Vec<Warning>,
-    cycle: &mut Option<String>,
+    failure: &mut Option<ContentError>,
 ) {
     tree.files.push(name.to_owned());
     let text = strip_comments(text);
@@ -829,7 +835,7 @@ fn apply_tt(
             if let Some(inc) = rest.strip_prefix("include") {
                 let inc = inc.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
                 let target = if tech_file_key(inc) == own_key { version + 1 } else { 0 };
-                apply_include(name, inc, target, load, tree, stack, warnings, cycle);
+                apply_include(name, inc, target, load, tree, stack, warnings, failure);
             }
             // Any other `#` line is a comment.
             continue;
@@ -878,13 +884,13 @@ fn tech_file_key(name: &str) -> String {
 fn apply_file(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
-    cycle: &mut Option<String>,
+    failure: &mut Option<ContentError>,
 ) {
     if name.to_ascii_lowercase().ends_with(".xml") {
         tree.files.push(name.to_owned());
-        parse_xml(name, version, text, load, tree, stack, warnings, cycle);
+        parse_xml(name, version, text, load, tree, stack, warnings, failure);
     } else {
-        apply_tt(name, version, text, load, tree, stack, warnings, cycle);
+        apply_tt(name, version, text, load, tree, stack, warnings, failure);
     }
 }
 
@@ -892,18 +898,18 @@ fn apply_file(
 fn apply_include(
     from: &str, name: &str, version: usize, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
-    cycle: &mut Option<String>,
+    failure: &mut Option<ContentError>,
 ) {
     let key = tech_file_key(name);
     if stack.contains(&(key.clone(), version)) {
         let chain = stack.iter().map(|(name, _)| name.as_str()).chain([key.as_str()]).collect::<Vec<_>>().join(" -> ");
         warnings.push(Warning::new(from, format!("include loop: {chain}")));
-        cycle.get_or_insert(chain);
+        failure.get_or_insert(ContentError::IncludeCycle(chain));
         return;
     }
     if let Some(text) = load(name, version) {
         stack.push((key, version));
-        apply_file(name, version, &text, load, tree, stack, warnings, cycle);
+        apply_file(name, version, &text, load, tree, stack, warnings, failure);
         stack.pop();
     } else if version == 0 {
         warnings.push(Warning::new(from, format!("include not found: {name}")));
@@ -1144,17 +1150,21 @@ fn parse_document(text: &str) -> XmlResult<Node> {
 fn parse_xml(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
-    cycle: &mut Option<String>,
+    failure: &mut Option<ContentError>,
 ) {
     let root = match parse_document(text) {
         Ok(r) => r,
         Err(e) => {
-            warnings.push(Warning::new(name, format!("malformed xml: {e}")));
+            let warning = Warning::new(name, format!("malformed xml: {e}"));
+            failure.get_or_insert_with(|| ContentError::MalformedTechTree(warning.clone()));
+            warnings.push(warning);
             return;
         }
     };
     if root.name != "techtree" {
-        warnings.push(Warning::new(name, format!("root element is <{}>, not <techtree>", root.name)));
+        let warning = Warning::new(name, format!("root element is <{}>, not <techtree>", root.name));
+        failure.get_or_insert_with(|| ContentError::MalformedTechTree(warning.clone()));
+        warnings.push(warning);
         return;
     }
     for child in &root.children {
@@ -1167,10 +1177,10 @@ fn parse_xml(
             "include" => {
                 if let Some(file) = child.attr("File").map(str::trim).filter(|file| !file.is_empty()) {
                     let target = if tech_file_key(file) == tech_file_key(name) { version + 1 } else { 0 };
-                    apply_include(name, file, target, load, tree, stack, warnings, cycle);
+                    apply_include(name, file, target, load, tree, stack, warnings, failure);
                 }
             }
-            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, cycle),
+            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, failure),
             other => warnings.push(Warning::new(name, format!("unknown element <{other}>"))),
         }
     }
