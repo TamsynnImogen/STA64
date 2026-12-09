@@ -4,6 +4,8 @@
 
 # First game (Armada I)
 STA64_TEST_A1_INSTALL=/path/to/armada-1
+# Optional private plans for the first story campaign full-match tests.
+# STA64_TEST_A1_PLAYTHROUGH_PLANS=/path/to/private-playthrough-plans
 # Stock second game (Armada II, no mods)
 STA64_TEST_A2_STOCK_INSTALL=/path/to/armada-2-stock
 # The mod family (Roots lineage) and, optionally, the mod to activate

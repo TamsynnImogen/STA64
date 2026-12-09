@@ -16,7 +16,7 @@ SKIP: set STA64_TEST_ROOTS_INSTALL (needs a mod-family (Roots) install)
 
 | Kind | Variable | Also |
 | --- | --- | --- |
-| First game (Armada I) | `STA64_TEST_A1_INSTALL` | |
+| First game (Armada I) | `STA64_TEST_A1_INSTALL` | `STA64_TEST_A1_PLAYTHROUGH_PLANS` optionally points to the private plans |
 | Stock second game (Armada II, no mods) | `STA64_TEST_A2_STOCK_INSTALL` | |
 | Mod family (Roots lineage) | `STA64_TEST_ROOTS_INSTALL` | `STA64_TEST_ROOTS_MOD` names the mod to activate |
 | Fleet Operations 3.2.7 | `STA64_TEST_FO327_INSTALL` | |
@@ -60,3 +60,20 @@ until they are renamed (a follow-up), and an `#[ignore]`d gated test is never ru
 
 A test that needs an install writes `SKIP: ...` and returns when it cannot run, never `unwrap`s a missing mod or
 file, and has `install` in its name so the runner finds it.
+
+## Armada I full-match plans
+
+The Armada I campaign regression discovers its mission maps by position in the first story campaign.
+The full-match tests use three plans in the private research workspace. Name them `first-story-win.lua`,
+`first-story-loss.lua` and `second-story-win.lua`, and point `STA64_TEST_A1_PLAYTHROUGH_PLANS` at that directory.
+For the second mission, the plan records moving enemy units via `note("acted " .. id)`. The test gets the
+reinforcement roster from spawn events. Both plans and logs can contain installation-specific data. Keep them
+outside the source tree and release archives.
+
+```sh
+tools/agent-cargo test -p sta_mission --test playthrough_installed
+```
+
+Set the variables in the table for a direct run, or put them in the local config and use `tools/run-gated --group
+first-game`. The full-match tests report a skip when the private plan directory is unset. The mounted technology
+tree test only needs the Armada I install.

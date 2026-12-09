@@ -30,7 +30,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(dirname "$here")"
 local_file="${STA64_GATED_FILE:-$here/gated.local}"
 
-# group  variables (the root first, then the mod's)
+# Group variables (the install root and an optional fixture or mod).
 groups=(first-game stock-second mod-family fo327 dominion-war evolution)
 roots_of() {
   case "$1" in
@@ -42,8 +42,9 @@ roots_of() {
     evolution) echo STA64_TEST_EVOLUTION_INSTALL ;;
   esac
 }
-mod_of() {
+extra_of() {
   case "$1" in
+    first-game) echo STA64_TEST_A1_PLAYTHROUGH_PLANS ;;
     mod-family) echo STA64_TEST_ROOTS_MOD ;;
   esac
 }
@@ -133,9 +134,9 @@ for g in "${selected[@]}"; do
   # (and the old general) variables must not leak in: every exported STA64_TEST_* and STA64_GPU_* variable is unset
   # for the run, and this group's are set in the forced form.
   config=(--config "env.$var.value=\"$path\"" --config "env.$var.force=true")
-  modvar="$(mod_of "$g")"
-  if [ -n "$modvar" ] && [ -n "${val[$modvar]:-}" ]; then
-    config+=(--config "env.$modvar.value=\"${val[$modvar]}\"" --config "env.$modvar.force=true")
+  extra="$(extra_of "$g")"
+  if [ -n "$extra" ] && [ -n "${val[$extra]:-}" ]; then
+    config+=(--config "env.$extra.value=\"${val[$extra]}\"" --config "env.$extra.force=true")
   fi
   if [ $gpu -eq 1 ]; then
     config+=(--config 'env.STA64_GPU_TESTS.value="1"' --config 'env.STA64_GPU_TESTS.force=true')
