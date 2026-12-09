@@ -89,6 +89,7 @@ pub struct WeaponFx {
     recipe: Recipe,
     look: Look,
     seed: f32,
+    native_mount: Option<u8>,
     /// The target (a unit) has gone: the beam is falling off from there.
     target_lost: bool,
     sustained_slot: Option<u8>,
@@ -253,7 +254,9 @@ pub(crate) fn spawn_fx(
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.
-                let Some(from) = point(&link, *shooter, alpha).map(|p| p + shifted(&offsets, *shooter)) else { continue };
+                let native_muzzle = stock.native_muzzle(&link, *shooter, *hardpoint);
+                let from = native_muzzle.or_else(|| point(&link, *shooter, alpha));
+                let Some(from) = from.map(|p| p + shifted(&offsets, *shooter)) else { continue };
                 // A target the shot has just killed is gone from this tick's view: its last place
                 // is in the one before, so the killing beam still reaches it.
                 let to = target_point(&link, &offsets, target, alpha)
@@ -304,6 +307,7 @@ pub(crate) fn spawn_fx(
                     recipe: recipe.clone(),
                     look,
                     seed,
+                    native_mount: native_muzzle.map(|_| *hardpoint),
                     target_lost: false,
                     sustained_slot,
                     hidden_shooter: !matches!(kind, FxKind::Impact) && !stock.client_draws(*shooter),
@@ -370,7 +374,7 @@ fn envelope(age: f32, life: f32, fade_in: f32) -> f32 {
 
 #[allow(clippy::type_complexity)]
 pub(super) fn update_fx(
-    fog: Option<Res<crate::render::fog::FogState>>,
+    stock: super::stock_shots::StockShots,
     mut cmds: Commands,
     offsets: Option<Res<super::super::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
@@ -409,6 +413,7 @@ pub(super) fn update_fx(
         }
         let k = (age / fx.life).clamp(0.0, 1.0);
         if let Some(p) = shooter_at {
+            let p = fx.native_mount.and_then(|slot| stock.native_muzzle(&link, fx.shooter, slot)).unwrap_or(p);
             fx.from = p + shifted(&offsets, fx.shooter);
         }
         if let Some(p) = target_point(&link, &offsets, &fx.target, alpha) {
@@ -474,7 +479,7 @@ pub(super) fn update_fx(
         // not seen. A shot of a shooter the client does not draw is shown only while it is over ground in sight.
         if fx.hidden_shooter || fx.hidden_target {
             let head = if fx.hidden_target { fx.to } else if fx.kind == FxKind::Projectile { fx.start.lerp(fx.to, k) } else { fx.from };
-            if !fog.as_deref().is_none_or(|f| f.grid.visible_at(head.x, -head.z)) {
+            if !stock.ground_in_sight(head) {
                 a.0 = 0.0;
             }
         }
@@ -773,6 +778,48 @@ mod tests {
         let last = alone.iter().rposition(|r| r.0 == 2).unwrap();
         // Fired at tick 45 for 15 ticks: gone by about tick 60.
         assert!((57..=61).contains(&last), "last drawn at frame {last}");
+    }
+
+    #[test]
+    fn a_native_beam_stays_on_its_simulation_muzzle() {
+        use sta_content::{ContentDb, UnitDef, native_muzzle::Muzzle};
+
+        let mut shooter = UnitDef::new("authored_shooter", "craft");
+        shooter.native_muzzles.push(Muzzle {
+            slot: 0,
+            at: sta_core::Vec3::from_f32([5.0, 7.0, 9.0]),
+            parents: Vec::new(),
+        });
+        let fake = sta_content::fake::db();
+        let beam = fake.weapon(fake.key("fx_beam").unwrap()).unwrap().clone();
+        let db = ContentDb::builder().unit(shooter).unit(UnitDef::new("authored_target", "craft"))
+            .weapon(beam).build().unwrap();
+        let beam = db.key("fx_beam").unwrap().0;
+        let timeline = format!(
+            "{{ units: [
+                {{ id: 1, def: \"authored_shooter\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                {{ id: 2, def: \"authored_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 600 }} }}] }},
+            ], events: [{{ at: 45, event: {{ Fired: {{ shooter: 1, weapon: {beam}, hardpoint: 0, target: {{ Entity: 2 }} }} }} }}] }}"
+        );
+        let source = ScriptedSource::from_json5(&timeline, &db).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+            .add_plugins(SimLinkPlugin)
+            .insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
+            .add_plugins(WeaponFxPlugin);
+        configure_sets(&mut app);
+        let mut beams_seen = 0;
+        for _ in 0..70 {
+            app.update();
+            let mut query = app.world_mut().query::<&WeaponFx>();
+            for fx in query.iter(app.world()).filter(|fx| fx.kind == FxKind::Beam) {
+                assert_eq!(fx.origin(), Vec3::new(5.0, 7.0, -9.0));
+                beams_seen += 1;
+            }
+        }
+        assert!(beams_seen > 1);
     }
 
     #[test]

@@ -110,6 +110,8 @@ pub enum FlareKind {
 pub enum Anchor {
     /// The owner's hardpoint node (its model's node entity, where the model has it; else the owner's centre).
     Node(Option<Entity>),
+    /// A native pivot posed by the simulation.
+    NativeMount(u8),
     /// A point in the object's frame (its position and heading).
     Frame(Vec3),
 }
@@ -226,6 +228,7 @@ pub(super) fn update_flares(
         // Its object gone, or its life run out: it ends, and its slot is free again.
         let place = match f.anchor {
             Anchor::Node(node) => point(&link, f.object, alpha).map(|p| p + shifted(&offsets, f.object) + node.and_then(|n| ctx.node_offset(f.object, n)).unwrap_or(Vec3::ZERO)),
+            Anchor::NativeMount(slot) => ctx.native_muzzle(&link, f.object, slot).map(|at| at + shifted(&offsets, f.object)),
             Anchor::Frame(local) => unit_frame(&link, f.object, alpha, &offsets).map(|(c, h)| c + frame_rotation(h) * local),
         };
         let Some(at) = place.filter(|_| now - f.born < f64::from(f.life)) else {

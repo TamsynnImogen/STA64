@@ -1477,7 +1477,10 @@ impl Weapons {
                     if w.kind == WeaponKind::Projectile {
                         self.next_shot += 1;
                         let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
-                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick);
+                        let pose = turret.and_then(|mount| self.turret_angles.get(&(u.id, mount.slot)).copied());
+                        let muzzle = super::muzzle::native(def, i, u.pos, u.heading, pose)
+                            .map(|at| (at, turret.is_some()));
+                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick, muzzle);
                         self.shots.push(Shot {
                             id: self.next_shot,
                             shooter: u.id,

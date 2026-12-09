@@ -403,6 +403,7 @@ pub struct StockShot {
     /// The firing hardpoint's node, and the target hardpoint chosen at fire, as entities of the posed
     /// models (found once, at fire; none where the model lacks the node).
     node: Option<Entity>,
+    native_mount: Option<u8>,
     target_node: Option<Entity>,
     a1_attachment: Option<(sta_sim::view::BeamAttachment, Tick)>,
     /// Where it left, and the speed per tick (projectiles).
@@ -641,6 +642,12 @@ impl StockShots<'_, '_> {
         Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint })
     }
 
+    pub(super) fn native_muzzle(&self, link: &SimLink, shooter: EntityId, slot: u8) -> Option<Vec3> {
+        let content = self.content.as_deref()?;
+        sta_sim::combat::muzzle::in_view(&content.0, link.real_curr(), shooter, slot)
+            .map(|at| to_bevy(at.to_f32()))
+    }
+
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
     /// draws what it draws today.
     #[allow(clippy::too_many_arguments)]
@@ -685,7 +692,11 @@ impl StockShots<'_, '_> {
         let muzzle_node = cannon_muzzle.or_else(|| content.0.unit(shooter_view.def)
             .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint)));
         let (node, offset) = muzzle_node.map_or((None, Vec3::ZERO), |(node, offset)| (Some(node), offset));
-        let muzzle = from + a1_attachment.map_or(offset, |(at, _)| beam_offset(at.muzzle, link, shooter, alpha));
+        let native_muzzle = self.native_muzzle(link, shooter, hardpoint);
+        let muzzle = native_muzzle.map_or_else(
+            || from + a1_attachment.map_or(offset, |(at, _)| beam_offset(at.muzzle, link, shooter, alpha)),
+            |at| at + shifted(offsets, shooter),
+        );
         let seed = shot_seed(shooter, weapon, clock.tick());
         let target_node = match target {
             Target::Entity(id) if a1_attachment.is_none() => link
@@ -740,6 +751,7 @@ impl StockShots<'_, '_> {
             ignore_shield: def.base.ignore_shield.unwrap_or(false),
             miss,
             node,
+            native_mount: native_muzzle.map(|_| hardpoint),
             target_node,
             a1_attachment,
             muzzle,
@@ -881,7 +893,9 @@ pub(super) fn update_shots(
             } else {
                 s.node.and_then(|n| ctx.node_offset(s.shooter, n)).unwrap_or(Vec3::ZERO)
             };
-            shooter_at + shifted(&offsets, s.shooter) + muzzle
+            let at = s.native_mount.and_then(|slot| ctx.native_muzzle(&link, s.shooter, slot))
+                .unwrap_or(shooter_at + muzzle);
+            at + shifted(&offsets, s.shooter)
         } else {
             s.muzzle
         };
@@ -895,7 +909,7 @@ pub(super) fn update_shots(
                 colour: s.colour,
                 born: s.fired as f64,
                 life: spec.life,
-                anchor: Anchor::Node(s.node),
+                anchor: s.native_mount.map_or(Anchor::Node(s.node), Anchor::NativeMount),
                 at: start,
                 shown: true,
             };
@@ -1077,7 +1091,7 @@ pub(super) fn update_shots(
                     let spatial_flight = ctx.content.as_ref().is_some_and(|content| {
                         matches!(content.0.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
                     });
-                    let pos = if spatial_flight {
+                    let pos = if spatial_flight || s.native_mount.is_some() {
                         sim_at
                     } else {
                         let mut pos = sim_at + s.muzzle_offset * (1.0 - s.progress) + s.aim_offset * s.progress;

@@ -617,6 +617,8 @@ pub struct UnitDef {
     pub sensor: Fixed,
     pub hardpoints: Vec<Hardpoint>,
     pub turret_mounts: Vec<TurretMount>,
+    /// Native weapon origins resolved from the same glTF hierarchy used by the client.
+    pub native_muzzles: Vec<crate::native_muzzle::Muzzle>,
     /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
     pub mine_aim: Option<sta_core::Vec3>,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
@@ -984,6 +986,7 @@ impl UnitDef {
             sensor: Fixed::ZERO,
             hardpoints: Vec::new(),
             turret_mounts: Vec::new(),
+            native_muzzles: Vec::new(),
             mine_aim: None,
             torpedo_origins: Vec::new(),
             a1_beam_hardpoints: A1BeamHardpoints::default(),
