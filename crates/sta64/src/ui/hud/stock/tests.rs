@@ -1368,13 +1368,23 @@ fn move_shows_in_the_stock_palette_only_where_the_install_command_list_names_it(
     assert!(has_move(&with));
 }
 
+const _: () = assert!(OPENER_ORDERS < OPENER_BUILD && OPENER_BUILD < OPENER_FORMATIONS && OPENER_FORMATIONS < OPENER_AI);
+
 #[test]
-fn menu_openers_sit_in_fixed_cells_between_the_commands() {
-    let native = NativeCommands { groups: vec!["ai".into(), "orders".into(), "trade".into()], ..default() };
+fn menu_openers_sit_in_the_engines_fixed_cells() {
+    let native = NativeCommands { groups: vec!["ai".into(), "orders".into(), "trade".into(), "xyz".into()], ..default() };
     let key = |act: Act| menu_opener_key(&native, &act).unwrap();
-    let (orders, ai, formations, build, trade) =
-        (key(Act::OpenNativeMenu(1)), key(Act::OpenNativeMenu(0)), key(Act::OpenFormations), key(Act::OpenBuild), key(Act::OpenNativeMenu(2)));
-    assert!(orders < formations && formations < build && build < ai && ai < trade);
+    let index = |act: Act| {
+        let (row, col, _) = key(act);
+        row * PALETTE_WIDTH + col
+    };
+    assert_eq!(index(Act::OpenNativeMenu(1)), OPENER_ORDERS);
+    assert_eq!(index(Act::OpenNativeMenu(0)), OPENER_AI);
+    assert_eq!(index(Act::OpenFormations), OPENER_FORMATIONS);
+    assert_eq!(index(Act::OpenBuild), OPENER_BUILD);
+    // A trade menu shares the build opener's cell.
+    assert_eq!(index(Act::OpenNativeMenu(2)), OPENER_BUILD);
+    assert!(index(Act::OpenNativeMenu(3)) > OPENER_AI);
     assert!(menu_opener_key(&native, &Act::Stop).is_none());
 }
 

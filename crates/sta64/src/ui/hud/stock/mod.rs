@@ -335,8 +335,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     }
     // The stock palette is a grid: a command sits at the cell its `preferredPosition` names, a menu opener at a
     // fixed cell (`menu_opener_key`), and the special weapons follow in `buttonSlot` order. Empty cells are
-    // compacted away. INTERIM (measured: the stock Roots bars of a station and a ship, from stock play; the
-    // cell order of the openers is inferred from those two). The native command-type priority
+    // compacted away (read from the executable, static; reproduces the stock Roots station and ship bars). The native command-type priority
     // (`command_rank`) only breaks ties between commands that share a cell.
     buttons.sort_by_key(|b| {
         if let Some(slot) = special_button_slot(feed, &b.act) {
@@ -379,17 +378,38 @@ fn special_button_slot(feed: &HudFeed, act: &Act) -> Option<i64> {
     Some(model::selected_special_weapon(feed, *slot).and_then(|w| w.raw.i64("buttonSlot")).unwrap_or(i64::MAX))
 }
 
-/// Grid cell (row, column, tie) of a menu opener on the stock bar. INTERIM (measured from the stock Roots
-/// station and ship bars only; no key in the install's data gives these cells, the engine places its menu
-/// buttons itself): the orders menu sits in the second row, the formations menu and the build menu in the third,
-/// the AI menu and any other menu below them.
+/// Palette width the opener indices below are linear in (index = row * width + column). Read from data
+/// (the install's palette config key `paletteWidth`, 3 in the profiles that carry it) and from the executable, static.
+const PALETTE_WIDTH: i64 = 3;
+/// Linear palette index of the orders menu opener. Fixed in the engine's palette update; read from the executable, static.
+const OPENER_ORDERS: i64 = 5;
+/// Linear index shared by the build, research, evolve and trade openers (one applies per selection). Read from the executable, static.
+const OPENER_BUILD: i64 = 7;
+/// Linear index of the formations menu opener. Read from the executable, static.
+const OPENER_FORMATIONS: i64 = 8;
+/// Linear index of the AI menu opener. Read from the executable, static.
+const OPENER_AI: i64 = 9;
+/// Cell of a menu opener for a menu name the engine's table does not place; follows the AI opener (not measured).
+const OPENER_UNPLACED: i64 = OPENER_AI + 1;
+
+/// Grid cell (row, column, tie) of a menu opener on the stock bar: the engine binds each menu button to a fixed
+/// linear palette index and the active buttons are compacted in ascending index (read from the executable, static).
+/// No key in the install's data moves them. Back (index 19, 20) follows every command, as the bar pushes it last.
 fn menu_opener_key(native: &NativeCommands, act: &Act) -> Option<(i64, i64, i64)> {
+    let cell = |index: i64, tie: i64| Some((index / PALETTE_WIDTH, index % PALETTE_WIDTH, tie));
     match act {
-        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("orders")) => Some((1, 1, 0)),
-        Act::OpenNativeMenu(id) if native.menu_name(*id).is_some_and(|n| n.eq_ignore_ascii_case("ai")) => Some((3, 0, 0)),
-        Act::OpenNativeMenu(id) => Some((3, 1 + i64::from(*id), 0)),
-        Act::OpenFormations => Some((2, 1, 0)),
-        Act::OpenBuild => Some((2, 1, 1)),
+        Act::OpenNativeMenu(id) => {
+            let name = native.menu_name(*id).map(str::to_ascii_lowercase);
+            match name.as_deref() {
+                Some("orders") => cell(OPENER_ORDERS, 0),
+                Some("ai") => cell(OPENER_AI, 0),
+                Some("formations") => cell(OPENER_FORMATIONS, 0),
+                Some("build" | "research" | "evolve" | "trade") => cell(OPENER_BUILD, 0),
+                _ => cell(OPENER_UNPLACED, i64::from(*id)),
+            }
+        }
+        Act::OpenFormations => cell(OPENER_FORMATIONS, 0),
+        Act::OpenBuild => cell(OPENER_BUILD, 0),
         _ => None,
     }
 }
