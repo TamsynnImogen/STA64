@@ -69,9 +69,9 @@ fn reported_rules(conv: &support::Conversion, script: &str) -> usize {
 }
 
 #[test]
-fn the_first_converted_mission_runs_in_the_campaign_runner() {
+fn the_first_converted_mission_runs_in_the_campaign_runner_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
         return;
     };
     let (vfs, conv) = converted(&install, "legacy-runner");
@@ -118,9 +118,9 @@ fn the_first_converted_mission_runs_in_the_campaign_runner() {
 /// converted mission plays its intro, passes the audio message the next rule waits on and issues
 /// its first player objective (its main phase), within the ticks given.
 #[test]
-fn the_first_converted_mission_reaches_its_first_objective_headless() {
+fn the_first_converted_mission_reaches_its_first_objective_headless_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
         return;
     };
     let (vfs, conv) = converted(&install, "legacy-objective");
@@ -144,9 +144,9 @@ fn the_first_converted_mission_reaches_its_first_objective_headless() {
 /// Every mission the conversion wrote loads in the runtime and runs 300 ticks on an empty view
 /// without an error in the converted code.
 #[test]
-fn every_converted_a2_mission_loads_and_runs() {
+fn every_converted_a2_mission_loads_and_runs_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
         return;
     };
     let conv = support::convert(Path::new(&install), "legacy-all", &[], false);

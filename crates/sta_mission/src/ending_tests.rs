@@ -369,17 +369,10 @@ fn a_mission_that_ends_by_itself_has_a_baseline_and_an_unrelated_entry_is_not_cr
 
 // ---- the converter's own engine -----------------------------------------------------------
 
-const CONVERTER: &str = include_str!("../../../tools/dsl_to_lua.py");
-
-/// The text of the Python raw string `NAME = r"""..."""` in the converter.
-fn converter_block(name: &str) -> &'static str {
-    let start = CONVERTER.find(&format!("{name} = r\"\"\"")).expect("block") + name.len() + 7;
-    let end = CONVERTER[start..].find("\"\"\"").expect("end of block");
-    &CONVERTER[start..start + end]
-}
-
 /// A tiny mission in the converter's shape around its real prelude and engine text.
 fn converted_script() -> String {
+    use sta_mission_convert::prelude::{ENGINE, PRELUDE};
+
     format!(
         r#"Mission_ = {{
     name = 'tiny',
@@ -389,7 +382,7 @@ fn converted_script() -> String {
     conditionErrors = {{}}, engineVars = {{}}, engineWritten = {{}}, engineReads = {{}}, stepCount = 0, callFailed = false,
     problems = {{}}, problemOrder = {{}}, blocked = {{}}, invalid = {{}}, unresolved = {{}},
 }}
-{prelude}
+{PRELUDE}
 function M.ScriptExtendInterface(...)
     BindVar('p_ALWAYS_EVALUATE', 'dirty_int', NewVar('dirty_int', 'ALWAYS_EVALUATE'))
     do return 51 end
@@ -413,10 +406,8 @@ Mission.rules[#Mission.rules + 1] = {{
     when = function(S, O) return T(S.p_ALWAYS_EVALUATE) end,
 }}
 Objectives.objectives:add('Goal')
-{engine}
-"#,
-        prelude = converter_block("PRELUDE"),
-        engine = converter_block("ENGINE")
+{ENGINE}
+"#
     )
 }
 

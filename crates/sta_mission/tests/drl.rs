@@ -90,7 +90,7 @@ fn synthetic_scaffold_registers_rules_and_fires_actions() {
 fn installed_scaffolds_load_and_register_their_rules() {
     use sta_mission_convert::{Pe, disasm, drl};
     let Some(install) = ["STA64_TEST_A2_STOCK_INSTALL", "STA64_A2_INSTALL"].into_iter().find_map(|v| std::env::var(v).ok()) else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to an Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to an Armada II root");
         return;
     };
     let root = std::path::Path::new(&install);

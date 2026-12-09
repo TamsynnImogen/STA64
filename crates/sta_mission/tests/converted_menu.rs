@@ -67,9 +67,9 @@ fn blocked_until_converted(install: &Path, tag: &str) {
 }
 
 #[test]
-fn stock_a2_campaign_is_blocked_until_converted_then_startable() {
+fn stock_a2_campaign_is_blocked_until_converted_then_startable_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL to a stock Armada II root");
         return;
     };
     blocked_until_converted(Path::new(&install), "menu-a2");
@@ -79,7 +79,7 @@ fn stock_a2_campaign_is_blocked_until_converted_then_startable() {
 #[test]
 fn a1_install_converts_through_the_same_converter_and_lists() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     blocked_until_converted(Path::new(&install), "menu-a1");

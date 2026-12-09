@@ -50,9 +50,9 @@ fn coverage(run: &support::Run) -> Coverage {
 }
 
 #[test]
-fn a1_campaign_decode_coverage_does_not_regress() {
+fn a1_campaign_decode_coverage_does_not_regress_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     let (conv, cov) = convert(&install, None, "a1-coverage", false);
@@ -87,9 +87,9 @@ fn a1_campaign_decode_coverage_does_not_regress() {
 /// tolerates an install that has no such pair, and for one that has, at most one function per
 /// role that does not decode completely.
 #[test]
-fn unmapped_a1_dll_pairs_convert_only_on_request() {
+fn unmapped_a1_dll_pairs_convert_only_on_request_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     let (_, default) = convert(&install, None, "a1-mapped", false);
@@ -113,9 +113,9 @@ fn unmapped_a1_dll_pairs_convert_only_on_request() {
 }
 
 #[test]
-fn every_converted_a1_mission_loads_and_runs() {
+fn every_converted_a1_mission_loads_and_runs_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     let (conv, _) = convert(&install, None, "a1-load", false);
@@ -146,9 +146,9 @@ fn every_converted_a1_mission_loads_and_runs() {
 /// its human seat has a crew pool and an officer limit equal to what the map's team table gives team 1
 /// (read from the install at run time; no value is in this source).
 #[test]
-fn a1_first_mission_seat_starts_with_the_maps_crew_and_officer_limit() {
+fn a1_first_mission_seat_starts_with_the_maps_crew_and_officer_limit_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     let (conv, _) = convert(&install, None, "a1-first-start", false);
@@ -195,9 +195,9 @@ fn a1_first_mission_seat_starts_with_the_maps_crew_and_officer_limit() {
 /// For every Armada I map of the install, launched with the mission start path and an empty script: the cap
 /// shown at the start of every seat that owns a unit equals the map's record (read at run time).
 #[test]
-fn a1_every_maps_start_cap_is_its_record() {
+fn a1_every_maps_start_cap_is_its_record_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     use sta_core::{Fixed, PlayerId};
@@ -242,9 +242,9 @@ fn a1_every_maps_start_cap_is_its_record() {
 /// The first mission of the first campaign on its own map in the campaign runner, headless, with
 /// the stand-in host reporting sounds and movies after their file lengths.
 #[test]
-fn the_first_converted_a1_mission_runs_in_the_campaign_runner() {
+fn the_first_converted_a1_mission_runs_in_the_campaign_runner_from_install() {
     let Ok(install) = std::env::var("STA64_TEST_A1_INSTALL") else {
-        eprintln!("skipped: set STA64_TEST_A1_INSTALL to an Armada I root");
+        eprintln!("SKIP: set STA64_TEST_A1_INSTALL to an Armada I root");
         return;
     };
     // which map that is comes from the install's own campaign list
