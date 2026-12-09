@@ -772,7 +772,7 @@ fn the_shield_ellipsoid_ends_the_beam_while_shields_are_up_else_the_hardpoint() 
 
 #[test]
 fn a_lost_target_keeps_the_beam_to_its_range_for_the_miss_lifetime_then_ends_it() {
-    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None };
+    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None, ..ShotCfg::default() };
     let run = |cfg: ShotCfg, until: Option<u64>| {
         let mut setup = Setup::new(cfg).fire(4, "w_phaser", 0);
         setup.target_until = until;
@@ -899,7 +899,7 @@ fn the_phaser_draws_the_simulated_attachments() {
 
 #[test]
 fn under_beam_damage_at_end_a_beam_the_sim_lost_is_drawn_on_to_its_range_while_the_miss_timer_runs_then_ends() {
-    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None };
+    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None, ..ShotCfg::default() };
     // The last frame drawn and its end, for a beam the sim loses at tick 12.
     let run = |cfg: ShotCfg| {
         let setup = Setup::new(cfg).at_end(cfg).fire(4, "w_phaser", 0).held(4, 12);
@@ -928,7 +928,7 @@ fn under_beam_damage_at_end_a_beam_the_sim_lost_is_drawn_on_to_its_range_while_t
 
 #[test]
 fn under_beam_damage_at_end_a_dying_shooter_or_a_target_beyond_twice_the_range_ends_the_beam_at_once_and_a_lost_target_does_not() {
-    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None };
+    let miss = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), normal_weapon_team_color: None, ..ShotCfg::default() };
     let base = || Setup::new(miss).at_end(miss).fire(4, "w_phaser", 0).held(4, 12);
     // The target is lost (phased, say) with the timer running: drawn on past the loss.
     assert!(last_drawn(&base(), 60).is_some_and(|f| f >= 17));
@@ -946,7 +946,7 @@ fn under_beam_damage_at_end_a_dying_shooter_or_a_target_beyond_twice_the_range_e
 fn a_beam_the_sim_lost_stays_lost_to_the_end_of_its_life_with_a_timer_longer_than_the_life() {
     // A timer of two seconds outlasts the beam's life: the beam, lost at tick 12 with its target still in the view, is
     // drawn on to its range to the end and does not snap back to the target when the judging window ends.
-    let long = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(2.0)), normal_weapon_team_color: None };
+    let long = ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(2.0)), normal_weapon_team_color: None, ..ShotCfg::default() };
     let setup = Setup::new(long).at_end(long).fire(4, "w_phaser", 0).held(4, 12);
     let mut app = setup.app(Some(RenderProfile::Stock));
     let mut late = Vec::new();
@@ -1092,7 +1092,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
 fn white_unless_the_team_colour_flag_is_set_and_then_the_owners_for_the_listed_classes() {
     let palette = || crate::viewer::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
     let colours = |flag: Option<bool>| {
-        let cfg = ShotCfg { beam_miss_lifetime: None, normal_weapon_team_color: flag };
+        let cfg = ShotCfg { beam_miss_lifetime: None, normal_weapon_team_color: flag, ..ShotCfg::default() };
         let setup = Setup::new(cfg).fire(4, "w_phaser", 0).fire(4, "w_torp", 2).fire(4, "w_art", 4);
         let mut app = setup.app(Some(RenderProfile::Stock));
         app.insert_resource(palette());

@@ -335,14 +335,27 @@ pub struct ShotCfg {
     /// shield-removing torpedoes take the owner's team colour, else they are white (read
     /// from the executable, static; the value is read from data).
     pub normal_weapon_team_color: Option<bool>,
+    /// Fleet Operations' integer switch for the stock shield hit tint.
+    pub shield_effect_damage_colored: Option<bool>,
 }
 
 impl ShotCfg {
-    pub const KEYS: [&'static str; 2] = ["BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR"];
+    pub const KEYS: [&'static str; 3] = [
+        "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED",
+    ];
 
     /// Whether normal weapons take the owner's team colour (absent: no, INTERIM).
     pub fn team_colour(&self) -> bool {
         self.normal_weapon_team_color.unwrap_or(false)
+    }
+
+    /// The Fleet Ops 4 family tints shield hits only for integer value 1 (its default).
+    /// Other profiles keep their existing colour rule.
+    pub fn shield_damage_tint(&self, profile: crate::Profile) -> bool {
+        match profile {
+            crate::Profile::FleetOps4 | crate::Profile::Fo4 => self.shield_effect_damage_colored.unwrap_or(true),
+            _ => true,
+        }
     }
 
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> ShotCfg {
@@ -357,6 +370,12 @@ impl ShotCfg {
             match cfg.f32("NORMAL_WEAPON_TEAM_COLOR").filter(|v| v.is_finite()) {
                 Some(v) => out.normal_weapon_team_color = Some(v != 0.0),
                 None => warnings.push(Warning::new("RTS_CFG.h", "NORMAL_WEAPON_TEAM_COLOR is not a number; treated as unset")),
+            }
+        }
+        if cfg.raw("SHIELD_EFFECT_DAMAGE_COLORED").is_some() {
+            match cfg.i64("SHIELD_EFFECT_DAMAGE_COLORED") {
+                Some(v) => out.shield_effect_damage_colored = Some(v == 1),
+                None => warnings.push(Warning::new("RTS_CFG.h", "SHIELD_EFFECT_DAMAGE_COLORED is not a whole number; treated as unset")),
             }
         }
         out
@@ -1933,8 +1952,28 @@ mod shot_cfg_tests {
     }
 
     #[test]
+    fn shield_damage_tint_uses_the_fleet_ops_four_integer_switch() {
+        use crate::Profile;
+
+        assert!(ShotCfg::default().shield_damage_tint(Profile::Fo4));
+        for (value, enabled) in [(0, false), (1, true), (2, false), (-1, false)] {
+            let (cfg, warnings) = parse(&format!("int SHIELD_EFFECT_DAMAGE_COLORED = {value};"));
+            assert_eq!(warnings, 0);
+            for profile in [Profile::FleetOps4, Profile::Fo4] {
+                assert_eq!(cfg.shield_damage_tint(profile), enabled);
+            }
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+                assert!(cfg.shield_damage_tint(profile));
+            }
+        }
+        let (invalid, warnings) = parse("int SHIELD_EFFECT_DAMAGE_COLORED = invalid;");
+        assert_eq!(warnings, 1);
+        assert!(invalid.shield_damage_tint(Profile::Fo4));
+    }
+
+    #[test]
     fn the_keys_stay_out_of_the_digest() {
-        let (set, _) = parse("float BEAM_MISS_LIFETIME = 0.3f;\nint NORMAL_WEAPON_TEAM_COLOR = 1;\n");
+        let (set, _) = parse("float BEAM_MISS_LIFETIME = 0.3f;\nint NORMAL_WEAPON_TEAM_COLOR = 1;\nint SHIELD_EFFECT_DAMAGE_COLORED = 0;\n");
         assert_ne!(set, ShotCfg::default());
         assert_eq!(Rules::default().digest_entries(), Rules { shots: set, ..Rules::default() }.digest_entries());
         assert!(ShotCfg::KEYS.iter().all(|k| !TYPED_CFG_KEYS.contains(k)));
