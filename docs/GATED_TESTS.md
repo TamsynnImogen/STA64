@@ -67,7 +67,7 @@ The Armada I campaign regression discovers its mission maps by position in the f
 The full-match tests use three plans in the private research workspace. Name them `first-story-win.lua`,
 `first-story-loss.lua` and `second-story-win.lua`, and point `STA64_TEST_A1_PLAYTHROUGH_PLANS` at that directory.
 For the second mission, the plan records moving enemy units via `note("acted " .. id)`. The test gets the
-reinforcement roster from spawn events. Both plans and logs can contain installation-specific data. Keep them
+reinforcement roster from spawn events. Plans and logs can contain installation-specific data. Keep them
 outside the source tree and release archives.
 
 ```sh
