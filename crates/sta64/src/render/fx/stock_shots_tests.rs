@@ -1667,6 +1667,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         ignore_shield: false,
         miss: None,
         node: None,
+        native_mount: None,
         target_node: None,
         a1_attachment: None,
         muzzle: Vec3::ZERO,

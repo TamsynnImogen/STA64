@@ -186,7 +186,7 @@ pub struct ShotRow {
     pub shooter: EntityId,
     pub weapon: ContentKey,
     pub target: EntityId,
-    /// Where the shot is now (the sim's own place: it leaves its shooter's centre).
+    /// Where the shot is now in simulation space.
     pub pos: Vec3,
     /// X and Z components of the flight direction.
     pub heading: (Fixed, Fixed),

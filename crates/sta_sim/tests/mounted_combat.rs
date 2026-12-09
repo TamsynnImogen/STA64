@@ -62,7 +62,11 @@ fn edit(operation: Edit) -> Command {
 }
 
 fn match_sim(db: Arc<ContentDb>) -> Sim {
-    Sim::from_setup(&GameSetup {
+    Sim::from_setup(&match_setup(db))
+}
+
+fn match_setup(db: Arc<ContentDb>) -> GameSetup {
+    GameSetup {
         seed: 3,
         map: Arc::new(MapDef::empty()),
         content: db,
@@ -70,7 +74,7 @@ fn match_sim(db: Arc<ContentDb>) -> Sim {
             id: PlayerId(seat), team: TeamId(seat), race: String::new(), control: Control::Human,
         }).to_vec(),
         options: Default::default(),
-    })
+    }
 }
 
 #[test]
@@ -122,6 +126,129 @@ turretHardpoint64 = "hp_aft"
         (1, sta_sim::command::Target::Entity(EntityId(3))),
         (0, sta_sim::command::Target::Entity(EntityId(2))),
     ]);
+}
+
+#[test]
+fn mounted_gltf_shots_leave_the_posed_muzzles_and_replay() {
+    use sta_sim::{combat::muzzle, command::Target, replay::{Recorder, Replay, ReplayError}};
+    use std::{fs, path::PathBuf};
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let fixture = Fixture(std::env::temp_dir().join(format!("sta64-gltf-muzzles-{}", std::process::id())));
+    let root = fixture.0.join("Data/Mods/MuzzleTest");
+    fs::create_dir_all(root.join("odf")).unwrap();
+    fs::create_dir_all(root.join("sod")).unwrap();
+    fs::write(root.join("info.ini"), "[Mod]\nName=Muzzle test\nProfile=native\n[Features]\nturrets=1\nordnance_flight=1\nstart_fire_hold=0").unwrap();
+    let ship = format!(r#"{SHIP}
+ScaleSOD = 2
+weapon1 = "beam_gun"
+weaponHardpoints1 = "hp_fixed"
+turret0 = "fore"
+turretHardpoint0 = "hp_forward"
+turret1 = "aft"
+turretHardpoint1 = "hp_aft"
+"#);
+    let fore = format!("{MOUNT}\nturretYawMin = 0\nturretYawMax = 90");
+    let aft = format!("{MOUNT}\nturretYawMin = -170\nturretYawMax = -100");
+    for (name, doc) in [
+        ("ship", ship.as_str()), ("fore", fore.as_str()), ("aft", aft.as_str()),
+        ("gun", GUN), ("beam", BEAM), ("target", TARGET),
+        ("beam_gun", "classLabel = \"cannon\"\nordName = \"pulse\"\nrange = 700\nshotDelay = 10"),
+        ("pulse", "classLabel = \"phaser\"\ndamageBase = 1"),
+    ] {
+        fs::write(root.join("odf").join(format!("{name}.odf")), doc).unwrap();
+    }
+    let model = r#"{
+      "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+      "nodes": [
+        {"name": "chassis", "translation": [3, 2, -4], "children": [1, 5, 7]},
+        {"name": "HP_FORWARD", "translation": [10, 0, 0], "children": [2]},
+        {"name": "hp_forward_pitch", "translation": [0, 1, -2], "children": [3]},
+        {"name": "barrel", "translation": [0, 0, -5], "children": [4]},
+        {"name": "hp_forward_muzzle", "translation": [0, 0, -7]},
+        {"name": "hp_aft", "translation": [-10, 0, 0], "children": [6]},
+        {"name": "hp_aft_muzzle", "translation": [0, 0, -12]},
+        {"name": "hp_fixed", "translation": [0, 0, -20]}
+      ]
+    }"#;
+    let model_path = root.join("sod/ship.gltf");
+    fs::write(&model_path, model).unwrap();
+    let load = || {
+        let vfs = sta_vfs::Vfs::mount_install(&fixture.0, Some("MuzzleTest")).unwrap();
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        Arc::new(ContentDb::load(&vfs, &index).unwrap().0)
+    };
+    let db = load();
+    assert_eq!(db.profile(), Profile::Native);
+    let setup = match_setup(Arc::clone(&db));
+    let close = |pos: Vec3, expected: [f32; 3]| {
+        for (a, b) in pos.to_f32().into_iter().zip(expected) {
+            assert!((a - b).abs() <= 0.8, "actual {pos:?}, expected {expected:?}");
+        }
+    };
+    for heading in [(Fixed::ZERO, Fixed::ONE), (Fixed::ONE, Fixed::ZERO)] {
+        let origin = [1600.0, 0.0, 1600.0];
+        let rotate = |[x, y, z]: [f32; 3]| {
+            if heading.0 == Fixed::ONE { [origin[0] + z, y, origin[2] - x] }
+            else { [origin[0] + x, y, origin[2] + z] }
+        };
+        let mut replay = Recorder::with_interval(&setup, 1);
+        let shooter = EntityId(1);
+        replay.step(&[
+            edit(Edit::Spawn { odf: db.key("ship").unwrap(), player: PlayerId(0), pos: Vec3::from_f32(origin), heading }),
+            spawn(&db, "target", 1, rotate([120.0, 169.7056, 120.0])),
+            spawn(&db, "target", 1, rotate([-120.0, 0.0, -120.0])),
+        ]);
+        for _ in 0..5 { replay.step(&[]); }
+        let view = replay.sim().view();
+        assert!(view.appearance.turret_angles[0].1[1] > Fixed::ZERO);
+        close(muzzle::in_view(&db, &view, shooter, 0).unwrap(), rotate([6.0, 4.0, 48.0]));
+        let mut restored = Sim::from_snapshot(&replay.sim().snapshot(), Some(Arc::clone(&db))).unwrap();
+        let mut fired = [false; 2];
+        for _ in 0..120 {
+            let out = replay.step(&[]);
+            let resumed = restored.step(&[]);
+            assert_eq!(out.events, resumed.events);
+            assert_eq!(out.view.digest, resumed.view.digest);
+            for event in out.events.iter() {
+                let SimEvent::Fired { shooter: EntityId(1), hardpoint: slot @ (1 | 2), target: Target::Entity(target), .. } = *event else { continue };
+                let shot = out.view.shot_rows.iter().find(|s| s.shooter == shooter && s.target == target).unwrap();
+                assert_eq!(shot.pos, muzzle::in_view(&db, &out.view, shooter, slot).unwrap());
+                let expected = if slot == 1 {
+                    assert_eq!(target, EntityId(2));
+                    rotate([40.8284, 22.9706, 22.8284])
+                } else {
+                    assert_eq!(target, EntityId(3));
+                    rotate([-30.9706, 4.0, -8.9706])
+                };
+                close(shot.pos, expected);
+                fired[usize::from(slot - 1)] = true;
+            }
+        }
+        assert_eq!(fired, [true, true]);
+        let expected = replay.sim().digest();
+        let decoded = Replay::decode(&replay.finish().encode()).unwrap();
+        assert_eq!(decoded.play(Arc::clone(&db)).unwrap().digest(), expected);
+        // Muzzle geometry is gameplay data, so changed geometry cannot play the recording.
+        fs::write(&model_path, model.replace("[0, 0, -7]", "[0, 0, -8]")).unwrap();
+        assert!(matches!(decoded.play(load()), Err(ReplayError::ContentMismatch { .. })));
+        fs::write(&model_path, model).unwrap();
+    }
+    // A missing muzzle falls back to its yaw pivot. If neither node is present,
+    // there is no baked position and the weapon keeps the centre-origin path.
+    let missing = model.replace("hp_forward_muzzle", "unused_fore")
+        .replace("hp_aft_muzzle", "unused_aft").replace("hp_aft", "unused_yaw");
+    fs::write(model_path, missing).unwrap();
+    let db = load();
+    let mut sim = match_sim(Arc::clone(&db));
+    let out = sim.step(&[spawn(&db, "ship", 0, [1600.0, 0.0, 1600.0])]);
+    assert_eq!(muzzle::in_view(&db, &out.view, EntityId(1), 1), Some(Vec3::from_f32([1626.0, 4.0, 1608.0])));
+    assert!(muzzle::in_view(&db, &out.view, EntityId(1), 2).is_none());
 }
 
 #[test]

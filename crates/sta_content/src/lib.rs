@@ -30,6 +30,7 @@ pub mod fire_arcs;
 pub mod formation;
 pub mod gui_cfg;
 pub mod launch;
+pub mod native_muzzle;
 pub mod lifecycle;
 pub mod modules;
 pub mod coverage;

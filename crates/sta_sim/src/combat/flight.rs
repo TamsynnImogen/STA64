@@ -118,9 +118,13 @@ fn ticks(seconds: Fixed) -> u64 {
     (t >> 32).max(0) as u64
 }
 
-pub(super) fn launch(db: &ContentDb, w: &WeaponDef, shooter: &Entity, mount: usize, target: &Entity, tick: u64) -> (Vec3, Option<Flight>) {
+pub(super) fn launch(
+    db: &ContentDb, w: &WeaponDef, shooter: &Entity, mount: usize, target: &Entity, tick: u64,
+    native_muzzle: Option<(Vec3, bool)>,
+) -> (Vec3, Option<Flight>) {
+    let origin = native_muzzle.map_or(shooter.pos, |(at, _)| at);
     let Some(life) = life_ticks(db.profile(), db.weapon_features(w), w) else {
-        return (shooter.pos, None);
+        return (origin, None);
     };
     let (at, heading) = if stock(db.profile()) {
         let offset = db.unit(shooter.def).and_then(|d| {
@@ -129,8 +133,10 @@ pub(super) fn launch(db: &ContentDb, w: &WeaponDef, shooter: &Entity, mount: usi
         }).unwrap_or(Vec3::ZERO);
         let at = Vec3 { x: shooter.pos.x + offset.x, y: shooter.pos.y + offset.y, z: shooter.pos.z + offset.z };
         (at, lead(at, target, w.shot_speed))
+    } else if native_muzzle.is_some_and(|(_, articulated)| articulated) {
+        (origin, lead(origin, target, w.shot_speed))
     } else {
-        (shooter.pos, Vec3 { x: shooter.heading.0, y: Fixed::ZERO, z: shooter.heading.1 })
+        (origin, Vec3 { x: shooter.heading.0, y: Fixed::ZERO, z: shooter.heading.1 })
     };
     let flight = Flight { heading: (heading.x, heading.z), heading_y: heading.y, ends: tick.saturating_add(life) };
     (at, Some(flight))
