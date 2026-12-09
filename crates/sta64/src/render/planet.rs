@@ -59,7 +59,6 @@ pub struct PlanetParams {
     pub dvec0: Vec4,
     pub dvec1: Vec4,
     pub centre: Vec4,
-    pub eye: Vec4,
     pub dusk: Vec4,
     pub haze: Vec4,
     pub shine: Vec4,
@@ -150,7 +149,7 @@ impl Material for PlanetMaterial {
     }
 }
 
-/// A planet's materials, updated each frame with the camera and the lights.
+/// A planet's materials, updated each frame with its transform and the lights.
 #[derive(Component)]
 pub struct PlanetBody {
     materials: Vec<Handle<PlanetMaterial>>,
@@ -427,8 +426,6 @@ fn apply_surfaces(
     }
 }
 
-/// Each frame: the camera, the planet's centre and the two map lights into every
-/// planet material. Halo radii scale with the planet's world scale.
 /// Keep each glow a radius out toward the key light: its day side lights ships.
 fn place_glows(
     lights: Query<(&GlobalTransform, &DirectionalLight)>,
@@ -450,7 +447,6 @@ fn place_glows(
 
 #[allow(clippy::too_many_arguments)]
 fn update(
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
     lights: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::map::MapLightSource>)>,
     planets: Query<(&GlobalTransform, &PlanetBody, Option<&ChildOf>)>,
     out_of_sight: Query<(), With<crate::render::fog_objects::OutOfSight>>,
@@ -461,7 +457,6 @@ fn update(
     content: Option<Res<crate::sim_link::ContentRes>>,
 ) {
     let stock = stock_scenery(profile.as_deref(), effects.as_deref());
-    let Ok(cam) = camera.single() else { return };
     // Brightest light first: the key.
     // Stock: the lights the hulls use (`hulls::stock_light_set`); Refit: every directional light.
     let set: Vec<(Vec3, &DirectionalLight)> = if stock {
@@ -509,7 +504,6 @@ fn update(
             p.shine.w = brightness;
             p.centre = centre.extend(1.0);
             [p.rot0, p.rot1, p.rot2] = body_axes(gt.compute_transform().rotation);
-            p.eye = cam.translation().extend(1.0);
             p.mode.y = stock as u32 as f32;
             let (k, f) = if stock { (1.0, 1.0) } else { (SUN, FILL) };
             p.dcol0 = (key.1 * k).extend(k);
@@ -939,8 +933,6 @@ mod gpu;
 mod tests {
     use bevy::prelude::*;
 
-    /// The shader must parse and validate (naga, as wgpu runs it), with Bevy's
-    /// material bind group filled in.
     /// The path `embedded_asset!` registers must be the one the material asks for.
     #[test]
     fn shader_path_matches_embedded_registration() {
@@ -948,9 +940,15 @@ mod tests {
         assert_eq!(registered.to_string_lossy().replace('\\', "/"), "sta64/render/planet.wesl");
     }
 
+    /// Validate the standalone shader with Bevy's material group and view supplied.
     #[test]
     fn planet_shader_validates() {
-        let src = include_str!("planet.wesl").replace("constants::MATERIAL_BIND_GROUP", "3");
+        let src = include_str!("planet.wesl")
+            .replace("constants::MATERIAL_BIND_GROUP", "3")
+            .replace(
+                "import bevy_pbr::render::mesh_view_bindings::view;",
+                "struct ViewStub { world_position: vec3<f32> }\nvar<private> view: ViewStub;",
+            );
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module)
@@ -1133,18 +1131,17 @@ mod tests {
         assert_eq!(r.extra_dcol, [Vec4::ZERO; super::A1_EXTRA_DIRS]);
     }
 
-    /// Stock shading reads no camera: moving the camera changes only `eye`.
+    /// Camera state belongs to the render view. Stock shading is view-independent.
     #[test]
-    fn stock_planet_params_do_not_depend_on_the_camera() {
-        let a = run_update_with(super::RenderProfile::Stock, Vec3::new(0.0, 0.0, 10.0), true, false);
-        let b = run_update_with(super::RenderProfile::Stock, Vec3::new(-300.0, 40.0, -90.0), true, false);
-        assert_ne!(a.eye, b.eye);
-        let mut b2 = b;
-        b2.eye = a.eye;
-        assert_eq!(format!("{a:?}"), format!("{b2:?}"));
+    fn planet_material_params_do_not_depend_on_the_camera() {
+        for profile in [super::RenderProfile::Stock, super::RenderProfile::Refit] {
+            let a = run_update_with(profile, Vec3::new(0.0, 0.0, 10.0), true, false);
+            let b = run_update_with(profile, Vec3::new(-300.0, 40.0, -90.0), true, false);
+            assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        }
         let src = include_str!("planet.wesl").replace("\r\n", "\n");
         let stock = src.split("fn stock(").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(!stock.contains("p.eye"), "the Stock look must not read the camera");
+        assert!(!stock.contains("view.world_position"), "the Stock look must not read the camera");
     }
 
     // ---- Cities (RND-12) ----
