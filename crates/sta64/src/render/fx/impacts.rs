@@ -628,6 +628,11 @@ pub struct ShieldHull {
 }
 
 impl ShieldHull {
+    /// The fitted centre and semi-axes in scaled unit-root coordinates.
+    pub(crate) fn local_frame(self) -> (Vec3, Vec3) {
+        (self.centre, self.axes)
+    }
+
     pub(crate) fn from_model(model: &Model, (lo, hi): ([f32; 3], [f32; 3])) -> Option<Self> {
         let points = model.nodes.iter().enumerate().filter_map(|(i, node)| {
             let mesh = node.mesh()?;
@@ -657,7 +662,10 @@ pub(super) fn shield_ellipsoid(centre: Vec3, heading: Vec3, radius: f32, hull: O
 }
 
 pub(super) fn shield_ellipsoid_at_rotation(centre: Vec3, rot: Quat, radius: f32, hull: Option<ShieldHull>) -> (Vec3, Quat, Vec3) {
-    hull.map_or((centre, rot, ELLIPSOID * radius), |hull| (centre + rot * hull.centre, rot, hull.axes))
+    hull.map_or((centre, rot, ELLIPSOID * radius), |hull| {
+        let (offset, axes) = hull.local_frame();
+        (centre + rot * offset, rot, axes)
+    })
 }
 
 /// The shield's place now: centre (the unit's, live), heading, ellipsoid.

@@ -8,10 +8,9 @@
 //!   (a mod's shape may be off-centre; the draw order below relies on a centred mesh) [STA64's rule].
 //!   Without the model an authored ellipsoid is drawn [I].
 //! - Size: the unit's shield ellipsoid semi-axes, each at least [`MIN_AXIS`], times
-//!   [`FIT`] over the mesh's bounding radius [S]. The ellipsoid is the model box half-extents times
-//!   [`BOX_TO_SHIELD`], centred on the unit [I: until the sim provides the ellipsoid fitted to the
-//!   vertices; whether the minimum applies before or after the model scale is not established; here
-//!   it applies after, to the already scaled box].
+//!   [`FIT`] over the mesh's bounding radius [S]. Its centre and axes come from the same fitted
+//!   hull as shield impacts. With no fit, the model box uses [`BOX_TO_SHIELD`] [I]. The minimum
+//!   applies after model scale here [I: the original's order is unverified].
 //! - Pass 1 (inner, scale 1): selected craft, its relation colour times the damage pulse; selected
 //!   non-craft, the team colour times [`DIM`]; hovered only, black. Pass 2 (outer, scale
 //!   [`OUTER_SCALE`]): hovered, the full team colour; else a selected craft, the team colour times
@@ -26,7 +25,8 @@
 //! - Follows the unit's rotation (a child of the unit root). Not drawn while a cineractive runs [S].
 //!   Drawn by the main camera only: the bubble is on [`OVERLAY_LAYER`] like the other selection
 //!   overlays, so the action camera's window has none [S: main view only].
-//! - Left out, logged as open: the co-player blink, the warp stretch, team 0's colour in a real game.
+//! - Warp uses the same interim longitudinal stretch as shield impacts. The co-player blink
+//!   and team 0's colour in a real game remain open.
 //!
 //! Active under the Armada II look ([`super::armada2_look`], the one gate shared with the hover
 //! readout) only. Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`]); the
@@ -58,6 +58,7 @@ use super::{ModelBounds, SelectionPalette, armada2_look};
 use crate::app::GameSet;
 use crate::input::hover::HoveredUnit;
 use crate::render::action_camera::OVERLAY_LAYER;
+use crate::render::fx::impacts::ShieldHull;
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour};
 use crate::sim_link::{Selection, SimEntities, SimLink};
 use crate::ui::profile::UiProfile;
@@ -70,7 +71,7 @@ pub const MIN_AXIS: f32 = 15.0;
 pub const FIT: f32 = 1.2;
 /// The outer pass over the inner [S, M: the ratio of the two widths].
 pub const OUTER_SCALE: f32 = 1.1;
-/// Model box half-extent to shield semi-axis [I: until the sim provides the fitted ellipsoid].
+/// Model box half-extent to shield semi-axis when the fitted hull is unavailable [I].
 pub const BOX_TO_SHIELD: f32 = 1.732_050_8;
 /// The dim factor of a team colour and the pulse's base level [M].
 pub const DIM: f32 = 0.25;
@@ -189,7 +190,7 @@ impl Plugin for BubblePlugin {
 
 // ---------------------------------------------------------------- rules (pure)
 
-/// The shield ellipsoid's semi-axes from the model box [I].
+/// Fallback shield semi-axes from the model box [I].
 pub fn shield_semi_axes(bounds: ModelBounds) -> Vec3 {
     (((bounds.max - bounds.min) * 0.5).abs() * BOX_TO_SHIELD).max(Vec3::splat(MIN_AXIS))
 }
@@ -396,10 +397,10 @@ fn sync_bubbles(
     mut pulses: ResMut<Pulses>,
     warp: crate::render::fx::warp_flash::WarpStretch,
     mut mats: ResMut<Assets<BubbleMaterial>>,
-    units: Query<(Option<&ModelBounds>, Option<&SelectRadius>, Option<&MarkColour>, Option<&TeamColour>, Option<&HullShare>)>,
+    units: Query<(Option<&ModelBounds>, Option<&SelectRadius>, Option<&MarkColour>, Option<&TeamColour>, Option<&HullShare>, Option<&ShieldHull>)>,
     mut existing: Query<(Entity, &Bubble, &MeshMaterial3d<BubbleMaterial>, &mut Mesh3d, &mut Transform)>,
 ) {
-    let mut want: BTreeMap<(EntityId, Pass), (Entity, Vec3, Vec3)> = BTreeMap::new(); // root, scale, colour
+    let mut want: BTreeMap<(EntityId, Pass), (Entity, Transform, Vec3)> = BTreeMap::new();
     if armada2_look(profile.as_deref()) && !crate::ui::presentation::cutscene_running(cine) && art.mesh.is_some() {
         let dt = time.map_or(0.0, |t| t.delta_secs());
         let hover = hovered.as_ref().and_then(|h| h.0);
@@ -408,7 +409,7 @@ fn sync_bubbles(
         pulses.0.retain(|id, _| selection.0.contains(id));
         for id in ids {
             let (Some(&root), Some(unit)) = (ents.0.get(&id), view.unit(id)) else { continue };
-            let Ok((bounds, radius, mark, team, hull)) = units.get(root) else { continue };
+            let Ok((bounds, radius, mark, team, hull, fitted)) = units.get(root) else { continue };
             let (selected, hovered) = (selection.0.contains(&id), hover == Some(id));
             let h = hull.map_or(1.0, |s| s.0).clamp(0.0, 1.0);
             let phase = pulses.0.entry(id).or_insert(0.0);
@@ -420,23 +421,29 @@ fn sync_bubbles(
                 Vec3::new(c.red, c.green, c.blue)
             });
             let l = look(selected, hovered, true, relation(view, link.player(), unit.owner), team, pulse(h, *phase));
-            let bounds = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(super::DEFAULT_RADIUS, |r| r.0)));
-            let mut scale = inner_scale(shield_semi_axes(bounds), art.radius);
+            let (centre, axes) = fitted.copied().map_or_else(|| {
+                let bounds = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(super::DEFAULT_RADIUS, |r| r.0)));
+                (Vec3::ZERO, shield_semi_axes(bounds))
+            }, |fitted| {
+                let (centre, axes) = fitted.local_frame();
+                (centre, axes.max(Vec3::splat(MIN_AXIS)))
+            });
+            let mut scale = inner_scale(axes, art.radius);
             // A craft in warp: the bubble stretches with the hull along its motion (read from the executable, static;
             // INTERIM: the hull's uniform stretch).
             scale.z *= warp.of_stock(id);
             if let Some(c) = l.inner {
-                want.insert((id, Pass::Inner), (root, scale, c));
+                want.insert((id, Pass::Inner), (root, Transform::from_translation(centre).with_scale(scale), c));
             }
             if let Some(c) = l.outer {
-                want.insert((id, Pass::Outer), (root, scale * OUTER_SCALE, c));
+                want.insert((id, Pass::Outer), (root, Transform::from_translation(centre).with_scale(scale * OUTER_SCALE), c));
             }
         }
     }
     let mut have: BTreeSet<(EntityId, Pass)> = BTreeSet::new();
     for (e, b, mat, mut mesh, mut tf) in &mut existing {
         let key = (b.unit, b.pass);
-        let Some(&(_, scale, colour)) = want.get(&key) else {
+        let Some(&(_, transform, colour)) = want.get(&key) else {
             commands.entity(e).try_despawn();
             continue;
         };
@@ -444,8 +451,8 @@ fn sync_bubbles(
             commands.entity(e).try_despawn();
             continue;
         }
-        if tf.scale != scale {
-            tf.scale = scale;
+        if *tf != transform {
+            *tf = transform;
         }
         if let Some(handle) = art.mesh.as_ref()
             && mesh.0 != *handle
@@ -460,7 +467,7 @@ fn sync_bubbles(
         }
     }
     let Some(handle) = art.mesh.as_ref() else { return };
-    for ((id, pass), (root, scale, colour)) in want {
+    for ((id, pass), (root, transform, colour)) in want {
         if have.contains(&(id, pass)) {
             continue;
         }
@@ -472,7 +479,7 @@ fn sync_bubbles(
             ChildOf(root),
             Mesh3d(handle.clone()),
             MeshMaterial3d(mats.add(BubbleMaterial { colour: linear(colour), inner: pass == Pass::Inner })),
-            Transform::from_scale(scale),
+            transform,
         ));
     }
 }
@@ -667,6 +674,60 @@ mod tests {
             let mut v: Vec<_> = q.iter(app.world()).map(|(b, t)| (b.pass, t.scale)).collect();
             v.sort_by_key(|(p, _)| *p);
             v
+        }
+
+        #[test]
+        fn both_passes_use_the_placed_shield_hull_when_it_becomes_available() {
+            use crate::render::fx::impacts::ShieldHull;
+            use sta_assets::model::{Mesh as ModelMesh, Model, Node, NodeKind, SourceFormat};
+
+            let (mut app, root) = rig(UiProfile::Armada2);
+            app.world_mut().resource_mut::<Selection>().0 = vec![EntityId(1)];
+            app.update();
+            let fallback = passes(&mut app);
+            let (lo, hi) = ([-18.0, -3.0, -1.0], [22.0, 7.0, 19.0]);
+            let model = Model {
+                format: SourceFormat::Sod,
+                version: 1.9,
+                materials: vec![],
+                nodes: vec![Node {
+                    name: "hull".into(),
+                    parent: None,
+                    children: vec![],
+                    transform: sta_assets::a2fmt::Matrix34::IDENTITY,
+                    kind: NodeKind::Mesh(ModelMesh {
+                        positions: vec![
+                            [-18.0, 2.0, 9.0], [22.0, 2.0, 9.0], [2.0, -3.0, 9.0],
+                            [2.0, 7.0, 9.0], [2.0, 2.0, -1.0], [2.0, 2.0, 19.0],
+                        ],
+                        uvs: vec![],
+                        groups: vec![],
+                        two_sided: false,
+                    }),
+                }],
+                channels: vec![],
+                flipbooks: vec![],
+                warnings: vec![],
+                pbr: None,
+            };
+            let hull = ShieldHull::from_model(&model, (lo, hi)).unwrap().placed(2.0, Some(10.0), true);
+            app.world_mut().entity_mut(root).insert(hull);
+            app.update();
+
+            // Every vertex lies at an axial extremum, so the placed axes are (50, 12.5, 25).
+            let axes = Vec3::new(50.0, MIN_AXIS, 25.0);
+            let centre = Vec3::new(4.0, 4.0, -18.0);
+            let mut q = app.world_mut().query::<(&Bubble, &Transform)>();
+            for (bubble, transform) in q.iter(app.world()) {
+                let factor = if bubble.pass == Pass::Inner { FIT } else { FIT * OUTER_SCALE };
+                assert!(transform.translation.abs_diff_eq(centre, 1e-5));
+                assert!(transform.scale.abs_diff_eq(axes * factor, 1e-5));
+            }
+
+            app.world_mut().entity_mut(root).remove::<ShieldHull>();
+            app.update();
+            assert_eq!(passes(&mut app), fallback);
+            assert!(q.iter(app.world()).all(|(_, t)| t.translation == Vec3::ZERO));
         }
 
         #[test]
