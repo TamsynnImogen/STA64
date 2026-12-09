@@ -1064,4 +1064,61 @@ f_bridgeBackground_2 = 213 240 427 240
         app.update();
         assert!(app.world().resource::<BridgeArt>().by_prefix.is_empty());
     }
+
+    /// #1683: the script's closing sequence, replayed with authored data: a fade out, the cineractive
+    /// with the bridge scene and a clip, the fade in, the clip's end, then the scene off and the first
+    /// shot. After the first shot nothing may cover the 3D view: no fade, no scene overlay.
+    #[test]
+    fn after_the_bridge_clip_the_first_shot_has_nothing_over_the_view() {
+        use crate::input::camera_cinematic::{CinematicCamera, CinematicCameraPlugin, ScenePaths};
+        use crate::ui::presentation::{FadeState, PresentationPlugin};
+        use crate::sim_link::SimMsg;
+        use sta_sim::{SimEvent, present::{Arg, Presentation}};
+        let (mut app, clip, _tmp) = scene(true, false);
+        app.init_resource::<ButtonInput<KeyCode>>().add_plugins((PresentationPlugin, CinematicCameraPlugin));
+        crate::app::configure_sets(&mut app);
+        app.insert_resource(ScenePaths(vec![("CAM".into(), vec![[0.0, 50.0, 0.0], [100.0, 50.0, 0.0]]), ("LOOK".into(), vec![[0.0, 0.0, 300.0]])]));
+        app.insert_resource(Time::<Real>::default());
+        let main = app.world_mut().query_filtered::<Entity, crate::map::MainCamera>().iter(app.world()).next().unwrap();
+        app.world_mut().entity_mut(main).insert(crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) });
+        app.world_mut().resource_mut::<BridgeState>().shown = false;
+        let send = |app: &mut App, p: Presentation| app.world_mut().write_message(SimMsg(SimEvent::Present(p)));
+        let call = |name: &str, args: Vec<Arg>| Presentation::Call { name: name.into(), args };
+        let secs = |s: f64| sta_core::Fixed::from_f64(s);
+        let step = |app: &mut App, seconds: f32| {
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(seconds)));
+            app.update();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO));
+        };
+        step(&mut app, 0.0);
+        // The fade out before the cineractive, then the cineractive with the scene, the clip and the fade in.
+        send(&mut app, Presentation::Fade { out: true, seconds: secs(3.0), rgb: [0, 0, 0] });
+        step(&mut app, 3.5);
+        assert_eq!(app.world().resource::<FadeState>().alpha, 1.0);
+        send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+        send(&mut app, call("A1.ShowBridgeScene", vec![Arg::Bool(true)]));
+        send(&mut app, call("A1.ShowBridgeOnScreen", vec![Arg::Bool(true)]));
+        send(&mut app, call("A1.SetBridgeSceneRace", vec![Arg::Int(0)]));
+        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "x".into(), target: MovieTarget::Panel(clip.clone()), skippable: true, plays: 1 });
+        send(&mut app, Presentation::Fade { out: false, seconds: secs(1.0), rgb: [0, 0, 0] });
+        step(&mut app, 0.1);
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_some(), "the scene is up while the clip plays");
+        step(&mut app, 1.5);
+        assert_eq!(app.world().resource::<FadeState>().alpha, 0.0, "the fade in cleared the screen");
+        // The clip ends, and the script turns the scene off, stops the clip and places the shot.
+        app.world_mut().resource_mut::<Movies>().stop_for_test();
+        step(&mut app, 0.05);
+        send(&mut app, call("A1.ShowBridgeScene", vec![Arg::Bool(false)]));
+        send(&mut app, call("A1.ShowBridgeOnScreen", vec![Arg::Bool(false)]));
+        send(&mut app, Presentation::StopMovie);
+        send(&mut app, call("A1.CineractiveShot", vec![Arg::Text("CAM".into()), Arg::Int(0), Arg::Text("LOOK".into()), Arg::Int(0)]));
+        step(&mut app, 0.05);
+        step(&mut app, 0.05);
+        assert_eq!(app.world().resource::<FadeState>().alpha, 0.0, "no fade over the shot");
+        assert!(app.world().resource::<CineractiveState>().on);
+        assert!(app.world().resource::<CinematicCamera>().locked && app.world().resource::<CinematicCamera>().shots == 1, "the shot is placed");
+        assert!(app.world().resource::<BridgeOverlay>().entity.is_none(), "no bridge scene over the shot");
+        let mut opaque = app.world_mut().query::<&BackgroundColor>();
+        assert!(opaque.iter(app.world()).all(|c| c.0.alpha() < 1.0), "no opaque UI node is left over the shot");
+    }
 }
