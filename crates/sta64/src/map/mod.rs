@@ -599,7 +599,7 @@ pub type MainCamera = (
 pub(crate) struct Sky;
 
 #[derive(Component)]
-struct BackgroundCube(String);
+pub(crate) struct BackgroundCube(pub(crate) String);
 
 /// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
 /// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).

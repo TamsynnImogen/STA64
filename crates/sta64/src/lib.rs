@@ -98,7 +98,7 @@ fn mission_report(vfs: &sta_vfs::Vfs) {
 }
 
 /// Launch the shared client with an explicit platform configuration.
-pub fn run(cfg: LaunchConfig) {
+pub fn run(mut cfg: LaunchConfig) {
     if cfg.help {
         print!("{}", app::USAGE);
         return;
@@ -120,6 +120,14 @@ pub fn run(cfg: LaunchConfig) {
     }
     if cfg.headless && cfg.scene.is_some() {
         std::process::exit(bench::run_headless(&cfg));
+    }
+    // The headless mission renderer is the front end's client, offscreen: no intro, no window.
+    if let Some(opts) = &cfg.mission_render {
+        if opts.mission.is_empty() {
+            eprintln!("--mission-render needs a mission's map name");
+            std::process::exit(2);
+        }
+        cfg.nointro = true;
     }
     let report = diagnostics::Report::open();
     let (vfs, summary) = mount(&cfg, &report);
@@ -145,23 +153,33 @@ pub fn run(cfg: LaunchConfig) {
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
         .init_resource::<diagnostics::Diagnostics>()
-        .add_systems(PreUpdate, diagnostics::refresh)
-        .add_plugins(
-            DefaultPlugins
-                .set(bevy::log::LogPlugin { custom_layer: bench::perf::framelog::layer, ..default() })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "STA64".into(),
-                        // Wayland app_id / X11 WM_CLASS: lets the desktop match
-                        // sta64.desktop and show the STA64 icon.
-                        name: Some("sta64".into()),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(ImagePlugin::default_linear()),
-        )
-        .insert_resource(render::sprites::SpriteTables(std::sync::Arc::new(table)))
+        .add_systems(PreUpdate, diagnostics::refresh);
+    let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: bench::perf::framelog::layer, ..default() }).set(ImagePlugin::default_linear());
+    let frame_size = cfg.frame_size.unwrap_or((1280, 720));
+    if cfg.mission_render.is_some() {
+        app.add_plugins(bench::mission_render::offscreen(plugins, frame_size))
+            .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO));
+        if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+            && bench::frames::is_software_adapter(info.device_type, &info.name)
+        {
+            eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
+            std::process::exit(bench::frames::NO_ADAPTER);
+        }
+        // No sound device is opened: the audio plugin keeps a mixer that is already there.
+        app.insert_non_send(audio::Mixer::new(Box::new(audio::NullAudio::new().0)));
+    } else {
+        app.add_plugins(plugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "STA64".into(),
+                // Wayland app_id / X11 WM_CLASS: lets the desktop match
+                // sta64.desktop and show the STA64 icon.
+                name: Some("sta64".into()),
+                ..default()
+            }),
+            ..default()
+        }));
+    }
+    app.insert_resource(render::sprites::SpriteTables(std::sync::Arc::new(table)))
         .insert_resource(teams)
         .insert_resource(render::reveal::Reveal { fog: cfg.reveal.0, shroud: cfg.reveal.1 })
         .insert_resource(render::profile::RenderProfile::for_content(sta_content::Profile::detect(&vfs)));
@@ -193,7 +211,12 @@ pub fn run(cfg: LaunchConfig) {
                     .insert_resource(d.scene)
                     .insert_resource(game::flow::MenuMusic(d.menu_music));
                 // UI-25 / INT-M6: the install's campaigns, for Single Player's cards.
-                if let Some((campaigns, movies)) = game::mission_host::load_campaigns(&vfs, cfg.install_root.as_deref(), cfg.active_mod.as_deref()) {
+                let campaigns = if cfg.mission_render.is_some() {
+                    bench::mission_render::campaigns(&vfs, cfg.install_root.as_deref(), cfg.active_mod.as_deref())
+                } else {
+                    game::mission_host::load_campaigns(&vfs, cfg.install_root.as_deref(), cfg.active_mod.as_deref())
+                };
+                if let Some((campaigns, movies)) = campaigns {
                     app.insert_resource(campaigns).insert_resource(movies);
                 }
                 maps
@@ -255,6 +278,18 @@ pub fn run(cfg: LaunchConfig) {
     plugins::add_plugins(&mut app, &cfg);
     mcp::enable(&mut app, &cfg);
     bench::perf::framelog::add(&mut app);
+    if let Some(opts) = &cfg.mission_render {
+        let Some(dir) = cfg.frame_dir.clone().or_else(|| opts.default_dir()) else {
+            eprintln!("--mission-render: no user data directory; give --frame-dir");
+            std::process::exit(2);
+        };
+        println!("mission render: frames and state go to {}", dir.display());
+        app.add_plugins(bench::mission_render::MissionRenderPlugin { opts: opts.clone(), dir, size: frame_size, render: true });
+        std::process::exit(match app.run() {
+            bevy::app::AppExit::Success => 0,
+            bevy::app::AppExit::Error(c) => i32::from(c.get()),
+        });
+    }
     #[cfg(target_os = "android")]
     app.add_plugins(platform::lifecycle::AndroidLifecyclePlugin);
     if let bevy::app::AppExit::Error(code) = app.run() {

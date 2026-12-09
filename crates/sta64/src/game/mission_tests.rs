@@ -14,6 +14,8 @@ mod a1_opening;
 mod cheat_integration;
 #[path = "mission_save_tests.rs"]
 mod save;
+#[path = "mission_render_tests.rs"]
+mod render;
 
 use std::path::Path;
 use std::time::Duration;

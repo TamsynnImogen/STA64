@@ -629,6 +629,11 @@ impl MissionRuntime {
         api::drain_commands(&self.inner.ctx)
     }
 
+    /// The labels `GetHandle` resolves, by entity: the map's, and those the script's spawns gave.
+    pub fn labels(&self) -> Vec<(sta_core::EntityId, String)> {
+        self.inner.ctx.borrow().labels.iter().map(|(id, l)| (*id, l.clone())).collect()
+    }
+
     /// The objectives the script added, in order.
     pub fn objectives(&self) -> Vec<Objective> {
         self.inner.ctx.borrow().objectives.clone()

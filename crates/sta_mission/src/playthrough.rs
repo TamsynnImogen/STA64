@@ -39,8 +39,11 @@ use mlua::{Function, Lua, Table, Thread};
 use mlua::thread::ThreadStatus;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 use sta_sim::command::{Command, CommandKind, Order, Target};
+use sta_content::ContentDb;
 use sta_sim::present::Presentation;
-use sta_sim::{SimEvent, WorldSource};
+use sta_sim::{SimEvent, WorldSource, WorldView};
+
+use crate::api::Objective;
 
 use crate::campaign::*;
 use crate::readiness::json_string;
@@ -224,7 +227,23 @@ function wait_until(f, timeout)
 end
 "#;
 
-struct Plan {
+/// What a plan sees of the game on one resume: the world as the human seat's client holds it.
+/// The sim-only playthrough fills it from its [`ActiveMission`]; the client's headless mission
+/// renderer (sta64 `--mission-render`) from its sim link and mission runtime, so one plan plays
+/// either.
+pub struct PlanWorld<'a> {
+    pub view: &'a WorldView,
+    pub content: &'a ContentDb,
+    /// The map's labels by entity (the script's `GetHandle` names).
+    pub labels: Vec<(EntityId, &'a str)>,
+    pub objectives: &'a [Objective],
+    /// A cineractive holds the player.
+    pub cineractive: bool,
+}
+
+/// A scripted player (see the module header): a Lua coroutine resumed with a [`PlanWorld`],
+/// answering orders from the human seat.
+pub struct Plan {
     lua: Lua,
     thread: Option<Thread>,
     seq: u32,
@@ -238,7 +257,7 @@ fn pos(v: &Vec3) -> String {
     format!("({:.0}, {:.0})", f(v.x), f(v.z))
 }
 
-fn describe(o: &Order, host: &VfsHost) -> String {
+fn describe(o: &Order, content: &ContentDb) -> String {
     let ids = |u: &[EntityId]| u.iter().map(|i| format!("#{}", i.0)).collect::<Vec<_>>().join(",");
     match o {
         Order::Move { units, to, .. } => format!("move {} to {}", ids(units), pos(to)),
@@ -252,7 +271,7 @@ fn describe(o: &Order, host: &VfsHost) -> String {
         Order::Mine { units, node } => format!("mine {} at #{}", ids(units), node.0),
         Order::Build { builder, what, at } => format!(
             "build {} by #{}{}",
-            host.content.name(*what).unwrap_or("?"),
+            content.name(*what).unwrap_or("?"),
             builder.0,
             at.as_ref().map_or(String::new(), |p| format!(" at {}", pos(p)))
         ),
@@ -265,7 +284,8 @@ fn f(v: Fixed) -> f64 {
 }
 
 impl Plan {
-    fn new(src: &str, paths: &[(String, Vec<[f32; 3]>)]) -> mlua::Result<Plan> {
+    /// Load the plan `src` with the map's paths (for its `paths` table).
+    pub fn new(src: &str, paths: &[(String, Vec<[f32; 3]>)]) -> mlua::Result<Plan> {
         // Only the pure libraries (no io, os, package or debug), and a budget per resume so a
         // plan that never yields stops with an error instead of hanging the driver.
         let lua = Lua::new_with(
@@ -299,21 +319,22 @@ impl Plan {
         Ok(Plan { lua, thread: Some(thread), seq: 0, sent: HashMap::new(), budget })
     }
 
-    fn view(&self, a: &ActiveMission, host: &VfsHost, cine: bool) -> mlua::Result<()> {
+    fn view(&self, w: &PlanWorld) -> mlua::Result<()> {
         let lua = &self.lua;
-        let v = a.sim().view();
+        let v = w.view;
+        let content = w.content;
         let t = lua.create_table()?;
         t.set("t", v.tick as f64 / f64::from(TICK_HZ))?;
         t.set("tick", v.tick)?;
         t.set("seat", SEAT.0)?;
-        t.set("cineractive", cine)?;
+        t.set("cineractive", w.cineractive)?;
         let units = lua.create_table()?;
         for (i, u) in v.units.iter().enumerate() {
             let r = lua.create_table()?;
             r.set("id", u.id.0)?;
-            r.set("odf", host.content.name(u.def).unwrap_or(""))?;
-            r.set("starbase", host.content.unit(u.def).is_some_and(|def| def.is_starbase))?;
-            r.set("special_forces", a.sim().switches(u.id).is_some_and(|switches| switches.special_forces))?;
+            r.set("odf", content.name(u.def).unwrap_or(""))?;
+            r.set("starbase", content.unit(u.def).is_some_and(|def| def.is_starbase))?;
+            r.set("special_forces", v.attrs.special_forces.contains(&u.id))?;
             r.set("owner", u.owner.0)?;
             r.set("x", f(u.pos.x))?;
             r.set("y", f(u.pos.y))?;
@@ -323,19 +344,19 @@ impl Plan {
             r.set("shield", f(u.shields[0][0]))?;
             r.set("crew", u.crew.map(|crew| f(crew[0])))?;
             r.set("cloaked", u.flags.contains(sta_sim::view::UnitFlags::CLOAKED))?;
-            if u.owner == SEAT && let Some(def) = host.content.unit(u.def) {
+            if u.owner == SEAT && let Some(def) = content.unit(u.def) {
                 r.set("energy", f(u.energy.map_or(def.special_energy_max, |energy| energy[0])))?;
                 r.set("weapons_off", u.flags.contains(sta_sim::view::UnitFlags::WEAPONS_OFF))?;
                 let weapons = lua.create_table()?;
                 let states = lua.create_table()?;
-                for (slot, (_, _, weapon)) in sta_sim::specials::specials_indexed_in_view(&host.content, def, &v, u.id).enumerate() {
+                for (slot, (_, _, weapon)) in sta_sim::specials::specials_indexed_in_view(content, def, v, u.id).enumerate() {
                     weapons.set(slot + 1, weapon.odf.as_str())?;
                     if weapon.a2_special.is_some() && let Ok(order_slot) = u8::try_from(slot) {
                         let state = lua.create_table()?;
                         state.set("range", f(weapon.range))?;
                         state.set("cost", f(weapon.energy_cost))?;
-                        state.set("researched", sta_sim::specials::a2_special_researched(&v, &host.content, u.id, order_slot))?;
-                        state.set("ready", sta_sim::specials::a2_special_ready(&v, &host.content, u.id, order_slot))?;
+                        state.set("researched", sta_sim::specials::a2_special_researched(v, content, u.id, order_slot))?;
+                        state.set("ready", sta_sim::specials::a2_special_ready(v, content, u.id, order_slot))?;
                         states.set(slot + 1, state)?;
                     }
                 }
@@ -360,8 +381,8 @@ impl Plan {
         t.set("enemy", enemy)?;
         t.set("resources", res)?;
         let labels = lua.create_table()?;
-        for (id, l) in a.sim().labels.iter() {
-            labels.set(l.as_str(), id.0)?;
+        for (id, l) in &w.labels {
+            labels.set(*l, id.0)?;
         }
         t.set("labels", labels)?;
         let flags = lua.create_table()?;
@@ -372,7 +393,7 @@ impl Plan {
         }
         t.set("flag_carriers", flags)?;
         let objs = lua.create_table()?;
-        for (i, o) in a.runtime().objectives().iter().enumerate() {
+        for (i, o) in w.objectives.iter().enumerate() {
             let r = lua.create_table()?;
             r.set("id", o.id)?;
             r.set("title", o.title.as_str())?;
@@ -383,13 +404,14 @@ impl Plan {
         lua.globals().set("VIEW", t)
     }
 
-    /// Resume the plan once; its orders become commands, its notes events.
-    fn resume(&mut self, a: &mut ActiveMission, host: &VfsHost, cine: bool, tick: u64, out: &mut Vec<Event>) {
-        let Some(th) = self.thread.clone() else { return };
-        if let Err(e) = self.view(a, host, cine) {
+    /// Resume the plan once over `w`; its notes become events and its orders the human seat's
+    /// commands, returned (numbered by the plan, from 1) for the caller to submit.
+    pub fn resume(&mut self, w: &PlanWorld, tick: u64, out: &mut Vec<Event>) -> Vec<Command> {
+        let Some(th) = self.thread.clone() else { return Vec::new() };
+        if let Err(e) = self.view(w) {
             out.push(Event { tick, kind: "plan-error", what: format!("view: {e}") });
             self.thread = None;
-            return;
+            return Vec::new();
         }
         self.budget.set(0);
         if let Err(e) = th.resume::<()>(()) {
@@ -401,7 +423,7 @@ impl Plan {
         }
         let orders: Table = match self.lua.globals().get("__orders") {
             Ok(t) => t,
-            Err(_) => return,
+            Err(_) => return Vec::new(),
         };
         let mut cmds = Vec::new();
         for o in orders.sequence_values::<Table>().flatten() {
@@ -423,7 +445,7 @@ impl Plan {
                 "stop" => Some(Order::Stop { units: idl(&o) }),
                 "attack" => o.get::<u32>("target").ok().map(|t| Order::Attack { units: idl(&o), target: EntityId(t) }),
                 "context" => o.get::<u32>("target").ok().and_then(|target| {
-                    sta_sim::context::context_order(Some(&host.content), &a.sim().view(), SEAT, &idl(&o), EntityId(target))
+                    sta_sim::context::context_order(Some(w.content), w.view, SEAT, &idl(&o), EntityId(target))
                 }),
                 "repair" => o.get::<Option<u32>>("yard").ok()
                     .map(|yard| Order::Repair { units: idl(&o), yard: yard.map(EntityId) }),
@@ -441,7 +463,7 @@ impl Plan {
                 "mine" => o.get::<u32>("node").ok().map(|n| Order::Mine { units: idl(&o), node: EntityId(n) }),
                 "build" => {
                     let odf: String = o.get("odf").unwrap_or_default();
-                    match (host.content.key(&odf), o.get::<u32>("builder")) {
+                    match (w.content.key(&odf), o.get::<u32>("builder")) {
                         (Some(what), Ok(b)) => Some(Order::Build { builder: EntityId(b), what, at: at(&o) }),
                         _ => {
                             out.push(Event { tick, kind: "plan-error", what: format!("build: no unit {odf:?} or no builder") });
@@ -453,14 +475,19 @@ impl Plan {
             };
             if let Some(order) = order {
                 self.seq += 1;
-                let text = describe(&order, host);
+                let text = describe(&order, w.content);
                 out.push(Event { tick, kind: "order", what: format!("#{} {text}", self.seq) });
                 self.sent.insert(self.seq, text);
                 cmds.push(Command { player: SEAT, seq: self.seq, kind: CommandKind::Order(order) });
             }
         }
         let _ = self.lua.globals().set("__orders", self.lua.create_table().ok());
-        a.submit(cmds);
+        cmds
+    }
+
+    /// What order `seq` was, for a refusal's timeline entry.
+    pub fn sent(&self, seq: u32) -> Option<&str> {
+        self.sent.get(&seq).map(String::as_str)
     }
 }
 
@@ -532,7 +559,17 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
         if let Some(p) = plan.as_mut()
             && tick % PLAN_EVERY == 0
         {
-            p.resume(a, host, cine_before.active, tick, &mut ev);
+            let objectives = a.runtime().objectives();
+            let view = a.sim().view();
+            let world = PlanWorld {
+                view: &view,
+                content: &host.content,
+                labels: a.sim().labels.iter().map(|(id, l)| (id, l.as_str())).collect(),
+                objectives: &objectives,
+                cineractive: cine_before.active,
+            };
+            let cmds = p.resume(&world, tick, &mut ev);
+            a.submit(cmds);
         }
         outcome = a.tick();
         standin.after_tick(a);
@@ -599,7 +636,7 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
                     ev.push(Event { tick, kind: "destroyed", what: format!("{} #{}{killer}", name(id), id.0) });
                 }
                 SimEvent::Rejected { player, seq } if *player == SEAT => {
-                    let what = plan.as_ref().and_then(|p| p.sent.get(seq)).cloned().unwrap_or_default();
+                    let what = plan.as_ref().and_then(|p| p.sent(*seq)).unwrap_or_default().to_owned();
                     ev.push(Event { tick, kind: "rejected", what: format!("#{seq} {what}") });
                 }
                 SimEvent::PlayerEliminated { player } => ev.push(Event { tick, kind: "eliminated", what: format!("p{}", player.0) }),

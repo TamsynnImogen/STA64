@@ -400,7 +400,7 @@ impl SettingsPlugin {
     /// The game's own: at the platform path, in the windowed modes only (a bench run
     /// or a headless test never reads or writes the player's file).
     pub fn from_cfg(cfg: &crate::app::LaunchConfig) -> Self {
-        let persists = cfg.mode().has_window() && !matches!(cfg.mode(), crate::app::Mode::Bench { .. });
+        let persists = cfg.mode().has_window() && !matches!(cfg.mode(), crate::app::Mode::Bench { .. }) && cfg.mission_render.is_none();
         SettingsPlugin {
             path: persists.then(platform::config_dir).flatten().map(|d| d.join(FILE_NAME)),
             install_root: cfg.install_root.clone(),
