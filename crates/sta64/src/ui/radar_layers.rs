@@ -152,12 +152,13 @@ impl DefCache {
 /// Map objects represented as regions or scenery instead of simulation units.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct RadarStatics {
-    layers: Vec<LayerObject>,
+    layers: Vec<(Option<u32>, LayerObject)>,
     icons: Vec<StaticIcon>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct StaticIcon {
+    region: Option<u32>,
     at: Vec2,
     keys: MapKeys,
     radius: f32,
@@ -165,14 +166,23 @@ struct StaticIcon {
 }
 
 impl RadarStatics {
-    pub fn of_map<'a>(map: &sta_bzn::Map, armada1: bool, mut definition: impl FnMut(&str) -> Option<&'a UnitDef>) -> RadarStatics {
+    pub fn of_map<'a>(map: &sta_bzn::Map, regions: &[sta_content::Region], armada1: bool, mut definition: impl FnMut(&str) -> Option<&'a UnitDef>) -> RadarStatics {
         let mut out = RadarStatics::default();
+        let mut taken = vec![false; regions.len()];
         for o in &map.objects {
             let Some(def) = definition(&o.odf) else { continue };
             let raw = &*def.raw;
             if raw.i64("hidden").unwrap_or(0) != 0 {
                 continue;
             }
+            let at = Vec2::new(o.transform[9], o.transform[11]);
+            let region = if def.class.0 == "nebula_obj" {
+                crate::render::stock::nebula::match_region(
+                    regions, &mut taken, sta_content::RegionKind::Nebula, &o.odf, at.x, at.y,
+                )
+            } else {
+                None
+            };
             let model_radius = def.radius.to_f32();
             let radius = match def.class.0.as_str() {
                 "nebula_obj" if model_radius > 0.0 => model_radius,
@@ -181,7 +191,6 @@ impl RadarStatics {
                 "background_obj" => model_radius,
                 _ => continue,
             };
-            let at = Vec2::new(o.transform[9], o.transform[11]);
             let keys = MapKeys::of(raw);
             let size_texels = if armada1 || def.class.0 == "background_obj" {
                 Some(keys.size.unwrap_or(OTHER_TEXELS))
@@ -189,13 +198,25 @@ impl RadarStatics {
                 None
             };
             if keys.sprite.is_some() {
-                out.layers.push(LayerObject { at, radius, size_texels, sprite: keys.sprite.clone(), warp_radius: None });
+                out.layers.push((region, LayerObject { at, radius, size_texels, sprite: keys.sprite.clone(), warp_radius: None }));
             }
             if keys.icon.is_some() {
-                out.icons.push(StaticIcon { at, keys, radius, size_texels });
+                out.icons.push(StaticIcon { region, at, keys, radius, size_texels });
             }
         }
         out
+    }
+}
+
+/// Mission region edits change the picture's position while keeping its original art and size.
+fn region_position(view: &sta_sim::WorldView, region: Option<u32>, at: Vec2) -> Option<Vec2> {
+    let state = region.and_then(|index| {
+        view.region_rows.binary_search_by_key(&index, |&(id, _)| id).ok()
+    }).map(|row| view.region_rows[row].1);
+    match state {
+        Some(state) if state.removed => None,
+        Some(state) => Some(Vec2::new(state.drawn.x.to_f32(), state.drawn.z.to_f32())),
+        None => Some(at),
     }
 }
 
@@ -411,6 +432,7 @@ pub type LayerSignature = Vec<(EntityId, sta_sim::ContentKey, [i64; 2])>;
 #[derive(Resource, Default)]
 pub struct LayerState {
     signature: LayerSignature,
+    regions: Vec<(u32, sta_sim::RegionState)>,
     map: Option<RadarMap>,
     sprites: bool,
     textures: usize,
@@ -441,7 +463,10 @@ pub fn layer_objects(view: &sta_sim::WorldView, db: Option<&Arc<ContentDb>>, sta
             out.push(LayerObject { at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), radius: d.radius, size_texels: d.sprite_texels, sprite: d.keys.sprite.clone(), warp_radius: d.warp_radius });
         }
     }
-    out.extend(statics.layers.iter().cloned());
+    out.extend(statics.layers.iter().filter_map(|(region, layer)| {
+        let at = region_position(view, *region, layer.at)?;
+        Some(LayerObject { at, ..layer.clone() })
+    }));
     out
 }
 
@@ -468,7 +493,7 @@ pub fn update_layers(
     let have = kids.is_some_and(|k| k.iter().any(|e| pictures.get(e).is_ok()));
     let sprites = tables.is_some();
     let statics_changed = statics.as_ref().is_some_and(|s| s.is_changed());
-    if have && !statics_changed && built.signature == sig && built.map == Some(map) && built.sprites == sprites && !tables.as_ref().is_some_and(|t| t.is_changed()) && !mounted.as_ref().is_some_and(|m| m.is_changed()) && built.textures == textures.pixels.len() {
+    if have && !statics_changed && built.signature == sig && built.regions == feed.view.region_rows && built.map == Some(map) && built.sprites == sprites && !tables.as_ref().is_some_and(|t| t.is_changed()) && !mounted.as_ref().is_some_and(|m| m.is_changed()) && built.textures == textures.pixels.len() {
         return;
     }
     let empty = RadarStatics::default();
@@ -480,6 +505,7 @@ pub fn update_layers(
     };
     let made = build(&objects, &map, &mut lookup);
     built.signature = sig;
+    built.regions.clone_from(&feed.view.region_rows);
     built.map = Some(map);
     built.sprites = sprites;
     built.textures = textures.pixels.len();
@@ -611,8 +637,9 @@ pub(super) fn update_icons(
         }
         if let Some(statics) = statics {
             for (i, icon) in statics.icons.iter().enumerate() {
+                let Some(at) = region_position(&feed.view, icon.region, icon.at) else { continue };
                 if !uses_map_picture(&icon.keys, icon.radius, icon.size_texels, &map, table, vfs, &mut textures) {
-                    add_icon(RadarIcon::Static(i), icon.at, &icon.keys, None, &mut textures);
+                    add_icon(RadarIcon::Static(i), at, &icon.keys, None, &mut textures);
                 }
             }
         }
@@ -944,9 +971,10 @@ mod tests {
     fn the_maps_statics_join_the_units() {
         let s = scene();
         let view = WorldSource::view(&s.sim);
-        let statics = RadarStatics { layers: vec![nebula(Vec2::new(10.0, 20.0), 300.0)], ..default() };
+        let layer = nebula(Vec2::new(10.0, 20.0), 300.0);
+        let statics = RadarStatics { layers: vec![(None, layer.clone())], ..default() };
         let objects = layer_objects(&view, Some(&s.db), &statics, &DefCache::default());
-        assert_eq!(objects, statics.layers);
+        assert_eq!(objects, [layer]);
     }
 
     /// The map path that had the nebula bug: map objects of the nebula and belt classes with a
@@ -978,13 +1006,68 @@ mod tests {
             objects: vec![at("lt_nebula", 100.0, 200.0), at("lt_default_nebula", 1.0, 2.0), at("lt_belt", 300.0, 400.0), at("lt_hidden", 5.0, 5.0), at("lt_bare_nebula", 6.0, 6.0), at("lt_planet_like", 7.0, 7.0), at("lt_unknown", 8.0, 8.0)],
             ..Default::default()
         };
-        let statics = RadarStatics::of_map(&map, false, |name| db.key(name).and_then(|key| db.unit(key)));
+        let statics = RadarStatics::of_map(&map, &[], false, |name| db.key(name).and_then(|key| db.unit(key)));
         let sprite = Some("sprite_a".to_owned());
         let obj = |x, z, radius| LayerObject { at: Vec2::new(x, z), radius, size_texels: None, sprite: sprite.clone(), warp_radius: None };
-        assert_eq!(statics.layers, [obj(100.0, 200.0, 450.0), obj(1.0, 2.0, 300.0), obj(300.0, 400.0, 250.0)]);
-        let a1 = RadarStatics::of_map(&map, true, |name| db.key(name).and_then(|key| db.unit(key)));
-        assert_eq!(a1.layers.iter().map(|o| o.size_texels).collect::<Vec<_>>(), [Some(5.0), Some(1.0), Some(1.0)]);
+        assert_eq!(statics.layers, [(None, obj(100.0, 200.0, 450.0)), (None, obj(1.0, 2.0, 300.0)), (None, obj(300.0, 400.0, 250.0))]);
+        let a1 = RadarStatics::of_map(&map, &[], true, |name| db.key(name).and_then(|key| db.unit(key)));
+        assert_eq!(a1.layers.iter().map(|(_, o)| o.size_texels).collect::<Vec<_>>(), [Some(5.0), Some(1.0), Some(1.0)]);
 
+    }
+
+    #[test]
+    fn a_scripted_region_move_and_removal_update_the_radar_footprint() {
+        let mut def = UnitDef::new("lt_region", "nebula_obj");
+        def.raw = Arc::new(odf("mapSprite = \"sprite_a\"\nmapIcon = \"icon_a\"\n"));
+        def.radius = sta_sim::Fixed::from_int(250);
+        let mut transform = [0.0; 12];
+        transform[9] = 120.0;
+        transform[11] = 240.0;
+        let map = sta_bzn::Map {
+            objects: vec![sta_bzn::MapObject { odf: def.odf.clone(), transform, ..default() }],
+            ..default()
+        };
+        let regions = [sta_content::Region {
+            kind: sta_content::RegionKind::Nebula,
+            odf: def.odf.clone(),
+            shape: sta_content::RegionShape::Sphere {
+                centre: sta_sim::Vec3::from_f32([120.0, 0.0, 240.0]),
+                radius: sta_sim::Fixed::from_int(500),
+            },
+        }];
+        let statics = RadarStatics::of_map(&map, &regions, true, |_| Some(&def));
+        let mut s = scene();
+        s.app.insert_resource(statics.clone());
+        s.app.world_mut().resource_mut::<RadarState>().map = Some(square(6400.0));
+        s.app.update();
+        assert_eq!(s.app.world().resource::<LayerState>().builds, 1);
+
+        let mut view = sta_sim::WorldView::default();
+        let defs = DefCache::default();
+        let base = layer_objects(&view, None, &statics, &defs);
+        assert_eq!(base.len(), 1);
+        assert_eq!(base[0].at, Vec2::new(120.0, 240.0));
+
+        view.region_rows.push((0, sta_sim::RegionState {
+            drawn: sta_sim::Vec3::from_f32([310.0, 50.0, 470.0]),
+            removed: false,
+        }));
+        let moved = layer_objects(&view, None, &statics, &defs);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].at, Vec2::new(310.0, 470.0));
+        assert_eq!(moved[0].radius, base[0].radius);
+        assert_eq!(moved[0].size_texels, base[0].size_texels);
+        s.app.world_mut().resource_mut::<RadarFeed>().view = Arc::new(view.clone());
+        s.app.update();
+        assert_eq!(s.app.world().resource::<LayerState>().builds, 2);
+        s.app.update();
+        assert_eq!(s.app.world().resource::<LayerState>().builds, 2);
+
+        view.region_rows[0].1.removed = true;
+        assert!(layer_objects(&view, None, &statics, &defs).is_empty());
+        s.app.world_mut().resource_mut::<RadarFeed>().view = Arc::new(view);
+        s.app.update();
+        assert_eq!(s.app.world().resource::<LayerState>().builds, 3);
     }
 
     /// A planet's keys: its sprite is in the picture, its field is its radius times the rule's
@@ -1049,7 +1132,7 @@ mod tests {
         let mut object = sta_bzn::MapObject { odf: "lt_region".into(), ..default() };
         object.transform[9] = 3200.0;
         object.transform[11] = 3200.0;
-        s.app.insert_resource(RadarStatics::of_map(&sta_bzn::Map { objects: vec![object], ..default() }, false, |name| db.key(name).and_then(|key| db.unit(key))));
+        s.app.insert_resource(RadarStatics::of_map(&sta_bzn::Map { objects: vec![object], ..default() }, &[], false, |name| db.key(name).and_then(|key| db.unit(key))));
         s.show();
         let w = s.app.world_mut();
         let mut icons = w.query::<(&RadarIcon, &Node, &MaterialNode<AdditiveImage>)>();
