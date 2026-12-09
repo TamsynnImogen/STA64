@@ -5,6 +5,7 @@
 pub mod campaign;
 pub(crate) mod deployment;
 pub mod loading;
+pub(crate) mod loading_stock;
 pub mod lobby;
 pub mod scene;
 pub mod screens;
