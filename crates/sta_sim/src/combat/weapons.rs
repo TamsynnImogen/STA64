@@ -107,7 +107,7 @@ pub(super) struct ArcGate {
 impl ArcGate {
     pub(super) fn for_mount(db: &ContentDb, weapon: &sta_content::WeaponDef, legacy: Option<FireArc>) -> Self {
         Self {
-            legacy: legacy.filter(|_| db.features().fire_arcs),
+            legacy,
             custom: weapon.custom_arc.filter(|_| db.rules().custom_fire_arcs()),
             traverse: None,
         }
@@ -1264,6 +1264,7 @@ impl Weapons {
                 let cooling = if temporary { !specials.fleet_extra_ready(u.id, key, tick) }
                     else { self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) };
                 let Some(w) = db.weapon(key) else { continue };
+                let hardpoint_arc = hardpoint_arc.filter(|_| db.legacy_fire_arcs(def, w));
                 if turret.is_none() && cooling {
                     continue;
                 }

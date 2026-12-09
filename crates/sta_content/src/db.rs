@@ -1041,6 +1041,11 @@ impl ContentDb {
         u.features.as_ref().unwrap_or(&self.features)
     }
 
+    /// Resolve the legacy arc switch for a weapon mounted on this unit.
+    pub fn legacy_fire_arcs(&self, unit: &UnitDef, weapon: &WeaponDef) -> bool {
+        weapon.legacy_fire_arcs.unwrap_or_else(|| self.unit_features(unit).fire_arcs)
+    }
+
     /// Total station jobs for this producer, including its active head.
     /// An explicit zero disables new queue admissions without cancelling
     /// existing jobs. See docs/QUEUE_LIMITS.md for profile defaults.
@@ -1276,7 +1281,18 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             "hardpoints",
             u.hardpoints.iter().map(|h| {
                 let arc = h.arc.map_or_else(|| "-".into(), |a| format!("[{},{},{}]", fixed_text(a.dir.0), fixed_text(a.dir.1), fixed_text(a.min_dot)));
-                group(Canon::new().raw("weapon", &name(&h.weapon)).raw("arc", &arc))
+                let mut mount = Canon::new();
+                mount.raw("weapon", &name(&h.weapon)).raw("arc", &arc);
+                if h.arc.is_some() && let Some(w) = db.weapon(h.weapon.key)
+                    && w.kind != crate::WeaponKind::PointDefence
+                    && !(w.custom_arc.is_some() && db.rules().custom_fire_arcs())
+                {
+                    let enabled = db.legacy_fire_arcs(u, w);
+                    if enabled != db.features().fire_arcs {
+                        mount.flag("legacy_arc_enabled", enabled);
+                    }
+                }
+                group(&mut mount)
             }),
         )
         .list("cost", u.build.cost.iter().map(|c| fixed_text(*c)))
@@ -1762,6 +1778,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     let alpha_parity = era != ContentEra::PreAlpha;
     // Every field, as in `unit_text`.
     let WeaponDef {
+        legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _, a1_utritium_scale: _,

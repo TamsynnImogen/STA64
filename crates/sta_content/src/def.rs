@@ -1287,6 +1287,9 @@ pub struct WeaponDef {
     /// `None`: the database-wide set. Read through
     /// `ContentDb::weapon_features`.
     pub features: Option<Features>,
+    /// Explicit weapon override for legacy hardpoint arcs. An omitted value
+    /// takes the firing unit's effective setting.
+    pub legacy_fire_arcs: Option<bool>,
     /// `resourceweapon` class only (SIM-24): what the weapon adds to its
     /// owner's stock and who it works for. `None` for every other class.
     pub resource: Option<ResourceWeaponDef>,
@@ -1770,6 +1773,7 @@ impl WeaponDef {
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,
+            legacy_fire_arcs: None,
             resource: None,
             replace: None,
             colonize: None,
