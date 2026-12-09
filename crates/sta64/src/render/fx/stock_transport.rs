@@ -15,6 +15,11 @@
 //!   distance from the centre of its bounds; measured), about the unit, moved that far toward the eye (read from the
 //!   executable, static).
 //! - **Visibility**: only while the unit is drawn.
+//! - **Script request** (#1700): a script's transporter-effect request ([`ScriptTransportGlows`]) draws the same glow
+//!   on that one object, craft or station alike, with no running transport needed. INTERIM: it lasts until the
+//!   script's billboard-removal call names the object or the object is gone, whichever is first (not recorded for
+//!   the original; not measured). There is no fade-out phase, so an object removed while the glow runs takes the
+//!   glow with it that frame (INTERIM; not measured).
 
 use bevy::prelude::*;
 use sta_content::{ContentKey, Profile};
@@ -36,6 +41,11 @@ pub struct TransportGlow {
     pub unit: EntityId,
 }
 
+/// Objects a script asked a transporter effect for and has not taken off again (#1700). The client's presentation
+/// consumer fills it; [`update`] draws and prunes it.
+#[derive(Resource, Default, Debug)]
+pub struct ScriptTransportGlows(pub BTreeSet<EntityId>);
+
 /// The effect's half size per unit definition, in world units: the database radius times the definition's scale.
 /// `None`: the definition has no model in the mounted files.
 #[derive(Resource, Default)]
@@ -54,11 +64,17 @@ pub(super) fn update(
     visibility: Query<&InheritedVisibility>,
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
     mut radii: ResMut<GlowRadii>,
+    mut script: ResMut<ScriptTransportGlows>,
     mut live: Query<(Entity, &TransportGlow, &mut PoseSprite)>,
 ) {
     let view = link.curr();
     let mut wanted: BTreeSet<EntityId> = BTreeSet::new();
+    // A removed object ends its script request (INTERIM: the glow does not play out; not measured).
+    if !script.0.is_empty() {
+        script.0.retain(|&id| view.unit(id).is_some());
+    }
     if ctx.special_weapons_stock() && content.0.profile() == Profile::Sta1Classic {
+        wanted.extend(script.0.iter().copied());
         wanted.extend(view.transport_rows.iter().flat_map(|&(carrier, target)| [carrier, target]));
     }
     if vfs.as_ref().is_some_and(|v| v.is_changed()) {

@@ -539,6 +539,7 @@ pub(crate) struct MissionSettings<'w> {
     mute: ResMut<'w, crate::audio::SoundMute>,
     view: ResMut<'w, crate::render::cull::ScriptView>,
     enter: ResMut<'w, EnterWaits>,
+    glows: ResMut<'w, crate::render::fx::stock_transport::ScriptTransportGlows>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -560,7 +561,7 @@ pub(crate) fn consume(
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
 ) {
-    let MissionSettings { mute, view, enter } = &mut settings;
+    let MissionSettings { mute, view, enter, glows } = &mut settings;
     for SimMsg(e) in events.read() {
         let SimEvent::Present(p) = e else { continue };
         if let Some(log) = log.as_mut() {
@@ -719,6 +720,20 @@ pub(crate) fn consume(
                     unhandled.note(name);
                 }
             }
+            Presentation::Call { name, args } if name == "A2.AddTransporterEffect" && matches!(args.as_slice(), [Arg::Entity(_)]) => {
+                if let [Arg::Entity(on)] = args.as_slice() {
+                    glows.0.insert(*on);
+                }
+            }
+            // The removal call names the object by its handle (INTERIM: the original's argument is not
+            // recorded; not measured). A handle with no glow changes nothing.
+            Presentation::Call { name, args } if (name == "A1.RemoveBillboardEffect" || name == "A2.RemoveBillboardEffect") && matches!(args.as_slice(), [Arg::Int(_)]) => {
+                if let [Arg::Int(raw)] = args.as_slice()
+                    && let Ok(raw) = u32::try_from(*raw)
+                {
+                    glows.0.remove(&sta_sim::EntityId(raw));
+                }
+            }
             Presentation::Call { name, .. } => {
                 unhandled.note(name);
             }
@@ -742,6 +757,12 @@ pub(crate) fn consume(
             }
             Presentation::StopMusic => {
                 unhandled.note("StopMusic");
+            }
+            // A script's transporter effect starts the ordinary transport glow on that object (#1700; the
+            // glow's own rules are in `render/fx/stock_transport.rs`). Read from the converted scripts: A1
+            // sends it as an effect request, A2 as a call with the object.
+            Presentation::Effect { kind, on } if kind == "transporter" => {
+                glows.0.insert(*on);
             }
             Presentation::Effect { kind, .. } => {
                 unhandled.note(&format!("Effect {kind}"));
@@ -1455,6 +1476,7 @@ impl Plugin for PresentationPlugin {
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
             .init_resource::<EnterWaits>()
+            .init_resource::<crate::render::fx::stock_transport::ScriptTransportGlows>()
             .add_systems(OnEnter(AppState::FrontEnd), (reset_presentation, reset_bridge))
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
@@ -1510,6 +1532,35 @@ mod tests {
 
     fn replies(app: &mut App) -> Vec<ScriptReply> {
         app.world_mut().resource_mut::<Messages<ScriptReply>>().drain().collect()
+    }
+
+    fn script_glows(app: &App) -> Vec<u32> {
+        app.world().resource::<crate::render::fx::stock_transport::ScriptTransportGlows>().0.iter().map(|e| e.0).collect()
+    }
+
+    #[test]
+    fn script_transporter_requests_start_and_billboard_removals_end_the_glow() {
+        let mut app = app();
+        send(&mut app, Presentation::Effect { kind: "transporter".into(), on: sta_sim::EntityId(7) });
+        send(&mut app, Presentation::Call { name: "A2.AddTransporterEffect".into(), args: vec![Arg::Entity(sta_sim::EntityId(9))] });
+        assert_eq!(script_glows(&app), [7, 9]);
+        // A removal for an object with no glow is a no-op; one with a glow ends it.
+        send(&mut app, Presentation::Call { name: "A1.RemoveBillboardEffect".into(), args: vec![Arg::Int(5)] });
+        assert_eq!(script_glows(&app), [7, 9]);
+        send(&mut app, Presentation::Call { name: "A1.RemoveBillboardEffect".into(), args: vec![Arg::Int(7)] });
+        send(&mut app, Presentation::Call { name: "A2.RemoveBillboardEffect".into(), args: vec![Arg::Int(9)] });
+        assert_eq!(script_glows(&app), Vec::<u32>::new());
+        assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
+    }
+
+    #[test]
+    fn a_transporter_request_inside_a_cineractive_is_taken_like_any_other() {
+        let mut app = app();
+        send(&mut app, Presentation::Cineractive { on: true, skippable: false });
+        send(&mut app, Presentation::Effect { kind: "transporter".into(), on: sta_sim::EntityId(4) });
+        assert_eq!(script_glows(&app), [4]);
+        send(&mut app, Presentation::Cineractive { on: false, skippable: false });
+        assert_eq!(script_glows(&app), [4], "the end of the cineractive does not clear it; the removal call or the object does");
     }
 
     #[test]
