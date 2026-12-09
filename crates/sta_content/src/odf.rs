@@ -929,7 +929,8 @@ mod tests {
 
     #[test]
     fn stock_freighter_resources_are_resolved_without_changing_other_profiles_or_missing_keys() {
-        let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\n";
+        // Pin the separate node key because Armada I looks up its first matching prefix.
+        let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\nresource = \"dilithium\"\n";
         let authored = format!("{ship}resourcesCanHandle = \"DILITHIUM\" \"tritan\"\n");
         let load = |profile, text: &str| {
             load_with(profile, &Overrides::default(), &["prospector".into()], &mut |name, _| {
