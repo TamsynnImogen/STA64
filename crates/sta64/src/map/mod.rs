@@ -2273,7 +2273,7 @@ mod tests {
         let with = sta_bzn::Map { team_colours: vec![[0, 0], [2, 3]], ..Default::default() };
         let mut app = App::new();
         app.add_systems(Update, run);
-        let mut go = |app: &mut App, map: &sta_bzn::Map, skirmish: bool| {
+        let go = |app: &mut App, map: &sta_bzn::Map, skirmish: bool| {
             app.insert_resource(Step(map.clone(), skirmish));
             app.update();
             app.world().get_resource::<MapTeamColours>().cloned()

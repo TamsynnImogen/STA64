@@ -430,7 +430,7 @@ fn gpu_a_stock_explosion_draws_through_the_real_pipeline_without_a_render_error(
     let sheet = Image::new(Extent3d { width: 2, height: 2, depth_or_array_layers: 1 }, TextureDimension::D2, vec![255u8; 16], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
     let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE };
-    let (quad, ring) = app.world_mut().resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| (meshes.add(cluster_quad()), meshes.add(ring_mesh(6))));
+    let (quad, ring) = app.world_mut().resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| (meshes.add(cluster_quad()), meshes.add(ring_mesh(6))));
     let material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params, texture });
     let mut target = Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None);
     target.asset_usage = RenderAssetUsages::RENDER_WORLD;
