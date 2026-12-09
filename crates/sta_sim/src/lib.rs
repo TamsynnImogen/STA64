@@ -874,7 +874,7 @@ impl Sim {
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
             self.production.update_research_poses(db, &mut self.units);
-            let completed = self.production.step(&mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, |id| self.specials.stasis(id, self.clock) || self.dying.contains(id));
+            let completed = self.production.step(&mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, |id| self.specials.stasis(id, self.clock) || self.dying.contains(id), |id| self.specials.a1.repeats_build(id, db));
             for old in completed.replaced_pods {
                 self.retire(old);
             }

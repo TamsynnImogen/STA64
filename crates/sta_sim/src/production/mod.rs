@@ -674,6 +674,7 @@ impl Production {
         confinement: &mut crate::boundary::state::Confinement,
         bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
         paused: impl Fn(EntityId) -> bool,
+        repeats: impl Fn(EntityId) -> bool,
     ) -> Completions {
         let mut completed = Completions::default();
         if self.is_empty() {
@@ -731,6 +732,16 @@ impl Production {
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
                 if head.done >= ticks_of(db, head.def).saturating_add(delay) {
                     let Item { def, owner, .. } = q.remove(0);
+                    // Repeat build: with the producer's switch on, the finished item goes to the back of the queue,
+                    // uncharged (it pays when it reaches the head), refused at capacity (read from the executable, static).
+                    if repeats(yard)
+                        && let Some(b) = builder
+                        && q.len() + 1 < db.build_queue_limit(b) as usize
+                        && let Some(id) = self.last_job_id.checked_add(1)
+                    {
+                        self.last_job_id = id;
+                        q.push(Item { id: BuildQueueId(id), def, owner, done: 0, started: false, paid: false });
+                    }
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
                         if !builder.is_some_and(|base| self.finish_officer_upgrade(y, base, upgrade)) {
@@ -1084,6 +1095,8 @@ mod charge_tests;
 
 #[cfg(test)]
 mod queue_limit_tests;
+#[cfg(test)]
+mod repeat_tests;
 
 #[cfg(test)]
 mod push_build_tests;

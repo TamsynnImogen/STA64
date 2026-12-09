@@ -533,6 +533,14 @@ impl State {
         }
     }
 
+    /// Repeat build: an owned reflector special with reflection ratio zero that is switched on (data-keyed,
+    /// not by weapon name; read from the executable, static). Any producer holding one repeats.
+    pub(crate) fn repeats_build(&self, id: EntityId, db: &ContentDb) -> bool {
+        self.holds.get(id).and_then(|h| h.reflector).is_some_and(|(_, key)| {
+            db.weapon(key).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO)
+        })
+    }
+
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
         // A reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules read
         // (a yard's repeat build), and the original skips the shield effect for it (read from the executable, static; matches a yard with it on in play). It stays in
