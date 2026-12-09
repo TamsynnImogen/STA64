@@ -67,6 +67,8 @@ pub struct MapKeys {
     pub sprite: Option<String>,
     pub icon: Option<String>,
     pub size: Option<f32>,
+    /// Whether the definition has a `mapSize` key at all, whatever its value.
+    pub size_present: bool,
 }
 
 impl MapKeys {
@@ -76,6 +78,7 @@ impl MapKeys {
             sprite: key("mapSprite"),
             icon: key("mapIcon"),
             size: raw.f32("mapSize").filter(|s| s.is_finite() && *s > 0.0),
+            size_present: raw.str("mapSize").is_some(),
         }
     }
 
@@ -88,11 +91,35 @@ impl MapKeys {
 /// The shared gameplay and map-view radius readers.
 pub use sta_content::{field_radius, nebula_radius};
 
+/// The edge in texels of a class-rule object whose definition has no `mapSize` key (read from the
+/// executable, static; no data key carries it).
+pub const MINIMAL_TEXELS: f32 = 1.0;
+
+/// The footprint of the classes whose map size the original computes instead of reading
+/// `mapSize` (read from the executable, static, identical in the Roots executable; Armada I not
+/// read, so it keeps `mapSize` as texels and never comes here): the world width of the square and
+/// a fixed edge in texels when the definition has no `mapSize` key. The key's value is never
+/// used; only its presence matters. `None` for every other class.
+/// - nebula: the model's bounding radius at its `scaleSOD` is the full width; the effect radius
+///   stands in only when no model radius is known (INTERIM: not read from the executable);
+/// - asteroid field: twice its `fieldRadius`;
+/// - planet: twice the model's bounding radius.
+pub fn class_footprint(class: &str, raw: &Odf, model_radius: f32, keys: &MapKeys) -> Option<(f32, Option<f32>)> {
+    let width = match class {
+        "nebula_obj" if model_radius > 0.0 => model_radius,
+        "nebula_obj" => nebula_radius(raw),
+        "asteroidfield" => 2.0 * field_radius(raw),
+        "planet" => 2.0 * model_radius,
+        _ => return None,
+    };
+    Some((width, (!keys.size_present).then_some(MINIMAL_TEXELS)))
+}
+
 /// What the minimap reads of a definition, cached per definition so a frame reads no keys.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DefInfo {
     pub keys: MapKeys,
-    /// The bounding radius, world units (zero: not read).
+    /// The map sprite's width, world units (zero: not read).
     pub radius: f32,
     pub sprite_texels: Option<f32>,
     icon_filter: Kind,
@@ -130,11 +157,17 @@ impl DefCache {
             .or_insert_with(|| {
                 db.unit(def).map(|d: &UnitDef| {
                     let keys = MapKeys::of(&d.raw);
-                    let sprite_texels = keys.size.or_else(|| (db.profile() == Profile::Sta1Classic).then(|| match kind(Some(db), def) {
-                        Kind::Ship => SHIP_TEXELS,
-                        Kind::Station => STATION_TEXELS,
-                        Kind::Body => OTHER_TEXELS,
-                    }));
+                    let classic = db.profile() == Profile::Sta1Classic;
+                    let model_radius = d.radius.to_f32();
+                    let rule = (!classic).then(|| class_footprint(&d.class.0, &d.raw, model_radius, &keys)).flatten();
+                    let (radius, sprite_texels) = match rule {
+                        Some(rule) => rule,
+                        None => (model_radius, keys.size.or_else(|| classic.then(|| match kind(Some(db), def) {
+                            Kind::Ship => SHIP_TEXELS,
+                            Kind::Station => STATION_TEXELS,
+                            Kind::Body => OTHER_TEXELS,
+                        }))),
+                    };
                     let icon_filter = if !sta_content::odf::CRAFT_CLASSES.contains(&d.class.0.as_str()) {
                         Kind::Body
                     } else if d.is_starbase {
@@ -142,7 +175,7 @@ impl DefCache {
                     } else {
                         Kind::Ship
                     };
-                    Arc::new(DefInfo { keys, sprite_texels, icon_filter, radius: d.radius.to_f32(), warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()) })
+                    Arc::new(DefInfo { keys, sprite_texels, icon_filter, radius, warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()) })
                 })
             })
             .clone()
@@ -184,18 +217,18 @@ impl RadarStatics {
                 None
             };
             let model_radius = def.radius.to_f32();
-            let radius = match def.class.0.as_str() {
-                "nebula_obj" if model_radius > 0.0 => model_radius,
-                "nebula_obj" => nebula_radius(raw),
-                "asteroidfield" => 2.0 * field_radius(raw),
-                "background_obj" => model_radius,
-                _ => continue,
-            };
             let keys = MapKeys::of(raw);
+            // Planets are simulation units, never statics.
+            let rule = if def.class.0 == "planet" { None } else { class_footprint(&def.class.0, raw, model_radius, &keys) };
+            let (radius, rule_texels) = match rule {
+                Some(rule) => rule,
+                None if def.class.0 == "background_obj" => (model_radius, None),
+                None => continue,
+            };
             let size_texels = if armada1 || def.class.0 == "background_obj" {
                 Some(keys.size.unwrap_or(OTHER_TEXELS))
             } else {
-                None
+                rule_texels
             };
             if keys.sprite.is_some() {
                 out.layers.push((region, LayerObject { at, radius, size_texels, sprite: keys.sprite.clone(), warp_radius: None }));
@@ -261,11 +294,15 @@ pub fn build(objects: &[LayerObject], map: &RadarMap, texture: &mut dyn FnMut(&s
     for o in objects {
         // Texel coordinates of the centre: x right, y down (the square's v runs against z).
         let c = map.to_square(o.at) * GRID as f32;
+        // The centre texel is the truncated position capped at the last texel (read from the
+        // executable, static).
+        let centre = (c.x as i64).min(n - 1);
+        let centre_y = (c.y as i64).min(n - 1);
         if let Some(tex) = o.sprite.as_deref().and_then(&mut *texture) {
             let side = sprite_side(o.radius, o.size_texels, map);
             if side >= 1 && tex.width > 0 && tex.height > 0 {
-                let x0 = (c.x - side as f32 / 2.0).round() as i64;
-                let y0 = (c.y - side as f32 / 2.0).round() as i64;
+                let x0 = centre - side / 2;
+                let y0 = centre_y - side / 2;
                 let x1 = x0.saturating_add(side).min(n);
                 let y1 = y0.saturating_add(side).min(n);
                 for y in y0.max(0)..y1 {
@@ -879,7 +916,7 @@ mod tests {
             builder = builder.weapon(weapon.clone());
         }
         let mut planet = UnitDef::new("lt_planet", "planet");
-        planet.raw = Arc::new(odf("classLabel = \"planet\"\nmapSprite = \"sprite_a\"\nmapIcon = \"icon_a\"\n"));
+        planet.raw = Arc::new(odf("classLabel = \"planet\"\nmapSprite = \"sprite_a\"\nmapIcon = \"icon_a\"\nmapSize = 1\n"));
         planet.radius = Fixed::from_int(250);
         let db = builder.unit(planet).build().unwrap().with_rules(Rules::from_header("int cfgPLANET_DEWARP_RADIUS_MULTIPLIER = 4;\n").0);
         let db = Arc::new(db);
@@ -1009,10 +1046,113 @@ mod tests {
         let statics = RadarStatics::of_map(&map, &[], false, |name| db.key(name).and_then(|key| db.unit(key)));
         let sprite = Some("sprite_a".to_owned());
         let obj = |x, z, radius| LayerObject { at: Vec2::new(x, z), radius, size_texels: None, sprite: sprite.clone(), warp_radius: None };
-        assert_eq!(statics.layers, [(None, obj(100.0, 200.0, 450.0)), (None, obj(1.0, 2.0, 300.0)), (None, obj(300.0, 400.0, 250.0))]);
+        let one = |x, z, radius| LayerObject { size_texels: Some(MINIMAL_TEXELS), ..obj(x, z, radius) };
+        // A key-less definition is one texel; `mapSize` itself never sizes a nebula or belt.
+        assert_eq!(statics.layers, [(None, obj(100.0, 200.0, 450.0)), (None, one(1.0, 2.0, 300.0)), (None, one(300.0, 400.0, 250.0))]);
         let a1 = RadarStatics::of_map(&map, &[], true, |name| db.key(name).and_then(|key| db.unit(key)));
         assert_eq!(a1.layers.iter().map(|(_, o)| o.size_texels).collect::<Vec<_>>(), [Some(5.0), Some(1.0), Some(1.0)]);
 
+    }
+
+    fn keyed(class: &str, extra: &str) -> (Odf, MapKeys) {
+        let raw = odf(&format!("classLabel = \"{class}\"\nmapSprite = \"sprite_a\"\n{extra}"));
+        let keys = MapKeys::of(&raw);
+        (raw, keys)
+    }
+
+    /// The side of the class-rule square in texels, as the picture draws it.
+    fn texels(class: &str, extra: &str, model_radius: f32, map: &RadarMap) -> i64 {
+        let (raw, keys) = keyed(class, extra);
+        let (width, fixed) = class_footprint(class, &raw, model_radius, &keys).unwrap();
+        sprite_side(width, fixed, map)
+    }
+
+    /// A belt is `2 * fieldRadius` wide over the map's larger extent in 128 texels, truncated;
+    /// the `mapSize` value does not matter, and the larger extent of a non-square map counts.
+    #[test]
+    fn a_belt_is_twice_its_field_radius_over_the_larger_map_extent() {
+        let belt = "fieldRadius = %R%\nmapSize = 40\n";
+        let at = |radius: &str, map: &RadarMap| texels("asteroidfield", &belt.replace("%R%", radius), 0.0, map);
+        let big = square(6400.0);
+        // 2 * 100 / 6400 * 128 = 4 exactly; 2 * 130 / 6400 * 128 = 5.2 truncates to 5.
+        assert_eq!((at("100", &big), at("130", &big)), (4, 5));
+        // Half the extent doubles the side: 2 * 100 / 3200 * 128 = 8; 2 * 130 / 3200 * 128 = 10.4 -> 10.
+        let small = square(3200.0);
+        assert_eq!((at("100", &small), at("130", &small)), (8, 10));
+        // A 6400 x 3200 map counts its longer side, not the shorter.
+        let wide = RadarMap::of_bounds(Vec2::ZERO, Vec2::new(6400.0, 3200.0));
+        assert_eq!(at("100", &wide), 4);
+        // No `fieldRadius` key: the shared default, still twice the radius.
+        assert_eq!(texels("asteroidfield", "mapSize = 2\n", 0.0, &big), 8);
+    }
+
+    /// A nebula is its model's bounding radius wide, not its effect radius.
+    #[test]
+    fn a_nebula_follows_its_model_radius_and_not_its_effect_radius() {
+        let map = square(6400.0);
+        // Model radius 800 = 16 texels, whatever the effect radius says.
+        assert_eq!(texels("nebula_obj", "effectRadius = 300\nmapSize = 3\n", 800.0, &map), 16);
+        assert_eq!(texels("nebula_obj", "effectRadius = 900\nmapSize = 3\n", 800.0, &map), 16);
+        // Twice the model radius (a doubled scale) doubles the side; 1650 / 6400 * 128 = 33.0 -> 33.
+        assert_eq!(texels("nebula_obj", "mapSize = 3\n", 1650.0, &map), 33);
+        // INTERIM: with no model radius the effect radius stands in.
+        assert_eq!(texels("nebula_obj", "effectRadius = 900\nmapSize = 3\n", 0.0, &map), 18);
+    }
+
+    /// `mapSize` decides only whether the footprint exists beyond one texel.
+    #[test]
+    fn a_missing_map_size_key_is_one_texel_and_its_value_does_not_size_the_footprint() {
+        let map = square(6400.0);
+        assert_eq!(texels("nebula_obj", "", 800.0, &map), 1);
+        assert_eq!(texels("asteroidfield", "fieldRadius = 400\n", 0.0, &map), 1);
+        assert_eq!(texels("planet", "", 500.0, &map), 1);
+        // A value of zero is still a key.
+        assert_eq!(texels("nebula_obj", "mapSize = 0\n", 800.0, &map), 16);
+        assert_eq!(texels("nebula_obj", "mapSize = 99\n", 800.0, &map), 16);
+        // No sprite: nothing is drawn, whatever the rest says.
+        let p = build(&[LayerObject { sprite: None, ..nebula(Vec2::new(3200.0, 3200.0), 800.0) }], &map, &mut textures);
+        assert!(p.map.chunks(4).all(|c| c[..3] == [0, 0, 0]));
+        assert_eq!(MapKeys::of(&odf("mapSprite = \"none\"\nmapSize = 4\n")).sprite, None);
+    }
+
+    /// Only nebulae, belts and planets take the class rule; any other class keeps `mapSize`.
+    #[test]
+    fn the_class_rule_covers_nebulae_belts_and_planets_only() {
+        let (raw, keys) = keyed("craft", "mapSize = 6\n");
+        assert_eq!(class_footprint("craft", &raw, 300.0, &keys), None);
+        assert_eq!(class_footprint("station", &raw, 300.0, &keys), None);
+        let (raw, keys) = keyed("planet", "mapSize = 6\n");
+        assert_eq!(class_footprint("planet", &raw, 300.0, &keys), Some((600.0, None)));
+        // Sim units follow it too: a nebula unit with a model radius, one texel without the key.
+        let mut with = UnitDef::new("lt_n_with", "nebula_obj");
+        with.raw = Arc::new(odf("mapSprite = \"sprite_a\"\nmapSize = 9\n"));
+        with.radius = Fixed::from_int(800);
+        let mut without = UnitDef::new("lt_n_without", "nebula_obj");
+        without.raw = Arc::new(odf("mapSprite = \"sprite_a\"\n"));
+        without.radius = Fixed::from_int(800);
+        let mut ship = UnitDef::new("lt_ship", "craft");
+        ship.raw = Arc::new(odf("mapSprite = \"sprite_a\"\nmapSize = 9\n"));
+        ship.radius = Fixed::from_int(800);
+        let db = Arc::new(ContentDb::builder().unit(with).unit(without).unit(ship).build().unwrap());
+        let defs = DefCache::default();
+        let info = |name: &str| defs.get(&db, db.key(name).unwrap()).map(|d| (d.radius, d.sprite_texels)).unwrap();
+        assert_eq!(info("lt_n_with"), (800.0, None));
+        assert_eq!(info("lt_n_without"), (800.0, Some(MINIMAL_TEXELS)));
+        assert_eq!(info("lt_ship"), (800.0, Some(9.0)));
+    }
+
+    /// The centre texel is truncated and capped at the last one, the corner is the centre minus
+    /// half the side in whole texels.
+    #[test]
+    fn the_square_is_placed_from_the_truncated_centre_texel() {
+        // 6400 map: 50 units a texel. x 3210 is texel 64.2 -> 64 and z 3210 is row 63.8 -> 63 (z up);
+        // side 5 puts the corner at centre - 2.
+        let p = build(&[nebula(Vec2::new(3210.0, 3210.0), 250.0)], &square(6400.0), &mut textures);
+        let lit = |x, y| pixel(&p.map, x, y) == [100, 50, 0];
+        assert!(lit(62, 61) && lit(66, 65) && !lit(61, 63) && !lit(67, 63) && !lit(64, 60) && !lit(64, 66));
+        // At the far edge the centre is capped at texel 127 and the square is cut at 128.
+        let edge = build(&[nebula(Vec2::new(6400.0, 3200.0), 250.0)], &square(6400.0), &mut textures);
+        assert!(pixel(&edge.map, 125, 64) == [100, 50, 0] && pixel(&edge.map, 127, 64) == [100, 50, 0] && pixel(&edge.map, 124, 64) == [0, 0, 0]);
     }
 
     #[test]
@@ -1079,7 +1219,7 @@ mod tests {
         let view = WorldSource::view(&s.sim);
         let defs = DefCache::default();
         let o = layer_objects(&view, Some(&s.db), &RadarStatics::default(), &defs);
-        assert_eq!(o, [LayerObject { at: Vec2::new(3200.0, 3200.0), radius: 250.0, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: Some(1000.0) }]);
+        assert_eq!(o, [LayerObject { at: Vec2::new(3200.0, 3200.0), radius: 500.0, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: Some(1000.0) }]);
         let table = SpriteTable::parse(b"sprite_table\n@reference=8\nicon_a\ttex_i\t0\t0\t4\t4\n");
         let icon = |db: &Arc<ContentDb>, def| icon_info(&defs.get(db, def).unwrap().keys, &table).map(|i| (i.texture, i.texels));
         assert_eq!(icon(&s.db, s.planet), Some(("tex_i".into(), Vec2::splat(4.0))));
