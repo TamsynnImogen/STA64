@@ -19,9 +19,9 @@
 # test), so the tests of the other groups skip with their one-line message. One build at a time: agent-cargo holds its
 # locks. The tests write only to temporary folders and never launch a game.
 #
-# Per group it prints: passed, failed, skipped. A skipped test prints `SKIP: ...` and then counts as passed for
-# libtest, so skipped is the number of distinct SKIP lines (a test that skips for several kinds prints several) and
-# passed is the libtest ok count minus them. Before each group every exported STA64_TEST_* and STA64_GPU_* variable is
+# Per group it prints: passed, failed, skipped. A test that exits successfully and prints `SKIP: ...` in its
+# captured output counts once as skipped. Other successful tests count as passed. Before each group every
+# exported STA64_TEST_* and STA64_GPU_* variable is
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
 # The name filter misses a gated test without "install" in its name, and an #[ignore]d test is not run.
 set -u
@@ -148,20 +148,26 @@ for g in "${selected[@]}"; do
   elif [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi
-  cmd=("${clean[@]}" "$here/agent-cargo" test --locked "${scope[@]}" --no-fail-fast "${config[@]}" -- install --nocapture)
+  cmd=("${clean[@]}" "$here/agent-cargo" test --locked "${scope[@]}" --no-fail-fast "${config[@]}" -- install --show-output)
   if [ $dry -eq 1 ]; then
     printf '%-14s ' "$g"; printf '%q ' "${cmd[@]}" | sed "s|$path|<path>|g"; echo
     continue
   fi
-  out="$(mktemp "${TMPDIR:-/tmp}/run-gated.XXXXXX")"
+  out="$(mktemp "${TMPDIR:-/tmp}/run-gated.XXXXXX")" || exit 2
   ( cd "$repo" && "${cmd[@]}" ) > "$out" 2>&1
   status=$?
-  oks=$(grep -c '^test .* \.\.\. ok$' "$out")
-  fails=$(grep -c '^test .* \.\.\. FAILED$' "$out")
-  skips=$(grep '^SKIP' "$out" | sort -u | wc -l)
-  passed=$((oks - skips)); [ $passed -lt 0 ] && passed=0
+  # libtest groups captured output by test under "successes:" or "failures:". Count a
+  # skip once per successful test, including when multiple tests give the same reason.
+  read -r passed fails skips < <(awk '
+    /^test result:/ { oks += $4; fails += $6 }
+    /^successes:$/ { successes = 1; test_output = 0 }
+    /^failures:$/ || /^test result:/ { successes = 0; test_output = 0 }
+    /^---- .* stdout ----$/ { test_output = successes }
+    /^SKIP:/ && test_output { skips++; test_output = 0 }
+    END { print oks - skips, fails + 0, skips + 0 }
+  ' "$out")
   printf '%-14s passed %-4d failed %-4d skipped %-4d\n' "$g" "$passed" "$fails" "$skips"
-  if [ $fails -gt 0 ] || { [ $status -ne 0 ] && [ $oks -eq 0 ]; }; then
+  if [ "$status" -ne 0 ]; then
     failed_groups=$((failed_groups + 1))
     grep -E '^test .* \.\.\. FAILED$|^error' "$out" | sort -u | sed 's/^/    /' | head -40
     echo "    full output: $out"

@@ -55,8 +55,8 @@ forced `env` form, so only that group's variables are in effect (`--dry-run` sho
 must not contain a double quote or a backslash; the runner says which line if it does.
 
 The filter finds the tests with `install` in their name; a few gated tests lack it and are not run by the runner
-until they are renamed (a follow-up), and an `#[ignore]`d gated test is never run by it. A skipped test prints its
-`SKIP:` line, and the runner's skipped count is the number of distinct such lines.
+until they are renamed (a follow-up), and an `#[ignore]`d gated test is never run by it. A successful test with a
+`SKIP:` line in its captured output counts once as skipped. Cargo errors fail the group even if other test targets passed.
 
 A test that needs an install writes `SKIP: ...` and returns when it cannot run, never `unwrap`s a missing mod or
 file, and has `install` in its name so the runner finds it.
