@@ -1559,11 +1559,13 @@ AIP:
 - [ ] `[A1]` The AIP loader reads `min_attack_force`, `max_attack_force`, `min_defense_force` and `min_resource_force`. Implement the native task assignment, including moon defence for `min_resource_force`. Trace other stock keys and their consumers, including `MAX_EVAL_*`, `MAX_EXEC_ATTACK_BASE`, `MAX_EXEC_ESCORT`, `MAX_EXEC_EXPLORE`, `MAX_EXEC_RESOURCE`, `max_perimeter_force`, `min_perimeter_force`, `patrol_one_in_n`, `recompute_strategy_period`, `threat_proximity_modifier`, and `[A2]` `MAX_SCOUTING`, `recycle_units`.
 
 TT (line forms are covered: `<odf> 0`, `<odf> N <prereq>...`, `-1`, `-2`, `#include`, names without `.odf`):
+- [?] Fleet Operations 4 keeps repeated positive groups as alternatives through layered text includes. Verify mounted text-tree overrides and original withholding order before extending the rule to other Fleet Operations profiles (#1688).
 - [ ] `[A2]` tech flags (`gTech...`) parse as withheld items; check that finishing the research makes the flag available. Not verified either way.
 - [ ] `[A2]` game-option techtrees not named: `earlytech.tt`, `nosci.tt`, `nospweap.tt`, `nosuper.tt`, `demotech.tt`. `[FO]` `devtech.tt`.
 - [ ] `[A2]` mission techtrees `a2_<race>02..10.tt`: load each once.
 
 XML (Fleet Operations techtree):
+- [?] Fleet Operations 4 rules digest changed when repeated XML groups were preserved. Historical format 74–76 fixtures refuse the corrected rules. Fresh saves and replays match their own rules, and a malformed map include keeps the default tree. Retest a historical played match with its matching build and content when a fixture becomes available (#1688).
 - [ ] `[FO]` not in `techtree.rs`: `customEval` with requirement `ID`, `numSatisfied`, `countConstructions` (default true) on `cap` and `capacityList`, `contextODF` on `capList`, the `<enemy>` condition, `<parentInclude/>`. Stock FO 4 data uses none of them; mods can.
 - [ ] `[FO]` rules to verify: names compare without case; booleans are `true`/`false` or a number (non-zero true); an ODF name that resolves to nothing skips the element; an include of the file's own name reads the next mod level down; a capacity pool sums negative weights first, then fails as soon as the running total passes `maxCapValue`; pool names are matched without case, newest definition first.
 - [ ] `[FO]` `race` on `<object>` is used twice in FO data; find what the game does with it.

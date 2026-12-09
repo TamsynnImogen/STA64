@@ -28,7 +28,7 @@ use sta_core::Fixed;
 use sta_odf::Odf;
 
 use crate::def::DefRef;
-use crate::features::{Features, Profile};
+use crate::features::Profile;
 use crate::profile::{resolve_features, Overrides};
 use crate::index::OdfIndex;
 use crate::{ContentDb, Result, Warning};
@@ -371,12 +371,12 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         warnings.push(Warning::new("info.ini", format!("[Features] {name} is not a feature switch")));
     }
     // Defaults < mod overrides < native unit keys < `Feature_<name>` keys.
-    let features_of = |file: &str, odf: &Odf, native: &Overrides, warnings: &mut Vec<Warning>| -> Features {
+    let features_of = |file: &str, odf: &Odf, native: &Overrides, warnings: &mut Vec<Warning>| {
         let own = Overrides::from_odf_keys(odf.keys().filter_map(|k| Some((k, odf.raw(k)?))));
         for name in &own.unknown {
             warnings.push(Warning::new(file, format!("Feature_{name} is not a feature switch")));
         }
-        resolve_features(profile, &[mod_overrides, native, &own])
+        (resolve_features(profile, &[mod_overrides, native, &own]), own.get("fire_arcs"))
     };
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
@@ -470,7 +470,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 }
             }
         }
-        def.features = Some(features_of(&format!("{s}.odf"), odf, &Overrides::default(), &mut warnings));
+        let (weapon_features, fire_arcs) = features_of(&format!("{s}.odf"), odf, &Overrides::default(), &mut warnings);
+        def.features = Some(weapon_features);
+        def.legacy_fire_arcs = fire_arcs;
         lookups.share(&mut def.base);
         weapon_arcs.insert(stem(s), arc);
         weapon_names.insert(stem(s));
@@ -579,7 +581,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         {
             native.insert("directional_shields", true);
         }
-        let unit_features = features_of(&file, odf, &native, &mut warnings);
+        let (unit_features, _) = features_of(&file, odf, &native, &mut warnings);
         let (directional, mounted) = (unit_features.directional_shields, unit_features.turrets);
         def.features = Some(unit_features);
         // References to ODFs that are not definitions are dropped and listed,

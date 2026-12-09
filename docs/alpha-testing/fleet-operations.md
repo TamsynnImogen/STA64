@@ -12,3 +12,5 @@ Record the mount's declared asset version and resolved behaviour profile. Use th
 | FO-06 | Test available colony and gate mechanics, including exit placement and retained orders. Select NA with the reason when content lacks a mechanic. | NT |
 | FO-07 | Observe AI mining, yard construction, expansion and wave departures. Verify both victory and defeat. | NT |
 | FO-08 | Save while producing and fighting, reload and compare state, then exit and enter a second match with a different avatar. | NT |
+| FO-09 | With an XML tree that gives a ship alternative capacity groups, fill one group and confirm the ship remains buildable through the other. Fill both, clear one, and check that both the build menu and queue admission follow those changes. | NT |
+| FO-10 | Test an older save or replay with its original STA64 build and mount first. For any content mismatch on the candidate, record both build commits, the asset version, the map's tech tree and the reported digests. Keep the original file for comparison. | NT |

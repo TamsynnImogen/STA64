@@ -289,23 +289,26 @@ impl ContentDb {
         }
         // The skirmish tree: `tech1`, from the top-most layer that has one.
         // A map may name another (CON-07/UI); `with_tech_tree` swaps it.
-        match TechTree::from_vfs(vfs, DEFAULT_TECH_TREE)? {
-            // Load what parses; the warnings (mostly duplicate entries in
-            // Fleet Operations' files) are the caller's to show.
-            Some((tree, w)) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
+        match TechTree::from_vfs_for_profile(vfs, DEFAULT_TECH_TREE, profile) {
+            Ok(Some((tree, w))) if !tree.is_empty() || (db.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 warnings.extend(w);
                 Ok((db.with_tech_tree(tree), warnings))
             }
-            // Unreadable or empty: no gating rather than gating everything.
-            Some((_, w)) => {
+            Ok(Some((_, w))) => {
                 warnings.extend(w);
                 warnings.push(Warning::new(DEFAULT_TECH_TREE, "tech tree has no entries; building is not gated"));
                 Ok((db, warnings))
             }
-            None => {
+            Ok(None) => {
                 warnings.push(Warning::new(DEFAULT_TECH_TREE, "no tech tree found; building is not gated"));
                 Ok((db, warnings))
             }
+            Err(crate::ContentError::MalformedTechTree(warning)) => {
+                warnings.push(warning);
+                warnings.push(Warning::new(DEFAULT_TECH_TREE, "tech tree is malformed; building is not gated"));
+                Ok((db, warnings))
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -535,7 +538,7 @@ impl ContentDb {
         if stem.is_empty() || stem == "none" || self.tech.as_ref().is_some_and(|t| file_stem(&t.name) == stem) {
             return (None, Vec::new());
         }
-        match TechTree::from_vfs(vfs, &stem) {
+        match TechTree::from_vfs_for_profile(vfs, &stem, self.profile) {
             Ok(Some((tree, w))) if !tree.is_empty() || (self.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 (Some(self.clone().with_tech_tree(tree)), w)
             }
@@ -1038,6 +1041,11 @@ impl ContentDb {
         u.features.as_ref().unwrap_or(&self.features)
     }
 
+    /// Resolve the legacy arc switch for a weapon mounted on this unit.
+    pub fn legacy_fire_arcs(&self, unit: &UnitDef, weapon: &WeaponDef) -> bool {
+        weapon.legacy_fire_arcs.unwrap_or_else(|| self.unit_features(unit).fire_arcs)
+    }
+
     /// Total station jobs for this producer, including its active head.
     /// An explicit zero disables new queue admissions without cancelling
     /// existing jobs. See docs/QUEUE_LIMITS.md for profile defaults.
@@ -1273,7 +1281,18 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             "hardpoints",
             u.hardpoints.iter().map(|h| {
                 let arc = h.arc.map_or_else(|| "-".into(), |a| format!("[{},{},{}]", fixed_text(a.dir.0), fixed_text(a.dir.1), fixed_text(a.min_dot)));
-                group(Canon::new().raw("weapon", &name(&h.weapon)).raw("arc", &arc))
+                let mut mount = Canon::new();
+                mount.raw("weapon", &name(&h.weapon)).raw("arc", &arc);
+                if h.arc.is_some() && let Some(w) = db.weapon(h.weapon.key)
+                    && w.kind != crate::WeaponKind::PointDefence
+                    && !(w.custom_arc.is_some() && db.rules().custom_fire_arcs())
+                {
+                    let enabled = db.legacy_fire_arcs(u, w);
+                    if enabled != db.features().fire_arcs {
+                        mount.flag("legacy_arc_enabled", enabled);
+                    }
+                }
+                group(&mut mount)
             }),
         )
         .list("cost", u.build.cost.iter().map(|c| fixed_text(*c)))
@@ -1759,6 +1778,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     let alpha_parity = era != ContentEra::PreAlpha;
     // Every field, as in `unit_text`.
     let WeaponDef {
+        legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _, a1_utritium_scale: _,

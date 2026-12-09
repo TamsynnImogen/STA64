@@ -111,3 +111,19 @@ fn an_empty_or_malformed_tree_is_dropped_with_warnings() {
     assert!(db.tech_tree().is_none());
     assert!(warnings.iter().any(|w| w.message.contains("not gated")), "{warnings:?}");
 }
+
+#[test]
+fn a_malformed_include_leaves_no_partial_default_tree() {
+    let base = layer(
+        "bad-include",
+        &[
+            ("techtree/tech1.xml", "<techtree><object ODF='fyard'/><include File='broken.xml'/></techtree>"),
+            ("techtree/broken.xml", "<techtree><object ODF='fcruiser'></techtree>"),
+        ],
+        true,
+    );
+    let (db, warnings) = load(&[("base", &base)]);
+    assert!(db.tech_tree().is_none());
+    assert!(warnings.iter().any(|w| w.file == "broken.xml" && w.message.contains("malformed xml")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.message.contains("not gated")), "{warnings:?}");
+}
