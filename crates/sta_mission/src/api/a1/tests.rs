@@ -325,6 +325,15 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("EnableWormholeTravel", "A1.EnableWormholeTravel(1, true)", Fine),
 ];
 
+/// The script's background swap reaches the client as a presented call carrying the scene's name.
+#[test]
+fn background_geometry_is_presented_with_its_name() {
+    let s = scene();
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A1.Starfield_Load_Background_Geometry('bg_a.sod')").unwrap();
+    assert_eq!(presented(&rt.take_commands()), vec![call("Starfield_Load_Background_Geometry", vec![Arg::Text("bg_a.sod".into())])]);
+}
+
 /// A loss in a mission that calls `ObstacleAvoidence` stays a loss: the host marks a run
 /// blocked when anything is listed as unsupported (#1478).
 #[test]

@@ -64,6 +64,16 @@ fn a_triangle_beside_the_origin_is_measured_to_its_edge() {
 
 #[test]
 fn a2_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
+    script_background_replaces_the_cube("A2");
+}
+
+/// Armada I's script calls the same function under its own prefix and gets the same rule.
+#[test]
+fn a1_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
+    script_background_replaces_the_cube("A1");
+}
+
+fn script_background_replaces_the_cube(prefix: &'static str) {
     let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
     let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
     let art = sta_content::layered::cfg_h(&vfs, "ART_CFG.h").unwrap();
@@ -84,7 +94,7 @@ fn a2_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
     let stars = app.world_mut().spawn(Sky).id();
     let load = |app: &mut App, name: &str| {
         app.world_mut().write_message(SimMsg(SimEvent::Present(Presentation::Call {
-            name: "A2.Starfield_Load_Background_Geometry".into(),
+            name: format!("{prefix}.Starfield_Load_Background_Geometry"),
             args: vec![Arg::Text(name.to_owned())],
         })));
         app.update();

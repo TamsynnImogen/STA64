@@ -679,7 +679,7 @@ pub(crate) fn consume(
                 *fade = FadeState::default();
             }
             // MapPlugin swaps the background cube while leaving the point stars alone.
-            Presentation::Call { name, args } if name == "A2.Starfield_Load_Background_Geometry"
+            Presentation::Call { name, args } if matches!(name.as_str(), "A1.Starfield_Load_Background_Geometry" | "A2.Starfield_Load_Background_Geometry")
                 && matches!(args.as_slice(), [Arg::Text(_)]) => {}
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::BridgeMovie { .. } | Presentation::StopBridgeMovie

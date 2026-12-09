@@ -56,7 +56,9 @@ pub(super) fn apply_script_background(
 ) {
     let name = events.read().filter_map(|SimMsg(event)| {
         let SimEvent::Present(Presentation::Call { name, args }) = event else { return None };
-        if let ("A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) = (name.as_str(), args.as_slice()) {
+        // Armada I's script exports the same call and uses it to swap the scene background; the rule is
+        // Armada II's (cube only, stars kept) [read from the executable, static; effect on A1 not measured].
+        if let ("A1.Starfield_Load_Background_Geometry" | "A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) = (name.as_str(), args.as_slice()) {
             Some(background)
         } else {
             None
