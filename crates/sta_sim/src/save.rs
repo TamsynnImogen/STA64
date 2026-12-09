@@ -96,7 +96,14 @@ pub enum SaveError {
     Damaged(String),
     /// The content is not the content the game was played on (other content
     /// or mods; lineage and packs say which).
-    ContentMismatch { saved: u64, given: u64, lineage: String, packs: Vec<String> },
+    ContentMismatch {
+        saved: u64,
+        given: u64,
+        lineage: String,
+        packs: Vec<String>,
+        given_lineage: &'static str,
+        build_id: String,
+    },
     /// The caller has no map file for the path the save names.
     MapMissing { path: String },
     /// The map file's hash is not the one at save time.
@@ -133,32 +140,37 @@ impl std::fmt::Display for SaveError {
             SaveError::NotASave => write!(f, "not a STA64 save file"),
             SaveError::ContainerVersion { found, expected } => write!(
                 f,
-                "save container version {found} is from {} STA64 (this build reads version {expected}); saves are not migrated",
+                "save container version {found} is from {} STA64 (this build reads version {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::SnapshotFormat { found, expected } => write!(
                 f,
-                "the save holds snapshot format {found} from {} STA64 (this build reads format {expected}); saves are not migrated",
+                "the save holds snapshot format {found} from {} STA64 (this build reads format {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::ReplayFormat { found, expected } => write!(
                 f,
-                "the save holds replay format {found} from {} STA64 (this build reads format {expected}); saves are not migrated",
+                "the save holds replay format {found} from {} STA64 (this build reads format {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::SeamRev { found, expected } => write!(
                 f,
-                "the save was made against seam revision {found} from {} STA64 (this build is {expected}); saves are not migrated",
+                "the save was made against seam revision {found} from {} STA64 (this build is {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
             ),
             SaveError::Damaged(why) => write!(f, "the save file is damaged: {why}"),
-            SaveError::ContentMismatch { saved, given, lineage, packs } => {
-                write!(f, "the save was made on other content: hash {saved:#018x}, this install has {given:#018x} (it was {lineage}")?;
-                if packs.is_empty() {
-                    write!(f, ")")
-                } else {
-                    write!(f, " with {})", packs.join(", "))
+            SaveError::ContentMismatch { saved, given, lineage, packs, given_lineage, build_id } => {
+                write!(f, "the save was made on other content. It expects {lineage} rules {saved:#018x}")?;
+                if !packs.is_empty() {
+                    write!(f, " with {}", packs.join(", "))?;
                 }
+                write!(f, ". The mounted {given_lineage} rules have digest {given:#018x}. Open it with ")?;
+                if build_id.trim().is_empty() {
+                    write!(f, "the STA64 build that saved it")?;
+                } else {
+                    write!(f, "STA64 {build_id}")?;
+                }
+                write!(f, " and the installation and mods used when saving.")
             }
             SaveError::MapMissing { path } => write!(f, "the map file \"{path}\" the save was made on is not available"),
             SaveError::MapChanged { path, saved, given } => {
@@ -571,6 +583,8 @@ impl Header {
             given: db.hash(),
             lineage: self.lineage.clone(),
             packs: self.packs.clone(),
+            given_lineage: db.lineage(),
+            build_id: self.build_id.clone(),
         })
     }
 }

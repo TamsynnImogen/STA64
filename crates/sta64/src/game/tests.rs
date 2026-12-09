@@ -358,7 +358,8 @@ fn install_skirmish_rig_starts_building() {
 /// unloads at a dock.
 #[test]
 fn install_skirmish_freighter_mines_a_moon() {
-    use sta_sim::command::CommandKind;
+    use sta_sim::command::{Command, CommandKind, Edit};
+    use sta_sim::view::Relation;
     let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.mod_string();
@@ -421,6 +422,14 @@ fn install_skirmish_freighter_mines_a_moon() {
             moon_pos.z.to_f32() + dz / len * gap,
         ]);
         sim.spawn_def(berth.key, PlayerId(0), dock_pos, heading).expect("transfer station");
+        // A nearby enemy base can destroy the freighter or its transfer station.
+        // Keep the mounted map and check delivery independently of combat.
+        let truce = [(0, 1), (1, 0)].map(|(from, to)| Command {
+            player: PlayerId::BENCH,
+            seq: u32::from(from),
+            kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Neutral }),
+        });
+        sim.step(&truce);
         let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
         link.tick().unwrap();
         let view = link.curr().clone();
@@ -452,9 +461,7 @@ fn install_skirmish_freighter_mines_a_moon() {
         }).collect();
         println!("{kind}: moon {moon_id:?} at {:?} start {at:?} end {f:?} rejected {rejected} delivered {delivered} regions {inside:?}", moon_pos);
         tried.push(kind.clone());
-        // A freighter next to a hostile base can be shot before it delivers: delivery is only
-        // required of one that is still alive.
-        if rejected || (f.is_some() && !delivered) {
+        if rejected || !delivered {
             failed.push(kind);
         }
     }

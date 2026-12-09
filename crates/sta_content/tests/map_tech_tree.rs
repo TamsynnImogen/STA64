@@ -28,6 +28,13 @@ fn mount(name: &str) -> (Tmp, Vfs) {
     w("Data/techtree/broken.xml", "<techtree><object ODF='ship'></techtree>");
     w("Data/techtree/partial.xml", "<techtree><object ODF='ship'/><include File='broken.xml'/></techtree>");
     w("Data/techtree/alternates.tt", "#include tech1.tt\nship 2 lab lab\nship 0\nyard -2\nbig -1\n");
+    w("Data/techtree/fleet_flags.xml", r#"<techtree>
+        <object ODF="off" buildPossible="-0.0"/>
+        <object ODF="ship"><requirement><obj mustNotHave="-2.5">yard</obj></requirement></object>
+        <object ODF="other" buildPossible="false"/>
+        <object ODF="race_tag" race="other"/>
+        <object ODF="race_gate" race="other"><requirement race="test"><obj>yard</obj></requirement></object>
+        </techtree>"#);
     w("Data/Mods/M/info.ini", "[mod]\n");
     let vfs = Vfs::mount_install(&d, Some("M")).unwrap();
     (Tmp(d), vfs)
@@ -135,5 +142,36 @@ fn fleet_ops_4_map_text_tree_keeps_alternatives_while_other_profiles_keep_the_la
         let tree = legacy.tech_tree().unwrap();
         assert!(tree.prerequisites("ship").is_empty(), "{profile:?}");
         assert!(tree.availability("ship", &empty).is_available(), "{profile:?}");
+    }
+}
+
+#[test]
+fn fleet_ops_4_map_xml_uses_numeric_flags_and_requirement_race() {
+    let (_tmp, vfs) = mount("fleet_flags");
+    let load = |profile| {
+        let db = ContentDb::builder().profile(profile).build().unwrap();
+        db.with_map_tech_tree(&vfs, "fleet_flags.xml").0.unwrap()
+    };
+    let empty = Owned::new("test");
+    let with_yard = Owned::new("test").with("yard", 1);
+    let foreign = Owned::new("other").with("yard", 1);
+    let fleet = load(Profile::FleetOps4);
+    let tree = fleet.tech_tree().unwrap();
+    assert_eq!(tree.availability("off", &empty), Availability::Withheld);
+    assert!(tree.availability("ship", &empty).is_available());
+    assert!(!tree.availability("ship", &with_yard).is_available());
+    assert_eq!(tree.availability("other", &empty), Availability::Withheld);
+    assert!(tree.availability("race_tag", &empty).is_available());
+    assert!(tree.availability("race_gate", &with_yard).is_available());
+    assert!(!tree.availability("race_gate", &foreign).is_available());
+
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+        let db = load(profile);
+        let tree = db.tech_tree().unwrap();
+        assert!(tree.availability("off", &empty).is_available(), "{profile:?}");
+        assert!(!tree.availability("ship", &empty).is_available(), "{profile:?}");
+        assert!(tree.availability("ship", &with_yard).is_available(), "{profile:?}");
+        assert!(!tree.availability("race_tag", &empty).is_available(), "{profile:?}");
+        assert!(tree.availability("race_gate", &foreign).is_available(), "{profile:?}");
     }
 }
