@@ -494,3 +494,29 @@ fn a_miner_with_a_large_too_close_to_turn_still_circles_at_the_beams_range() {
         assert!(late.iter().all(|(r, v)| (*r - circle).abs() < 0.1 * range as f32 && *v > 50.0), "start {start:?}: {late:?}");
     }
 }
+
+/// A miner with two mining beams of different range: its range follows the node's resource, as the
+/// renderer's beam does (`sta_content::weapon::mining_hardpoint`).
+#[test]
+fn the_working_range_follows_the_weapon_the_resource_picks() {
+    let b = orbit_builder(None, 100, None);
+    let base = sta_content::fake::db();
+    let mut far = WeaponDef::new("fx_minebeam_far", "minebm", WeaponKind::Projectile);
+    far.range = Fixed::from_int(240);
+    let mut two = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
+    two.odf = "fx_two_beams".into();
+    two.hardpoints = vec![
+        Hardpoint { weapon: DefRef::new("fx_minebeam"), node: "hp01".into(), arc: None },
+        Hardpoint { weapon: DefRef::new("fx_minebeam_far"), node: "hp02".into(), arc: None },
+    ];
+    let mut ore = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
+    ore.odf = "fx_ore_moon".into();
+    ore.resource = Some(2);
+    let db = b.weapon(far).unit(two).unit(ore).build().unwrap();
+    let (miner, moon, ore) = (db.key("fx_two_beams").unwrap(), db.key("fx_moon").unwrap(), db.key("fx_ore_moon").unwrap());
+    assert_eq!(mining_range(&db, miner, Some(moon)), Some(Fixed::from_int(100)));
+    assert_eq!(mining_range(&db, miner, Some(ore)), Some(Fixed::from_int(240)));
+    assert_eq!(mining_range(&db, miner, None), Some(Fixed::from_int(100)));
+    let one = db.key("fx_orbiter").unwrap();
+    assert_eq!(mining_range(&db, one, Some(ore)), Some(Fixed::from_int(100)), "one beam serves every resource");
+}

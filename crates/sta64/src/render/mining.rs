@@ -58,15 +58,14 @@ pub struct MiningWeapon {
     pub refire: Tick,
 }
 
-/// The ordnance class label of a mining beam (`classLabel = "minebm"` of the ordnance ODF).
-pub const MINING_BEAM_CLASS: &str = "minebm";
 
-/// The weapon of `unit` that mines: the first hardpoint whose weapon's ordnance is a mining beam.
-pub fn mining_weapon(db: &ContentDb, unit: &UnitDef) -> Option<MiningWeapon> {
-    unit.hardpoints.iter().enumerate().find_map(|(i, hp)| {
-        let w = db.weapon(hp.weapon.key)?;
-        (w.class.0 == MINING_BEAM_CLASS).then(|| MiningWeapon { key: hp.weapon.key, hardpoint: i as u8, range: w.range.to_f32(), refire: w.refire })
-    })
+/// The weapon of `unit` that mines a node of resource `slot`: the hardpoint the shared rule
+/// ([`sta_content::weapon::mining_hardpoint`]) picks, the one the sim takes its range from.
+pub fn mining_weapon(db: &ContentDb, unit: &UnitDef, slot: usize) -> Option<MiningWeapon> {
+    let i = sta_content::weapon::mining_hardpoint(db, unit, slot)?;
+    let hp = &unit.hardpoints[i];
+    let w = db.weapon(hp.weapon.key)?;
+    Some(MiningWeapon { key: hp.weapon.key, hardpoint: i as u8, range: w.range.to_f32(), refire: w.refire })
 }
 
 /// Where a miner's model is drawn off its sim position, per sim entity, in render space.
@@ -134,7 +133,8 @@ fn track(
         let SimEvent::MinerPhase { id, phase, node, dock } = ev else { continue };
         let db = &content.0;
         let unit = link.curr().unit(*id).and_then(|u| db.unit(u.def));
-        let weapon = unit.and_then(|u| mining_weapon(db, u));
+        let slot = link.curr().unit(*node).and_then(|n| db.unit(n.def)).map_or(sta_content::resources::DILITHIUM, sta_content::resources::def_node_slot);
+        let weapon = unit.and_then(|u| mining_weapon(db, u, slot));
         let from_offset = offsets.0.get(id).copied().unwrap_or(Vec3::ZERO);
         let speed = unit.map_or(0.0, |u| u.movement.max_speed.to_f32());
         let dock = dock.map(|d| to_bevy(d.to_f32()));
@@ -251,7 +251,7 @@ mod tests {
         let (mut miners, mut armed) = (0, 0);
         for u in db.units().filter(|u| u.miner) {
             miners += 1;
-            let found: Vec<MiningWeapon> = mining_weapon(&db, u).into_iter().collect();
+            let found: Vec<MiningWeapon> = mining_weapon(&db, u, sta_content::resources::DILITHIUM).into_iter().collect();
             armed += usize::from(!found.is_empty());
             let line: Vec<String> = found
                 .iter()
@@ -302,11 +302,57 @@ mod tests {
     fn the_mining_weapon_is_the_hardpoint_with_a_mining_beam() {
         let db = db();
         let miner = db.unit(db.key("m_miner").unwrap()).unwrap();
-        let w = mining_weapon(&db, miner).unwrap();
+        let w = mining_weapon(&db, miner, 0).unwrap();
         assert_eq!((w.hardpoint, w.range, w.refire), (1, RANGE, 45));
         assert_eq!(db.weapon(w.key).unwrap().odf, "m_mine");
         let moon = db.unit(db.key("m_moon").unwrap()).unwrap();
-        assert!(mining_weapon(&db, moon).is_none(), "no mining beam: no orbit");
+        assert!(mining_weapon(&db, moon, 0).is_none(), "no mining beam: no orbit");
+    }
+
+    /// On a mod-family install (the Roots lineage), a miner with two mining beams draws its first
+    /// on dilithium and its second on every other resource, and the two name different models.
+    #[test]
+    fn install_miners_with_two_beams_switch_on_the_resource() {
+        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let root = found.root_string();
+        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), found.active_mod.as_deref()).unwrap();
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        let mut checked = 0;
+        for u in db.units().filter(|u| u.miner) {
+            let beams: Vec<usize> = (0..u.hardpoints.len()).filter(|&i| db.weapon(u.hardpoints[i].weapon.key).is_some_and(|w| w.class.0 == "minebm")).collect();
+            if beams.len() < 2 {
+                continue;
+            }
+            let at = |slot| mining_weapon(&db, u, slot).unwrap().hardpoint as usize;
+            assert_eq!(at(sta_content::resources::DILITHIUM), beams[0], "{}", u.odf);
+            if beams[1] == 1 {
+                assert_eq!(at(sta_content::resources::METAL), 1, "{}", u.odf);
+                let model = |i: usize| db.weapon(u.hardpoints[i].weapon.key).unwrap().fx.clone();
+                assert_ne!(model(0), model(1), "{}: the two beams name different models", u.odf);
+            }
+            checked += 1;
+        }
+        println!("{checked} miners with two mining beams");
+    }
+
+    #[test]
+    fn the_beam_follows_the_resource_of_the_node() {
+        let mut dil = WeaponDef::new("m_dil", "minebm", WeaponKind::Beam);
+        dil.range = sta_sim::Fixed::from_int(100);
+        let mut ore = WeaponDef::new("m_ore", "minebm", WeaponKind::Beam);
+        ore.range = sta_sim::Fixed::from_int(200);
+        let mut miner = UnitDef::new("m_two", "freighter");
+        miner.hardpoints = vec![
+            Hardpoint { weapon: DefRef::new("m_dil"), node: "hp01".into(), arc: None },
+            Hardpoint { weapon: DefRef::new("m_ore"), node: "hp02".into(), arc: None },
+        ];
+        let db = ContentBuilder::default().weapon(dil).weapon(ore).unit(miner).build().unwrap();
+        let u = db.unit(db.key("m_two").unwrap()).unwrap();
+        let odf = |slot| db.weapon(mining_weapon(&db, u, slot).unwrap().key).unwrap().odf.clone();
+        assert_eq!(odf(sta_content::resources::DILITHIUM), "m_dil");
+        assert_eq!(odf(sta_content::resources::METAL), "m_ore");
+        assert_eq!(mining_weapon(&db, u, sta_content::resources::METAL).unwrap().hardpoint, 1);
     }
 
     /// Scripted cycle: mining from tick 10, the load carried off at tick 200, unloading at
