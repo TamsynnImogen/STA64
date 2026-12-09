@@ -578,3 +578,93 @@ fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
     assert_eq!(live.events, back.events);
     assert!(live.events.iter().any(|e| matches!(e, SimEvent::Dying { id: victim, .. } | SimEvent::Destroyed { id: victim, .. } if *victim == id)));
 }
+
+/// #1574 fixtures: Armada I, authored numbers, no stock values.
+fn empty_pool(sim: &mut Sim, id: EntityId) {
+    sim.units.get_mut(id).unwrap().hull[0] = super::casualty::A1_HEALTH_ZERO;
+}
+
+fn engine_damage(sim: &Sim, id: EntityId) -> f64 {
+    num(Fixed::from_bits(sim.subsystems.get(id).unwrap_or_default().damage[0]))
+}
+
+fn recover(sim: &mut Sim, db: &ContentDb, ticks: u32) {
+    for _ in 0..ticks {
+        let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+        super::casualty::a1_recover_systems(&sim.units, db, &mut ctx);
+    }
+}
+
+/// Evidence: measured on the original (a crewed unit past an empty pool loses crew and system
+/// levels and is not destroyed); location rules read from the executable (static).
+#[test]
+fn armada_one_hit_past_the_empty_pool_costs_crew_and_system_health_without_killing() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), hp: 100.0, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], loss: None, ..Cfg::default() });
+    let (mut first, id) = sim(&content, 1);
+    empty_pool(&mut first, id);
+    hit(&mut first, &content, id, 30.0);
+    near(engine_damage(&first, id), 30.0, 0.001);
+    assert_eq!(first.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
+
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), hull_hit: Some(100.0), loss: Some(PHASER), ..Cfg::default() });
+    let (mut battle, id) = sim(&content, 1);
+    empty_pool(&mut battle, id);
+    for _ in 0..5 {
+        hit(&mut battle, &content, id, 30.0);
+    }
+    assert!(crew(&battle, id) < 250.0 - 5.0, "each hull-location hit costs crew");
+    assert!(crew(&battle, id) >= 1.0);
+    assert_eq!(battle.units.get(id).unwrap().hull[0], super::casualty::A1_HEALTH_ZERO);
+}
+
+/// Evidence: INTERIM rate; that systems recover once hits stop was measured.
+#[test]
+fn armada_one_systems_recover_after_the_hits_stop() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), hp: 100.0, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], loss: None, ..Cfg::default() });
+    let (mut sim, id) = sim(&content, 1);
+    empty_pool(&mut sim, id);
+    hit(&mut sim, &content, id, 60.0);
+    near(engine_damage(&sim, id), 60.0, 0.001);
+    recover(&mut sim, &content, sta_core::TICK_HZ);
+    let after_one_second = engine_damage(&sim, id);
+    near(after_one_second, 60.0 - 100.0 * num(super::casualty::A1_SYSTEM_RECOVERY_PER_SECOND), 0.01);
+    recover(&mut sim, &content, 10 * sta_core::TICK_HZ);
+    assert_eq!(engine_damage(&sim, id), 0.0);
+    // A destroyed system does not mend.
+    hit(&mut sim, &content, id, 100.0);
+    recover(&mut sim, &content, 10 * sta_core::TICK_HZ);
+    near(engine_damage(&sim, id), 100.0, 0.001);
+}
+
+/// Evidence: measured (the unit is destroyed with crew and pool remaining); read from the executable (static).
+#[test]
+fn armada_one_critical_roll_kills_a_crewed_unit_with_crew_remaining() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(1.0), loss: None, ..Cfg::default() });
+    let (mut sim, id) = sim(&content, 1);
+    empty_pool(&mut sim, id);
+    assert!(crew(&sim, id) > 100.0);
+    hit(&mut sim, &content, id, 5.0);
+    assert_eq!(sim.units.get(id).unwrap().hull[0], Fixed::ZERO);
+    assert!(crew(&sim, id) > 100.0, "crew is not what killed it");
+}
+
+/// Evidence: measured (crew also falls with the pool above 0); the location rule read from the executable (static).
+#[test]
+fn armada_one_hull_location_costs_crew_while_the_pool_is_above_zero() {
+    let content = db(&Cfg { profile: Profile::Sta1Classic, cfg_protection: Some(0.5), hull_hit: Some(100.0), loss: Some(PHASER), ..Cfg::default() });
+    let (mut sim, id) = sim(&content, 1);
+    hit(&mut sim, &content, id, 70.0);
+    near(hull(&sim, id), 100_000.0 - 35.0, 0.001);
+    near(crew(&sim, id), 250.0 - 6.0 - 9.54, 0.01);
+}
+
+#[test]
+fn armada_two_is_unchanged_by_the_armada_one_rules() {
+    let content = db(&Cfg::default());
+    let (mut sim, id) = sim(&content, 1);
+    sim.subsystems.edit(id, |r| r.damage[0] = fx(10.0).to_bits());
+    recover(&mut sim, &content, 10 * sta_core::TICK_HZ);
+    near(engine_damage(&sim, id), 10.0, 0.001);
+    hit(&mut sim, &content, id, 1_000_000.0);
+    assert_eq!(hull(&sim, id), 0.0, "an emptied pool still destroys");
+}

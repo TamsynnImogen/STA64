@@ -175,4 +175,4 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
 }
 
 /// The authored content includes the Armada I profile's gameplay defaults.
-const PINNED: u64 = 0xb8aa_e55c_f748_2379;
+const PINNED: u64 = 0xe40b_59c2_3c85_227a;

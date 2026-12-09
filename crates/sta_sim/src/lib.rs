@@ -843,6 +843,7 @@ impl Sim {
             self.step_recycles();
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
             combat::casualty::step(&mut self.units, &db, &mut casualties);
+            combat::casualty::a1_recover_systems(&self.units, &db, &mut casualties);
             let mut life_support_off = nebula_holds.life_support_off;
             life_support_off.extend(self.specials.a2_disabled_units().filter(|&id| {
                 self.specials.a2_held(id, command::Subsystem::LifeSupport, self.clock)

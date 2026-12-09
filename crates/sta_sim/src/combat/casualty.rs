@@ -365,6 +365,40 @@ pub(crate) fn a1_derelict_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx
     (absorbed, r >= cum && points > Fixed::ZERO)
 }
 
+/// INTERIM: the share of a system's hit points an Armada I crewed unit mends per second while
+/// the system is damaged but not destroyed. Measured: damaged systems return to full within
+/// seconds once hits stop; the rate itself, and whether a destroyed system mends, were not
+/// measured and the repair routine was not read (grade: not measured).
+pub(crate) const A1_SYSTEM_RECOVERY_PER_SECOND: Fixed = Fixed::from_bits(1 << 30);
+
+/// Once per tick: damaged, still working systems of crewed Armada I units mend (measured that
+/// they recover; the rate is [`A1_SYSTEM_RECOVERY_PER_SECOND`]). Not on derelicts, not under
+/// `CraftCanRepair(false)`; a destroyed system stays down.
+pub(crate) fn a1_recover_systems(units: &Entities, db: &ContentDb, ctx: &mut Ctx) {
+    if db.profile() != sta_content::Profile::Sta1Classic {
+        return;
+    }
+    let dt = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
+    for (id, row) in ctx.subsystems.to_rows() {
+        if row.derelict || ctx.switches.no_repair(id) {
+            continue;
+        }
+        let Some(t) = units.get(id).filter(|t| t.hull[0] > Fixed::ZERO) else { continue };
+        let Some(def) = db.unit(t.def).filter(|d| db.unit_features(d).a1_compat) else { continue };
+        let mut mended = row;
+        for n in 0..5 {
+            let hp = def.system_hit_points[n];
+            if hp > Fixed::ZERO && row.damage[n] > 0 && !system_dead(def, &row, n) {
+                let step = mul(mul(hp, A1_SYSTEM_RECOVERY_PER_SECOND), dt).max(Fixed::from_bits(1));
+                mended.damage[n] = (row.damage[n] - step.to_bits()).max(0);
+            }
+        }
+        if mended != row {
+            ctx.subsystems.edit(id, |r| *r = mended);
+        }
+    }
+}
+
 /// Crew back to 1 or more clears the latch and switches the systems on again,
 /// except those that are dead.
 pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
