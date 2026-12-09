@@ -437,6 +437,53 @@ fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
 }
 
 #[test]
+fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
+    let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+    product.hull = Fixed::from_int(100);
+    let mut blocker = sta_content::UnitDef::new("fx_blocker", "starbase");
+    blocker.hull = Fixed::from_int(100);
+    blocker.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+        min: Vec3::from_f32([-210.0, -5.0, -10.0]),
+        max: Vec3::from_f32([20.0, 5.0, 10.0]),
+    });
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.hull = Fixed::from_int(100);
+    rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    rig.build.list = vec![DefRef::new("fx_yard")];
+    let db = ContentDb::builder().profile(sta_content::Profile::Fo4)
+        .unit(rig).unit(product).unit(blocker).build().unwrap();
+    let rules = db.rules().clone().with_a2fo_station_rotation(true);
+    let mut setup = setup(7, db.with_rules(rules));
+    let map = Arc::make_mut(&mut setup.map);
+    let place = |odf: &str, pos, heading| sta_content::MapObject {
+        odf: odf.into(), owner: Some(0), pos, heading, label: None, initial: None,
+    };
+    map.objects = vec![
+        place("fx_rig", Vec3::from_f32([50.0, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)),
+        place("fx_blocker", Vec3::from_f32([550.0, 0.0, 170.0]), (-Fixed::ONE, Fixed::ZERO)),
+    ];
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.home = Vec3::from_f32([50.0, 0.0, 0.0]);
+    let ai = SkirmishController::new(cfg);
+    let mut sim = Sim::from_setup(&setup);
+    let view = sim.view();
+    let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+    let what = setup.content.key("fx_yard").unwrap();
+    let request = |at| Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
+        builder, what, at: Some(at),
+    }) };
+    let old = sim.step(&[request(ai.site(0))]);
+    assert!(old.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+    let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+    assert_eq!((index, at), (1, ai.site(1)));
+    let admitted = sim.step(&[Command { seq: 2, ..request(at) }]);
+    assert!(!admitted.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+    assert!(sim.production_view().iter().any(|row| {
+        row.builder == builder && row.site.as_ref().is_some_and(|site| site.pos == at)
+    }));
+}
+
+#[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();
     let mut rig = sta_content::UnitDef::new("fx_rig", "craft");
