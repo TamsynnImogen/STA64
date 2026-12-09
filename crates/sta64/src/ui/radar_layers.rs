@@ -27,7 +27,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::UiMaterialPlugin;
 use bevy::ui_render::ui_material::{UiMaterial, UiMaterialKey};
 use sta_assets::a2fmt::spr::SpriteTable;
-use sta_content::{ContentDb, Profile, UnitDef};
+use sta_content::{ContentDb, UnitDef};
 use sta_odf::Odf;
 use sta_sim::{EntityId, PlayerId};
 
@@ -127,7 +127,7 @@ pub struct DefInfo {
     pub warp_radius: Option<f32>,
 }
 
-type DefMap = (usize, BTreeMap<sta_sim::ContentKey, Option<Arc<DefInfo>>>);
+type DefMap = ((usize, bool), BTreeMap<sta_sim::ContentKey, Option<Arc<DefInfo>>>);
 
 /// The per-definition cache of [`DefInfo`], reset when the content database changes. It sits in
 /// [`RadarState`] behind a lock so the dot pass, the layers and the icons share it.
@@ -147,9 +147,11 @@ impl std::fmt::Debug for DefCache {
 }
 
 impl DefCache {
-    pub fn get(&self, db: &Arc<ContentDb>, def: sta_sim::ContentKey) -> Option<Arc<DefInfo>> {
+    /// `armada1` is the Armada I rule set, the same flag [`RadarStatics::of_map`] takes: the
+    /// profile is Armada I classic or the mount requires the Armada I compatibility module.
+    pub fn get(&self, db: &Arc<ContentDb>, def: sta_sim::ContentKey, armada1: bool) -> Option<Arc<DefInfo>> {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let id = Arc::as_ptr(db) as usize;
+        let id = (Arc::as_ptr(db) as usize, armada1);
         if g.0 != id {
             *g = (id, BTreeMap::new());
         }
@@ -157,7 +159,7 @@ impl DefCache {
             .or_insert_with(|| {
                 db.unit(def).map(|d: &UnitDef| {
                     let keys = MapKeys::of(&d.raw);
-                    let classic = db.profile() == Profile::Sta1Classic;
+                    let classic = armada1;
                     let model_radius = d.radius.to_f32();
                     let rule = (!classic).then(|| class_footprint(&d.class.0, &d.raw, model_radius, &keys)).flatten();
                     let (radius, sprite_texels) = match rule {
@@ -293,7 +295,13 @@ pub fn build(objects: &[LayerObject], map: &RadarMap, texture: &mut dyn FnMut(&s
     let mut field = vec![false; GRID * GRID];
     for o in objects {
         // Texel coordinates of the centre: x right, y down (the square's v runs against z).
-        let c = map.to_square(o.at) * GRID as f32;
+        let square = map.to_square(o.at);
+        // The original draws only objects inside the map; none is pulled onto the edge (read from
+        // the executable, static).
+        if !(0.0..=1.0).contains(&square.x) || !(0.0..=1.0).contains(&square.y) {
+            continue;
+        }
+        let c = square * GRID as f32;
         // The centre texel is the truncated position capped at the last texel (read from the
         // executable, static).
         let centre = (c.x as i64).min(n - 1);
@@ -479,24 +487,24 @@ pub struct LayerState {
 /// The units of the sim that carry a layer key (a `mapSprite`, or a warp-suppression radius) and
 /// a bounding radius: `(id, definition, position bits)` in view order. Comparing two of these says
 /// whether an object was created, destroyed or moved, without cloning a name.
-pub fn layer_signature(view: &sta_sim::WorldView, db: &Arc<ContentDb>, defs: &DefCache) -> LayerSignature {
+pub fn layer_signature(view: &sta_sim::WorldView, db: &Arc<ContentDb>, defs: &DefCache, armada1: bool) -> LayerSignature {
     view.units
         .iter()
         .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING))
-        .filter(|u| defs.get(db, u.def).is_some_and(|d| (d.keys.sprite.is_some() && (d.radius > 0.0 || d.sprite_texels.is_some())) || d.warp_radius.is_some()))
+        .filter(|u| defs.get(db, u.def, armada1).is_some_and(|d| (d.keys.sprite.is_some() && (d.radius > 0.0 || d.sprite_texels.is_some())) || d.warp_radius.is_some()))
         .map(|u| (u.id, u.def, [u.pos.x.to_bits(), u.pos.z.to_bits()]))
         .collect()
 }
 
 /// The objects of the layers: the units of the sim that carry a layer key, and the map's statics.
-pub fn layer_objects(view: &sta_sim::WorldView, db: Option<&Arc<ContentDb>>, statics: &RadarStatics, defs: &DefCache) -> Vec<LayerObject> {
+pub fn layer_objects(view: &sta_sim::WorldView, db: Option<&Arc<ContentDb>>, statics: &RadarStatics, defs: &DefCache, armada1: bool) -> Vec<LayerObject> {
     let mut out = Vec::new();
     if let Some(db) = db {
         for u in &view.units {
             if u.flags.contains(sta_sim::view::UnitFlags::DYING) {
                 continue;
             }
-            let Some(d) = defs.get(db, u.def).filter(|d| (d.keys.sprite.is_some() && (d.radius > 0.0 || d.sprite_texels.is_some())) || d.warp_radius.is_some()) else { continue };
+            let Some(d) = defs.get(db, u.def, armada1).filter(|d| (d.keys.sprite.is_some() && (d.radius > 0.0 || d.sprite_texels.is_some())) || d.warp_radius.is_some()) else { continue };
             out.push(LayerObject { at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), radius: d.radius, size_texels: d.sprite_texels, sprite: d.keys.sprite.clone(), warp_radius: d.warp_radius });
         }
     }
@@ -526,7 +534,7 @@ pub fn update_layers(
     pictures: Query<(&LayerPicture, &MaterialNode<AdditiveImage>)>,
 ) {
     let (Some(mut images), Some(mut materials), Some(map), Ok((sq, kids))) = (images, materials, state.map, square.single()) else { return };
-    let sig = feed.content.as_ref().map(|db| layer_signature(&feed.view, db, &state.defs)).unwrap_or_default();
+    let sig = feed.content.as_ref().map(|db| layer_signature(&feed.view, db, &state.defs, state.armada1)).unwrap_or_default();
     let have = kids.is_some_and(|k| k.iter().any(|e| pictures.get(e).is_ok()));
     let sprites = tables.is_some();
     let statics_changed = statics.as_ref().is_some_and(|s| s.is_changed());
@@ -534,7 +542,7 @@ pub fn update_layers(
         return;
     }
     let empty = RadarStatics::default();
-    let objects = layer_objects(&feed.view, feed.content.as_ref(), statics.as_deref().unwrap_or(&empty), &state.defs);
+    let objects = layer_objects(&feed.view, feed.content.as_ref(), statics.as_deref().unwrap_or(&empty), &state.defs, state.armada1);
     let vfs = mounted.as_ref().map(|m| &m.0);
     let mut lookup = |name: &str| -> Option<Arc<Texture>> {
         let (texture, uv, _) = sprite_rect(&tables.as_ref()?.0, name)?;
@@ -661,7 +669,7 @@ pub(super) fn update_icons(
                 if u.flags.contains(sta_sim::view::UnitFlags::DYING) {
                     continue;
                 }
-                let Some(def) = state.defs.get(db, u.def) else { continue };
+                let Some(def) = state.defs.get(db, u.def, state.armada1) else { continue };
                 let at = Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32());
                 if uses_map_picture(&def.keys, def.radius, def.sprite_texels, &map, table, vfs, &mut textures)
                     || (def.keys.icon.is_some()
@@ -787,7 +795,7 @@ impl Plugin for RadarLayersPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::{Rules, UnitDef};
+    use sta_content::{Profile, Rules, UnitDef};
     use sta_core::{Fixed, TeamId};
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{PlayerId, Sim, Vec3 as SimVec3, WorldSource};
@@ -1010,7 +1018,7 @@ mod tests {
         let view = WorldSource::view(&s.sim);
         let layer = nebula(Vec2::new(10.0, 20.0), 300.0);
         let statics = RadarStatics { layers: vec![(None, layer.clone())], ..default() };
-        let objects = layer_objects(&view, Some(&s.db), &statics, &DefCache::default());
+        let objects = layer_objects(&view, Some(&s.db), &statics, &DefCache::default(), false);
         assert_eq!(objects, [layer]);
     }
 
@@ -1135,7 +1143,7 @@ mod tests {
         ship.radius = Fixed::from_int(800);
         let db = Arc::new(ContentDb::builder().unit(with).unit(without).unit(ship).build().unwrap());
         let defs = DefCache::default();
-        let info = |name: &str| defs.get(&db, db.key(name).unwrap()).map(|d| (d.radius, d.sprite_texels)).unwrap();
+        let info = |name: &str| defs.get(&db, db.key(name).unwrap(), false).map(|d| (d.radius, d.sprite_texels)).unwrap();
         assert_eq!(info("lt_n_with"), (800.0, None));
         assert_eq!(info("lt_n_without"), (800.0, Some(MINIMAL_TEXELS)));
         assert_eq!(info("lt_ship"), (800.0, Some(9.0)));
@@ -1153,6 +1161,49 @@ mod tests {
         // At the far edge the centre is capped at texel 127 and the square is cut at 128.
         let edge = build(&[nebula(Vec2::new(6400.0, 3200.0), 250.0)], &square(6400.0), &mut textures);
         assert!(pixel(&edge.map, 125, 64) == [100, 50, 0] && pixel(&edge.map, 127, 64) == [100, 50, 0] && pixel(&edge.map, 124, 64) == [0, 0, 0]);
+    }
+
+    /// Objects outside the map are not drawn (none is clamped onto the edge texel); one just
+    /// inside is.
+    #[test]
+    fn objects_outside_the_map_are_skipped() {
+        let map = square(6400.0);
+        let lit = |at: Vec2| build(&[nebula(at, 50.0)], &map, &mut textures).map.chunks(4).any(|c| c[..3] == [100, 50, 0]);
+        // Just outside each edge (z up, so z = 0 is the bottom).
+        for at in [Vec2::new(-0.5, 3200.0), Vec2::new(-100.0, 3200.0), Vec2::new(6400.5, 3200.0), Vec2::new(3200.0, -0.5), Vec2::new(3200.0, 6400.5)] {
+            assert!(!lit(at), "{at:?} is outside the map");
+        }
+        // Just inside each edge.
+        for at in [Vec2::new(0.0, 3200.0), Vec2::new(6400.0, 3200.0), Vec2::new(3200.0, 0.0), Vec2::new(3200.0, 6400.0), Vec2::new(0.5, 3200.0)] {
+            assert!(lit(at), "{at:?} is inside the map");
+        }
+    }
+
+    /// Sim units and map statics follow the same Armada I flag, whatever the content profile.
+    #[test]
+    fn sim_units_and_statics_follow_the_same_armada1_flag() {
+        let mut ship = UnitDef::new("lt_ship", "craft");
+        ship.raw = Arc::new(odf("mapSprite = \"sprite_a\"\n"));
+        ship.radius = Fixed::from_int(800);
+        let mut neb = UnitDef::new("lt_neb", "nebula_obj");
+        neb.raw = Arc::new(odf("mapSprite = \"sprite_a\"\nmapSize = 5\n"));
+        neb.radius = Fixed::from_int(800);
+        let db = Arc::new(ContentDb::builder().unit(ship).unit(neb).build().unwrap());
+        assert_ne!(db.profile(), Profile::Sta1Classic);
+        let defs = DefCache::default();
+        let key = db.key("lt_ship").unwrap();
+        // The class-kind texel size applies under the Armada I flag only.
+        assert!(defs.get(&db, key, true).unwrap().sprite_texels.is_some());
+        assert_ne!(defs.get(&db, key, true).unwrap().sprite_texels, defs.get(&db, key, false).unwrap().sprite_texels);
+        let map = sta_bzn::Map { objects: vec![sta_bzn::MapObject { odf: "lt_neb".into(), transform: {
+            let mut t = [0.0; 12];
+            t[9] = 10.0;
+            t[11] = 20.0;
+            t
+        }, ..default() }], ..default() };
+        let layer = |armada1| RadarStatics::of_map(&map, &[], armada1, |n| db.key(n).and_then(|k| db.unit(k))).layers[0].1.size_texels;
+        assert_eq!(layer(true), Some(5.0));
+        assert_ne!(layer(false), Some(5.0));
     }
 
     #[test]
@@ -1184,7 +1235,7 @@ mod tests {
 
         let mut view = sta_sim::WorldView::default();
         let defs = DefCache::default();
-        let base = layer_objects(&view, None, &statics, &defs);
+        let base = layer_objects(&view, None, &statics, &defs, false);
         assert_eq!(base.len(), 1);
         assert_eq!(base[0].at, Vec2::new(120.0, 240.0));
 
@@ -1192,7 +1243,7 @@ mod tests {
             drawn: sta_sim::Vec3::from_f32([310.0, 50.0, 470.0]),
             removed: false,
         }));
-        let moved = layer_objects(&view, None, &statics, &defs);
+        let moved = layer_objects(&view, None, &statics, &defs, false);
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].at, Vec2::new(310.0, 470.0));
         assert_eq!(moved[0].radius, base[0].radius);
@@ -1204,7 +1255,7 @@ mod tests {
         assert_eq!(s.app.world().resource::<LayerState>().builds, 2);
 
         view.region_rows[0].1.removed = true;
-        assert!(layer_objects(&view, None, &statics, &defs).is_empty());
+        assert!(layer_objects(&view, None, &statics, &defs, false).is_empty());
         s.app.world_mut().resource_mut::<RadarFeed>().view = Arc::new(view);
         s.app.update();
         assert_eq!(s.app.world().resource::<LayerState>().builds, 3);
@@ -1218,10 +1269,10 @@ mod tests {
         s.spawn(s.planet, sta_sim::world::NEUTRAL.0, 3200.0, 3200.0);
         let view = WorldSource::view(&s.sim);
         let defs = DefCache::default();
-        let o = layer_objects(&view, Some(&s.db), &RadarStatics::default(), &defs);
+        let o = layer_objects(&view, Some(&s.db), &RadarStatics::default(), &defs, false);
         assert_eq!(o, [LayerObject { at: Vec2::new(3200.0, 3200.0), radius: 500.0, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: Some(1000.0) }]);
         let table = SpriteTable::parse(b"sprite_table\n@reference=8\nicon_a\ttex_i\t0\t0\t4\t4\n");
-        let icon = |db: &Arc<ContentDb>, def| icon_info(&defs.get(db, def).unwrap().keys, &table).map(|i| (i.texture, i.texels));
+        let icon = |db: &Arc<ContentDb>, def| icon_info(&defs.get(db, def, false).unwrap().keys, &table).map(|i| (i.texture, i.texels));
         assert_eq!(icon(&s.db, s.planet), Some(("tex_i".into(), Vec2::splat(4.0))));
         assert_eq!(icon(&s.db, s.ship), None);
         // `mapSize` makes the icon at least that wide.
