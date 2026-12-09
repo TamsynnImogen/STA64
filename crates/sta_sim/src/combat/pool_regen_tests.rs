@@ -82,8 +82,9 @@ fn nothing_regenerates_with_the_generator_off_or_destroyed() {
     // `script` steps the whole sim once, after applying the edit: that step regenerates too.
     script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, true));
     assert_eq!(hull(&sim, id), before + fx(1.5), "switching it back on resumes at once");
-    // Destroyed: damage at its hit points, the switch left on.
-    script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(30)));
+    // Isolate the pool's recharge check from the whole tick's onboard repair.
+    // The damage equals the generator's hit points and the switch is left on.
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(30))));
     let before = hull(&sim, id);
     pass(&mut sim);
     assert_eq!(hull(&sim, id), before);
@@ -175,4 +176,4 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
 }
 
 /// The authored content includes the Armada I profile's gameplay defaults.
-const PINNED: u64 = 0xb8aa_e55c_f748_2379;
+const PINNED: u64 = 0xe40e_ff44_99ce_871e;

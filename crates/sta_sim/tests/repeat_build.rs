@@ -1,0 +1,328 @@
+use std::sync::Arc;
+
+use sta_content::{A1SpecialDef, A1SpecialKind, ContentDb, DefRef, Hardpoint, MapDef, MapObject, Profile, TechTree, UnitDef, WeaponDef, WeaponKind};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId, Vec3};
+use sta_sim::command::{Command, CommandKind, Edit, Order, Target, TeamOp};
+use sta_sim::replay::{Recorder, Replay};
+use sta_sim::setup::{Control, GameSetup, PlayerSetup};
+use sta_sim::{Sim, SimEvent, WorldSource};
+
+const OWNER: PlayerId = PlayerId(0);
+const BUILD_TICKS: u64 = 6;
+const COST: i32 = 10;
+
+fn setup(profile: Profile, missile: bool, ratio: Fixed, technology: &str) -> GameSetup {
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.build.list = vec![DefRef::new("ship"), DefRef::new("scout")];
+    yard.hardpoints.push(Hardpoint { weapon: DefRef::new("loop"), node: "hp".into(), arc: None });
+    yard.special_energy_max = Fixed::from_int(100);
+    let mut weapon = WeaponDef::new("loop", "reflectweapon", WeaponKind::Projectile);
+    weapon.a1_special = Some(A1SpecialDef {
+        reflect_chance: Some((ratio, Fixed::ZERO)),
+        reflect_missile: missile,
+        ..A1SpecialDef::new(A1SpecialKind::Reflector)
+    });
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.build.ticks = BUILD_TICKS;
+    ship.build.cost = vec![Fixed::from_int(COST)];
+    let mut scout = ship.clone();
+    scout.odf = "scout".into();
+    let mut lab = UnitDef::new("lab", "research");
+    lab.hull = Fixed::from_int(100);
+    let mut db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(yard).unit(ship).unit(scout).unit(lab).weapon(weapon);
+    if !technology.is_empty() {
+        let technology = technology.replacen("<techtree>", r#"<techtree><object ODF="loop"/>"#, 1);
+        let (tree, warnings) = TechTree::parse("test.xml", &technology);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        db = db.tech_tree(tree);
+    }
+    let objects = ["yard", "lab"].into_iter().enumerate().map(|(i, odf)| MapObject {
+        odf: odf.into(), owner: Some(0), pos: Vec3::from_f32([500.0 + i as f32 * 500.0, 0.0, 0.0]),
+        heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    }).collect();
+    GameSetup {
+        seed: 31, map: Arc::new(MapDef { objects, ..MapDef::empty() }), content: Arc::new(db.build().unwrap()),
+        players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: "fixture".into(), control: Control::Human }],
+        options: Default::default(),
+    }
+}
+
+fn id(sim: &Sim, odf: &str) -> EntityId {
+    let key = sim.content().unwrap().key(odf).unwrap();
+    sim.view().units.iter().find(|u| u.def == key).unwrap().id
+}
+
+fn key(sim: &Sim, odf: &str) -> ContentKey {
+    sim.content().unwrap().key(odf).unwrap()
+}
+
+fn toggle(yard: EntityId) -> Command {
+    order(0, Order::Special { units: vec![yard], slot: 0, target: Target::None })
+}
+
+fn order(seq: u32, order: Order) -> Command {
+    Command { player: OWNER, seq, kind: CommandKind::Order(order) }
+}
+
+fn build(seq: u32, yard: EntityId, what: ContentKey) -> Command {
+    order(seq, Order::Build { builder: yard, what, at: None })
+}
+
+fn edit(kind: Edit) -> Command {
+    Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(kind) }
+}
+
+fn stock(amount: i32) -> Command {
+    edit(Edit::Cargo(OWNER, 0, Fixed::from_int(amount)))
+}
+
+fn built(sim: &Sim, name: &str) -> usize {
+    let key = key(sim, name);
+    sim.view().units.iter().filter(|u| u.def == key).count()
+}
+
+fn queue(sim: &Sim, yard: EntityId) -> Vec<sta_sim::production::view::ProductionJobView> {
+    sim.production_view().into_iter().find(|view| view.builder == yard).map_or_else(Vec::new, |view| view.jobs)
+}
+
+fn wait(sim: &mut Sim, ticks: u64) {
+    for _ in 0..ticks {
+        sim.step(&[]);
+    }
+}
+
+#[test]
+fn the_repeat_switch_is_profile_and_missile_specific() {
+    for (profile, missile, ratio, count) in [
+        (Profile::Sta2Classic, true, Fixed::ZERO, 1),
+        (Profile::Fo3, true, Fixed::ZERO, 1),
+        (Profile::Fo4, false, Fixed::ZERO, 1),
+        (Profile::Fo4, true, Fixed::ONE, 1),
+        (Profile::Fo4, true, Fixed::ZERO, 2),
+        (Profile::FleetOps4, true, Fixed::ZERO, 2),
+    ] {
+        let mut sim = Sim::from_setup(&setup(profile, missile, ratio, ""));
+        let yard = id(&sim, "yard");
+        let what = key(&sim, "ship");
+        sim.step(&[stock(2 * COST)]);
+        let out = sim.step(&[toggle(yard), build(1, yard, what)]);
+        assert!(out.events.iter().any(|event| matches!(event, SimEvent::BuildStarted { .. })));
+        assert!(sta_sim::specials::a1_special_active(&out.view, yard, 0), "{profile:?}, {:?}", out.events);
+        wait(&mut sim, BUILD_TICKS * 3);
+        assert_eq!(built(&sim, "ship"), count, "{profile:?}, {missile}, {ratio:?}");
+    }
+}
+
+#[test]
+fn mixed_queue_repeats_in_order_and_full_queue_loses_one_entry() {
+    let mut sim = Sim::from_setup(&setup(Profile::Fo4, true, Fixed::ZERO, ""));
+    let yard = id(&sim, "yard");
+    let ship = key(&sim, "ship");
+    let scout = key(&sim, "scout");
+    sim.step(&[stock(150)]);
+    let mut commands = vec![toggle(yard)];
+    commands.extend((1..=10).map(|seq| build(seq, yard, if seq % 2 == 0 { scout } else { ship })));
+    sim.step(&commands);
+    assert_eq!(queue(&sim, yard).len(), 10);
+    wait(&mut sim, BUILD_TICKS);
+    assert_eq!(queue(&sim, yard).len(), 9);
+    assert_eq!(queue(&sim, yard).last().unwrap().def, scout);
+    wait(&mut sim, BUILD_TICKS);
+    assert_eq!(queue(&sim, yard).len(), 9);
+    assert_eq!((built(&sim, "ship"), built(&sim, "scout")), (1, 1));
+    wait(&mut sim, BUILD_TICKS * 2);
+    assert_eq!((built(&sim, "ship"), built(&sim, "scout")), (2, 2));
+}
+
+#[test]
+fn a_completed_ship_and_a_shared_pool_both_count_at_repeat_admission() {
+    for members in ["<obj>ship</obj>", "<obj>ship</obj><obj>scout</obj>"] {
+        let technology = format!(r#"<techtree>
+            <capacitylist name="pool" maxCapValue="1">{members}</capacitylist>
+            <object ODF="ship"><requirement><capList>pool</capList></requirement></object>
+        </techtree>"#);
+        let mut sim = Sim::from_setup(&setup(Profile::Fo4, true, Fixed::ZERO, &technology));
+        let yard = id(&sim, "yard");
+        let what = key(&sim, "ship");
+        sim.step(&[stock(3 * COST)]);
+        sim.step(&[toggle(yard), build(1, yard, what)]);
+        if members.contains("scout") {
+            let existing = sim.content().unwrap().key("scout").unwrap();
+            sim.step(&[edit(Edit::Spawn {
+                odf: existing, player: OWNER, pos: Vec3::from_f32([2500.0, 0.0, 0.0]), heading: (Fixed::ZERO, Fixed::ONE),
+            })]);
+        }
+        wait(&mut sim, BUILD_TICKS * 3);
+        assert_eq!(built(&sim, "ship"), 1);
+        assert!(queue(&sim, yard).is_empty());
+        assert_eq!(sim.view().player(OWNER).unwrap().resources[0], Fixed::from_int(2 * COST));
+    }
+}
+
+#[test]
+fn lost_technology_discards_the_repeat_even_after_toggling_off() {
+    let technology = r#"<techtree>
+        <object ODF="ship"><requirement><obj>lab</obj></requirement></object>
+    </techtree>"#;
+    let mut sim = Sim::from_setup(&setup(Profile::Fo4, true, Fixed::ZERO, technology));
+    let yard = id(&sim, "yard");
+    let lab = id(&sim, "lab");
+    let what = key(&sim, "ship");
+    sim.step(&[stock(COST)]);
+    sim.step(&[toggle(yard), build(1, yard, what)]);
+    wait(&mut sim, BUILD_TICKS);
+    assert_eq!(queue(&sim, yard).len(), 1, "unfunded repeat waits");
+    sim.step(&[toggle(yard)]);
+    assert_eq!(queue(&sim, yard).len(), 1, "deactivation keeps the waiting job");
+    sim.step(&[edit(Edit::Remove(lab))]);
+    assert!(queue(&sim, yard).is_empty(), "a repeated job loses admission when the lab is gone");
+    sim.step(&[stock(COST)]);
+    wait(&mut sim, BUILD_TICKS * 2);
+    assert_eq!(built(&sim, "ship"), 1);
+}
+
+#[test]
+fn resource_wait_survives_snapshot_and_replay_and_payments_are_single() {
+    let setup = setup(Profile::Fo4, true, Fixed::ZERO, "");
+    let mut rec = Recorder::with_interval(&setup, 1);
+    let yard = id(rec.sim(), "yard");
+    let what = key(rec.sim(), "ship");
+    rec.step(&[stock(COST)]);
+    rec.step(&[toggle(yard), build(1, yard, what)]);
+    for _ in 0..BUILD_TICKS * 2 { rec.step(&[]); }
+    assert_eq!(built(rec.sim(), "ship"), 1);
+    assert_eq!(queue(rec.sim(), yard).len(), 1);
+    let mut restored = Sim::from_snapshot(&rec.sim().snapshot(), Some(setup.content.clone())).unwrap();
+    let restored_step = restored.step(&[stock(COST)]);
+    assert_eq!(restored_step.view.digest, rec.step(&[stock(COST)]).view.digest);
+    assert_eq!(restored.view().player(OWNER).unwrap().resources[0], Fixed::ZERO);
+    assert_eq!(restored.step(&[toggle(yard)]).view.digest, rec.step(&[toggle(yard)]).view.digest);
+    for _ in 0..BUILD_TICKS * 2 {
+        assert_eq!(restored.step(&[]).view.digest, rec.step(&[]).view.digest);
+    }
+    assert_eq!(built(&restored, "ship"), 2);
+    assert!(queue(&restored, yard).is_empty());
+    let replay = Replay::decode(&rec.finish().encode()).unwrap();
+    assert_eq!(replay.play(setup.content).unwrap().view().digest, restored.view().digest);
+}
+
+#[test]
+fn cancelling_an_unpaid_repeat_or_removing_its_yard_cannot_refund_it() {
+    for remove_yard in [false, true] {
+        let mut sim = Sim::from_setup(&setup(Profile::Fo4, true, Fixed::ZERO, ""));
+        let yard = id(&sim, "yard");
+        let what = key(&sim, "ship");
+        sim.step(&[stock(COST)]);
+        sim.step(&[toggle(yard), build(1, yard, what)]);
+        wait(&mut sim, BUILD_TICKS);
+        let job = queue(&sim, yard)[0].queue_id.unwrap();
+        let change = if remove_yard {
+            edit(Edit::Remove(yard))
+        } else {
+            order(2, Order::CancelBuild { builder: yard, slot: 0, job })
+        };
+        sim.step(&[change]);
+        assert!(queue(&sim, yard).is_empty());
+        assert_eq!(sim.view().player(OWNER).unwrap().resources[0], Fixed::ZERO);
+        sim.step(&[stock(4 * COST)]);
+        wait(&mut sim, BUILD_TICKS * 3);
+        assert_eq!(built(&sim, "ship"), 1);
+    }
+}
+
+#[test]
+fn mounted_repeat_produces_a_second_ship_on_an_authored_yard() {
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let vfs = found.mount().expect("configured install mounts");
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert!(matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4));
+    let db = Arc::new(db);
+    let mut exercised = 0;
+    for yard in db.units().filter(|unit| {
+        matches!(unit.class.0.as_str(), "shipyard" | "buildyard")
+            && !db.unit_features(unit).pay_on_queue && !db.is_single_use_yard(unit)
+    }) {
+        let Some((slot, (_, weapon))) = sta_sim::specials::specials_of(&db, yard).enumerate().find(|(_, (_, weapon))| {
+            weapon.a1_special.is_some_and(|special| {
+                special.kind == A1SpecialKind::Reflector && special.reflect_missile
+                    && special.reflect_chance.is_some_and(|(ratio, _)| ratio == Fixed::ZERO)
+            })
+        }) else { continue };
+        for product in yard.build.list.iter().filter_map(|item| db.unit(item.key)) {
+            if product.build.ticks == 0 || product.build.ticks > 60_000 {
+                continue;
+            }
+            let setup = GameSetup {
+                seed: 77, map: Arc::new(MapDef::empty()), content: db.clone(),
+                players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: yard.race.clone(), control: Control::Human }],
+                options: Default::default(),
+            };
+            let mut sim = Sim::from_setup(&setup);
+            let heading = (Fixed::ZERO, Fixed::ONE);
+            let yard_id = sim.spawn_def(yard.key, OWNER, Vec3::ZERO, heading).unwrap();
+            let mut placed = vec![yard.key, product.key];
+            for def in [weapon.odf.as_str(), product.odf.as_str()].into_iter()
+                .filter_map(|odf| db.tech_tree()?.entry(odf))
+                .flat_map(|entry| entry.prerequisites())
+                .filter_map(|name| db.key(name))
+            {
+                if !placed.contains(&def) && db.unit(def).is_some() {
+                    let pos = Vec3::from_f32([1000.0 * placed.len() as f32, 0.0, -1500.0]);
+                    sim.spawn_def(def, OWNER, pos, heading).unwrap();
+                    placed.push(def);
+                }
+            }
+            // Installed producers can start with authored preload jobs. Clear
+            // them through the player command before testing this product.
+            sim.step(&[order(0, Order::Stop { units: vec![yard_id] })]);
+            if !queue(&sim, yard_id).is_empty() {
+                continue;
+            }
+            let slots = product.build.cost.len();
+            let mut funding: Vec<_> = (0..slots).map(|i| Command {
+                seq: i as u32, ..edit(Edit::Cargo(OWNER, i as u8, Fixed::from_int(1_000_000)))
+            }).collect();
+            let limit = Fixed::from_int(1_000_000);
+            for (seq, change) in [
+                Edit::MaxOfficers(OWNER, limit),
+                Edit::TeamPool(OWNER, TeamOp::CapacityRaw, limit),
+                Edit::TeamPool(OWNER, TeamOp::CrewSetA2, limit),
+            ].into_iter().enumerate() {
+                funding.push(Command { seq: (slots + seq) as u32, ..edit(change) });
+            }
+            sim.step(&funding);
+            let out = sim.step(&[
+                order(0, Order::Special { units: vec![yard_id], slot: slot as u8, target: Target::None }),
+                build(1, yard_id, product.key),
+            ]);
+            if !sta_sim::specials::a1_special_active(&out.view, yard_id, slot as u8)
+                || !out.events.iter().any(|event| matches!(event, SimEvent::BuildStarted { builder, what } if *builder == yard_id && *what == product.key))
+            {
+                continue;
+            }
+            exercised += 1;
+            let mut completed = 0;
+            for _ in 0..2 * product.build.ticks + 50 {
+                let out = sim.step(&[]);
+                completed += out.events.iter().filter(|event| matches!(event,
+                    SimEvent::Built { builder, id } if *builder == yard_id
+                        && out.view.unit(*id).is_some_and(|unit| unit.def == product.key)
+                )).count();
+                if completed >= 2 {
+                    eprintln!("{} {:?}: {} repeated {} (shield damage tint: {})",
+                        found.mod_string(), db.profile(), yard.odf, product.odf, db.rules().shots.shield_damage_tint(db.profile()));
+                    return;
+                }
+                if queue(&sim, yard_id).is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(exercised > 0, "configured mount supplied no admitted, repeat-enabled yard/product fixture");
+    panic!("none of the {exercised} mounted yard/product pairs completed a repeated build");
+}

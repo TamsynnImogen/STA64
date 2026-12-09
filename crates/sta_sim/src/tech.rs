@@ -41,8 +41,31 @@ pub struct Owned<'a> {
     player: PlayerId,
     race: String,
     diplomacy: Diplomacy<'a>,
-    sim: Option<&'a crate::Sim>,
+    live: Option<LiveTech<'a>>,
     exclude: Option<EntityId>,
+    live_only: bool,
+}
+
+/// The live rules used by command admission and by a deferred producer queue.
+#[derive(Clone, Copy)]
+pub(crate) struct BuildContext<'a> {
+    pub diplomacy: Diplomacy<'a>,
+    pub attrs: &'a crate::attrs::Attrs,
+    pub factions: &'a [(PlayerId, String)],
+    pub victory: &'a crate::victory::Victory,
+    pub ai_seats: &'a [PlayerId],
+}
+
+impl<'a> BuildContext<'a> {
+    fn seat_race(self, player: PlayerId) -> Option<&'a str> {
+        crate::team_pool::seat_race(self.attrs, self.factions, player)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LiveTech<'a> {
+    production: &'a crate::production::Production,
+    context: BuildContext<'a>,
 }
 
 impl<'a> Owned<'a> {
@@ -59,13 +82,25 @@ impl<'a> Owned<'a> {
     pub(crate) fn with_diplomacy(
         db: &'a ContentDb, units: &'a Entities, diplomacy: Diplomacy<'a>, player: PlayerId, race: &str,
     ) -> Self {
-        Self { db, units, player, race: race.to_ascii_lowercase(), diplomacy, sim: None, exclude: None }
+        Self { db, units, player, race: race.to_ascii_lowercase(), diplomacy, live: None, exclude: None, live_only: false }
     }
 
     fn in_sim(db: &'a ContentDb, sim: &'a crate::Sim, player: PlayerId, race: &str) -> Self {
-        let mut state = Self::with_diplomacy(db, &sim.units, Diplomacy::new(&sim.players, &sim.relations), player, race);
-        state.sim = Some(sim);
+        Self::with_production(db, &sim.units, &sim.production, sim.build_context(), player, race)
+    }
+
+    fn with_production(
+        db: &'a ContentDb, units: &'a Entities, production: &'a crate::production::Production,
+        context: BuildContext<'a>, player: PlayerId, race: &str,
+    ) -> Self {
+        let mut state = Self::with_diplomacy(db, units, context.diplomacy, player, race);
+        state.live = Some(LiveTech { production, context });
         state
+    }
+
+    fn held(&self, entity: &Entity) -> bool {
+        entity.owner == self.player && finished(entity)
+            && (!self.live_only || (entity.hull[0] > Fixed::ZERO && !entity.flags.contains(UnitFlags::DYING)))
     }
 
     fn excluding(mut self, id: Option<EntityId>) -> Self {
@@ -83,20 +118,20 @@ impl TechState for Owned<'_> {
         let Some(key) = self.db.key(odf) else { return 0 };
         self.units
             .iter()
-            .filter(|e| e.owner == self.player && self.db.research_satisfies(e.def, key) && finished(e))
+            .filter(|e| self.held(e) && self.db.research_satisfies(e.def, key))
             .count() as u32
     }
 
     fn capacity_count(&self, odf: &str) -> u32 {
         let Some(key) = self.db.key(odf) else { return 0 };
         self.units.iter()
-            .filter(|e| Some(e.id) != self.exclude && e.owner == self.player && e.def == key && finished(e))
+            .filter(|e| Some(e.id) != self.exclude && self.held(e) && e.def == key)
             .count() as u32
     }
 
     fn construction_count(&self, odf: &str) -> u32 {
-        let (Some(sim), Some(key)) = (self.sim, self.db.key(odf)) else { return 0 };
-        sim.production.constructions(self.db, self.units).filter(|entry| *entry == (self.player, key)).count() as u32
+        let (Some(live), Some(key)) = (self.live, self.db.key(odf)) else { return 0 };
+        live.production.constructions(self.db, self.units).filter(|entry| *entry == (self.player, key)).count() as u32
     }
 
     fn race(&self) -> &str {
@@ -112,21 +147,21 @@ impl TechState for Owned<'_> {
     }
 
     fn module_race(&self) -> &str {
-        self.sim.and_then(|sim| sim.seat_race(self.player)).unwrap_or(&self.race)
+        self.live.and_then(|live| live.context.seat_race(self.player)).unwrap_or(&self.race)
     }
 
     fn has_module_peer(&self, requirement: &TeamRequirement) -> bool {
         let relation = if requirement.ally { Relation::Ally } else { Relation::Enemy };
         self.diplomacy.players.iter().any(|&(other, _)| {
             if other == self.player || self.diplomacy.view(self.player, other) != relation
-                || self.sim.is_some_and(|sim| sim.victory.is_eliminated(other))
+                || self.live.is_some_and(|live| live.context.victory.is_eliminated(other))
             {
                 return false;
             }
             let holdings = self.units.iter().filter(|unit| {
                 unit.owner == other && unit.hull[0] > Fixed::ZERO && !unit.flags.contains(UnitFlags::DYING) && finished(unit)
             });
-            module_holdings_match(self.db, requirement, self.sim.and_then(|sim| sim.seat_race(other)), holdings.map(|unit| unit.def))
+            module_holdings_match(self.db, requirement, self.live.and_then(|live| live.context.seat_race(other)), holdings.map(|unit| unit.def))
         })
     }
 
@@ -138,14 +173,14 @@ impl TechState for Owned<'_> {
         let relation = if requirement.ally { Relation::Ally } else { Relation::Enemy };
         self.diplomacy.players.iter().any(|&(other, _)| {
             if other == self.player || self.diplomacy.confirmed(self.player, other) != relation
-                || self.sim.is_some_and(|sim| sim.victory.is_eliminated(other))
+                || self.live.is_some_and(|live| live.context.victory.is_eliminated(other))
             {
                 return false;
             }
             let holdings = self.units.iter().filter(|e| {
                 e.owner == other && e.hull[0] > Fixed::ZERO && !e.flags.contains(UnitFlags::DYING) && finished(e)
             });
-            other_holdings_match(self.db, requirement, self.sim.and_then(|sim| sim.seat_race(other)), holdings.map(|e| e.def))
+            other_holdings_match(self.db, requirement, self.live.and_then(|live| live.context.seat_race(other)), holdings.map(|e| e.def))
         })
     }
 }
@@ -240,18 +275,35 @@ pub(crate) fn build_allowed(
             return false;
         }
     }
-    let modules = definition.and_then(|def| db.build_modules(def));
-    if db.tech_tree().is_none() && modules.is_none() { return true; }
     let race = definition.map_or("", |d| d.race.as_str());
-    let Some(name) = db.name(what) else { return false };
     let state = Owned::in_sim(db, sim, b.owner, race);
-    modules.is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, &state).is_none()))
+    product_available(db, b, what, &state, sim.build_context())
+}
+
+/// The automatic job is still unpaid, so the construction count does not
+/// yet include it on the deferred-payment producer that queued it.
+pub(crate) fn repeat_allowed(
+    db: &ContentDb, units: &Entities, production: &crate::production::Production,
+    context: BuildContext<'_>, builder: EntityId, what: ContentKey,
+) -> bool {
+    let Some(b) = units.get(builder) else { return false };
+    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    let mut state = Owned::with_production(db, units, production, context, b.owner, race);
+    state.live_only = true;
+    product_available(db, b, what, &state, context)
+}
+
+fn product_available(db: &ContentDb, b: &Entity, what: ContentKey, state: &Owned<'_>, context: BuildContext<'_>) -> bool {
+    let modules = db.unit(b.def).and_then(|def| db.build_modules(def));
+    if db.tech_tree().is_none() && modules.is_none() { return true; }
+    let Some(name) = db.name(what) else { return false };
+    modules.is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, state).is_none()))
         && db.tech_tree().is_none_or(|tree| {
             let builder = db.name(b.def).unwrap_or("");
-            if sim.ai_seats.contains(&b.owner) {
-                tree.allows_ai_build(db, name, builder, &state, sim.seat_race(b.owner))
+            if context.ai_seats.contains(&b.owner) {
+                tree.allows_ai_build(db, name, builder, state, context.seat_race(b.owner))
             } else {
-                tree.availability_for_builder(db, name, builder, &state, false).is_available()
+                tree.availability_for_builder(db, name, builder, state, false).is_available()
             }
         })
 }

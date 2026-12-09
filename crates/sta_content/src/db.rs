@@ -2255,6 +2255,19 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     }
     if era == ContentEra::Current && db.profile == Profile::Sta1Classic {
         out.extend(db.rules.a1_asteroid_digest_entries());
+        if db.units().any(|unit| {
+            db.unit_features(unit).a1_compat && unit.system_hit_points.iter().any(|&hp| hp > Fixed::ZERO)
+        }) {
+            out.push(DigestEntry::new("rules:armada-one-subsystem-recovery", String::from("1")));
+        }
+    }
+    if era == ContentEra::Current && matches!(db.profile, Profile::FleetOps4 | Profile::Fo4)
+        && db.weapons().any(|weapon| weapon.a1_special.is_some_and(|special| {
+            special.kind == crate::A1SpecialKind::Reflector && special.reflect_missile
+                && special.reflect_chance.is_some_and(|(ratio, _)| ratio == Fixed::ZERO)
+        }))
+    {
+        out.push(DigestEntry::new("rules:fleet-ops-repeat-build", String::from("1")));
     }
     if era == ContentEra::Current && db.rules.a2fo_module_technology() {
         let mut bindings = Vec::new();

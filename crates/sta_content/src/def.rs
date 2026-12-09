@@ -189,8 +189,8 @@ pub struct ShieldDef {
 /// eligibility defaults are inferred here; the simulation decides behavior.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RepairDef {
-    /// Authored seconds per system hit point, before runtime modifiers, for
-    /// engines, weapons, shield generator, life support, sensors.
+    /// Authored repair times for engines, weapons, shield generator, life support and sensors.
+    /// Armada I divides each time by the system's maximum hit points before applying modifiers.
     /// `None` means absent; `Some(0)` is an authored zero.
     pub system_times: [Option<Fixed>; 5],
     pub repair_facility: Option<bool>,

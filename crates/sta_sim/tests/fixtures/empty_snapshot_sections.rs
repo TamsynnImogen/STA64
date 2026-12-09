@@ -42,6 +42,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 114: Armada I scripted special attacks
     0,          // 115: station rotations
     0,          // 116: mounted turret traverse
+    0, 0,       // 117: Armada I repair and repeated production jobs
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

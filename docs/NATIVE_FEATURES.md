@@ -47,6 +47,7 @@ hard-coded.
 | Nebula renderer | A2X `nebula_renderer` | `sta64/src/render/nebula.rs`, `nebula.wesl` | done |
 | Muzzle flashes, animated hardpoints | A2X | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
 | Shell display | A2X `shell_display` | `render/fx/shield.rs`, `stock_shield_hits.rs`, `persistent_shields.rs` | done |
+| Stock shield-impact tint | Armada II and Fleet Ops 4 engine, mounted `RTS_CFG.h` | `stock_shield_hits.rs` | Partial. Stock A2 cap tint and beam refresh. FO4 and Roots use the header tint switch and the authored normal and critical cap models. Windowed comparison pending. |
 | View distance | A2X `view_distance` | `render/lod_switch.rs`, `render/quality.rs` | partial |
 | Sprite/emitter interpretation | Refit `render3d` | `sta_assets/src/spr_anim.rs`, `render/sprites`, `render/particles.rs` | partial |
 | Selection, fog of war rendering | Refit `render3d` | `render/fog.rs`, `fog_gpu.rs`, `input/select.rs` | done |
@@ -95,6 +96,8 @@ hard-coded.
 | Craft identity | A2X `craft_identity` | `Features::craft_identity` (switch only) | todo |
 | Cheats | A2X `cheats` | `sta64/src/cheats`, `sta_mission/src/cheat.rs`; not gated by `Features::cheats` | done |
 | A1 compatibility (classlabels, health model, fallbacks) | A2X `a1_compat`, `a1_fallbacks` | `Features::a1_compat`, read widely in `sta_sim`, `sta64` and `sta_content` | partial |
+| Repeat build | Roots producer and Fleet Ops 4 admission | `sta_sim::production` | Partial. Roots and FO4 deferred-payment producers rotate completed items when zero-ratio missile reflection is active. Repeats recheck tech and capacity at start. Prepaid producers need original runtime evidence. |
+| Onboard subsystem recovery | Armada I craft updates and `*RepairTime` | `sta_sim::combat::a1_recovery` | Partial. Armada I uses whole-point repair and crew modifiers. Damage-disabled systems stay off until full. Special modifiers and yard acceleration remain open. |
 
 ## Content and scripting
 

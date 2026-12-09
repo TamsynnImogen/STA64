@@ -182,8 +182,13 @@ fn armada_one_containment_breach_drains_hostile_crew_and_survives_a_save() {
     let enemy = spawn(&mut old, "target", 1, 100);
     let ally = spawn(&mut old, "target", 0, -70);
     let farther_enemy = spawn(&mut old, "target", 1, 160);
-    let previous = crate::snapshot::chain::legacy(&old.snapshot(), crate::snapshot::chain::A1_ALLIED_VICTORY,
+    let mut previous = crate::snapshot::chain::legacy(&old.snapshot(), crate::snapshot::chain::A1_ALLIED_VICTORY,
         crate::snapshot::PRE_A1_CONTAINMENT_BREACH_FORMAT);
+    // The format-106 writer also predates the onboard subsystem recovery
+    // content marker, so the historical fixture omits that marker.
+    let before_repair = sta_content::ContentDigest::from_entries(old.content.as_ref().unwrap().digest().entries().iter()
+        .filter(|entry| entry.key != "rules:armada-one-subsystem-recovery").cloned().collect());
+    previous[10..18].copy_from_slice(&before_repair.hash64().to_le_bytes());
     let db = Arc::new(build_db(breach));
     assert_ne!(old.content.as_ref().unwrap().hash(), db.hash());
     let mut sim = Sim::from_snapshot(&previous, Some(db.clone())).unwrap();

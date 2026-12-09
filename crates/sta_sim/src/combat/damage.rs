@@ -407,11 +407,12 @@ pub struct SubsystemRow {
 pub struct Subsystems {
     rows: Table<SubsystemRow>,
     a1_remainders: Table<Fixed>,
+    a1_recovery: Table<super::a1_recovery::Recovery>,
 }
 
 impl Subsystems {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.a1_remainders.is_empty()
+        self.rows.is_empty() && self.a1_remainders.is_empty() && self.a1_recovery.is_empty()
     }
 
     pub fn get(&self, id: EntityId) -> Option<SubsystemRow> {
@@ -421,6 +422,13 @@ impl Subsystems {
     pub(super) fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut SubsystemRow)) {
         let mut row = self.get(id).unwrap_or_default();
         f(&mut row);
+        if let Some(mut progress) = self.a1_recovery.get(id).copied() {
+            for (n, _) in row.damage.iter().enumerate().filter(|(_, damage)| **damage == 0) {
+                progress.remaining[n] = Fixed::ZERO;
+                progress.damage_disabled &= !(1 << n);
+            }
+            self.set_a1_recovery(id, progress);
+        }
         if row == SubsystemRow::default() {
             self.rows.remove(id);
         } else {
@@ -431,6 +439,7 @@ impl Subsystems {
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
         self.a1_remainders.remove(id);
+        self.a1_recovery.remove(id);
     }
 
     pub(super) fn a1_whole_damage(&mut self, id: EntityId, damage: Fixed) -> Fixed {
@@ -462,7 +471,7 @@ impl Subsystems {
     /// `None` for rows out of order, with unknown switch bits or negative damage.
     pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>) -> Option<Subsystems> {
         let valid = rows.iter().all(|(_, r)| r.off & !0b1_1100 == 0 && r.damage.iter().all(|d| *d >= 0) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default() })
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, ..Self::default() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
@@ -480,7 +489,47 @@ impl Subsystems {
         Some(())
     }
 
+    pub(super) fn a1_recovery(&self, id: EntityId) -> super::a1_recovery::Recovery {
+        self.a1_recovery.get(id).copied().unwrap_or_default()
+    }
+
+    pub(super) fn set_a1_recovery(&mut self, id: EntityId, progress: super::a1_recovery::Recovery) {
+        if progress == super::a1_recovery::Recovery::default() {
+            self.a1_recovery.remove(id);
+        } else {
+            self.a1_recovery.insert(id, progress);
+        }
+    }
+
+    pub(crate) fn a1_recovery_rows(&self) -> Vec<(EntityId, super::a1_recovery::Recovery)> {
+        self.a1_recovery.iter().map(|(id, progress)| (id, *progress)).collect()
+    }
+
+    pub(crate) fn restore_a1_recovery(&mut self, rows: Vec<(EntityId, super::a1_recovery::Recovery)>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
+        if !rows.iter().all(|(id, progress)| {
+            self.get(*id).is_some_and(|row| progress.valid(row))
+                && db.zip(units.get(*id)).is_some_and(|(db, unit)| {
+                    db.unit(unit.def).is_some_and(|def| a1_health(unit, def, db))
+                })
+        }) {
+            return None;
+        }
+        self.a1_recovery = Table::from_rows(rows)?;
+        Some(())
+    }
+
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        if !self.a1_recovery.is_empty() {
+            h.str("armada-one-subsystem-recovery-v1");
+            h.u64(self.a1_recovery.len() as u64);
+            for (id, progress) in self.a1_recovery.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(progress.damage_disabled));
+                for remaining in progress.remaining {
+                    h.fixed(remaining);
+                }
+            }
+        }
         if !self.rows.is_empty() {
             h.str("subsystems-v1");
             h.u64(self.rows.len() as u64);
@@ -591,9 +640,11 @@ impl Sim {
         };
         let before = self.subsystems.get(id).unwrap_or_default();
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
+        let a1_damage_disabled = self.subsystems.a1_recovery(id).damage_disabled & (1 << n) != 0;
         self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
         let after = self.subsystems.get(id).unwrap_or_default();
-        if !dead_before || after.damage[n] >= hp.to_bits() || after.derelict {
+        let recovered = if a1_damage_disabled { after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
+        if !recovered || after.derelict {
             return;
         }
         match n {
