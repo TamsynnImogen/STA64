@@ -1417,7 +1417,7 @@ impl Plugin for StockShotsPlugin {
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
         app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
-        app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::ScriptTransportGlows>();
+        app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::TransporterSlots>();
         app.add_systems(
             Update,
             super::stock_transport::update

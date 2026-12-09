@@ -539,7 +539,7 @@ pub(crate) struct MissionSettings<'w> {
     mute: ResMut<'w, crate::audio::SoundMute>,
     view: ResMut<'w, crate::render::cull::ScriptView>,
     enter: ResMut<'w, EnterWaits>,
-    glows: ResMut<'w, crate::render::fx::stock_transport::ScriptTransportGlows>,
+    glows: ResMut<'w, crate::render::fx::stock_transport::TransporterSlots>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -722,16 +722,17 @@ pub(crate) fn consume(
             }
             Presentation::Call { name, args } if name == "A2.AddTransporterEffect" && matches!(args.as_slice(), [Arg::Entity(_)]) => {
                 if let [Arg::Entity(on)] = args.as_slice() {
-                    glows.0.insert(*on);
+                    glows.add(*on);
                 }
             }
-            // The removal call names the object by its handle (INTERIM: the original's argument is not
-            // recorded; not measured). A handle with no glow changes nothing.
+            // The removal call's integer is an object handle, the add's handle space, and it empties the
+            // object's one effect slot whichever add filled it (Armada I read from the executable, static;
+            // Armada II not measured). A handle with an empty slot changes nothing.
             Presentation::Call { name, args } if (name == "A1.RemoveBillboardEffect" || name == "A2.RemoveBillboardEffect") && matches!(args.as_slice(), [Arg::Int(_)]) => {
                 if let [Arg::Int(raw)] = args.as_slice()
                     && let Ok(raw) = u32::try_from(*raw)
                 {
-                    glows.0.remove(&sta_sim::EntityId(raw));
+                    glows.remove(sta_sim::EntityId(raw));
                 }
             }
             Presentation::Call { name, .. } => {
@@ -762,7 +763,7 @@ pub(crate) fn consume(
             // glow's own rules are in `render/fx/stock_transport.rs`). Read from the converted scripts: A1
             // sends it as an effect request, A2 as a call with the object.
             Presentation::Effect { kind, on } if kind == "transporter" => {
-                glows.0.insert(*on);
+                glows.add(*on);
             }
             Presentation::Effect { kind, .. } => {
                 unhandled.note(&format!("Effect {kind}"));
@@ -1423,6 +1424,10 @@ fn reset_bridge(mut bridge: ResMut<BridgeState>) {
     *bridge = default();
 }
 
+fn forget_transporter_slots(mut slots: ResMut<crate::render::fx::stock_transport::TransporterSlots>) {
+    slots.clear();
+}
+
 /// Back at the front end (UI-34): titles, fades, queued message boxes, pending movie replies and the
 /// objectives panel of the match are gone, whatever ended it (a mission's debrief, F10, the in-game menu).
 #[allow(clippy::too_many_arguments)]
@@ -1437,7 +1442,9 @@ fn reset_presentation(
     mut sounds: ResMut<ScriptSounds>,
     mut stop: MessageWriter<StopScriptSound>,
     mut mute: ResMut<crate::audio::SoundMute>,
+    mut slots: ResMut<crate::render::fx::stock_transport::TransporterSlots>,
 ) {
+    slots.clear();
     // The menus are not muted by the match's script.
     *mute = default();
     // A script's stream does not play on into the menus.
@@ -1476,8 +1483,11 @@ impl Plugin for PresentationPlugin {
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
             .init_resource::<EnterWaits>()
-            .init_resource::<crate::render::fx::stock_transport::ScriptTransportGlows>()
+            .init_resource::<crate::render::fx::stock_transport::TransporterSlots>()
             .add_systems(OnEnter(AppState::FrontEnd), (reset_presentation, reset_bridge))
+            // A glow must not outlive its match: a unit that reuses the id would show it (#1700).
+            .add_systems(OnEnter(AppState::Loading), forget_transporter_slots)
+            .add_systems(OnExit(AppState::InGame), forget_transporter_slots)
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
             .add_message::<crate::media::mission::Requested>()
@@ -1535,7 +1545,7 @@ mod tests {
     }
 
     fn script_glows(app: &App) -> Vec<u32> {
-        app.world().resource::<crate::render::fx::stock_transport::ScriptTransportGlows>().0.iter().map(|e| e.0).collect()
+        app.world().resource::<crate::render::fx::stock_transport::TransporterSlots>().ids().map(|e| e.0).collect()
     }
 
     #[test]
@@ -1551,6 +1561,38 @@ mod tests {
         send(&mut app, Presentation::Call { name: "A2.RemoveBillboardEffect".into(), args: vec![Arg::Int(9)] });
         assert_eq!(script_glows(&app), Vec::<u32>::new());
         assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
+    }
+
+    #[test]
+    fn a_second_add_changes_nothing_and_an_add_after_the_removal_works_again() {
+        let mut app = app();
+        let add = |app: &mut App| send(app, Presentation::Effect { kind: "transporter".into(), on: sta_sim::EntityId(7) });
+        add(&mut app);
+        add(&mut app);
+        assert_eq!(script_glows(&app), [7]);
+        send(&mut app, Presentation::Call { name: "A1.RemoveBillboardEffect".into(), args: vec![Arg::Int(7)] });
+        assert_eq!(script_glows(&app), Vec::<u32>::new(), "one removal empties the one slot");
+        add(&mut app);
+        assert_eq!(script_glows(&app), [7]);
+    }
+
+    /// Mission end, restart, quit and save-load: the slots do not reach a unit that reuses the id.
+    #[test]
+    fn the_slots_are_cleared_when_the_match_ends_or_the_next_loads() {
+        for (from, to) in [(AppState::InGame, AppState::FrontEnd), (AppState::InGame, AppState::Loading), (AppState::FrontEnd, AppState::Loading)] {
+            let mut app = app();
+            app.add_plugins(bevy::state::app::StatesPlugin).insert_state(from);
+            app.update();
+            send(&mut app, Presentation::Effect { kind: "transporter".into(), on: sta_sim::EntityId(7) });
+            assert_eq!(script_glows(&app), [7]);
+            app.world_mut().resource_mut::<NextState<AppState>>().set(to);
+            app.update();
+            app.update();
+            assert_eq!(script_glows(&app), Vec::<u32>::new(), "{from:?} to {to:?}");
+            // A new unit with the same id starts without a glow.
+            send(&mut app, Presentation::Call { name: "A1.RemoveBillboardEffect".into(), args: vec![Arg::Int(7)] });
+            assert_eq!(script_glows(&app), Vec::<u32>::new());
+        }
     }
 
     #[test]

@@ -119,7 +119,7 @@ fn the_sprite_is_resolved_with_the_shot_sprites() {
 }
 
 fn request(app: &mut App, unit: u32) {
-    app.world_mut().resource_mut::<ScriptTransportGlows>().0.insert(EntityId(unit));
+    app.world_mut().resource_mut::<TransporterSlots>().add(EntityId(unit));
 }
 
 #[test]
@@ -146,8 +146,8 @@ fn a_billboard_removal_ends_the_script_glow_and_one_without_a_glow_changes_nothi
         app.update();
     }
     assert!(glows(&mut app).iter().any(|g| g.0 == 3));
-    app.world_mut().resource_mut::<ScriptTransportGlows>().0.remove(&EntityId(3));
-    app.world_mut().resource_mut::<ScriptTransportGlows>().0.remove(&EntityId(99));
+    app.world_mut().resource_mut::<TransporterSlots>().remove(EntityId(3));
+    app.world_mut().resource_mut::<TransporterSlots>().remove(EntityId(99));
     app.update();
     assert_eq!(glows(&mut app).iter().map(|g| g.0).collect::<Vec<_>>(), [1, 2]);
 }
@@ -161,7 +161,7 @@ fn a_removed_object_takes_its_glow_and_its_request_with_it() {
         let tick = app.world().resource::<crate::clock::AnimClock>().tick();
         assert_eq!(glows(&mut app).iter().any(|g| g.0 == 3), tick < 12, "tick {tick}");
     }
-    assert!(app.world().resource::<ScriptTransportGlows>().0.is_empty());
+    assert_eq!(app.world().resource::<TransporterSlots>().ids().count(), 0);
 }
 
 #[test]
@@ -174,4 +174,79 @@ fn a_script_request_draws_nothing_outside_the_stock_armada_i_look() {
             assert_eq!(glows(&mut app), [], "{profile:?} {look:?}");
         }
     }
+}
+
+fn remove(app: &mut App, unit: u32) {
+    app.world_mut().resource_mut::<TransporterSlots>().remove(EntityId(unit));
+}
+
+fn units(app: &mut App) -> Vec<u32> {
+    glows(app).iter().map(|g| g.0).collect()
+}
+
+fn run_to(app: &mut App, tick: u64) {
+    while app.world().resource::<crate::clock::AnimClock>().tick() < tick {
+        app.update();
+    }
+}
+
+#[test]
+fn a_script_add_during_a_running_transport_does_nothing_and_the_end_clears_it() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    run_to(&mut app, 8);
+    request(&mut app, 1);
+    assert_eq!(units(&mut app), [1, 2]);
+    run_to(&mut app, 25);
+    app.update();
+    assert_eq!(units(&mut app), Vec::<u32>::new(), "the transport's end empties the slot, the script's add included");
+}
+
+#[test]
+fn a_script_glow_is_cleared_when_a_transport_on_the_object_ends() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    request(&mut app, 2);
+    run_to(&mut app, 3);
+    assert_eq!(units(&mut app), [2]);
+    run_to(&mut app, 12);
+    assert_eq!(units(&mut app), [1, 2]);
+    run_to(&mut app, 25);
+    app.update();
+    assert_eq!(units(&mut app), Vec::<u32>::new());
+}
+
+#[test]
+fn a_removal_during_a_running_transport_ends_its_glow_for_good() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    run_to(&mut app, 10);
+    remove(&mut app, 2);
+    app.update();
+    assert_eq!(units(&mut app), [1], "only the named object loses it");
+    run_to(&mut app, 18);
+    assert_eq!(units(&mut app), [1]);
+}
+
+#[test]
+fn an_add_after_the_removal_works_again_and_a_transport_does_not_fill_a_full_slot_twice() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    request(&mut app, 3);
+    request(&mut app, 3);
+    run_to(&mut app, 2);
+    assert_eq!(units(&mut app), [3]);
+    remove(&mut app, 3);
+    app.update();
+    assert_eq!(units(&mut app), Vec::<u32>::new());
+    request(&mut app, 3);
+    app.update();
+    assert_eq!(units(&mut app), [3]);
+}
+
+#[test]
+fn a_cleared_slot_does_not_glow_a_unit_that_reuses_the_id() {
+    let mut app = app(Profile::Sta1Classic, RenderProfile::Stock);
+    request(&mut app, 3);
+    run_to(&mut app, 2);
+    assert_eq!(units(&mut app), [3]);
+    app.world_mut().resource_mut::<TransporterSlots>().clear();
+    app.update();
+    assert_eq!(units(&mut app), Vec::<u32>::new(), "the unit with the same id starts without a glow");
 }
