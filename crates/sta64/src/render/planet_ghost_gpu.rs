@@ -1,7 +1,6 @@
-//! Optional real-GPU frame test of a planet out of sight (#1146): `STA64_GPU_TESTS=1` and a hardware adapter;
-//! `STA64_GPU_OUT` keeps the PNGs outside the repository. An authored sphere with the planet material, the real
-//! `update` system, one light. In sight the planet is as before; out of sight (its gate carries the marker) it is
-//! drawn at the out-of-sight fraction of the brightness. Both looks.
+//! Optional offscreen checks with `STA64_GPU_TESTS=1`. An authored sphere uses the planet material, the real
+//! `update` system and one light. The out-of-sight test (#1146) uses a hardware adapter. The camera test (#1604)
+//! also runs on a software adapter. `STA64_GPU_OUT` keeps results outside the repository.
 use super::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
@@ -41,6 +40,18 @@ fn frame(profile: RenderProfile, out_of_sight: bool) -> Option<image::RgbaImage>
 /// `tonemapping`: the camera's (the Refit look's real one is `Tonemapping::default()`, as `post.rs` gives it);
 /// `gated`: the planet is under a gate (false: no gate at all, as before this change).
 fn frame_with(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping: Tonemapping, gated: bool) -> Option<image::RgbaImage> {
+    frame_with_main_eye(profile, out_of_sight, fogged, tonemapping, gated, None)
+}
+
+/// With a separate main eye, capture the action camera while both views draw the planet.
+fn frame_with_main_eye(
+    profile: RenderProfile,
+    out_of_sight: bool,
+    fogged: bool,
+    tonemapping: Tonemapping,
+    gated: bool,
+    main_eye: Option<Vec3>,
+) -> Option<image::RgbaImage> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -64,16 +75,41 @@ fn frame_with(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapp
     let mut image = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
-    app.world_mut().spawn((
+    let captured = app.world_mut().spawn((
         Camera3d::default(),
         RenderTarget::from(target.clone()),
         Msaa::Off,
         tonemapping,
         Transform::from_xyz(0.0, 0.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    )).id();
+    if let Some(eye) = main_eye {
+        app.world_mut().entity_mut(captured).insert(crate::render::action_camera::ActionCamera);
+        let target = app.world_mut().resource_mut::<Assets<Image>>().add(
+            Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None),
+        );
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera { order: -1, ..default() },
+            RenderTarget::from(target),
+            Msaa::Off,
+            tonemapping,
+            Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
     app.world_mut().spawn((DirectionalLight { illuminance: 6000.0, shadow_maps_enabled: false, ..default() }, Transform::IDENTITY.looking_to(Vec3::NEG_Z, Vec3::Y)));
+    let params = if main_eye.is_some() {
+        // A visible haze makes the fixture eye-dependent. Keep the ground below saturation so a
+        // view direction that puts the haze at the centre of the disc changes the image.
+        PlanetParams {
+            mat_diffuse: Vec4::splat(0.35),
+            haze: Vec4::new(0.22, 0.38, 0.56, 1.6),
+            ..base_params()
+        }
+    } else {
+        base_params()
+    };
     let material = app.world_mut().resource_mut::<Assets<PlanetMaterial>>().add(PlanetMaterial {
-        params: base_params(),
+        params,
         texture: None,
         albedo: None,
         relief: None,
@@ -118,7 +154,7 @@ fn frame_with(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapp
         .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
         .cloned()
         .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()))?;
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if main_eye.is_none() && crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return None;
     }
@@ -126,7 +162,17 @@ fn frame_with(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapp
     let img = shoot(&mut app, &target);
     if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
         std::fs::create_dir_all(&dir).unwrap();
-        let name = if fogged { "fogged" } else if out_of_sight { "out" } else if gated { "in" } else { "ungated" };
+        let name = if let Some(eye) = main_eye {
+            if eye.z > 0.0 { "main-eye-front" } else { "main-eye-back" }
+        } else if fogged {
+            "fogged"
+        } else if out_of_sight {
+            "out"
+        } else if gated {
+            "in"
+        } else {
+            "ungated"
+        };
         img.save(std::path::Path::new(&dir).join(format!("planet-{profile:?}-{tonemapping:?}-{name}.png"))).unwrap();
     }
     Some(img)
@@ -143,6 +189,24 @@ fn mean(img: &image::RgbaImage) -> f32 {
         }
     }
     sum / (3.0 * ((hi - lo) * (hi - lo)) as f32)
+}
+
+#[test]
+fn refit_planet_in_the_action_view_uses_that_views_eye() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let _serial = crate::bench::frames::gpu_serial();
+    let render = |eye| {
+        frame_with_main_eye(RenderProfile::Refit, false, false, Tonemapping::None, true, Some(eye))
+            .expect("an offscreen adapter for the action view")
+    };
+    let front = render(Vec3::Z * 6.0);
+    let back = render(Vec3::NEG_Z * 6.0);
+    assert!(mean(&front) > 20.0, "the captured view sees the lit planet");
+    let changed = front.pixels().zip(back.pixels()).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 0, "the other camera must leave lighting in the captured view unchanged");
 }
 
 #[test]
