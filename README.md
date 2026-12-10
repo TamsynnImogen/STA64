@@ -112,6 +112,7 @@ every dependency's licence is on the list in that script.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine structure and rules
 - [docs/NATIVE_FEATURES.md](docs/NATIVE_FEATURES.md) — FleetOpsHook / A2FOExtensions / Refit → native systems
+- [docs/BEHAVIOUR_CHANGES.md](docs/BEHAVIOUR_CHANGES.md) — removed or changed STA64 behaviour, per PR
 - [docs/MISSIONS.md](docs/MISSIONS.md) — mission scripts without DLLs (integrated MMM Lua)
 - [docs/MISSION_CONVERSION.md](docs/MISSION_CONVERSION.md) — how the original mission DLLs become Lua on the player's machine
 - [docs/MISSION_DLL_API.md](docs/MISSION_DLL_API.md) — every engine call the stock A1/A2 mission DLLs make, and what STA64's Lua lacks
