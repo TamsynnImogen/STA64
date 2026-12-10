@@ -288,3 +288,40 @@ fn variance_rows_and_cloak_enable_are_digested_only_under_their_switch() {
     assert_eq!(cloak_db(false, &cloak).hash(), sta_content::fake::db().hash());
     assert_ne!(cloak_db(true, &cloak).hash(), cloak_db(true, &|_| {}).hash());
 }
+
+/// The fake content under `profile`, with that profile's own switch table, `weapon` applied to
+/// every weapon.
+fn in_profile(profile: sta_content::Profile, weapon: impl Fn(&mut WeaponDef)) -> ContentDb {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for u in fake.units() {
+        b = b.unit(u.clone());
+    }
+    for w in fake.weapons() {
+        let mut w = w.clone();
+        weapon(&mut w);
+        b = b.weapon(w);
+    }
+    b.build().unwrap()
+}
+
+/// The Fleet Operations engines keep the stock target rows and target masks (Roots included),
+/// and FO 3 and FO 4 off Roots the stock hit roll; Roots rewrites the roll, which is not
+/// implemented, so its shots all land.
+#[test]
+fn the_fleet_operations_profiles_keep_the_stock_rows_masks_and_hit_roll() {
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let rowed = fight(in_profile(profile, |w| w.base.damage_base = Some(table(99.0, &[("fx_frigate.odf", 1.0)]))), "fx_frigate", TICKS);
+        assert_eq!(rowed.2, Some(Fixed::ONE), "{profile:?}: the target's row");
+        let no_craft = fight(in_profile(profile, |w| w.base.targets.enemy_craft = Some(false)), "fx_frigate", TICKS);
+        assert_eq!(no_craft.0, 0, "{profile:?}: the mask holds fire");
+        let (fired, hits, ..) = fight(in_profile(profile, |w| w.base.hit_chance = Some(table(0.0, &[]))), "fx_frigate", TICKS);
+        assert!(fired > 3, "{profile:?}: {fired} shots");
+        if profile == Profile::Fo4 {
+            assert!(hits > 0, "Roots: no stock roll");
+        } else {
+            assert_eq!(hits, 0, "{profile:?}: a zero chance never hits");
+        }
+    }
+}

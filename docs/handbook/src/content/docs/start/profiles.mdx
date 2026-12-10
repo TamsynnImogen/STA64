@@ -121,6 +121,18 @@ implements beyond the stock engine rules; `sta1classic` additionally keeps its
 own class labels and health model (decision to stay stock by default, mods may
 declare another).
 
+The Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) share the stock
+Armada II engine rules their engines leave unchanged: per-target damage rows,
+target masks, beams that land at the end of their life, torpedo flight, the
+warp ramp, warp gates, routing round warp-suppression fields, the empty
+shield's recharge hold and the engines-off coast. `fo3` and `fleetops4` also
+keep the stock hit roll and dying phase; `fo4` does not, because the Roots
+engine changes both and STA64 does not implement its versions yet. Firing from
+a cloak does not follow the stock rule in any of the three: the Fleet
+Operations engines use their own cloak device's rule for that device and the
+stock test otherwise, and STA64 does not implement that yet. A
+`Feature_<name>` key still overrides any of these per unit or weapon.
+
 :::note[Unverified]
 Per-lineage behaviour that has not been measured is marked as such in the code
 comments of `Profile::features`. This page does not list those values; read the

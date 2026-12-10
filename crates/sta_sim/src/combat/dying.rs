@@ -257,7 +257,11 @@ impl Sim {
                 now.push((id, by));
                 continue;
             };
-            let duration = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+            // The hero's long phase is part of the stock dying phase in both games and in the
+            // FO engines, which keep the stock routine (read from the executable and the hook,
+            // static); only Native, which has no stock phase, leaves it out.
+            let profile = db.profile();
+            let duration = if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
                 && def.stats.is_hero == Some(true)
             {
                 DYING_MOVING_TICKS + DYING_LATE_TICKS

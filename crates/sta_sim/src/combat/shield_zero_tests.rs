@@ -114,6 +114,22 @@ fn emptying_hit_holds_exactly_two_seconds_and_a_later_hit_restarts_it() {
     assert!(sim.zero_shield_holds.is_empty());
 }
 
+/// The Fleet Operations engines keep the stock shield routines: the emptying hit holds the
+/// pool for `shieldDelay`.
+#[test]
+fn the_fleet_operations_profiles_hold_an_empty_pool_as_stock_does() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = setup(profile, Some(2.0));
+        (sim.tick, sim.clock) = (10, 10);
+        hit(&mut sim, id, 10);
+        assert_eq!(sim.zero_shield_holds.until(id, 0), 70, "{profile:?}");
+        pass(&mut sim, 69);
+        assert_eq!(shield(&sim, id), Fixed::ZERO, "{profile:?}");
+        pass(&mut sim, 70);
+        assert_eq!(shield(&sim, id), Fixed::ONE, "{profile:?}");
+    }
+}
+
 #[test]
 fn positive_pool_never_holds_and_missing_key_uses_transport_fallback() {
     let (mut sim, id) = setup(Profile::Sta2Classic, None);
@@ -154,12 +170,7 @@ fn generator_and_transport_holds_combine_with_zero_hold_and_snapshot_restores_it
 
 #[test]
 fn switch_off_preserves_old_recharge_and_creates_no_hold() {
-    for profile in [
-        Profile::Native,
-        Profile::Fo4,
-        Profile::Fo3,
-        Profile::Sta1Classic,
-    ] {
+    for profile in [Profile::Native, Profile::Sta1Classic] {
         let (mut sim, id) = setup(profile, Some(2.0));
         let before = sim.digest();
         hit(&mut sim, id, 10);

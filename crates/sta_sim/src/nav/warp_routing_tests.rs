@@ -48,7 +48,12 @@ const WIDE: &str = "st_wide";
 /// The approach scene's content with a planet class and a header that sets the field
 /// multiplier, the buffer and the cost (`cost`: the header's text for it, `None`: no cost key).
 fn db(routing: bool, cost: Option<&str>) -> Arc<ContentDb> {
-    let base = approach_tests::db(Profile::Sta2Classic, Some(1100));
+    db_in(Profile::Sta2Classic, routing, cost)
+}
+
+/// As [`db`], under `profile` (whose table must have the switch on).
+fn db_in(profile: Profile, routing: bool, cost: Option<&str>) -> Arc<ContentDb> {
+    let base = approach_tests::db(profile, Some(1100));
     let mut header = format!("int cfgPLANET_DEWARP_RADIUS_MULTIPLIER = {MULTIPLIER};\nfloat cfg_WARP_INHIBITION_BUFFER = {BUFFER}.0;\n");
     if let Some(cost) = cost {
         header.push_str(&format!("int DEFAULT_TERRAIN_VALUE = 100;\nint cfg_WARP_INHIBITION_COST = {cost};\n"));
@@ -57,7 +62,7 @@ fn db(routing: bool, cost: Option<&str>) -> Arc<ContentDb> {
     assert!(warnings.is_empty(), "{warnings:?}");
     let rules = rules.with_approach(base.rules().approach());
     let mut features = base.features().clone();
-    assert!(features.warp_routing, "on for stock Armada II");
+    assert!(features.warp_routing, "on for {profile:?}");
     features.warp_routing = routing;
     let mut b = ContentDb::builder().profile(base.profile()).features(features);
     for w in base.weapons() {
@@ -170,9 +175,9 @@ fn lead(db: &ContentDb) -> Fixed {
 }
 
 #[test]
-fn only_stock_armada_ii_has_the_switch_on() {
-    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_routing).collect();
-    assert_eq!(on, [Profile::Sta2Classic]);
+fn stock_armada_ii_and_the_fleet_operations_engines_have_the_switch_on() {
+    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_routing).collect();
+    assert_eq!(on, [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic]);
 }
 
 #[test]
@@ -461,4 +466,19 @@ fn capture_leader_route_uses_warp_routing_layer_when_on() {
     let warp = sim.capture_leader_route(s, v(350, 3000), n(20), true);
     assert_eq!(plain.len(), 1, "plain route clears planet solid at x = 600");
     assert!(warp.len() >= 2, "warp route captures detour around warp-suppression field: {warp:?}");
+}
+
+/// The Fleet Operations engines keep the stock warp planner. Their own headers set the field
+/// multipliers to zero, so no field exists there; content that sets one is routed round it.
+#[test]
+fn the_fleet_operations_profiles_route_round_a_field_their_content_declares() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db_in(profile, true, None);
+        let (planet, goal) = (v(0, 0), v(0, 3000));
+        let f = one(&db, &[planet], v(0, -3000), goal);
+        assert!(f.arrived && distance(f.end, goal) < n(20), "{profile:?}: it arrives: {:?}", f.end);
+        let nearest = f.nearest.unwrap();
+        assert!(nearest >= footprint(hull(&db)) - n(CELL), "{profile:?}: nearest {nearest:?}");
+        assert_eq!(f.leaves.len(), 1, "{profile:?}: left warp {:?}", f.leaves);
+    }
 }
