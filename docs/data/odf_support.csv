@@ -254,7 +254,7 @@ draincrewtime,yes,
 drainhullpercent,yes,
 drainhullrate,yes,
 drainhulltime,yes,
-drainrate,yes,
+drainrate,yes,Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it.
 drainshieldpercent,yes,
 drainshieldrate,yes,
 drainshieldtime,yes,
@@ -311,13 +311,13 @@ explosionshieldhit,yes,
 explosionsprite,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2
 explosionspriteradius,no,,A2;FO
 explsound,yes,
-extractioninterval,no,No game reads it. The extraction beam drains every tick until the original interval is traced.,A2;FO
+extractioninterval,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO
 extraweapon,yes,
 extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2
 extraweaponpercent,yes,
 extraweapontime,yes,
 extraweapontimerreset,yes,
-facility,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+facility,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
 factiontexturesuffix,yes,
 fadefactor,parsed,Read into the explosion table; not drawn from it yet. Has effect: it fades the shockwave ring. No effect on the nebula creator.
 feature_<switch>,yes,
@@ -376,7 +376,7 @@ green_glow,yes,
 groundtexturename,yes,
 growtime,yes,
 hardpointshift,yes,
-has_crew,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+has_crew,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
 has_hitpoints,no,,A1
 has_resource,no,,A1
 headingcloseenoughforwarp,yes,
@@ -389,7 +389,7 @@ hitcondition,yes,
 hitfriends,no,,A1;A2;FO
 hitinvalid,yes,
 hitmode,yes,
-hitmodifier,no,No effect in any game: the chant class stores it and nothing reads it.,A1;A2;FO
+hitmodifier,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
 hotkeylabel,yes,
 htypeallowed,yes,
 hullcrewmodifier,yes,
@@ -452,7 +452,7 @@ lifesupportloss,yes,
 lifesupportrepairtime,yes,
 lifesupportsparktime,parsed,Read into the unit's stats; no system uses it yet.
 lifesupporttargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-lifetime,partial,Gate duration in Armada I only. In Armada II and Fleet Operations the gate stays open until it is switched off or drainRate empties the special energy.,A2;FO
+lifetime,partial,"Until #1709 STA64 closed the wormhole gate after this time in every profile. Armada II and Fleet Operations never test it, so there the gate stays open until it is switched off or drainRate empties the special energy. Armada I keeps the timed gate.",A2;FO
 lifetimer,yes,
 lightcolor,partial,Used as the fallback colour of a weapon without an authored recipe.
 lightfalloffrange,yes,
@@ -749,7 +749,7 @@ samplerate,parsed,"Read into the audio settings; not applied to playback yet. No
 sanecrewlossmethod,yes,
 saucerformation,yes,
 savefirecyclepoint,yes,
-scalecount,partial,Read in Armada I only. Armada II and Fleet Operations store it and never use it; the utritium field uses the engine default count there.,A2;FO
+scalecount,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO
 scaleeffectrange,yes,
 scalesize,no,,A2;FO
 scalesod,yes,
@@ -875,7 +875,7 @@ specialenergyrate,yes,
 specialvalue,yes,
 species_mine,no,Has effect in Armada II and Roots: excludes mines from decommission commands where the install's command files name it. Not read yet. Armada I reads no command-palette flag.,A1
 speedeffectrange,yes,
-speedmodifier,partial,Applied to the chant and the speed boost in Armada II and Fleet Operations; the chant ignores it in Armada I. The original applies the chant value to hover-controlled craft only (not modelled yet).
+speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet)."
 sprayframes,no,,A1;A2;FO
 spraylifetime,no,,A1;A2;FO
 sprayradius,no,,A1;A2;FO
@@ -936,7 +936,7 @@ targetterrainonly,yes,
 texture,parsed,Read into the explosion table; not drawn from it yet.
 texture#,yes,
 tier#builditem#,yes,
-timeatmaxsize,partial,"Read in Armada I only, which matches it only with a space before the `=` (STA64 accepts both forms). Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold always applies.",A2;FO
+timeatmaxsize,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO
 timebetween,yes,
 timer,yes,
 timeuntilclosure,yes,
@@ -979,7 +979,7 @@ turnalpha,yes,
 turnalphafractionatrest,yes,
 turncontrolangle,yes,
 turncontrolsquared,yes,
-turnmodifier,no,No effect in any game: the chant class stores it and nothing reads it.,A1;A2;FO
+turnmodifier,no,"Until #1709 STA64 applied it as a turn-rate buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
 turnomega,yes,
 turnomegafractionatrest,yes,
 turnradius,yes,

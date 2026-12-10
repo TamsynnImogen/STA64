@@ -508,7 +508,7 @@ drainCrewTime,0,0,1,0,float;multirow,Seconds over which the target crew is drain
 drainHullPercent,0,0,1,0,float;multirow,Chance the hit drains the target hull,yes,,
 drainHullRate,0,0,1,0,float,Hull points drained per second during the effect; negative repairs,yes,,
 drainHullTime,0,0,1,0,float;multirow,Seconds over which the target hull is drained,yes,,
-drainRate,1,1,1,0,float,Hull points drained from the target per second,yes,,
+drainRate,1,1,1,0,float,Hull points drained from the target per second,yes,Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it.,
 drainShieldPercent,0,0,1,0,float;multirow,Chance the hit drains the target shield,yes,,
 drainShieldRate,0,0,1,0,float,Shield points drained per second during the effect; negative repairs,yes,,
 drainShieldTime,0,0,1,0,float;multirow,Seconds over which the target shield is drained,yes,,
@@ -601,13 +601,13 @@ explosionSprite,1,x,1,0,string;sprite,Sprite for the detonation,no,Has effect in
 explosionSpriteRadius,1,x,x,0,float,Radius scale for the explosion sprite,no,,A2;FO
 explosionUnitsPerLatinum,0,1,1,0,float,Extra explosion radius per carried latinum unit on destruction,no,,
 explSound,1,1,1,0,string,Sound file played when the explosion fires (short filename limit),yes,,
-extractionInterval,0,x,x,0,float,Seconds between hull drain ticks,no,No game reads it. The extraction beam drains every tick until the original interval is traced.,A2;FO
+extractionInterval,0,x,x,0,float,Seconds between hull drain ticks,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO
 extraWeapon,0,0,1,0,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit,yes,,
 extraWeaponHardpoints,x,x,1,0,string,Hardpoints that weapons added in play fire from,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2
 extraWeaponPercent,0,0,1,0,float;multirow,Chance that the hit grants the target the extra weapon,yes,,
 extraWeaponTime,0,0,1,0,float;multirow,Seconds the granted extra weapon remains,yes,,
 extraWeaponTimerReset,0,0,4,0,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time,yes,,
-FACILITY,x,1,1,0,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW),partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+FACILITY,x,1,1,0,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW),partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
 factionTextureSuffix,0,0,0,1,string,Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars,yes,,
 fadeFactor,1,1,1,0,float,Fade of the shockwave ring; no effect on the nebula creator,parsed,Read into the explosion table; not drawn from it yet. Has effect: it fades the shockwave ring. No effect on the nebula creator.,
 fallDuration,1,1,0,0,float,Seconds the ordnance remains visible after the stay time ends,no,,
@@ -709,7 +709,7 @@ GUI_SD_DIRSHIELD_STARBOARD_TOOLTIP,0,0,0,1,string,Short tooltip for the starboar
 GUI_SD_DIRSHIELD_STARBOARD_VTOOLTIP,0,0,0,1,string,Verbose tooltip for the starboard shield facing,no,,
 GUI_SD_DIRSHIELD_STRENGTH,0,0,0,1,string,Label text placed before live current/max shield values in tooltips,no,,
 HardpointShift,0,0,1,0,bool,Alternates between the best hardpoints each shot,yes,,
-HAS_CREW,x,1,1,0,bool,Commands-config relay: Shows Recrew and permits transporting onto it,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+HAS_CREW,x,1,1,0,bool,Commands-config relay: Shows Recrew and permits transporting onto it,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
 HAS_HITPOINTS,x,1,1,0,bool,Commands-config relay: Lets units attack it via the Attack hotkey,no,,A1
 HAS_RESOURCE,x,1,1,0,bool,Commands-config relay: Lets miners harvest the object via hotkey if it holds resources,no,,A1
 hasNegativeEffectOnOwner,0,0,1,0,bool,Cosmetic: show the extra-weapon buff icon in red instead of green,no,,
@@ -729,7 +729,7 @@ hitCondition,1,1,1,0,enum,"Which side the area weapon affects (all, allies, enem
 hitFriends,x,x,x,0,bool,"If set, the ordnance also affects allied vessels",no,,A1;A2;FO
 hitInvalid,0,0,1,0,enum,"Whether invalid targets are skipped, allowed or exclusively hit",yes,,
 hitMode,0,0,1,0,enum,Which relations the weapon may pick as targets (0 default through 6 owner team),yes,,
-hitModifier,x,x,x,0,float,Listed but non-functional,no,No effect in any game: the chant class stores it and nothing reads it.,A1;A2;FO
+hitModifier,x,x,x,0,float,Listed but non-functional,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
 hitPercent,0,1,0,0,int,Undocumented percentage value of the planet shield,no,,
 hitPoints,0,1,0,0,int,"Hit points of the planet's shield generator after construction, overriding the craft value",no,,
 hitSound,1,1,1,0,string,Sound played on impact (extension required),no,,
@@ -869,7 +869,7 @@ lifeSupportMeshXexplosion,0,0,0,1,string,Optional explosion ODF built at the pai
 lifesupportRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,,
 lifesupportsparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.,
 lifesupportTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the lifesupport lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",
-lifetime,1,x,x,0,float,Wormhole gate duration in Armada I; no effect in Armada II and FO,partial,Gate duration in Armada I only. In Armada II and Fleet Operations the gate stays open until it is switched off or drainRate empties the special energy.,A2;FO
+lifetime,1,x,x,0,float,Wormhole gate duration in Armada I; no effect in Armada II and FO,partial,"Until #1709 STA64 closed the wormhole gate after this time in every profile. Armada II and Fleet Operations never test it, so there the gate stays open until it is switched off or drainRate empties the special energy. Armada I keeps the timed gate.",A2;FO
 lifeTimer,1,1,1,0,float,Seconds before the object is removed; 0 means permanent,yes,,
 liftControlStiffness,1,0,0,0,int,,no,,
 lightColor,1,1,1,0,rgb,Glow color emitted from the object centre,partial,Used as the fallback colour of a weapon without an authored recipe.,
@@ -1359,7 +1359,7 @@ saveBmpH,0,1,1,0,string,"Bitmap of the Save button, pressed state",no,,
 saveButtonRect,0,1,1,0,rect,Position and size of the Save button,no,,
 saveFire,0,1,0,0,bool,Weapon may bank shots and fire them in a burst,no,,
 saveFireCyclePoint,0,0,1,1,int,Cycle index looped back to when in battle,yes,,
-scaleCount,1,x,x,0,float,Apparently unused scaling count,partial,Read in Armada I only. Armada II and Fleet Operations store it and never use it; the utritium field uses the engine default count there.,A2;FO
+scaleCount,1,x,x,0,float,Apparently unused scaling count,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO
 scaleEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to stretch,yes,,
 scaleSize,1,x,x,0,float,Size scale of the transwarp sprite effect,no,,A2;FO
 scaleSOD,1,1,1,0,float,Scales the object model size,yes,,
@@ -1559,7 +1559,7 @@ speed_change_period_divisor,1,1,1,0,float,Divisor for the light-change step,no,,
 speed_change_range,1,1,1,0,float,Added to the minimum to give the maximum light-change rate,no,,
 speedEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to accelerate,yes,,
 speedFractionCarryingLatinum,0,1,1,0,float,Speed multiplier while hauling latinum,no,,
-speedModifier,1,1,1,0,float,Multiplier on the owner's impulse speed; not applied during combat,partial,Applied to the chant and the speed boost in Armada II and Fleet Operations; the chant ignores it in Armada I. The original applies the chant value to hover-controlled craft only (not modelled yet).,
+speedModifier,1,1,1,0,float,Multiplier on the owner's impulse speed; not applied during combat,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet).",
 spinRate,0,1,0,0,vector,Spin applied to affected craft per axis,no,,
 spl_lvelocAngleCoeff,1,0,0,0,float,,no,,
 spl_pitchAngleCoeff,1,0,0,0,float,,no,,
@@ -1695,7 +1695,7 @@ textureX,0,0,0,1,string;array,Identifies diffuse texture of material X for index
 thumbnail,0,0,0,1,string,Image path for a mission thumbnail,no,,
 tier#BuildItem#,0,0,0,1,string;array,Upgrade station pod list entry for command tier # (pod upgradeLevel = tier+2),yes,,
 tierTBuildItemX,0,0,0,1,string;array,Build-menu row used instead of the normal one once the upgrade tier is two above T (T from 0 to 14),no,,
-timeAtMaxSize,1,x,x,0,float,Seconds held at maximum size,partial,"Read in Armada I only, which matches it only with a space before the `=` (STA64 accepts both forms). Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold always applies.",A2;FO
+timeAtMaxSize,1,x,x,0,float,Seconds held at maximum size,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO
 timeBetween,0,1,1,0,float,Seconds between successive wave explosions,yes,,
 timeBetweenSystems,1,1,1,0,float,Delay between the owner animation ending and the target hardpoint animation starting,no,,
 timeDelay,1,1,0,0,float,Delay between impact and the boarding taking effect,no,,
@@ -1769,7 +1769,7 @@ turnAlphaFractionAtRest,0,1,1,0,float,Smooth physics: turn acceleration at rest,
 turnControlAngle,0,1,1,0,int,Smooth physics: controls when damping starts while turning to face target,yes,,
 turnControlScaleType,0,1,0,0,int,,no,,
 turnControlSquared,0,1,1,0,int,Smooth physics: squares the damping curve when turning (values over 1 count as 1),yes,,
-turnModifier,x,x,x,0,float,Listed but non-functional,no,No effect in any game: the chant class stores it and nothing reads it.,A1;A2;FO
+turnModifier,x,x,x,0,float,Listed but non-functional,no,"Until #1709 STA64 applied it as a turn-rate buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
 turnOmega,0,1,1,0,float,"Smooth physics: maximum turn rate, 1 = full circle per second",yes,,
 turnOmegaFractionAtRest,0,1,1,0,float,Smooth physics: turn rate while at rest as fraction,yes,,
 turnRadius,1,1,0,0,float,Hover physics: radius the craft can turn in,yes,,
