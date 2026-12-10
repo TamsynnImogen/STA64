@@ -263,7 +263,7 @@ pub fn load_sound(vfs: &Vfs, name: &str) -> Option<Result<Audio, AudioError>> {
 pub struct SoundEntry {
     /// The `<race>` tag, lower case; `None` plays for every race.
     pub race: Option<String>,
-    /// File name as written (`"gvofer01.wav"`).
+    /// File name as written (`"line_a1.wav"`).
     pub file: String,
 }
 
@@ -698,17 +698,17 @@ mod tests {
 InvalidEvent { #first
 }
 
-FerengiArrives{
+VisitorArrives{
 Table
-	Sound "gvofer01.wav"
-	Sound "gvofer02.wav" // second
-Text "Ferengi # stole one."
+	Sound "line_a1.wav"
+	Sound "line_a2.wav" // second
+Text "Visitor # stole one."
 }
 CannotRepair{
 Table
-	Sound <borg> "gvobcv77.wav"
-	Sound <unitedfederation> "gvofcv24.wav"
-	Sound <klingonempire> "gvokcv77.wav"
+	Sound <borg> "line_b.wav"
+	Sound <unitedfederation> "line_f.wav"
+	Sound <klingonempire> "line_k.wav"
 	SaveLocation
 SoundPriority 2
 TriggerInterval 30
@@ -723,13 +723,13 @@ CANNOTREPAIR{
     fn events_parse() {
         let ev = Events::parse(EVENTS);
         assert_eq!(ev.len(), 5, "names differ by case: both kept");
-        assert!(ev.get("ferengiarrives").is_none(), "names are case-sensitive");
-        let f = ev.get("FerengiArrives").unwrap();
+        assert!(ev.get("visitorarrives").is_none(), "names are case-sensitive");
+        let f = ev.get("VisitorArrives").unwrap();
         assert_eq!(f.sounds.len(), 2);
-        assert_eq!(f.text.as_deref(), Some("Ferengi # stole one."));
+        assert_eq!(f.text.as_deref(), Some("Visitor # stole one."));
         let c = ev.get("CannotRepair").unwrap();
         assert_eq!((c.priority(), c.trigger_interval()), (2, 30.0));
-        assert_eq!(c.sounds[1], SoundEntry { race: Some("unitedfederation".into()), file: "gvofcv24.wav".into() });
+        assert_eq!(c.sounds[1], SoundEntry { race: Some("unitedfederation".into()), file: "line_f.wav".into() });
         assert_eq!(ev.get("OneLine").unwrap().sounds.len(), 1);
         assert!(ev.get("InvalidEvent").unwrap().sounds.is_empty());
         assert_eq!((ev.id("InvalidEvent"), ev.id("CANNOTREPAIR")), (Some(0), Some(4)));
@@ -750,14 +750,14 @@ CANNOTREPAIR{
     fn event_pool_follows_the_table_rule() {
         let ev = Events::parse(EVENTS);
         let pool = |n: &str, r: Option<&str>| ev.pool(n, r).iter().map(|s| s.file.as_str()).collect::<Vec<_>>();
-        assert_eq!(pool("CannotRepair", Some("federation")), ["gvofcv24.wav"]);
-        assert_eq!(pool("CannotRepair", Some("Klingon")), ["gvokcv77.wav"]);
+        assert_eq!(pool("CannotRepair", Some("federation")), ["line_f.wav"]);
+        assert_eq!(pool("CannotRepair", Some("Klingon")), ["line_k.wav"]);
         assert!(pool("CannotRepair", Some("romulan")).is_empty(), "a race the table does not list is silent: no fallback to another race");
-        assert_eq!(pool("FerengiArrives", Some("borg")), ["gvofer01.wav", "gvofer02.wav"], "untagged lines in a table belong to every race");
+        assert_eq!(pool("VisitorArrives", Some("borg")), ["line_a1.wav", "line_a2.wav"], "untagged lines in a table belong to every race");
         assert!(pool("nope", None).is_empty());
         assert!(pool("cannotrepair", Some("borg")).is_empty(), "case-sensitive");
         let pick = |n: &str, r: Option<&str>, v| ev.pick(n, r, v).map(|s| s.file.as_str());
-        assert_eq!(pick("FerengiArrives", None, 3), Some("gvofer02.wav"), "the roll wraps");
+        assert_eq!(pick("VisitorArrives", None, 3), Some("line_a2.wav"), "the roll wraps");
         // Without `Table`, each `Sound` replaces the one before; with one, a race keeps eight.
         let mut text = String::from("Solo{\nSound \"a.wav\"\nSound \"b.wav\"\n}\nMany{\nTable\n");
         for i in 0..10 {
