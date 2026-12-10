@@ -221,6 +221,32 @@ impl Profile {
                     assist_on_ally_fire: !roots,
                     // SIM-46: Roots' transport attack (WORKPLAN row; not measured).
                     transport_attack_by_weld: roots,
+                    // Stock A2 engine rules that both FO 4 engines leave unchanged (read from
+                    // the executable and the hook, static: the routine is the stock one in
+                    // both executables and the hook does not patch the rule): the target rows
+                    // of `damageBase` (Roots adds a damage multiplier on top, not implemented),
+                    // the target masks (the hook adds a target gate before them, not
+                    // implemented), the beam's damage at the end of its life, the torpedo
+                    // flight, the warp ramp and gate, routing round warp-suppression fields,
+                    // the empty shield's hold and the engines-off coast. FO's own `unibeam`
+                    // and `unitorpedo` classes keep the stock beam and missile routines too;
+                    // STA64 applies these two rules to the stock classes only (not
+                    // implemented yet for the FO classes).
+                    weapon_target_damage: true,
+                    weapon_target_masks: true,
+                    beam_damage_at_end: true,
+                    ordnance_flight: true,
+                    warp_shape: true,
+                    warp_routing: true,
+                    shield_zero_hold: true,
+                    engines_off_drift: true,
+                    // The hit roll and the dying phase: the hook keeps the stock routines,
+                    // the Roots executable rewrites them (read from the executable, static),
+                    // so only FO 4 off Roots has them; Roots' variants are not implemented.
+                    weapon_hit_roll: !roots,
+                    dying_phase: !roots,
+                    // `weapon_cloak_fire` stays off: the hook replaces the cloak test of
+                    // regular fire (read from the hook, static); its rule is not implemented.
                     ..off
                 }
             }
@@ -248,6 +274,19 @@ impl Profile {
             //   3.2.7 apart; not measured.
             // - `weapon_damage_controls`: no key of the 3.2.7 data names it; not
             //   measured, off. `pay_on_queue`: its ODF key is absent, off.
+            // - Later engine rules measured on stock A2 keep their stock value too, for the
+            //   same reason (read from the executable, static: the routines are
+            //   byte-identical in the 3.x engine and the FO hook does not patch them):
+            //   the hit roll, the target rows of `damageBase`, the target masks, the dying
+            //   phase, the beam's damage at the end of its life, the torpedo flight, the
+            //   warp ramp and gate, routing round warp-suppression fields, the empty
+            //   shield's hold and the engines-off coast. FO's own `unibeam` and
+            //   `unitorpedo` classes keep the stock beam and missile routines; STA64
+            //   applies those two rules to the stock classes only (not implemented yet).
+            // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
+            //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
+            //   stays off: the 3.x data's PD weapons are the hook's own class, whose code is
+            //   not read.
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,
@@ -261,6 +300,17 @@ impl Profile {
                 target_score: true,
                 idle_assist: true,
                 assist_on_ally_fire: true,
+                weapon_hit_roll: true,
+                weapon_target_damage: true,
+                weapon_target_masks: true,
+                dying_phase: true,
+                beam_damage_at_end: true,
+                ordnance_flight: true,
+                warp_shape: true,
+                warp_gates: true,
+                warp_routing: true,
+                shield_zero_hold: true,
+                engines_off_drift: true,
                 ..off
             },
             // Stock A2: toggled point defence, turrets and original shot timing.
@@ -292,6 +342,11 @@ impl Profile {
                 ..off
             },
             // A1: its own class labels, health model, officers and destruction sequence.
+            // `warp_routing` is ignored on purpose: Armada I has no warp-suppression fields (no
+            // such keys or code; read from the executable, static). The other stock A2 rules are
+            // not compared with Armada I's executable yet, so they stay off (not implemented);
+            // its beams land at the end of their life and its coast is its own rule, both by
+            // profile.
             Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, ..off },
         }
     }
@@ -1037,13 +1092,28 @@ mod tests {
                 "target_score",
                 "idle_assist",
                 "assist_high_autonomy_only",
+                "weapon_target_damage",
+                "weapon_target_masks",
                 "transport_attack_by_weld",
-                "warp_gates"
+                "shield_zero_hold",
+                "beam_damage_at_end",
+                "warp_gates",
+                "engines_off_drift",
+                "warp_shape",
+                "ordnance_flight",
+                "warp_routing"
             ]
         );
-        assert!(!Profile::Fo4.features().pay_on_queue);
+        let roots = Profile::Fo4.features();
+        assert!(!roots.pay_on_queue);
+        // Roots' executable rewrites the hit roll and the death timer (not implemented); the
+        // hook replaces the cloak test of regular fire (not implemented).
+        assert!(!roots.weapon_hit_roll && !roots.dying_phase && !roots.weapon_cloak_fire);
         let clean = Profile::FleetOps4.features();
         assert!(clean.pd_energy && !clean.pd_debt_timer);
+        // FO 4 off Roots runs the stock executable under the hook: the stock hit roll and dying
+        // phase hold; the cloak test is the hook's.
+        assert!(clean.weapon_hit_roll && clean.dying_phase && !clean.weapon_cloak_fire);
     }
 
     #[test]
@@ -1062,10 +1132,22 @@ mod tests {
                 "builder_hold_fire",
                 "target_score",
                 "idle_assist",
-                "assist_on_ally_fire"
+                "assist_on_ally_fire",
+                "weapon_hit_roll",
+                "weapon_target_damage",
+                "weapon_target_masks",
+                "shield_zero_hold",
+                "beam_damage_at_end",
+                "warp_gates",
+                "dying_phase",
+                "engines_off_drift",
+                "warp_shape",
+                "ordnance_flight",
+                "warp_routing"
             ]
         );
         let f = Profile::Fo3.features();
+        assert!(!f.weapon_cloak_fire, "the hook replaces the cloak test of regular fire");
         assert!(!f.weapon_damage_controls && !f.pd_energy && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
         assert_eq!(Profile::from_name("FO 3.2.7"), None, "only the listed names parse");
         assert_eq!([Profile::from_name("fo3"), Profile::from_name("FO327"), Profile::from_name("fleetops-3")], [Some(Profile::Fo3); 3]);

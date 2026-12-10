@@ -130,17 +130,24 @@ pub struct Features {
     pub assist_on_ally_fire: bool,
     /// A shot at a moving craft can miss (SIM-73): `hitChance`, its row for
     /// the target's ODF and the to-hit modifiers decide (`sta_sim::combat::hit_roll`;
-    /// read from the stock Armada II executable, static). Enabled in stock Armada II.
+    /// read from the stock Armada II executable, static). On for stock Armada II, Fleet
+    /// Operations 3 and Fleet Operations 4, whose engines run the stock routine unpatched (read
+    /// from the executable and the hook, static); off in Roots, whose executable rewrites it
+    /// (not implemented), and in Armada I (not compared).
     pub weapon_hit_roll: bool,
     /// A hit does the ordnance's `damageBase` row for the target's ODF when it
-    /// has one (SIM-73; read from the executable, static). Enabled in stock Armada II.
+    /// has one (SIM-73; read from the executable, static). On for stock Armada II and the Fleet
+    /// Operations family (Roots included), whose engines keep the stock row lookup (read from the
+    /// executable and the hook, static); off in Armada I (not compared).
     pub weapon_target_damage: bool,
     /// A weapon fires only at what its target masks allow (SIM-73):
     /// `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`,
     /// `targetAlliedBuildings`, `targetEnemyPlanetsOnly`, `targetLocation` and
     /// the shooter's `canAttackPlanets` / `canOnlyAttackPlanets`
     /// (`sta_sim::combat::hit_roll::can_target`; read from the stock Armada II
-    /// executable, static). Enabled in stock Armada II.
+    /// executable, static). On for stock Armada II and the Fleet Operations family, whose
+    /// engines keep the stock mask routine (read from the executable and the hook, static; the
+    /// hook's extra target gate is not implemented); off in Armada I (not compared).
     pub weapon_target_masks: bool,
     /// SIM-46 (Roots): a carrier whose `weldingAnimSpeed` is 0 may be ordered
     /// to transport attack a target that still has shields; never by an AI
@@ -148,62 +155,79 @@ pub struct Features {
     pub transport_attack_by_weld: bool,
     /// A fully cloaked craft fires only its weapons with `cloakEnable` set
     /// (SIM-73; read from the stock Armada II executable, static). Enabled in
-    /// stock Armada II. Other profiles use the cloak device's `disableWeapons`.
+    /// stock Armada II. Off in the Fleet Operations family, whose hook replaces the cloak test
+    /// of regular fire (read from the hook, static; not implemented), and in Armada I (not
+    /// compared). Other profiles use the cloak device's `disableWeapons`.
     pub weapon_cloak_fire: bool,
     /// A weapon whose `crewAffectsWeaponDelay` is on (default) reloads
     /// `weaponYellow` / `weaponRed` times slower at yellow / red crew status
     /// (SIM-74; read from the stock Armada II executable, static, not
     /// measured). Off everywhere until measured.
     pub crew_weapon_delay: bool,
-    /// Stock Armada II: an empty shield pool waits `shieldDelay` after its last hit.
+    /// An empty shield pool waits `shieldDelay` after its last hit (measured on stock Armada II).
+    /// On for stock Armada II and the Fleet Operations family, whose engines keep the stock
+    /// shield routines (read from the executable and the hook, static); off in Armada I (its
+    /// own hold is not compared).
     pub shield_zero_hold: bool,
     /// A beam applies its damage on the tick its life (`WeaponDef::duration`) ends, not on
     /// the tick it fires, and loses it in the cases `sta_sim::combat::weapons` lists (issue
     /// #1068; the timing is measured on stock Armada II and read from its executable,
-    /// static). On for stock Armada II; off elsewhere (Fleet Operations and Armada I are not
-    /// checked): a beam hits on the tick it fires.
+    /// static). On for stock Armada II and the Fleet Operations family, whose engines keep the
+    /// stock beam routine (read from the executable and the hook, static; FO's own `unibeam`
+    /// class keeps it too, but STA64 applies the rule to the regular beam class only, not
+    /// implemented yet for it); Armada I lands its beams at the end by profile; off elsewhere:
+    /// a beam hits on the tick it fires.
     pub beam_damage_at_end: bool,
     /// A craft may enter or stay at warp only while its engines system has its share of hit
     /// points and the tick's speed ceiling lies above its impulse speed
     /// (`sta_sim::movement::approach`, issue #1102; read from the executable, static, not
-    /// measured). On for stock Armada II and Fleet Operations 4, the two profiles whose
-    /// executable the reading covers; off elsewhere until one is read or decided.
+    /// measured). On for stock Armada II and the Fleet Operations family, whose engines keep the
+    /// stock routine (read from the executable and the hook, static); off elsewhere.
     pub warp_gates: bool,
     /// A craft or station whose hull reaches zero from hits stays in the world for a dying
     /// phase and is removed when it ends, by the rules `sta_sim::combat::dying` lists (issue
     /// #1100; measured on stock Armada II and read from its executable, static). On for stock
-    /// Armada II; off elsewhere (Armada I and Fleet Operations are not checked): such a unit
-    /// is removed on the tick its hull reaches zero.
+    /// Armada II, Fleet Operations 3 and 4 (the hook keeps the stock routines; read from the
+    /// executable and the hook, static) and Armada I; off in Roots, whose executable changes the
+    /// death timer (not implemented), and in Native: such a unit is removed on the tick its hull
+    /// reaches zero.
     pub dying_phase: bool,
     /// A craft whose engines go offline coasts on its heading with decaying speed instead of
     /// stopping at once, neither turns nor moves under its own power, keeps its order and
     /// carries it out when the engines return (`sta_sim::kinematics`, issue #1031; measured
-    /// on stock Armada II with engines switched off by a script). On for stock Armada II;
-    /// off elsewhere until checked: the craft stops where it is and loses its order.
+    /// on stock Armada II with engines switched off by a script). On for stock Armada II and the
+    /// Fleet Operations family, whose engines keep the stock routine (read from the executable
+    /// and the hook, static); off elsewhere: the craft stops where it is and loses its order.
     pub engines_off_drift: bool,
     /// The shape of a craft's way into and out of warp (`sta_sim::kinematics`, issue #1102
     /// part 2): no speed ramp. Entering, the craft holds the speed it had, is carried forward
     /// by an extra shift over the later half of a short ramp and then flies at warp speed;
     /// leaving is the mirror image. At warp it keeps steering with its normal controller and
     /// follows a new warp order without dropping out. Measured on stock Armada II. On for
-    /// stock Armada II; off elsewhere until compared: speed ramps both ways, and a craft at
-    /// warp flies straight and brakes to turn.
+    /// stock Armada II and the Fleet Operations family, whose engines keep the stock warp ramp
+    /// (read from the executable and the hook, static); off elsewhere (Armada I not compared):
+    /// speed ramps both ways, and a craft at warp flies straight and brakes to turn.
     pub warp_shape: bool,
     /// A torpedo of the classes in `sta_sim::combat::weapons` flies as the original's does
     /// (issue #1068): it has a life (`lifeSpan`) and vanishes without effect when it runs out,
     /// flies straight on its heading and turns toward its target at a capped rate while its
     /// `seekTime` runs, then heads for the target each tick, keeps flying straight when its
     /// target is gone. Measured and read from the executable (static) on stock Armada II. On
-    /// for stock Armada II; off elsewhere until compared (the mod-family engines): a shot
-    /// homes on its target's current position every tick and has no life.
+    /// for stock Armada II, Armada I and the Fleet Operations family, whose engines keep the
+    /// stock missile routine (read from the executable and the hook, static; FO's own
+    /// `unitorpedo` class keeps it too, but STA64 applies the rule to the stock torpedo classes
+    /// only, not implemented yet for it); off in Native: a shot homes on its target's current
+    /// position every tick and has no life.
     pub ordnance_flight: bool,
     /// A craft that wants warp plans its way round the warp-suppression fields of planets
     /// (`sta_sim::nav`, issue #1148): each field, grown by the header's buffer key, costs the
     /// header's cost key in the planner (dearer, not blocked), so the craft turns before the
     /// field, goes round it and stays at warp. Measured on stock Armada II (the keys and the
-    /// planner: read from the executable, static). On for stock Armada II; off elsewhere until
-    /// compared (the mod-family engines): a warp leg is planned like any move, flies into the
-    /// field and drops out of warp there.
+    /// planner: read from the executable, static). On for stock Armada II and the Fleet
+    /// Operations family, whose engines keep the stock routine (read from the executable and
+    /// the hook, static); ignored on purpose in Armada I, which has no such fields; off in
+    /// Native: a warp leg is planned like any move, flies into the field and drops out of warp
+    /// there.
     pub warp_routing: bool,
 }
 

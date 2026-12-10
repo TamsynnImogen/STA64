@@ -106,9 +106,9 @@ fn entering(odf: &str) -> (Sim, Arc<ContentDb>, EntityId, Unit) {
 }
 
 #[test]
-fn only_stock_armada_ii_has_the_switch_on() {
-    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_shape).collect();
-    assert_eq!(on, [Profile::Sta2Classic]);
+fn stock_armada_ii_and_the_fleet_operations_engines_have_the_switch_on() {
+    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_shape).collect();
+    assert_eq!(on, [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic]);
 }
 
 #[test]
@@ -461,7 +461,7 @@ fn the_view_rows_are_the_stored_ramps() {
 /// earlier form of the warp record in the digest.
 #[test]
 fn without_the_switch_no_ramp_is_stored() {
-    for profile in [Profile::Fo4, Profile::Native] {
+    for profile in [Profile::Native] {
         let db = db(profile);
         assert!(!db.features().warp_shape);
         let mut sim = approach_tests::sim_with(Arc::clone(&db));
@@ -475,5 +475,21 @@ fn without_the_switch_no_ramp_is_stored() {
             assert!(sim.approach_warp.ramps_rec().is_empty(), "{profile:?}");
         }
         assert!(warped, "{profile:?}: the scene warps");
+    }
+}
+
+/// The Fleet Operations engines keep the stock warp ramp: a warp move enters warp through the
+/// stored ramp.
+#[test]
+fn the_fleet_operations_profiles_enter_warp_on_the_stock_ramp() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db(profile);
+        let mut sim = approach_tests::sim_with(Arc::clone(&db));
+        let s = spawn(&mut sim, &db, LARGE, 1, v(0, 0));
+        sim.step(&[warp_move(s, v(0, 7500))]);
+        let before = until(&mut sim, s, Some(ENTERING), 30 * HZ);
+        assert!(sim.approach_warp.ramp(s).is_some(), "{profile:?}: a ramp is stored");
+        until(&mut sim, s, Some(IN_WARP), 30 * HZ);
+        assert_eq!(unit(&sim, s).speed, before.stats.warp_speed, "{profile:?}: at warp speed once the ramp ends");
     }
 }

@@ -72,6 +72,26 @@ fn stock_heroes_use_the_long_death_phase_even_at_rest() {
     }
 }
 
+/// FO 3 and FO 4 off Roots keep the stock dying phase (the hook runs the stock routines);
+/// Roots changes the death timer (not implemented) and removes the unit at once.
+#[test]
+fn the_fleet_operations_profiles_off_roots_keep_the_stock_dying_phase() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut regular = UnitDef::new("regular", "craft");
+        regular.hull = Fixed::from_int(80);
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(regular).build().unwrap());
+        let mut g = game(db);
+        let ordinary = g.put("regular", 1, Vec3::ZERO);
+        let hit = g.kill_by_damage(ordinary);
+        if profile == Profile::Fo4 {
+            assert_eq!(g.sim.dying_ends(ordinary), None, "Roots: no stock phase");
+        } else {
+            assert_eq!(g.sim.dying_ends(ordinary), Some(hit + DYING_STANDING_TICKS + DYING_LATE_TICKS), "{profile:?}");
+            assert_eq!(g.until_removed(ordinary), hit + DYING_STANDING_TICKS + DYING_LATE_TICKS, "{profile:?}");
+        }
+    }
+}
+
 fn kinds_and_durations(profile: Profile) {
     let mut regular = UnitDef::new("regular", "craft");
     regular.hull = Fixed::from_int(80);

@@ -675,3 +675,28 @@ fn armada_one_hull_and_critical_beams_end_at_the_target_root() {
         assert_eq!(aim.attachment.target, target, "{location:?}");
     }
 }
+
+/// The Fleet Operations engines keep the stock beam routine: a regular beam lands at the end of
+/// its life there too.
+#[test]
+fn the_fleet_operations_profiles_land_a_regular_beam_at_its_end() {
+    let base = db(true, |_, _| {});
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // The FO reload timing and first-shot hold only move when the beam fires.
+        let mut features = profile.features();
+        features.weapon_shot_timing = false;
+        features.start_fire_hold = false;
+        let mut b = ContentDb::builder().profile(profile).features(features);
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let mut g = game(Arc::new(b.build().unwrap()));
+        let fired = g.until_fired();
+        assert!(g.hits.is_empty(), "{profile:?}: no hit on the firing tick");
+        g.run(LIFE);
+        assert_eq!(g.hits.iter().map(|h| h.0).collect::<Vec<_>>(), [fired + LIFE], "{profile:?}");
+    }
+}

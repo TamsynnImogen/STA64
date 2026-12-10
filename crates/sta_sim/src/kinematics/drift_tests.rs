@@ -46,9 +46,9 @@ fn run(sim: &mut Sim, first: Vec<Command>, ticks: u32) {
 }
 
 #[test]
-fn only_stock_armada_ii_has_the_switch_on() {
-    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().engines_off_drift).collect();
-    assert_eq!(on, [Profile::Sta2Classic]);
+fn stock_armada_ii_and_the_fleet_operations_engines_have_the_switch_on() {
+    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().engines_off_drift).collect();
+    assert_eq!(on, [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic]);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn engines_that_went_off_without_a_script_coast_the_same() {
 
 #[test]
 fn with_the_switch_off_the_craft_stops_where_it_is_and_loses_its_order() {
-    for profile in [Profile::Native, Profile::Fo4] {
+    for profile in [Profile::Native] {
         let (mut sim, db, ship) = game(profile);
         assert!(!db.features().engines_off_drift);
         run(&mut sim, vec![order(Order::Move { units: vec![ship], to: v(0, 6000), queue: false, mode: None })], 4 * HZ);
@@ -290,5 +290,21 @@ fn a_dying_craft_with_its_engines_off_is_moved_once_a_tick() {
         assert_eq!(u.pos.z, last.pos.z + last.heading.1 * last.speed / hz, "tick {tick}: one step of the speed, not two");
         assert_eq!(u.speed, last.speed - last.speed * DRIFT_DECAY / hz, "tick {tick}: the decay applied once");
         last = u;
+    }
+}
+
+/// The Fleet Operations engines keep the stock engines-off coast.
+#[test]
+fn the_fleet_operations_profiles_coast_with_the_engines_off_and_keep_the_order() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _, ship) = game(profile);
+        let goal = v(0, 6000);
+        run(&mut sim, vec![order(Order::Move { units: vec![ship], to: goal, queue: false, mode: None })], 4 * HZ);
+        let before = sim.unit(ship).unwrap().clone();
+        assert!(before.speed > n(100), "{profile:?}: under way");
+        run(&mut sim, vec![engines(ship, false)], HZ);
+        let off = sim.unit(ship).unwrap();
+        assert_eq!(off.target, Some(goal), "{profile:?}: the order is kept");
+        assert!(off.speed > Fixed::ZERO && off.speed < before.speed, "{profile:?}: it coasts with falling speed");
     }
 }

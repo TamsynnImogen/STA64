@@ -309,12 +309,18 @@ fn a_torpedo_with_no_life_flies_as_without_the_switch() {
 }
 
 fn stock_torpedo(profile: sta_content::Profile, seek: f64, target: Vec3) -> Game {
+    stock_torpedo_with(profile, seek, target, None)
+}
+
+/// [`stock_torpedo`] with an authored `lifeSpan` in seconds.
+fn stock_torpedo_with(profile: sta_content::Profile, seek: f64, target: Vec3, life: Option<f64>) -> Game {
     let mut torpedo = WeaponDef::new("test_torpedo", "photontorpedo", WeaponKind::Projectile);
     torpedo.shot_speed = Fixed::from_int(300);
     torpedo.range = Fixed::from_int(900);
     torpedo.damage = Fixed::from_int(50);
     torpedo.refire = RELOAD;
     torpedo.base.seek_time = Some(Fixed::from_f64(seek));
+    torpedo.base.life_span = life.map(Fixed::from_f64);
     let mut ship = sta_content::UnitDef::new("fx_torper", "craft");
     ship.hull = Fixed::from_int(500);
     ship.sensor = Fixed::from_int(1500);
@@ -562,4 +568,16 @@ fn the_view_lists_a_flown_shot_with_its_place_and_heading_until_it_hits_and_not_
     off.run(5);
     assert_eq!(off.shots(), 1);
     assert!(off.sim.view().shot_rows.is_empty());
+}
+
+/// The Fleet Operations engines keep the stock missile routine: a torpedo with an authored life
+/// flies under the stock flight there too.
+#[test]
+fn the_fleet_operations_profiles_fly_a_torpedo_with_a_life() {
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut g = stock_torpedo_with(profile, 0.3, v(2000, 2400), Some(4.0));
+        g.until_fired();
+        assert!(!g.sim.weapons.flights_rec().is_empty(), "{profile:?}: the shot has a flight");
+    }
 }

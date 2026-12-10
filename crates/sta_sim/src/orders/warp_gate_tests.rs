@@ -302,9 +302,9 @@ fn with_the_switch_off_neither_gate_applies() {
         assert_eq!(c.inside_at_warp, c.inside, "attack {attack}: the warp phase is kept under the cap, as before");
     }
 
-    // The switch is part of the content digest, and the profiles that have it on are the two
-    // whose executable the reading covers.
+    // The switch is part of the content digest, and the profiles that have it on are stock
+    // Armada II and the Fleet Operations engines, which keep its routine.
     assert_ne!(off.hash(), db(None).hash());
-    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_gates).collect();
-    assert_eq!(on, [Profile::Fo4, Profile::Sta2Classic]);
+    let on: Vec<Profile> = [Profile::Native, Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic].into_iter().filter(|p| p.features().warp_gates).collect();
+    assert_eq!(on, [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic]);
 }

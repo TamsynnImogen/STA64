@@ -88,9 +88,12 @@ fn stock_hit_chance_and_target_masks_move_the_content_hash() {
 fn the_flight_keys_move_the_content_hash_only_under_the_switch() {
     let keyed = format!("{PLAIN_ORDNANCE}lifeSpan = 3\nseekTime = 1\nomegaTurn = 2\n");
     let hash = |profile: Profile, ordnance: &str| load_as(profile, PLAIN_WEAPON, ordnance).hash();
-    assert!(!Profile::Fo4.features().ordnance_flight && Profile::Sta2Classic.features().ordnance_flight);
-    assert_eq!(hash(Profile::Fo4, PLAIN_ORDNANCE), hash(Profile::Fo4, &keyed), "the switch is off: not read");
-    assert_ne!(hash(Profile::Sta2Classic, PLAIN_ORDNANCE), hash(Profile::Sta2Classic, &keyed), "the switch is on: read");
+    assert!(!Profile::Native.features().ordnance_flight && Profile::Sta2Classic.features().ordnance_flight);
+    assert_eq!(hash(Profile::Native, PLAIN_ORDNANCE), hash(Profile::Native, &keyed), "the switch is off: not read");
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(profile.features().ordnance_flight, "{profile:?}");
+        assert_ne!(hash(profile, PLAIN_ORDNANCE), hash(profile, &keyed), "{profile:?}: the switch is on: read");
+    }
 }
 
 #[test]
