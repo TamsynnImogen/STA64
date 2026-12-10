@@ -268,19 +268,54 @@ pub struct SoundEntry {
 }
 
 /// A named event and what it plays.
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// Field defaults are the engine's for a keyword the event leaves out (read from the executable,
+/// static: Armada II's event reader): `Voice` on, `SoundPriority` 0, `TriggerInterval` 1 s,
+/// `Global` and `Table` off.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub name: String,
+    /// With `Table`: every line, tagged or not (see [`Events::pick`]). Without: only the last
+    /// `Sound` line, as each one replaces the one before.
     pub sounds: Vec<SoundEntry>,
-    /// `SoundPriority`.
+    /// `Table`: sounds are listed per race.
+    pub table: bool,
+    /// `SoundPriority`, as written; [`Event::priority`] gives the effective value.
     pub priority: Option<i32>,
     /// `Text`: the on-screen message (a label or literal).
     pub text: Option<String>,
-    /// `TriggerInterval`: minimum seconds between two plays.
+    /// `TriggerInterval`: minimum seconds between two plays of this event, by any caller.
     pub trigger_interval: Option<f32>,
+    /// `Voice`: on, the line waits in the voice queue by priority; off, it takes the single
+    /// effect slot or is dropped.
+    pub voice: bool,
+    /// `Global`: every team hears it, not only the team that triggered it.
+    pub global: bool,
 }
 
-/// The event table. Names are case-insensitive; if a name repeats, the first wins.
+impl Default for Event {
+    fn default() -> Self {
+        Self { name: String::new(), sounds: Vec::new(), table: false, priority: None, text: None, trigger_interval: None, voice: true, global: false }
+    }
+}
+
+impl Event {
+    /// The interval when `TriggerInterval` is absent.
+    pub const DEFAULT_TRIGGER_INTERVAL: f32 = 1.0;
+    /// Sounds kept per race in a `Table`; later lines for a full race are dropped at load.
+    pub const MAX_PER_RACE: usize = 8;
+
+    pub fn priority(&self) -> i32 {
+        self.priority.unwrap_or(0)
+    }
+
+    pub fn trigger_interval(&self) -> f32 {
+        self.trigger_interval.unwrap_or(Self::DEFAULT_TRIGGER_INTERVAL)
+    }
+}
+
+/// The event table. Names are case-sensitive (the engine compares them exactly; read from the
+/// executable, static); if a name repeats, the first wins.
 #[derive(Debug, Clone, Default)]
 pub struct Events {
     events: Vec<Event>,
@@ -338,21 +373,30 @@ impl Events {
                             None => (None, args),
                         };
                         if let Some(file) = quoted(file) {
-                            e.sounds.push(SoundEntry { race, file: file.to_owned() });
+                            if !e.table {
+                                e.sounds.clear();
+                            }
+                            let full = e.table && e.sounds.iter().filter(|s| s.race == race).count() >= Event::MAX_PER_RACE;
+                            if !full {
+                                e.sounds.push(SoundEntry { race, file: file.to_owned() });
+                            }
                         }
                     }
+                    "table" => e.table = true,
+                    "global" => e.global = true,
+                    "voice" => e.voice = args.trim().parse::<i32>().map_or(e.voice, |v| v != 0),
                     "soundpriority" => e.priority = args.trim().parse().ok(),
                     "triggerinterval" => e.trigger_interval = args.trim().parse().ok(),
                     "text" => e.text = quoted(args).map(str::to_owned),
                     _ => {}
                 }
             }
-            if closes && let Some(e) = cur.take() {
-                let key = e.name.to_ascii_lowercase();
-                if !ev.index.contains_key(&key) {
-                    ev.index.insert(key, ev.events.len());
-                    ev.events.push(e);
-                }
+            if closes
+                && let Some(e) = cur.take()
+                && !ev.index.contains_key(&e.name)
+            {
+                ev.index.insert(e.name.clone(), ev.events.len());
+                ev.events.push(e);
             }
         }
         ev
@@ -376,32 +420,50 @@ impl Events {
         self.events.is_empty()
     }
 
+    /// The event named exactly `name`.
     pub fn get(&self, name: &str) -> Option<&Event> {
-        self.index.get(&name.to_ascii_lowercase()).map(|&i| &self.events[i])
+        self.index.get(name).map(|&i| &self.events[i])
+    }
+
+    /// The event's id: its place in the file, from 0. Id 0 is what an unknown name stands for in
+    /// a unit's voice slot (the first event, an empty one in every install).
+    pub fn id(&self, name: &str) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+
+    /// The event with id `id`.
+    pub fn by_id(&self, id: usize) -> Option<&Event> {
+        self.events.get(id)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Event> {
         self.events.iter()
     }
 
-    /// The sound `variant` (any number; it wraps) of event `name` for `race`.
-    /// Entries tagged with the race are preferred, then untagged ones, then all.
-    pub fn pick(&self, name: &str, race: Option<&str>, variant: usize) -> Option<&SoundEntry> {
-        let e = self.get(name)?;
-        let tagged: Vec<&SoundEntry> = race
-            .map(|r| e.sounds.iter().filter(|s| s.race.as_deref().is_some_and(|x| race_matches(x, r))).collect())
-            .unwrap_or_default();
-        let pool = if !tagged.is_empty() {
-            tagged
-        } else {
-            let plain: Vec<&SoundEntry> = e.sounds.iter().filter(|s| s.race.is_none()).collect();
-            if plain.is_empty() { e.sounds.iter().collect() } else { plain }
-        };
-        (!pool.is_empty()).then(|| pool[variant % pool.len()])
+    /// The sounds event `name` may play for `race`, as the engine builds them (read from the
+    /// executable, static): with `Table`, the lines tagged for that race plus the untagged ones
+    /// (which belong to every race), and nothing for a race the table does not list; without
+    /// `Table`, the one sound left. No race: the untagged lines only.
+    pub fn pool(&self, name: &str, race: Option<&str>) -> Vec<&SoundEntry> {
+        let Some(e) = self.get(name) else { return Vec::new() };
+        if !e.table {
+            return e.sounds.iter().take(1).collect();
+        }
+        e.sounds.iter().filter(|s| s.race.as_deref().is_none_or(|tag| race.is_some_and(|r| race_matches(tag, r)))).collect()
+    }
+
+    /// The sound `roll` picks from [`Events::pool`]: the engine picks at random, the caller rolls
+    /// (any number; it wraps).
+    pub fn pick(&self, name: &str, race: Option<&str>, roll: usize) -> Option<&SoundEntry> {
+        let pool = self.pool(name, race);
+        (!pool.is_empty()).then(|| pool[roll % pool.len()])
     }
 }
 
-/// `federation` and `unitedfederation` name one race; likewise `klingon`/`klingonempire`, `romulan`/`romulanempire`.
+/// A race tag matches the unit's race by name, ignoring case. STA64 extension, not the original:
+/// `federation` and `unitedfederation` name one race, likewise `klingon`/`klingonempire` and
+/// `romulan`/`romulanempire`, because installs tag their tables with either spelling while
+/// STA64 does not yet resolve tags against the install's own race list as the engine does.
 fn race_matches(tag: &str, race: &str) -> bool {
     fn norm(s: &str) -> String {
         let s = s.to_ascii_lowercase();
@@ -413,7 +475,10 @@ fn race_matches(tag: &str, race: &str) -> bool {
 
 // ---- audio.odf -------------------------------------------------------------
 
-/// `audio.odf`: the 3D sound environment. Defaults are the stock values.
+/// `audio.odf`: the 3D sound environment. A key the file leaves out takes the engine's own
+/// default (read from the executable, static; the same in both engines), not the value a stock
+/// `audio.odf` gives. `sampleRate`, `bitsPerSample` and the stream buffer keys have no effect
+/// under the Fleet Operations hooks; STA64 applies none of them in any profile.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AudioParams {
     pub sample_rate: u32,
@@ -430,14 +495,14 @@ pub struct AudioParams {
 impl Default for AudioParams {
     fn default() -> Self {
         Self {
-            sample_rate: 44_100,
+            sample_rate: 22_050,
             bits_per_sample: 16,
-            distance_factor: 0.01,
+            distance_factor: 1.0,
             doppler_factor: 1.0,
-            rolloff_factor: 0.15,
-            minimum_distance_3d: 50.0,
-            maximum_distance_3d: 3000.0,
-            stream_buffer_length: 2.0,
+            rolloff_factor: 1.0,
+            minimum_distance_3d: 1.0,
+            maximum_distance_3d: 1.0e9,
+            stream_buffer_length: 0.2,
             stream_buffer_sections: 2,
         }
     }
@@ -657,32 +722,60 @@ CANNOTREPAIR{
     #[test]
     fn events_parse() {
         let ev = Events::parse(EVENTS);
-        assert_eq!(ev.len(), 4, "the duplicate name is dropped");
-        let f = ev.get("ferengiarrives").unwrap();
+        assert_eq!(ev.len(), 5, "names differ by case: both kept");
+        assert!(ev.get("ferengiarrives").is_none(), "names are case-sensitive");
+        let f = ev.get("FerengiArrives").unwrap();
         assert_eq!(f.sounds.len(), 2);
         assert_eq!(f.text.as_deref(), Some("Ferengi # stole one."));
         let c = ev.get("CannotRepair").unwrap();
-        assert_eq!((c.priority, c.trigger_interval), (Some(2), Some(30.0)));
+        assert_eq!((c.priority(), c.trigger_interval()), (2, 30.0));
         assert_eq!(c.sounds[1], SoundEntry { race: Some("unitedfederation".into()), file: "gvofcv24.wav".into() });
         assert_eq!(ev.get("OneLine").unwrap().sounds.len(), 1);
         assert!(ev.get("InvalidEvent").unwrap().sounds.is_empty());
+        assert_eq!((ev.id("InvalidEvent"), ev.id("CANNOTREPAIR")), (Some(0), Some(4)));
     }
 
     #[test]
-    fn event_picks_by_race_then_untagged_then_any() {
+    fn event_keyword_defaults_and_flags() {
+        let ev = Events::parse("A{\nSound \"a.wav\"\n}\nB{\nVoice 0\nGlobal\nSoundPriority 1\nTriggerInterval 0\n}\n");
+        let a = ev.get("A").unwrap();
+        assert!(a.voice && !a.global && !a.table, "Voice is on unless the event says 0");
+        assert_eq!((a.priority(), a.trigger_interval()), (0, 1.0), "absent: priority 0, one second");
+        let b = ev.get("B").unwrap();
+        assert!(!b.voice && b.global);
+        assert_eq!((b.priority(), b.trigger_interval()), (1, 0.0));
+    }
+
+    #[test]
+    fn event_pool_follows_the_table_rule() {
         let ev = Events::parse(EVENTS);
+        let pool = |n: &str, r: Option<&str>| ev.pool(n, r).iter().map(|s| s.file.as_str()).collect::<Vec<_>>();
+        assert_eq!(pool("CannotRepair", Some("federation")), ["gvofcv24.wav"]);
+        assert_eq!(pool("CannotRepair", Some("Klingon")), ["gvokcv77.wav"]);
+        assert!(pool("CannotRepair", Some("romulan")).is_empty(), "a race the table does not list is silent: no fallback to another race");
+        assert_eq!(pool("FerengiArrives", Some("borg")), ["gvofer01.wav", "gvofer02.wav"], "untagged lines in a table belong to every race");
+        assert!(pool("nope", None).is_empty());
+        assert!(pool("cannotrepair", Some("borg")).is_empty(), "case-sensitive");
         let pick = |n: &str, r: Option<&str>, v| ev.pick(n, r, v).map(|s| s.file.as_str());
-        assert_eq!(pick("CannotRepair", Some("federation"), 0), Some("gvofcv24.wav"));
-        assert_eq!(pick("CannotRepair", Some("Klingon"), 5), Some("gvokcv77.wav"));
-        assert_eq!(pick("CannotRepair", Some("romulan"), 0), Some("gvobcv77.wav"), "no tagged match, no untagged: any");
-        assert_eq!(pick("FerengiArrives", Some("borg"), 3), Some("gvofer02.wav"), "variants wrap");
-        assert_eq!(pick("nope", None, 0), None);
+        assert_eq!(pick("FerengiArrives", None, 3), Some("gvofer02.wav"), "the roll wraps");
+        // Without `Table`, each `Sound` replaces the one before; with one, a race keeps eight.
+        let mut text = String::from("Solo{\nSound \"a.wav\"\nSound \"b.wav\"\n}\nMany{\nTable\n");
+        for i in 0..10 {
+            text.push_str(&format!("Sound <borg> \"m{i}.wav\"\n"));
+        }
+        text.push_str("}\n");
+        let ev = Events::parse(&text);
+        assert_eq!(ev.pool("Solo", Some("borg")).iter().map(|s| s.file.as_str()).collect::<Vec<_>>(), ["b.wav"]);
+        assert_eq!(ev.pool("Many", Some("borg")).len(), Event::MAX_PER_RACE);
     }
 
     #[test]
     fn audio_params_parse_and_default() {
         let p = AudioParams::parse("sampleRate = 22050\nrolloffFactor = 0.3 // x\nbogus = 1\n");
-        assert_eq!((p.sample_rate, p.rolloff_factor, p.maximum_distance_3d), (22_050, 0.3, 3000.0));
+        assert_eq!((p.sample_rate, p.rolloff_factor, p.maximum_distance_3d), (22_050, 0.3, 1.0e9));
+        // Absent keys take the engine's defaults, not a stock file's values.
+        let d = AudioParams::parse("");
+        assert_eq!((d.distance_factor, d.minimum_distance_3d, d.maximum_distance_3d, d.stream_buffer_length), (1.0, 1.0, 1.0e9, 0.2));
     }
 
     fn write(dir: &Path, rel: &str, bytes: &[u8]) {
@@ -719,7 +812,8 @@ CANNOTREPAIR{
         assert_eq!(list_sounds(&vfs2).len(), 6);
 
         let mut bank = SoundBank::load(&vfs);
-        let r = bank.resolve(&vfs, "ping", Some("borg"), 0).unwrap();
+        let r = bank.resolve(&vfs, "Ping", Some("borg"), 0).unwrap();
+        assert!(bank.resolve(&vfs, "Ping", Some("romulan"), 0).is_none(), "a race without sounds is silent");
         assert_eq!((r.event.as_deref(), r.path.as_str()), (Some("Ping"), "sounds/effects/beep.wav"));
         assert_eq!(bank.resolve(&vfs, "beep.wav", None, 0).unwrap().event, None);
         let a = bank.audio(&vfs, "beep.wav", None, 0).unwrap();

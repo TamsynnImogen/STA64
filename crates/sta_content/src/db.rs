@@ -2639,7 +2639,7 @@ mod tests {
                 // `geometry:` compares (sta_net's rules_handshake tests that
                 // render-only models leave the geometry alone).
                 u.scale = Fixed::from_int(3);
-                u.sounds.select = vec!["new_voice".into()];
+                u.sounds.voice.set(crate::VoiceTopic::Select, Some("new_voice".into()));
                 u.fx.explosion = Some("big_boom".into());
                 for h in &mut u.hardpoints {
                     h.node = "renamed_node".into();

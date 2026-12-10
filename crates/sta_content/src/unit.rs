@@ -17,7 +17,7 @@
 //! | `hardpoints` | `weapon<n>` with `weaponHardPoints<n>` (first node named); `STA64_fireArc<n>` the slot's own arc half-width in radians |
 //! | `build` | `dilithiumCost`, `latinumCost`, `metalCost`, `biomatterCost`, `buildTime` seconds, `officerCost`, `buildItem<n>` |
 //! | `repair` | authored `enginesRepairTime`, `weaponsRepairTime`, `shieldGeneratorRepairTime`, `lifeSupportRepairTime`, `sensorsRepairTime` seconds per system hit point before runtime modifiers; `repairFacility`, `repairHardpoint`, `repairSide`, `canShipyardRepair` (metadata only; no effective defaults) |
-//! | `sounds` | `eventSelect`, `eventAcknowledge`, `eventAttack`, `ambientSound` (event and file names, resolved by the client) |
+//! | `sounds` | the unit voice keys of [`crate::VoiceTopic`] (`eventSelect`, `eventMove`, `eventAttack`, ... and the Fleet Operations combat variants), `ambientSound` (event and file names, resolved by the client) |
 //! | `fx` | `fireball` |
 //! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium`, `miningRate`, `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`) |
 
@@ -476,9 +476,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         };
     }
 
-    d.sounds.select = r.text("eventSelect").into_iter().collect();
-    d.sounds.ack_move = r.text("eventAcknowledge").into_iter().collect();
-    d.sounds.ack_attack = r.text("eventAttack").into_iter().collect();
+    // Every voice topic key, as written (case kept). Which ones a profile's engine reads is the
+    // client's choice (`VoiceTopic::read_in`).
+    for topic in crate::VoiceTopic::ALL {
+        d.sounds.voice.set(topic, r.text(topic.key()));
+    }
     d.sounds.ambient = r.text("ambientSound");
     d.fx.explosion = r.text("fireball");
     d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);

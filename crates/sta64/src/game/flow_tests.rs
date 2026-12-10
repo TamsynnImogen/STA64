@@ -334,7 +334,7 @@ fn the_front_end_never_plays_unit_voices() {
     assert!(!ships.is_empty());
     app.world_mut().resource_mut::<Selection>().0 = ships.clone();
     app.world_mut().write_message(SelectionChanged);
-    app.world_mut().write_message(OrderIssued { units: ships, kind: OrderKind::Move });
+    app.world_mut().write_message(OrderIssued { units: ships, kind: OrderKind::Move, to: None });
     settle(&mut app, 3);
     let voices: Vec<_> = app.world().resource::<Requested>().0.iter().filter(|(_, b)| *b == Bus::Voice).collect();
     assert!(voices.is_empty(), "voices in the front end: {voices:?}");

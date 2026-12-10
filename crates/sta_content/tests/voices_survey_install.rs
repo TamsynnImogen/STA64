@@ -48,7 +48,7 @@ fn every_playable_race_has_voice_files_that_resolve() {
                 let mut files = BTreeSet::new();
                 for d in db.units().filter(|d| norm(&d.race) == norm(&r)) {
                     units += 1;
-                    let names: Vec<&String> = d.sounds.select.iter().chain(&d.sounds.ack_move).chain(&d.sounds.ack_attack).collect();
+                    let names: Vec<&str> = d.sounds.voice.names().collect();
                     if names.is_empty() {
                         continue;
                     }
@@ -69,7 +69,7 @@ fn every_playable_race_has_voice_files_that_resolve() {
                     let mut n = 0;
                     let mut with = 0;
                     for d in db.units().filter(|d| norm(&d.race) == norm(&r)) {
-                        for nm in d.sounds.select.iter().chain(&d.sounds.ack_move).chain(&d.sounds.ack_attack) {
+                        for nm in d.sounds.voice.names() {
                             with += 1;
                             n += usize::from(sb.resolve(sv, nm, Some(&r), 0).is_some());
                         }

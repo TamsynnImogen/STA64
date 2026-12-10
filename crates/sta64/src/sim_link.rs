@@ -507,7 +507,8 @@ pub struct SimEntities(pub BTreeMap<EntityId, Entity>);
 pub struct SimMsg(pub SimEvent);
 
 /// What kind of order input just gave; for voice acks, which play on input,
-/// not on the tick.
+/// not on the tick. Grouped as the original engines' order handler picks a unit voice topic
+/// (`audio::voices::topic_for_order`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OrderKind {
@@ -519,24 +520,52 @@ pub enum OrderKind {
     Special,
     Cloak,
     Mine,
+    /// Go to a yard for repair.
+    Repair,
+    /// Priority repair (the super-repair order).
+    PriorityRepair,
+    /// Beam crew over (not the attack-then-beam transport, which is [`OrderKind::Attack`]).
+    Transport,
+    Alert(sta_sim::command::AlertState),
+    Decommission,
+    Recrew,
+    /// Orders the engines answer with `eventAcknowledge`: search and destroy, autonomy, colonize.
+    Acknowledge,
 }
 
 impl OrderKind {
-    /// `None` for orders added to the seam after this enum.
+    /// `None` for orders no unit voice answers.
     pub fn of(order: &Order) -> Option<OrderKind> {
         Some(match order {
-            Order::Move { .. } => OrderKind::Move,
+            // The move-type commands (go, warp, guard, scout, patrol) say the same topic.
+            Order::Move { .. } | Order::MoveWarp { .. } | Order::Guard { .. } | Order::Scout { .. } | Order::Patrol { .. } => OrderKind::Move,
             Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
-            Order::Attack { .. } | Order::AttackPoint { .. } => OrderKind::Attack,
+            Order::Attack { .. } | Order::AttackPoint { .. } | Order::AttackAny { .. } | Order::TacticalAttack { .. } | Order::TacticalAttackPoint { .. } => OrderKind::Attack,
+            Order::Transport { attack: true, .. } => OrderKind::Attack,
+            Order::Transport { attack: false, .. } => OrderKind::Transport,
             Order::Build { .. } | Order::BuildFacing { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
-            Order::Special { .. } => OrderKind::Special,
+            Order::Special { .. } | Order::A1SpecialAttack { .. } => OrderKind::Special,
             Order::Cloak { .. } => OrderKind::Cloak,
             Order::Mine { .. } => OrderKind::Mine,
+            Order::Repair { .. } => OrderKind::Repair,
+            Order::PriorityRepair { .. } => OrderKind::PriorityRepair,
+            Order::Alert { level, .. } => OrderKind::Alert(*level),
+            Order::Decommission { .. } => OrderKind::Decommission,
+            Order::Recrew { .. } => OrderKind::Recrew,
+            Order::SearchAndDestroy { .. } | Order::Autonomy { .. } | Order::Colonize { .. } => OrderKind::Acknowledge,
             _ => return None,
         })
+    }
+
+    /// Where a move-type order sends the units, for the Fleet Operations flee line.
+    pub fn destination(order: &Order) -> Option<SimVec3> {
+        match order {
+            Order::Move { to, .. } | Order::MoveWarp { to, .. } => Some(*to),
+            _ => None,
+        }
     }
 }
 
@@ -545,6 +574,8 @@ impl OrderKind {
 pub struct OrderIssued {
     pub units: Vec<EntityId>,
     pub kind: OrderKind,
+    /// A move's destination ([`OrderKind::destination`]).
+    pub to: Option<SimVec3>,
 }
 
 /// The selection changed (sent by input).

@@ -283,25 +283,31 @@ enginesrepairtime,yes,
 enginessparktime,parsed,Read into the unit's stats; no system uses it yet.
 enginestargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 etypeallowed,yes,
-eventacknowledge,yes,
-eventattack,yes,
+eventacknowledge,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders)."
+eventattack,yes,Unit voice on attack orders; absent means silent.
 eventcancel,no,,A1
 eventcancelbuild,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
 eventdecommission,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO
 eventfire,no,,A1
-eventmovefleecombat,no,,A1;A2
+eventgreenalert,yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).
+eventmove,yes,Unit voice on move-type orders.
+eventmovefleecombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
 eventradius,yes,
-eventrepaircombat,no,,A1;A2
-eventrepairtargetship,no,,A1
-eventrepairtargetstation,no,,A1
-eventselect,yes,
-eventselectaftercombat,no,,A1;A2
-eventselectcombat,no,,A1;A2
-eventselecteasycombat,no,,A1;A2
-eventselecthardcombat,no,,A1;A2
+eventredalert,yes,Unit voice on red alert; absent: the fixed alert line (not under Fleet Operations 3.x).
+eventrepair,yes,Unit voice on a repair order when the team has a shipyard; else the fixed cannot-repair line.
+eventrepaircombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventrepairtargetship,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
+eventrepairtargetstation,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
+eventselect,yes,Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it.
+eventselectaftercombat,partial,"Fleet Operations: said on select shortly after the unit last fired or was hit (enemies around it are not tracked yet).",A1;A2
+eventselectcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventselecteasycombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventselecthardcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
 eventselfdestruct,no,No game reads it; self-destruct plays fixed lines.,A1;A2;FO
 eventstanddown,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
-eventtransport,parsed,Read into the unit's stats; no system uses it yet.
+eventstop,yes,Unit voice on a stop order.
+eventtransport,yes,"Unit voice on a transport order, ships only."
+eventyellowalert,yes,Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x).
 evolve,yes,
 expansiontime,yes,
 explosionchunks,yes,

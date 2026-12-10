@@ -63,7 +63,7 @@ pub fn order(
             targets.0.remove(id);
         }
         queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
-        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop });
+        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop, to: None });
     }
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
@@ -73,7 +73,7 @@ pub fn order(
     });
     if let Some(kind) = form {
         queue.0.push(CommandKind::Order(Order::Formation { units: own.clone(), kind }));
-        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation });
+        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation, to: None });
     }
     let right_click = drag.map_or_else(|| buttons.just_pressed(MouseButton::Right), |drag| drag.click(&buttons));
     if !right_click || !crate::ui::hud::map_input_free(pointer, hud) {
@@ -87,13 +87,14 @@ pub fn order(
         .and_then(|t| super::context::context_order(content.as_deref().map(|c| &*c.0), view, me, &own, t))
     {
         let kind = OrderKind::of(&order);
+        let to = OrderKind::destination(&order);
         // The whole selection gets the order; only those that carry it out
         // lose their destination line and acknowledge it.
         let takers = sta_sim::context::takers(content.as_deref().map(|c| &*c.0), view, &order);
         clear_targets(&mut targets, &takers);
         queue.0.push(CommandKind::Order(order));
         if let Some(kind) = kind.filter(|_| !takers.is_empty()) {
-            issued.write(OrderIssued { units: takers, kind });
+            issued.write(OrderIssued { units: takers, kind, to });
         }
         return;
     }
@@ -238,7 +239,7 @@ pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
     let mode = group_move_mode(content, units.len(), mode_flip);
     let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
     out.queue.0.push(CommandKind::Order(order));
-    out.issued.push(OrderIssued { units, kind: OrderKind::Move });
+    out.issued.push(OrderIssued { units, kind: OrderKind::Move, to: Some(to) });
 }
 
 /// The minimap's right-click gives a plain move, not a warp move: Alt is held (read from the
