@@ -537,22 +537,18 @@ fn the_header_sets_range_party_and_delays() {
     assert_eq!((e.range, e.party, e.delay, e.action_delay), (Fixed::from_int(300), Fixed::from_int(5), 30, 30));
 }
 
+/// The `transporter` key gates only the player's palette: the order is taken without it, as a script's or a
+/// computer player's would be (no reader of the flag in the order path; read from the executable, static).
 #[test]
-fn the_transporter_key_decides_who_may_transport_and_absent_means_crewed() {
-    let off = |k: &str, u: &mut UnitDef| {
-        if k == "alpha" {
-            u.transport.transporter = Some(false);
-        }
-    };
-    let mut w = friend(db_with(None, true, &off, |r| r), 100);
-    assert!(!w.order(), "transporter = 0");
-    let on = |k: &str, u: &mut UnitDef| {
-        if k == "alpha" {
-            u.transport.transporter = Some(true);
-        }
-    };
-    assert!(friend(db_with(None, true, &on, |r| r), 100).order());
-    assert!(friend(db(None, true), 100).order(), "no key: a crewed ship transports");
+fn the_transporter_key_does_not_gate_the_order() {
+    for key in [Some(false), Some(true), None] {
+        let set = move |k: &str, u: &mut UnitDef| {
+            if k == "alpha" {
+                u.transport.transporter = key;
+            }
+        };
+        assert!(friend(db_with(None, true, &set, |r| r), 100).order(), "transporter = {key:?}");
+    }
 }
 
 #[test]
@@ -608,7 +604,7 @@ fn disable_shields_and_shield_delay_come_from_the_keys() {
 }
 
 #[test]
-fn the_public_answer_follows_the_family_the_key_and_the_crew_floors() {
+fn the_public_answer_follows_the_family_and_the_crew_floors() {
     use super::boarding::{can_transport, transport_allowed};
     let off = |k: &str, u: &mut UnitDef| {
         if k == "beta" {
@@ -618,10 +614,11 @@ fn the_public_answer_follows_the_family_the_key_and_the_crew_floors() {
     let d = db_with(None, true, &off, |r| r);
     let (alpha, beta) = (d.unit(d.key("alpha").unwrap()).unwrap(), d.unit(d.key("beta").unwrap()).unwrap());
     let crew = |now: f64| [fx(now), fx(CREW)];
-    assert!(transport_allowed(&d, alpha, fx(CREW)) && !transport_allowed(&d, beta, fx(CREW)), "transporter = 0");
+    assert!(transport_allowed(&d, alpha, fx(CREW)) && transport_allowed(&d, beta, fx(CREW)), "transporter = 0 is the palette's");
+    assert!(!transport_allowed(&d, alpha, Fixed::ZERO), "no crew");
     assert!(can_transport(&d, alpha, crew(10.0)));
     assert!(!can_transport(&d, alpha, crew(9.0)), "the floor is 9");
-    assert!(!can_transport(&d, beta, crew(100.0)));
+    assert!(can_transport(&d, beta, crew(100.0)));
     // A family without the derelict latch is refused, whatever the crew.
     let native = db(None, false);
     assert!(!transport_allowed(&native, native.unit(native.key("alpha").unwrap()).unwrap(), fx(CREW)));

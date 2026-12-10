@@ -1,10 +1,10 @@
-//! Station Recrew (SIM-70). The command, ten-second post-hit hold, and
+//! Recrew (SIM-70). The command, ten-second post-hit hold, and
 //! `recrewRate` (default 10 crew per second) come from static Armada II
-//! evidence; native in-game timing has not been measured. The `facility` and
-//! `has_crew` exclusions are the resolved ODF keys used by the HUD.
+//! evidence; native in-game timing has not been measured. Which units recrew
+//! is [`recrews`].
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use crate::Sim;
@@ -33,14 +33,23 @@ pub(crate) struct RecrewRec {
     pub(crate) rows: Vec<(EntityId, Row)>,
 }
 
+/// Whether units of this definition carry the recrew helper. Armada II family: a ship or station whose own
+/// `facility` and `has_crew` are both 1; either absent is off, as the engine's flag word has them (the shared ship
+/// and station constructor makes the helper only then; read from the executable, static). Elsewhere (Armada I,
+/// whose engine reads neither key, and STA64's own content) a station recrews unless its keys turn it off.
+pub fn recrews(db: &ContentDb, def: &UnitDef, kind: EntityKind) -> bool {
+    if db.profile().is_armada2() {
+        matches!(kind, EntityKind::Craft | EntityKind::Station) && def.facility == Some(true) && def.has_crew == Some(true)
+    } else {
+        kind == EntityKind::Station && def.facility != Some(false) && def.has_crew != Some(false)
+    }
+}
+
 fn capable(u: &Entity, db: &ContentDb) -> bool {
-    u.kind == EntityKind::Station
-        && u.hull[0] > Fixed::ZERO
+    u.hull[0] > Fixed::ZERO
         && !u.flags.contains(UnitFlags::DYING)
         && u.crew.is_some_and(|c| c[1] > Fixed::ZERO)
-        && db.unit(u.def).is_some_and(|d| {
-            d.facility != Some(false) && d.has_crew != Some(false)
-        })
+        && db.unit(u.def).is_some_and(|d| recrews(db, d, u.kind))
 }
 
 /// Exact tick slice of a per-second fixed-point rate; no accumulated state.
@@ -104,16 +113,17 @@ impl Recrews {
         }
     }
 
-    /// Invalid schema, order, entity, owner, or future hold rejects the save.
-    /// A station that is currently full or under construction may still have
-    /// a transient row; the next step settles it.
-    pub(crate) fn from_rec(rec: RecrewRec, units: &Entities, tick: u64) -> Option<Recrews> {
+    /// Invalid schema, order, entity, owner, a unit that never recrews ([`recrews`], when the content is
+    /// known) or future hold rejects the save. A unit that is currently full or under construction may still
+    /// have a transient row; the next step settles it.
+    pub(crate) fn from_rec(rec: RecrewRec, units: &Entities, db: Option<&ContentDb>, tick: u64) -> Option<Recrews> {
         if rec.version != 1
             || rec.rows.iter().any(|(id, row)| {
-                units
-                    .get(*id)
-                    .is_none_or(|u| u.kind != EntityKind::Station || u.owner != row.owner)
-                    || row.resume_at > tick.saturating_add(HOLD_TICKS)
+                units.get(*id).is_none_or(|u| {
+                    !matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                        || u.owner != row.owner
+                        || db.is_some_and(|db| db.unit(u.def).is_none_or(|d| !recrews(db, d, u.kind)))
+                }) || row.resume_at > tick.saturating_add(HOLD_TICKS)
             })
         {
             return None;
@@ -205,7 +215,7 @@ impl Sim {
                 continue;
             };
             let owner = u.owner;
-            let crew = u.crew.expect("capable station has crew");
+            let crew = u.crew.expect("a unit that recrews has crew");
             let current = self
                 .recrew
                 .rows
@@ -269,7 +279,7 @@ impl Sim {
             if u.progress.is_some_and(|p| p < Fixed::ONE) {
                 continue;
             }
-            let [now, max] = u.crew.expect("capable station has crew");
+            let [now, max] = u.crew.expect("a unit that recrews has crew");
             if now >= max {
                 self.recrew.cancel(id, self.clock);
                 continue;

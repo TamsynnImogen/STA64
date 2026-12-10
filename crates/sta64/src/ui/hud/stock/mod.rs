@@ -317,6 +317,16 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     });
+    // The orders, formations and AI openers follow fixed rules of the engine, not the menu's contents.
+    groups.retain(|&id| native.menu_name(id).and_then(|name| fixed_opener(feed, name)) != Some(false));
+    if page == Page::Top {
+        for (id, name) in native.groups.iter().enumerate() {
+            let Ok(id) = u32::try_from(id) else { continue };
+            if fixed_opener(feed, name) == Some(true) && !groups.contains(&id) {
+                groups.push(id);
+            }
+        }
+    }
     if !matches!(page, Page::Native(_)) {
         for id in groups {
             if let Some(name) = native.menu_name(id) {
@@ -388,6 +398,21 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         });
     }
     buttons
+}
+
+/// Whether the engine shows the opener of the menu `name` for the selection, by its fixed rule: the orders menu
+/// when any selected unit has `ship` or `facility`, the formations menu when the first one has `ship`, the AI menu
+/// when any has `alert` (read from the executable, static; the same in every Armada II family profile). `None`
+/// for a menu the engine has no such rule for, which opens by its contents.
+fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
+    let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).collect();
+    let any = |key: &str| own.iter().any(|u| orders::has_flag(feed, u, key));
+    Some(match name.to_ascii_lowercase().as_str() {
+        "orders" => any("ship") || any("facility"),
+        "formations" => own.first().is_some_and(|u| orders::has_flag(feed, u, "ship")),
+        "ai" => any("alert"),
+        _ => return None,
+    })
 }
 
 /// The `buttonSlot` of the special weapon a button fires; `i64::MAX` when the weapon names none, so that it
@@ -988,6 +1013,22 @@ pub(super) fn action_feed<'a>(state: Option<&StockState>, feed: &'a HudFeed, act
     if selected == feed.selected { Cow::Borrowed(feed) } else { Cow::Owned(selected_feed(feed, selected)) }
 }
 
+/// Whether a command key pressed with the cursor over `target` (`None`: empty space) gives its order at once
+/// rather than waiting for a click: when the install's command ODF for `act` passes `orders::executes_at_once` for
+/// every selected unit the command goes to. False without the stock HUD's command
+/// data, where the key arms the pick as before.
+pub(super) fn key_executes_at_once(state: Option<&StockState>, feed: &HudFeed, act: &Act, target: Option<sta_sim::EntityId>) -> bool {
+    let Some(meta) = state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
+        .and_then(|state| metadata(&state.native, act)) else {
+        return false;
+    };
+    let target = target.and_then(|id| feed.view.unit(id));
+    let units: Vec<_> = feed.selected_units().into_iter()
+        .filter(|u| u.owner == feed.player && orders::source_allowed(feed, meta, u))
+        .collect();
+    !units.is_empty() && units.iter().all(|u| orders::executes_at_once(feed, meta, u, target))
+}
+
 pub(super) fn navigate(mut clicks: MessageReader<ButtonClicked>, nav: Query<&StockNav>, mut state: ResMut<StockState>, cheat: Option<Res<crate::cheats::input::CheatInput>>) {
     if cheat.is_some_and(|c| c.open || c.blocked_this_frame) {
         clicks.read().for_each(drop);
@@ -1010,6 +1051,8 @@ pub(super) use a1::info::update_tints as update_a1_tints;
 mod gpu;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod palette_flags_tests;
 
 #[cfg(test)]
 mod recrew_tests {

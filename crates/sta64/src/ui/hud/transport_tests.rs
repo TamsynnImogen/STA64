@@ -249,3 +249,34 @@ fn armada_one_refuses_a_target_out_of_range_at_the_pick() {
     assert!(!at(Profile::Sta1Classic, range + 1));
     assert!(at(Profile::Sta2Classic, range + 1000), "left to the sim");
 }
+
+/// Armada II family: the `transporter` flag decides whether the player's palette offers the command, and an
+/// original ODF (one with a classLabel) that leaves it out has it off, the engine's default (read from the
+/// executable, static). The sim takes the order without it; the gate is the client's.
+#[test]
+fn the_transporter_flag_gates_the_palette_and_an_original_odf_without_it_has_none() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        for (flag, ready) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let fake = sta_content::fake::db();
+            let mut b = ContentDb::builder().profile(profile).features(profile.features());
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_cruiser" {
+                    u.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("classLabel = \"craft\"\n".to_owned())).unwrap());
+                    u.transport.transporter = flag;
+                }
+                b = b.unit(u);
+            }
+            let db = Arc::new(b.build().unwrap());
+            let f = HudFeed { view: Arc::new(view(&db, |_| {})), player: ME, selected: vec![EntityId(1)], content: Some(db.clone()), ..Default::default() };
+            let what = format!("{profile:?}, transporter {flag:?}");
+            assert_eq!(button(&f).map(|b| b.look == Look::Ready), Some(ready), "{what}");
+            assert_eq!(transport(&f, 3).is_some(), ready, "{what}");
+            let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+            assert!(sta_sim::combat::boarding::transport_allowed(&db, def, Fixed::from_int(50)), "{what}: the sim does not read the flag");
+        }
+    }
+}

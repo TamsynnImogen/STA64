@@ -15,7 +15,7 @@ aftshieldstrength,yes,
 aieffecttime,yes,
 ainame,partial,Only used to tag trader and scavenger AI roles.
 aitargetlocation,parsed,Read into the weapon's data; no system uses it yet.
-alert,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+alert,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1
 alliedrepairupgrade,yes,
 allowbuildqueuepop,yes,
 allowgivebiomatter,yes,
@@ -96,10 +96,10 @@ buttonname,yes,
 buttonpriority,yes,
 buttonslot,yes,
 cameramsg,no,,A1;A2;FO
-can_explore,no,,A1
-can_guard,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
-can_repair,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
-can_sandd,no,,A1
+can_explore,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
+can_guard,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
+can_repair,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
+can_sandd,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
 canattack,yes,
 canattackplanets,yes,
 canattackstations,yes,
@@ -206,6 +206,7 @@ defaultgreenalert,yes,
 deltaradius,yes,
 deployedmsg,no,,A1;A2;FO
 description,yes,
+dest,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,
 destroyfootprint,yes,
 destroymewithresearchstation,yes,
 destructionprobability,yes,
@@ -317,7 +318,7 @@ extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a 
 extraweaponpercent,yes,
 extraweapontime,yes,
 extraweapontimerreset,yes,
-facility,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
+facility,yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1
 factiontexturesuffix,yes,
 fadefactor,parsed,Read into the explosion table; not drawn from it yet. Has effect: it fades the shockwave ring. No effect on the nebula creator.
 feature_<switch>,yes,
@@ -376,9 +377,9 @@ green_glow,yes,
 groundtexturename,yes,
 growtime,yes,
 hardpointshift,yes,
-has_crew,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
-has_hitpoints,no,,A1
-has_resource,no,,A1
+has_crew,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1
+has_hitpoints,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
+has_resource,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
 headingcloseenoughforwarp,yes,
 healthrate,yes,
 hidden,yes,
@@ -534,7 +535,7 @@ metalcost,yes,
 metalrecyclingfraction,yes,
 metaltransferrate,yes,
 minasteroids,partial,Rock count is drawn; placement approximates the original.
-miner,partial,Read as a command-button source flag; when absent it is derived from the object's class.
+miner,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.
 minimalunits#,yes,
 minimumdistance#d,parsed,Read into the audio settings; not applied to playback yet.
 miningmultiplier,yes,
@@ -632,7 +633,7 @@ physicsfile,yes,
 pitchalphafractionatrest,no,Has effect: pitch acceleration at rest in Armada II and Fleet Operations. Not read yet.,
 pitchomegafractionatrest,no,Has effect: pitch rate at rest in Armada II and Fleet Operations. Not read yet.,
 pitchrotationspeed,yes,
-planet,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+planet,partial,"Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it.",A1
 planetcrewaccumulationmodifier,parsed,"Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied.",A1;A2;FO
 podhardpoints,yes,
 portshieldstrength,yes,
@@ -680,7 +681,7 @@ recyclelatinum,yes,
 recyclemetal,yes,
 recyclemetalfraction,yes,
 recyclemsg,no,,A1;A2;FO
-recycler,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+recycler,partial,"Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it.",A1
 recyclesinplace,yes,
 recycletime,yes,
 red_glow,yes,
@@ -693,7 +694,7 @@ regenvalue,yes,
 registertargethit,yes,
 regularweapondelay,parsed,Read into the weapon's data; no system uses it yet.
 reloadmsg,no,,A1;A2;FO
-repair_ship,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+repair_ship,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
 repairanimation,yes,
 repairfacility,yes,
 repairhardpoint,yes,
@@ -796,7 +797,7 @@ shieldpad,yes,
 shieldprotection,yes,
 shieldrate,yes,
 shieldsreturned,yes,
-ship,partial,Read as a command-button source flag; when absent it is derived from the object's class.
+ship,partial,"Armada II family: opens the orders and formations menus, command source and target; off when absent. The game-setup build-time modifier it selects is not applied. Armada I does not read it."
 shipid,yes,
 shipisbuiltbyevolution,parsed,Read into the unit's stats; no system uses it yet.
 shipisbuiltbyships,parsed,Read into the unit's stats; no system uses it yet.
@@ -814,8 +815,8 @@ shotdelay#,yes,
 shotgeometry,yes,
 shotsound,no,,A2;FO
 shotspeed,yes,
-show_movement_autonomy,no,,A1
-show_sw_autonomy,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+show_movement_autonomy,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
+show_sw_autonomy,yes,"Armada II family command palette flag (command source); when absent, on with at least one whole point of maxSpecialEnergy. Armada I does not read it.",A1
 showchoicedialog,yes,
 showinmultiselect,yes,
 showmethemoney_crew,yes,
@@ -863,7 +864,7 @@ southbuffer,yes,
 sp_pitchanglecoeff,yes,
 sp_pitchveloccoeff,yes,
 sp_velocanglecoeff,yes,
-spatial_object,no,,A1
+spatial_object,yes,Armada II family command target flag (dest); empty space under the cursor counts as one; off when absent. Armada I does not read it.,A1
 speakonattack,no,,A1
 special,yes,
 specialenergycost,yes,
@@ -873,7 +874,7 @@ specialenergyiconcolor,yes,
 specialenergylossrate,yes,
 specialenergyrate,yes,
 specialvalue,yes,
-species_mine,no,Has effect in Armada II and Roots: excludes mines from decommission commands where the install's command files name it. Not read yet. Armada I reads no command-palette flag.,A1
+species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1
 speedeffectrange,yes,
 speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet)."
 sprayframes,no,,A1;A2;FO
@@ -962,11 +963,11 @@ tooslowtoturn,yes,
 torpedoresupply,yes,
 torpedoresupplyrange,yes,
 track#,yes,
-trade_station,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+trade_station,yes,Armada II family command palette flag (command source and target); off when absent. Armada I does not read it.,A1
 transferamount,yes,
 transferstats,yes,
 transfertime,yes,
-transporter,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+transporter,yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1
 transportradius,no,,A1;A2;FO
 transportsprite,parsed,Read into the race's boarding rules; nothing uses it yet.
 transporttoenemyonhard,parsed,Read into the race's boarding rules; nothing uses it yet.

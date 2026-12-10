@@ -10,6 +10,8 @@ sources:
   - crates/sta64/src/ui/gui_sprites.rs
   - crates/sta64/src/ui/sprite_font.rs
   - crates/sta64/src/ui/cursor.rs
+  - crates/sta64/src/ui/hud/stock/commands.rs
+  - crates/sta64/src/ui/hud/stock/orders.rs
   - docs/STOCK_HUD_CFG.md
   - docs/STOCK_HUD_CFG_AUDIT.md
   - docs/GUI_BUTTON_SPRITES.md
@@ -122,6 +124,32 @@ share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
+
+### Command buttons
+
+In the Armada II family profiles the palette's commands come from the command
+ODFs the install's command list names, and which unit gets which command from
+flags in the unit ODFs (`ship`, `facility`, `has_crew`, `can_guard` and the
+others listed under [ODF keys](../../rules/odf/)). A command ODF names flags in
+three lists:
+
+- `source`: the selected unit needs all of them, or any one with
+  `sourceTypeOr = 1`.
+- `sourceNot`: a unit with any of them gets no such command.
+- `dest`: the object under the cursor the command takes. Pressing the
+  command's key over such an object gives the order at once; anywhere else
+  the command waits for a click. Empty space counts as `spatial_object`.
+
+A name that is not one of the engine's flags is ignored. A unit flag that
+the ODF leaves out is off, except `can_guard` and `can_repair` (on),
+`show_sw_autonomy` (on with at least one whole point of `maxSpecialEnergy`)
+and `alert` (on for producer classes). The orders menu opens for a selection
+with any `ship` or `facility` unit, the formations menu when the first
+selected unit has `ship`, and the AI menu with any `alert` unit, whatever the
+menus hold. A ship or station with both `facility = 1` and `has_crew = 1` can
+recrew. The `transporter` flag decides whether the palette offers the
+transport command; orders that arrive otherwise (scripts) are taken without
+it. Armada I has no command ODFs and reads none of these flags.
 
 ### Fonts
 
