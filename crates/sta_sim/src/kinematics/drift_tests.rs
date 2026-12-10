@@ -148,17 +148,16 @@ fn engines_that_went_off_without_a_script_coast_the_same() {
 
 #[test]
 fn with_the_switch_off_the_craft_stops_where_it_is_and_loses_its_order() {
-    for profile in [Profile::Native] {
-        let (mut sim, db, ship) = game(profile);
-        assert!(!db.features().engines_off_drift);
-        run(&mut sim, vec![order(Order::Move { units: vec![ship], to: v(0, 6000), queue: false, mode: None })], 4 * HZ);
-        assert!(sim.unit(ship).unwrap().speed > Fixed::ZERO, "{profile:?}: under way");
-        sim.step(&[engines(ship, false)]);
-        let at = sim.unit(ship).unwrap().clone();
-        assert_eq!((at.speed, at.target), (Fixed::ZERO, None), "{profile:?}");
-        run(&mut sim, Vec::new(), HZ);
-        assert_eq!(sim.unit(ship).unwrap().pos, at.pos, "{profile:?}: it stays where it stopped");
-    }
+    let profile = Profile::Native;
+    let (mut sim, db, ship) = game(profile);
+    assert!(!db.features().engines_off_drift);
+    run(&mut sim, vec![order(Order::Move { units: vec![ship], to: v(0, 6000), queue: false, mode: None })], 4 * HZ);
+    assert!(sim.unit(ship).unwrap().speed > Fixed::ZERO, "{profile:?}: under way");
+    sim.step(&[engines(ship, false)]);
+    let at = sim.unit(ship).unwrap().clone();
+    assert_eq!((at.speed, at.target), (Fixed::ZERO, None), "{profile:?}");
+    run(&mut sim, Vec::new(), HZ);
+    assert_eq!(sim.unit(ship).unwrap().pos, at.pos, "{profile:?}: it stays where it stopped");
 }
 
 #[test]
