@@ -175,19 +175,23 @@ pub(crate) fn group_move_mode(
     })
 }
 
-/// Whether every craft of `units` can warp: its warp speed (the script's override when the view carries
-/// one, else the definition's) is above zero. One craft that cannot makes the whole move a plain one, as the
-/// sim's group record does (`min_warp_speed` is zero when any member cannot warp). INTERIM: the original's
-/// rule for a mixed selection is not established. A view without content, or a craft the content does not
-/// know, counts as able (the same stance as [`crate::sim_link::warp_allowed`]). The cursor and the order read
-/// this one answer.
+/// Whether the order for `units` may be a warp order: at least one craft can warp, its warp speed (the
+/// script's override when the view carries one, else the definition's) being above zero. The order is not
+/// filtered at the client: one command goes to every selected craft and each decides for itself, so the capable
+/// ones warp and the rest take it as a plain move at impulse speed (the sim gates warp per craft; read from the
+/// executable, static, stock Armada II, order dispatch identical in Roots; capability read from data; not
+/// measured on the bench). A selection with no craft cannot warp nothing: the answer is `true`, so the empty
+/// case changes no cursor. A view without content, or a craft the content does not know, counts as able (the
+/// same stance as [`crate::sim_link::warp_allowed`]). The cursor and the order read this one answer. Group
+/// pacing of a mixed selection is the group record's, not this function's.
 pub(crate) fn movers_can_warp(content: Option<&sta_content::ContentDb>, view: &sta_sim::WorldView, units: &[EntityId]) -> bool {
     let Some(db) = content else { return true };
-    units.iter().all(|&id| {
-        let Some(u) = view.unit(id) else { return true };
-        let speed = view.attrs.warp.binary_search_by_key(&id, |(i, _)| *i).ok().map(|i| view.attrs.warp[i].1);
-        speed.or_else(|| db.unit(u.def).map(|d| d.movement.warp_speed)).is_none_or(|v| v > sta_sim::Fixed::ZERO)
-    })
+    units.is_empty()
+        || units.iter().any(|&id| {
+            let Some(u) = view.unit(id) else { return true };
+            let speed = view.attrs.warp.binary_search_by_key(&id, |(i, _)| *i).ok().map(|i| view.attrs.warp[i].1);
+            speed.or_else(|| db.unit(u.def).map(|d| d.movement.warp_speed)).is_none_or(|v| v > sta_sim::Fixed::ZERO)
+        })
 }
 
 /// Where a ground order goes.
@@ -739,7 +743,7 @@ mod tests {
         assert!(!minimap_plain(&keys, None));
     }
 
-    /// A selection with a craft that cannot warp (warp speed zero) gets the plain move from the minimap
+    /// A selection whose only craft cannot warp (warp speed zero) gets the plain move from the minimap
     /// click and the Alt click alike, and the helper the cursor reads says so; with warp speed above zero it
     /// is the warp move (#1599).
     #[test]
@@ -768,6 +772,21 @@ mod tests {
             let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp speed {speed:?}");
         }
+    }
+
+    /// A mixed selection (one craft that can warp, one that cannot) gets the warp order: the sim decides per
+    /// craft, so the answer is "can warp" while any one can, and "cannot" only when none can (#1704).
+    #[test]
+    fn a_mixed_selection_gets_the_warp_order_when_any_craft_can_warp() {
+        let (app, [a, b, _]) = radar_app();
+        let db = sta_content::fake::db();
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        let speeds = |sa: i32, sb: i32| vec![(a, sta_sim::Fixed::from_int(sa)), (b, sta_sim::Fixed::from_int(sb))];
+        for (sa, sb, any) in [(0, 300, true), (300, 0, true), (300, 300, true), (0, 0, false)] {
+            view.attrs.warp = speeds(sa, sb);
+            assert_eq!(movers_can_warp(Some(&db), &view, &[a, b]), any, "{sa} {sb}");
+        }
+        assert!(movers_can_warp(Some(&db), &view, &[]), "no craft: nothing changes");
     }
 
     /// Warp off, by the content's own switch or by the mission switch the view carries: no path gives a
