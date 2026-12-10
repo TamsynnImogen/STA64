@@ -1522,7 +1522,7 @@ impl Sim {
         colonies.restore_beams(colony_beams, &units, content.as_deref(), clock).ok_or_else(|| corrupt("colonizing beams"))?;
         colonies.restore_flights(colony_flights, &units, content.as_deref()).ok_or_else(|| corrupt("colony flights"))?;
         let transports = crate::combat::boarding::Transports::from_rec(transport_rec, |id| units.contains(id)).ok_or_else(|| corrupt("transport rows"))?;
-        let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, clock)
+        let recrew = crate::recrew::Recrews::from_rec(recrew_rec, &units, content.as_deref(), clock)
             .ok_or_else(|| SnapshotError::Corrupt("invalid station recrew record".into()))?;
         let repairs = crate::repair::Repairs::from_rec(repairs_rec, |id| units.contains(id)).ok_or_else(|| corrupt("repair queues"))?;
         let recycles = crate::economy::recycle::Recycles::from_rec(recycles_rec, |id| units.contains(id)).ok_or_else(|| corrupt("decommissions"))?;

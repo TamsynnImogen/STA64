@@ -155,15 +155,17 @@ fn pool_down(e: &Entity, derelict: bool) -> bool {
     max <= Fixed::ZERO || now * Fixed::from_int(100) <= max
 }
 
-/// Whether the unit's game family and its own keys allow `Order::Transport` at all, whatever its
-/// crew: the Armada II family (`crew_loss_on_hit`, see the module docs) with the unit's `transporter`
-/// key (absent: a crewed ship or station), or the Armada I profile, which has no such key (every crewed
-/// craft; SIM-71); never a planet. Read-only; a client shows
-/// its button from this and from [`can_transport`] and does not repeat the rule.
+/// Whether the unit's game family allows `Order::Transport` at all, whatever its crew: a crewed unit of the
+/// Armada II family (`crew_loss_on_hit`, see the module docs) or of the Armada I profile (SIM-71); never a planet.
+/// The unit's `transporter` key is not part of it: in the Armada II family it only decides whether the player's
+/// palette offers the command, and an order that arrives otherwise is taken without it (no reader of the flag in
+/// the order path; read from the executable, static). Read-only; a client shows its button from this, from
+/// [`can_transport`] and from its own palette rule.
 pub fn transport_allowed(db: &ContentDb, def: &UnitDef, crew_max: Fixed) -> bool {
     let crewed = crew_max > Fixed::ZERO;
     def.planet_role.is_none()
-        && if db.profile() == Profile::Sta1Classic { crewed } else { db.unit_features(def).crew_loss_on_hit && def.transport.transporter.unwrap_or(crewed) }
+        && crewed
+        && (db.profile() == Profile::Sta1Classic || db.unit_features(def).crew_loss_on_hit)
 }
 
 /// The sim's own answer to "may this unit be ordered to transport now?": [`transport_allowed`] and

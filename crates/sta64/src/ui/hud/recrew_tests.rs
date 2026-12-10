@@ -185,3 +185,42 @@ fn ready_click_queues_one_real_order_without_warning() {
     assert_eq!(app.world().resource::<CommandQueue>().0.len(), 1);
     assert!(app.world_mut().resource_mut::<Messages<Notice>>().drain().next().is_none());
 }
+
+/// Armada II family: Recrew is offered for any ship or station whose own `facility` and `has_crew` are both 1, and
+/// for nothing that leaves either out (read from the executable, static). The order goes to those units only.
+#[test]
+fn armada_two_family_recrew_follows_both_flags_on_ships_and_stations() {
+    let def = |odf: &str, class: &str, facility: Option<bool>, has_crew: Option<bool>| {
+        let mut def = UnitDef::new(odf, class);
+        def.facility = facility;
+        def.has_crew = has_crew;
+        def
+    };
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::Fo4, sta_content::Profile::FleetOps4] {
+        let db = Arc::new(
+            ContentDb::builder()
+                .profile(profile)
+                .features(profile.features())
+                .unit(def("silent", "starbase", None, None))
+                .unit(def("post", "starbase", Some(true), Some(true)))
+                .unit(def("pod", "craft", Some(true), Some(true)))
+                .build()
+                .unwrap(),
+        );
+        let base = feed();
+        let mut view = (*base.view).clone();
+        view.units.truncate(3);
+        for (unit, odf) in view.units.iter_mut().zip(["silent", "post", "pod"]) {
+            unit.def = db.key(odf).unwrap();
+            unit.crew = Some([Fixed::from_int(50), Fixed::from_int(100)]);
+        }
+        let at = |selected: u32| HudFeed {
+            view: Arc::new(view.clone()), selected: vec![EntityId(selected)], content: Some(db.clone()), ..base.clone()
+        };
+        assert!(button(&at(1)).is_none(), "{profile:?}: a station that leaves the flags out");
+        assert_eq!(button(&at(2)).map(|b| b.look), Some(Look::Ready), "{profile:?}");
+        assert_eq!(button(&at(3)).map(|b| b.look), Some(Look::Ready), "{profile:?}: a ship with both flags");
+        let all = HudFeed { selected: vec![EntityId(1), EntityId(2), EntityId(3)], ..at(1) };
+        assert_eq!(commands::recrew_stations(&all, &all.own_selection()), [EntityId(2), EntityId(3)], "{profile:?}");
+    }
+}

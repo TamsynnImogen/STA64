@@ -100,10 +100,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
     let t = transport_state(db, def, kind, u);
     let transport_has_crew = t.shown && u.crew.is_some_and(|crew| crew[0] > Fixed::ZERO)
         && (db.profile() != sta_content::Profile::Sta1Classic || view.a1_specials.copies.binary_search(&u.id).is_err());
-    let recrew = kind == EntityKind::Station
-        && def.facility != Some(false)
-        && def.has_crew != Some(false)
-        && u.crew.is_some_and(|crew| crew[1] > Fixed::ZERO);
+    let recrew = sta_sim::recrew::recrews(db, def, kind) && u.crew.is_some_and(|crew| crew[1] > Fixed::ZERO);
     let recrew_ready = recrew && u.crew.is_some_and(|crew| crew[0] < crew[1]);
     Capabilities {
         stop,
@@ -128,18 +125,31 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
 }
 
 /// What the HUD says about one unit's transport command: whether the button is shown (a crewed ship or
-/// station that is not a planet), whether the sim allows the unit to transport at all (its game family and
-/// its own `transporter` key), and whether the unit is ready (allowed and live crew above both floors).
-/// Both answers are the sim's own (`sta_sim::combat::boarding::{transport_allowed, can_transport}`); the
-/// client repeats no part of the rule.
+/// station that is not a planet), whether the unit may transport at all (the sim's game-family rule and the
+/// palette's `transporter` flag, [`palette_transporter`]), and whether the unit is ready (allowed and live crew
+/// above both floors). The sim's answers are its own (`sta_sim::combat::boarding::{transport_allowed,
+/// can_transport}`); the client adds only the palette flag.
 struct TransportState { shown: bool, family: bool, ready: bool }
 
 fn transport_state(db: &ContentDb, def: &sta_content::UnitDef, kind: EntityKind, u: &UnitView) -> TransportState {
     let crew_max = u.crew.map_or(Fixed::ZERO, |c| c[1]);
     let shown = matches!(kind, EntityKind::Craft | EntityKind::Station) && def.planet_role.is_none() && crew_max > Fixed::ZERO;
-    let family = shown && sta_sim::combat::boarding::transport_allowed(db, def, crew_max);
-    let ready = shown && u.crew.is_some_and(|c| sta_sim::combat::boarding::can_transport(db, def, c));
+    let palette = palette_transporter(db, def, crew_max);
+    let family = shown && palette && sta_sim::combat::boarding::transport_allowed(db, def, crew_max);
+    let ready = family && u.crew.is_some_and(|c| sta_sim::combat::boarding::can_transport(db, def, c));
     TransportState { shown, family, ready }
+}
+
+/// Whether the player's palette offers the transport command for a unit: in the Armada II family the unit's
+/// `transporter` flag, off when an original ODF (one with a classLabel) leaves it out (the engine's default; it
+/// gates the palette only, the sim takes the order without it; read from the executable, static). STA64's own
+/// content without the key: any crewed unit. Armada I reads no such key.
+fn palette_transporter(db: &ContentDb, def: &sta_content::UnitDef, crew_max: Fixed) -> bool {
+    let crewed = crew_max > Fixed::ZERO;
+    if db.profile() == sta_content::Profile::Sta1Classic {
+        return crewed;
+    }
+    def.transport.transporter.unwrap_or(crewed && !(db.profile().is_armada2() && def.raw.class_label().is_some()))
 }
 
 pub fn shared(feed: &HudFeed) -> Capabilities {
