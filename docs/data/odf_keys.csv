@@ -557,33 +557,33 @@ enginesTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed a
 enhancedCloakTime,0,0,1,0,int,,no,,
 entity,1,0,0,0,3 numbers,,no,,
 etypeallowed,0,0,1,0,int,,yes,,
-eventAcknowledge,1,1,1,0,event,Event on autonomy change or special-weapon order,yes,,
-eventAttack,1,1,1,0,event,Event on attack order,yes,,
+eventAcknowledge,1,1,1,0,event,Event on autonomy change or special-weapon order,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders).",
+eventAttack,1,1,1,0,event,Event on attack order,yes,Unit voice on attack orders; absent means silent.,
 eventCancel,x,1,0,0,string,Event played when fusion is cancelled,no,,A1
 eventCancelBuild,x,x,0,0,event,Event when construction is halted,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
 eventCloakDisengage,1,1,1,0,event,Event when cloak is dropped,no,,
 eventCloakEngage,1,1,1,0,event,Event when cloak is engaged,no,,
 eventdecommission,x,x,x,0,string,,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO
 eventFire,x,1,1,0,event,Event played when the weapon is triggered,no,,A1
-eventGreenAlert,1,1,1,0,event,"Event on green alert, overriding the built-in label",no,,
-eventMove,1,1,1,0,event,Event on move order,no,,
-eventMoveFleeCombat,x,x,1,0,event,Event for a long-distance move order,no,,A1;A2
+eventGreenAlert,1,1,1,0,event,"Event on green alert, overriding the built-in label",yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).,
+eventMove,1,1,1,0,event,Event on move order,yes,Unit voice on move-type orders.,
+eventMoveFleeCombat,x,x,1,0,event,Event for a long-distance move order,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
 eventRadius,1,1,0,0,float,Event horizon radius where pulled units are destroyed silently; also sizes the footprint,yes,,
-eventRedAlert,1,1,1,0,event,"Event on red alert, overriding the built-in label",no,,
-eventRepair,1,1,1,0,event,Event on repair order,no,,
-eventRepairCombat,x,x,1,0,event,Event for repair order while in combat,no,,A1;A2
-eventRepairTargetShip,x,1,1,0,event,Event when a repair ship is told to repair a vessel,no,,A1
-eventRepairTargetStation,x,1,1,0,event,Event when a repair ship is told to repair a station,no,,A1
-eventSelect,1,1,1,0,event,Sound/voice event on selecting the craft,yes,,
-eventSelectAfterCombat,x,x,1,0,event,Select event shortly after combat ends,no,,A1;A2
-eventSelectCombat,x,x,1,0,event,Select event during a balanced fight,no,,A1;A2
-eventSelectEasyCombat,x,x,1,0,event,Select event when winning a fight comfortably,no,,A1;A2
-eventSelectHardCombat,x,x,1,0,event,Select event during a hard fight,no,,A1;A2
+eventRedAlert,1,1,1,0,event,"Event on red alert, overriding the built-in label",yes,Unit voice on red alert; absent: the fixed alert line (not under Fleet Operations 3.x).,
+eventRepair,1,1,1,0,event,Event on repair order,yes,Unit voice on a repair order when the team has a shipyard; else the fixed cannot-repair line.,
+eventRepairCombat,x,x,1,0,event,Event for repair order while in combat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventRepairTargetShip,x,1,1,0,event,Event when a repair ship is told to repair a vessel,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
+eventRepairTargetStation,x,1,1,0,event,Event when a repair ship is told to repair a station,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
+eventSelect,1,1,1,0,event,Sound/voice event on selecting the craft,yes,Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it.,
+eventSelectAfterCombat,x,x,1,0,event,Select event shortly after combat ends,partial,Fleet Operations: said on select shortly after the unit last fired or was hit (enemies around it are not tracked yet).,A1;A2
+eventSelectCombat,x,x,1,0,event,Select event during a balanced fight,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventSelectEasyCombat,x,x,1,0,event,Select event when winning a fight comfortably,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
+eventSelectHardCombat,x,x,1,0,event,Select event during a hard fight,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
 eventSelfDestruct,x,x,x,0,string,,no,No game reads it; self-destruct plays fixed lines.,A1;A2;FO
 eventStandDown,x,x,0,0,event,Stand-down event; read but never played in Armada I or II,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
-eventStop,1,1,1,0,event,Event on stop order,no,,
-eventTransport,1,1,1,0,event,Event on transport order,parsed,Read into the unit's stats; no system uses it yet.,
-eventYellowAlert,1,1,1,0,event,"Event on yellow alert, overriding the built-in label",no,,
+eventStop,1,1,1,0,event,Event on stop order,yes,Unit voice on a stop order.,
+eventTransport,1,1,1,0,event,Event on transport order,yes,"Unit voice on a transport order, ships only.",
+eventYellowAlert,1,1,1,0,event,"Event on yellow alert, overriding the built-in label",yes,Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x).,
 EVOLVE,0,1,1,0,bool,"Commands-config relay: Shows the Evolve menu, replacing Build",yes,,
 evolveItem#,0,0,0,1,string;array,Build list entry produced through evolver transformation,no,,
 evolveItemX,0,0,0,1,string;array,Evolver transformation list items,no,,

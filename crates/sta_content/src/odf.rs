@@ -1061,8 +1061,8 @@ mod tests {
         assert!(near(c.build.officers, 4.0));
         assert_eq!(c.build.cost.iter().map(|f| f.to_f32()).collect::<Vec<_>>(), vec![600.0, 100.0, 0.0, 5.0]);
         assert!(near(c.special_energy_max, 500.0) && near(c.special_energy_rate, 10.0));
-        assert_eq!(c.sounds.select, ["CruiserSelect"]);
-        assert_eq!(c.sounds.ack_move, ["CruiserAck"]);
+        assert_eq!(c.sounds.voice.get(crate::VoiceTopic::Select), Some("CruiserSelect"));
+        assert_eq!(c.sounds.voice.get(crate::VoiceTopic::Acknowledge), Some("CruiserAck"));
         assert_eq!(c.fx.explosion.as_deref(), Some("x_large_explosion"));
         assert_eq!(&*c.raw.name, "fcruiser");
     }

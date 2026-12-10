@@ -79,9 +79,10 @@ pub fn db() -> ContentDb {
     cruiser.build.cost = vec![n(600)];
     cruiser.build.ticks = 900;
     cruiser.build.officers = n(4);
-    cruiser.sounds.select = vec!["fx_cruiser_select".into()];
-    cruiser.sounds.ack_move = vec!["fx_cruiser_move".into()];
-    cruiser.sounds.ack_attack = vec!["fx_cruiser_attack".into()];
+    cruiser.sounds.voice.set(crate::VoiceTopic::Select, Some("fx_cruiser_select".into()));
+    // The fixture ODF gives this line as `eventAcknowledge`.
+    cruiser.sounds.voice.set(crate::VoiceTopic::Acknowledge, Some("fx_cruiser_move".into()));
+    cruiser.sounds.voice.set(crate::VoiceTopic::Attack, Some("fx_cruiser_attack".into()));
     cruiser.sounds.explode = Some("fx_explode_large".into());
     cruiser.fx.explosion = Some("fx_explosion_large".into());
     cruiser.fx.damage = vec!["fx_smoke".into(), "fx_fire".into()];

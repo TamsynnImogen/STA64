@@ -177,8 +177,8 @@ fn main() {
     }
     for u in db.units() {
         let race = (!u.race.is_empty()).then(|| u.race.clone());
-        for s in u.sounds.select.iter().chain(&u.sounds.ack_move).chain(&u.sounds.ack_attack).chain(&u.sounds.ambient).chain(&u.sounds.explode) {
-            sounds.push((u.odf.clone(), s.clone(), race.clone()));
+        for s in u.sounds.voice.names().chain(u.sounds.ambient.as_deref()).chain(u.sounds.explode.as_deref()) {
+            sounds.push((u.odf.clone(), s.to_owned(), race.clone()));
         }
     }
     let mut silent = 0;

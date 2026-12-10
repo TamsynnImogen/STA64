@@ -379,12 +379,146 @@ impl BuildDef {
     }
 }
 
+/// A unit voice topic: one slot of the original engine's per-class captain voice, read from the
+/// ODF key [`VoiceTopic::key`]. Armada I reads the first 14, Armada II the first 16, the Fleet
+/// Operations hooks all 22 ([`VoiceTopic::read_in`]; read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum VoiceTopic {
+    Select,
+    Attack,
+    RedAlert,
+    YellowAlert,
+    GreenAlert,
+    Stop,
+    Move,
+    Repair,
+    Transport,
+    CloakEngage,
+    CloakDisengage,
+    /// Read, never said by any engine.
+    StandDown,
+    Acknowledge,
+    /// Read, never said by any engine.
+    CancelBuild,
+    RepairTargetShip,
+    RepairTargetStation,
+    SelectEasyCombat,
+    SelectCombat,
+    SelectHardCombat,
+    RepairCombat,
+    SelectAfterCombat,
+    MoveFleeCombat,
+}
+
+impl VoiceTopic {
+    pub const ALL: [VoiceTopic; 22] = [
+        VoiceTopic::Select,
+        VoiceTopic::Attack,
+        VoiceTopic::RedAlert,
+        VoiceTopic::YellowAlert,
+        VoiceTopic::GreenAlert,
+        VoiceTopic::Stop,
+        VoiceTopic::Move,
+        VoiceTopic::Repair,
+        VoiceTopic::Transport,
+        VoiceTopic::CloakEngage,
+        VoiceTopic::CloakDisengage,
+        VoiceTopic::StandDown,
+        VoiceTopic::Acknowledge,
+        VoiceTopic::CancelBuild,
+        VoiceTopic::RepairTargetShip,
+        VoiceTopic::RepairTargetStation,
+        VoiceTopic::SelectEasyCombat,
+        VoiceTopic::SelectCombat,
+        VoiceTopic::SelectHardCombat,
+        VoiceTopic::RepairCombat,
+        VoiceTopic::SelectAfterCombat,
+        VoiceTopic::MoveFleeCombat,
+    ];
+
+    /// The ODF key.
+    pub fn key(self) -> &'static str {
+        match self {
+            VoiceTopic::Select => "eventSelect",
+            VoiceTopic::Attack => "eventAttack",
+            VoiceTopic::RedAlert => "eventRedAlert",
+            VoiceTopic::YellowAlert => "eventYellowAlert",
+            VoiceTopic::GreenAlert => "eventGreenAlert",
+            VoiceTopic::Stop => "eventStop",
+            VoiceTopic::Move => "eventMove",
+            VoiceTopic::Repair => "eventRepair",
+            VoiceTopic::Transport => "eventTransport",
+            VoiceTopic::CloakEngage => "eventCloakEngage",
+            VoiceTopic::CloakDisengage => "eventCloakDisengage",
+            VoiceTopic::StandDown => "eventStandDown",
+            VoiceTopic::Acknowledge => "eventAcknowledge",
+            VoiceTopic::CancelBuild => "eventCancelBuild",
+            VoiceTopic::RepairTargetShip => "eventRepairTargetShip",
+            VoiceTopic::RepairTargetStation => "eventRepairTargetStation",
+            VoiceTopic::SelectEasyCombat => "eventSelectEasyCombat",
+            VoiceTopic::SelectCombat => "eventSelectCombat",
+            VoiceTopic::SelectHardCombat => "eventSelectHardCombat",
+            VoiceTopic::RepairCombat => "eventRepairCombat",
+            VoiceTopic::SelectAfterCombat => "eventSelectAfterCombat",
+            VoiceTopic::MoveFleeCombat => "eventMoveFleeCombat",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// A Fleet Operations combat variant's stock topic (`eventSelect` for the select variants,
+    /// `eventRepair`, `eventMove`); `None` for a stock topic.
+    pub fn base(self) -> Option<VoiceTopic> {
+        Some(match self {
+            VoiceTopic::SelectEasyCombat | VoiceTopic::SelectCombat | VoiceTopic::SelectHardCombat | VoiceTopic::SelectAfterCombat => VoiceTopic::Select,
+            VoiceTopic::RepairCombat => VoiceTopic::Repair,
+            VoiceTopic::MoveFleeCombat => VoiceTopic::Move,
+            _ => return None,
+        })
+    }
+
+    /// Whether the profile's engine reads this key: Armada I has no `eventRepairTarget*` and no
+    /// combat variants, stock Armada II no combat variants (read from the executable, static).
+    pub fn read_in(self, profile: crate::Profile) -> bool {
+        use crate::Profile::*;
+        match profile {
+            Sta1Classic => self.index() <= VoiceTopic::CancelBuild.index(),
+            Sta2Classic | Native => self.base().is_none(),
+            Fo3 | FleetOps4 | Fo4 => true,
+        }
+    }
+}
+
+/// The event name each [`VoiceTopic`] key gives, exactly as written (event names are looked up
+/// case-sensitively). An absent or empty key is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VoiceEvents([Option<String>; 22]);
+
+impl VoiceEvents {
+    /// The engine reads an event name into a 40-byte buffer: at most 39 characters count.
+    pub const MAX_NAME: usize = 39;
+
+    pub fn get(&self, topic: VoiceTopic) -> Option<&str> {
+        self.0[topic.index()].as_deref()
+    }
+
+    pub fn set(&mut self, topic: VoiceTopic, name: Option<String>) {
+        self.0[topic.index()] = name.map(|n| n.chars().take(Self::MAX_NAME).collect());
+    }
+
+    /// Every name set, for preloading and surveys.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(|n| n.as_deref())
+    }
+}
+
 /// Sound names a unit uses; the client resolves them (CON-10, AUD-02/03).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SoundRefs {
-    pub select: Vec<String>,
-    pub ack_move: Vec<String>,
-    pub ack_attack: Vec<String>,
+    /// The unit voice event of each topic.
+    pub voice: VoiceEvents,
     pub explode: Option<String>,
     pub ambient: Option<String>,
 }

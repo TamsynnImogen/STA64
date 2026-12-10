@@ -761,7 +761,7 @@ fn issue_command(
     if let CommandKind::Order(o) = &kind
         && let Some(k) = OrderKind::of(o)
     {
-        issued.write(OrderIssued { units, kind: k });
+        issued.write(OrderIssued { units, kind: k, to: OrderKind::destination(o) });
     }
     queue.0.push(kind);
 }
@@ -900,7 +900,7 @@ fn place_on_click(
 /// view's click and the minimap's).
 fn issue_armed(state: &mut HudState, queue: &mut CommandQueue, issued: &mut MessageWriter<OrderIssued>, targets: &mut OrderTargets, orders: Vec<Order>, ids: Vec<EntityId>) {
     if let Some(kind) = orders.first().and_then(OrderKind::of) {
-        issued.write(OrderIssued { units: ids.clone(), kind });
+        issued.write(OrderIssued { units: ids.clone(), kind, to: orders.first().and_then(OrderKind::destination) });
     }
     // A new order replaces the old destination line (a move sets its own).
     clear_order_targets(targets, &ids);
@@ -950,6 +950,7 @@ fn place_build(
     issued.write(OrderIssued {
         units: vec![armed.builder],
         kind: OrderKind::Build,
+        to: None,
     });
     state.placing = None;
 }

@@ -58,7 +58,7 @@ fn every_playable_race_speaks_with_its_own_voices() {
                 r.name
             );
             // Its ships' select events: the resolver picks a sound tagged for this race.
-            let events: BTreeSet<&str> = db.units().filter(|d| norm(&d.race) == norm(&r.name)).flat_map(|d| d.sounds.select.iter().map(String::as_str)).collect();
+            let events: BTreeSet<&str> = db.units().filter(|d| norm(&d.race) == norm(&r.name)).filter_map(|d| d.sounds.voice.get(sta_content::VoiceTopic::Select)).collect();
             let mut files = BTreeSet::new();
             let mut checked = 0;
             for ev in events {

@@ -1,35 +1,39 @@
-//! Unit voices: select and order acknowledgements, under-attack alerts (AUD-03).
+//! Unit voices: what a unit says when selected or ordered, and under-attack alerts (AUD-03).
 //!
-//! What a unit says comes from its ODF through `UnitDef::sounds` (CON-03): `eventSelect`
-//! for selecting, `eventAcknowledge` for a move (and, until CON-03 maps `eventMove` /
-//! `eventAttack`, for attacks too: [`pick_ack`] prefers `ack_attack` when the def has one
-//! and falls back to `ack_move`). Each is an event name from `events.dat`; the resolver
-//! (CON-10) picks the file, by the race set with [`SoundResolver::set_race`] and rotating
-//! through the variants.
+//! The rules are each original engine's (read from the executable, static), per profile:
 //!
-//! - [`SelectionChanged`] plays the first selected unit's select line.
-//! - [`OrderIssued`] plays the first ordered unit's ack: move and attack only; stop,
-//!   build and the rest are silent (their `eventStop`, `eventRepair`, ... are unmapped).
+//! - **Topic per order** ([`topic_for_order`]): a move-type order says `eventMove`, stop
+//!   `eventStop`, an attack `eventAttack` (nothing else when it is absent), repair `eventRepair`
+//!   (with no own shipyard a fixed advisor line instead), transport `eventTransport` (ships only),
+//!   the alerts `eventRedAlert`/`eventYellowAlert`/`eventGreenAlert` (absent: a fixed advisor
+//!   line, except under Fleet Operations 3.x), build, mine, search and destroy, autonomy and
+//!   colonize `eventAcknowledge`; decommission and recrew a fixed advisor line, never an ODF key.
+//! - **Slots** ([`slot`]): a key the profile's engine does not read is absent; a name the
+//!   events table does not have (exact case) stands for its first, empty event: silence.
+//! - **Fleet Operations combat variants** ([`fo_variant`], Fo3, FleetOps4, Fo4).
+//! - **Speaker**: only the local player's units; the first ordered (or selected) unit speaks
+//!   and, when it has no line, nobody does: no fall-through to the next unit.
+//! - **Armada I** suppresses the same captain topic said again within a second, globally.
+//! - Timing is the events table's: `TriggerInterval`, `Voice` and `SoundPriority` act in
+//!   [`super::EventGate`] for every line on [`Bus::Voice`], not here.
+//!
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
-//!   for a ship (both stock advisor events), at most once per [`VoiceConfig::alert_gap`].
+//!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
 //!
 //! While a script's cineractive is on ([`crate::ui::presentation::CineractiveState`]) all of
 //! these are dropped, not queued; scripted voice lines are unaffected.
 //!
-//! Everything is on [`Bus::Voice`] and not positional. [`RateLimiter`] keeps it from
-//! turning into noise: a cooldown per kind of voice plus a short gap between any two.
-//!
-//! Race: the trait method [`SoundResolver::set_race`] was the smallest change that works
-//! for `BankResolver`, which already takes a race. `PlaySound` (a seam type) is left alone
-//! and no new resource is needed: [`sync_race`] passes on the race the local player chose
-//! ([`crate::game::LocalRace`]), else the race most of its units belong to
-//! ([`sta_content::dominant_race`]), when it changes. It applies to every event-named
-//! sound, so advisor lines of AUD-02 and AUD-04 follow it too.
+//! Race: [`sync_race`] passes on the race the local player chose ([`crate::game::LocalRace`]),
+//! else the race most of its units belong to ([`sta_content::dominant_race`]), when it changes.
+//! It applies to every event-named sound, so advisor lines of AUD-02 and AUD-04 follow it too.
+
+use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::time::Real;
-use sta_content::UnitDef;
+use sta_content::{Profile, UnitDef, VoiceTopic};
+use sta_sim::command::AlertState;
 use sta_sim::event::SimEvent;
 use sta_sim::{EntityId, PlayerId};
 
@@ -51,104 +55,181 @@ impl Default for VoiceNames {
     }
 }
 
-/// Tunables of the voice layer; seconds.
-#[derive(Resource, Debug, Clone, PartialEq)]
+/// Settings of the voice layer.
+#[derive(Resource, Debug, Clone, PartialEq, Default)]
 pub struct VoiceConfig {
     pub names: VoiceNames,
-    /// Between two select lines.
-    pub select_gap: f64,
-    /// Between two order acks.
-    pub ack_gap: f64,
-    /// Between two alerts of one kind.
-    pub alert_gap: f64,
-    /// Between any two unit voices (select or ack).
-    pub any_gap: f64,
 }
 
-impl Default for VoiceConfig {
-    fn default() -> Self {
-        Self { names: VoiceNames::default(), select_gap: 0.3, ack_gap: 0.8, alert_gap: 20.0, any_gap: 0.25 }
-    }
-}
+// Fixed advisor event names the engines say where no ODF key applies (lookup names into the
+// install's events table; read from the executable, static).
+const COMPUTER_RED_ALERT: &str = "ComputerRedAlert";
+const COMPUTER_YELLOW_ALERT: &str = "ComputerYellowAlert";
+const COMPUTER_GREEN_ALERT: &str = "ComputerGreenAlert";
+const CANNOT_REPAIR: &str = "CannotRepair";
+const SHIP_DECOMMISSION: &str = "ShipDecommission";
+const STATION_DECOMMISSION: &str = "StationDecommission";
+const STATION_RECREWING: &str = "StationRecrewing";
 
-/// A kind of voice, for rate limiting.
+/// What a unit says: one of its voice topics, or a fixed advisor line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoiceKind {
-    Select,
-    Ack,
-    BaseAlert,
-    FleetAlert,
+pub enum Line {
+    Topic(VoiceTopic),
+    Computer(&'static str),
 }
 
-impl VoiceKind {
-    const ALL: [VoiceKind; 4] = [VoiceKind::Select, VoiceKind::Ack, VoiceKind::BaseAlert, VoiceKind::FleetAlert];
+/// What the order handler needs to know about the speaker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Speaker {
+    /// A station (the class's station flag): no transport line, the station decommission line.
+    pub station: bool,
+    /// The speaker's team has a shipyard (repair line, else the cannot-repair line).
+    pub has_shipyard: bool,
+}
 
-    fn gap(self, cfg: &VoiceConfig) -> f64 {
-        match self {
-            VoiceKind::Select => cfg.select_gap,
-            VoiceKind::Ack => cfg.ack_gap,
-            VoiceKind::BaseAlert | VoiceKind::FleetAlert => cfg.alert_gap,
-        }
-    }
+fn is_fleet_ops(profile: Profile) -> bool {
+    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+}
 
-    fn is_unit_voice(self) -> bool {
-        matches!(self, VoiceKind::Select | VoiceKind::Ack)
+/// The line an order says, by the original engine's order handler (read from the executable,
+/// static). `None`: silent.
+pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Option<Line> {
+    let repair = || Some(if who.has_shipyard { Line::Topic(VoiceTopic::Repair) } else { Line::Computer(CANNOT_REPAIR) });
+    Some(match kind {
+        // Forming up is one of the move-type commands.
+        OrderKind::Move | OrderKind::Formation => Line::Topic(VoiceTopic::Move),
+        OrderKind::Stop => Line::Topic(VoiceTopic::Stop),
+        OrderKind::Attack => Line::Topic(VoiceTopic::Attack),
+        // INTERIM: a special-weapon order says eventAcknowledge; the weapon's `speakOnAttack`
+        // (silent) and `attackSpeech` (eventAttack) are not read yet.
+        OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special => Line::Topic(VoiceTopic::Acknowledge),
+        OrderKind::Transport if who.station => return None,
+        OrderKind::Transport => Line::Topic(VoiceTopic::Transport),
+        OrderKind::Repair => return repair(),
+        // Roots disables the super-repair branch, so the order takes the plain repair path.
+        OrderKind::PriorityRepair if profile == Profile::Fo4 => return repair(),
+        OrderKind::PriorityRepair => Line::Topic(VoiceTopic::Acknowledge),
+        OrderKind::Alert(AlertState::Red) => Line::Topic(VoiceTopic::RedAlert),
+        OrderKind::Alert(AlertState::Yellow) => Line::Topic(VoiceTopic::YellowAlert),
+        OrderKind::Alert(AlertState::Green) => Line::Topic(VoiceTopic::GreenAlert),
+        OrderKind::Decommission => Line::Computer(if who.station { STATION_DECOMMISSION } else { SHIP_DECOMMISSION }),
+        OrderKind::Recrew => Line::Computer(STATION_RECREWING),
+        // TODO: the engines say eventCloakEngage/Disengage when the cloak's state changes, not
+        // on the order.
+        _ => return None,
+    })
+}
+
+/// A voice slot as the engine reads it from the ODF.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Slot {
+    /// The key is absent: the unit says nothing, and an alert falls back to its advisor line.
+    Absent,
+    /// The key names an event the table does not have (or, Fleet Operations 3.x, is absent):
+    /// the table's first, empty event: silence, and no alert fallback.
+    Silent,
+    Event(String),
+}
+
+/// The slot of `topic` for `def` under `profile`. `known` says whether the events table has an
+/// event of exactly that name.
+pub fn slot(profile: Profile, def: &UnitDef, topic: VoiceTopic, known: &dyn Fn(&str) -> bool) -> Slot {
+    let name = if topic.read_in(profile) { def.sounds.voice.get(topic) } else { None };
+    match (topic.base(), name) {
+        (_, Some(n)) if known(n) => Slot::Event(n.to_owned()),
+        // A combat variant naming an unknown event says its stock topic's event.
+        (Some(base), Some(_)) => slot(profile, def, base, known),
+        (None, Some(_)) => Slot::Silent,
+        // The 3.x hook reads an absent stock key as the empty first event, an absent variant as
+        // its stock topic; the 4.x hooks and the plain engines leave both absent.
+        (None, None) if profile == Profile::Fo3 => Slot::Silent,
+        (Some(base), None) if profile == Profile::Fo3 => slot(profile, def, base, known),
+        (_, None) => Slot::Absent,
     }
 }
 
-/// Rate limits voices: a cooldown per kind, and a short gap between any two unit voices.
-/// Pure, so tests need no clock.
-#[derive(Debug, Default)]
-pub struct RateLimiter {
-    last: [Option<f64>; 4],
+/// The combat situation around a unit, for the Fleet Operations variants.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Combat {
+    pub enemies: u32,
+    pub enemy_power: f32,
+    pub friendly_power: f32,
+    /// Seconds since the unit was last in combat.
+    pub since_combat: Option<f64>,
 }
 
-impl RateLimiter {
-    fn slot(kind: VoiceKind) -> usize {
-        VoiceKind::ALL.iter().position(|k| *k == kind).unwrap()
-    }
-
-    /// Whether `kind` may speak at `now`; records it if so.
-    pub fn admit(&mut self, now: f64, kind: VoiceKind, cfg: &VoiceConfig) -> bool {
-        let ready = |t: Option<f64>, gap: f64| t.is_none_or(|t| now - t >= gap);
-        if !ready(self.last[Self::slot(kind)], kind.gap(cfg)) {
-            return false;
-        }
-        if kind.is_unit_voice() {
-            let recent = VoiceKind::ALL.iter().filter(|k| k.is_unit_voice()).filter_map(|k| self.last[Self::slot(*k)]).fold(f64::NEG_INFINITY, f64::max);
-            if now - recent < cfg.any_gap {
-                return false;
+/// The Fleet Operations hooks' choice of a combat variant (read from the executable, static;
+/// the same in the 3.x and 4.x hooks): selecting with enemies around says the easy, normal or
+/// hard combat line by the ratio of enemy power to friendly power plus the unit's
+/// `attackPower` (below 0.6, above 1.5); without enemies within 60 s of combat, the after-combat
+/// line; repairing with enemies around, the combat repair line; a move of more than 500 units
+/// with enemies around, the flee line.
+pub fn fo_variant(topic: VoiceTopic, c: &Combat, attack_power: f32, move_dist_sq: Option<f32>) -> VoiceTopic {
+    match topic {
+        VoiceTopic::Select if c.enemies > 0 => {
+            let ratio = c.enemy_power / (c.friendly_power + attack_power);
+            if ratio > 1.5 {
+                VoiceTopic::SelectHardCombat
+            } else if ratio < 0.6 {
+                VoiceTopic::SelectEasyCombat
+            } else {
+                VoiceTopic::SelectCombat
             }
         }
-        self.last[Self::slot(kind)] = Some(now);
+        VoiceTopic::Select if c.since_combat.is_some_and(|s| s < 60.0) => VoiceTopic::SelectAfterCombat,
+        VoiceTopic::Repair if c.enemies > 0 => VoiceTopic::RepairCombat,
+        VoiceTopic::Move if c.enemies > 0 && move_dist_sq.is_some_and(|d| d > 250_000.0) => VoiceTopic::MoveFleeCombat,
+        t => t,
+    }
+}
+
+/// The event name a unit says for `line`, or `None` (silent).
+pub fn say(profile: Profile, def: &UnitDef, line: Line, combat: &Combat, move_dist_sq: Option<f32>, known: &dyn Fn(&str) -> bool) -> Option<String> {
+    let topic = match line {
+        Line::Computer(name) => return Some(name.to_owned()),
+        Line::Topic(t) if is_fleet_ops(profile) => fo_variant(t, combat, def.attack_power.map_or(0.0, |p| p.to_f32()), move_dist_sq),
+        Line::Topic(t) => t,
+    };
+    match slot(profile, def, topic, known) {
+        Slot::Event(name) => Some(name),
+        Slot::Silent => None,
+        Slot::Absent => match topic {
+            VoiceTopic::RedAlert => Some(COMPUTER_RED_ALERT.to_owned()),
+            VoiceTopic::YellowAlert => Some(COMPUTER_YELLOW_ALERT.to_owned()),
+            VoiceTopic::GreenAlert => Some(COMPUTER_GREEN_ALERT.to_owned()),
+            _ => None,
+        },
+    }
+}
+
+/// Armada I's suppression of a captain topic said again within a second (read from the
+/// executable, static; Armada II writes the same fields and never reads them).
+#[derive(Debug, Default)]
+pub struct SameTopic {
+    last: Option<(VoiceTopic, f64)>,
+}
+
+impl SameTopic {
+    pub const WINDOW: f64 = 0.999;
+
+    /// Whether `topic` may be said at `now`; records it if so.
+    pub fn admit(&mut self, now: f64, topic: VoiceTopic) -> bool {
+        if self.last.is_some_and(|(t, at)| t == topic && now - at <= Self::WINDOW) {
+            return false;
+        }
+        self.last = Some((topic, now));
         true
     }
 }
 
-/// The line a unit says for an order, by its ODF: attack prefers `ack_attack`, anything
-/// else that speaks uses `ack_move`. `variant` rotates through a list of names.
-pub fn pick_ack(def: &UnitDef, kind: OrderKind, variant: usize) -> Option<&str> {
-    let list = match kind {
-        OrderKind::Attack if !def.sounds.ack_attack.is_empty() => &def.sounds.ack_attack,
-        OrderKind::Move | OrderKind::Attack => &def.sounds.ack_move,
-        _ => return None,
-    };
-    (!list.is_empty()).then(|| list[variant % list.len()].as_str())
-}
-
-/// The line a unit says when selected.
-pub fn pick_select(def: &UnitDef, variant: usize) -> Option<&str> {
-    let list = &def.sounds.select;
-    (!list.is_empty()).then(|| list[variant % list.len()].as_str())
-}
-
 #[derive(Resource, Default)]
 struct VoiceState {
-    limiter: RateLimiter,
-    variant: usize,
+    same_topic: SameTopic,
+    /// When each own unit last took part in a fight (hit or was hit), for the after-combat line.
+    last_combat: HashMap<EntityId, f64>,
 }
 
-/// Adds the select / ack / alert voices and the race hook.
+/// Adds the select / order / alert voices and the race hook.
 pub struct VoicePlugin;
 
 impl Plugin for VoicePlugin {
@@ -202,7 +283,7 @@ fn run_voices(
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
     cfg: Res<VoiceConfig>,
-    selection: Res<Selection>,
+    (selection, resolver): (Res<Selection>, Res<Resolver>),
     mut selected: MessageReader<SelectionChanged>,
     mut orders: MessageReader<OrderIssued>,
     mut sim: MessageReader<SimMsg>,
@@ -237,44 +318,74 @@ fn run_voices(
     };
     let st = &mut *st;
     let db = &content.0;
+    let profile = db.profile();
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     let me: PlayerId = local.and_then(|l| l.0).unwrap_or(link.player());
-    let def_of = |id: EntityId| link.curr().unit(id).or_else(|| link.prev().unit(id)).and_then(|u| db.unit(u.def));
-    let mut say = |st: &mut VoiceState, kind: VoiceKind, name: &str| {
-        if st.limiter.admit(now, kind, &cfg) {
-            out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Voice });
+    let view = link.curr();
+    let def_of = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).and_then(|u| db.unit(u.def));
+    let mine = |id: EntityId| view.unit(id).is_some_and(|u| u.owner == me);
+    let known = |n: &str| resolver.0.event(n).is_some();
+    let has_shipyard = || view.units.iter().any(|u| u.owner == me && db.unit(u.def).is_some_and(|d| d.class.0 == "shipyard"));
+    // Fights first, so a select in the same frame already knows the unit was in combat.
+    let mut hits = Vec::new();
+    for SimMsg(ev) in sim.read() {
+        if let SimEvent::Hit { target, by, .. } = ev {
+            hits.push((*target, *by));
         }
+    }
+    for &(target, by) in &hits {
+        for id in [target, by] {
+            if mine(id) {
+                st.last_combat.insert(id, now);
+            }
+        }
+    }
+    // INTERIM: the enemy count and powers of the unit's combat situation are not tracked yet, so
+    // only the after-combat variant can apply.
+    let mut speak = |st: &mut VoiceState, id: EntityId, line: Line, move_dist_sq: Option<f32>| {
+        let Some(def) = def_of(id) else { return };
+        let combat = Combat { since_combat: st.last_combat.get(&id).map(|t| now - t), ..Combat::default() };
+        let Some(name) = say(profile, def, line, &combat, move_dist_sq, &known) else { return };
+        if let Line::Topic(t) = line
+            && profile == Profile::Sta1Classic
+            && !st.same_topic.admit(now, t)
+        {
+            return;
+        }
+        out.write(PlaySound { name, at: None, bus: Bus::Voice });
     };
 
     if selected.read().count() > 0 {
-        st.variant = st.variant.wrapping_add(1);
         // Only the player's own units speak when selected, not an enemy structure being looked at.
-        let mine = |id: EntityId| link.curr().unit(id).is_some_and(|u| u.owner == me);
-        if let Some(name) = selection.0.iter().copied().filter(|&id| mine(id)).find_map(|id| def_of(id).and_then(|d| pick_select(d, st.variant))) {
-            say(st, VoiceKind::Select, name);
+        if let Some(id) = selection.0.iter().copied().find(|&id| mine(id)) {
+            speak(st, id, Line::Topic(VoiceTopic::Select), None);
         }
     }
     for o in orders.read() {
-        st.variant = st.variant.wrapping_add(1);
-        if let Some(name) = o.units.iter().find_map(|&id| def_of(id).and_then(|d| pick_ack(d, o.kind, st.variant))) {
-            say(st, VoiceKind::Ack, name);
-        }
+        // The first of the ordered units speaks; if it has nothing to say, nobody does.
+        let Some(&id) = o.units.iter().find(|&&id| mine(id)) else { continue };
+        let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard() };
+        let Some(line) = topic_for_order(profile, o.kind, who) else { continue };
+        let dist_sq = o.to.zip(view.unit(id).map(|u| u.pos)).map(|(to, at)| {
+            let (a, b) = (to.to_f32(), at.to_f32());
+            (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+        });
+        speak(st, id, line, dist_sq);
     }
-    for SimMsg(ev) in sim.read() {
-        let SimEvent::Hit { target, by, .. } = ev else { continue };
-        let owner_of = |id: &EntityId| link.curr().unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
-        if owner_of(target) != Some(me) || owner_of(by).is_none_or(|o| o == me) {
+    for (target, by) in hits {
+        let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
+        if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
             continue;
         }
-        let facility = def_of(*target).is_some_and(is_facility);
-        let (kind, name) = if facility { (VoiceKind::BaseAlert, &cfg.names.base_under_attack) } else { (VoiceKind::FleetAlert, &cfg.names.fleet_engaged) };
-        say(st, kind, name);
+        let facility = def_of(target).is_some_and(is_facility);
+        let name = if facility { &cfg.names.base_under_attack } else { &cfg.names.fleet_engaged };
+        out.write(PlaySound { name: name.clone(), at: None, bus: Bus::Voice });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AudioPlugin, Call, CallLog, Mixer, NullAudio, Sound, SoundResolver};
+    use super::super::{AudioPlugin, Call, CallLog, EventInfo, Mixer, NullAudio, Sound, SoundResolver};
     use super::*;
     use bevy::time::TimeUpdateStrategy;
     use std::sync::{Arc, Mutex};
@@ -283,7 +394,8 @@ mod tests {
     use sta_sim::command::LocalRouter;
     use sta_sim::fake::ScriptedSource;
 
-    /// Resolves every name; records the race it was given.
+    /// Resolves every name; records the race it was given. Every name is an event except those
+    /// starting with `Unknown`; the alerts have a 20 s interval, the rest none.
     struct Any(Arc<Mutex<Vec<Option<String>>>>);
     impl SoundResolver for Any {
         fn resolve(&mut self, name: &str) -> Option<Sound> {
@@ -292,20 +404,32 @@ mod tests {
         fn set_race(&mut self, race: Option<&str>) {
             self.0.lock().unwrap().push(race.map(str::to_owned));
         }
+        fn event(&self, name: &str) -> Option<EventInfo> {
+            let id = name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+            let interval = if matches!(name, "BaseUnderAttack" | "EnemyEngaged") { 20.0 } else { 0.0 };
+            (!name.starts_with("Unknown")).then_some(EventInfo { id, voice: true, priority: 1, interval, global: false })
+        }
     }
 
-    fn db() -> ContentDb {
-        let mut cruiser = UnitDef::new("cruiser", "craft");
+    fn known(n: &str) -> bool {
+        !n.starts_with("Unknown")
+    }
+
+    fn voiced(name: &str, keys: &[(VoiceTopic, &str)]) -> UnitDef {
+        let mut d = UnitDef::new(name, "craft");
+        for (t, n) in keys {
+            d.sounds.voice.set(*t, Some((*n).into()));
+        }
+        d
+    }
+
+    fn db(profile: Profile) -> ContentDb {
+        let mut cruiser = voiced("cruiser", &[(VoiceTopic::Select, "CruiserSelect"), (VoiceTopic::Move, "CruiserMove"), (VoiceTopic::Acknowledge, "CruiserAck")]);
         cruiser.race = "federation".into();
         cruiser.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
-        cruiser.sounds.select = vec!["CruiserSelect".into()];
-        cruiser.sounds.ack_move = vec!["CruiserAck".into()];
-        let mut warbird = UnitDef::new("warbird", "craft");
+        let mut warbird = voiced("warbird", &[(VoiceTopic::Select, "WarbirdSelect"), (VoiceTopic::Move, "WarbirdMove"), (VoiceTopic::Attack, "WarbirdAttack")]);
         warbird.race = "romulan".into();
         warbird.movement = cruiser.movement;
-        warbird.sounds.select = vec!["WarbirdSelect1".into(), "WarbirdSelect2".into()];
-        warbird.sounds.ack_move = vec!["WarbirdAck".into()];
-        warbird.sounds.ack_attack = vec!["WarbirdAttack".into()];
         let mut mute = UnitDef::new("mute", "craft");
         mute.movement = cruiser.movement;
         let mut base = UnitDef::new("base", "starbase");
@@ -313,7 +437,7 @@ mod tests {
         // A shared helper unit of another race, as Roots' start loadouts open with.
         let mut pod = UnitDef::new("pod", "starbase");
         pod.race = "borg".into();
-        ContentDb::builder().unit(cruiser).unit(warbird).unit(mute).unit(base).unit(pod).build().unwrap()
+        ContentDb::builder().profile(profile).unit(cruiser).unit(warbird).unit(mute).unit(base).unit(pod).build().unwrap()
     }
 
     const WORLD: &str = r#"{ units: [
@@ -331,7 +455,11 @@ mod tests {
     }
 
     fn rig(timeline: &str) -> Rig {
-        let db = db();
+        rig_as(timeline, Profile::Sta2Classic)
+    }
+
+    fn rig_as(timeline: &str, profile: Profile) -> Rig {
+        let db = db(profile);
         let source = ScriptedSource::from_json5(timeline, &db).unwrap();
         let (null, log) = NullAudio::new();
         let races = Arc::new(Mutex::new(Vec::new()));
@@ -370,7 +498,7 @@ mod tests {
         }
 
         fn order(&mut self, units: &[u32], kind: OrderKind) {
-            self.app.world_mut().write_message(OrderIssued { units: units.iter().map(|&u| EntityId(u)).collect(), kind });
+            self.app.world_mut().write_message(OrderIssued { units: units.iter().map(|&u| EntityId(u)).collect(), kind, to: None });
         }
 
         fn select(&mut self, units: &[u32]) {
@@ -386,70 +514,160 @@ mod tests {
         }
     }
 
+    const ALL_PROFILES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
     #[test]
-    fn ack_is_chosen_per_odf() {
-        let mut r = rig(WORLD);
-        r.order(&[1], OrderKind::Move);
-        assert_eq!(r.frame(), ["CruiserAck"]);
-        r.wait(1.0);
-        r.order(&[2], OrderKind::Move);
-        assert_eq!(r.frame(), ["WarbirdAck"]);
-        r.wait(1.0);
-        // Attack: the def's own attack line, else its move line.
-        r.order(&[2], OrderKind::Attack);
-        assert_eq!(r.frame(), ["WarbirdAttack"]);
-        r.wait(1.0);
-        r.order(&[1], OrderKind::Attack);
-        assert_eq!(r.frame(), ["CruiserAck"]);
-        r.wait(1.0);
-        // The first unit that has something to say speaks; units that say nothing are skipped.
-        r.order(&[3, 2, 1], OrderKind::Move);
-        assert_eq!(r.frame(), ["WarbirdAck"]);
-        r.wait(1.0);
-        // Silent orders and silent units.
-        r.order(&[1], OrderKind::Stop);
-        r.order(&[1], OrderKind::Build);
-        assert!(r.frame().is_empty());
-        r.order(&[3], OrderKind::Move);
-        assert!(r.frame().is_empty());
+    fn order_topics_per_profile() {
+        let ship = Speaker { station: false, has_shipyard: true };
+        let t = |p, k, w| topic_for_order(p, k, w);
+        for p in ALL_PROFILES {
+            // A move says eventMove, never eventAcknowledge; forming up is a move.
+            assert_eq!(t(p, OrderKind::Move, ship), Some(Line::Topic(VoiceTopic::Move)), "{p:?}");
+            assert_eq!(t(p, OrderKind::Formation, ship), Some(Line::Topic(VoiceTopic::Move)));
+            assert_eq!(t(p, OrderKind::Stop, ship), Some(Line::Topic(VoiceTopic::Stop)));
+            assert_eq!(t(p, OrderKind::Attack, ship), Some(Line::Topic(VoiceTopic::Attack)));
+            for k in [OrderKind::Build, OrderKind::Mine, OrderKind::Acknowledge] {
+                assert_eq!(t(p, k, ship), Some(Line::Topic(VoiceTopic::Acknowledge)));
+            }
+            assert_eq!(t(p, OrderKind::Transport, ship), Some(Line::Topic(VoiceTopic::Transport)));
+            assert_eq!(t(p, OrderKind::Transport, Speaker { station: true, ..ship }), None, "ships only");
+            assert_eq!(t(p, OrderKind::Repair, ship), Some(Line::Topic(VoiceTopic::Repair)));
+            assert_eq!(t(p, OrderKind::Repair, Speaker::default()), Some(Line::Computer(CANNOT_REPAIR)));
+            assert_eq!(t(p, OrderKind::Alert(AlertState::Red), ship), Some(Line::Topic(VoiceTopic::RedAlert)));
+            assert_eq!(t(p, OrderKind::Alert(AlertState::Green), ship), Some(Line::Topic(VoiceTopic::GreenAlert)));
+            assert_eq!(t(p, OrderKind::Decommission, ship), Some(Line::Computer(SHIP_DECOMMISSION)));
+            assert_eq!(t(p, OrderKind::Decommission, Speaker { station: true, ..ship }), Some(Line::Computer(STATION_DECOMMISSION)));
+        }
+        // Roots sends the super-repair order down the repair path; the others acknowledge it.
+        assert_eq!(t(Profile::Fo4, OrderKind::PriorityRepair, Speaker::default()), Some(Line::Computer(CANNOT_REPAIR)));
+        assert_eq!(t(Profile::FleetOps4, OrderKind::PriorityRepair, ship), Some(Line::Topic(VoiceTopic::Acknowledge)));
     }
 
     #[test]
-    fn select_uses_the_def_and_rotates_variants() {
+    fn absent_unknown_and_known_slots_per_profile() {
+        let d = voiced("d", &[(VoiceTopic::Select, "Sel"), (VoiceTopic::Stop, "UnknownStop"), (VoiceTopic::RepairTargetShip, "Rts"), (VoiceTopic::SelectCombat, "UnknownCombat"), (VoiceTopic::SelectEasyCombat, "Easy")]);
+        let s = |p, t| slot(p, &d, t, &known);
+        for p in ALL_PROFILES {
+            assert_eq!(s(p, VoiceTopic::Select), Slot::Event("Sel".into()));
+            assert_eq!(s(p, VoiceTopic::Stop), Slot::Silent, "an unknown name is the empty first event: {p:?}");
+        }
+        // Armada I does not read the repair-target keys; nor does any non-FO engine read the variants.
+        assert_eq!(s(Profile::Sta1Classic, VoiceTopic::RepairTargetShip), Slot::Absent);
+        assert_eq!(s(Profile::Sta2Classic, VoiceTopic::RepairTargetShip), Slot::Event("Rts".into()));
+        assert_eq!(s(Profile::Sta2Classic, VoiceTopic::SelectEasyCombat), Slot::Absent);
+        // An absent stock key: absent (alert fallback works) except under the 3.x hook.
+        for p in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(s(p, VoiceTopic::RedAlert), Slot::Absent, "{p:?}");
+        }
+        assert_eq!(s(Profile::Fo3, VoiceTopic::RedAlert), Slot::Silent);
+        // Combat variants: an unknown name says the stock topic's event in every FO hook; an
+        // absent one is silent under 4.x and falls back to the stock topic under 3.x.
+        for p in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(s(p, VoiceTopic::SelectCombat), Slot::Event("Sel".into()), "{p:?}");
+            assert_eq!(s(p, VoiceTopic::SelectEasyCombat), Slot::Event("Easy".into()));
+        }
+        assert_eq!(s(Profile::Fo4, VoiceTopic::SelectHardCombat), Slot::Absent);
+        assert_eq!(s(Profile::FleetOps4, VoiceTopic::SelectHardCombat), Slot::Absent);
+        assert_eq!(s(Profile::Fo3, VoiceTopic::SelectHardCombat), Slot::Event("Sel".into()));
+    }
+
+    #[test]
+    fn alert_fallback_and_attack_without_fallback() {
+        let d = voiced("d", &[(VoiceTopic::Acknowledge, "Ack"), (VoiceTopic::YellowAlert, "Yellow")]);
+        let c = Combat::default();
+        let say = |p, l| say(p, &d, l, &c, None, &known);
+        for p in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(say(p, Line::Topic(VoiceTopic::RedAlert)).as_deref(), Some(COMPUTER_RED_ALERT), "{p:?}");
+            assert_eq!(say(p, Line::Topic(VoiceTopic::YellowAlert)).as_deref(), Some("Yellow"));
+        }
+        assert_eq!(say(Profile::Fo3, Line::Topic(VoiceTopic::RedAlert)), None, "3.x: no advisor fallback");
+        for p in ALL_PROFILES {
+            assert_eq!(say(p, Line::Topic(VoiceTopic::Attack)), None, "no eventAttack: silent, not the acknowledge line");
+            assert_eq!(say(p, Line::Topic(VoiceTopic::Move)), None, "no eventMove: silent, not the acknowledge line");
+        }
+    }
+
+    #[test]
+    fn fo_combat_variant_thresholds() {
+        let at = |enemy: f32| Combat { enemies: 1, enemy_power: enemy, friendly_power: 50.0, since_combat: Some(0.0) };
+        // Friendly 50 plus attackPower 50: ratio = enemy / 100.
+        let sel = |c: &Combat| fo_variant(VoiceTopic::Select, c, 50.0, None);
+        assert_eq!(sel(&at(59.0)), VoiceTopic::SelectEasyCombat);
+        assert_eq!(sel(&at(60.0)), VoiceTopic::SelectCombat);
+        assert_eq!(sel(&at(150.0)), VoiceTopic::SelectCombat);
+        assert_eq!(sel(&at(151.0)), VoiceTopic::SelectHardCombat);
+        let calm = |s| Combat { since_combat: Some(s), ..Combat::default() };
+        assert_eq!(sel(&calm(59.0)), VoiceTopic::SelectAfterCombat);
+        assert_eq!(sel(&calm(61.0)), VoiceTopic::Select);
+        assert_eq!(sel(&Combat::default()), VoiceTopic::Select);
+        // Flee: more than 500 units, and only with enemies around.
+        let mv = |c: &Combat, d: f32| fo_variant(VoiceTopic::Move, c, 0.0, Some(d * d));
+        assert_eq!(mv(&at(1.0), 501.0), VoiceTopic::MoveFleeCombat);
+        assert_eq!(mv(&at(1.0), 499.0), VoiceTopic::Move);
+        assert_eq!(mv(&calm(1.0), 501.0), VoiceTopic::Move);
+        assert_eq!(fo_variant(VoiceTopic::Repair, &at(1.0), 0.0, None), VoiceTopic::RepairCombat);
+        assert_eq!(fo_variant(VoiceTopic::Repair, &calm(1.0), 0.0, None), VoiceTopic::Repair);
+        // Only the FO profiles choose variants.
+        let d = voiced("d", &[(VoiceTopic::Select, "Sel"), (VoiceTopic::SelectAfterCombat, "After")]);
+        assert_eq!(say(Profile::Fo4, &d, Line::Topic(VoiceTopic::Select), &calm(1.0), None, &known).as_deref(), Some("After"));
+        assert_eq!(say(Profile::Sta2Classic, &d, Line::Topic(VoiceTopic::Select), &calm(1.0), None, &known).as_deref(), Some("Sel"));
+    }
+
+    #[test]
+    fn armada_one_suppresses_the_same_topic_for_a_second() {
+        let mut s = SameTopic::default();
+        assert!(s.admit(0.0, VoiceTopic::Move));
+        assert!(!s.admit(0.999, VoiceTopic::Move));
+        assert!(s.admit(0.5, VoiceTopic::Stop), "another topic is said");
+        assert!(s.admit(1.6, VoiceTopic::Stop));
+        let mut r = rig_as(WORLD, Profile::Sta1Classic);
+        r.order(&[1], OrderKind::Move);
+        assert_eq!(r.frame(), ["CruiserMove"]);
+        r.order(&[1], OrderKind::Move);
+        assert!(r.frame().is_empty(), "the same topic within a second");
+        r.wait(1.0);
+        r.order(&[1], OrderKind::Move);
+        assert_eq!(r.frame(), ["CruiserMove"]);
+        // Armada II has no such rule.
+        let mut r = rig(WORLD);
+        r.order(&[1], OrderKind::Move);
+        r.frame();
+        r.order(&[1], OrderKind::Move);
+        assert_eq!(r.frame(), ["CruiserMove"]);
+    }
+
+    #[test]
+    fn orders_say_their_topic_and_the_first_unit_alone_speaks() {
+        let mut r = rig(WORLD);
+        r.order(&[1], OrderKind::Move);
+        assert_eq!(r.frame(), ["CruiserMove"], "eventMove, not eventAcknowledge");
+        r.order(&[1], OrderKind::Build);
+        assert_eq!(r.frame(), ["CruiserAck"]);
+        r.order(&[2], OrderKind::Attack);
+        assert_eq!(r.frame(), ["WarbirdAttack"]);
+        r.order(&[1], OrderKind::Attack);
+        assert!(r.frame().is_empty(), "no eventAttack: silent");
+        // The first unit speaks; a first unit without a line silences the order.
+        r.order(&[3, 2, 1], OrderKind::Move);
+        assert!(r.frame().is_empty(), "no fall-through to the next unit");
+        r.order(&[2, 1], OrderKind::Move);
+        assert_eq!(r.frame(), ["WarbirdMove"]);
+        r.order(&[1], OrderKind::Stop);
+        assert!(r.frame().is_empty(), "no eventStop key");
+        // An alert without its key: the advisor line.
+        r.order(&[1], OrderKind::Alert(AlertState::Red));
+        assert_eq!(r.frame(), [COMPUTER_RED_ALERT]);
+    }
+
+    #[test]
+    fn select_speaks_for_the_first_own_unit_only() {
         let mut r = rig(WORLD);
         r.select(&[1]);
         assert_eq!(r.frame(), ["CruiserSelect"]);
-        r.wait(0.5);
         r.select(&[3, 2]);
-        let first = r.frame();
-        assert_eq!(first.len(), 1);
-        assert!(first[0].starts_with("WarbirdSelect"));
-        r.wait(0.5);
-        r.select(&[2]);
-        let second = r.frame();
-        assert_ne!(first, second, "the variant rotated");
-    }
-
-    #[test]
-    fn acks_are_rate_limited() {
-        let mut r = rig(WORLD);
-        r.order(&[1], OrderKind::Move);
-        assert_eq!(r.frame().len(), 1);
-        // Ten more orders within a second (0.1 s frames) make one more ack once the gap (0.8 s) has passed.
-        let mut heard = 0;
-        for _ in 0..7 {
-            r.order(&[1], OrderKind::Move);
-            heard += r.frame().len();
-        }
-        assert_eq!(heard, 0, "inside the ack gap");
-        r.order(&[1], OrderKind::Move);
-        assert_eq!(r.frame().len(), 1, "after the gap");
-        // A select right after an ack is held back by the shared gap only briefly.
-        r.select(&[1]);
-        assert!(r.frame().is_empty(), "any-voice gap");
-        r.wait(0.3);
-        r.select(&[1]);
-        assert_eq!(r.frame().len(), 1);
+        assert!(r.frame().is_empty(), "the first selected unit has no line: nobody speaks");
+        r.select(&[9, 2]);
+        assert_eq!(r.frame(), ["WarbirdSelect"], "an enemy in the selection does not speak");
     }
 
     /// Event voices are dropped, not queued, while a script's message or music plays.
@@ -467,7 +685,7 @@ mod tests {
         r.wait(1.0);
         assert!(r.frame().is_empty(), "the dropped order is not queued for afterwards");
         r.order(&[1], OrderKind::Move);
-        assert_eq!(r.frame(), ["CruiserAck"]);
+        assert_eq!(r.frame(), ["CruiserMove"]);
     }
 
     #[test]
@@ -510,23 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn limiter_gaps() {
-        let cfg = VoiceConfig::default();
-        let mut l = RateLimiter::default();
-        assert!(l.admit(0.0, VoiceKind::Ack, &cfg));
-        assert!(!l.admit(0.5, VoiceKind::Ack, &cfg));
-        assert!(!l.admit(0.1, VoiceKind::Select, &cfg), "any-voice gap");
-        assert!(l.admit(0.3, VoiceKind::Select, &cfg));
-        assert!(l.admit(0.9, VoiceKind::Ack, &cfg));
-        // Alerts are on their own clock, and long.
-        assert!(l.admit(1.0, VoiceKind::BaseAlert, &cfg));
-        assert!(l.admit(1.0, VoiceKind::FleetAlert, &cfg));
-        assert!(!l.admit(15.0, VoiceKind::BaseAlert, &cfg));
-        assert!(l.admit(21.5, VoiceKind::BaseAlert, &cfg));
-    }
-
-    #[test]
-    fn under_attack_alerts_by_kind_and_cooldown() {
+    fn under_attack_alerts_by_kind_and_trigger_interval() {
         let tl = r#"{ units: [
             { id: 1, def: "cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
             { id: 4, def: "base", owner: 0, rails: [{ at: 0, pos: { x: 30, y: 0, z: 0 } }] },
@@ -543,7 +745,8 @@ mod tests {
         for _ in 0..40 {
             all.extend(r.frame());
         }
-        assert_eq!(all, ["BaseUnderAttack"], "the first simultaneous alert plays; the other is discarded and never queued; repeated hits stay rate limited");
+        // Each alert once: the second waits for the first (priority 1), the repeat is inside its interval.
+        assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"]);
     }
 
     #[test]

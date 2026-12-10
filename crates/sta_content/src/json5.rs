@@ -205,7 +205,7 @@ mod tests {
                     .map(|h| (h.weapon.key, h.arc))
                     .collect::<Vec<_>>()
             );
-            assert_eq!(a.sounds.ack_attack, b.sounds.ack_attack);
+            assert_eq!(a.sounds.voice, b.sounds.voice);
         }
     }
 
@@ -263,7 +263,7 @@ mod tests {
         let s = db.unit(db.key("ship").unwrap()).unwrap();
         assert_eq!(s.hardpoints[0].node, "hp01");
         assert_eq!(s.hull, Fixed::from_int(100));
-        assert_eq!(s.sounds.ack_attack, ["Atk"]);
+        assert_eq!(s.sounds.voice.get(crate::VoiceTopic::Attack), Some("Atk"));
         let g = db.weapon(db.key("gun").unwrap()).unwrap();
         assert_eq!(g.refire, sta_core::seconds_to_ticks(2.0));
         assert_eq!(g.shot_speed, Fixed::from_int(300));
@@ -301,7 +301,7 @@ mod tests {
         );
         assert!(!mines("plain"));
         let ship = db.unit(db.key("ship").unwrap()).unwrap();
-        assert_eq!(ship.sounds.ack_attack, ["Atk"]);
+        assert_eq!(ship.sounds.voice.get(crate::VoiceTopic::Attack), Some("Atk"));
         let cos = |x: f64| Fixed::from_f64(x.cos());
         assert_eq!(
             ship.hardpoints[0].arc.expect("slot 1's own arc").min_dot,

@@ -12,6 +12,7 @@
 // The API is for AUD-02..05 and tests; the binary does not use all of it yet.
 #![allow(dead_code, unused_imports)]
 
+mod event_gate;
 mod mixer;
 mod music;
 mod null;
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bevy::time::Real;
 
+pub use event_gate::{Admit, EventGate, EventInfo};
 pub use mixer::{AudioBackend, KiraAudio, MixBus, Mixer, Sound, StreamFault, Volumes};
 pub use resilient::{Policy, Resilient};
 pub use music::{Context as MusicContext, MusicConfig, MusicPlugin};
@@ -49,6 +51,12 @@ pub trait SoundResolver: Send + Sync {
 
     /// The race last given to [`SoundResolver::set_race`].
     fn race(&self) -> Option<String> {
+        None
+    }
+
+    /// The events table entry named exactly `name`; `None` for a name the table does not have
+    /// (or a resolver without tables).
+    fn event(&self, _name: &str) -> Option<EventInfo> {
         None
     }
 }
@@ -104,15 +112,16 @@ pub struct BankResolver {
     bank: sta_assets::audio::SoundBank,
     /// Race tag for event names (`federation`, `klingon`, ...); `None` takes any.
     pub race: Option<String>,
-    /// Rotates through an event's sounds, one step per resolve.
-    variant: usize,
+    /// Rolls the random pick among an event's sounds for the race (the engine picks at random).
+    /// Voices are client-side, so a fixed seed and no sync with the sim are fine.
+    rng: u64,
     warned: HashSet<String>,
 }
 
 impl BankResolver {
     pub fn new(vfs: sta_vfs::Vfs) -> Self {
         let bank = sta_assets::audio::SoundBank::load(&vfs);
-        Self { vfs, bank, race: None, variant: 0, warned: HashSet::new() }
+        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new() }
     }
 
     /// The UI sound names this install's `RTS_CFG.h` gives, limited to files it has (AUD-05/06).
@@ -142,9 +151,19 @@ impl SoundResolver for BankResolver {
         self.race.clone()
     }
 
+    fn event(&self, name: &str) -> Option<EventInfo> {
+        let id = self.bank.events.id(name.trim())?;
+        let e = self.bank.events.by_id(id)?;
+        Some(EventInfo { id, voice: e.voice, priority: e.priority(), interval: e.trigger_interval(), global: e.global })
+    }
+
     fn resolve(&mut self, name: &str) -> Option<Sound> {
-        self.variant = self.variant.wrapping_add(1);
-        match self.bank.audio(&self.vfs, name, self.race.as_deref(), self.variant) {
+        // xorshift64
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        let roll = (self.rng >> 32) as usize;
+        match self.bank.audio(&self.vfs, name, self.race.as_deref(), roll) {
             Some(a) => Some(Sound { name: name.to_owned(), sample_rate: a.sample_rate, frames: a.frames.clone() }),
             None => {
                 if self.warned.insert(name.to_owned()) {
@@ -215,6 +234,7 @@ impl Plugin for AudioPlugin {
             .add_message::<FadeScriptSound>()
             .add_message::<SoundStarted>()
             .init_resource::<ReportsSoundLengths>()
+            .init_resource::<VoiceGate>()
             .init_resource::<Volumes>()
             .init_resource::<SoundMute>()
             .insert_resource(Resolver(Box::new(StubResolver::default())))
@@ -297,23 +317,64 @@ fn sync_listener(cam: Query<&GlobalTransform, crate::map::MainCamera>, mut mixer
     }
 }
 
-fn play_sounds(mut msgs: MessageReader<PlaySound>, mut mixer: NonSendMut<Mixer>, mut resolver: ResMut<Resolver>, tones: Res<AudioTestTones>, time: Option<Res<Time<Real>>>, mut started: MessageWriter<SoundStarted>) {
-    mixer.backend.advance(time.map_or(0.0, |t| t.delta_secs_f64()));
-    for m in msgs.read() {
-        // Admission belongs here so advisor, mission and unit lines share the
-        // same voice bus. A rejected line is consumed, never queued or decoded.
-        if m.bus == Bus::Voice && mixer.backend.bus_busy(Bus::Voice) {
-            started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds: None, script_id: None });
-            continue;
-        }
+/// The event audio rules of the voice bus ([`EventGate`]).
+#[derive(Resource, Default)]
+pub struct VoiceGate(pub EventGate);
+
+#[allow(clippy::too_many_arguments)]
+fn play_sounds(
+    mut msgs: MessageReader<PlaySound>,
+    mut mixer: NonSendMut<Mixer>,
+    mut resolver: ResMut<Resolver>,
+    tones: Res<AudioTestTones>,
+    time: Option<Res<Time<Real>>>,
+    mut gate: ResMut<VoiceGate>,
+    mut started: MessageWriter<SoundStarted>,
+) {
+    mixer.backend.advance(time.as_ref().map_or(0.0, |t| t.delta_secs_f64()));
+    let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
+    let tones = tones.0;
+    let start = |name: &str, bus: Bus, at: Option<[f32; 3]>, mixer: &mut Mixer, resolver: &mut Resolver, started: &mut MessageWriter<SoundStarted>| {
         let mut seconds = None;
-        if let Some(sound) = tones.0.then(|| builtin(&m.name)).flatten().or_else(|| resolver.0.resolve(&m.name)) {
+        if let Some(sound) = tones.then(|| builtin(name)).flatten().or_else(|| resolver.0.resolve(name)) {
             if sound.sample_rate > 0 {
                 seconds = Some(sound.frames.len() as f32 / sound.sample_rate as f32);
             }
-            mixer.backend.play(&sound, m.bus, m.at.map(|p| p.to_f32()));
+            mixer.backend.play(&sound, bus, at);
         }
-        started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds, script_id: None });
+        started.write(SoundStarted { name: name.to_owned(), bus, seconds, script_id: None });
+        seconds
+    };
+    // Admission belongs here so advisor, mission and unit lines share the same voice bus. An
+    // event's line follows the event audio rules; a file named directly is dropped (never
+    // queued or decoded) while a voice line plays.
+    let mut events = Vec::new();
+    for m in msgs.read() {
+        if m.bus == Bus::Voice {
+            if let Some(info) = resolver.0.event(&m.name) {
+                if gate.0.trigger(now, &info) {
+                    events.push((m.name.clone(), info));
+                }
+                continue;
+            }
+            if mixer.backend.bus_busy(Bus::Voice) {
+                started.write(SoundStarted { name: m.name.clone(), bus: m.bus, seconds: None, script_id: None });
+                continue;
+            }
+        }
+        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), &mut mixer, &mut resolver, &mut started);
+    }
+    let busy = mixer.backend.bus_busy(Bus::Voice);
+    for admit in gate.0.frame(now, busy, events) {
+        match admit {
+            Admit::Voice(name) => {
+                start(&name, Bus::Voice, None, &mut mixer, &mut resolver, &mut started);
+            }
+            Admit::Effect(name) => {
+                let secs = start(&name, Bus::Voice, None, &mut mixer, &mut resolver, &mut started);
+                gate.0.effect_started(now, secs);
+            }
+        }
     }
 }
 
@@ -347,8 +408,11 @@ fn fade_script_sounds(mut msgs: MessageReader<FadeScriptSound>, mut mixer: NonSe
 }
 
 /// A mission's `Media:stopSounds()`: what plays on the bus stops (not queued, not decoded).
-fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>) {
+fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>, mut gate: ResMut<VoiceGate>) {
     for m in msgs.read() {
+        if m.bus == Bus::Voice {
+            gate.0.clear();
+        }
         mixer.backend.stop_bus(m.bus);
     }
 }
@@ -543,7 +607,7 @@ mod tests {
         let (index, _) = sta_content::OdfIndex::build(&mod_vfs);
         let (db, _) = sta_content::ContentDb::load(&mod_vfs, &index).unwrap();
         let (races, _) = sta_content::Races::load(&mod_vfs, &index);
-        let names = |d: &sta_content::UnitDef| d.sounds.select.iter().chain(&d.sounds.ack_move).chain(&d.sounds.ack_attack).cloned().collect::<Vec<_>>();
+        let names = |d: &sta_content::UnitDef| d.sounds.voice.names().map(str::to_owned).collect::<Vec<_>>();
         // How many of a race's voice references play through `r`.
         let count = |r: &mut dyn SoundResolver, race: &str| {
             r.set_race(Some(race));
@@ -595,7 +659,11 @@ mod tests {
         let mut r = BankResolver::new(vfs);
         let s = r.resolve("PING.WAV").expect("file by name");
         assert_eq!((s.sample_rate, s.frames.len()), (8000, 4));
-        assert_eq!(r.resolve("chirp").map(|s| s.frames.len()), Some(4), "event by name");
+        assert!(r.resolve("Chirp").is_none(), "a table event has nothing for no race");
+        r.set_race(Some("borg"));
+        assert_eq!(r.resolve("Chirp").map(|s| s.frames.len()), Some(4), "event by name");
+        assert!(r.resolve("chirp").is_none(), "event names are case-sensitive");
+        assert_eq!(r.event("Chirp").map(|e| (e.id, e.voice, e.priority, e.interval)), Some((0, true, 0, 1.0)), "the engine defaults");
         assert!(r.resolve("nope.wav").is_none());
 
         let (null, log) = NullAudio::new();

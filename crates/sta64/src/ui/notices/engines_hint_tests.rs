@@ -60,7 +60,7 @@ fn app(profile: Option<UiProfile>) -> App {
 }
 
 fn order(app: &mut App, kind: OrderKind, units: &[u32]) {
-    app.world_mut().write_message(OrderIssued { units: ids(units), kind });
+    app.world_mut().write_message(OrderIssued { units: ids(units), kind, to: None });
 }
 
 fn run(app: &mut App) -> Vec<Notice> {
