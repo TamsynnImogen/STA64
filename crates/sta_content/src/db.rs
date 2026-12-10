@@ -1929,9 +1929,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             crate::A2Effect::HoldingBeam { delay, interval, party } => {
                 special.int("delay", delay).int("interval", interval).fixed("party", party);
             }
-            crate::A2Effect::DeathChant { fire, repair, turn, damage, speed, hit } => {
-                special.fixed("fire", fire).fixed("repair", repair).fixed("turn", turn)
-                    .fixed("damage", damage).fixed("speed", speed).fixed("hit", hit);
+            crate::A2Effect::DeathChant { fire, repair, damage, speed } => {
+                special.fixed("fire", fire).fixed("repair", repair)
+                    .fixed("damage", damage).fixed("speed", speed);
             }
             crate::A2Effect::MicroDrain { system, per_second } => {
                 special.int("system", system).fixed("per_second", per_second);
@@ -1956,8 +1956,8 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             _ => {}
         }
         match &w.federation {
-            Some(crate::def::FederationWeaponDef::Gate { portal }) => {
-                special.text("wormhole", portal);
+            Some(crate::def::FederationWeaponDef::Gate { portal, drain }) => {
+                special.text("wormhole", portal).fixed("drain", *drain);
             }
             Some(crate::def::FederationWeaponDef::Integrate { combined, parts }) => {
                 special.text("combined", combined).text("first", &parts[0]).text("second", &parts[1]);

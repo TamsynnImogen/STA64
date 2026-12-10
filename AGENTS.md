@@ -126,6 +126,9 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   changed locally before pushing (see "Builds"), whatever CI will run.
 - Rebase on `origin/main` before asking for review. Regenerate `Cargo.lock`
   (`cargo update -w`), never hand-merge it.
+- A PR that removes or changes existing behaviour (not a pure addition)
+  appends its rows to [docs/BEHAVIOUR_CHANGES.md](docs/BEHAVIOUR_CHANGES.md)
+  and carries the same table in its PR body.
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
 

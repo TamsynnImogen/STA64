@@ -594,11 +594,12 @@ impl Sim {
             if let Some((impulse, warp)) = cap {
                 (u.stats.max_speed, u.stats.warp_speed) = (impulse, warp);
             }
-            if let Some(sta_content::A2Effect::DeathChant { turn, speed, .. }) =
+            // The chant changes no turn rate in any game (`TurnModifier` has no effect, read from the
+            // executable, static).
+            if let Some(sta_content::A2Effect::DeathChant { speed, .. }) =
                 db.and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {
                 u.stats.max_speed = (own.0 * speed).min(cap.map_or(Fixed::from_bits(i64::MAX), |v| v.0));
-                u.stats.turn_omega = own.2 * turn;
             }
             if let Some(db) = db {
                 let boost = self.specials.stock_boost(db, u.id, self.clock);

@@ -29,9 +29,12 @@
 //!   build time x `DECONSTRUCT_PERCENT_TIME`. The AI build handicap on that time is not applied.
 //!
 //! Not done: `destroyedBiomatterCost`, `recycler`
-//! / `recycleExchangeRate`, `eventDecommission` and the deconstruction effect, Roots' rule
+//! / `recycleExchangeRate`, the deconstruction effect, Roots' rule
 //! against decommissioning a ship being boarded, between-pulse boarding state, the Borg
 //! holding beam, and the shared yard queue.
+//!
+//! Never done: `eventDecommission`. No game reads it; a decommission order always says the
+//! fixed ship or station decommission line (read from the executable, static).
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};

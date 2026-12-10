@@ -275,8 +275,12 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     }
     d.crew = r.fixed("crewCost");
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
-    d.facility = r.flag("facility");
-    d.has_crew = r.flag("has_crew");
+    // Command-palette relay flags: Armada I reads none of them (read from the executable, static),
+    // so they stay absent there and recrew follows the class alone.
+    if profile != crate::Profile::Sta1Classic {
+        d.facility = r.flag("facility");
+        d.has_crew = r.flag("has_crew");
+    }
     // Planets carry their own typed `planet_crew_gain` and ignore this key here.
     if !matches!(d.class.0.as_str(), "planet" | "planet_obj" | "moon") {
         d.crew_gain = r.fixed("maxCrewGain").min(Fixed::from_int(1_000_000_000));
@@ -677,6 +681,16 @@ maxRotationSpeed = 0.5
         assert_eq!(two.movement.max_speed, Fixed::from_int(160));
         assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
         assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
+    }
+
+    #[test]
+    fn armada_one_ignores_the_command_palette_relay_flags() {
+        let station = odf("classLabel = \"starbase\"\nfacility = 0\nhas_crew = 0\n");
+        let read = |profile| unit_def_for_profile("base", &station, None, profile, &mut Vec::new());
+        let one = read(crate::Profile::Sta1Classic);
+        assert_eq!((one.facility, one.has_crew), (None, None));
+        let two = read(crate::Profile::Sta2Classic);
+        assert_eq!((two.facility, two.has_crew), (Some(false), Some(false)));
     }
 
     #[test]

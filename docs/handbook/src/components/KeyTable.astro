@@ -12,8 +12,17 @@ const rows = (await getCollection(collection)).map((e) => e.data);
 rows.sort((a, b) => a.key.localeCompare(b.key));
 const id = `kt-${collection}`;
 
-// Game cell: 1 the key exists there, 4 Fleet Operations 4.0 only, ? unsure.
-const mark = (v: string) => (v === '1' ? 'yes' : v === '4' ? '4.0' : v === '?' ? '?' : '');
+// Game cell: 1 the key exists there, 4 Fleet Operations 4.0 only, ? unsure,
+// x no effect in that game (STA64 ignores it there on purpose).
+const mark = (v: string) => (v === '1' ? 'yes' : v === '4' ? '4.0' : v === '?' ? '?' : v === 'x' ? 'no effect' : '');
+const IGNORED_TITLE = 'No effect in the original game; STA64 ignores it there on purpose';
+// The Fleet Operations builds a key is ignored in when not all of them are (FO cell not x).
+const foBuilds = (r: (typeof rows)[number]) =>
+  r.fo === 'x' ? [] : r.ignored.split(';').filter((g) => ['FO3', 'FO4', 'Roots'].includes(g));
+const foMark = (r: (typeof rows)[number]) => {
+  const some = foBuilds(r);
+  return some.length ? `${mark(r.fo)}${mark(r.fo) ? '; ' : ''}no effect in ${some.join(', ')}` : mark(r.fo);
+};
 const games = (r: (typeof rows)[number]) =>
   [r.a1, r.a2, r.fo, r.ext].map((v, i) => (v !== '0' ? ['a1', 'a2', 'fo', 'ext'][i] : '')).filter(Boolean).join(' ');
 ---
@@ -31,6 +40,7 @@ const games = (r: (typeof rows)[number]) =>
         <option value="supported">supported</option>
         <option value="partial">partial</option>
         <option value="notyet">not yet (parsed or not read)</option>
+        <option value="ignored">ignored on purpose (no effect in a game)</option>
       </select>
     </label>
     <label>
@@ -56,12 +66,13 @@ const games = (r: (typeof rows)[number]) =>
         <tr
           data-text={`${r.key} ${r.purpose}`.toLowerCase()}
           data-status={r.sta64}
+          data-ignored={r.ignored ? '1' : undefined}
           data-games={games(r)}
         >
           <td><code>{r.key}</code></td>
-          <td>{mark(r.a1)}</td>
-          <td>{mark(r.a2)}</td>
-          <td>{mark(r.fo)}</td>
+          <td class={r.a1 === 'x' ? 'ignored' : undefined} title={r.a1 === 'x' ? IGNORED_TITLE : undefined}>{mark(r.a1)}</td>
+          <td class={r.a2 === 'x' ? 'ignored' : undefined} title={r.a2 === 'x' ? IGNORED_TITLE : undefined}>{mark(r.a2)}</td>
+          <td class={r.fo === 'x' || foBuilds(r).length ? 'ignored' : undefined} title={r.fo === 'x' || foBuilds(r).length ? IGNORED_TITLE : undefined}>{foMark(r)}</td>
           <td>{mark(r.ext)}</td>
           <td>{r.kind}</td>
           <td title={r.note || undefined} class={`st-${r.sta64}`}>{r.sta64}</td>
@@ -79,8 +90,9 @@ const games = (r: (typeof rows)[number]) =>
     const game = root.querySelector<HTMLSelectElement>('[data-game]')!;
     const rows = [...root.querySelectorAll<HTMLElement>('tbody tr')];
     const count = root.querySelector('[data-count]')!;
-    const statusOk = (s: string, want: string) =>
+    const statusOk = (s: string, ignored: boolean, want: string) =>
       want === 'all' ||
+      (want === 'ignored' && ignored) ||
       (want === 'supported' && s === 'yes') ||
       (want === 'partial' && s === 'partial') ||
       (want === 'notyet' && (s === 'parsed' || s === 'no'));
@@ -90,7 +102,7 @@ const games = (r: (typeof rows)[number]) =>
       for (const r of rows) {
         const show =
           (!q || (r.dataset.text ?? '').includes(q)) &&
-          statusOk(r.dataset.status ?? '', status.value) &&
+          statusOk(r.dataset.status ?? '', r.dataset.ignored === '1', status.value) &&
           (game.value === 'all' || (r.dataset.games ?? '').split(' ').includes(game.value));
         r.hidden = !show;
         if (show) n++;
@@ -132,4 +144,5 @@ const games = (r: (typeof rows)[number]) =>
   .st-yes { color: var(--sl-color-green-high); }
   .st-partial, .st-parsed { color: var(--sl-color-orange-high); }
   .st-no { color: var(--sl-color-gray-3); }
+  td.ignored { color: var(--sl-color-gray-3); font-style: italic; }
 </style>

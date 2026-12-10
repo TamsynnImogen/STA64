@@ -61,9 +61,15 @@ fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
 }
 
 fn world(profile: Profile) -> Sim {
+    world_with_gate(profile, Fixed::ZERO, 60)
+}
+
+fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
+    gate.a2_special.as_mut().unwrap().duration = duration;
     gate.federation = Some(FederationWeaponDef::Gate {
         portal: "portal".into(),
+        drain,
     });
     let mut fuse = special(
         "fuse",
@@ -218,6 +224,26 @@ fn transwarp_gate_traversal_cancel_and_snapshot() {
     );
     assert!(sim.units.get(pairs[0].0).is_none());
     assert!(sim.units.get(pairs[0].1).is_none());
+}
+
+#[test]
+fn an_armada_two_gate_stays_open_until_its_drain_empties_the_special_energy() {
+    // `lifetime` has no effect in Armada II: the gate has no time limit and closes when the pool
+    // cannot pay `drainRate` (100 a second here, from a full pool of 200).
+    let mut sim = world_with_gate(Profile::Sta2Classic, fixed(100), sta_core::Tick::MAX);
+    let source = spawn(&mut sim, "source", 0, 0);
+    sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2);
+    for _ in 0..TICK_HZ {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "open after one second");
+    let pool = sim.specials.energy_of(source).unwrap();
+    assert!(pool < fixed(110) && pool > fixed(90), "{pool:?}");
+    for _ in 0..2 * TICK_HZ {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "closed once the pool ran short");
 }
 
 #[test]
