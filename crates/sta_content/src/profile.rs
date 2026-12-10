@@ -198,6 +198,11 @@ impl Profile {
                     warp_gates: true,
                     weapon_damage_controls: true,
                     point_defense_cycles: true,
+                    // The stock point-defence laser's energy toggle: FO 4 off Roots runs the
+                    // stock routine (the hook only moves the object's allocation; read from the
+                    // executable and the hook, static). The FO data's own ordnance-defence class
+                    // has its own path in `sta_sim` (`combat::pd`), under this profile only.
+                    // Roots changes the laser's code (shot delay obeyed; `pd_debt_timer`).
                     pd_energy: true,
                     pd_debt_timer: roots,
                     turrets: true,
@@ -285,8 +290,10 @@ impl Profile {
             //   applies those two rules to the stock classes only (not implemented yet).
             // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
             //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
-            //   stays off: the 3.x data's PD weapons are the hook's own class, whose code is
-            //   not read.
+            //   stays off (not implemented yet): the stock laser's routine is unchanged, but
+            //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
+            //   which `sta_sim` would then run through the stock toggle; its own path is for
+            //   FO 4 only.
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,
@@ -344,7 +351,7 @@ impl Profile {
             // A1: its own class labels, health model, officers and destruction sequence.
             // `warp_routing` is ignored on purpose: Armada I has no warp-suppression fields (no
             // such keys or code; read from the executable, static). The other stock A2 rules are
-            // not compared with Armada I's executable yet, so they stay off (not implemented);
+            // not compared with Armada I's executable yet, so they stay off (not compared yet);
             // its beams land at the end of their life and its coast is its own rule, both by
             // profile.
             Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, ..off },

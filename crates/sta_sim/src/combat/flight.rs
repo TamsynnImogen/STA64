@@ -95,8 +95,11 @@ pub fn flies(profile: Profile, features: &Features, w: &WeaponDef) -> bool {
     life_ticks(profile, features, w).is_some()
 }
 
+/// Profiles whose engine flies a torpedo by the stock missile routine: both games and the FO
+/// engines, which keep it unpatched (read from the executable and the hook, static). They take
+/// the stock default life, the 3D launch and flight, and drop a target that turns hidden.
 pub(super) fn stock(profile: Profile) -> bool {
-    matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic)
+    profile == Profile::Sta1Classic || profile.is_armada2()
 }
 
 /// The shot's life in ticks. Other profiles keep the authored positive-life rule.

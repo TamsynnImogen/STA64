@@ -79,14 +79,22 @@ fn the_fleet_operations_profiles_off_roots_keep_the_stock_dying_phase() {
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let mut regular = UnitDef::new("regular", "craft");
         regular.hull = Fixed::from_int(80);
-        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(regular).build().unwrap());
+        let mut hero = regular.clone();
+        hero.odf = "hero".into();
+        hero.stats.is_hero = Some(true);
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(regular).unit(hero).build().unwrap());
         let mut g = game(db);
         let ordinary = g.put("regular", 1, Vec3::ZERO);
+        let hero = g.put("hero", 1, v(100, 0));
         let hit = g.kill_by_damage(ordinary);
+        let hero_hit = g.kill_by_damage(hero);
         if profile == Profile::Fo4 {
             assert_eq!(g.sim.dying_ends(ordinary), None, "Roots: no stock phase");
+            assert_eq!(g.sim.dying_ends(hero), None, "Roots: no stock phase");
         } else {
             assert_eq!(g.sim.dying_ends(ordinary), Some(hit + DYING_STANDING_TICKS + DYING_LATE_TICKS), "{profile:?}");
+            // A hero takes the long phase even at rest, as in stock.
+            assert_eq!(g.sim.dying_ends(hero), Some(hero_hit + DYING_MOVING_TICKS + DYING_LATE_TICKS), "{profile:?}");
             assert_eq!(g.until_removed(ordinary), hit + DYING_STANDING_TICKS + DYING_LATE_TICKS, "{profile:?}");
         }
     }

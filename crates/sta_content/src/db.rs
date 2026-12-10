@@ -2382,7 +2382,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     entry.list("locations", aim.all().map(vector));
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), entry.finish()));
                 }
-                if (era >= ContentEra::PreStockDeath && db.profile == Profile::Sta2Classic
+                if (era >= ContentEra::PreStockDeath && db.profile.is_armada2()
                     || era >= ContentEra::PreMineShield && db.profile == Profile::Sta1Classic)
                     && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
                 {

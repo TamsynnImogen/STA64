@@ -338,7 +338,8 @@ fn stock_torpedo_with(profile: sta_content::Profile, seek: f64, target: Vec3, li
 #[test]
 fn stock_torpedoes_bank_and_keep_the_seek_window_when_life_is_omitted() {
     use sta_content::Profile;
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+    // The FO engines keep the stock missile routine, so they bank and take the default life too.
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let target = Vec3::from_f32([2000.0, 20.0, 2030.0]);
         let mut g = stock_torpedo(profile, 0.3, target);
         g.until_fired();
@@ -360,7 +361,8 @@ fn stock_torpedoes_bank_and_keep_the_seek_window_when_life_is_omitted() {
 #[test]
 fn stock_torpedo_drops_hidden_nebula_target_without_reacquiring_it() {
     use crate::command::Edit;
-    for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let mut g = stock_torpedo(profile, 0.0, v(2000, 2400));
         g.until_fired();
         let hide = Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Hidden(g.target, true)) };

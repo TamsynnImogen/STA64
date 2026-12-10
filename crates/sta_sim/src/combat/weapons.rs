@@ -302,7 +302,9 @@ fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &
         || db.unit(s.def).is_some_and(|def| super::a1_area_cannon::is_area_hazard(db, def))))?;
     let t = alive(b.target)?;
     let (start, end) = b.endpoints(s, t);
-    let distance = if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic) {
+    // Both games and the FO engines (stock beam routine; read from the executable and the
+    // hook, static) measure the break in 3D.
+    let distance = if db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2() {
         super::ordnance_motion::length(super::ordnance_motion::difference(end, start))
     } else {
         flat(start, end).1
@@ -1152,7 +1154,9 @@ impl Weapons {
 
         // Beams in flight, in the order they fired: one that no longer holds is dropped
         // (it never lands, even if its target comes back); one whose life ends lands now.
-        let stock_beams = db.profile() == sta_content::Profile::Sta2Classic;
+        // Armada II's beam routine, kept by the FO engines (read from the executable and the
+        // hook, static): a hiding nebula's screen or a planet across the beam cancels it.
+        let stock_beams = db.profile().is_armada2();
         let planets: Vec<_> = if stock_beams && !self.beams.is_empty() {
             units.iter().filter_map(|unit| {
                 let def = db.unit(unit.def)?;
