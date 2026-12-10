@@ -1494,6 +1494,8 @@ How to read it:
 
 ### Decided (Tammy, 2026-11-16)
 
+- [ ] `docs/data/odf_classes.md`, `techtree.md`, `cfg.md` and `aip.md` still carry per-game file counts, sample values and stock file names from the old `tools/data_inventory.py` run; reduce them to names and presence flags as `odf_keys` now is (ADR 0003), then drop the `--reports` warning.
+- [ ] ODF key grades in `docs/data/odf_support.csv` come from code review; the `parsed` rows (read, nothing uses them) and the keys `sta_content::coverage::READ_ODF_KEYS` lists as read but the review found unused (about 40) need a decision: apply, or take them off the list.
 - [ ] ODF key lookup is reproduced per profile. `[A1]`: a key matches the first
   line in file order whose start equals the key (case-insensitive) and which
   contains `=`; there is no word boundary, so an earlier `keyX = ...` line

@@ -53,5 +53,5 @@ Tables rendered from data (<KeyTable />) or short prose rules.
   (`grep -rn "path/you/changed" src/content/docs`).
 - Reference tables are edited at their data source, not in the page.
 - Clean-room (ADR 0003): no stock unit, file or lookup names, no values, counts or
-  samples from game files, no franchise symbols or fonts. The ODF table
-  drops the per-game counts and sample values from the CSV at load time.
+  samples from game files, no franchise symbols or fonts. The ODF table's
+  CSV carries presence flags and STA64 grades only, no counts or samples.

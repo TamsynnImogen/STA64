@@ -11,27 +11,61 @@ const { collection = 'odfKeys' } = Astro.props;
 const rows = (await getCollection(collection)).map((e) => e.data);
 rows.sort((a, b) => a.key.localeCompare(b.key));
 const id = `kt-${collection}`;
+
+// Game cell: 1 the key exists there, 4 Fleet Operations 4.0 only, ? unsure.
+const mark = (v: string) => (v === '1' ? 'yes' : v === '4' ? '4.0' : v === '?' ? '?' : '');
+const games = (r: (typeof rows)[number]) =>
+  [r.a1, r.a2, r.fo, r.ext].map((v, i) => (v !== '0' ? ['a1', 'a2', 'fo', 'ext'][i] : '')).filter(Boolean).join(' ');
 ---
 
 <div class="key-table" data-key-table={id}>
-  <label>
-    <span class="sr-only">Filter keys</span>
-    <input type="search" placeholder="Filter keys..." data-filter autocomplete="off" />
-  </label>
-  <label class="toggle">
-    <input type="checkbox" data-only-read /> Only keys STA64 reads
-  </label>
+  <div class="controls">
+    <label>
+      <span class="sr-only">Filter keys</span>
+      <input type="search" placeholder="Filter keys and purposes..." data-filter autocomplete="off" />
+    </label>
+    <label>
+      STA64
+      <select data-status>
+        <option value="all">all</option>
+        <option value="supported">supported</option>
+        <option value="partial">partial</option>
+        <option value="notyet">not yet (parsed or not read)</option>
+      </select>
+    </label>
+    <label>
+      Exists in
+      <select data-game>
+        <option value="all">any</option>
+        <option value="a1">Armada I</option>
+        <option value="a2">Armada II</option>
+        <option value="fo">Fleet Operations</option>
+        <option value="ext">A2FOExtensions</option>
+      </select>
+    </label>
+  </div>
   <p class="count"><span data-count>{rows.length}</span> of {rows.length} keys</p>
   <table>
     <thead>
-      <tr><th>Key</th><th>Value kind</th><th>Read by STA64</th></tr>
+      <tr>
+        <th>Key</th><th>A1</th><th>A2</th><th>FO</th><th>A2FOExtensions</th><th>Value kind</th><th>STA64</th><th>Purpose</th>
+      </tr>
     </thead>
     <tbody>
       {rows.map((r) => (
-        <tr data-key={r.key.toLowerCase()} data-read={r.sta64 ? "1" : "0"}>
+        <tr
+          data-text={`${r.key} ${r.purpose}`.toLowerCase()}
+          data-status={r.sta64}
+          data-games={games(r)}
+        >
           <td><code>{r.key}</code></td>
+          <td>{mark(r.a1)}</td>
+          <td>{mark(r.a2)}</td>
+          <td>{mark(r.fo)}</td>
+          <td>{mark(r.ext)}</td>
           <td>{r.kind}</td>
-          <td>{r.sta64 ? 'yes' : 'no'}</td>
+          <td title={r.note || undefined} class={`st-${r.sta64}`}>{r.sta64}</td>
+          <td>{r.purpose}</td>
         </tr>
       ))}
     </tbody>
@@ -41,27 +75,39 @@ const id = `kt-${collection}`;
 <script>
   document.querySelectorAll<HTMLElement>('[data-key-table]').forEach((root) => {
     const input = root.querySelector<HTMLInputElement>('[data-filter]')!;
+    const status = root.querySelector<HTMLSelectElement>('[data-status]')!;
+    const game = root.querySelector<HTMLSelectElement>('[data-game]')!;
     const rows = [...root.querySelectorAll<HTMLElement>('tbody tr')];
-    const only = root.querySelector<HTMLInputElement>('[data-only-read]')!;
     const count = root.querySelector('[data-count]')!;
+    const statusOk = (s: string, want: string) =>
+      want === 'all' ||
+      (want === 'supported' && s === 'yes') ||
+      (want === 'partial' && s === 'partial') ||
+      (want === 'notyet' && (s === 'parsed' || s === 'no'));
     const update = () => {
       const q = input.value.trim().toLowerCase();
       let n = 0;
       for (const r of rows) {
-        const show = (!q || (r.dataset.key ?? '').includes(q)) && (!only.checked || r.dataset.read === '1');
+        const show =
+          (!q || (r.dataset.text ?? '').includes(q)) &&
+          statusOk(r.dataset.status ?? '', status.value) &&
+          (game.value === 'all' || (r.dataset.games ?? '').split(' ').includes(game.value));
         r.hidden = !show;
         if (show) n++;
       }
       count.textContent = String(n);
     };
     input.addEventListener('input', update);
-    only.addEventListener('change', update);
+    status.addEventListener('change', update);
+    game.addEventListener('change', update);
   });
 </script>
 
 <style>
-  .key-table input {
+  .controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; }
+  .key-table input[type='search'] {
     width: 100%;
+    min-width: 14rem;
     max-width: 24rem;
     padding: 0.45rem 0.7rem;
     border: 1px solid var(--sl-color-hairline);
@@ -70,9 +116,20 @@ const id = `kt-${collection}`;
     color: var(--sl-color-text);
     font: inherit;
   }
-  .toggle { display: block; margin-top: 0.5rem; font-size: var(--sl-text-sm); }
-  .toggle input { width: auto; margin-right: 0.4rem; }
+  .key-table select {
+    margin-left: 0.4rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.35rem;
+    background: var(--sl-color-bg-nav);
+    color: var(--sl-color-text);
+    font: inherit;
+  }
   .count { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin: 0.4rem 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   tr[hidden] { display: none; }
+  td[title] { cursor: help; text-decoration: underline dotted; }
+  .st-yes { color: var(--sl-color-green-high); }
+  .st-partial, .st-parsed { color: var(--sl-color-orange-high); }
+  .st-no { color: var(--sl-color-gray-3); }
 </style>
