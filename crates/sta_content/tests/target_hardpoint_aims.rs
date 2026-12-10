@@ -1,0 +1,130 @@
+//! `*TargetHardpoints` resolved per profile from an authored SOD fixture; no game files.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sta_content::target_hardpoints::LocationAims;
+use sta_content::{ContentDb, Fixed, OdfIndex, Profile, UnitDef, Vec3};
+use sta_vfs::Vfs;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(odf: &str) -> Self {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("sta_target_hardpoints_{}_{id}", std::process::id()));
+        std::fs::create_dir_all(path.join("odf")).unwrap();
+        std::fs::create_dir_all(path.join("sod")).unwrap();
+        std::fs::write(path.join("odf/ship.odf"), odf).unwrap();
+        std::fs::write(path.join("sod/fx_ship.sod"), sod()).unwrap();
+        Self(path)
+    }
+
+    fn load(&self, profile: Profile) -> ContentDb {
+        let mut vfs = Vfs::default();
+        vfs.push_dir("layer0".into(), self.0.clone()).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        ContentDb::load_as(&vfs, profile, &index).unwrap().0
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn text(bytes: &mut Vec<u8>, s: &str) {
+    bytes.extend_from_slice(&(s.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(s.as_bytes());
+}
+
+const NODES: [(&str, [f32; 3]); 5] = [
+    ("eng_far", [0.0, 0.0, -60.0]),
+    ("eng_near", [0.0, 0.0, -30.0]),
+    ("crew_pt", [10.0, 0.0, 0.0]),
+    ("hull_pt", [0.0, 5.0, 0.0]),
+    ("hull_far", [0.0, 50.0, 0.0]),
+];
+
+/// A model whose root sits at the origin with five named null nodes under it.
+fn sod() -> Vec<u8> {
+    let mut bytes = b"Storm3D_SW".to_vec();
+    bytes.extend_from_slice(&1.93f32.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes()); // lighting materials
+    bytes.extend_from_slice(&(NODES.len() as u16 + 1).to_le_bytes()); // null nodes
+    let identity = |[x, y, z]: [f32; 3]| [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z];
+    let nodes = std::iter::once(("root", "", [0.0; 3])).chain(NODES.iter().map(|&(name, at)| (name, "root", at)));
+    for (name, parent, at) in nodes {
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        text(&mut bytes, name);
+        text(&mut bytes, parent);
+        for value in identity(at) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&0u16.to_le_bytes()); // channels
+    bytes.extend_from_slice(&0u16.to_le_bytes()); // animation references
+    bytes
+}
+
+const ODF: &str = "classLabel = craft\nunitName = Ship\nbasename = fx_ship\nScaleSOD = 1\n\
+    enginesTargetHardpoints = \"eng_far\" \"eng_near\"\n\
+    weaponsTargetHardpoints = \"no_such_node\"\n\
+    hullTargetHardpoints = \"crew_pt\"\n\
+    criticalTargetHardpoints = \"no_such_node\" \"hull_far\" \"hull_pt\"\n\
+    extraWeaponHardpoints = \"root\"\n";
+
+fn unit(db: &ContentDb) -> &UnitDef {
+    db.unit(db.key("ship").unwrap()).unwrap()
+}
+
+fn v([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3 { x: Fixed::from_f64(x.into()), y: Fixed::from_f64(y.into()), z: Fixed::from_f64(z.into()) }
+}
+
+#[test]
+fn stock_armada_two_mines_aim_at_system_nodes_and_ignore_the_hull_and_critical_keys() {
+    let fixture = Fixture::new(ODF);
+    let db = fixture.load(Profile::Sta2Classic);
+    let aims = unit(&db).mine_aim.expect("the engines list names nodes");
+    assert_eq!(aims.systems[0], v([0.0, 0.0, -30.0]), "the engines node nearest the centre");
+    assert_eq!(aims.systems[1], Vec3::ZERO, "a list of only missing names aims at the root");
+    assert_eq!((aims.crew, aims.hull), (Vec3::ZERO, Vec3::ZERO), "no effect in stock Armada II");
+}
+
+#[test]
+fn fleet_operations_mines_aim_crew_hits_at_the_hull_key_and_hull_hits_at_the_critical_key() {
+    let fixture = Fixture::new(ODF);
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = fixture.load(profile);
+        let aims = unit(&db).mine_aim.unwrap();
+        assert_eq!(aims, LocationAims {
+            systems: [v([0.0, 0.0, -30.0]), Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+            crew: v([10.0, 0.0, 0.0]),
+            hull: v([0.0, 5.0, 0.0]),
+        }, "{profile:?}: unknown names dropped, nearest the centre");
+    }
+}
+
+#[test]
+fn armada_one_beams_aim_at_system_nodes_only() {
+    let fixture = Fixture::new(ODF);
+    let db = fixture.load(Profile::Sta1Classic);
+    let ship = unit(&db);
+    assert_eq!(ship.mine_aim, None);
+    assert_eq!(ship.a1_beam_hardpoints.systems[0], [v([0.0, 0.0, -60.0]), v([0.0, 0.0, -30.0])]);
+    assert!(ship.a1_beam_hardpoints.systems[1].is_empty());
+    let hull_only = Fixture::new("classLabel = craft\nunitName = Ship\nbasename = fx_ship\n\
+        hullTargetHardpoints = \"crew_pt\"\ncriticalTargetHardpoints = \"hull_pt\"\n");
+    let db = hull_only.load(Profile::Sta1Classic);
+    assert!(unit(&db).a1_beam_hardpoints.systems.iter().all(Vec::is_empty), "no effect in Armada I");
+}
+
+#[test]
+fn extra_weapon_hardpoints_is_parsed_as_a_name_list() {
+    let fixture = Fixture::new(ODF);
+    assert_eq!(unit(&fixture.load(Profile::Fo4)).stats.extra_weapon_hardpoints, ["root"]);
+}

@@ -2,7 +2,7 @@
 //! dispatch also covers the stock campaign variants and inherited definitions.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, UnitDef, WeaponDef, WeaponKind};
+use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
@@ -1004,7 +1004,15 @@ impl Sim {
             f.target = None;
             return data.kind == Kind::ChainPulsar;
         };
-        let (dir, distance) = crate::combat::weapons::flat(f.at, target.pos);
+        // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
+        // Armada II mine does (static executable; see `mines::aim_offset`).
+        let goal = if data.kind == Kind::Mines && matches!(db.profile(), Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+            let local = mines::aim_offset(db, f.id, target, &self.subsystems);
+            Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
+        } else {
+            target.pos
+        };
+        let (dir, distance) = crate::combat::weapons::flat(f.at, goal);
         let speed = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
         if speed > Fixed::ZERO && distance > speed {
             f.at.x = f.at.x + dir.0 * speed;

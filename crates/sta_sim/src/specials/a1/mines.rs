@@ -31,6 +31,25 @@ impl MineMotion {
     }
 }
 
+/// Where an Armada II family mine steers on `target`, as an offset from its centre in world
+/// axes: the mine rolls a hit location as a hit would, without a shooter (so no facing
+/// share), and takes the node of that location's aim list nearest the target's centre
+/// (static executable; `sta_content::target_hardpoints`). The roll is drawn from the mine
+/// and its target, not the sim's stream, so it stays put while neither changes. INTERIM:
+/// whether the original rolls once or on every step, and whether the hit then lands on the
+/// rolled location, are not determined (the sim's hit rolls its own location).
+pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems: &crate::combat::damage::Subsystems) -> Vec3 {
+    let Some((def, aims)) = db.unit(target.def).and_then(|def| def.mine_aim.map(|aims| (def, aims))) else {
+        return Vec3::ZERO;
+    };
+    let mut draw = Fnv::new();
+    draw.u64(mine);
+    draw.u64(u64::from(target.id.0));
+    let row = subsystems.get(target.id).unwrap_or_default();
+    let location = crate::combat::casualty::aim_location(target, def, &row, draw.0);
+    crate::group::rotate_offset(aims.at(location), target.heading)
+}
+
 pub(super) fn stock_mine(db: &ContentDb, weapon: &WeaponDef) -> bool {
     matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
         && (weapon.class.0 == "antimine" && weapon.a1_special.is_some_and(|data| data.kind == Kind::Mines)
@@ -148,8 +167,7 @@ impl Sim {
         let offset = if armada_one {
             centre
         } else {
-            let aim = db.unit(target.def).and_then(|def| def.mine_aim).unwrap_or(Vec3::ZERO);
-            let local = crate::group::rotate_offset(aim, target.heading);
+            let local = aim_offset(db, flight.id, target, &self.subsystems);
             Vec3 { x: centre.x + local.x, y: centre.y + local.y, z: centre.z + local.z }
         };
         let distance = length(offset);
@@ -216,20 +234,25 @@ mod tests {
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 
     fn fixture(profile: Profile) -> (Sim, Arc<ContentDb>, EntityId) {
+        fixture_with(profile, |_| {})
+    }
+
+    fn fixture_with(profile: Profile, edit: impl FnOnce(&mut UnitDef)) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut weapon = WeaponDef::new("mine", "antimine", WeaponKind::Projectile);
         weapon.damage = Fixed::from_int(40);
         weapon.shot_speed = Fixed::from_int(60);
         weapon.base.omega_turn = Some(Fixed::ONE);
         weapon.base.shot_accel = Some(Fixed::from_int(120));
         weapon.base.detect_radius = Some(Fixed::from_int(100));
-        weapon.a1_special = Some(A1SpecialDef { flight_ticks: 150, ..A1SpecialDef::new(Kind::Mines) });
+        weapon.a1_special = Some(A1SpecialDef { flight_ticks: 150, radius: Fixed::from_int(100), ..A1SpecialDef::new(Kind::Mines) });
         let mut ship = UnitDef::new("minelayer", "craft");
         ship.hull = Fixed::from_int(250);
         ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("mine"), node: "hp01".into(), arc: None }];
         let mut target = UnitDef::new("target", "craft");
         target.hull = ship.hull;
         target.radius = Fixed::from_int(20);
-        target.mine_aim = Some(Vec3::from_f32([0.0, 10.0, 20.0]));
+        target.mine_aim = Some(sta_content::target_hardpoints::LocationAims { hull: Vec3::from_f32([0.0, 10.0, 20.0]), ..Default::default() });
+        edit(&mut target);
         let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
             .weapon(weapon).unit(ship).unit(target).build().unwrap());
         let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "test".into(), control: Control::Human };
@@ -293,6 +316,69 @@ mod tests {
         for _ in 0..20 {
             assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
         }
+    }
+
+    /// An engines hit is rolled (all weight on engines), so the mine steers to the engines
+    /// node, level with the target's centre, not to the hull location's raised node.
+    fn engines_aimed(target: &mut UnitDef) {
+        target.casualty.system_hit_percent[0] = Fixed::from_int(100);
+        target.system_hit_points[0] = Fixed::from_int(100);
+        target.mine_aim = Some(sta_content::target_hardpoints::LocationAims {
+            systems: [Vec3::from_f32([0.0, 0.0, 20.0]), Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+            hull: Vec3::from_f32([0.0, 10.0, 0.0]),
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn armada_two_mine_steers_to_the_node_of_the_location_it_rolls() {
+        let (mut sim, db, caster) = fixture_with(Profile::Sta2Classic, engines_aimed);
+        let target = sim.spawn_def(db.key("target").unwrap(), PlayerId(2), Vec3::from_f32([110.0, 0.0, 0.0]),
+            (Fixed::ONE, Fixed::ZERO)).unwrap();
+        sim.step(&[launch(caster)]);
+        let acquire = sim.step(&[]).view.a1_specials.effects[0];
+        assert_eq!(acquire.target, Some(target));
+        let advance = difference(sim.step(&[]).view.a1_specials.effects[0].at, acquire.at);
+        assert!(advance.x > Fixed::ZERO);
+        assert_eq!(advance.y, Fixed::ZERO, "the engines node, not the hull location's raised node");
+        // The same target with the weight on the hull: the hull location's node.
+        let (mut sim, db, caster) = fixture_with(Profile::Sta2Classic, |t| {
+            engines_aimed(t);
+            t.casualty.system_hit_percent[0] = Fixed::ZERO;
+        });
+        sim.spawn_def(db.key("target").unwrap(), PlayerId(2), Vec3::from_f32([110.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        sim.step(&[launch(caster)]);
+        let acquire = sim.step(&[]).view.a1_specials.effects[0];
+        let advance = difference(sim.step(&[]).view.a1_specials.effects[0].at, acquire.at);
+        assert!(advance.y > Fixed::ZERO, "{advance:?}");
+    }
+
+    #[test]
+    fn fleet_operations_mine_steers_to_the_node_of_the_location_it_rolls() {
+        let sideways = |t: &mut UnitDef| {
+            t.casualty.system_hit_percent[0] = Fixed::from_int(100);
+            t.system_hit_points[0] = Fixed::from_int(100);
+            t.mine_aim = Some(sta_content::target_hardpoints::LocationAims {
+                systems: [Vec3::from_f32([0.0, 0.0, 40.0]), Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+                ..Default::default()
+            });
+        };
+        let course = |profile, edit: &dyn Fn(&mut UnitDef)| {
+            let (mut sim, db, caster) = fixture_with(profile, |t| edit(t));
+            let weapon = db.key("mine").unwrap();
+            assert!(!stock_mine(&db, db.weapon(weapon).unwrap()), "{profile:?} flies the generic mine");
+            sim.spawn_def(db.key("target").unwrap(), PlayerId(2), Vec3::from_f32([60.0, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            sim.step(&[launch(caster)]);
+            let laid = sim.step(&[]).view.a1_specials.effects[0];
+            let moved = sim.step(&[]).view.a1_specials.effects[0];
+            difference(moved.at, laid.at)
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let aimed = course(profile, &sideways);
+            assert_ne!(aimed.z, Fixed::ZERO, "{profile:?}: toward the engines node beside the centre, {aimed:?}");
+        }
+        let native = course(Profile::Native, &sideways);
+        assert_eq!(native.z, Fixed::ZERO, "the native profile keeps the centre: {native:?}");
     }
 
     #[test]

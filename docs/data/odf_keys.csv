@@ -373,7 +373,7 @@ crewRedStatus,1,1,1,0,float,Crew fraction at which an object enters red status,y
 crewRetreatRatio,1,1,1,0,float,Remaining crew fraction at which ships retreat,parsed,Read into the race's boarding rules; nothing uses it yet.
 crewYellowStatus,1,1,1,0,float,Crew fraction at which an object enters yellow status,yes,
 criticalHitPercent,1,0,0,0,float,,parsed,Read into the unit's stats; no system uses it yet.
-criticalTargetHardpoints,1,1,1,0,string,Model hardpoint where direct hull damage lands,partial,Used for Armada I beam aim points and Armada II mine aim; otherwise ignored.
+criticalTargetHardpoints,1,1,1,0,string,Model hardpoints where hits on the hull land (Fleet Operations),partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.
 cStar.#,0,1,0,0,int,Number of stars of type X in the foreground layer,no,
 cStar.#.scale,0,1,0,0,float,Scale of stars of type X in the foreground layer,no,
 ctfunits#,0,1,1,0,string,,yes,
@@ -553,7 +553,7 @@ enginesHitPercent,1,1,1,0,float,Percent chance a hit lands on this subsystem; al
 enginesHitpoints,1,1,1,0,float,Subsystem hitpoints; 0 means the craft lacks this subsystem,yes,
 enginesRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,
 enginessparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.
-enginesTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the engines lands,partial,Used for Armada I beam aim points only; other profiles ignore it.
+enginesTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the engines lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 enhancedCloakTime,0,0,1,0,int,,no,
 entity,1,0,0,0,3 numbers,,no,
 etypeallowed,0,0,1,0,int,,yes,
@@ -603,7 +603,7 @@ explosionUnitsPerLatinum,0,1,1,0,float,Extra explosion radius per carried latinu
 explSound,1,1,1,0,string,Sound file played when the explosion fires (short filename limit),yes,
 extractionInterval,0,1,0,0,float,Seconds between hull drain ticks,yes,
 extraWeapon,0,0,1,0,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit,yes,
-extraWeaponHardpoints,0,0,1,0,string,Default hardpoint for added extra weapons,no,
+extraWeaponHardpoints,0,0,1,0,string,Hardpoints that weapons added in play fire from,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now)."
 extraWeaponPercent,0,0,1,0,float;multirow,Chance that the hit grants the target the extra weapon,yes,
 extraWeaponTime,0,0,1,0,float;multirow,Seconds the granted extra weapon remains,yes,
 extraWeaponTimerReset,0,0,4,0,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time,yes,
@@ -742,7 +742,7 @@ hullDamageModifier,0,0,0,1,float;table,"Multiplier on damage dealt to hull, with
 hullHitPercent,1,1,1,0,float,Percent chance a hit lands on the hull; all sum to 100,yes,
 hullscorch#,0,0,0,0,,,yes,
 hullscorch#hardpoint,0,0,0,0,,,yes,
-hullTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the hull lands,yes,
+hullTargetHardpoints,1,1,1,0,string;array,Model hardpoints where hits on the crew land (Fleet Operations),partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.
 hullTooltip,0,0,4,0,string,Overrides unit name in the single-select unit display,no,
 HUNT_STUCK_TIME_LIMIT,0,?,0,0,float,"Seconds a pursuing unit may make no progress before giving up, default 6",no,
 IamGameToTheDeathCondition,0,0,1,0,bool,Whether this craft's destruction counts toward ending the game,yes,
@@ -868,7 +868,7 @@ lifeSupportMeshX,0,0,0,1,string,Numbered SOD node (1-64) hidden when life suppor
 lifeSupportMeshXexplosion,0,0,0,1,string,Optional explosion ODF built at the paired life-support mesh node when it is lost,no,
 lifesupportRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,
 lifesupportsparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.
-lifesupportTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the lifesupport lands,partial,Used for Armada I beam aim points only; other profiles ignore it.
+lifesupportTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the lifesupport lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 lifetime,1,1,1,0,float,Reported non-functional in both games,yes,
 lifeTimer,1,1,1,0,float,Seconds before the object is removed; 0 means permanent,yes,
 liftControlStiffness,1,0,0,0,int,,no,
@@ -1409,7 +1409,7 @@ sensorsHitPercent,1,1,1,0,float,Percent chance a hit lands on this subsystem; al
 sensorsHitpoints,1,1,1,0,float,Subsystem hitpoints; 0 means the craft lacks this subsystem,yes,
 sensorsRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,
 sensorssparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.
-sensorsTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the sensors lands,partial,Used for Armada I beam aim points only; other profiles ignore it.
+sensorsTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the sensors lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 setAltitude,1,1,0,0,float,,no,
 SettingsDirectory,0,0,0,1,string,Redirects the mod's user settings directory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.
 ShieldAdd,0,0,1,0,string,Shield effect model for energy-converter ordnance hits,no,
@@ -1427,7 +1427,7 @@ shieldGeneratorMeshX,0,0,0,1,string,Numbered SOD node (1-64) hidden when the shi
 shieldGeneratorMeshXexplosion,0,0,0,1,string,Optional explosion ODF built at the paired shield-generator mesh node when it is lost,no,
 shieldGeneratorRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,
 shieldgeneratorsparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.
-shieldgeneratorTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the shieldgenerator lands,partial,Used for Armada I beam aim points only; other profiles ignore it.
+shieldgeneratorTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the shieldgenerator lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 shieldGeometryName,0,1,1,0,string,"Shield impact model shown on the target; limited to a fixed list, no extension",no,
 shieldHit,0,0,1,0,string,Shield effect model when shields are above the critical threshold,yes,
 shieldHitCritical,0,0,1,0,string,Shield effect model when shields are low but not zero,yes,
@@ -1858,7 +1858,7 @@ weaponsHitPercent,1,1,1,0,float,Percent chance a hit lands on this subsystem; al
 weaponsHitpoints,1,1,1,0,float,Subsystem hitpoints; 0 means the craft lacks this subsystem,yes,
 weaponsRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,
 weaponssparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.
-weaponsTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the weapons lands,partial,Used for Armada I beam aim points only; other profiles ignore it.
+weaponsTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the weapons lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 weaponXIconPos,0,1,0,1,vector,X Y position of weapon X's small icon on the selection image,no,
 weaponYellow,1,1,1,0,float,Weapon shot delay multiplier while in yellow crew status,yes,
 Website,0,0,1,0,string,"Mod web address, opened from the version label",yes,

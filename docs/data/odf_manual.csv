@@ -306,7 +306,7 @@ crewRecruitedLabel,A2,rect,Label area for a debriefing statistic row
 crewRedStatus,A2,float,Crew fraction at which an object enters red status
 crewRetreatRatio,A2,float,Remaining crew fraction at which ships retreat
 crewYellowStatus,A2,float,Crew fraction at which an object enters yellow status
-criticalTargetHardpoints,A2,string,Model hardpoint where direct hull damage lands
+criticalTargetHardpoints,A2,string,Model hardpoints where hits on the hull land (Fleet Operations)
 cStar.#,A2,int,Number of stars of type X in the foreground layer
 cStar.#.scale,A2,float,Scale of stars of type X in the foreground layer
 ctfunitsX,A2,string,"Starting units in Capture the Flag games, numbered from 1"
@@ -504,7 +504,7 @@ explosionUnitsPerLatinum,A2,float,Extra explosion radius per carried latinum uni
 explSound,A2,string,Sound file played when the explosion fires (short filename limit)
 extractionInterval,A2,float,Seconds between hull drain ticks
 extraWeapon,FO,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit
-extraWeaponHardpoints,FO,string,Default hardpoint for added extra weapons
+extraWeaponHardpoints,FO,string,Hardpoints that weapons added in play fire from
 extraWeaponPercent,FO,float;multirow,Chance that the hit grants the target the extra weapon
 extraWeaponTime,FO,float;multirow,Seconds the granted extra weapon remains
 extraWeaponTimerReset,FO4,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time
@@ -615,7 +615,7 @@ hotkeyLabel,A2,string,Hotkey label looked up in the input map for this object
 hullCrewModifier,A2,float;pair-array,Multiplier turning hull damage into crew loss
 hullDamageModifier,EXT,float;table,"Multiplier on damage dealt to hull, with optional per-target-ODF overrides"
 hullHitPercent,A2,float,Percent chance a hit lands on the hull; all sum to 100
-hullTargetHardpoints,A2,string;array,Model hardpoints where fire aimed at the hull lands
+hullTargetHardpoints,A2,string;array,Model hardpoints where hits on the crew land (Fleet Operations)
 hullTooltip,FO4,string,Overrides unit name in the single-select unit display
 HUNT_STUCK_TIME_LIMIT,A2?,float,"Seconds a pursuing unit may make no progress before giving up, default 6"
 IamGameToTheDeathCondition,FO,bool,Whether this craft's destruction counts toward ending the game

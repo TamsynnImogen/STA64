@@ -39,9 +39,14 @@
 //!   unit's centre (INTERIM).
 //! - **Beam end**, per tick (measured): a planet's bounding sphere towards the muzzle; a craft with
 //!   shields up whose ordnance does not `ignoreShield` the shield ellipsoid, found with the shield
-//!   hit's own ellipsoid ([`Body::shield_frame`]); a craft otherwise a hull hardpoint of the target, chosen at fire from its
-//!   `hullTargetHardpoints` by the shot's hash (INTERIM: the original chooses per shot, the rule
-//!   is not determined), the centre without one.
+//!   hit's own ellipsoid ([`Body::shield_frame`]); a craft otherwise the node of the hit location's
+//!   aim list nearest the muzzle at fire, first listed winning ties, the centre when the list names no
+//!   node of the model (read from the executable, static; the lists per profile are
+//!   `sta_content::target_hardpoints`: `hullTargetHardpoints` and `criticalTargetHardpoints` have no
+//!   effect in stock Armada II and are ignored there on purpose). INTERIM: the original rolls the
+//!   location when the shot is made and the sim's hit rolls its own when it lands, so the drawing
+//!   rolls one from the shot's hash over the target's `*HitPercent` weights; the facing share of the
+//!   roll is not drawn either (TODO: carry the sim's rolled location on the shot).
 //! - **Early ends** (read from the executable, static): the owner gone ends a beam at once (a shot in
 //!   flight flies on: the sim still delivers its hit); a
 //!   target lost while `BEAM_MISS_LIFETIME` (counted from the shot) still runs moves the end to
@@ -604,9 +609,12 @@ impl StockShots<'_, '_> {
         matches!((self.profile.as_deref(), self.effects.as_deref()), (Some(p), Some(e)) if e.implementation(*p, Effect::ShieldHits) == RenderProfile::Stock)
     }
 
+    /// The firing node of mount `slot`: its hardpoint's node, or for a weapon gained in play (a
+    /// slot past the authored ones) the extra-weapon node (`sta_content::target_hardpoints::weapon_node`).
     pub(super) fn muzzle_offset(&self, unit: EntityId, def: &sta_content::UnitDef, slot: u8) -> Option<(Entity, Vec3)> {
-        let primary = def.hardpoints.get(usize::from(slot))?;
-        let node = self.find_node(unit, &primary.node)?;
+        let profile = self.content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+        let name = sta_content::target_hardpoints::weapon_node(def, profile, usize::from(slot))?;
+        let node = self.find_node(unit, name)?;
         Some((node, self.node_offset(unit, node)?))
     }
 
@@ -704,10 +712,22 @@ impl StockShots<'_, '_> {
                 .unit(*id)
                 .or_else(|| link.prev().unit(*id))
                 .and_then(|u| content.0.unit(u.def))
-                .map(|d| d.stats.hull_target_hardpoints.iter().filter(|n| !n.is_empty()).collect::<Vec<_>>())
-                .filter(|v| !v.is_empty())
-                .map(|v| v[(seed * 100.0) as usize % v.len()].clone())
-                .and_then(|name| self.find_node(*id, &name)),
+                .and_then(|d| {
+                    use sta_content::target_hardpoints::{aim_names, location_by_weights};
+                    // The shot hash stands in for the sim's location roll (0 to 100).
+                    let roll = f64::from(seed) / 10.24 * 100.0;
+                    let names = aim_names(&d.stats, content.0.profile(), location_by_weights(d, roll));
+                    names.iter().filter(|n| !n.is_empty())
+                        .filter_map(|name| {
+                            let node = self.find_node(*id, name)?;
+                            Some((node, (to + self.node_offset(*id, node)?).distance_squared(muzzle)))
+                        })
+                        .fold(None, |best: Option<(Entity, f32)>, next| match best {
+                            Some(best) if best.1 <= next.1 => Some(best),
+                            _ => Some(next),
+                        })
+                        .map(|(node, _)| node)
+                }),
             _ => None,
         };
         let colour = if content.0.rules().shots.team_colour() && takes_team_colour(&def.class.0) {

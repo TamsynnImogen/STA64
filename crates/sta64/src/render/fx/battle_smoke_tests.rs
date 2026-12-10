@@ -112,7 +112,10 @@ fn content() -> ContentDb {
     torpedo.base.life_span = Some(Fixed::from_int(4));
     let ship = UnitDef::new("t_ship", "cruiser");
     let mut target = UnitDef::new("t_target", "cruiser");
-    target.stats.hull_target_hardpoints = vec!["hull_a".into()];
+    // Every hit rolls engines, whose aim list names the node(s) a beam ends at.
+    target.stats.system_target_hardpoints[0] = vec!["hull_a".into()];
+    target.casualty.system_hit_percent[0] = Fixed::from_int(100);
+    target.system_hit_points[0] = Fixed::from_int(100);
     target.radius = Fixed::from_int(40);
     let mut dier = UnitDef::new("t_dier", "cruiser");
     dier.fx.explosion = Some("boom".into());

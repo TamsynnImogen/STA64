@@ -16,6 +16,7 @@ use a2fmt::{math::Ellipsoid, sod::Sod};
 use sta_core::{Fixed, Vec3};
 
 use crate::{Profile, Warning};
+use crate::target_hardpoints::{AimLocation, LocationAims};
 use crate::def::{LaunchPoint, ShieldGeometry, UnitDef};
 
 /// Clear radius, units, when the builder's model cannot be read.
@@ -226,11 +227,12 @@ pub fn attach<'a>(
     let mut sods: BTreeMap<String, Option<Sod>> = BTreeMap::new();
     for u in units {
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
-        let mine_target = profile == Profile::Sta2Classic && !u.stats.critical_target_hardpoints.is_empty();
+        let mine_target = profile.is_armada2() && mine_lists(u, profile).any(|names| !names.is_empty());
         let has_torpedo = u.hardpoints.iter().any(|hp| torpedo_weapons.contains(&hp.weapon.odf));
         let has_phaser = u.hardpoints.iter().any(|hp| a1_phasers.contains(&hp.weapon.odf));
-        let beam_target = profile == Profile::Sta1Classic && [&u.stats.hull_target_hardpoints, &u.stats.critical_target_hardpoints]
-            .into_iter().chain(&u.stats.system_target_hardpoints).any(|points| !points.is_empty());
+        // Armada I reads `hullTargetHardpoints` and `criticalTargetHardpoints` and never uses
+        // them (executable, static): only the system lists aim its beams.
+        let beam_target = profile == Profile::Sta1Classic && u.stats.system_target_hardpoints.iter().any(|points| !points.is_empty());
         u.mine_aim = None;
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
@@ -282,12 +284,10 @@ pub fn attach<'a>(
                         .filter(|&point| point != Vec3::ZERO).map(|point| (mount, point))
                 }).collect(),
                 systems: std::array::from_fn(|i| group(&u.stats.system_target_hardpoints[i])),
-                hull: group(&u.stats.hull_target_hardpoints),
-                critical: group(&u.stats.critical_target_hardpoints),
             };
         }
         if mine_target && let Some(sod) = sod {
-            u.mine_aim = mine_aim(u, sod);
+            u.mine_aim = mine_aim(u, sod, profile);
         }
         for slot in &mut u.research_slots {
             slot.pose = sod.as_ref().and_then(|sod| {
@@ -302,19 +302,38 @@ pub fn attach<'a>(
     warnings
 }
 
-/// Armada II mines ask for the critical hardpoint nearest the target's origin (static executable).
-fn mine_aim(def: &UnitDef, sod: &Sod) -> Option<sta_core::Vec3> {
-    let (position, _) = def.stats.critical_target_hardpoints.iter().filter_map(|name| {
-        let position = if name.eq_ignore_ascii_case("root") {
-            [0.0; 3]
-        } else {
-            sod.model_transform(sod.find(name)?).translation()
-        };
-        let distance: f64 = position.into_iter().map(|v| f64::from(v).powi(2)).sum();
-        distance.is_finite().then_some((position, distance))
-    }).min_by(|a, b| a.1.total_cmp(&b.1))?;
+/// The aim lists of an Armada II family unit, in [`LocationAims::all`] order.
+fn mine_lists(def: &UnitDef, profile: Profile) -> impl Iterator<Item = &[String]> {
+    let locations = (0..5).map(AimLocation::System).chain([AimLocation::Crew, AimLocation::Hull]);
+    locations.map(move |location| crate::target_hardpoints::aim_names(&def.stats, profile, location))
+}
+
+/// Where an Armada II family mine steers, per hit location: the node of the location's list
+/// nearest the target's origin, first listed winning ties; names the model lacks are dropped
+/// and an empty list is the root (static executable; see [`crate::target_hardpoints`]).
+fn mine_aim(def: &UnitDef, sod: &Sod, profile: Profile) -> Option<LocationAims> {
     let scale = if def.scale > Fixed::ZERO { def.scale } else { Fixed::ONE };
-    let [x, y, z] = position.map(|v| fx(v) * scale);
-    let offset = sta_core::Vec3 { x, y, z };
-    (offset != sta_core::Vec3::ZERO).then_some(offset)
+    let nearest = |names: &[String]| {
+        let (position, _) = names.iter().filter_map(|name| {
+            let position = if name.eq_ignore_ascii_case("root") {
+                [0.0; 3]
+            } else {
+                sod.model_transform(sod.find(name)?).translation()
+            };
+            let distance: f64 = position.into_iter().map(|v| f64::from(v).powi(2)).sum();
+            distance.is_finite().then_some((position, distance))
+        }).fold(None, |best: Option<([f32; 3], f64)>, next| match best {
+            Some(best) if best.1 <= next.1 => Some(best),
+            _ => Some(next),
+        })?;
+        let [x, y, z] = position.map(|v| fx(v) * scale);
+        Some(sta_core::Vec3 { x, y, z })
+    };
+    let offsets: Vec<_> = mine_lists(def, profile).map(|names| nearest(names).unwrap_or(sta_core::Vec3::ZERO)).collect();
+    let aims = LocationAims {
+        systems: std::array::from_fn(|i| offsets[i]),
+        crew: offsets[5],
+        hull: offsets[6],
+    };
+    (aims != LocationAims::default()).then_some(aims)
 }

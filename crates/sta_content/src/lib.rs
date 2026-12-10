@@ -54,6 +54,7 @@ pub mod strings;
 pub mod unit;
 pub mod weapon;
 pub mod stock_special;
+pub mod target_hardpoints;
 
 pub use button_slots::{ButtonSlots, SlotCommand};
 pub use aip::{Aip, AipList, AipValue, AipVar, BuildItem};

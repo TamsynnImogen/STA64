@@ -617,6 +617,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         distance_below_grid: signed(&mut r, "distanceBelowGrid"),
         shield_pad: signed(&mut r, "shieldPad"),
         max_extra_weapons: whole(&mut r, "maxExtraWeapons"),
+        extra_weapon_hardpoints: list("extraWeaponHardpoints"),
         can_attack: r.flag("canAttack"),
         can_attack_planets: r.flag("canAttackPlanets"),
         can_only_attack_planets: r.flag("canOnlyAttackPlanets"),

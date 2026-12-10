@@ -267,9 +267,11 @@ pub struct TurretMount {
 #[derive(Debug, Clone, Default)]
 pub struct A1BeamHardpoints {
     pub origins: Vec<(usize, sta_core::Vec3)>,
+    /// Per system slot, the nodes of `<system>TargetHardpoints` the model has. Armada I's
+    /// hull and critical hits aim at the model root: it reads `hullTargetHardpoints` and
+    /// `criticalTargetHardpoints` but never uses them (no effect in Armada I; see
+    /// [`crate::target_hardpoints`]).
     pub systems: [Vec<sta_core::Vec3>; 5],
-    pub hull: Vec<sta_core::Vec3>,
-    pub critical: Vec<sta_core::Vec3>,
 }
 
 /// A wormhole gate's (`wormhole_obj`) transit keys (#1481): how it opens and closes and how a
@@ -619,8 +621,9 @@ pub struct UnitDef {
     pub turret_mounts: Vec<TurretMount>,
     /// Native weapon origins resolved from the same glTF hierarchy used by the client.
     pub native_muzzles: Vec<crate::native_muzzle::Muzzle>,
-    /// Stock Armada II mine aim point, in scaled model space. No node means the origin.
-    pub mine_aim: Option<sta_core::Vec3>,
+    /// Where an Armada II family mine steers on this unit, per hit location, in scaled model
+    /// space ([`crate::target_hardpoints::LocationAims`]). `None`: every location aims at the origin.
+    pub mine_aim: Option<crate::target_hardpoints::LocationAims>,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
     pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
     pub a1_beam_hardpoints: A1BeamHardpoints,
@@ -769,6 +772,9 @@ pub struct UnitStatsDef {
     pub shield_pad: Option<Fixed>,
     /// `maxExtraWeapons` (Armada II).
     pub max_extra_weapons: Option<i32>,
+    /// `extraWeaponHardpoints`, as written. Only the Fleet Operations profiles use it
+    /// ([`crate::target_hardpoints::extra_weapon_nodes`]).
+    pub extra_weapon_hardpoints: Vec<String>,
     /// `canAttack`: 0 keeps the class from taking up a fight by itself (read by
     /// `sta_sim::movement::approach`; default 1).
     pub can_attack: Option<bool>,
