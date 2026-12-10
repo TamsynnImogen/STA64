@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #PRNUM: unit voice events follow each game's rule
+## PR #1711: unit voice events follow each game's rule
 
 Evidence grade for every row: read from the executable, static (Armada I,
 stock Armada II, both Fleet Operations hook builds; the Roots engine's own
