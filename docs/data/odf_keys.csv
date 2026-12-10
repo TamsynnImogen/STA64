@@ -349,7 +349,7 @@ constructItem#,0,0,0,1,string;array,Station build list entry using constructor p
 constructItemX,0,0,0,1,string;array,Constructor placement list items (0..56),no,
 continueButtonRect,0,1,1,0,rect,Position and size of a bottom-row debriefing button,no,
 conversionRate,0,1,0,0,float,Fraction of drained hull points converted into biomatter,yes,
-countConstructions,0,0,1,0,bool,Whether queued builds count toward the cap,no,
+countConstructions,0,0,1,0,bool,Whether queued builds count toward the cap,parsed,Read into the tech-tree data; nothing applies it yet.
 craft_max_speed_fraction,0,1,0,0,float,Fraction of maximum impulse speed allowed inside,yes,
 craft_speed_coefficient,1,1,1,0,float,Controls how rapidly craft are slowed to the speed fraction,yes,
 craft_speed_limit,1,1,1,0,float,Absolute speed cap inside; -1 means unlimited,yes,
@@ -528,7 +528,7 @@ effectDuration,0,1,0,0,float,How long the link sprite between owner and target s
 effectRadius,1,1,1,0,int,"Radius of the area effect, independent of the model size",yes,
 effectTexture,1,1,1,0,string;sprite,Sprite for the effect,no,
 effectTimer,1,1,1,0,float,Cloak cooldown/cycle duration in seconds,yes,
-Email,0,0,1,0,string,"Author e-mail, stored but not used by the game",no,
+Email,0,0,1,0,string,"Author e-mail, stored but not used by the game",parsed,Read from the mod manifest into a typed value; nothing shows it yet.
 emissive#warp,0,0,0,0,,,yes,
 emissiveImpulse,0,0,0,1,string,Emissive map for impulse subsystem,no,
 emissiveLifeSupport,0,0,0,1,string,Emissive map for life support,no,
@@ -1374,7 +1374,7 @@ scout,1,1,1,0,bool,AI uses it as a scout that explores the map,yes,
 scrapCost,1,1,0,0,int,,yes,
 scrapHold,1,0,0,0,int,,no,
 scrapValue,1,1,0,0,int,,yes,
-Screenshot,0,0,1,0,string,Preview image file for the mod options screen,no,
+Screenshot,0,0,1,0,string,Preview image file for the mod options screen,parsed,Read from the mod manifest into a typed value; nothing shows it yet.
 SCROLL_DOWN_BUTTON_DOWN,0,1,1,0,string,"Scrollbar down arrow bitmap, pressed",no,
 SCROLL_DOWN_BUTTON_NORMAL,0,1,1,0,string,"Scrollbar down arrow bitmap, normal",no,
 SCROLL_DOWN_BUTTON_OVER,0,1,1,0,string,"Scrollbar down arrow bitmap, mouse over",no,
