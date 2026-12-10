@@ -41,8 +41,9 @@ use crate::viewer::Mounted;
 pub const GRID: usize = 128;
 /// The warp-suppression field's colour, 8-bit (read from the executable, static; no data key).
 pub const FIELD_COLOUR: [u8; 3] = [80, 0, 48];
-/// A dot's edge in texels of [`GRID`] when the definition has no `mapSize`: ships, stations,
-/// everything else (read from the executable, static; no data key carries the defaults).
+/// A footprint's or dot's edge in texels of [`GRID`] when the definition has no `mapSize`: craft,
+/// stations, everything else (read from the executable, static, Armada I and II alike; no data
+/// key carries the defaults).
 pub const SHIP_TEXELS: f32 = 2.0;
 pub const STATION_TEXELS: f32 = 3.0;
 pub const OTHER_TEXELS: f32 = 1.0;
@@ -96,8 +97,8 @@ pub use sta_content::{field_radius, nebula_radius};
 pub const MINIMAL_TEXELS: f32 = 1.0;
 
 /// The footprint of the classes whose map size the original computes instead of reading
-/// `mapSize` (read from the executable, static, identical in the Roots executable; Armada I not
-/// read, so it keeps `mapSize` as texels and never comes here): the world width of the square and
+/// `mapSize` (read from the executable, static, identical in the Roots executable; Armada I has
+/// no such rule, keeps `mapSize` as texels and never comes here): the world width of the square and
 /// a fixed edge in texels when the definition has no `mapSize` key. The key's value is never
 /// used; only its presence matters. `None` for every other class.
 /// - nebula: the model's bounding radius at its `scaleSOD` is the full width; the effect radius
@@ -164,7 +165,9 @@ impl DefCache {
                     let rule = (!classic).then(|| class_footprint(&d.class.0, &d.raw, model_radius, &keys)).flatten();
                     let (radius, sprite_texels) = match rule {
                         Some(rule) => rule,
-                        None => (model_radius, keys.size.or_else(|| classic.then(|| match kind(Some(db), def) {
+                        None => (model_radius, Some(keys.size.unwrap_or(match kind(Some(db), def) {
+                            // Without a `mapSize` key: craft 2 texels, stations 3, everything else 1 (read from the
+                            // executable, static; Armada I and II alike).
                             Kind::Ship => SHIP_TEXELS,
                             Kind::Station => STATION_TEXELS,
                             Kind::Body => OTHER_TEXELS,
@@ -289,16 +292,25 @@ pub struct Pictures {
 /// Build the map picture and the field picture of `objects` in `map`'s square. `texture` gives the
 /// pixels of a `mapSprite`'s sprite (its texture cut to its rectangle), or `None` for a sprite it
 /// does not know (nothing is added for that object).
-pub fn build(objects: &[LayerObject], map: &RadarMap, texture: &mut dyn FnMut(&str) -> Option<Arc<Texture>>) -> Pictures {
+///
+/// `bounds` is the map's own rectangle (x, z), `None` where the map fills the square. The
+/// footprints follow the original's rules (read from the executable, static; Armada I and II alike):
+/// an object outside the map's bounds on either axis is skipped (the bounds are inclusive); the
+/// square's corners are clamped per axis to the map's texel range, with the last texel index used
+/// as the exclusive end, so the last texel row and column of the map are never drawn.
+pub fn build(objects: &[LayerObject], map: &RadarMap, bounds: Option<(Vec2, Vec2)>, texture: &mut dyn FnMut(&str) -> Option<Arc<Texture>>) -> Pictures {
     let n = GRID as i64;
     let mut sum = vec![[0u32; 3]; GRID * GRID];
     let mut field = vec![false; GRID * GRID];
+    let (lo, hi) = bounds.unwrap_or((map.min, map.min + Vec2::splat(map.size)));
+    let (pad_x, last_x) = texel_span(map.size, hi.x - lo.x);
+    let (pad_y, last_y) = texel_span(map.size, hi.y - lo.y);
     for o in objects {
         // Texel coordinates of the centre: x right, y down (the square's v runs against z).
         let square = map.to_square(o.at);
-        // The original draws only objects inside the map; none is pulled onto the edge (read from
-        // the executable, static).
-        if !(0.0..=1.0).contains(&square.x) || !(0.0..=1.0).contains(&square.y) {
+        // The original draws only objects inside the map's own bounds, per axis; none is pulled onto
+        // the edge (read from the executable, static).
+        if o.at.x < lo.x || o.at.x > hi.x || o.at.y < lo.y || o.at.y > hi.y {
             continue;
         }
         let c = square * GRID as f32;
@@ -311,10 +323,11 @@ pub fn build(objects: &[LayerObject], map: &RadarMap, texture: &mut dyn FnMut(&s
             if side >= 1 && tex.width > 0 && tex.height > 0 {
                 let x0 = centre - side / 2;
                 let y0 = centre_y - side / 2;
-                let x1 = x0.saturating_add(side).min(n);
-                let y1 = y0.saturating_add(side).min(n);
-                for y in y0.max(0)..y1 {
-                    for x in x0.max(0)..x1 {
+                // Each corner is clamped to the map's texel range; the right and bottom one is the last
+                // index, used as an exclusive end (read from the executable, static).
+                let (x1, y1) = (x0.saturating_add(side).clamp(pad_x, last_x), y0.saturating_add(side).clamp(pad_y, last_y));
+                for y in y0.clamp(pad_y, last_y)..y1 {
+                    for x in x0.clamp(pad_x, last_x)..x1 {
                         let uv = (Vec2::new(x as f32 - x0 as f32, y as f32 - y0 as f32) + Vec2::splat(0.5)) / side as f32;
                         let rgb = sample_rgb(&tex.rgba, tex.width, tex.height, uv);
                         let s = &mut sum[y as usize * GRID + x as usize];
@@ -347,6 +360,14 @@ pub fn build(objects: &[LayerObject], map: &RadarMap, texture: &mut dyn FnMut(&s
         pictures.field[i * 4 + 3] = 255;
     }
     pictures
+}
+
+/// The texels of the grid the map covers on one axis, as `(first, last index)`: the map is centred
+/// in the square, the padding and the length truncated (read from the executable, static).
+fn texel_span(size: f32, extent: f32) -> (i64, i64) {
+    let extent = extent.clamp(0.0, size);
+    let pad = ((size - extent) / 2.0 / size * GRID as f32) as i64;
+    (pad, pad + (extent / size * GRID as f32) as i64 - 1)
 }
 
 fn sprite_side(radius: f32, size_texels: Option<f32>, map: &RadarMap) -> i64 {
@@ -548,7 +569,7 @@ pub fn update_layers(
         let (texture, uv, _) = sprite_rect(&tables.as_ref()?.0, name)?;
         Some(Arc::new(textures.pixels(vfs, &texture)?.cut(uv)))
     };
-    let made = build(&objects, &map, &mut lookup);
+    let made = build(&objects, &map, state.bounds, &mut lookup);
     built.signature = sig;
     built.regions.clone_from(&feed.view.region_rows);
     built.map = Some(map);
@@ -834,19 +855,19 @@ mod tests {
     #[test]
     fn a_map_sprite_is_a_square_of_its_radius_centred_on_the_object() {
         // A 6400 square: 50 world units a texel. Radius 800 = 16 texels, centred at the middle.
-        let p = build(&[nebula(Vec2::new(3200.0, 3200.0), 800.0)], &square(6400.0), &mut textures);
+        let p = build(&[nebula(Vec2::new(3200.0, 3200.0), 800.0)], &square(6400.0), None, &mut textures);
         let inside = |x, y| pixel(&p.map, x, y) == [100, 50, 0];
         assert!(inside(56, 56) && inside(71, 71) && inside(64, 64));
         assert!(!inside(55, 64) && !inside(72, 64) && !inside(64, 55) && !inside(64, 72));
         assert_eq!(p.map.chunks(4).filter(|c| c[..3] == [100, 50, 0]).count(), 16 * 16);
         // z up the screen: an object north of the middle lands higher in the picture.
-        let north = build(&[nebula(Vec2::new(3200.0, 5000.0), 800.0)], &square(6400.0), &mut textures);
+        let north = build(&[nebula(Vec2::new(3200.0, 5000.0), 800.0)], &square(6400.0), None, &mut textures);
         assert_eq!(pixel(&north.map, 64, 28), [100, 50, 0]);
         assert_eq!(pixel(&north.map, 64, 100), [0, 0, 0]);
         // An unknown sprite adds nothing; an object part off the map is cut.
-        let none = build(&[LayerObject { sprite: Some("nope".into()), ..nebula(Vec2::new(10.0, 10.0), 800.0) }], &square(6400.0), &mut textures);
+        let none = build(&[LayerObject { sprite: Some("nope".into()), ..nebula(Vec2::new(10.0, 10.0), 800.0) }], &square(6400.0), None, &mut textures);
         assert!(none.map.chunks(4).all(|c| c[..3] == [0, 0, 0]));
-        let edge = build(&[nebula(Vec2::new(0.0, 6400.0), 800.0)], &square(6400.0), &mut textures);
+        let edge = build(&[nebula(Vec2::new(0.0, 6400.0), 800.0)], &square(6400.0), None, &mut textures);
         assert_eq!(pixel(&edge.map, 0, 0), [100, 50, 0]);
         assert_eq!(edge.map.chunks(4).filter(|c| c[..3] == [100, 50, 0]).count(), 8 * 8);
     }
@@ -854,7 +875,7 @@ mod tests {
     #[test]
     fn sprites_are_added_and_clamped() {
         let two = [nebula(Vec2::new(3200.0, 3200.0), 800.0), nebula(Vec2::new(3200.0, 3200.0), 800.0), nebula(Vec2::new(3200.0, 3200.0), 800.0)];
-        let p = build(&two, &square(6400.0), &mut textures);
+        let p = build(&two, &square(6400.0), None, &mut textures);
         assert_eq!(pixel(&p.map, 64, 64), [255, 150, 0], "100 x 3 clamps at 255, 50 x 3 adds");
     }
 
@@ -863,7 +884,7 @@ mod tests {
     #[test]
     fn a_field_is_a_circle_of_radius_times_multiplier_and_overlaps_are_a_union() {
         // 6400 wide: 50 units a texel. Radius 250 x 4 = 1000 = 20 texels, centred on texel 64.
-        let p = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 4.0)], &square(6400.0), &mut textures);
+        let p = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 4.0)], &square(6400.0), None, &mut textures);
         let set = |x, y| pixel(&p.field, x, y) == FIELD_COLOUR;
         assert!(set(64, 64) && set(64 + 19, 64) && set(64 - 20, 64) && set(64, 64 + 19));
         assert!(!set(64 + 20, 64) && !set(64 - 21, 64) && !set(64 + 15, 64 + 15));
@@ -871,10 +892,10 @@ mod tests {
         assert!((area - std::f32::consts::PI * 20.0 * 20.0).abs() < 40.0, "{area}");
         assert!(p.map.chunks(4).all(|c| c[..3] == [0, 0, 0]), "a field has no sprite");
         // The multiplier scales the radius: x 2 halves it.
-        let half = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 2.0)], &square(6400.0), &mut textures);
+        let half = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 2.0)], &square(6400.0), None, &mut textures);
         assert!(pixel(&half.field, 64 + 9, 64) == FIELD_COLOUR && pixel(&half.field, 64 + 11, 64) == [0, 0, 0]);
         // Overlapping fields: every texel is the colour, never a sum.
-        let two = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 4.0), planet(Vec2::new(3400.0, 3200.0), 250.0, 4.0)], &square(6400.0), &mut textures);
+        let two = build(&[planet(Vec2::new(3200.0, 3200.0), 250.0, 4.0), planet(Vec2::new(3400.0, 3200.0), 250.0, 4.0)], &square(6400.0), None, &mut textures);
         assert!(two.field.chunks(4).all(|c| c[..3] == FIELD_COLOUR || c[..3] == [0, 0, 0]));
         assert_eq!(pixel(&two.field, 66, 64), FIELD_COLOUR);
         assert!(two.field.chunks(4).filter(|c| c[..3] == FIELD_COLOUR).count() > p.field.chunks(4).filter(|c| c[..3] == FIELD_COLOUR).count());
@@ -885,9 +906,12 @@ mod tests {
     fn a_map_that_is_not_square_keeps_its_aspect_in_the_grid() {
         let map = RadarMap::of_bounds(Vec2::ZERO, Vec2::new(6400.0, 3200.0));
         // The map's centre is texel 64 on both axes; a nebula at its east edge's middle is at x = 127.
-        let p = build(&[nebula(Vec2::new(3200.0, 1600.0), 800.0), nebula(Vec2::new(6400.0, 1600.0), 800.0)], &map, &mut textures);
+        let bounds = Some((Vec2::ZERO, Vec2::new(6400.0, 3200.0)));
+        let p = build(&[nebula(Vec2::new(3200.0, 1600.0), 800.0), nebula(Vec2::new(6400.0, 1600.0), 800.0)], &map, bounds, &mut textures);
         assert_eq!(pixel(&p.map, 64, 64), [100, 50, 0]);
-        assert_eq!(pixel(&p.map, 127, 64), [100, 50, 0]);
+        // The last column is never drawn.
+        assert_eq!(pixel(&p.map, 126, 64), [100, 50, 0]);
+        assert_eq!(pixel(&p.map, 127, 64), [0, 0, 0]);
         // The strips: the map is the middle half of the square's height.
         let s = strips(&map, Some((Vec2::ZERO, Vec2::new(6400.0, 3200.0))));
         assert_eq!(s[0][2] + s[1][2], 0.0);
@@ -1118,7 +1142,7 @@ mod tests {
         assert_eq!(texels("nebula_obj", "mapSize = 0\n", 800.0, &map), 16);
         assert_eq!(texels("nebula_obj", "mapSize = 99\n", 800.0, &map), 16);
         // No sprite: nothing is drawn, whatever the rest says.
-        let p = build(&[LayerObject { sprite: None, ..nebula(Vec2::new(3200.0, 3200.0), 800.0) }], &map, &mut textures);
+        let p = build(&[LayerObject { sprite: None, ..nebula(Vec2::new(3200.0, 3200.0), 800.0) }], &map, None, &mut textures);
         assert!(p.map.chunks(4).all(|c| c[..3] == [0, 0, 0]));
         assert_eq!(MapKeys::of(&odf("mapSprite = \"none\"\nmapSize = 4\n")).sprite, None);
     }
@@ -1155,12 +1179,19 @@ mod tests {
     fn the_square_is_placed_from_the_truncated_centre_texel() {
         // 6400 map: 50 units a texel. x 3210 is texel 64.2 -> 64 and z 3210 is row 63.8 -> 63 (z up);
         // side 5 puts the corner at centre - 2.
-        let p = build(&[nebula(Vec2::new(3210.0, 3210.0), 250.0)], &square(6400.0), &mut textures);
+        let p = build(&[nebula(Vec2::new(3210.0, 3210.0), 250.0)], &square(6400.0), None, &mut textures);
         let lit = |x, y| pixel(&p.map, x, y) == [100, 50, 0];
         assert!(lit(62, 61) && lit(66, 65) && !lit(61, 63) && !lit(67, 63) && !lit(64, 60) && !lit(64, 66));
-        // At the far edge the centre is capped at texel 127 and the square is cut at 128.
-        let edge = build(&[nebula(Vec2::new(6400.0, 3200.0), 250.0)], &square(6400.0), &mut textures);
-        assert!(pixel(&edge.map, 125, 64) == [100, 50, 0] && pixel(&edge.map, 127, 64) == [100, 50, 0] && pixel(&edge.map, 124, 64) == [0, 0, 0]);
+        // At the far edge the centre is capped at texel 127 and the last index is the exclusive end:
+        // the last texel column and row are never drawn.
+        let edge = build(&[nebula(Vec2::new(6400.0, 3200.0), 250.0)], &square(6400.0), None, &mut textures);
+        assert!(pixel(&edge.map, 125, 64) == [100, 50, 0] && pixel(&edge.map, 126, 64) == [100, 50, 0]);
+        assert!(pixel(&edge.map, 127, 64) == [0, 0, 0] && pixel(&edge.map, 124, 64) == [0, 0, 0]);
+        let bottom = build(&[nebula(Vec2::new(3200.0, 0.0), 250.0)], &square(6400.0), None, &mut textures);
+        assert!(pixel(&bottom.map, 64, 126) == [100, 50, 0] && pixel(&bottom.map, 64, 127) == [0, 0, 0]);
+        // A one-texel object centred on the last texel draws nothing.
+        let one = build(&[nebula(Vec2::new(6400.0, 6400.0), 10.0)], &square(6400.0), None, &mut textures);
+        assert_eq!(one.map.chunks(4).filter(|c| c[..3] != [0, 0, 0]).count(), 0);
     }
 
     /// Objects outside the map are not drawn (none is clamped onto the edge texel); one just
@@ -1168,7 +1199,7 @@ mod tests {
     #[test]
     fn objects_outside_the_map_are_skipped() {
         let map = square(6400.0);
-        let lit = |at: Vec2| build(&[nebula(at, 50.0)], &map, &mut textures).map.chunks(4).any(|c| c[..3] == [100, 50, 0]);
+        let lit = |at: Vec2| build(&[nebula(at, 250.0)], &map, None, &mut textures).map.chunks(4).any(|c| c[..3] == [100, 50, 0]);
         // Just outside each edge (z up, so z = 0 is the bottom).
         for at in [Vec2::new(-0.5, 3200.0), Vec2::new(-100.0, 3200.0), Vec2::new(6400.5, 3200.0), Vec2::new(3200.0, -0.5), Vec2::new(3200.0, 6400.5)] {
             assert!(!lit(at), "{at:?} is outside the map");
@@ -1177,6 +1208,27 @@ mod tests {
         for at in [Vec2::new(0.0, 3200.0), Vec2::new(6400.0, 3200.0), Vec2::new(3200.0, 0.0), Vec2::new(3200.0, 6400.0), Vec2::new(0.5, 3200.0)] {
             assert!(lit(at), "{at:?} is inside the map");
         }
+    }
+
+    /// A map narrower than its square: the padding band is not map, the texel range is the map's and
+    /// the skip test uses the map's own bounds on each axis, inclusive.
+    #[test]
+    fn a_non_square_map_clamps_and_skips_per_axis() {
+        // 6400 x 3200: the square is 6400, the map fills z 0..3200, i.e. the middle half of the rows
+        // (pad 32 texels, last index 95).
+        let bounds = (Vec2::ZERO, Vec2::new(6400.0, 3200.0));
+        let map = RadarMap::of_bounds(bounds.0, bounds.1);
+        let lit = |p: &Pictures, x, y| pixel(&p.map, x, y) == [100, 50, 0];
+        // Skipped just beyond the map on z although inside the padded square; kept on its edge.
+        let beyond = build(&[nebula(Vec2::new(3200.0, 3200.5), 50.0)], &map, Some(bounds), &mut textures);
+        assert_eq!(beyond.map.chunks(4).filter(|c| c[..3] == [100, 50, 0]).count(), 0);
+        let on = build(&[nebula(Vec2::new(3200.0, 3200.0), 50.0)], &map, Some(bounds), &mut textures);
+        assert!(on.map.chunks(4).any(|c| c[..3] == [100, 50, 0]));
+        // A big square on the top edge is cut at the pad (row 32) and at the last index on the bottom.
+        let top = build(&[nebula(Vec2::new(3200.0, 3200.0), 1600.0)], &map, Some(bounds), &mut textures);
+        assert!(lit(&top, 64, 32) && !lit(&top, 64, 31));
+        let low = build(&[nebula(Vec2::new(3200.0, 0.0), 1600.0)], &map, Some(bounds), &mut textures);
+        assert!(lit(&low, 64, 94) && !lit(&low, 64, 95) && !lit(&low, 64, 96));
     }
 
     /// Sim units and map statics follow the same Armada I flag, whatever the content profile.
@@ -1192,9 +1244,10 @@ mod tests {
         assert_ne!(db.profile(), Profile::Sta1Classic);
         let defs = DefCache::default();
         let key = db.key("lt_ship").unwrap();
-        // The class-kind texel size applies under the Armada I flag only.
-        assert!(defs.get(&db, key, true).unwrap().sprite_texels.is_some());
-        assert_ne!(defs.get(&db, key, true).unwrap().sprite_texels, defs.get(&db, key, false).unwrap().sprite_texels);
+        // Without a `mapSize` key the class-kind texel size applies under either rule set (this unit
+        // does not move, so it counts as a station).
+        assert_eq!(defs.get(&db, key, true).unwrap().sprite_texels, Some(STATION_TEXELS));
+        assert_eq!(defs.get(&db, key, false).unwrap().sprite_texels, Some(STATION_TEXELS));
         let map = sta_bzn::Map { objects: vec![sta_bzn::MapObject { odf: "lt_neb".into(), transform: {
             let mut t = [0.0; 12];
             t[9] = 10.0;
