@@ -22,22 +22,36 @@ const docs = defineCollection({
 });
 
 // Single source of truth: docs/data/odf_keys.csv, read in place, not copied.
-// Columns: key,A1,A2,FO,sta64,kind,classes,samples. Only the key name, value kind and sta64 flag are published; the per-game counts,
-// class labels and sample values come from game files and stay out of the site.
+// Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note. Game columns hold
+// 1 (key exists there), 4 (Fleet Operations 4.0 only), ? (source unsure) or 0.
+// sta64 is yes, partial, parsed or no (graded from code review).
+const presence = z.enum(['0', '1', '?', '4']);
 const odfKeys = defineCollection({
   loader: file('../data/odf_keys.csv', {
     parser: (text) =>
       (parse(text, { columns: true, skip_empty_lines: true }) as Record<string, string>[]).map((r) => ({
         id: r.key,
         key: r.key,
+        a1: r.A1,
+        a2: r.A2,
+        fo: r.FO,
+        ext: r.EXT,
         kind: r.kind,
-        sta64: r.sta64 === '1',
+        purpose: r.purpose,
+        sta64: r.sta64,
+        note: r.sta64_note,
       })),
   }),
   schema: z.object({
     key: z.string(),
+    a1: presence,
+    a2: presence,
+    fo: presence,
+    ext: presence,
     kind: z.string(),
-    sta64: z.boolean(),
+    purpose: z.string(),
+    sta64: z.enum(['yes', 'partial', 'parsed', 'no']),
+    note: z.string(),
   }),
 });
 

@@ -17,7 +17,8 @@ usage:
       --game "A1=<A1 install>" --game "A2=<A2 install>" \
       --game "FO=<FO>/Data,<fpq extract dir>"
 
-Only names, counts and short sample values are recorded; no file is copied.
+The committed ODF reports record key names and presence only (no counts, no samples:
+ADR 0003); the other reports (`--reports`) still carry counts and samples, do not commit them.
 """
 
 import argparse
@@ -28,6 +29,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent.parent / "docs" / "data"
+STATUSES = ("yes", "partial", "parsed")
 TYPES = ("odf", "tt", "xml", "cfg", "aip")
 DEFAULT_EXCLUDE = ("/mods/", "reshade-shaders", "_backup", "/backups/", "/save/")
 
@@ -457,6 +460,30 @@ def used(key: str, lits) -> bool:
 # ---------------------------------------------------------------- output
 
 
+def norm_key(k: str) -> str:
+    """Join key of the key tables: lower case, digit runs collapsed to `#` (`STA64_` kept)."""
+    k = k.lower()
+    return k if k.startswith("sta64_") else re.sub(r"\d+", "#", k)
+
+
+def load_manual(path: Path):
+    """odf_manual.csv: key, engine tags (A2, FO, FO4, EXT, `;` joined, `?` unsure), kind, purpose."""
+    out = {}
+    for r in csv.DictReader(open(path, newline="")):
+        out[norm_key(r["key"])] = dict(key=r["key"], tags=set(r["engine"].split(";")), kind=r["kind"], purpose=r["purpose"])
+    return out
+
+
+def load_support(path: Path):
+    """odf_support.csv: normalised key, status (yes/partial/parsed), note. A key not listed is `no`."""
+    out = {}
+    for r in csv.DictReader(open(path, newline="")):
+        if r["status"] not in STATUSES:
+            sys.exit(f"{path}: bad status {r['status']!r} for {r['key']}")
+        out[norm_key(r["key"])] = (r["status"], r["note"])
+    return out
+
+
 def md_cell(s) -> str:
     return str(s).replace("|", "\\|").replace("\n", " ")
 
@@ -476,11 +503,16 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--repo", default=".")
     ap.add_argument("--exclude", action="append", default=list(DEFAULT_EXCLUDE))
+    ap.add_argument("--manual", default=str(HERE / "odf_manual.csv"), help="hand-maintained key attribution")
+    ap.add_argument("--support", default=str(HERE / "odf_support.csv"), help="hand-maintained STA64 support grades")
+    ap.add_argument("--reports", action="store_true",
+                    help="also write the class, techtree, cfg and aip reports (they carry counts and samples from "
+                         "game files: do not commit them)")
     a = ap.parse_args()
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    lits = sta64_literals(Path(a.repo))
+    lits = sta64_literals(Path(a.repo)) if a.reports else set()
     games = []
     data = {}
     for g in a.game:
@@ -502,220 +534,190 @@ def main():
     gs = "|".join("---:" for _ in G)
 
     # ---- ODF keys
-    allk = sorted(set().union(*(data[g]["odf"]["keys"] for g in G)))
+    # One row per key: presence flags from the scan (A1, A2, FO) and from the
+    # modding-manual inventory (A2, FO, FO 4.0, A2FOExtensions), STA64's graded
+    # support from odf_support.csv. No counts and no sample values: both come
+    # from game files and stay out of the repository (ADR 0003).
+    scan = {}
+    for g in G:
+        for k, st in data[g]["odf"]["keys"].items():
+            e = scan.setdefault(norm_key(k), dict(spell=Counter(), kinds=Counter(), seen=set()))
+            e["spell"].update(st.spell)
+            e["kinds"].update(st.kinds)
+            e["seen"].add(g)
+    manual = load_manual(Path(a.manual))
+    support = load_support(Path(a.support))
     rows = []
-    for k in allk:
-        sts = [data[g]["odf"]["keys"].get(k) for g in G]
-        merged = Stat()
-        for st in sts:
-            if st:
-                merged.spell.update(st.spell)
-                merged.samples.update(st.samples)
-                merged.kinds.update(st.kinds)
-                merged.where.update(st.where)
-        rows.append((k, sts, merged))
-    rows.sort(key=lambda r: (-sum(1 for s in r[1] if s), -sum(s.files for s in r[1] if s), r[0]))
+    for nk in sorted(set(scan) | set(manual) | set(support)):
+        sc, mn = scan.get(nk), manual.get(nk)
+        flags = {}
+        for g in ("A1", "A2", "FO"):
+            flags[g] = "1" if sc and g in sc["seen"] else "0"
+        tags = mn["tags"] if mn else set()
+        for g in ("A2", "FO"):
+            if flags[g] == "0":
+                flags[g] = "1" if g in tags else ("?" if g + "?" in tags else "0")
+        if flags["FO"] == "0" and ("FO4" in tags or "FO4?" in tags):
+            flags["FO"] = "4"
+        flags["EXT"] = "1" if "EXT" in tags else ("?" if "EXT?" in tags else "0")
+        name = mn["key"] if mn else (sc["spell"].most_common(1)[0][0] if sc else nk)
+        kind = (mn["kind"] if mn and mn["kind"] else (sc["kinds"].most_common(1)[0][0] if sc else ""))
+        st, note = support.get(nk, ("no", ""))
+        rows.append([name, flags["A1"], flags["A2"], flags["FO"], flags["EXT"], kind,
+                     mn["purpose"] if mn else "", st, note])
+    rows.sort(key=lambda r: r[0].lower())
+    with open(out / "odf_keys.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["key", "A1", "A2", "FO", "EXT", "kind", "purpose", "sta64", "sta64_note"])
+        w.writerows(rows)
     lines = [
         "# ODF keys",
         "",
-        "Every key assigned in an ODF, across all games. Digit runs are collapsed to `#`",
-        "(`weapon#Name`, `buildItem#`), so numbered families show once. Numbers are how",
-        "many ODF files set the key. *Classes* are the resolved `classLabel`s of the ODFs",
-        "that set it (most common first). *STA64* is ✓ when the key appears as a string",
-        "literal in the non-test Rust code of `crates/` (comments and `#[cfg(test)]` items excluded; a rough signal that something reads it, not proof of full",
-        "support). Generated by `tools/data_inventory.py`; do not edit by hand.",
+        "Every ODF key known from the game-data scan or the modding-manual inventory, one row per key.",
+        "Digit runs are collapsed to `#` (`weapon#Name`, `buildItem#`). Game columns: `1` the key",
+        "exists there, `4` Fleet Operations 4.0 only, `?` the source is unsure, `.` not known. *EXT* is the",
+        "A2FOExtensions engine extension. *STA64* is graded from code review (see",
+        "[odf_support.csv](odf_support.csv)): `yes` read and applied, `partial` applied with limits,",
+        "`parsed` read into a typed value but nothing uses it yet, `no` not read.",
+        "Generated by `tools/data_inventory.py`; edit `odf_support.csv` and `odf_manual.csv`, not this file.",
         "",
-        f"| key | {gh} | STA64 | kind | classes | sample values |",
-        f"|---|{gs}|:-:|---|---|---|",
+        "| key | A1 | A2 | FO | EXT | kind | STA64 | note | purpose |",
+        "|---|:-:|:-:|:-:|:-:|---|---|---|---|",
     ]
-    with open(out / "odf_keys.csv", "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["key", *G, "sta64", "kind", "classes", "samples"])
-        for k, sts, m in rows:
-            spell = m.spell.most_common(1)[0][0]
-            u = used(k, lits)
-            cnt = [s.files if s else 0 for s in sts]
-            kind = m.kinds.most_common(1)[0][0]
-            lines.append(f"| `{md_cell(spell)}` | " + " | ".join(str(c) if c else "·" for c in cnt)
-                         + f" | {'✓' if u else ''} | {kind} | {top(m.where, 3)} | {top(m.samples, 3)} |")
-            w.writerow([spell, *cnt, int(u), kind, ";".join(c for c, _ in m.where.most_common(5)),
-                        ";".join(s for s, _ in m.samples.most_common(3))])
+    for r in rows:
+        f = [("." if x == "0" else x) for x in r[1:5]]
+        lines.append(f"| `{md_cell(r[0])}` | " + " | ".join(f) + f" | {md_cell(r[5])} | {r[7]} | {md_cell(r[8])} | {md_cell(r[6])} |")
     write(out / "odf_keys.md", lines)
+    nstat = Counter(r[7] for r in rows)
 
-    # ---- ODF classes
-    allc = sorted(set().union(*(data[g]["odf"]["classes"] for g in G)),
-                  key=lambda c: -sum(data[g]["odf"]["classes"].get(c, 0) for g in G))
-    lines = ["# ODF class labels", "",
-             "`classLabel` decides which engine class an ODF instantiates. Resolved through",
-             "`#include` chains. Count = ODF files of that class. *Distinct keys* is how many",
-             "different (collapsed) keys those files set; the top keys are listed.",
-             "Generated by `tools/data_inventory.py`.", "",
-             f"| classLabel | {gh} | STA64 | distinct keys | most-set keys |", f"|---|{gs}|:-:|---:|---|"]
-    for c in allc:
-        ck = Counter()
-        for g in G:
-            ck.update(data[g]["odf"]["class_keys"].get(c, {}))
-        cnt = [data[g]["odf"]["classes"].get(c, 0) for g in G]
-        lines.append(f"| `{md_cell(c)}` | " + " | ".join(str(x) if x else "·" for x in cnt)
-                     + f" | {'✓' if c in lits else ''} | {len(ck)} | {top(ck, 8)} |")
-    lines += ["", "## Keys per class", "",
-              "Every key each class's ODFs set, with file counts (all games together).", ""]
-    for c in allc:
-        ck = Counter()
-        for g in G:
-            ck.update(data[g]["odf"]["class_keys"].get(c, {}))
-        lines += [f"<details><summary><code>{c}</code> ({len(ck)} keys)</summary>", "",
-                  ", ".join(f"`{md_cell(k)}` {n}" for k, n in sorted(ck.items(), key=lambda x: (-x[1], x[0]))),
-                  "", "</details>", ""]
-    write(out / "odf_classes.md", lines)
+    if a.reports:
+        # ---- ODF classes
+        allc = sorted(set().union(*(data[g]["odf"]["classes"] for g in G)),
+                      key=lambda c: -sum(data[g]["odf"]["classes"].get(c, 0) for g in G))
+        lines = ["# ODF class labels", "",
+                 "`classLabel` decides which engine class an ODF instantiates. Resolved through",
+                 "`#include` chains. Count = ODF files of that class. *Distinct keys* is how many",
+                 "different (collapsed) keys those files set; the top keys are listed.",
+                 "Generated by `tools/data_inventory.py`.", "",
+                 f"| classLabel | {gh} | STA64 | distinct keys | most-set keys |", f"|---|{gs}|:-:|---:|---|"]
+        for c in allc:
+            ck = Counter()
+            for g in G:
+                ck.update(data[g]["odf"]["class_keys"].get(c, {}))
+            cnt = [data[g]["odf"]["classes"].get(c, 0) for g in G]
+            lines.append(f"| `{md_cell(c)}` | " + " | ".join(str(x) if x else "·" for x in cnt)
+                         + f" | {'✓' if c in lits else ''} | {len(ck)} | {top(ck, 8)} |")
+        lines += ["", "## Keys per class", "",
+                  "Every key each class's ODFs set, with file counts (all games together).", ""]
+        for c in allc:
+            ck = Counter()
+            for g in G:
+                ck.update(data[g]["odf"]["class_keys"].get(c, {}))
+            lines += [f"<details><summary><code>{c}</code> ({len(ck)} keys)</summary>", "",
+                      ", ".join(f"`{md_cell(k)}` {n}" for k, n in sorted(ck.items(), key=lambda x: (-x[1], x[0]))),
+                      "", "</details>", ""]
+        write(out / "odf_classes.md", lines)
 
-    # ---- techtree
-    lines = ["# Techtree files (.tt and FO .xml)", "", "Generated by `tools/data_inventory.py`.", "",
-             "## .tt line forms", "", f"| form | {gh} | example |", f"|---|{gs}|---|"]
-    forms = sorted(set().union(*(data[g]["tt"]["forms"] for g in G)))
-    for f in forms:
-        ex = next((data[g]["tt"]["ex"][f] for g in G if f in data[g]["tt"]["ex"]), "")
-        lines.append(f"| {md_cell(f)} | " + " | ".join(str(data[g]["tt"]["forms"].get(f, 0) or "·") for g in G)
-                     + f" | `{md_cell(ex)}` |")
-    lines += ["", f"| | {gh} |", f"|---|{gs}|",
-              "| .tt files | " + " | ".join(str(data[g]["tt"]["nfiles"]) for g in G) + " |",
-              "| ODF entries | " + " | ".join(str(data[g]["tt"]["entries"]) for g in G) + " |",
-              "| max prerequisites on one entry | " + " | ".join(str(max(data[g]["tt"]["deps"] or [0])) for g in G) + " |",
-              "", "## XML elements and attributes", ""]
-    for g in G:
-        x = data[g]["xml"]
-        if not x["nfiles"]:
-            continue
-        lines += [f"### {g} ({x['nfiles']} files)", "", "| element path / @attribute | uses | files | sample values |", "|---|---:|---:|---|"]
-        for p in sorted(set(x["elems"]) | set(x["attrs"])):
-            st = x["elems"].get(p) or x["attrs"].get(p)
-            lines.append(f"| `{md_cell(p)}` | {st.uses} | {len(st.where)} | {top(st.samples, 4)} |")
-        for e in x["errors"]:
-            lines.append(f"\n- parse error: {md_cell(e)}")
-        lines.append("")
-    write(out / "techtree.md", lines)
-
-    # ---- cfg / aip
-    for t, title, blurb in (
-        ("cfg", "CFG keys", "`.cfg` files: GUI layout (`gui_*.cfg`, grouped) and engine tuning files. Both `key = value` and C-style `type NAME = value;` lines are read."),
-        ("aip", "AIP variables", "AI player files (`.aip`): C-style `int NAME = value;` declarations, most overriding defaults from an `#include`d base AIP."),
-    ):
-        lines = [f"# {title}", "", blurb, "Digit runs are collapsed to `#`. Numbers are files that set the key.",
-                 "Generated by `tools/data_inventory.py`.", ""]
-        groups = sorted(set().union(*(data[g][t]["groups"] for g in G)))
-        lines += [f"| file / group | {gh} |", f"|---|{gs}|"]
-        for gr in groups:
-            lines.append(f"| `{gr}` | " + " | ".join(str(data[g][t]["groups"].get(gr, 0) or "·") for g in G) + " |")
-        dirs = Counter()
+        # ---- techtree
+        lines = ["# Techtree files (.tt and FO .xml)", "", "Generated by `tools/data_inventory.py`.", "",
+                 "## .tt line forms", "", f"| form | {gh} | example |", f"|---|{gs}|---|"]
+        forms = sorted(set().union(*(data[g]["tt"]["forms"] for g in G)))
+        for f in forms:
+            ex = next((data[g]["tt"]["ex"][f] for g in G if f in data[g]["tt"]["ex"]), "")
+            lines.append(f"| {md_cell(f)} | " + " | ".join(str(data[g]["tt"]["forms"].get(f, 0) or "·") for g in G)
+                         + f" | `{md_cell(ex)}` |")
+        lines += ["", f"| | {gh} |", f"|---|{gs}|",
+                  "| .tt files | " + " | ".join(str(data[g]["tt"]["nfiles"]) for g in G) + " |",
+                  "| ODF entries | " + " | ".join(str(data[g]["tt"]["entries"]) for g in G) + " |",
+                  "| max prerequisites on one entry | " + " | ".join(str(max(data[g]["tt"]["deps"] or [0])) for g in G) + " |",
+                  "", "## XML elements and attributes", ""]
         for g in G:
-            dirs.update(data[g][t]["directives"])
-        if dirs:
-            lines += ["", "Preprocessor directives: " + ", ".join(f"`{d}` ×{n}" for d, n in dirs.most_common())]
-        for gr in groups:
-            ks = sorted({k for g in G for (gg, k) in data[g][t]["keys"] if gg == gr})
-            if not ks:
+            x = data[g]["xml"]
+            if not x["nfiles"]:
                 continue
-            lines += ["", f"## `{gr}`", "", f"| key | {gh} | STA64 | declared as | sample values |", f"|---|{gs}|:-:|---|---|"]
-            for k in ks:
-                sts = [data[g][t]["keys"].get((gr, k)) for g in G]
-                sp, sm, ty = Counter(), Counter(), Counter()
-                for g, st in zip(G, sts):
-                    if st:
-                        sp.update(st.spell)
-                        sm.update(st.samples)
-                        ty.update(data[g][t]["types"][(gr, k)])
-                lines.append(f"| `{md_cell(sp.most_common(1)[0][0])}` | " + " | ".join(str(s.files) if s else "·" for s in sts)
-                             + f" | {'✓' if used(k, lits) else ''} | {', '.join(ty)} | {top(sm, 3)} |")
-        oth = Counter()
-        ex = {}
-        for g in G:
-            oth.update(data[g][t]["other"])
-            ex.update(data[g][t]["other_ex"])
-        if oth:
-            lines += ["", "## Other line shapes", "", "Lines that are neither assignments nor directives (`w` word, `N` number).", "",
-                      "| group | shape | count | example |", "|---|---|---:|---|"]
-            for (gr, sh), n in oth.most_common(60):
-                lines.append(f"| `{gr}` | `{md_cell(sh)}` | {n} | `{md_cell(ex[(gr, sh)])}` |")
-        write(out / f"{t}.md", lines)
+            lines += [f"### {g} ({x['nfiles']} files)", "", "| element path / @attribute | uses | files | sample values |", "|---|---:|---:|---|"]
+            for p in sorted(set(x["elems"]) | set(x["attrs"])):
+                st = x["elems"].get(p) or x["attrs"].get(p)
+                lines.append(f"| `{md_cell(p)}` | {st.uses} | {len(st.where)} | {top(st.samples, 4)} |")
+            for e in x["errors"]:
+                lines.append(f"\n- parse error: {md_cell(e)}")
+            lines.append("")
+        write(out / "techtree.md", lines)
+
+        # ---- cfg / aip
+        for t, title, blurb in (
+            ("cfg", "CFG keys", "`.cfg` files: GUI layout (`gui_*.cfg`, grouped) and engine tuning files. Both `key = value` and C-style `type NAME = value;` lines are read."),
+            ("aip", "AIP variables", "AI player files (`.aip`): C-style `int NAME = value;` declarations, most overriding defaults from an `#include`d base AIP."),
+        ):
+            lines = [f"# {title}", "", blurb, "Digit runs are collapsed to `#`. Numbers are files that set the key.",
+                     "Generated by `tools/data_inventory.py`.", ""]
+            groups = sorted(set().union(*(data[g][t]["groups"] for g in G)))
+            lines += [f"| file / group | {gh} |", f"|---|{gs}|"]
+            for gr in groups:
+                lines.append(f"| `{gr}` | " + " | ".join(str(data[g][t]["groups"].get(gr, 0) or "·") for g in G) + " |")
+            dirs = Counter()
+            for g in G:
+                dirs.update(data[g][t]["directives"])
+            if dirs:
+                lines += ["", "Preprocessor directives: " + ", ".join(f"`{d}` ×{n}" for d, n in dirs.most_common())]
+            for gr in groups:
+                ks = sorted({k for g in G for (gg, k) in data[g][t]["keys"] if gg == gr})
+                if not ks:
+                    continue
+                lines += ["", f"## `{gr}`", "", f"| key | {gh} | STA64 | declared as | sample values |", f"|---|{gs}|:-:|---|---|"]
+                for k in ks:
+                    sts = [data[g][t]["keys"].get((gr, k)) for g in G]
+                    sp, sm, ty = Counter(), Counter(), Counter()
+                    for g, st in zip(G, sts):
+                        if st:
+                            sp.update(st.spell)
+                            sm.update(st.samples)
+                            ty.update(data[g][t]["types"][(gr, k)])
+                    lines.append(f"| `{md_cell(sp.most_common(1)[0][0])}` | " + " | ".join(str(s.files) if s else "·" for s in sts)
+                                 + f" | {'✓' if used(k, lits) else ''} | {', '.join(ty)} | {top(sm, 3)} |")
+            oth = Counter()
+            ex = {}
+            for g in G:
+                oth.update(data[g][t]["other"])
+                ex.update(data[g][t]["other_ex"])
+            if oth:
+                lines += ["", "## Other line shapes", "", "Lines that are neither assignments nor directives (`w` word, `N` number).", "",
+                          "| group | shape | count | example |", "|---|---|---:|---|"]
+                for (gr, sh), n in oth.most_common(60):
+                    lines.append(f"| `{gr}` | `{md_cell(sh)}` | {n} | `{md_cell(ex[(gr, sh)])}` |")
+            write(out / f"{t}.md", lines)
+
 
     # ---- README / summary
     lines = ["# Data feature inventory", "",
-             "What Armada I, Armada II and Fleet Operations put in their text data files,",
-             "so STA64 can track what it reads and what it still ignores.", "",
-             "| report | contents |", "|---|---|",
-             "| [odf_keys.md](odf_keys.md) ([csv](odf_keys.csv)) | every ODF key, per game, with classes, value kind, samples, STA64 ✓ |",
-             "| [odf_classes.md](odf_classes.md) | every `classLabel` and the keys its ODFs set |",
-             "| [techtree.md](techtree.md) | `.tt` line forms and FO's techtree `.xml` schema |",
-             "| [cfg.md](cfg.md) | `.cfg` keys (GUI layouts and engine tuning) |",
-             "| [aip.md](aip.md) | `.aip` AI player variables |",
-             "", "## Files scanned", "", f"| type | {gh} |", f"|---|{gs}|"]
-    for t in TYPES:
-        lines.append(f"| .{t} | " + " | ".join(str(data[g]["counts"][t]) for g in G) + " |")
-    lines += ["", "## Coverage", "", f"| | {gh} |", f"|---|{gs}|"]
-
-    def cov(g, t):
-        ks = data[g][t]["keys"]
-        names = [k if t == "odf" else k[1] for k in ks]
-        u = sum(1 for k in names if used(k, lits))
-        return f"{u} / {len(names)}"
-
-    lines.append("| distinct ODF keys (STA64 ✓ / all) | " + " | ".join(cov(g, "odf") for g in G) + " |")
-    lines.append("| ODF class labels | " + " | ".join(str(len(data[g]["odf"]["classes"])) for g in G) + " |")
-    lines.append("| distinct CFG keys (✓ / all) | " + " | ".join(cov(g, "cfg") for g in G) + " |")
-    lines.append("| distinct AIP variables (✓ / all) | " + " | ".join(cov(g, "aip") for g in G) + " |")
-    excl = {}
-    for g in G:
-        for k in data[g]["odf"]["keys"]:
-            excl.setdefault(k, set()).add(g)
-    lines += ["", "Keys found only in one game: " + ", ".join(
-        f"{g} {sum(1 for s in excl.values() if s == {g})}" for g in G) + "."]
-
-    lines += ["", "## ODF syntax beyond `key = value`", "",
-              "| | " + gh + " |", f"|---|{gs}|"]
-    dk = sorted(set().union(*(data[g]["odf"]["directives"] for g in G)))
-    for d in dk:
-        lines.append(f"| `{d}` | " + " | ".join(str(data[g]["odf"]["directives"].get(d, 0) or "·") for g in G) + " |")
-    oth = Counter()
-    ex = {}
-    for g in G:
-        oth.update(data[g]["odf"]["other"])
-        for k, v in data[g]["odf"]["other_ex"].items():
-            ex.setdefault(k, v)
-    if oth:
-        lines += ["", "Unparsed ODF line shapes (`w` word, `N` number), most common first:", "",
-                  "| shape | count | example |", "|---|---:|---|"]
-        for sh, n in oth.most_common(25):
-            lines.append(f"| `{md_cell(sh)}` | {n} | `{md_cell(ex[sh])}` |")
-
-    tk = sorted(set().union(*(data[g]["odf"]["tables"] for g in G)))
-    if tk:
-        lines += ["", "## ODF keys followed by table rows", "",
-                  "A key whose value is followed by indented `\"name\" value…` rows (FO's",
-                  "`validtargets`/`supplyclasses` ODF tables, A1/A2 ship-name lists). Count = files.", "",
-                  f"| key | {gh} |", f"|---|{gs}|"]
-        for k in sorted(tk, key=lambda k: -sum(len(data[g]["odf"]["tables"].get(k, {})) for g in G)):
-            lines.append(f"| `{k}` | " + " | ".join(str(len(data[g]["odf"]["tables"].get(k, {})) or "·") for g in G) + " |")
-
-    lines += ["", "## Syntax notes", "",
-              "- FO ODFs never `#include`; every ODF is flat. A1/A2 chain bases with `#include`.",
-              "- `#` at the start of a line is a comment in A1/A2 ODFs (only real directives count above).",
-              "- `events.odf` (A2/FO) is its own block format: `Name{ … }` with `Sound <race> \"x.wav\"`,",
-              "  `Text`, `Marker …`, `SoundPriority N` lines. It needs a dedicated parser.",
-              "- A1 `aster.odf`-style files carry BZ-engine `[GameObjectClass]` section headers.",
-              "- AIP build lists are C-initialiser rows (`\"bor_assemblerZ\", 1,0, -1, 1,`) under an array",
-              "  declaration; see the *Other line shapes* table in [aip.md](aip.md).",
-              "- FO techtrees exist twice: `.tt` (A2 style) and `.xml` (capacity lists, requirement",
-              "  trees with `mustNotHave`, ally races, caps). FO reads the XML.",
-              "- `.tt` entry = `<odf> <N> <prereq>×N`; A2 mission techtrees `#include` a base and",
-              "  set items to `-1`."]
-    lines += ["", "## Sources and regeneration", "",
-              "- Armada I: retail install; most ODFs and all techtrees are in `assets.zfs`",
-              "  (ZFS v1, 100-entry blocks, 16-char names, whole words XOR'd with the 4-byte header key,",
-              "  read by the script). `addon/` ODFs are loose.",
-              "- Armada II: retail 1.1 install, loose files.",
-              "- Fleet Operations: loose `Data/` plus `ODF.fpq` (extracted with `sta_fpq`'s",
-              "  example). `Data/Mods/` (third-party mods), backups and saves are excluded.",
-              "", "```sh", "cargo run -p sta_fpq --release --example fpq -- \"$FO/Data/ODF.fpq\" extract /tmp/fpq/odf",
+             "ODF keys of Armada I, Armada II and Fleet Operations, and what STA64 reads of them.",
+             "Game files are scanned for key names only; no counts or sample values are recorded here",
+             "(ADR 0003).", "",
+             "| file | contents |", "|---|---|",
+             "| [odf_keys.md](odf_keys.md) ([csv](odf_keys.csv)) | every ODF key: games it exists in, value kind, purpose, STA64 support |",
+             "| [odf_support.csv](odf_support.csv) | hand-maintained: STA64's graded support per key, from code review |",
+             "| [odf_manual.csv](odf_manual.csv) | hand-maintained: per key the engine it belongs to, value kind and a short purpose |",
+             "", "The other reports in this folder (`odf_classes.md`, `techtree.md`, `cfg.md`, `aip.md`) are",
+             "older output of this script; they carry game-file counts and sample values and are not",
+             "regenerated by default (`--reports`). They are to be reduced the same way (see `TODO.md`).",
+             "", "## STA64 support", "",
+             "| status | keys |", "|---|---:|"]
+    for s in ("yes", "partial", "parsed"):
+        lines.append(f"| {s} | {nstat[s]} |")
+    lines += ["", "`yes` the key is read and its value is applied; `partial` applied with a stated limit, or only",
+              "for some profiles or classes; `parsed` read into a typed value that nothing uses yet; a key",
+              "in none of these rows is not read.", "",
+              "## ODF syntax notes", "",
+              "- Some games' ODFs chain a base with `#include`; others are flat.",
+              "- A leading `#` starts a comment line; only `#include` and `#define` are directives.",
+              "- Some keys are followed by indented table rows (a quoted name and a value per row).",
+              "- Some ODFs are block formats (`Name{ ... }` with `Sound <race> \"file\"` lines) and need their own parser.",
+              "- Digit runs in key names are collapsed to `#` in these reports.",
+              "", "## Regeneration", "",
+              "The game columns need the installs (Fleet Operations' `ODF.fpq` extracted first with",
+              "`sta_fpq`'s example). `--manual` and `--support` default to the two hand-maintained files.",
+              "", "```sh",
+              "cargo run -p sta_fpq --release --example fpq -- \"$FO/Data/ODF.fpq\" extract /tmp/fpq/odf",
               "python3 tools/data_inventory.py --out docs/data --repo . \\",
               "    --game \"A1=$A1\" --game \"A2=$A2\" --game \"FO=$FO/Data,/tmp/fpq\"", "```"]
     write(out / "README.md", lines)

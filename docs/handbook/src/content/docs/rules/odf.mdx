@@ -6,6 +6,7 @@ sources:
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
+  - docs/data/odf_keys.csv
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/combat/weapons.rs
@@ -138,12 +139,31 @@ layout retain the profile's usual shield behaviour.
 
 ## Reference
 
-Every ODF key known to the project, with the kind of value it takes.
-*Read by STA64* says whether the simulation or the
-shell looks at the key today; a key marked "no" is accepted in a file and
-ignored.
+Every ODF key known to the project, one row per key, with the games it exists
+in and what STA64 does with it.
 
-The table is generated from `docs/data/odf_keys.csv`. To correct it, change that
-file or the tool that writes it, not this page.
+- **A1, A2, FO** show where the key exists: Armada I, Armada II, Fleet
+  Operations. "4.0" means Fleet Operations 4.0 only; "?" means the source is
+  unsure.
+- **A2FOExtensions** marks keys added by that engine extension.
+- **Value kind** is the shape of the value (number, flag, text, rectangle,
+  colour, list and so on).
+- **STA64** grades what the project does with the key today. *yes*: read and
+  applied. *partial*: applied with a limit, which shows when you hover the
+  cell. *parsed*: read into a value that nothing uses yet. *no*: not read, so
+  a mod's value for it has no effect. A key may be applied only under some
+  profiles; the hover text says so.
+- **Purpose** is a short description in our own words. Some keys of the
+  stock games are undocumented or non-functional there; their rows say so.
+
+The grades come from reading the code, not from a running check, so treat a
+*yes* as "implemented" and not as "identical to the original in every case".
+The filters narrow the table by text, by STA64 grade (supported, partial, or
+not yet, which covers *parsed* and *no*) and by game.
+
+The table is generated from `docs/data/odf_keys.csv`, which `tools/data_inventory.py`
+builds from the game scan and two hand-maintained files, `docs/data/odf_manual.csv`
+(attribution and purpose) and `docs/data/odf_support.csv` (the STA64 grade). To
+correct a row, change those files, not this page.
 
 <KeyTable />
