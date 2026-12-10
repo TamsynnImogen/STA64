@@ -1438,7 +1438,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Formations menu (#1638, #1593): which install menu name carries formations on the reporting installs is not verified; the fix keys on a menu named formations.
 - [ ] Wormhole helper objects (#1638, #1633): helpers with the hidden flag are not verified to still work after losing their root.
 - [ ] Recrew highlight (#1644, #1591): the rule for a mixed selection (lit only when every selected station recrews) is not established.
-- [ ] Warp with a mixed selection (#1639): some craft cannot warp; the original's rule is not established, warp is offered only if all can.
+- [ ] Warp with a mixed selection (#1639, #1704): the warp order and cursor are offered when any selected craft can warp; the rest take the command as a plain move at impulse speed (read from the executable, static, stock Armada II; order dispatch identical in Roots, the per-craft check in the Roots executable not re-read; not measured on the bench). How the group paces a mixed warp is the group record's.
 - [ ] Objectives panel art under the Roots profile (#1640, #1632): not verified; the `objectives panel:` warning from a Roots run is still to read and the art fixed separately (the issue stays open).
 - [ ] Planet vote refusal (#1640, #1597): the original's refusal behaviour and cursor over an ineligible planet are not measured (STA64 shows the move cursor); the same vote in Armada I is not established.
 - [ ] Opening cutscene end music (#1640, #1603): what the original does when the opening cutscene ends (cut, fade or wait) is not measured; the fade is interim and covers Armada II `PlayMusic` tracks only. The centring test tolerance change is verified by CI only.
