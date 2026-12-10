@@ -26,11 +26,12 @@ impl BeamAim {
             .map_or(Vec3::ZERO, |index| origins[index].1);
         let start = attached(attacker, source);
         let target = victim_def.zip(location).and_then(|(def, loc)| {
-            let nodes = &def.a1_beam_hardpoints;
+            // Hull and critical hits aim at the model root: Armada I reads
+            // `hullTargetHardpoints` and `criticalTargetHardpoints` but never resolves them
+            // (executable, static), so those keys are ignored on purpose.
             let group = match loc {
-                A1Location::System(n) => &nodes.systems[n],
-                A1Location::Hull => &nodes.hull,
-                A1Location::Critical => &nodes.critical,
+                A1Location::System(n) => def.a1_beam_hardpoints.systems.get(n)?,
+                A1Location::Hull | A1Location::Critical => return None,
             };
             // Craft chooses the nearest node in the rolled group from the muzzle,
             // with the first authored node winning ties (Armada I executable, static).

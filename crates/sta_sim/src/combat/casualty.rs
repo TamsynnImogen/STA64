@@ -44,12 +44,15 @@
 //! system with no `*HitPoints` is not a target. The roll is a uniform value in
 //! 0 to 99.99 (the engine's resolution is not measured).
 //!
-//! Known deviation: with `cfgFACING_WEIGHT` above 0 the engine takes 20
-//! percent of the location weight from the distance of the hit point to each
-//! system's `*TargetHardpoints` (S). The sim has no hardpoint positions of the
-//! target and hits carry the struck point only as `at`, so the blend is
-//! omitted: the weights are the ODF percentages alone. The keys are read and
-//! digested (`CfgRules`).
+//! Known deviations (TODO): the engine rolls the location when the ordnance is
+//! made and aims the shot at that location's `*TargetHardpoints` node (S); the
+//! sim rolls when the hit lands, and the shot's aim is not tied to it. With
+//! `cfgFACING_WEIGHT` above 0 the engine also takes that share of the location
+//! weight from the distances of the shooter's firing node to each system's
+//! nodes (and, in the Fleet Operations profiles, the `criticalTargetHardpoints`
+//! nodes for the hull; never the crew list) (S). The sim has no hardpoint
+//! positions of the target, so the blend is omitted: the weights are the ODF
+//! percentages alone. The keys are read and digested (`CfgRules`).
 //!
 //! The model is on per weapon (`apply`) and per unit (`step`) by the same
 //! feature bit; per-definition overrides that disagree are not supported.
@@ -152,6 +155,22 @@ pub(super) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
 
 /// Where the part of a hit that reached the hull goes.
 fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot {
+    locate_with(t, def, row, || rng.next_u64())
+}
+
+/// The location roll of [`locate`] on a given draw, for ordnance that rolls where it aims
+/// (an Armada II family mine; see `sta_content::target_hardpoints`).
+pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+    use sta_content::target_hardpoints::AimLocation;
+    match locate_with(t, def, row, || draw) {
+        Spot::System(n) => AimLocation::System(n),
+        Spot::Crew => AimLocation::Crew,
+        Spot::Hull => AimLocation::Hull,
+    }
+}
+
+/// [`locate`], drawing only when a location other than the hull can be rolled.
+fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: impl FnOnce() -> u64) -> Spot {
     let k = &def.casualty;
     let has_crew = t.crew.is_some_and(|[_, max]| max > Fixed::ZERO) && !row.derelict;
     let mut w = [Fixed::ZERO; 6];
@@ -184,7 +203,7 @@ fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot 
             *x = mul(*x, factor);
         }
     }
-    let r = Fixed::from_bits((((rng.next_u64() % 10_000) as i64) << 32) / 100);
+    let r = Fixed::from_bits((((draw() % 10_000) as i64) << 32) / 100);
     let mut cum = Fixed::ZERO;
     for n in ROLL_ORDER {
         cum = cum + w[n];

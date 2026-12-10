@@ -39,7 +39,10 @@ fn content() -> sta_content::ContentDb {
     torpedo.shot_speed = sta_sim::Fixed::from_int(3000);
     torpedo.look = ShotLook { sprite: Some("torpspr".into()), radius: Some(4.0), ..Default::default() };
     let mut ship = UnitDef::new("t_ship", "cruiser");
-    ship.stats.hull_target_hardpoints = vec!["hull_a".into()];
+    // Every hit rolls engines, whose aim list names the node(s) a beam ends at.
+    ship.stats.system_target_hardpoints[0] = vec!["hull_a".into()];
+    ship.casualty.system_hit_percent[0] = sta_sim::Fixed::from_int(100);
+    ship.system_hit_points[0] = sta_sim::Fixed::from_int(100);
     ContentBuilder::default()
         .weapon(torpedo)
         .weapon(beam)

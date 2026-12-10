@@ -147,7 +147,7 @@ crewredstatus,yes,
 crewretreatratio,parsed,Read into the race's boarding rules; nothing uses it yet.
 crewyellowstatus,yes,
 criticalhitpercent,parsed,Read into the unit's stats; no system uses it yet.
-criticaltargethardpoints,partial,Used for Armada I beam aim points and Armada II mine aim; otherwise ignored.
+criticaltargethardpoints,partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.
 ctfunits#,yes,
 curhealth,yes,
 curshield,yes,
@@ -244,7 +244,7 @@ engineshitpercent,yes,
 engineshitpoints,yes,
 enginesrepairtime,yes,
 enginessparktime,parsed,Read into the unit's stats; no system uses it yet.
-enginestargethardpoints,partial,Used for Armada I beam aim points only; other profiles ignore it.
+enginestargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 etypeallowed,yes,
 eventacknowledge,yes,
 eventattack,yes,
@@ -259,6 +259,7 @@ explosionshieldhit,yes,
 explsound,yes,
 extractioninterval,yes,
 extraweapon,yes,
+extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now)."
 extraweaponpercent,yes,
 extraweapontime,yes,
 extraweapontimerreset,yes,
@@ -332,7 +333,7 @@ hulldamagemodifier,yes,
 hullhitpercent,yes,
 hullscorch#,yes,
 hullscorch#hardpoint,yes,
-hulltargethardpoints,yes,
+hulltargethardpoints,partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.
 iamgametothedeathcondition,yes,
 ignoredastarget,yes,
 ignoreinterface,yes,
@@ -383,7 +384,7 @@ lifesupporthitpoints,yes,
 lifesupportloss,yes,
 lifesupportrepairtime,yes,
 lifesupportsparktime,parsed,Read into the unit's stats; no system uses it yet.
-lifesupporttargethardpoints,partial,Used for Armada I beam aim points only; other profiles ignore it.
+lifesupporttargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 lifetime,yes,
 lifetimer,yes,
 lightcolor,partial,Used as the fallback colour of a weapon without an authored recipe.
@@ -684,7 +685,7 @@ sensorshitpercent,yes,
 sensorshitpoints,yes,
 sensorsrepairtime,yes,
 sensorssparktime,parsed,Read into the unit's stats; no system uses it yet.
-sensorstargethardpoints,partial,Used for Armada I beam aim points only; other profiles ignore it.
+sensorstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 settingsdirectory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.
 shieldamount,yes,
 shieldcrewmodifier,yes,
@@ -696,7 +697,7 @@ shieldgeneratorhitpercent,yes,
 shieldgeneratorhitpoints,yes,
 shieldgeneratorrepairtime,yes,
 shieldgeneratorsparktime,parsed,Read into the unit's stats; no system uses it yet.
-shieldgeneratortargethardpoints,partial,Used for Armada I beam aim points only; other profiles ignore it.
+shieldgeneratortargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 shieldhit,yes,
 shieldhitcritical,yes,
 shieldpad,yes,
@@ -899,7 +900,7 @@ weaponshitpercent,yes,
 weaponshitpoints,yes,
 weaponsrepairtime,yes,
 weaponssparktime,parsed,Read into the unit's stats; no system uses it yet.
-weaponstargethardpoints,partial,Used for Armada I beam aim points only; other profiles ignore it.
+weaponstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
 weaponyellow,yes,
 website,yes,
 weldinganimspeed,yes,

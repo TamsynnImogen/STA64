@@ -2367,7 +2367,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
                 if era >= ContentEra::PreA1BlackHolePathing && db.profile == Profile::Sta1Classic {
                     let beam = &u.a1_beam_hardpoints;
-                    let groups = [&beam.hull, &beam.critical].into_iter().chain(&beam.systems);
+                    let groups = beam.systems.iter();
                     if !beam.origins.is_empty() || groups.clone().any(|group| !group.is_empty()) {
                         let mut entry = Canon::new();
                         entry.list("origins", beam.origins.iter().map(|&(mount, at)| format!("[{mount},{}]", vector(at))));
@@ -2377,8 +2377,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                         out.push(DigestEntry::new(digest::key("a1-beam-hardpoints:", name), entry.finish()));
                     }
                 }
-                if era >= ContentEra::PreStockCombat && db.profile == Profile::Sta2Classic && let Some(aim) = u.mine_aim {
-                    out.push(DigestEntry::new(digest::key("mine-aim:", name), vector(aim)));
+                if era >= ContentEra::PreStockCombat && db.profile.is_armada2() && let Some(aim) = u.mine_aim {
+                    let mut entry = Canon::new();
+                    entry.list("locations", aim.all().map(vector));
+                    out.push(DigestEntry::new(digest::key("mine-aim:", name), entry.finish()));
                 }
                 if (era >= ContentEra::PreStockDeath && db.profile == Profile::Sta2Classic
                     || era >= ContentEra::PreMineShield && db.profile == Profile::Sta1Classic)

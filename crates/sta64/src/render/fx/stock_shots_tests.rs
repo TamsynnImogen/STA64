@@ -348,7 +348,10 @@ fn content_with(rules: ShotCfg, at_end: bool, flight: bool) -> ContentDb {
         Hardpoint { weapon: DefRef::new("w_art"), node: "hp_art".into(), arc: None },
     ];
     let mut target = UnitDef::new("t_target", "cruiser");
-    target.stats.hull_target_hardpoints = vec!["hull_a".into(), "hull_b".into()];
+    // Every hit rolls engines, whose aim list names the node(s) a beam ends at.
+    target.stats.system_target_hardpoints[0] = vec!["hull_a".into(), "hull_b".into()];
+    target.casualty.system_hit_percent[0] = Fixed::from_int(100);
+    target.system_hit_points[0] = Fixed::from_int(100);
     let mut r = sta_content::Rules::default();
     r.shots = rules;
     let mut features = sta_content::Features::default();

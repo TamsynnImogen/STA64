@@ -214,10 +214,11 @@ fn armada_one_phasers_keep_the_selected_target_node_through_motion_and_restore()
         let mut victim = sta_content::UnitDef::new("fx_frigate", "craft");
         victim.hull = Fixed::from_int(100);
         victim.crew = Fixed::from_int(20);
-        victim.casualty.hull_hit_percent = Some(Fixed::from_int(100));
+        victim.casualty.system_hit_percent[0] = Fixed::from_int(100);
+        victim.system_hit_points[0] = Fixed::from_int(1000);
         if nodes {
             shooter.a1_beam_hardpoints.origins.push((0, Vec3::from_f32([0.0, 50.0, 30.0])));
-            victim.a1_beam_hardpoints.hull = vec![
+            victim.a1_beam_hardpoints.systems[0] = vec![
                 Vec3::from_f32([0.0, 40.0, 20.0]), Vec3::from_f32([0.0, 50.0, -25.0]),
             ];
         }
@@ -227,7 +228,7 @@ fn armada_one_phasers_keep_the_selected_target_node_through_motion_and_restore()
     let new = content(true);
     let mut g = game(new.clone());
     let fired = g.until_fired();
-    assert_eq!(g.sim.weapons.beam_aims()[0].1.location, Some(A1Location::Hull));
+    assert_eq!(g.sim.weapons.beam_aims()[0].1.location, Some(A1Location::System(0)));
     g.target_at(810);
     let bytes = g.sim.snapshot();
     let mut restored = Sim::from_snapshot(&bytes, Some(new.clone())).unwrap();
@@ -625,4 +626,52 @@ fn the_view_shows_the_beams_in_flight_until_they_land_or_are_lost() {
         rows(&g)
     };
     assert!(off.is_empty(), "no beam is held without the switch");
+}
+
+/// Armada I reads `hullTargetHardpoints` and `criticalTargetHardpoints` but never resolves them
+/// (executable, static): a hull or critical hit ends at the model root, while a system hit
+/// keeps its system's node.
+#[test]
+fn armada_one_hull_and_critical_beams_end_at_the_target_root() {
+    use super::casualty::A1Location;
+
+    let content = |hull: Option<i32>| {
+        let mut beam = WeaponDef::new("fx_beam", "phaser", WeaponKind::Beam);
+        beam.range = Fixed::from_int(RANGE);
+        beam.refire = RELOAD;
+        beam.duration = LIFE;
+        beam.damage = Fixed::from_int(20);
+        let mut shooter = sta_content::UnitDef::new("fx_beamer", "craft");
+        shooter.hull = Fixed::from_int(100);
+        shooter.crew = Fixed::from_int(20);
+        shooter.sensor = Fixed::from_int(RANGE);
+        shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_beam"), node: "muzzle".into(), arc: None });
+        shooter.a1_beam_hardpoints.origins.push((0, Vec3::from_f32([0.0, 50.0, 30.0])));
+        let mut victim = sta_content::UnitDef::new("fx_frigate", "craft");
+        victim.hull = Fixed::from_int(100);
+        victim.crew = Fixed::from_int(20);
+        victim.stats.hull_target_hardpoints = vec!["hull_node".into()];
+        victim.stats.critical_target_hardpoints = vec!["critical_node".into()];
+        victim.a1_beam_hardpoints.systems[0] = vec![Vec3::from_f32([0.0, 40.0, 20.0])];
+        match hull {
+            Some(share) => victim.casualty.hull_hit_percent = Some(Fixed::from_int(share)),
+            None => {
+                victim.casualty.system_hit_percent[0] = Fixed::from_int(100);
+                victim.system_hit_points[0] = Fixed::from_int(1000);
+            }
+        }
+        Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())
+            .weapon(beam).unit(shooter).unit(victim).build().unwrap())
+    };
+    for (hull, location, target) in [
+        (Some(100), A1Location::Hull, Vec3::ZERO),
+        (Some(0), A1Location::Critical, Vec3::ZERO),
+        (None, A1Location::System(0), Vec3::from_f32([0.0, 40.0, 20.0])),
+    ] {
+        let mut g = game(content(hull));
+        g.until_fired();
+        let aim = g.sim.weapons.beam_aims()[0].1;
+        assert_eq!(aim.location, Some(location));
+        assert_eq!(aim.attachment.target, target, "{location:?}");
+    }
 }

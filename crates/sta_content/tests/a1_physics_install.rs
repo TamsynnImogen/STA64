@@ -37,7 +37,7 @@ fn the_armada_i_install_supplies_the_play_block_and_per_craft_keys() {
     assert_eq!(fallback.a1_attack_paths[0].len(), 9);
     assert!(fallback.a1_attack_paths[0].iter().any(|point| point.y > Fixed::ZERO));
     assert!(db.units().any(|unit| !unit.a1_beam_hardpoints.origins.is_empty()));
-    assert!(db.units().any(|unit| !unit.a1_beam_hardpoints.hull.is_empty()));
+    assert!(db.units().any(|unit| unit.a1_beam_hardpoints.systems.iter().any(|group| !group.is_empty())));
 }
 
 #[test]
