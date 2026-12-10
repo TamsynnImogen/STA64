@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: command palette flags and dest follow each game's rule
+## PR #1710: command palette flags and dest follow each game's rule
 
 Evidence grade for every row: read from the executable, static (stock Armada
 II, both Fleet Operations hooks, the Roots engine; one rule for the whole
