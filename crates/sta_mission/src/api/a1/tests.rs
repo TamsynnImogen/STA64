@@ -1025,7 +1025,7 @@ fn recruited_armada_one_sensor_station_opens_its_scripted_transwarp_tunnel() {
     station.hardpoints.push(Hardpoint { weapon: DefRef::new("gate"), node: "hp01".into(), arc: None });
     let mut gate = WeaponDef::new("gate", "wormholegen", WeaponKind::Beam);
     gate.range = Fixed::from_int(1000);
-    gate.federation = Some(FederationWeaponDef::Gate { portal: "portal".into() });
+    gate.federation = Some(FederationWeaponDef::Gate { portal: "portal".into(), drain: sta_content::Fixed::ZERO });
     gate.a2_special = Some(A2SpecialDef {
         target: A2Target::Point, effect: A2Effect::TranswarpGate, duration: 100, flight: 0,
         max_targets: 1, hit_condition: 0, projectile: false,

@@ -248,7 +248,7 @@ impl Sim {
         let accepted =
             match rule.effect {
                 A2Effect::TranswarpGate | A2Effect::Stock(sta_content::stock_special::StockSpecial::TransientRift) => {
-                    let (Some(FederationWeaponDef::Gate { portal }), Target::Point(at)) =
+                    let (Some(FederationWeaponDef::Gate { portal, .. }), Target::Point(at)) =
                         (&weapon.federation, target)
                     else {
                         return Some(false);
@@ -539,6 +539,7 @@ impl Sim {
                     .get(gate.source)
                     .is_some_and(|u| can_sustain(u, gate.owner))
                 && gate.ends.iter().all(|&id| self.units.contains(id))
+                && self.pay_gate_drain(db, gate)
             {
                 self.specials.a2.federation.gates.push(gate);
             } else {
@@ -570,6 +571,30 @@ impl Sim {
             } else {
                 self.clear_fusion_goals(fusion);
             }
+        }
+    }
+
+    /// An Armada II family gate costs its `drain` a second of special energy while it is open
+    /// and closes on the first tick the pool cannot pay it (read from the executable, static).
+    fn pay_gate_drain(&mut self, db: &ContentDb, gate: Gate) -> bool {
+        let drain = self.units.get(gate.source)
+            .and_then(|u| db.unit(u.def))
+            .and_then(|def| weapon_at(db, def, gate.slot))
+            .and_then(|(_, w, _)| match &w.federation {
+                Some(FederationWeaponDef::Gate { drain, .. }) => Some(*drain),
+                _ => None,
+            })
+            .unwrap_or(Fixed::ZERO);
+        if drain <= Fixed::ZERO {
+            return true;
+        }
+        let cost = drain / Fixed::from_int(TICK_HZ as i32);
+        match self.specials.energy_mut(gate.source) {
+            Some(pool) if *pool >= cost => {
+                *pool = *pool - cost;
+                true
+            }
+            _ => false,
         }
     }
 

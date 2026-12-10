@@ -606,10 +606,16 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.federation = match effect {
             Some(A2Effect::TranswarpGate) => Some(crate::def::FederationWeaponDef::Gate {
                 portal: stem(odf.str("wormholeID").unwrap_or_default()),
+                // Armada II and Fleet Operations take `drainRate` a second from the owner's special
+                // energy while the gate is open and close it when the pool is short (read from the
+                // executable, static). Armada I keeps its timed gate.
+                drain: if a1 { Fixed::ZERO } else {
+                    Fixed::from_f64(f64::from(odf.f32("drainRate").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1_000_000.0)))
+                },
             }),
             Some(A2Effect::Stock(StockSpecial::TransientRift)) => ordnance
                 .and_then(|o| o.str("objectName"))
-                .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal) }),
+                .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal), drain: Fixed::ZERO }),
             Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")) == Some(1) => {
                 Some(crate::def::FederationWeaponDef::OmegaTractor)
             }
@@ -699,10 +705,12 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             let o = ordnance?;
             let mut o = Reader { odf: o, file, warnings: l.warnings };
             let factor = |r: &mut Reader<'_>, key| Fixed::from_f64(r.num(key).unwrap_or(1.0).clamp(0.0, 100.0));
+            // `TurnModifier` and `HitModifier` have no effect in any game: the class stores them and
+            // nothing reads them. `SpeedModifier` has none in Armada I (read from the executable, static).
             A2Effect::DeathChant {
                 fire: factor(&mut o, "FireModifier"), repair: factor(&mut o, "RepairModifier"),
-                turn: factor(&mut o, "TurnModifier"), damage: factor(&mut o, "DamageModifier"),
-                speed: factor(&mut o, "SpeedModifier"), hit: factor(&mut o, "HitModifier"),
+                damage: factor(&mut o, "DamageModifier"),
+                speed: if a1 { Fixed::ONE } else { factor(&mut o, "SpeedModifier") },
             }
         }
         (_, Some("myotron")) => A2Effect::Myotron,
@@ -743,7 +751,10 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         data.duration = l.ticks("timer");
     }
     if effect == A2Effect::TranswarpGate {
-        data.duration = l.ticks("lifetime");
+        // Armada II and Fleet Operations count the wormhole generator's `lifetime` down and never
+        // test it: the gate stays open until it is switched off or `drainRate` empties the special
+        // energy (read from the executable, static). Armada I is not traced and keeps the key.
+        data.duration = if a1 { l.ticks("lifetime") } else { sta_core::Tick::MAX };
     }
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file, warnings };
@@ -1279,6 +1290,77 @@ mod look_tests {
         let weapon = weapon_def_for_profile("gwcover", &launcher, Some(&ordnance), crate::Profile::Sta2Classic, false, &mut Vec::new()).0;
         assert_eq!(weapon.a1_special.map(|s| s.kind), Some(A1SpecialKind::EngineOverload));
         assert_eq!(weapon.energy_cost, Fixed::from_int(600));
+    }
+
+    fn special_for(profile: crate::Profile, launcher: &str, ordnance: &str) -> (WeaponDef, A2SpecialDef) {
+        let launcher = sta_odf::resolve("w", &mut |_| Some(launcher.to_owned())).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some(ordnance.to_owned())).unwrap();
+        let weapon = weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+        let rule = weapon.a2_special.expect("special rule");
+        (weapon, rule)
+    }
+
+    #[test]
+    fn a_chant_ignores_the_turn_and_hit_modifiers_and_armada_one_also_the_speed_modifier() {
+        let launcher = "classLabel = \"launcher\"\nspecial = 1\nordName = \"o\"\n";
+        let ordnance = "classLabel = \"deathchant\"\nFireModifier = 2\nRepairModifier = 3\nDamageModifier = 4\n\
+                        SpeedModifier = 5\nTurnModifier = 6\nHitModifier = 7\nspecialValue = 10\n";
+        let effect = |profile| special_for(profile, launcher, ordnance).1.effect;
+        let chant = |speed| A2Effect::DeathChant {
+            fire: Fixed::from_int(2), repair: Fixed::from_int(3), damage: Fixed::from_int(4), speed: Fixed::from_int(speed),
+        };
+        assert_eq!(effect(crate::Profile::Sta2Classic), chant(5));
+        assert_eq!(effect(crate::Profile::Fo4), chant(5));
+        assert_eq!(effect(crate::Profile::Sta1Classic), chant(1));
+    }
+
+    #[test]
+    fn an_armada_two_gate_ignores_lifetime_and_drains_while_armada_one_keeps_its_timer() {
+        let launcher = "classLabel = \"wormholegen\"\nspecial = 1\nwormholeID = \"portal\"\nlifetime = 7\ndrainRate = 25\n";
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::Fo4] {
+            let (weapon, rule) = special_for(profile, launcher, "classLabel = \"phaser\"\n");
+            assert_eq!(rule.duration, sta_core::Tick::MAX, "{profile:?}");
+            assert_eq!(weapon.federation, Some(crate::def::FederationWeaponDef::Gate { portal: "portal".into(), drain: Fixed::from_int(25) }));
+        }
+        let (weapon, rule) = special_for(crate::Profile::Sta1Classic, launcher, "classLabel = \"phaser\"\n");
+        assert_eq!(rule.duration, sta_core::seconds_to_ticks(7.0));
+        assert_eq!(weapon.federation, Some(crate::def::FederationWeaponDef::Gate { portal: "portal".into(), drain: Fixed::ZERO }));
+    }
+
+    #[test]
+    fn armada_two_black_holes_and_flux_waves_hold_full_size_for_the_engine_default() {
+        let hole = "classLabel = \"blackholecreator\"\nexpansionTime = 2\nretractionTime = 3\ntimeAtMaxSize = 20\n";
+        let flux = "classLabel = \"fluxwave\"\nexpansionTime = 2\nretractionTime = 3\ntimeAtMaxSize = 20\n";
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
+        let held = |profile, ordnance| special_for(profile, launcher, ordnance).1.duration;
+        let seconds = sta_core::seconds_to_ticks;
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::Fo4] {
+            assert_eq!(held(profile, hole), seconds(2.0) + seconds(5.0) + seconds(3.0), "{profile:?}");
+            assert_eq!(held(profile, flux), seconds(2.0) + seconds(5.0) + seconds(3.0), "{profile:?}");
+        }
+        assert_eq!(held(crate::Profile::Sta1Classic, hole), seconds(2.0) + seconds(20.0) + seconds(3.0));
+    }
+
+    #[test]
+    fn armada_two_utritium_fields_and_extraction_beams_ignore_their_dead_keys() {
+        use crate::stock_special::{Beam, FieldKind, StockSpecial};
+        let beam = "classLabel = \"cannon\"\nspecial = 1\nordName = \"o\"\n";
+        let field = |profile, count| match special_for(profile, beam,
+            &format!("classLabel = \"utribeam\"\nscaleValue = 0.5\nscaleCount = {count}\n")).1.effect
+        {
+            A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, scale, .. }) => scale,
+            other => panic!("{other:?}"),
+        };
+        // scale = 1 + scaleValue × the constructor default count of five.
+        assert_eq!(field(crate::Profile::Sta2Classic, 2), Fixed::from_f64(3.5));
+        assert_eq!(field(crate::Profile::Sta2Classic, 9), Fixed::from_f64(3.5));
+        assert_eq!(field(crate::Profile::Sta1Classic, 2), Fixed::from_int(2));
+        let toggle = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
+        let ordnance = "classLabel = \"resourceextractionbeam\"\ndrainRate = 4\nextractionInterval = 3\n";
+        match special_for(crate::Profile::Sta2Classic, toggle, ordnance).1.effect {
+            A2Effect::Stock(StockSpecial::Beam { effect: Beam::ResourceExtraction { interval, .. }, .. }) => assert_eq!(interval, 1),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

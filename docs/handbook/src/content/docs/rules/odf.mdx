@@ -13,6 +13,7 @@ sources:
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta64/src/render/turrets.rs
   - docs/data/odf_keys.csv
+  - docs/data/odf_support.csv
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -144,7 +145,8 @@ in and what STA64 does with it.
 
 - **A1, A2, FO** show where the key exists: Armada I, Armada II, Fleet
   Operations. "4.0" means Fleet Operations 4.0 only; "?" means the source is
-  unsure.
+  unsure. "no effect" means the key is there but the original game does
+  nothing with it (see below).
 - **A2FOExtensions** marks keys added by that engine extension.
 - **Value kind** is the shape of the value (number, flag, text, rectangle,
   colour, list and so on).
@@ -158,12 +160,33 @@ in and what STA64 does with it.
 
 The grades come from reading the code, not from a running check, so treat a
 *yes* as "implemented" and not as "identical to the original in every case".
-The filters narrow the table by text, by STA64 grade (supported, partial, or
-not yet, which covers *parsed* and *no*) and by game.
+The filters narrow the table by text, by STA64 grade (supported, partial, not
+yet, which covers *parsed* and *no*, or ignored on purpose) and by game.
+
+### Keys with no effect in a game
+
+Some keys are written in the stock files, or described in modding guides, yet
+the original game never uses their value: the engine skips them, stores them
+and never reads them back, or looks them up under a name no file can match.
+Where that is known from the game's executable, STA64 ignores the key in that
+game's profile on purpose, so a mod gets the same result as on the original.
+A key can have no effect in one game and work in another, or work for one
+kind of object and not another; the hover text says which.
+
+Such a key shows "no effect" in the game's column. This is different from a
+*no* in the STA64 column alone: *no* without "no effect" means STA64 does not
+support the key **yet**, and the original does use it. "Ignored on purpose" in
+the STA64 filter lists every key with no effect in at least one game.
+
+The Fleet Operations builds do not always agree, because their engines differ:
+the FO column shows "no effect" only when every build ignores the key, and names
+the builds otherwise ("no effect in Roots"). The builds are FO3 (Fleet
+Operations 3.x), FO4 (Fleet Operations 4.0) and Roots.
 
 The table is generated from `docs/data/odf_keys.csv`, which `tools/data_inventory.py`
 builds from the game scan and two hand-maintained files, `docs/data/odf_manual.csv`
-(attribution and purpose) and `docs/data/odf_support.csv` (the STA64 grade). To
-correct a row, change those files, not this page.
+(attribution and purpose) and `docs/data/odf_support.csv` (the STA64 grade, and
+in its `ignored` column the games where a key has no effect). To correct a row,
+change those files, not this page.
 
 <KeyTable />

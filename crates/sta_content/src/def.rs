@@ -1118,7 +1118,7 @@ pub enum A2Effect {
     GalaxyIntegrate { initial: Fixed, final_distance: Fixed },
     HoloGenerator,
     TractorBeam(Fixed),
-    DeathChant { fire: Fixed, repair: Fixed, turn: Fixed, damage: Fixed, speed: Fixed, hit: Fixed },
+    DeathChant { fire: Fixed, repair: Fixed, damage: Fixed, speed: Fixed },
     Stock(crate::stock_special::StockSpecial),
     FleetOps(FleetSpecial),
 }
@@ -1184,9 +1184,11 @@ impl A1SpecialDef {
 }
 
 /// ODF references used by the legacy gate and Galaxy conversion weapons.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FederationWeaponDef {
-    Gate { portal: String },
+    /// A paired gate to `portal`. `drain` is the special energy a second the open gate costs; it
+    /// closes when the pool cannot pay it (zero: no running cost).
+    Gate { portal: String, drain: Fixed },
     OmegaTractor,
     Integrate { combined: String, parts: [String; 2] },
 }

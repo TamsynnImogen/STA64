@@ -283,6 +283,14 @@ impl StockSpecial {
 
 use crate::odf::Reader;
 
+/// Armada II and Fleet Operations look the full-size hold up under a name with a trailing space,
+/// which no ODF line can match, so their black holes and flux waves always hold full size this
+/// long and `timeAtMaxSize` has no effect there (read from the executable, static).
+const TIME_AT_MAX_SIZE_SECONDS: f64 = 5.0;
+
+/// The utritium beam's constructor default for `scaleCount` (read from the executable, static).
+const UTRITIUM_SCALE_COUNT_DEFAULT: i32 = 5;
+
 pub(crate) fn parse(
     launcher: &mut Reader<'_>,
     ordnance: Option<&sta_odf::Odf>,
@@ -450,7 +458,14 @@ pub(crate) fn parse(
             kind: FieldKind::Ultritium,
             growth: ord.ticks("lifeSpan"),
             shrink: 0,
-            scale: Fixed::ONE + ord.fixed("scaleValue") * ord.fixed("scaleCount"),
+            // `scaleCount` has no effect in Armada II and Fleet Operations: the class stores it and
+            // nothing reads it (read from the executable, static), so its constructor default
+            // stands in. What drives the growth there is not traced (see TODO.md).
+            scale: Fixed::ONE + ord.fixed("scaleValue") * if a1 {
+                ord.fixed("scaleCount")
+            } else {
+                Fixed::from_int(UTRITIUM_SCALE_COUNT_DEFAULT)
+            },
         },
         ("nebgeneration", Some("nebcreator")) if !a1 => {
             let growth = ord.ticks("growTime");
@@ -474,7 +489,13 @@ pub(crate) fn parse(
             };
             let growth = seconds(&mut ord, "expansionTime", 10.0);
             let shrink = seconds(&mut ord, "retractionTime", 5.0);
-            let hold = seconds(&mut ord, "timeAtMaxSize", 5.0);
+            // Armada I matches the key as a line prefix: it reads `timeAtMaxSize = 3` but not
+            // `timeAtMaxSize=3` (read from the executable, static). STA64 reads both forms there.
+            let hold = if a1 {
+                seconds(&mut ord, "timeAtMaxSize", 5.0)
+            } else {
+                sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS)
+            };
             let radius =
                 ord.fixed("Radius") * Fixed::from_f64(ord.num("maxScale").unwrap_or(10.1).max(0.0));
             return Some((
@@ -508,7 +529,7 @@ pub(crate) fn parse(
                     disable: ord.ticks("duration"),
                 },
                 growth
-                    .saturating_add(ord.ticks("timeAtMaxSize"))
+                    .saturating_add(sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS))
                     .saturating_add(shrink),
             ));
         }
@@ -529,7 +550,9 @@ pub(crate) fn parse(
                     conversion: Fixed::from_f64(
                         ord.num("conversionRate").unwrap_or(1.0).clamp(0.0, 1_000.0),
                     ),
-                    interval: ord.ticks("extractionInterval").max(1),
+                    // No game reads `extractionInterval`; the original's pulse interval is
+                    // not traced (see TODO.md), so the drain runs every tick.
+                    interval: 1,
                 },
                 ("toggleweapon", Some("tech_assim_beam")) => Beam::TechAssimilation {
                     time: ord.ticks("assimilationTime"),

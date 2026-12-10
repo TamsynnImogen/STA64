@@ -22,10 +22,13 @@ const docs = defineCollection({
 });
 
 // Single source of truth: docs/data/odf_keys.csv, read in place, not copied.
-// Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note. Game columns hold
-// 1 (key exists there), 4 (Fleet Operations 4.0 only), ? (source unsure) or 0.
-// sta64 is yes, partial, parsed or no (graded from code review).
-const presence = z.enum(['0', '1', '?', '4']);
+// Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note,ignored. Game columns hold
+// 1 (key exists there), 4 (Fleet Operations 4.0 only), ? (source unsure), 0, or
+// x (no effect in that game, so STA64 ignores it there on purpose; FO only when
+// every Fleet Operations build ignores it). sta64 is yes, partial, parsed or no
+// (graded from code review). ignored lists the games where the key is ignored on
+// purpose (A1, A2, FO for every Fleet Operations build, or FO3, FO4, Roots).
+const presence = z.enum(['0', '1', '?', '4', 'x']);
 const odfKeys = defineCollection({
   loader: file('../data/odf_keys.csv', {
     parser: (text) =>
@@ -40,6 +43,7 @@ const odfKeys = defineCollection({
         purpose: r.purpose,
         sta64: r.sta64,
         note: r.sta64_note,
+        ignored: r.ignored ?? '',
       })),
   }),
   schema: z.object({
@@ -52,6 +56,7 @@ const odfKeys = defineCollection({
     purpose: z.string(),
     sta64: z.enum(['yes', 'partial', 'parsed', 'no']),
     note: z.string(),
+    ignored: z.string(),
   }),
 });
 

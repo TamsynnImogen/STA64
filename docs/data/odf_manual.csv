@@ -61,7 +61,7 @@ alwaysActivePlayer,FO,bool,Weapon is always active while held by a human player
 alwaysDeductValues,FO,bool,"Costs, energy and cooldown are charged even if nothing was hit"
 alwaysRecomputeRallyPoint,A2,bool,"Rally point is recomputed relative to the shipyard's current position, tracking its movement"
 alwaysShowShields,EXT,bool,Shield mesh stays drawn as long as the shield has strength left; off by default
-alwaysUseSpecialWeapons,A2,bool,"Unknown, possibly AI continuous special weapon use"
+alwaysUseSpecialWeapons,A2,bool,AI special weapon use flag
 ambientMaximumFactor,A2,float,Scales distance at which ambient sound falls to silence
 ambientMinimumFactor,A2,float,Scales distance within which ambient sound is at full volume
 ambientSound,A2,string,Looping sound file played near the object (short name limit)
@@ -98,7 +98,7 @@ atmosphereTextureName,A2,string,Texture name (no extension) for the atmosphere l
 atmosphereTint,A2,rgb,Tint applied to planet atmosphere for this faction
 attackPower,A2,float,Strength rating the AI uses to compare craft and pick attack priorities
 attackRange,A2,float,Distance from owner to target at which the toggled beam switches itself off
-attackSpeech,A2,bool,"If false, no speech is played on an attack command"
+attackSpeech,A2,bool,"Special-weapon order says the attack line if set, the acknowledge line if not"
 Author,FO,string,Mod author shown in the mod options screen
 autoExpireTime,FO,float,Seconds after which the craft vanishes; 0 disables
 autoTargetClosest,FO,bool,Non-primary targets chosen purely by nearest distance to hardpoint
@@ -261,7 +261,7 @@ cocoon,EXT,string,Evolver cocoon ODF command registered by modules through API v
 collectiveconnectionsCost,EXT,int,Cost in the added collective-connections pool; default 0
 collectiveXP,EXT,bool,Opts a faction into the pooled per-player XP system
 collectiveXPModifier,EXT,float,Scale applied to the pooled next-rank threshold (default 1)
-collisionRadius,A2,float,Unused command with no observed effect
+collisionRadius,A2,float,Collision radius; replaces the model's bounding-sphere radius when positive
 COLONY_SHIP,A2,bool,Commands-config relay: Shows the Colonize command
 color,A2,rgb;float-array,Tint applied to the shockwave texture
 colorActive,A2,rgb;float-array,Colour of buttons in the active state
@@ -273,7 +273,7 @@ colorMouseOver,A2,rgb;float-array,Colour of buttons under the cursor
 colorNormal,A2,rgb;float-array,Colour of buttons when available
 colorPressed,A2,rgb;float-array,Colour of buttons while clicked
 COMBAT,A2,bool,Commands-config relay: Shows and enables the Attack command
-combatPhysicsFile,A2,string,Physics file swapped in on entering combat; appears unused
+combatPhysicsFile,A2,string,Physics file swapped in on entering combat
 combatSpeed,A2,int,Craft speed when engaging a stationary target or in attack patterns
 commandHotkeys,FO?,string;array,Pairs command ODFs with input-map hotkey labels
 commandNames,FO?,string;array,Lists command ODFs available in the command interface
@@ -350,7 +350,7 @@ destroyMeWithResearchStation,FO,bool,Whether a pod craft dies with its research 
 destructionProbability,FO,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill"
 destructRadius,A2,float,Radius of the explosion when the mine array is destroyed
 detectClass,A2,int,"Detection class value, must be 3"
-detectCloak,A2,float,"Unknown stock key, purpose not known; may be non-functional"
+detectCloak,A2,float,Probe torpedo cloak-detection value; no effect in the stock engines
 detectRadius,A2,float,Distance from the mine within which it detects and chases foes
 detectRange,A2,float,Distance within which the mine array detects and chases foes
 detectTimer,A2,float,Intended reveal delay for cloaked hostiles; no effect in stock
@@ -411,7 +411,7 @@ doneBmp,A2,string,"Bitmap of the Done button, normal state"
 doneBmpH,A2,string,"Bitmap of the Done button, pressed state"
 doneButtonRect,A2,rect,Position and size of the Done button
 dopplerFactor,A2,float,Strength of the Doppler effect
-downBuffer,A2?,float,"Unknown footprint-related buffer, undocumented"
+downBuffer,A2?,float,Placement clearance buffer below the object
 drag,A2,float,Repulsion force from the target; negative attracts; affects chase speed
 drainCrewPercent,FO,float;multirow,Chance the hit drains the target crew
 drainCrewRate,FO,float,Crew drained per second while the drain-time effect lasts; negative adds crew
@@ -481,7 +481,7 @@ eventSelectAfterCombat,FO,event,Select event shortly after combat ends
 eventSelectCombat,FO,event,Select event during a balanced fight
 eventSelectEasyCombat,FO,event,Select event when winning a fight comfortably
 eventSelectHardCombat,FO,event,Select event during a hard fight
-eventStandDown,A2?,event,Legacy Armada I stand-down event; no effect in A2 or FO
+eventStandDown,A2?,event,Stand-down event; read but never played in Armada I or II
 eventStop,A2,event,Event on stop order
 eventTransport,A2,event,Event on transport order
 eventYellowAlert,A2,event,"Event on yellow alert, overriding the built-in label"
@@ -510,7 +510,7 @@ extraWeaponTime,FO,float;multirow,Seconds the granted extra weapon remains
 extraWeaponTimerReset,FO4,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time
 FACILITY,A2,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW)
 factionTextureSuffix,EXT,string,Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars
-fadeFactor,A2,float,Documented as non-functional
+fadeFactor,A2,float,Fade of the shockwave ring; no effect on the nebula creator
 fallDuration,A2,float,Seconds the ordnance remains visible after the stay time ends
 fallRate,A2,float,Speed at which the ordnance drops away from the target
 FastAlphaMeshVB,EXT,enum;0-2,How the bump-off DXVK path handles sorted transparent materials
@@ -720,7 +720,7 @@ lifeSupportMeshX,EXT,string,Numbered SOD node (1-64) hidden when life support is
 lifeSupportMeshXexplosion,EXT,string,Optional explosion ODF built at the paired life-support mesh node when it is lost
 lifesupportRepairTime,A2,float,Seconds to repair one hitpoint of this subsystem
 lifesupportTargetHardpoints,A2,string;array,Model hardpoints where fire aimed at the lifesupport lands
-lifetime,A2;FO,float,Reported non-functional in both games
+lifetime,A2;FO,float,Wormhole gate duration in Armada I; no effect in Armada II and FO
 lifeTimer,A2,float,Seconds before the object is removed; 0 means permanent
 lightColor,A2;FO,rgb,Glow color emitted from the object centre
 lightFalloffRange,A2;FO,float,Extra distance over which the glow fades to zero
@@ -787,7 +787,7 @@ maxPitch,A2,float,Hover physics: maximum pitch angle in degrees
 maxPopulation,A2,enum,"Population density class of the planet (unpopulated through heavy), caps are set in the config header"
 maxQuantumTorpedoes,EXT,int,Capacity of the quantum torpedo store (0 or missing disables it)
 maxRadius,A2,float,Outer search distance for the emerged vessel; leaving it undefined crashes
-maxReverseSpeed,A2,float,Hover physics: reverse speed as fraction of combat speed; apparently has no effect
+maxReverseSpeed,A2,float,Hover physics: reverse speed as fraction of combat speed
 maxRoll,A2,float,Hover physics: maximum roll while turning; must be nonzero
 maxRotationSpeed,A2,float,Maximum rotation speed about vertical axis; 0 disables rotation
 maxScale,A2,float,Largest size of the effect model; sets final effect radius
@@ -862,7 +862,7 @@ name,A2;FO;EXT,string,Identifier of the faction used by code and scripts; relays
 nameLabel,A2,rect,Area of the first player's name in the debriefing
 nativeCampaign,EXT,int,Advanced: native campaign cell 0-3 borrowed temporarily for a custom mission
 nativeMission,EXT,int,Advanced: native mission cell 0-9 borrowed for a custom mission
-nebulaID,A2,string,Nebula ODF the weapon would use; reported as having no effect
+nebulaID,A2,string,Nebula ODF the weapon creates
 nebulaType,A2,enum;int,Nebula kind used for pathing and AI avoidance and for danger events
 needTarget,A2,bool,Special weapon requires the player to pick a target after clicking
 NeutralBumpWhenDisabled,EXT,bool,Keeps DOT3 fast path with flat normal when bump disabled
@@ -947,11 +947,11 @@ photonTorpedoValueDisplayMode,EXT,enum,"Value format for photon torpedo: percent
 photonTorpedoVerboseTooltip,EXT,string,Custom verbose tooltip text for the photon torpedo row
 physicsFile,A2,string,"Physics ODF governing movement, repulsion and collision"
 pitchAlpha,A2,float,Smooth physics: pitch acceleration and deceleration
-pitchAlphaFractionAtRest,A2,float,Smooth physics: pitch acceleration while at rest; possibly non-functional
+pitchAlphaFractionAtRest,A2,float,Smooth physics: pitch acceleration while at rest
 pitchDefault,A2,float,Smooth physics: resting pitch in degrees when idle
 pitchDefaultSpeed,A2,float,Smooth physics: speed of returning to resting pitch
 pitchOmega,A2,float,"Smooth physics: maximum pitch rate, 1 = full circle per second"
-pitchOmegaFractionAtRest,A2,float,Smooth physics: pitch rate while at rest as fraction; possibly non-functional
+pitchOmegaFractionAtRest,A2,float,Smooth physics: pitch rate while at rest as fraction
 pitchRotationSpeed,A2,float,Hover physics: how fast the craft changes pitch; must be defined
 PLANET,A2,bool,Commands-config relay: Hides Decommission and blocks shipyard repair
 planetCrewAccumulationModifier,A2,float,Crew gain modifier for a starbase near a planet; no effect in stock
@@ -996,7 +996,7 @@ quitButtonRect,A2,rect,Position and size of a bottom-row debriefing button
 race,A2,string,Faction the object belongs to; sets its global attributes and must name a valid faction
 race#,A2,string;array,"Faction config file for race slot X, counting from 0"
 raceLabel,A2,rect,Area of the first player's race in the debriefing
-radius,A2,float,Radius value for the ball object; reported as non-functional
+radius,A2,float,Radius; on a self-destruct weapon the blast radius (no effect on the utritium ball)
 radiusFactor,A2,float,Scales the shockwave radius and its damaging area
 radiusScale,A2,float,"Scale of the beam model radius, varying with target distance"
 range,A2,float,Maximum firing range in map units; needed for self-targeting weapons
@@ -1107,7 +1107,7 @@ retreatStrength,A2,float,Remaining shield (or hull) fraction at which ships retr
 returnSpeed,A2,int,Speed when returning to its build location
 rollCoupling,A2,float,Smooth physics: amount of roll while turning
 rolloffFactor,A2,float,Strength of distance roll-off
-rollRate,A2,float,"Unknown stock key, purpose not known; may be non-functional"
+rollRate,A2,float,Roll rate of the nanite effect
 rollRotationSpeed,A2,float,Hover physics: how fast the craft rolls
 rootNode,FO,bool,Place the explosion at the object root instead of the hit hardpoint
 rotation,A2,float,"Model spin speed, sign gives direction"
@@ -1132,7 +1132,7 @@ scaleEffectRange,A2,float,Distance from centre at which entering craft begin to 
 scaleSize,A2,float,Size scale of the transwarp sprite effect
 scaleSOD,A2,float,Scales the object model size
 scaleValue,A2,float,Size factor applied to the spawned object model
-scalingCount,A2,float,Number of growth steps to reach full size of the object; reported as non-functional
+scalingCount,A2,float,Number of growth steps to reach full size (ion storm; no effect on the utritium ball)
 scalingStepSize,A2,float,Percentage growth of the model per scaling step
 scienceHeaderRect,A2,rect,Score tab: science column header area
 scorchTextureX,EXT?,string;array,"Legacy damage decal texture, converted to automatic entries"
@@ -1152,13 +1152,13 @@ secondaryBuildItem#,A2,string;indexed,"Object that replaces buildItem# after it 
 seekTime,A2,float,Seconds the missile obeys its turn limit after firing before flying straight
 segmentLength,A2,float,Length of each visual segment of the shot
 segmentRadius,A2,float,Radius of each visual segment of the shot
-segments,A2,int,Vertex count along the wave; non-functional
+segments,A2,int,Vertex count along the repulsion wave
 segmentTexture,A2,string;sprite,Sprite used for the segments
 segmentVariance,A2,float,Vibration rate and allowed offset of segments across their length
 selectHighlight,FO,bool,Selection highlight flag (description absent in the guide)
 selectMode,FO,enum,"Cursor selection state after replacement: like original, selected or unselected"
 selectPodsTogether,EXT,bool,Clicking a station or attached yard selects the whole complex
-SELF_DESTRUCT,A2,bool,Commands-config relay: Apparently unused self-destruct command flag
+SELF_DESTRUCT,A2,bool,Commands-config relay: self-destruct command requirement flag (no stock command uses it)
 selfDestruct,A2,string,Explosion ODF used on self-destruction (observed to matter for freighters and mine arrays)
 sensorMeshX,EXT,string,Numbered SOD node (1-64) hidden when the sensors subsystem is destroyed
 sensorMeshXexplosion,EXT,string,Optional explosion ODF built at the paired sensor mesh node when it is lost
@@ -1215,7 +1215,7 @@ shipsScrollAreaRect,A2,rect,Ships tab scrollbar: track area
 shipType,A2,string,Letter code placing the craft in an AI formation
 shockwave,A2,string,ODF of the shockwave spawned by this explosion
 shockwaveDelay,A2,float,Delay before the shockwave is created
-shockwaveMinimum,A2,float,Minimum radius required to generate a shockwave; exact behaviour unclear
+shockwaveMinimum,A2,float,Smallest exploding object that makes a shockwave ring
 shotAccel,A2,float,Acceleration from firing up to the shot maximum speed
 shotColor,A2?,rgb,"RGB colour, apparently no effect"
 shotCycleResetTime,FO;EXT,float,Out-of-battle seconds after which the shot cycle resets
@@ -1263,8 +1263,8 @@ southBuffer,A2,float,Per-direction adjustment of the footprint buffer on the sou
 sp_pitchAngleCoeff,A2,float,Hover physics: servo pitch angle correction coefficient
 sp_velocAngleCoeff,A2,float,Hover physics: servo pitch velocity damping coefficient
 sparkTime,A2,float,Seconds a damage spark lasts on damaged subsystem hardpoints
-SPATIAL_OBJECT,A2,bool,Commands-config relay: Removes the whole command palette; object takes no orders
-speakOnAttack,A2,bool,"If false, owner stays silent when using its weapons"
+SPATIAL_OBJECT,A2,bool,Commands-config relay: free-space target type for commands (does not remove the palette)
+speakOnAttack,A2,bool,"If false, a special-weapon order is silent"
 special,A2,bool,Marks the weapon as a player-triggered special weapon with a button
 specialEnergyCost,A2,float,Special-weapon energy consumed per use
 specialEnergyDisplayMode,FO,int,Special-energy display mode
@@ -1272,7 +1272,7 @@ specialEnergyIconColor,EXT,rgb,Fixed colour of special-energy icon and value
 specialEnergyLossRate,A2,float,Rate at which special energy is consumed during use of the weapon
 specialEnergyRate,A2,float,Special weapon energy regenerated per second
 specialValue,A2,float,"Class-specific ordnance parameter, usually an effect duration in seconds"
-SPECIES_MINE,A2,bool,Commands-config relay: Apparently unused command flag
+SPECIES_MINE,A2,bool,Commands-config relay: species mine flag; command files use it to keep mines from being decommissioned
 speed_change_period_divisor,A2,float,Divisor for the light-change step
 speed_change_range,A2,float,Added to the minimum to give the maximum light-change rate
 speedEffectRange,A2,float,Distance from centre at which entering craft begin to accelerate
@@ -1414,7 +1414,7 @@ toHitStopModifier,A2,float,Hit-chance adjustment applied when the target is stat
 tooCloseToTurn,A2,int,Minimum move distance below which the craft refuses to move
 tooltip,A2,string,"Short hover text, replacing the unit name"
 tooltipDelay,A2,float,Seconds from hover to showing the tooltip
-tooSlowToTurn,A2,int,Unknown threshold for turning vs slow targets; appears to have no effect
+tooSlowToTurn,A2,int,Close-pursuit speed threshold compared with the craft's speed
 topBarY,A2,int,Ships tab: Y position of the top bar
 topEdgeModifier,A2,float,"How far inward the upper and lower wave edges start; 0 flat, 1 fully separate rings"
 torpedoResupply,EXT,bool,Enables or disables a craft as an ammunition resupply provider
@@ -1442,12 +1442,12 @@ trickleMiningRateFraction,A2,float,Mining rate multiplier once the trickle thres
 tritaniumCost,EXT,int,Cost in the added tritanium pool; default 0
 turbulence,A2,bool,Warps the atmosphere texture to look turbulent
 turnAlpha,A2,float,Smooth physics: turn acceleration (no description given)
-turnAlphaFractionAtRest,A2,float,Smooth physics: turn acceleration at rest; possibly non-functional
+turnAlphaFractionAtRest,A2,float,Smooth physics: turn acceleration at rest
 turnControlAngle,A2,int,Smooth physics: controls when damping starts while turning to face target
 turnControlSquared,A2,int,Smooth physics: squares the damping curve when turning (values over 1 count as 1)
 turnModifier,A2,float,Listed but non-functional
 turnOmega,A2,float,"Smooth physics: maximum turn rate, 1 = full circle per second"
-turnOmegaFractionAtRest,A2,float,Smooth physics: turn rate while at rest as fraction; possibly non-functional
+turnOmegaFractionAtRest,A2,float,Smooth physics: turn rate while at rest as fraction
 turnRadius,A2,float,Hover physics: radius the craft can turn in
 turnToFire,FO,bool,Whether the craft turns to face enemies when idle or attacking
 turret#,EXT,string,Turret object ODF basename mounted at index # (0..64)
@@ -1466,7 +1466,7 @@ turretYawRate,EXT,float,Turret yaw turn rate (deg/s)
 unitName,A2,string,"Display name used in tooltips, unit list and map editor"
 unlocked,EXT,bool,Whether a custom campaign or mission can be started; default unlocked
 unsafeCloakDistance,A2,float,Required distance from hostiles before cloaking; reported non-functional
-upBuffer,A2?,float,"Unknown footprint-related buffer, undocumented"
+upBuffer,A2?,float,Placement clearance buffer above the object
 upDownInertia,A2,float,Hover physics: inertia of vertical motion causing skid
 upgradeLevel,A2;EXT,int,Upgrade tier; only 2 or 3 are supported and missing value crashes
 upgradeMultiplier,A2,float,Multiplier applied to the upgraded characteristic; linked second upgrades overwrite the first
@@ -1498,7 +1498,7 @@ wave_name,A2,string;explosion-odf,Explosion ODF used when the shot hits; invalid
 waveArc,A2,int,Must be present or loading freezes; the effective value comes from the wave ODF
 waveEffect,A2,bool,Use an explosion wave effect instead of a model or sprite
 waveHeight,A2,float,Height of the shockwave
-waveLength,A2,float,Wave length; non-functional
+waveLength,A2,float,Wave length; scales the repulsion wave shape
 waveName,A2,string,Explosion ODF used for the wave effect
 waveRange,A2,float,Radius of the wave; falls back to the weapon's range when unset
 waveSpeed,A2,float,Wave up-down cycle speed; non-functional
@@ -1522,7 +1522,7 @@ weaponsTargetHardpoints,A2,string;array,Model hardpoints where fire aimed at the
 weaponXIconPos,A2;EXT,vector,X Y position of weapon X's small icon on the selection image
 weaponYellow,A2,float,Weapon shot delay multiplier while in yellow crew status
 Website,FO,string,"Mod web address, opened from the version label"
-weldingAnimSpeed,A2,float,Apparently unused build spark flash speed
+weldingAnimSpeed,A2,float,Speed of the build spark flash animation
 weldingBeamSprite,A2,sprite,Sprite for the worker bee welding beam
 weldingBeamWidth,A2,float,Width of the welding beam
 weldingRadius,A2,float,Size of the build spark effect

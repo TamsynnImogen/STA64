@@ -1446,11 +1446,9 @@ impl Weapons {
                     });
                     // SIM-73, both off by default: the hit roll (one draw, only for a
                     // target that can be missed) and the target's own damage row.
+                    // A chant does not change the hit roll (`HitModifier` has no effect in any game,
+                    // read from the executable, static).
                     let features = db.weapon_features(w);
-                    let hit = match chant {
-                        Some(sta_content::A2Effect::DeathChant { hit, .. }) if hit > Fixed::ZERO => hit,
-                        _ => Fixed::ONE,
-                    };
                     let interference = specials.auras(db, units, tick, t, teams)
                         .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
                         .max().unwrap_or(Fixed::ZERO);
@@ -1459,7 +1457,7 @@ impl Weapons {
                     } else {
                         (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
                     };
-                    if chance.is_some_and(|chance| draw(rng) / hit > chance - interference) {
+                    if chance.is_some_and(|chance| draw(rng) > chance - interference) {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                         continue;
                     }
