@@ -56,7 +56,7 @@ aiName,1,1,1,0,string,"Selects the AI process the object runs; case sensitive, r
 aiName#,1,1,0,0,string,,no,,
 AISpecialWeaponRange,0,?,0,0,float,"Distance at which ship AI starts using special weapons, default 750",no,,
 AItargetLocation,1,1,1,0,bool,AI uses the weapon on areas only,parsed,Read into the weapon's data; no system uses it yet.,
-alert,x,1,1,0,bool,Relay enabling the formation/AI alert command menus for this object,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+alert,x,1,1,0,bool,Relay enabling the formation/AI alert command menus for this object,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1
 alien,0,1,0,0,3 numbers,,no,,
 alliedRepairUpgrade,0,0,1,0,string,"Buildable object that, once built, lets allies repair at this shipyard",yes,,
 allowBuildQueuePop,0,0,1,0,bool,Whether the craft can be removed from the build queue,yes,,
@@ -238,10 +238,10 @@ campaignN.overview,0,0,0,1,string,Campaign summary text,no,,
 campaignN.title,0,0,0,1,string,Displayed campaign name (section campaignN),no,,
 campaignN.unlocked,0,0,0,1,bool,Whether the campaign is unlocked; custom ones default to unlocked,no,,
 can_attack,0,0,1,0,int,,no,,
-CAN_EXPLORE,x,1,1,0,bool,Commands-config relay: Shows the Search/Explore command,no,,A1
-CAN_GUARD,x,1,1,0,bool,Commands-config relay: Shows the Guard command,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
-CAN_REPAIR,x,1,1,0,bool,Commands-config relay: Repair commands visibility flag (guide wording looks inverted),partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
-CAN_SANDD,x,1,1,0,bool,Commands-config relay: Shows the Search and Destroy command,no,,A1
+CAN_EXPLORE,x,1,1,0,bool,Commands-config relay: Shows the Search/Explore command,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
+CAN_GUARD,x,1,1,0,bool,Commands-config relay: Shows the Guard command,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
+CAN_REPAIR,x,1,1,0,bool,Commands-config relay: Repair commands visibility flag (guide wording looks inverted),yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
+CAN_SANDD,x,1,1,0,bool,Commands-config relay: Shows the Search and Destroy command,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
 canAttack,1,1,1,0,bool,If false the craft will not pursue or turn to engage enemies,yes,,
 canAttackPlanets,0,1,0,0,bool,Allows ordering regular-weapon attacks on planets,yes,,
 canAttackStations,0,1,1,0,bool,If false the shot cannot attack starbase-flagged objects,yes,,
@@ -417,7 +417,7 @@ defaultSpecialWeaponAutonomy,0,0,1,0,enum,"Per-craft default special-weapon auto
 deltaRadius,0,1,0,0,float,Step between search circles when scanning from min to max radius,yes,,
 deployedMsg,x,x,x,0,string,,no,,A1;A2;FO
 Description,0,0,1,1,string,Mod description shown in the mod options screen,yes,,
-dest,0,1,1,0,string,,no,,
+dest,0,1,1,0,string,,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,
 destroyedBiomatterCost,0,0,1,0,float,Biomatter deducted from owner's pool when craft is lost or captured,no,,
 destroyedCrewCost,0,0,1,0,int,Crew deducted from owner's pool when craft is lost or captured,no,,
 destroyedDilithiumCost,0,0,1,0,float,Dilithium deducted from owner's pool when craft is lost or captured,no,,
@@ -607,7 +607,7 @@ extraWeaponHardpoints,x,x,1,0,string,Hardpoints that weapons added in play fire 
 extraWeaponPercent,0,0,1,0,float;multirow,Chance that the hit grants the target the extra weapon,yes,,
 extraWeaponTime,0,0,1,0,float;multirow,Seconds the granted extra weapon remains,yes,,
 extraWeaponTimerReset,0,0,4,0,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time,yes,,
-FACILITY,x,1,1,0,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW),partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
+FACILITY,x,1,1,0,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW),yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1
 factionTextureSuffix,0,0,0,1,string,Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars,yes,,
 fadeFactor,1,1,1,0,float,Fade of the shockwave ring; no effect on the nebula creator,parsed,Read into the explosion table; not drawn from it yet. Has effect: it fades the shockwave ring. No effect on the nebula creator.,
 fallDuration,1,1,0,0,float,Seconds the ordnance remains visible after the stay time ends,no,,
@@ -709,9 +709,9 @@ GUI_SD_DIRSHIELD_STARBOARD_TOOLTIP,0,0,0,1,string,Short tooltip for the starboar
 GUI_SD_DIRSHIELD_STARBOARD_VTOOLTIP,0,0,0,1,string,Verbose tooltip for the starboard shield facing,no,,
 GUI_SD_DIRSHIELD_STRENGTH,0,0,0,1,string,Label text placed before live current/max shield values in tooltips,no,,
 HardpointShift,0,0,1,0,bool,Alternates between the best hardpoints each shot,yes,,
-HAS_CREW,x,1,1,0,bool,Commands-config relay: Shows Recrew and permits transporting onto it,partial,"Read as a command-button source flag; when absent it is derived from the object's class. Until #1709 STA64 also used it in Armada I for the recrew check; Armada I reads no command-palette flag, so it is ignored there.",A1
-HAS_HITPOINTS,x,1,1,0,bool,Commands-config relay: Lets units attack it via the Attack hotkey,no,,A1
-HAS_RESOURCE,x,1,1,0,bool,Commands-config relay: Lets miners harvest the object via hotkey if it holds resources,no,,A1
+HAS_CREW,x,1,1,0,bool,Commands-config relay: Shows Recrew and permits transporting onto it,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1
+HAS_HITPOINTS,x,1,1,0,bool,Commands-config relay: Lets units attack it via the Attack hotkey,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
+HAS_RESOURCE,x,1,1,0,bool,Commands-config relay: Lets miners harvest the object via hotkey if it holds resources,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
 hasNegativeEffectOnOwner,0,0,1,0,bool,Cosmetic: show the extra-weapon buff icon in red instead of green,no,,
 headingCloseEnoughForWarp,1,0,0,0,int,,yes,,
 healthBeamRatio,0,0,4,0,float,Hull fraction that must remain before boarding may start (shields must be zero),no,,
@@ -989,7 +989,7 @@ metalTransferRate,0,1,1,0,float,Metal units per second a freighter can deposit a
 militaryHeaderRect,0,1,1,0,rect,Score tab: military column header area,no,,
 min_speed_change,1,1,1,0,float,Minimum rate at which the nebula's pulsating light changes,no,,
 minAsteroids,1,1,1,0,int,Minimum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; placement approximates the original.,
-MINER,0,1,1,0,bool,Commands-config relay: Shows the Mine command for freighters,partial,Read as a command-button source flag; when absent it is derived from the object's class.,
+MINER,0,1,1,0,bool,Commands-config relay: Shows the Mine command for freighters,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,
 minimalUnits#,1,1,1,0,string;array,Objects a player starts with in skirmish/multiplayer for this faction (minimal-units mode); list begins at 1,yes,,
 minimumDistance3D,1,1,1,0,float,Distance from a source where attenuation starts,parsed,Read into the audio settings; not applied to playback yet.,
 minimumShotInterval,0,1,0,0,float,Seconds between banked shots,no,,
@@ -1159,7 +1159,7 @@ pitchOmegaFractionAtRest,0,1,1,0,float,Smooth physics: pitch rate while at rest 
 pitchPitch,1,1,0,0,float,,no,,
 pitchRotationSpeed,1,1,0,0,float,Hover physics: how fast the craft changes pitch; must be defined,yes,,
 pitchThrust,1,1,0,0,float,,no,,
-PLANET,x,1,1,0,bool,Commands-config relay: Hides Decommission and blocks shipyard repair,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+PLANET,x,1,1,0,bool,Commands-config relay: Hides Decommission and blocks shipyard repair,partial,"Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it.",A1
 planetCrewAccumulationModifier,x,x,x,0,float,Crew gain modifier for a starbase near a planet; no effect in stock,parsed,"Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied.",A1;A2;FO
 planetsColonizedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 planetsColonizedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
@@ -1232,7 +1232,7 @@ recycleLatinum,0,0,1,0,float,Latinum/tritanium refunded on decommissioning,yes,,
 recycleMetal,0,0,1,0,float,Metal refunded on decommissioning,yes,,
 recycleMetalFraction,0,1,1,0,float,Fraction of metal refunded on decommission when the craft defines no recycle costs,yes,,
 recycleMsg,x,x,x,0,string,,no,,A1;A2;FO
-RECYCLER,x,1,0,0,bool,Commands-config relay: Shows shipyard Recycle resource conversion commands,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+RECYCLER,x,1,0,0,bool,Commands-config relay: Shows shipyard Recycle resource conversion commands,partial,"Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it.",A1
 recyclesInPlace,0,1,1,0,bool,Allows decommissioning where the craft stands,yes,,
 recycleTime,0,0,1,0,float,Seconds needed to decommission the craft,yes,,
 red,1,1,0,0,3 numbers,,no,,
@@ -1254,7 +1254,7 @@ rejectX,0,0,0,1,string;array,Names a module declared incompatible with this mod 
 relativeAtmosphereSpeed,0,1,0,0,float,Spin speed of the atmosphere layer relative to the ground texture,no,,
 reloadMsg,x,x,x,0,string,,no,,A1;A2;FO
 renderIgnoreCameraDistance,0,0,4,0,bool,Object is drawn at any camera distance (behind other objects),no,,
-REPAIR_SHIP,x,1,1,0,bool,Commands-config relay: Shows the Repair-unit command,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+REPAIR_SHIP,x,1,1,0,bool,Commands-config relay: Shows the Repair-unit command,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
 repairAnimation,0,1,1,0,bool,Whether the shipyard plays its repair animation,yes,,
 repairFacility,1,1,1,0,bool,Whether the shipyard can repair objects,yes,,
 repairHardpoint,0,1,1,0,string,Model hardpoint where units dock for repair; repair strips timed non-subsystem effects,yes,,
@@ -1440,7 +1440,7 @@ shieldsReturned,1,1,1,0,float,Fraction of shields restored; no change if already
 ShieldSub,0,0,1,0,string,Shield effect model for shield-inversion ordnance hits,no,,
 shieldTooltip,0,0,0,1,string,Short tooltip prefix text for selected shield bar,no,,
 shieldVerboseTooltip,0,0,0,1,string,Verbose tooltip prefix text for selected shield bar,no,,
-SHIP,0,1,1,0,bool,Commands-config relay: Shows Formations and Orders menus,partial,Read as a command-button source flag; when absent it is derived from the object's class.,
+SHIP,0,1,1,0,bool,Commands-config relay: Shows Formations and Orders menus,partial,"Armada II family: opens the orders and formations menus, command source and target; off when absent. The game-setup build-time modifier it selects is not applied. Armada I does not read it.",
 ship#ClassData,0,1,1,0,rect,Build tab: area of the first class data row (N=1),no,,
 ship#Data,0,1,1,0,rect,Ships tab: area of the first ship's text entry (N=1),no,,
 ship#Image,0,1,1,0,rect,Ships tab: area of the first ship's image (N=1),no,,
@@ -1472,8 +1472,8 @@ shotGeometry,1,1,1,0,string,Model used for the ordnance (only some ordnance clas
 shotInfo,1,1,1,0,event,Effect event triggered on impact of the ordnance,no,,
 shotSound,1,x,x,0,string,,no,,A2;FO
 shotSpeed,1,1,1,0,float,Maximum speed of the ordnance; beams use a hardcoded speed,yes,,
-SHOW_MOVEMENT_AUTONOMY,x,1,1,0,bool,Commands-config relay: Shows movement autonomy buttons,no,,A1
-SHOW_SW_AUTONOMY,x,1,1,0,bool,Commands-config relay: Shows special weapon autonomy buttons,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+SHOW_MOVEMENT_AUTONOMY,x,1,1,0,bool,Commands-config relay: Shows movement autonomy buttons,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
+SHOW_SW_AUTONOMY,x,1,1,0,bool,Commands-config relay: Shows special weapon autonomy buttons,yes,"Armada II family command palette flag (command source); when absent, on with at least one whole point of maxSpecialEnergy. Armada I does not read it.",A1
 showAsEffectIcon,0,0,1,0,bool,Show this weapon as an effect icon on the owner's buff bar,no,,
 showChoiceDialog,0,0,1,0,bool,"Shows the command-info-bar dialog, used for avatar selection",yes,,
 showEffectIcon,0,0,1,0,bool,"If false, hide the effect icon this weapon puts on the target",no,,
@@ -1540,7 +1540,7 @@ sp_pitchAngleCoeff,1,1,0,0,float,Hover physics: servo pitch angle correction coe
 sp_pitchVelocCoeff,1,0,0,0,float,,yes,,
 sp_velocAngleCoeff,1,1,0,0,float,Hover physics: servo pitch velocity damping coefficient,yes,,
 sparkTime,0,1,0,0,float,Seconds a damage spark lasts on damaged subsystem hardpoints,no,,
-SPATIAL_OBJECT,x,1,1,0,bool,Commands-config relay: free-space target type for commands (does not remove the palette),no,,A1
+SPATIAL_OBJECT,x,1,1,0,bool,Commands-config relay: free-space target type for commands (does not remove the palette),yes,Armada II family command target flag (dest); empty space under the cursor counts as one; off when absent. Armada I does not read it.,A1
 speakOnAttack,x,1,1,0,bool,"If false, a special-weapon order is silent",no,,A1
 special,1,1,1,0,bool,Marks the weapon as a player-triggered special weapon with a button,yes,,
 specialEnergyCost,1,1,1,0,float,Special-weapon energy consumed per use,yes,,
@@ -1554,7 +1554,7 @@ specialValue,1,1,1,0,float,"Class-specific ordnance parameter, usually an effect
 species#,0,1,0,0,3 numbers,,no,,
 species#RaceIcon,0,1,1,0,string,,no,,
 species#RaceIconH,0,1,1,0,string,,no,,
-SPECIES_MINE,x,1,1,0,bool,Commands-config relay: species mine flag; command files use it to keep mines from being decommissioned,no,Has effect in Armada II and Roots: excludes mines from decommission commands where the install's command files name it. Not read yet. Armada I reads no command-palette flag.,A1
+SPECIES_MINE,x,1,1,0,bool,Commands-config relay: species mine flag; command files use it to keep mines from being decommissioned,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1
 speed_change_period_divisor,1,1,1,0,float,Divisor for the light-change step,no,,
 speed_change_range,1,1,1,0,float,Added to the minimum to give the maximum light-change rate,no,,
 speedEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to accelerate,yes,,
@@ -1745,14 +1745,14 @@ totalEconHeaderRect,0,1,1,0,rect,Economy tab: total column header area,no,,
 totalMilHeaderRect,0,1,1,0,rect,Military tab: total column header area,no,,
 totalScoreHeaderRect,0,1,1,0,rect,Score tab: total score column header area,no,,
 track#,1,1,4,0,string,In-game music track for the faction; index sets play order,yes,,
-TRADE_STATION,x,1,0,0,bool,Commands-config relay: Shows the trade station Trade commands,partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+TRADE_STATION,x,1,0,0,bool,Commands-config relay: Shows the trade station Trade commands,yes,Armada II family command palette flag (command source and target); off when absent. Armada I does not read it.,A1
 tradeHeaderRect,0,1,1,0,rect,Economy tab: trade column header area,no,,
 transferAmount,0,1,0,0,int,Colonists added to the planet per hit,yes,,
 transferExtraWeapons,0,0,1,0,bool,"If false, extra weapons added by a replacement are not carried to the next replacement",no,,
 transferStats,0,0,1,0,bool,Replacement inherits shield/hull ratios and crew level of the parent,yes,,
 transferTime,0,1,0,0,float,Time over which the colonist transfer completes; shorter beam life sends fewer per shot,yes,,
 transparency,1,1,1,0,float,Opacity fraction of the owner while cloaked,no,,
-TRANSPORTER,x,1,1,0,bool,Commands-config relay: Transporter command availability (description absent in the guide),partial,Read as a command-button source flag; when absent it is derived from the object's class. Armada I reads no command-palette flag; STA64 ignores it there.,A1
+TRANSPORTER,x,1,1,0,bool,Commands-config relay: Transporter command availability (description absent in the guide),yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1
 transportRadius,x,x,x,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,A1;A2;FO
 transportSprite,0,1,1,0,sprite,Texture used for the faction animated transport effect,parsed,Read into the race's boarding rules; nothing uses it yet.,
 transportToEnemyOnHard,0,1,1,0,bool,Whether AI uses transport actions on enemy objects on hard difficulty,parsed,Read into the race's boarding rules; nothing uses it yet.,

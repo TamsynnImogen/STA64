@@ -113,6 +113,9 @@ pub struct HudState {
     /// A build waiting for a site.
     pub placing: Option<Armed>,
     pub targeting: Option<TargetMode>,
+    /// The armed pick came from a command key: on the next frame it gives its order at once when the object under
+    /// the cursor is one the command takes ([`stock::key_executes_at_once`]), else it waits for a click.
+    key_pick: bool,
     /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
     waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
@@ -685,7 +688,10 @@ fn press(
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
                 Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode)), mode) => {
-                    arm_order(&mut state, &mut notices, mode);
+                    // The pick is armed quietly: `place_on_click` gives the order at once or announces the pick.
+                    state.placing = None;
+                    state.targeting = Some(mode);
+                    state.key_pick = true;
                 }
                 other => {
                     if let Some(order) = command(&stock::action_feed(stock.as_deref(), &feed, &other), &other) {
@@ -723,6 +729,7 @@ fn press(
                 Act::Target(mode) => {
                     state.placing = None;
                     state.targeting = Some(mode);
+                    state.key_pick = false;
                 }
                 act => for order in model::press_commands(&feed, &act) {
                     issue_command(order, &mut queue, &mut issued, &mut targets);
@@ -735,6 +742,7 @@ fn press(
 fn arm_order(state: &mut HudState, notices: &mut MessageWriter<Notice>, mode: TargetMode) {
     state.placing = None;
     state.targeting = Some(mode);
+    state.key_pick = false;
     let text = match mode {
         TargetMode::Repair => tr("Repair: click a repair yard, or click empty space to choose a yard (Esc cancels)"),
         TargetMode::HeroTransport => tr("Click a destination for special transport (Esc cancels)"),
@@ -816,13 +824,29 @@ fn place_on_click(
     {
         state.placing = None;
         state.targeting = None;
+        state.key_pick = false;
         return;
     }
     if let Some(mode) = state.targeting {
         let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
         if !target_mode_available(&feed, mode) {
             state.targeting = None;
+            state.key_pick = false;
             return;
+        }
+        // Armada II: a command key gives its order at once when the object under the cursor (or empty space) is
+        // one the command's `dest` takes, else the command waits for a click (read from the executable, static).
+        if std::mem::take(&mut state.key_pick) {
+            let local = local.as_deref().and_then(|l| l.0);
+            if let Some(a) = aim.0.filter(|_| !pointer.0)
+                && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode),
+                    unit_under_where(a.cursor, a.ray, &units, |t| pickable(&feed.view, local, t)))
+                && let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local)
+            {
+                issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
+                return;
+            }
+            arm_order(&mut state, &mut notices, mode);
         }
         // The waypoint key let go: the patrol loops the points laid.
         if !laying && !state.waypoints.is_empty() {

@@ -403,10 +403,10 @@ fn malformed_recrew_records_reject_without_pruning_valid_transient_rows() {
         resume_at: sim.tick + 10 * TICK_HZ as u64,
     };
     let record = |rows| RecrewRec { version: 1, rows };
-    assert!(Recrews::from_rec(record(vec![(a, valid)]), &sim.units, sim.tick).is_some());
+    assert!(Recrews::from_rec(record(vec![(a, valid)]), &sim.units, sim.content().map(|db| &**db), sim.tick).is_some());
     sim.units.get_mut(a).unwrap().crew.as_mut().unwrap()[0] = n(100);
     sim.units.get_mut(a).unwrap().progress = Some(Fixed::from_f64(0.5));
-    assert!(Recrews::from_rec(record(vec![(a, valid)]), &sim.units, sim.tick).is_some());
+    assert!(Recrews::from_rec(record(vec![(a, valid)]), &sim.units, sim.content().map(|db| &**db), sim.tick).is_some());
     for rows in [
         vec![(a, valid), (a, valid)],
         vec![(b, valid), (a, valid)],
@@ -427,7 +427,7 @@ fn malformed_recrew_records_reject_without_pruning_valid_transient_rows() {
             },
         )],
     ] {
-        assert!(Recrews::from_rec(record(rows), &sim.units, sim.tick).is_none());
+        assert!(Recrews::from_rec(record(rows), &sim.units, sim.content().map(|db| &**db), sim.tick).is_none());
     }
     assert!(
         Recrews::from_rec(
@@ -436,6 +436,7 @@ fn malformed_recrew_records_reject_without_pruning_valid_transient_rows() {
                 rows: vec![]
             },
             &sim.units,
+            sim.content().map(|db| &**db),
             sim.tick
         )
         .is_none()
@@ -480,7 +481,8 @@ fn station_recrew_clears_the_existing_derelict_latch_when_crew_reaches_one() {
         ContentDb::builder()
             .profile(Profile::Sta2Classic)
             .features(features)
-            .unit(station("derelict_station", None, None, None))
+            // Armada II family: the station recrews because it sets both flags (`recrew::recrews`).
+            .unit(station("derelict_station", None, Some(true), Some(true)))
             .build()
             .unwrap()
             .with_rules(Rules::default().with_crew(CrewRules {
@@ -556,8 +558,7 @@ fn installed_station_recrew_records_a_binary_replay() {
         .find(|d| {
             crate::world::EntityKind::of_def(d) == crate::world::EntityKind::Station
                 && d.hull > Fixed::ZERO
-                && d.facility != Some(false)
-                && d.has_crew != Some(false)
+                && crate::recrew::recrews(&db, d, crate::world::EntityKind::Station)
                 && d.maximum_crew.unwrap_or(d.crew) >= n(2)
                 && d.casualty.recrew_rate.unwrap_or(n(10)) > Fixed::ZERO
         })
@@ -746,4 +747,56 @@ fn installed_station_recrew_records_a_binary_replay() {
             expect_path.display()
         );
     }
+}
+
+/// Armada II family: the recrew helper exists on any ship or station whose own `facility` and `has_crew` are both
+/// 1; either key left out is off (read from the executable, static). Every profile of the family alike.
+#[test]
+fn armada_two_family_recrew_needs_both_flags_on_any_ship_or_station() {
+    use crate::recrew::recrews;
+    use crate::world::EntityKind;
+    let craft = |name: &str, facility, has_crew| {
+        let mut def = station(name, None, facility, has_crew);
+        def.class = sta_content::ClassLabel("craft".into());
+        def
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4] {
+        let db = Arc::new(
+            ContentDb::builder()
+                .profile(profile)
+                .features(profile.features())
+                .unit(station("silent", None, None, None))
+                .unit(station("facility_only", None, Some(true), None))
+                .unit(station("both", None, Some(true), Some(true)))
+                .unit(craft("pod", Some(true), Some(true)))
+                .unit(craft("plain", None, Some(true)))
+                .build()
+                .unwrap()
+                .with_rules(Rules::default().with_crew(CrewRules {
+                    starting_capacity: Some(1000),
+                    max_crew: None,
+                    clamps_stock: false,
+                    races: vec![("fx".into(), Fixed::ZERO)],
+                })),
+        );
+        let def = |name: &str| db.unit(db.key(name).unwrap()).unwrap();
+        assert!(!recrews(&db, def("silent"), EntityKind::Station), "{profile:?}: absent is off");
+        assert!(!recrews(&db, def("facility_only"), EntityKind::Station), "{profile:?}");
+        assert!(recrews(&db, def("both"), EntityKind::Station), "{profile:?}");
+        assert!(recrews(&db, def("pod"), EntityKind::Craft), "{profile:?}: any ship with both");
+        assert!(!recrews(&db, def("plain"), EntityKind::Craft), "{profile:?}");
+
+        let mut sim = Sim::from_setup(&GameSetup { content: Arc::clone(&db), ..setup(MapDef::empty()) });
+        sim.economy.set_personnel(ME, Some(n(100)), None);
+        let pod = spawn(&mut sim, "pod", ME, n(40));
+        let silent = spawn(&mut sim, "silent", ME, n(40));
+        accepted(&mut sim, &[order(ME, 0, &[pod], Some(true))]);
+        run(&mut sim, TICK_HZ - 1);
+        assert_eq!(crew(&sim, pod), n(50), "{profile:?}: a ship with both flags recrews");
+        rejected(&mut sim, order(ME, 1, &[silent], Some(true)));
+    }
+    // STA64's own content keeps the class rule: a station recrews unless a key turns it off; a ship does not.
+    let native = content();
+    assert!(recrews(&native, native.unit(native.key("station").unwrap()).unwrap(), EntityKind::Station));
+    assert!(!recrews(&native, native.unit(native.key("craft").unwrap()).unwrap(), EntityKind::Craft));
 }
