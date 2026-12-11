@@ -7,6 +7,6 @@ purpose = "If 0 the cap does not limit AI players (guide wording looks inverted:
 
 [support]
 status = "yes"
-note = "Cap file only (Fleet Operations 3.x, Native): default on. Off refuses the classes naming the file to AI-controlled players outright, as the Dominion War hook's check reads (static); human players keep the cap as written. Replacements are checked as for a human player."
+note = "Cap file only (Fleet Operations 3.x, Native): default on. Off refuses the classes naming the file to AI-controlled players outright, as the Dominion War hook's check reads (static); human players keep the cap as written. Every cap check applies it, the AI's instant-action build list and replacements owned by an AI player included."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

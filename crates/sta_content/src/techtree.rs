@@ -612,7 +612,7 @@ impl TechTree {
             || plan_race.is_some_and(|race| {
                 let name = stem(odf);
                 !name.starts_with("edit_") && db.instant_action_skips_tech(race, &name)
-                    && self.capacity_available_for(db, &name, state)
+                    && self.capacity_available_for(db, &name, state, true)
             })
     }
 
@@ -642,7 +642,8 @@ impl TechTree {
 
     /// Check only named capacity lists for a replacement candidate. A
     /// grouped requirement passes if any group has capacity available.
-    pub fn capacity_available_for(&self, db: &ContentDb, odf: &str, state: &dyn TechState) -> bool {
+    /// `ai`: the player is AI-controlled (a cap file's `affectsAI = 0` refuses it).
+    pub fn capacity_available_for(&self, db: &ContentDb, odf: &str, state: &dyn TechState, ai: bool) -> bool {
         let me = stem(odf);
         let full = |condition: &&Condition| match condition {
             Condition::CapList { name, context } => self.caps.get(name)
@@ -684,9 +685,7 @@ impl TechTree {
         if let Some(cap) = db.key(&me).and_then(|k| db.unit(k)).and_then(|u| u.fleet_cap.as_deref())
             && !self.caps.contains_key(&cap.name)
         {
-            // The replacement path asks for a human player: the replace weapon's own reading of
-            // `affectsAI` was not traced.
-            return cap.fleet_cap_allows(state, &me, false);
+            return cap.fleet_cap_allows(state, &me, ai);
         }
         true
     }
@@ -1658,8 +1657,8 @@ mod tests {
         assert!(!t.availability("spec_a", &borg.clone().with("spec_b", 1)).is_available());
         let full = borg.clone().with("spec_a", 2);
         assert!(t.availability_with_capacity("spec_a", &full, false).is_available());
-        assert!(!t.capacity_available_for(&crate::fake::db(), "spec_a", &full));
-        assert!(t.capacity_available_for(&crate::fake::db(), "spec_a", &borg));
+        assert!(!t.capacity_available_for(&crate::fake::db(), "spec_a", &full, false));
+        assert!(t.capacity_available_for(&crate::fake::db(), "spec_a", &borg, false));
         // buildPossible and race.
         assert_eq!(t.availability("cube", &borg), Availability::Withheld);
         assert!(!t.entry("cube").unwrap().dependency_build_possible);
@@ -1685,7 +1684,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let holdings = Owned::new("test").with("owned", 1).with("used", 1);
         assert!(tree.availability_with_capacity("result", &holdings, false).is_available());
-        assert!(tree.capacity_available_for(&crate::fake::db(), "result", &holdings));
+        assert!(tree.capacity_available_for(&crate::fake::db(), "result", &holdings, false));
         assert!(!tree.availability("result", &holdings).is_available());
     }
 

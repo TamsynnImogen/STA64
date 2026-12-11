@@ -821,6 +821,43 @@ struct Way_Better_Build_List_Element
         assert!(!allows(&unchecked, "other", Some("blue")));
     }
 
+    /// A cap file with `affectsAI = 0` refuses its classes to AI players also where an
+    /// instant-action plan skips the technology check (Fo3, read from the executable, static).
+    #[test]
+    fn instant_action_tech_skip_still_honours_a_cap_that_refuses_ai() {
+        use crate::{ContentDb, OdfIndex, Profile, techtree::Owned};
+        use std::{fs, path::PathBuf};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let fixture = Fixture(std::env::temp_dir().join(format!("sta_aip_instant_cap_{}", std::process::id())));
+        for path in ["AI/AIPs", "odf", "techtree"] {
+            fs::create_dir_all(fixture.0.join(path)).unwrap();
+        }
+        let write = |path: &str, contents: &str| fs::write(fixture.0.join(path), contents).unwrap();
+        write("AI/AIPs/AipDef.h", AIPDEF);
+        write("AI/AIPs/Blue_Instant_Action_Build_List.aip", "#include \"AIPDEF.h\"\nint checkTechnologyAvailable = 0;\n\
+             Build_List_Element the_build_list[MAX_ELEMENTS] = { \"Opening.ODF\", 1 };\n");
+        write("odf/yard.odf", "classLabel = \"shipyard\"\nbuildItem0 = \"opening\"\n");
+        write("odf/opening.odf", "classLabel = \"craft\"\nfleetCapFile = \"openingcap.odf\"\n");
+        write("techtree/tech1.tt", "yard.odf 0\n");
+        let load_db = |affects_ai: u8| {
+            write("odf/openingcap.odf", &format!("fleetCapClass0 = \"opening\"\nmaxCap = 3\naffectsAI = {affects_ai}\n"));
+            let mut vfs = sta_vfs::Vfs::default();
+            vfs.push_dir("test".into(), fixture.0.clone()).unwrap();
+            let (index, _) = OdfIndex::build(&vfs);
+            ContentDb::load_as(&vfs, Profile::Fo3, &index).unwrap().0
+        };
+        let state = Owned::new("blue");
+        let allows = |db: &ContentDb| db.tech_tree().unwrap().allows_ai_build(db, "opening", "yard", &state, Some("blue"));
+        assert!(allows(&load_db(1)), "the plan skips the tech check and the cap has room");
+        assert!(!allows(&load_db(0)), "affectsAI = 0 refuses the class to the AI");
+    }
+
     #[test]
     fn scalars_includes_and_overrides() {
         let (aip, w) = load("fed.aip");
