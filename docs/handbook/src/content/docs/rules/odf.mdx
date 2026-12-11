@@ -265,7 +265,9 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   `cloakingdevice` ignores it. When the energy runs out, the ship decloaks.
 - `disableWeapons` is read by `cloakingdeviceimp` only. The two stock device
   classes ignore it (in the stock engines it is a nebula key) and hold the
-  ship's weapons while it cloaks.
+  ship's weapons from the engage to the end of the disengage. For now this
+  holds `cloakEnable` specials too, except in `sta1classic`; the original
+  games let those fire from a full cloak.
 - Firing never decloaks a ship.
 - The cloak button is ignored while a stock device is still engaging or
   disengaging. A decloak order from a mission script is ignored while engaging
