@@ -7,3 +7,6 @@ purpose = "Dilithium refunded on decommissioning"
 
 [support]
 status = "yes"
+note = "Amount paid back when the unit is decommissioned; only the Fleet Operations hooks read the recycle amounts, so Armada I and stock Armada II ignore it (STA64's own profile reads it too)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,3 +7,6 @@ purpose = "Build cost in the latinum/tritanium resource; negative values pay int
 
 [support]
 status = "yes"
+note = "Build cost; Armada I has no latinum (no such key). The Borg race pays no latinum only in stock Armada II (the engine's cost getter tests the team race by name); the 3.x hook removes that test, so every race pays; the Evolution and Roots hooks free a race of it only through its usesLatinum flag."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

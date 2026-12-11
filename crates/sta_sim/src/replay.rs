@@ -81,8 +81,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 26 (#1780) applies the Fleet Operations hook keys in all three FO profiles: allied gifts,
 /// the FO cloak and other rules change under Fo3 and Fo4 where the content digest may not move, so
 /// format 25 is refused, not replayed into a desync.
+/// Format 27 pays Fleet Operations promotion payouts without the seat race's latinum factor: a
+/// mod's authored factor leaves the content digest unchanged, so format 26 is refused, not replayed
+/// into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 26;
+pub const FORMAT_VERSION: u16 = 27;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

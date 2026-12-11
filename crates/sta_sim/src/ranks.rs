@@ -102,7 +102,9 @@ impl Sim {
     fn apply_promotion_stock(&mut self, owner: PlayerId, rule: &PromotionDef) {
         if rule.stock.iter().any(|&amount| amount != Fixed::ZERO) {
             let mut stock: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(owner).try_into().expect("fixed stock slots");
-            for (balance, delta) in stock.iter_mut().zip(self.economy.scaled_cost(owner, &rule.stock)) {
+            // The hooks pay the amounts as authored: no race exemption or cost factor applies to a
+            // promotion's payout (read from the hooks, static).
+            for (balance, &delta) in stock.iter_mut().zip(&rule.stock) {
                 *balance = add(*balance, delta).max(Fixed::ZERO);
             }
             self.economy.set_stock(owner, stock);
@@ -139,7 +141,7 @@ mod tests {
             if level != 0 { def.build.list.push(DefRef::new("victim")); }
             if ranks {
                 let promotion = next.map(|(odf, xp)| PromotionDef {
-                    odf: odf.into(), required_xp: n(xp), stock: [n(5), Fixed::ZERO, n(-3), Fixed::ZERO], crew: n(2),
+                    odf: odf.into(), required_xp: n(xp), stock: [n(5), n(4), n(-3), Fixed::ZERO], crew: n(2),
                 });
                 def.rank = Some(RankDef { level, worth_xp: n(8), promotion });
             }
@@ -198,7 +200,7 @@ mod tests {
             assert!(game.groups.of_entity(new).unwrap().contains(wing));
             assert_eq!(game.movement.course(new).unwrap().waypoints, [point(3200, 2900)]);
             assert_eq!(game.production.repair_rally(&db, &game.units, new, None), Some(rally));
-            assert_eq!(game.economy.stock_of(PlayerId(0)), [n(30), n(20), n(14), n(20)]);
+            assert_eq!(game.economy.stock_of(PlayerId(0)), [n(30), n(28), n(14), n(20)]);
         }
         assert_eq!(restored.digest(), sim.digest());
     }
@@ -218,6 +220,27 @@ mod tests {
             let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
             sim.despawn(enemy, Some(ship));
             assert_eq!(sim.experience(ship), Fixed::ZERO, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn promotion_payouts_ignore_the_seat_race_cost_rules() {
+        // A race freed of latinum by name or of every resource by `uses<resource>` still receives a
+        // promotion's whole payout: the hooks pay it as authored.
+        let rule = sta_content::SeatRaceRule { latinum_scale: Fixed::ZERO, unused: [true; 4], ..Default::default() };
+        let rules = sta_content::Rules::default().with_seat_races(vec![("fixture".into(), rule)]);
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = Arc::new(Arc::try_unwrap(content(profile, true)).unwrap().with_rules(rules.clone()));
+            let mut sim = game(db);
+            sim.economy.set_stock(PlayerId(0), [n(20); 4]);
+            let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+            for _ in 0..2 {
+                let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+                sim.despawn(enemy, Some(ship));
+            }
+            sim.step(&[]);
+            assert!(sim.unit(ship).is_none(), "{profile:?}: promoted");
+            assert_eq!(sim.economy.stock_of(PlayerId(0)), [n(25), n(24), n(17), n(20)], "{profile:?}");
         }
     }
 

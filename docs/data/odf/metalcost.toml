@@ -7,4 +7,6 @@ purpose = "Build cost in the metal/Connections resource; negative values pay int
 
 [support]
 status = "yes"
+note = "Build cost; Armada I has no metal (no such key). The Evolution and Roots hooks free a race of it through its usesMetal flag."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

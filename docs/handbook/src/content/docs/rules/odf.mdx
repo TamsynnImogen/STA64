@@ -9,6 +9,7 @@ sources:
   - docs/data/odf/
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/resources.rs
   - crates/sta_content/src/explosion.rs
   - crates/sta64/src/render/fx/stock_explosions.rs
   - crates/sta_content/src/freight.rs
@@ -210,6 +211,16 @@ Each profile reads the freighter and economy keys its original game reads:
   damage, its owner loses `destroyed<Resource>Cost` of each resource and
   `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
   zero.
+- **Costs and paybacks per game.** Armada I reads only `dilithiumCost` of the
+  four build costs. The `recycle<Resource>` amounts are Fleet Operations hook
+  keys: Armada I and stock Armada II ignore them. Resource keys are always
+  composed from the stock names `dilithium`, `latinum`, `metal` and
+  `biomatter`; the short spellings some Fleet Operations files carry
+  (`tritanCost`, `maxTritan`, `amtTritan`, `supplyCost`, `recycleSupply`, a
+  `"tritan"` word in `resourcesCanHandle`) are read by no game and are ignored.
+  A2FOExtensions' `tritaniumCost` and `supplyCost` belong to extra resource
+  pools STA64 does not have yet. Which races pay which cost is a race rule (see
+  [Races](../races/)).
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   goes back to mining when a human player stops it.

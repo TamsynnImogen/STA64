@@ -204,22 +204,38 @@ impl RaceRepair {
 ///   data: only `species8472` sets it (0.24) in Armada II stock and Classic.
 /// - `latinumCostModifier` (float, a proposed STA64 key, 1 when neither it
 ///   nor the derivation applies): scales the latinum part of what the team
-///   pays for a build. The original compares the team race's name with
-///   `borg` in the engine and charges no latinum; to keep that without a name
-///   in code the loader derives 0 for a race named `borg` when the key is
-///   absent (every profile except Armada I, where it was not traced). An
-///   authored key, including `1`, replaces the derivation.
+///   pays for a build. Stock Armada II's latinum cost getter charges no
+///   latinum to a team whose race has the lookup name [`LATINUM_FREE_RACE`];
+///   the loader derives 0 for that race when the key is absent, under the
+///   Armada II profile only: the Fleet Operations 3.x hook jumps over the test
+///   (every race pays), the Evolution and Roots hooks replace it with the race
+///   `uses<resource>` flags below, and Armada I has no latinum (read from the
+///   executables and hooks, static). An authored key, including `1`, replaces
+///   the derivation.
+/// - `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` (flags,
+///   default 1; Fleet Operations 4 and Roots only): `0` frees the team of
+///   that resource's build cost. The Evolution and Roots hooks' cost getters
+///   return 0 for it (read from the hooks, static); no other engine has the
+///   keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeatRaceRule {
     pub officer_multiplier: Fixed,
     pub latinum_scale: Fixed,
+    /// Per stock slot: the race does not use the resource (`uses<resource> = 0`),
+    /// so its build cost is not charged.
+    pub unused: [bool; crate::resources::SLOTS],
 }
 
 impl Default for SeatRaceRule {
     fn default() -> Self {
-        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE }
+        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE, unused: [false; crate::resources::SLOTS] }
     }
 }
+
+/// The race lookup name stock Armada II's latinum cost getter frees of latinum
+/// (`Race::Find` by this name; read from the executable, static). Only the
+/// Armada II profile derives the exemption from it.
+const LATINUM_FREE_RACE: &str = "borg";
 
 /// Every race of an install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -409,7 +425,7 @@ impl Races {
                         Some(if mode == "lots" { (3 * amount + 1) / 2 } else { amount })
                     };
                     let stock = |mode: &str, slot: usize| {
-                        let key = crate::resources::odf_key(&o, slot, mode, "");
+                        let key = crate::resources::odf_key(slot, mode, "");
                         let fallback = match slot {
                             crate::resources::DILITHIUM => Some(1),
                             crate::resources::METAL => Some(2),
@@ -448,10 +464,15 @@ impl Races {
                     let factor = |k: &str| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).map(|v| Fixed::from_f64(f64::from(v).min(1.0e3)));
                     let rule = SeatRaceRule {
                         officer_multiplier: factor("maxofficermultiplier").unwrap_or(Fixed::ONE),
-                        latinum_scale: factor("latinumcostmodifier").unwrap_or(if name == "borg" && profile != Profile::Sta1Classic {
+                        latinum_scale: factor("latinumcostmodifier").unwrap_or(if name == LATINUM_FREE_RACE && profile == Profile::Sta2Classic {
                             Fixed::ZERO
                         } else {
                             Fixed::ONE
+                        }),
+                        // Only the Evolution and Roots hooks read the flags (read from the hooks, static).
+                        unused: std::array::from_fn(|slot| {
+                            matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+                                && o.bool(&format!("uses{}", crate::resources::KEYS[slot])) == Some(false)
                         }),
                     };
                     if rule != SeatRaceRule::default() {
@@ -1289,12 +1310,49 @@ mod tests {
         assert_eq!(
             rules,
             vec![
-                ("species8472", SeatRaceRule { officer_multiplier: Fixed::from_f64(0.24f32 as f64), latinum_scale: Fixed::ONE }),
-                ("borg", SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ZERO }),
+                ("species8472", SeatRaceRule { officer_multiplier: Fixed::from_f64(0.24f32 as f64), ..SeatRaceRule::default() }),
+                ("borg", SeatRaceRule { latinum_scale: Fixed::ZERO, ..SeatRaceRule::default() }),
             ]
         );
-        // Armada I was not traced for the name compare: no derivation there.
-        let (a1, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(files));
-        assert_eq!(a1.seat_rules().count(), 1);
+        // Only stock Armada II has the name test: Armada I has no latinum, the Fleet Operations
+        // hooks remove or replace it, and STA64's own profile keeps only the authored key.
+        for profile in [Profile::Sta1Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            assert_eq!(races.seat_rules().map(|(name, _)| name).collect::<Vec<_>>(), ["species8472"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn uses_flags_free_a_resource_under_the_evolution_and_roots_hooks_only() {
+        let files: &[(&str, &str)] = &[
+            ("races", "race0=plain
+race1=frugal
+race2=spelled"),
+            ("plain", "name=plain
+usesLatinum=1"),
+            ("frugal", "name=frugal
+usesDilithium=0
+usesBiomatter=false"),
+            ("spelled", "name=spelled
+USESMETAL=0
+latinumCostModifier=0.5"),
+        ];
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(files));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(
+                races.seat_rules().collect::<Vec<_>>(),
+                vec![
+                    ("frugal", SeatRaceRule { unused: [true, false, false, true], ..SeatRaceRule::default() }),
+                    ("spelled", SeatRaceRule { latinum_scale: Fixed::from_f64(0.5), unused: [false, false, true, false], ..SeatRaceRule::default() }),
+                ],
+                "{profile:?}"
+            );
+        }
+        // No other engine has the flags.
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4]), "{profile:?}");
+        }
     }
 }

@@ -478,7 +478,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
-    if amount_keys.iter().any(|k| odf.raw(k).is_some()) {
+    // Only the Fleet Operations hooks read the amounts; Armada I and stock Armada II have no such
+    // keys (read from the executables and hooks, static).
+    let reads_recycle_amounts = profile.has_fo_hook() || profile == crate::Profile::Native;
+    if reads_recycle_amounts && amount_keys.iter().any(|k| odf.raw(k).is_some()) {
         let mut a = [Fixed::ZERO; 4];
         for (slot, k) in amount_keys.iter().enumerate() {
             if odf.raw(k).is_some() {
@@ -522,8 +525,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.hardpoints.push(Hardpoint { weapon: DefRef::new(weapon), node, arc });
     }
 
-    let mut cost: Vec<Fixed> = (0..crate::resources::SLOTS)
-        .map(|slot| r.fixed(&crate::resources::odf_key(odf, slot, "", "Cost")))
+    // Armada I has the dilithium cost only: no `latinumCost`, `metalCost` or `biomatterCost` (read
+    // from the executable, static).
+    let cost_slots = if profile == crate::Profile::Sta1Classic { 1 } else { crate::resources::SLOTS };
+    let mut cost: Vec<Fixed> = (0..cost_slots)
+        .map(|slot| r.fixed(&crate::resources::odf_key(slot, "", "Cost")))
         .collect();
     while cost.last() == Some(&Fixed::ZERO) {
         cost.pop();
@@ -598,7 +604,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.max_dilithium = r.fixed("maxdilithium");
     if profile.is_armada2() {
         let mut capacity = |slot| {
-            let value = r.fixed(&crate::resources::odf_key(odf, slot, "max", ""));
+            let value = r.fixed(&crate::resources::odf_key(slot, "max", ""));
             (value > Fixed::ZERO).then_some(value)
         };
         d.max_latinum = capacity(crate::resources::LATINUM);
@@ -909,6 +915,23 @@ maxRotationSpeed = 0.5
             assert_eq!(rank, fo.then(|| (1, Fixed::from_int(7), Some(("better".to_owned(), Fixed::from_int(30), Fixed::from_int(5))))), "{profile:?}");
             // Roots stores this key where Evolution keeps another; its consumer is not traced.
             assert_eq!(p.keep_research, matches!(profile, Fo3 | FleetOps4), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn costs_and_recycle_amounts_are_read_only_where_the_game_has_the_keys() {
+        use crate::Profile::*;
+        let ship = odf("classLabel = \"craft\"\ndilithiumCost = 40\nlatinumCost = 30\nmetalCost = 20\nbiomatterCost = 10\n\
+            recycleDilithium = 4\nrecycleBiomatter = 1\n");
+        let n = Fixed::from_int;
+        for profile in crate::Profile::ALL {
+            let d = unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new());
+            // Armada I has only the dilithium cost.
+            let cost = if profile == Sta1Classic { vec![n(40)] } else { vec![n(40), n(30), n(20), n(10)] };
+            assert_eq!(d.build.cost, cost, "{profile:?}");
+            // Only the Fleet Operations hooks read recycle amounts (and STA64's own profile).
+            let amounts = matches!(profile, Fo3 | FleetOps4 | Fo4 | Native).then_some([n(4), Fixed::ZERO, Fixed::ZERO, n(1)]);
+            assert_eq!(d.repair.recycle_amounts, amounts, "{profile:?}");
         }
     }
 

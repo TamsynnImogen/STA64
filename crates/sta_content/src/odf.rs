@@ -720,7 +720,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         if def.receives_freight() {
-            let keys: [_; crate::resources::SLOTS] = std::array::from_fn(|slot| crate::resources::odf_key(odf, slot, "", "TransferRate"));
+            let keys: [_; crate::resources::SLOTS] = std::array::from_fn(|slot| crate::resources::odf_key(slot, "", "TransferRate"));
             let mut rates = keys.each_ref().map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
             // Armada I has just the dilithium bank.
             if profile == Profile::Sta1Classic && rates[0].is_none() {
@@ -1034,9 +1034,10 @@ mod tests {
         let stock = load(Profile::Sta2Classic, &authored);
         let fallback = load(Profile::Sta2Classic, ship);
         let miner = stock.unit(stock.key("prospector").unwrap()).unwrap();
-        assert_eq!(miner.mining_resources, Some([true, true, false, false]));
+        // `tritan` names no resource in any engine: only the dilithium is handled.
+        assert_eq!(miner.mining_resources, Some([true, false, false, false]));
         assert!(miner.can_mine_resource(crate::resources::DILITHIUM));
-        assert!(miner.can_mine_resource(crate::resources::LATINUM));
+        assert!(!miner.can_mine_resource(crate::resources::LATINUM));
         assert!(!miner.can_mine_resource(crate::resources::METAL));
         let miner = fallback.unit(fallback.key("prospector").unwrap()).unwrap();
         assert!(miner.can_mine_resource(crate::resources::METAL));
@@ -1049,28 +1050,32 @@ mod tests {
     }
 
     #[test]
-    fn early_fleet_operations_resource_keys_reach_the_same_stock_slots() {
+    fn short_tritan_and_supply_spellings_are_read_by_no_profile() {
+        // No engine or hook composes a resource key from these words, so the keys stay unread and
+        // the word names no resource (read from the executables and hooks, static).
         let files = [
             ("races.odf", "race0 = \"test\"\n"),
             ("test.odf", "name = \"test\"\nnormalTritan = 2\nnormalSupply = 4\nlotsTritan = 6\nlotsSupply = 9\n"),
-            ("miner.odf", "classLabel = \"freighter\"\ntritanCost = 13\nsupplyCost = 3\nmaxTritan = 40\n"),
+            ("miner.odf", "classLabel = \"freighter\"\ntritanCost = 13\nsupplyCost = 3\nmaxTritan = 40\nmaxSupply = 7\n"),
             ("dock.odf", "classLabel = \"mining\"\nfreighterName = \"miner\"\nresourcesCanHandle = \"tritan\"\ntritanTransferRate = 30\n"),
             ("moon.odf", "classLabel = \"scrap\"\nresource = \"deposit\"\n"),
-            ("deposit.odf", "amtTritan = 1200\nisInfinite = 1\n"),
+            ("deposit.odf", "amtTritan = 1200\namtSupply = 600\nisInfinite = 1\n"),
         ];
         let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
-        let (db, _) = load_with(Profile::Sta2Classic, &Overrides::default(), &["miner".into(), "dock".into(), "moon".into()], &mut { read }).unwrap();
-        let (races, _) = crate::Races::load_with_profile(Profile::Sta2Classic, &mut { read });
-        let race = races.get("test").unwrap();
-        assert_eq!(race.stock, [0, 2, 0, 4]);
-        assert_eq!(race.lots_stock, [0, 6, 0, 9]);
-        let def = |name| db.unit(db.key(name).unwrap()).unwrap();
-        assert_eq!(def("miner").build.cost, [0, 13, 0, 3].map(Fixed::from_int));
-        assert_eq!(def("miner").max_latinum, Some(Fixed::from_int(40)));
-        assert_eq!(def("dock").freight_transfer, Some([0, 30, 0, 0].map(Fixed::from_int)));
-        assert_eq!(def("dock").station_mining.unwrap().can_handle, Some([false, true, false, false]));
-        assert_eq!(def("moon").resource, Some(1));
-        assert_eq!(def("moon").node_income.unwrap().amounts[1], Some(Fixed::from_int(1200)));
+        for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &["miner".into(), "dock".into(), "moon".into()], &mut { read }).unwrap();
+            let (races, _) = crate::Races::load_with_profile(profile, &mut { read });
+            let race = races.get("test").unwrap();
+            assert_eq!((race.stock, race.lots_stock), ([0; 4], [0; 4]), "{profile:?}");
+            let def = |name| db.unit(db.key(name).unwrap()).unwrap();
+            assert!(def("miner").build.cost.is_empty(), "{profile:?}");
+            assert_eq!((def("miner").max_latinum, def("miner").max_biomatter), (None, None), "{profile:?}");
+            assert!(def("dock").freight_transfer.is_none_or(|rates| rates[1] == Fixed::ZERO), "{profile:?}");
+            assert!(def("dock").station_mining.and_then(|m| m.can_handle).is_none_or(|mask| mask == [false; 4]), "{profile:?}");
+            assert!(warnings.iter().any(|w| w.file == "dock.odf" && w.message.contains("tritan")), "{profile:?}: {warnings:?}");
+            assert_eq!(def("moon").resource, Some(0), "{profile:?}");
+            assert!(def("moon").node_income.is_none_or(|n| n.amounts[1].is_none() && n.amounts[3].is_none()), "{profile:?}");
+        }
     }
 
     #[test]
