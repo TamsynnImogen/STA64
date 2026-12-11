@@ -8,4 +8,4 @@ purpose = "Must be present or loading freezes; the effective value comes from th
 [support]
 status = "yes"
 note = "The hit arc of the repulsion wave, in degrees, read from the wave's explosion ODF (class shockwavecannon; its class default when absent). The repulsion wave ordnance's own copy is read and never used in any game, so STA64 ignores it there."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "derived" }
