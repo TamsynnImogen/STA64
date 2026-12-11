@@ -734,7 +734,10 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             let mut reader = Reader { odf, file: &file, warnings: &mut warnings };
             def.freight_conversion = crate::freight::conversion(&mut reader, profile, &def.class.0);
         }
-        def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), &model, &mut warnings);
+        // `resourcesCanHandle` is an Armada II family key; Armada I has no such string (read from
+        // the executable, static).
+        let reads_can_handle = profile != Profile::Sta1Classic && !a1_features;
+        def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), reads_can_handle, &model, &mut warnings);
         if profile == Profile::Sta2Classic && def.class.0 == "freighter" && def.mines() {
             def.mining_resources = crate::orbital_income::resource_mask(&file, odf, &model, &mut warnings);
         }
@@ -1012,13 +1015,19 @@ mod tests {
             ("station.odf", "classLabel = \"mining\"\nunitName = \"Station\"\nfreighterName = \"freighter\"\nresourcesCanHandle = \"metal\"\nminingMultiplier = 2\n"),
             ("freighter.odf", "classLabel = \"freighter\"\nunitName = \"Freighter\"\n"),
         ];
-        let (db, _) = load_with(Profile::Fo4, &Overrides::default(), &["station".into(), "freighter".into()], &mut |name, _| {
+        let load = |profile| load_with(profile, &Overrides::default(), &["station".into(), "freighter".into()], &mut |name, _| {
             files.iter().find(|(file, _)| *file == name).map(|(_, text)| (*text).to_owned())
-        }).unwrap();
+        }).unwrap().0;
+        let db = load(Profile::Fo4);
         let station = db.unit(db.key("station").unwrap()).unwrap();
         assert_eq!(station.free_unit.as_deref(), Some("freighter"));
         assert_eq!(station.station_mining.unwrap().multiplier, None);
         assert_eq!(station.station_mining.unwrap().can_handle, Some([false, false, true, false]));
+        // Armada I has no such key.
+        let db = load(Profile::Sta1Classic);
+        let station = db.unit(db.key("station").unwrap()).unwrap();
+        assert_eq!(station.free_unit.as_deref(), Some("freighter"));
+        assert_eq!(station.station_mining, None);
     }
 
     #[test]

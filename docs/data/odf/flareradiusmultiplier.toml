@@ -7,3 +7,6 @@ purpose = "Scale factor applied to the muzzle flare radius"
 
 [support]
 status = "yes"
+note = "Armada II family: muzzle flare size of the phaser class, default 1.4. No effect in Armada I, which has no such key and draws the default."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

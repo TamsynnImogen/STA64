@@ -678,6 +678,12 @@ pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyC
     }
 }
 
+/// A class's `hotkeyLabel` key. Armada I has no such key (read from the executable, static), so
+/// under its profile no class has a hotkey label.
+fn hotkey_label<'a>(db: &ContentDb, def: &'a UnitDef) -> Option<&'a str> {
+    (db.profile() != sta_content::Profile::Sta1Classic).then(|| def.raw.str("hotkeyLabel")).flatten()
+}
+
 /// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.
 pub(super) fn build_item_for_key<'a>(
     items: impl IntoIterator<Item = (Look, Option<&'a str>)>,
@@ -692,7 +698,7 @@ pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: imp
     let db = feed.content.as_deref()?;
     let labels = buttons.iter().map(|(_, b)| {
         let label = match &b.act {
-            Act::Build { what, .. } => db.unit(*what).and_then(|d| d.raw.str("hotkeyLabel")),
+            Act::Build { what, .. } => db.unit(*what).and_then(|d| hotkey_label(db, d)),
             _ => None,
         };
         (b.look, label)
@@ -727,7 +733,7 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip"),
-        hotkey: key("hotkeyLabel"),
+        hotkey: hotkey_label(db, def).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned),
         requirements: requirements.to_vec(),
         build_seconds,
         cost: vec![
@@ -2268,6 +2274,32 @@ mod tests {
         assert_eq!(officers_key(&f), "GUI_CP_OFFICERS_RES", "no seat race: the default key");
         Arc::make_mut(&mut f.view).attrs.seats.push(sta_sim::attrs::SeatView { player: PlayerId(1), race: Some("PlayerRace".into()), ..Default::default() });
         assert_eq!(officers_key(&f), "K_PLAYER");
+    }
+
+    #[test]
+    fn armada_one_reads_no_build_item_hotkey_label() {
+        let fake = sta_content::fake::db();
+        let hotkey = |profile| {
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+            for unit in fake.units() {
+                let mut unit = unit.clone();
+                if unit.odf == "fx_cruiser" {
+                    unit.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("hotkeyLabel = \"HOTKEY_Q\"\n".to_owned())).unwrap());
+                }
+                b = b.unit(unit);
+            }
+            let db = b.build().unwrap();
+            let key = db.key("fx_cruiser").unwrap();
+            let def = db.unit(key).unwrap().clone();
+            let label = hotkey_label(&db, &def).map(str::to_owned);
+            let f = HudFeed { content: Some(Arc::new(db)), player: PlayerId(1), ..Default::default() };
+            (build_tip_parts(&f, key, &[]).unwrap().hotkey, label)
+        };
+        let some = Some("HOTKEY_Q".to_owned());
+        assert_eq!(hotkey(sta_content::Profile::Sta2Classic), (some.clone(), some));
+        // Armada I has no such key: no tooltip hotkey and no build hotkey.
+        assert_eq!(hotkey(sta_content::Profile::Sta1Classic), (None, None));
     }
 
     #[test]

@@ -291,7 +291,12 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
         travel_time_fraction,
         flare: (class == "phaser").then(|| ShotFlare {
             sprite: o.text("flareSprite").unwrap_or_else(|| ShotFlare::DEFAULT_SPRITE.to_owned()),
-            radius_multiplier: look_num(o, "flareRadiusMultiplier").unwrap_or(ShotFlare::DEFAULT_RADIUS_MULTIPLIER),
+            // Armada I has no such key and draws the default flare (read from the executable, static).
+            radius_multiplier: if profile == crate::Profile::Sta1Classic {
+                ShotFlare::DEFAULT_RADIUS_MULTIPLIER
+            } else {
+                look_num(o, "flareRadiusMultiplier").unwrap_or(ShotFlare::DEFAULT_RADIUS_MULTIPLIER)
+            },
         }),
         light,
     }
@@ -438,6 +443,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
     d.base = weapon_base(&mut r);
+    if a1 {
+        // Armada II family keys with no string in Armada I (read from the executable, static).
+        d.base.warp_enable = None;
+        d.base.ignore_valid_as_target = None;
+    }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
         // The launcher defaults to 20 hits and no stance filter (static).
@@ -504,6 +514,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         d.damage = o.fixed("damageBase");
         ordnance_base(&mut o, &mut d.base);
+        if a1 {
+            // No such ordnance key in Armada I (read from the executable, static).
+            d.base.force_invalidate_target = None;
+        }
         let loss = crate::def::OrdnanceCrewLoss {
             threshold: o.fixed("damageThreshold"),
             shield: o.fixed("shieldCrewModifier"),
@@ -1168,6 +1182,18 @@ mod tests {
     }
 
     #[test]
+    fn armada_one_ignores_the_target_and_warp_flags() {
+        use crate::Profile::*;
+        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nwarpEnable = 1\nignoreValidAsTarget = 1\n".to_owned())).unwrap();
+        let shot = sta_odf::resolve("shot", &mut |_| Some("classLabel = \"photontorpedo\"\nforceInvalidateTarget = 1\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            let b = weapon_def_for_profile("gun", &gun, Some(&shot), profile, false, &mut Vec::new()).0.base;
+            let read = (profile != Sta1Classic).then_some(true);
+            assert_eq!((b.warp_enable, b.ignore_valid_as_target, b.force_invalidate_target), (read, read, read), "{profile:?}");
+        }
+    }
+
+    #[test]
     fn numbered_shot_delays_are_read_only_where_a_fleet_operations_hook_runs() {
         use crate::Profile::*;
         let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nshotDelay0 = 2.5\n".to_owned())).unwrap();
@@ -1247,6 +1273,17 @@ mod look_tests {
         assert_eq!((f.sprite.as_str(), f.radius_multiplier), ("x", 2.0));
         assert_eq!(look("pdlbeam", "flareSprite = \"x\"\n").flare, None);
         assert_eq!(look("pphaser", "").flare, None);
+    }
+
+    #[test]
+    fn armada_one_draws_the_default_flare_size() {
+        let launcher = sta_odf::resolve("w", &mut |_| Some("classLabel = \"phaser\"\n".into())).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"phaser\"\nflareRadiusMultiplier = 3\n".into())).unwrap();
+        let flare = |profile| {
+            weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.look.flare.unwrap().radius_multiplier
+        };
+        assert_eq!(flare(crate::Profile::Sta1Classic), ShotFlare::DEFAULT_RADIUS_MULTIPLIER);
+        assert_eq!(flare(crate::Profile::Sta2Classic), 3.0);
     }
 
     #[test]

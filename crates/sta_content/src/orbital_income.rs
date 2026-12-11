@@ -81,12 +81,14 @@ pub(crate) fn read_nonneg(file: &str, odf: &Odf, key: &str, warnings: &mut Vec<W
 }
 
 /// Station keys: the multiplier belongs to `p_mining`; a resolved free-unit
-/// station may also declare the resources its first freighter should seek.
+/// station may also declare the resources its first freighter should seek
+/// (`reads_can_handle`: the profile has that key).
 pub(crate) fn resolve_station(
     file: &str,
     odf: &Odf,
     class: &str,
     has_free_unit: bool,
+    reads_can_handle: bool,
     model: &ResourceModel,
     warnings: &mut Vec<Warning>,
 ) -> Option<StationMining> {
@@ -94,7 +96,7 @@ pub(crate) fn resolve_station(
         return None;
     }
     let multiplier = (class == "p_mining").then(|| read_nonneg(file, odf, "miningMultiplier", warnings)).flatten();
-    let can_handle = resource_mask(file, odf, model, warnings);
+    let can_handle = reads_can_handle.then(|| resource_mask(file, odf, model, warnings)).flatten();
     let mining = StationMining { multiplier, can_handle };
     (!mining.is_empty()).then_some(mining)
 }

@@ -1,4 +1,6 @@
 key = "curshield"
 
 [support]
-status = "yes"
+status = "partial"
+note = "STA64 spelling of curShields, read as the starting shields in its own profile only. No game has this key."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]

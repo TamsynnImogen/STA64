@@ -7,3 +7,6 @@ purpose = "AI and autonomy ignore target invalidation (e.g. by beaming) for this
 
 [support]
 status = "yes"
+note = "Armada II family: the AI's special-weapon target choice ignores target invalidation. No effect in Armada I, which has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -6,4 +6,7 @@ kind = "float"
 purpose = "Starting hull strength (template line)"
 
 [support]
-status = "yes"
+status = "partial"
+note = "No game reads it from an ODF: it is a save-file label, and every unit starts with full hull (no effect in Armada I, Armada II or Fleet Operations). STA64 reads it as the starting hull in its own profile only."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

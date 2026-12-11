@@ -116,17 +116,19 @@ pub struct Caps {
 
 /// Whether a shot of this weapon animates its owner: the weapon's ODF `animateOwner` (read
 /// from the executable, static: a weapon plays its owner forward once per shot when it is
-/// set). A weapon with no ODF text behind it (native content, test content) has
-/// no such key to read, so its shots count.
-pub fn owner_animates(w: &sta_content::WeaponDef) -> bool {
-    w.raw.class_label().is_none() || w.raw.i64("animateOwner").is_some_and(|v| v != 0)
+/// set). Armada I has no such key, so under its profile an ODF weapon never sets it (read from
+/// the executable, static). A weapon with no ODF text behind it (native content, test content)
+/// has no such key to read, so its shots count.
+pub fn owner_animates(w: &sta_content::WeaponDef, profile: sta_content::Profile) -> bool {
+    w.raw.class_label().is_none()
+        || (profile != sta_content::Profile::Sta1Classic && w.raw.i64("animateOwner").is_some_and(|v| v != 0))
 }
 
 impl Caps {
     pub fn of(def: &sta_content::UnitDef, db: &sta_content::ContentDb) -> Caps {
         Caps {
             builds: !def.build.list.is_empty(),
-            armed: def.hardpoints.iter().any(|h| db.weapon(h.weapon.key).is_some_and(owner_animates)),
+            armed: def.hardpoints.iter().any(|h| db.weapon(h.weapon.key).is_some_and(|w| owner_animates(w, db.profile()))),
             drop_off: matches!(def.class.0.as_str(), "mining" | "p_mining" | "starbase") || def.raw.str("dockingHardpoint").is_some(),
             transfer: matches!(def.class.0.as_str(), "mining" | "p_mining") || def.raw.str("dockingHardpoint").is_some(),
             mode: AnimMode::of(def),
@@ -359,8 +361,9 @@ pub fn start_events(
     for SimMsg(ev) in msgs.read() {
         // A shot animates its owner only if the weapon's ODF says so.
         if let SimEvent::Fired { weapon, .. } = ev
-            && let Some(w) = content.as_deref().and_then(|c| c.0.weapon(*weapon))
-            && !owner_animates(w)
+            && let Some(db) = content.as_deref().map(|c| &c.0)
+            && let Some(w) = db.weapon(*weapon)
+            && !owner_animates(w, db.profile())
         {
             continue;
         }
@@ -956,12 +959,16 @@ mod tests {
     /// ODF text behind it keeps the old "every shot" behaviour.
     #[test]
     fn a_weapon_animates_its_owner_by_its_odf() {
+        use sta_content::Profile;
         let mut w = sta_content::WeaponDef::new("w", "cannon", sta_content::WeaponKind::Beam);
-        assert!(owner_animates(&w), "no ODF text");
+        assert!(owner_animates(&w, Profile::Sta2Classic), "no ODF text");
         w.raw = odf("[GameObjectClass]\nclassLabel = \"cannon\"\n");
-        assert!(!owner_animates(&w));
+        assert!(!owner_animates(&w, Profile::Sta2Classic));
         w.raw = odf("[GameObjectClass]\nclassLabel = \"cannon\"\nanimateOwner = 1\n");
-        assert!(owner_animates(&w));
+        assert!(owner_animates(&w, Profile::Sta2Classic));
+        assert!(owner_animates(&w, Profile::Fo4));
+        // Armada I has no such key: the line has no effect there.
+        assert!(!owner_animates(&w, Profile::Sta1Classic));
     }
 
     const FIRED: &str = "{ Fired: { shooter: 1, weapon: 0, hardpoint: 0, target: { Entity: 1 } } }";

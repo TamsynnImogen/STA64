@@ -2,3 +2,5 @@ key = "maxshield"
 
 [support]
 status = "yes"
+note = "STA64 spelling of maxShields, read where maxShields is (not in Armada I). No game has this key."
+ignored = ["A1"]
