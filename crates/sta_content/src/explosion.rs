@@ -39,7 +39,8 @@ pub struct ExplosionDef {
     pub name: String,
     /// `classLabel`, lower case; empty when the ODF has none.
     pub class: String,
-    /// `explSound`: the death sound (data; used by the sound lookup already).
+    /// `explSound`: the sound played once at the explosion's first tick, whoever spawned it (read from the
+    /// executable, static). The death and impact sounds are this key of the explosion they spawn.
     pub sound: Option<String>,
     /// `dbName`: the model of the sprite cluster the fireball plays (data; its use: static).
     pub model: Option<String>,
@@ -76,6 +77,9 @@ pub struct ShockwaveDef {
     pub fade_factor: Option<Fixed>,
     /// `rate`: growth in units per second (static; the outer edge measured once).
     pub rate: Option<Fixed>,
+    /// `explSound`: the sound the ring plays once when it is made, at the explosion (read from the
+    /// executable, static: every explosion class plays it on its first simulate).
+    pub sound: Option<String>,
 }
 
 // The engine's values for an explosion or shockwave key the ODF (with its includes) does not set: the
@@ -311,6 +315,7 @@ impl ExplosionTable {
                         radius_factor: nonneg(&mut r, "radiusFactor"),
                         fade_factor: nonneg(&mut r, "fadeFactor"),
                         rate: nonneg(&mut r, "rate"),
+                        sound: r.text("explSound"),
                         name: wave.clone(),
                     };
                     table.shockwaves.insert(wave, def);
@@ -370,7 +375,7 @@ mod tests {
             &[
                 ("base", "classLabel = \"fireballexplode\"\nexplSound = \"boom.wav\"\ndbName = \"cluster\"\nlength = 2.5\n"),
                 ("boom", "#include \"base.odf\"\nshockwave = \"ring\"\nshockwaveDelay = 0.5\nshockwaveMinimum = 30.0\n"),
-                ("ring", "classLabel = \"shockwavexplode\"\nrate = 100\ntexture = \"tex\"\ncolor =\t1.0\t0.5\t0.0\nradiusFactor = 8.0\nfadeFactor = 0.25\nrays = 12\n"),
+                ("ring", "classLabel = \"shockwavexplode\"\nrate = 100\ntexture = \"tex\"\ncolor =\t1.0\t0.5\t0.0\nradiusFactor = 8.0\nfadeFactor = 0.25\nrays = 12\nexplSound = \"ring_boom.wav\"\n"),
             ],
             &["Boom.odf"],
         );
@@ -383,6 +388,7 @@ mod tests {
         assert_eq!((s.class.as_str(), s.rays, s.texture.as_deref()), ("shockwavexplode", Some(12), Some("tex")));
         assert_eq!(s.color, Some([fx(1.0), fx(0.5), fx(0.0)]));
         assert_eq!((s.radius_factor, s.fade_factor, s.rate), (Some(fx(8.0)), Some(fx(0.25)), Some(fx(100.0))));
+        assert_eq!(s.sound.as_deref(), Some("ring_boom.wav"), "a shockwave ODF is an explosion: its explSound is read");
         assert_eq!(t.explosions().count(), 1);
         assert_eq!(t.shockwaves().count(), 1);
     }

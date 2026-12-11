@@ -175,6 +175,12 @@ shockwave without them still deals its `damageBase`. Set `length` when your
 fireball's sprites play longer than the default: the fireball ends at its
 `length` and cuts sprites still playing.
 
+Every explosion object, a shockwave ring included, plays its `explSound` once,
+as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
+impact, a self-destruct or a ring. A name longer than 15 characters, extension
+included, is cut and then names no file, so it is silent; so is a file that does
+not exist. A key the ODF leaves out takes the parent class's value.
+
 ```ini title="my_boom.odf"
 classLabel = "fireballexplode"
 dbName = "my_cluster"
@@ -323,6 +329,11 @@ the gate's closing animation ends, as the mission call does for one gate
 (Armada II and Fleet Operations; Armada I does not read the key). A sensor
 array class with `isTranswarpGate = 1` is what the mission queries for the
 nearest transwarp gate and its exit find, in every game.
+
+A gate pair sounds its `openSound` once when it starts to open and its
+`closeSound` once when it starts to close: only the gate whose own update
+switched the pair makes the sound, not both ends (which end that is can differ
+from the original for now).
 
 ### Flight control of a physics file
 

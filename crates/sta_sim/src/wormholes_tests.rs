@@ -969,6 +969,30 @@ fn stock_a2_sends_a_group_through_both_queues_and_closes_afterward() {
 }
 
 #[test]
+fn stock_a2_pair_sounds_one_opening_and_one_closing() {
+    use crate::SimEvent;
+
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, a, _) = world_of(&db, &[(1000, 0), (5000, 5000)], &[]);
+    let (gate, exit) = sim.gate_pairs()[0];
+    let send = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(vec![a], v(1000, 0), false)) };
+    let (mut opening, mut closing) = (Vec::new(), Vec::new());
+    for tick in 0..(sta_core::TICK_HZ * 30) {
+        let cmds = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        for event in sim.step(cmds).events {
+            match event {
+                SimEvent::WormholeOpening { gate } => opening.push(gate),
+                SimEvent::WormholeClosing { gate } => closing.push(gate),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(opening.len(), 1, "one opening sound per pair, got {opening:?}");
+    assert_eq!(closing.len(), 1, "one closing sound per pair, got {closing:?}");
+    assert!([gate, exit].contains(&opening[0]) && [gate, exit].contains(&closing[0]));
+}
+
+#[test]
 fn stock_a2_gate_removal_releases_a_ship_and_leaves_a_valid_snapshot() {
     use crate::view::TransitPhase;
 
