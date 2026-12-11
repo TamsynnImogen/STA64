@@ -731,11 +731,10 @@ pub fn fake_content() -> ContentDb {
     b.unit(dread).tech_tree(tree).build().expect("fake content plus a rig is consistent")
 }
 
-/// Craft with real physics ODF values for the `move-*` scenarios (SIM-15):
-/// stock Armada II `sscoutphys.odf` (through `sdestphys.odf`) and
-/// `sbattphys.odf`, and Fleet Operations 4.0 `smooth_physics_150`, `_100`
-/// and `_60` (fast escort, Galaxy class, battleship). Numbers only; what
-/// they mean is the movement model's business.
+/// Craft with physics values for the `move-*` scenarios (SIM-15): two for
+/// the stock Armada II movement profile (a fast scout and a slow battle
+/// craft) and three for the Fleet Operations one (escort, cruiser, battle
+/// craft). Numbers only; what they mean is the movement model's business.
 fn movers() -> Vec<sta_content::UnitDef> {
     use sta_content::{MoveStats, UnitDef};
     let f = Fixed::from_f64;
@@ -750,22 +749,21 @@ fn movers() -> Vec<sta_content::UnitDef> {
         ("fx_fo_cruiser", 120.0, 120.0, 0.2, 0.145, 0.24, 1.0, 100.0, 400.0, 20.0, false, 70.0),
         ("fx_fo_battle", 72.0, 72.0, 0.2, 0.145, 0.24, 1.0, 100.0, 400.0, 20.0, false, 70.0),
     ];
-    // `fx_fo_rig`: the FO 4.0 construction ship `fconst` (impulse and combat
-    // speed 100, forwardAccel 0.45, turnOmega 0.13, turnAlpha 0.33, both at
-    // rest 1, tooCloseToTurn 50, pathLead 300, controlAngle 20, fcd 70).
+    // `fx_fo_rig`: a construction ship of the smooth profile with invented
+    // round physics values (impulse and combat speed 110, both at rest 1).
     let mut rig = UnitDef::new("fx_fo_rig", "constructionrig");
     rig.race = "fx".into();
     rig.model = "fx_cruiser".into();
     rig.hull = Fixed::from_int(100);
     rig.movement = MoveStats {
-        combat_speed: f(100.0),
+        combat_speed: f(110.0),
         turn_alpha_at_rest: f(1.0),
-        too_close_to_turn: f(50.0),
-        path_lead: f(300.0),
-        turn_control_angle: f(20.0),
+        too_close_to_turn: f(55.0),
+        path_lead: f(280.0),
+        turn_control_angle: f(22.0),
         turn_control_squared: false,
-        forward_control_distance: f(70.0),
-        ..MoveStats::from_f32(100.0, 0.45, 0.13, 0.33, 1.0)
+        forward_control_distance: f(65.0),
+        ..MoveStats::from_f32(110.0, 0.4, 0.12, 0.3, 1.0)
     };
     rows.iter()
         .map(|&(name, impulse, combat, accel, omega, alpha, rest, close, lead, angle, sq, fcd)| {

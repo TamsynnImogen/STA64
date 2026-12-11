@@ -3,10 +3,10 @@
 Tier: 1
 Scene: construction-fo Seed=3
 
-Profile FO4, the smooth movement model, on a construction ship with the
-install's `fconst` values (`fx_fo_rig`: cruise 100, `tooCloseToTurn` 50). It
+Profile FO4, the smooth movement model, on a construction ship with
+invented physics values (`fx_fo_rig`: cruise 110, a close-turn distance of 55). It
 is sent to a site 400 ahead to deploy a station (1200, paid at once): the
-smooth model brakes it to rest inside `tooCloseToTurn` of the site, so the
+smooth model brakes it to rest inside its close-turn distance of the site, so the
 deploy has to accept a rig that stopped short. A station appears unfinished
 where the rig deploys and is finished 1800 ticks later.
 

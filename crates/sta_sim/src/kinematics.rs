@@ -135,6 +135,10 @@ pub struct Leg<'a> {
     /// where the step runs at impulse speed for its speed controller but the craft flies at
     /// warp speed (`None`: the unit's speed).
     pub turn_speed: Option<Fixed>,
+    /// The unit's own impulse speed when `stats.max_speed` is lowered for the tick by a
+    /// temporary cap (approach, group pace, gravity, chant): the turn limits measure the speed
+    /// against it, so a craft slowing to a cap keeps its impulse-level limits (`None`: `max_speed`).
+    pub impulse: Option<Fixed>,
 }
 
 pub(crate) fn dt() -> Fixed {
@@ -665,12 +669,12 @@ impl Sim {
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None }, plan, &mut self.approach_warp, self.clock, radius);
+                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, plan, &mut self.approach_warp, self.clock, radius);
                 }
-                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None }, plan),
+                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, plan),
                 // Out of warp with no attack left: the warp-out still runs.
-                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None }, Plan::default()),
-                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None }),
+                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, Plan::default()),
+                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
@@ -1013,17 +1017,19 @@ mod smooth {
         pub(super) omega_full: Fixed,
     }
 
-    /// The limits at the unit's speed, or at `turn_speed` for the turn ([`Leg::turn_speed`]).
-    /// The turn limits are scaled by `f + (1 - f) max(1, s)`, `s` the speed over the impulse
+    /// The limits at the unit's speed, or at `turn_speed` for the turn ([`Leg::turn_speed`]); `impulse`
+    /// is the unit's own impulse speed where `max_speed` is capped ([`Leg::impulse`]).
+    /// The turn limits are scaled by `f + (1 - f) max(1, s)`, `s` the speed over the unit's own impulse
     /// speed and `f` the at-rest fraction: no change at or below impulse speed (read from the
     /// executable, static). A held craft (a script's speed 0) has no share to take and turns
     /// at its impulse limits.
-    pub(super) fn limits(u: &Unit, turn_speed: Option<Fixed>) -> Limits {
+    pub(super) fn limits(u: &Unit, turn_speed: Option<Fixed>, impulse: Option<Fixed>) -> Limits {
         let st = u.stats;
         let k = st.combat_speed;
         let speed = turn_speed.unwrap_or(u.speed);
-        let s = if st.max_speed > crate::speed_override::HELD_SPEED {
-            (speed / st.max_speed).max(Fixed::ONE)
+        let impulse = impulse.unwrap_or(st.max_speed);
+        let s = if impulse > crate::speed_override::HELD_SPEED {
+            (speed / impulse).max(Fixed::ONE)
         } else {
             Fixed::ONE
         };
@@ -1052,7 +1058,7 @@ mod smooth {
 
     /// Brake to rest while turning by `err` radians (to face a target).
     pub(super) fn face(u: &mut Unit, err: Fixed, dt: Fixed) {
-        let lim = limits(u, None);
+        let lim = limits(u, None, None);
         let (ds, v) = vc(u.speed, Fixed::ZERO, lim.brake, dt);
         let (dyaw, w) = pc(err, u.omega, lim.alpha, lim.omega, dt);
         u.speed = v.max(Fixed::ZERO);
@@ -1072,7 +1078,7 @@ mod smooth {
     pub(super) fn step(u: &mut Unit, leg: Leg) {
         let dt = dt();
         let st = u.stats;
-        let lim = limits(u, leg.turn_speed);
+        let lim = limits(u, leg.turn_speed, leg.impulse);
         let Some(target) = u.target else {
             halt(u, &lim, dt);
             return;
