@@ -23,6 +23,9 @@ const foMark = (r: (typeof rows)[number]) => {
   const some = foBuilds(r);
   return some.length ? `${mark(r.fo)}${mark(r.fo) ? '; ' : ''}no effect in ${some.join(', ')}` : mark(r.fo);
 };
+// Line-break points in long keys and value kinds (after '_' or ';', and between
+// camelCase words), so one long key does not fix the width of its whole column.
+const breakParts = (s: string) => s.split(/(?<=[_;])|(?<=[a-z>])(?=[A-Z<])/);
 const games = (r: (typeof rows)[number]) =>
   [r.a1, r.a2, r.fo, r.ext].map((v, i) => (v !== '0' ? ['a1', 'a2', 'fo', 'ext'][i] : '')).filter(Boolean).join(' ');
 ---
@@ -58,7 +61,7 @@ const games = (r: (typeof rows)[number]) =>
   <table>
     <thead>
       <tr>
-        <th>Key</th><th>A1</th><th>A2</th><th>FO</th><th>A2FOExtensions</th><th>Value kind</th><th>STA64</th><th>Purpose</th>
+        <th>Key</th><th>A1</th><th>A2</th><th>FO</th><th>A2FO<wbr />Extensions</th><th>Value kind</th><th>STA64</th><th>Purpose</th>
       </tr>
     </thead>
     <tbody>
@@ -69,14 +72,14 @@ const games = (r: (typeof rows)[number]) =>
           data-ignored={r.ignored ? '1' : undefined}
           data-games={games(r)}
         >
-          <td><code>{r.key}</code></td>
+          <td><code>{breakParts(r.key).map((p, i) => (i ? <><wbr />{p}</> : p))}</code></td>
           <td class={r.a1 === 'x' ? 'ignored' : undefined} title={r.a1 === 'x' ? IGNORED_TITLE : undefined}>{mark(r.a1)}</td>
           <td class={r.a2 === 'x' ? 'ignored' : undefined} title={r.a2 === 'x' ? IGNORED_TITLE : undefined}>{mark(r.a2)}</td>
           <td class={r.fo === 'x' || foBuilds(r).length ? 'ignored' : undefined} title={r.fo === 'x' || foBuilds(r).length ? IGNORED_TITLE : undefined}>{foMark(r)}</td>
           <td>{mark(r.ext)}</td>
-          <td>{r.kind}</td>
+          <td>{breakParts(r.kind).map((p, i) => (i ? <><wbr />{p}</> : p))}</td>
           <td title={r.note || undefined} class={`st-${r.sta64}`}>{r.sta64}</td>
-          <td>{r.purpose}</td>
+          <td class="purpose">{r.purpose}</td>
         </tr>
       ))}
     </tbody>
@@ -116,6 +119,21 @@ const games = (r: (typeof rows)[number]) =>
 </script>
 
 <style>
+  /* The table is wider than the prose column: let it fill the main pane on the
+     pages that carry it, keeping the prose at Starlight's reading width. */
+  :global(.main-pane:has(.key-table)) { container-type: inline-size; }
+  .key-table {
+    --kt-width: calc(100cqi - 2 * var(--sl-content-pad-x));
+    width: var(--kt-width);
+  }
+  /* Starlight starts the prose column at the pane's start below 72rem, centres
+     it above, and pushes it to the pane's end when a table of contents is shown. */
+  @media (min-width: 72rem) {
+    .key-table { margin-inline-start: calc((100% - var(--kt-width)) / 2); }
+    :global([data-has-sidebar][data-has-toc]) .key-table { margin-inline-start: calc(100% - var(--kt-width)); }
+  }
+  td.purpose { min-width: 18rem; }
+  .key-table :is(th, td) { padding-inline: 0.5rem; }
   .controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; }
   .key-table input[type='search'] {
     width: 100%;
