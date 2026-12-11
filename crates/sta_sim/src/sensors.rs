@@ -435,9 +435,6 @@ mod tests {
         assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
     }
 
-    /// The inputs are everything the pass reads: two worlds that differ in something it does not
-    /// read (a craft's hull, its target, its speed) have equal inputs, and each thing it does
-    /// read makes them differ.
     #[test]
     fn a_fighter_without_clears_fog_sees_nothing_under_every_fleet_operations_hook() {
         use sta_content::{ContentDb, Lookup, MapDef, Profile, UnitDef, def::FighterDef};
@@ -456,6 +453,9 @@ mod tests {
         }
     }
 
+    /// The inputs are everything the pass reads: two worlds that differ in something it does not
+    /// read (a craft's hull, its target, its speed) have equal inputs, and each thing it does
+    /// read makes them differ.
     #[test]
     fn the_inputs_hold_exactly_what_the_pass_reads() {
         let mut sim = sim();

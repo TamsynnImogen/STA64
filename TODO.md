@@ -1597,6 +1597,7 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] `destroyMeWithResearchStation` under Fo4 (not traced): Roots stores it where Evolution stores `preferredSelect`; trace whether the consumers swap too, then read it in Fo4 (and implement `preferredSelect`).
 - [ ] `extraWeaponTimerReset` and `boardingCrewSubtract` under Fo3 (not traced): the 3.x hook has no string for either; STA64 keeps the Evolution defaults. Trace what the 3.x uni-ordnance routine does in their place.
 - [ ] Fighter tether, allied repair upgrades, build-yard rule and the FO cease-fire edit (`sta_sim/src/fleet_ops4.rs`, `tech.rs`, `context.rs`, `repair/service.rs`, `db.rs` `is_single_use_yard`): still FleetOps4-only; `operationRange` and `isResearchedByYard` have their strings in every hook, the rest is not compared per hook.
+- [ ] Gift menu under Fo3 and Fo4 (`sta64/src/ui/hud/model.rs` `communications`): the sim accepts unit and resource gifts in every FO profile, but the HUD communications menu opens under FleetOps4 only, so Fo3 and Fo4 players cannot give anything yet. The `lib.rs` victory re-check shortcuts (killed units, `Edit::Hull`) also stay FleetOps4-only; victory itself honours `IamGameToTheDeathCondition` in every profile.
 
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
