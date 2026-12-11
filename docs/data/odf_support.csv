@@ -85,7 +85,7 @@ boardingstrength,yes,
 boardingtime,yes,
 bombmsg,no,,A1;A2;FO
 borgphysics,yes,
-braccelcontrolstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
+braccelcontrolstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
 bstar.#,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
 bstar.#.scale,partial,Armada II family: the scale of the star entry of the same index. Armada I does not read it.,A1
 btypeallowed,yes,
@@ -391,7 +391,7 @@ framedelay,no,,A1;A2;FO
 freightername,yes,
 freightersize,no,Fleet Operations computer-player freighter cap weight; left to the AI package.,A1;A2
 frequency,no,,A1;A2;FO
-frontbackinertia,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
+frontbackinertia,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
 fusedclass,yes,
 fusingmetalcost,yes,
 ghostambient,yes,
@@ -678,7 +678,7 @@ photontorpedorechargemode,yes,
 photontorpedotooltip,yes,
 photontorpedovaluedisplaymode,yes,
 photontorpedoverbosetooltip,yes,
-physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth; borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load).,
+physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load).,
 physicsfile,yes,
 pilothold,no,,A1;A2;FO
 pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",
@@ -1016,7 +1016,7 @@ toocloseforwarp,yes,
 tooclosetoturn,yes,
 tooltip,yes,
 tooltipdelay,yes,
-tooslowtoturn,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
+tooslowtoturn,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
 torpedoresupply,yes,
 torpedoresupplyrange,yes,
 track#,yes,

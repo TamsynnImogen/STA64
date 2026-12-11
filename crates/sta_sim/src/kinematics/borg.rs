@@ -269,6 +269,8 @@ fn evaluate(u: &mut Unit, s: &mut State, b: &BorgFlight, leg: Leg) {
     match servo {
         Servo::Far(dir) => {
             if let Some(travel) = flat_unit(dir) {
+                // INTERIM (STA64's own): a changed final point counts as a new destination; when
+                // the original picks the side again is not established.
                 let dest = leg.queued.last().copied().or(u.target);
                 if s.dest != dest {
                     s.side = nearest_side(u.heading, travel);
