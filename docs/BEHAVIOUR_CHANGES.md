@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: Borg flight model follows the Armada II engine
+## PR #1727: Borg flight model follows the Armada II engine
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations engines and hooks leave the routines unchanged). The control frame rate is STA64's
