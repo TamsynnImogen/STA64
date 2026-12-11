@@ -53,6 +53,18 @@ class RoundTrip(unittest.TestCase):
                              ("RTS_CFG.h", "SOME_ENTRY", ["A1"], {"A2": "exe"}))
             self.assertTrue((d / "cfg" / "rts_cfg.h" / "some_entry.toml").exists())
 
+    def test_a_base_limits_the_import_to_the_rows_a_branch_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            write(d / "odf" / "a.toml", 'key = "a"\n\n[support]\nstatus = "yes"\nnote = "changed on main"\n')
+            write(d / "base.csv", "key,status,note,ignored,verified\na,no,,,\nb,no,,,\n")
+            write(d / "branch.csv", "key,status,note,ignored,verified\na,no,,,\nb,partial,branch,,\n")
+            o.import_csv(support=d / "branch.csv", odf_dir=d / "odf", cfg_dir=d / "cfg",
+                         bases={"support": d / "base.csv"})
+            keys = o.load_keys(d / "odf")
+            self.assertEqual(keys["a"]["support"]["note"], "changed on main")
+            self.assertEqual(keys["b"]["support"]["status"], "partial")
+
     def test_bad_cells_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

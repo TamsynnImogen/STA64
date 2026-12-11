@@ -18,9 +18,10 @@ progress counts are generated, not committed:
 
     python3 tools/odf_data.py check                  # validate every file (CI runs this)
     python3 tools/odf_data.py render [--out DIR]     # write odf_keys.csv/.md (default docs/data/generated/)
-    python3 tools/odf_data.py import --support S.csv --manual M.csv --cfg C.csv
-                                                     # write key files from old-style CSV rows
-                                                     # (migration, or rebasing a branch made before the split)
+    python3 tools/odf_data.py import --support S.csv [--support-base B.csv] [--manual ...] [--cfg ...]
+                                                     # write key files from old-style CSV rows (the
+                                                     # migration; with --*-base only the rows a branch
+                                                     # made before the split changed: rebasing it)
 """
 import argparse
 import csv
@@ -390,10 +391,22 @@ def read_csv(path: Path, columns) -> list:
     return out
 
 
+def changed_rows(path: Path, columns, base: Path = None, ident=lambda r: r["key"]) -> list:
+    """Rows of an old-style CSV; with `base` (the same file as it was where the branch started), only
+    the rows added or changed since, so a rebased branch does not undo what main changed meanwhile."""
+    rows = read_csv(path, columns)
+    if base is None:
+        return rows
+    before = {ident(r): r for r in read_csv(base, columns)}
+    return [r for r in rows if before.get(ident(r)) != r]
+
+
 def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
-               odf_dir: Path = ODF_DIR, cfg_dir: Path = CFG_DIR) -> int:
+               odf_dir: Path = ODF_DIR, cfg_dir: Path = CFG_DIR, bases: dict = None) -> int:
     """Write the rows of old-style `odf_support.csv` / `odf_manual.csv` / `cfg_support.csv` files into
-    the per-key files, replacing the section each row covers. Other keys are left alone."""
+    the per-key files, replacing the section each row covers. Other keys are left alone. `bases`
+    ({"support"|"manual"|"cfg": path}) limits each file to the rows changed since that base."""
+    bases = bases or {}
     existing = {}
     if odf_dir.exists():
         for path in odf_dir.glob("*.toml"):
@@ -401,14 +414,14 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
             existing[norm_key(d["key"])] = d
     changed = set()
     if manual:
-        for r in read_csv(manual, ("key", "engine", "kind", "purpose")):
+        for r in changed_rows(manual, ("key", "engine", "kind", "purpose"), bases.get("manual")):
             nk = norm_key(r["key"])
             d = existing.setdefault(nk, {})
             d["key"] = r["key"]  # the manual's spelling wins
             d["manual"] = {f: r[f] for f in MANUAL_FIELDS}
             changed.add(nk)
     if support:
-        for r in read_csv(support, ("key", "status", "note")):
+        for r in changed_rows(support, ("key", "status", "note"), bases.get("support")):
             nk = norm_key(r["key"])
             if nk != r["key"].lower():
                 raise DataError(f"{support}: key {r['key']!r} is not normalised ({nk})")
@@ -424,7 +437,8 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
         (odf_dir / file_name(nk)).write_text(key_text(entry), encoding="utf-8")
     n = len(changed)
     if cfg:
-        for r in read_csv(cfg, ("file", "entry", "status", "note")):
+        for r in changed_rows(cfg, ("file", "entry", "status", "note"), bases.get("cfg"),
+                              ident=lambda r: (r["file"], r["entry"])):
             sup = check_support({f: r.get(f, "") for f in SUPPORT_FIELDS}, f"{cfg}: {r['entry']}")
             path = cfg_path(r["file"], r["entry"], cfg_dir)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -462,9 +476,11 @@ def main():
     p = sub.add_parser("render", help="write odf_keys.csv, odf_keys.md and progress.md")
     p.add_argument("--out", default=str(GENERATED))
     p = sub.add_parser("import", help="write key files from old-style CSV rows")
-    p.add_argument("--support")
-    p.add_argument("--manual")
-    p.add_argument("--cfg")
+    p.add_argument("--support", help="an odf_support.csv")
+    p.add_argument("--manual", help="an odf_manual.csv")
+    p.add_argument("--cfg", help="a cfg_support.csv")
+    for f in ("support", "manual", "cfg"):
+        p.add_argument(f"--{f}-base", help=f"the --{f} file where the branch started: import only rows changed since")
     a = ap.parse_args()
     try:
         if a.cmd == "check":
@@ -479,7 +495,9 @@ def main():
             print(f"wrote {a.out}/odf_keys.csv, odf_keys.md, progress.md ({len(rows)} keys)")
         elif a.cmd == "import":
             n = import_csv(Path(a.support) if a.support else None, Path(a.manual) if a.manual else None,
-                           Path(a.cfg) if a.cfg else None)
+                           Path(a.cfg) if a.cfg else None,
+                           bases={f: Path(getattr(a, f + "_base")) for f in ("support", "manual", "cfg")
+                                  if getattr(a, f + "_base")})
             print(f"wrote {n} files")
     except DataError as e:
         sys.exit(str(e))
