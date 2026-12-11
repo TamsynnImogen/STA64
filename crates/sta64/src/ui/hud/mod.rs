@@ -1419,8 +1419,8 @@ fn target_order(
     Some((orders, ids))
 }
 
-/// A yard the HUD may name in `Order::Decommission`: a live, finished station of the player's own whose ODF
-/// says `decommissionFacility = 1` (the sim's gate, SIM-45, read from the view).
+/// A yard the HUD may name in `Order::Decommission`: a live, finished station of the player's own that
+/// takes decommissioned ships (`decommissionFacility` as the loader resolves it per profile; the sim's gate, SIM-45, read from the view).
 fn decommission_yard(feed: &HudFeed, id: EntityId) -> bool {
     let (Some(db), Some(y)) = (feed.content.as_deref(), feed.view.unit(id)) else { return false };
     !y.flags.contains(UnitFlags::DYING)

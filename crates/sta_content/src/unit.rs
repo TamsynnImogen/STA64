@@ -467,8 +467,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
-    d.repair.decommission_facility = r.flag("decommissionFacility");
-    let fraction = |r: &mut Reader, key: &str| odf.raw(key).map(|_| r.fixed(key).max(Fixed::ZERO).min(Fixed::from_int(1_000)));
+    d.repair.decommission_facility = decommission_facility(profile, &d.class.0, r.flag("decommissionFacility"));
+    // A negative fraction is the engine's "unset": the yard's race fraction applies
+    // (stock Armada II yard loader, root -1; read from the executable, static).
+    let fraction = |r: &mut Reader, key: &str| odf.raw(key).and_then(|_| match r.num(key) {
+        Some(v) if v < 0.0 => None,
+        v => Some(Fixed::from_f64(v.unwrap_or(0.0)).min(Fixed::from_int(1_000))),
+    });
     d.attack_modes_off = r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
@@ -526,7 +531,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.build.cost = cost;
     d.build.ticks = r.ticks("buildTime");
     d.build.officers = r.fixed("officerCost");
-    for (_, raw) in numbered(odf, "builditem") {
+    let item_limit = build_item_limit(profile);
+    for (_, raw) in numbered(odf, "builditem").into_iter().filter(|(index, _)| item_limit.is_none_or(|limit| *index < limit)) {
         let item = raw.trim().trim_matches('"').trim();
         // `NULL` leaves a gap in the button grid; it is not a reference.
         if !item.is_empty() && !item.eq_ignore_ascii_case("null") {
@@ -634,6 +640,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         });
     }
     d.stats = stats(odf, &file, warnings);
+    if !reads_push_build_items(profile, &d.class.0) {
+        d.stats.push_build_items.clear();
+    }
     // `defaultSpecialWeaponAutonomy`: only the Evolution and Roots hooks read it; Armada I,
     // stock Armada II and the 3.x hook do not (read from the executable, static).
     if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
@@ -651,6 +660,46 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.movement = movement(phys, &file, warnings);
     }
     d
+}
+
+/// `buildItem#` entries Armada I's producer loader reads (read from the executable, static).
+const A1_BUILD_ITEMS: u32 = 11;
+/// `buildItem#` entries stock Armada II's producer loader reads (read from the executable, static).
+const A2_BUILD_ITEMS: u32 = 14;
+/// `buildItem#` entries the Fleet Operations hooks (3.x, Evolution, Roots) read
+/// (read from the hook, static).
+const FO_HOOK_BUILD_ITEMS: u32 = 57;
+
+/// How many `buildItem#` indexes (from 0) the profile's engine reads; later ones are
+/// ignored. Native reads any.
+fn build_item_limit(profile: crate::Profile) -> Option<u32> {
+    match profile {
+        crate::Profile::Sta1Classic => Some(A1_BUILD_ITEMS),
+        crate::Profile::Sta2Classic => Some(A2_BUILD_ITEMS),
+        crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => Some(FO_HOOK_BUILD_ITEMS),
+        crate::Profile::Native => None,
+    }
+}
+
+/// `decommissionFacility`. The Armada II family's yard loader defaults it on for the
+/// shipyard class, and the starbase class turns it off whatever the ODF says; Armada I
+/// has no such key (read from the executable, static). Native reads the authored flag only.
+fn decommission_facility(profile: crate::Profile, class: &str, authored: Option<bool>) -> Option<bool> {
+    match profile {
+        crate::Profile::Sta1Classic => None,
+        crate::Profile::Native => authored,
+        _ if class == "starbase" => Some(false),
+        _ if class == "shipyard" => Some(authored.unwrap_or(true)),
+        _ => authored,
+    }
+}
+
+/// `pushBuildItem#`: only the Fleet Operations hooks read it, for the shipyard, starbase
+/// and research station classes (read from the hook, static); Armada I and stock
+/// Armada II have no such key. Native follows the hooks.
+fn reads_push_build_items(profile: crate::Profile, class: &str) -> bool {
+    matches!(profile, crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native)
+        && matches!(class, "shipyard" | "starbase" | "research")
 }
 
 /// SIM-75: the effect keys of a `nebula_obj` (names and defaults read from the
@@ -1153,5 +1202,69 @@ maxRotationSpeed = 0.5
         assert_eq!(b.sets[1].too_slow_to_turn, n(9.0));
         assert_eq!((b.max_rotation_speed, b.rotation_acceleration, b.rotation_stiffness), (n(0.25), n(2.0), n(1.0)));
         assert_eq!(w.iter().filter(|w| w.message.contains("Borg physics key")).count(), 6, "{w:?}");
+    }
+
+    fn read_in(profile: crate::Profile, text: &str) -> UnitDef {
+        unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new())
+    }
+
+    #[test]
+    fn decommission_default_follows_each_engines_yard_classes() {
+        use crate::Profile::*;
+        let yard = "classLabel = \"shipyard\"\n";
+        let off_yard = "classLabel = \"shipyard\"\ndecommissionFacility = 0\n";
+        let base = "classLabel = \"starbase\"\ndecommissionFacility = 1\n";
+        let other = "classLabel = \"research\"\ndecommissionFacility = 1\n";
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            assert_eq!(read_in(profile, yard).repair.decommission_facility, Some(true), "{profile:?}: a yard without the key takes ships");
+            assert_eq!(read_in(profile, off_yard).repair.decommission_facility, Some(false), "{profile:?}");
+            assert_eq!(read_in(profile, base).repair.decommission_facility, Some(false), "{profile:?}: the starbase class turns it off");
+            assert_eq!(read_in(profile, other).repair.decommission_facility, Some(true), "{profile:?}: other classes read the key");
+        }
+        assert_eq!(read_in(Sta1Classic, yard).repair.decommission_facility, None, "Armada I has no decommission yards");
+        assert_eq!(read_in(Sta1Classic, base).repair.decommission_facility, None);
+        assert_eq!(read_in(Native, yard).repair.decommission_facility, None, "Native reads the authored flag only");
+        assert_eq!(read_in(Native, base).repair.decommission_facility, Some(true));
+    }
+
+    #[test]
+    fn negative_recycling_fraction_falls_back_to_the_race() {
+        let d = read_in(crate::Profile::Sta2Classic, "classLabel = \"shipyard\"\ndilithiumRecyclingFraction = -0.5\nmetalRecyclingFraction = 0.25\n");
+        assert_eq!(d.repair.dilithium_recycling, None, "negative means unset");
+        assert_eq!(d.repair.metal_recycling, Some(Fixed::from_f64(0.25)));
+        let zero = read_in(crate::Profile::Sta2Classic, "classLabel = \"shipyard\"\ndilithiumRecyclingFraction = 0\n");
+        assert_eq!(zero.repair.dilithium_recycling, Some(Fixed::ZERO), "zero is a real fraction");
+    }
+
+    #[test]
+    fn build_items_past_the_engines_limit_are_ignored() {
+        use crate::Profile::*;
+        let text: String = std::iter::once("classLabel = \"shipyard\"\n".to_owned())
+            .chain((0..60).map(|i| format!("buildItem{i} = \"widget{i}\"\n")))
+            .collect();
+        let count = |profile| read_in(profile, &text).build.list.len();
+        assert_eq!(count(Sta1Classic), A1_BUILD_ITEMS as usize);
+        assert_eq!(count(Sta2Classic), A2_BUILD_ITEMS as usize);
+        for profile in [Fo3, FleetOps4, Fo4] {
+            assert_eq!(count(profile), FO_HOOK_BUILD_ITEMS as usize, "{profile:?}");
+        }
+        assert_eq!(count(Native), 60, "Native reads every item");
+        let last = read_in(Sta2Classic, &text).build.list.last().cloned();
+        assert_eq!(last, Some(DefRef::new(format!("widget{}", A2_BUILD_ITEMS - 1))), "the first items are kept");
+    }
+
+    #[test]
+    fn push_build_items_only_where_a_fleet_operations_hook_reads_them() {
+        use crate::Profile::*;
+        let with = |class: &str| format!("classLabel = \"{class}\"\npushBuildItem0 = \"gizmo\"\n");
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            for class in ["shipyard", "starbase", "research"] {
+                assert_eq!(read_in(profile, &with(class)).stats.push_build_items, vec!["gizmo".to_owned()], "{profile:?} {class}");
+            }
+            assert!(read_in(profile, &with("buildyard")).stats.push_build_items.is_empty(), "{profile:?}: other producers do not push");
+        }
+        for profile in [Sta1Classic, Sta2Classic] {
+            assert!(read_in(profile, &with("shipyard")).stats.push_build_items.is_empty(), "{profile:?} has no such key");
+        }
     }
 }

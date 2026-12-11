@@ -13,6 +13,7 @@ sources:
   - crates/sta64/src/render/fx/stock_explosions.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
+  - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/profile.rs
@@ -363,6 +364,34 @@ to the one it wants, at any speed.
 
 STA64 does not have the hover control yet: hover craft fly the smooth model and
 STA64 warns at load. The Armada I and native profiles do not read `physics`.
+
+### Yards, build lists and recycling per game
+
+```ini
+// mymod_drydock.odf
+classLabel = "shipyard"
+buildItem0 = "mymod_cutter"
+buildItem1 = "mymod_tender"
+pushBuildItem0 = "mymod_tender"
+metalRecyclingFraction = 0.5
+```
+
+- **Decommissioning.** In the Armada II family (stock and Fleet Operations) a
+  `shipyard` takes decommissioned ships unless it sets
+  `decommissionFacility = 0`; a `starbase` never does, whatever it sets. Other
+  station classes take them only with `decommissionFacility = 1`. Armada I has
+  no decommission yards. The native profile reads the key as written (off when
+  absent).
+- **Recycling fractions.** `dilithiumRecyclingFraction` and
+  `metalRecyclingFraction` set what a yard pays back; absent or negative, the
+  yard's race fraction applies.
+- **Build lists.** Each game's engine reads a fixed number of `buildItem#`
+  entries, counted from `buildItem0`: Armada I fewer than stock Armada II, the
+  Fleet Operations hooks many more. Entries past that number are ignored in that
+  profile; the native profile reads them all.
+- **Pushed items.** `pushBuildItem0` to `pushBuildItem9` queue units when the
+  building finishes. Only the Fleet Operations profiles (and native) read them,
+  and only on `shipyard`, `starbase` and `research` classes.
 
 ## Reference
 

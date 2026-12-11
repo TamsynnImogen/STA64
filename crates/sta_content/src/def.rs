@@ -291,9 +291,11 @@ pub struct RepairDef {
     pub allied_upgrade: Option<String>,
     /// SIM-45: `recyclesInPlace` (a unit decommissioned where it stands).
     pub recycles_in_place: Option<bool>,
-    /// SIM-45: `decommissionFacility` (a yard that takes decommissioned ships).
+    /// SIM-45: `decommissionFacility` (a yard that takes decommissioned ships), resolved
+    /// per profile by the loader (the engine's class defaults included).
     pub decommission_facility: Option<bool>,
-    /// SIM-45: a yard's `dilithiumRecyclingFraction` / `metalRecyclingFraction` (else the race's).
+    /// SIM-45: a yard's `dilithiumRecyclingFraction` / `metalRecyclingFraction` (else, or when
+    /// negative, the race's).
     pub dilithium_recycling: Option<Fixed>,
     pub metal_recycling: Option<Fixed>,
     /// SIM-45 (FO/Roots): `recycleDilithium`, `recycleLatinum`, `recycleMetal`,
@@ -1045,6 +1047,8 @@ pub struct UnitStatsDef {
     pub add_to_planner: Option<bool>,
     /// `pushBuildItem0..9`: the final-build queue entries in slot order, as class
     /// stems (gaps and `null` skipped, repeats kept); read by `sta_sim::production`.
+    /// Empty where the profile does not read the key (Fleet Operations hooks and Native,
+    /// shipyard, starbase and research classes only).
     pub push_build_items: Vec<String>,
     /// `shipIsBuiltByEvolution` (Armada II).
     pub built_by_evolution: Option<bool>,

@@ -7,7 +7,9 @@
 //!   flight to it (D: installed Roots `Engine_Changelog.txt:64`; exact pulse timing ours).
 //! - *Where (S, D).* A station, or a craft with `recyclesInPlace = 1`, is recycled where it
 //!   stands. Any other craft goes to the named yard when it is one of its owner's live,
-//!   finished yards with `decommissionFacility = 1`, else to the best such yard: the highest
+//!   finished yards that take decommissioned ships (`decommissionFacility`, resolved per profile
+//!   at load: on by default for the Armada II family's shipyard class, off for its starbase
+//!   class, none in Armada I), else to the best such yard: the highest
 //!   `dilithium fraction x dilithium cost + metal fraction x metal cost - 0.1 x distance`. No yard,
 //!   no order for that craft.
 //! - *At the yard (S; queue ours).* The craft flies until it is [`DOCK_GAP`] off the yard's
