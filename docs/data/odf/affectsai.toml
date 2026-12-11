@@ -3,7 +3,7 @@ key = "affectsAI"
 [manual]
 engine = "FO"
 kind = "bool"
-purpose = "If 0 the cap does not limit AI players"
+purpose = "If 0 the cap does not limit AI players (guide wording looks inverted: the Dominion War hook refuses AI players when off)"
 
 [support]
 status = "yes"
