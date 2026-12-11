@@ -237,7 +237,6 @@ impl Default for SeatRaceRule {
 /// Armada II profile derives the exemption from it.
 const LATINUM_FREE_RACE: &str = "borg";
 
-/// Every race of an install.
 /// The race keys that allow resource gifts, by gift slot (the four stock slots, then crew), with the
 /// value a race without the key gets. The Dominion War hook (Fo3) reads its own spellings for the
 /// second and fourth slot and leaves the first off by default; the Evolution and Roots hooks read the
@@ -250,6 +249,7 @@ fn gift_keys(profile: Profile) -> [(&'static str, bool); 5] {
     }
 }
 
+/// Every race of an install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Races {
     races: Vec<RaceDef>,
