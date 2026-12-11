@@ -1561,7 +1561,7 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] AI cloaking (sta_ai): the `RTS_CFG.h` cloak percents by difficulty and the minimum move distance, follower and spotter cloaking, Roots AI changes.
 - [ ] Bench: whether an Armada II ship fires regular weapons while engaging or disengaging; shield value after decloak against `shieldDelay` (Armada I too); FO cloak class shield restore with `decloakShieldDelay = 0`.
 
-### Planets, nebulae, asteroids, starfield (#1788, read from the executable, static)
+### Planets, nebulae, asteroids, starfield (#PRNUM, read from the executable, static)
 
 ### Planets, nebulae, asteroids, starfield (#1725, read from the executable, static)
 - [ ] R1 Starfield (render): three layers with their own `ART_CFG.h` size and distance rows; the per-detail-level MIN/MAX/SCALE count rule (`floor(count x factor + 0.5)` per entry); a world-fixed random shell at the map centre (parallax) with the star far clip; `.scale` checked against that sizing; `TILE_GAIN` dropped or marked Remaster. Armada I: one representation per layer, no scale (its counts already come from `ART_CFG.h`).
