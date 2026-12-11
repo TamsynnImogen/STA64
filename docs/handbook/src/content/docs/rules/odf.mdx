@@ -179,6 +179,7 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Latinum cargo** (Armada II family freighters). While a freighter carries
   latinum its speed is capped at
   `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.
+  The cap bounds warp too, so a laden freighter below `1` cannot warp.
   When it is destroyed with latinum aboard, it explodes with its
   `selfDestruct` explosion over a radius of `load x explosionUnitsPerLatinum`.
   Set the fraction to `1` and the explosion factor to `0` to turn both off.
@@ -186,8 +187,8 @@ Each profile reads the freighter and economy keys its original game reads:
   `<resource>ConversionRate` above zero banks each unloaded amount of that
   resource as `amount x rate` biomatter. Without the key, or at `0`, the station
   banks the resource unchanged.
-- **Destroyed-unit cost** (Fleet Operations builds). When a unit is destroyed,
-  its owner loses `destroyed<Resource>Cost` of each resource and
+- **Destroyed-unit cost** (Fleet Operations builds). When a unit takes lethal
+  damage, its owner loses `destroyed<Resource>Cost` of each resource and
   `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
   zero.
 - **Back to work** (Fleet Operations Roots). The Roots engine tests

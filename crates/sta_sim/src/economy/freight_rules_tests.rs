@@ -10,8 +10,15 @@ use sta_content::{DestroyedCost, LatinumFreighter, Profile, SelfDestructBlast, U
 
 /// The fake content under `profile`, each unit passed through `edit`.
 fn db(profile: Profile, edit: impl Fn(&mut UnitDef)) -> ContentDb {
+    db_dying(profile, false, edit)
+}
+
+/// [`db`] with the `dying_phase` switch as given.
+fn db_dying(profile: Profile, dying: bool, edit: impl Fn(&mut UnitDef)) -> ContentDb {
     let base = sta_content::fake::db();
-    let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+    let mut features = base.features().clone();
+    features.dying_phase = dying;
+    let mut builder = ContentDb::builder().profile(profile).features(features);
     for weapon in base.weapons() {
         builder = builder.weapon(weapon.clone());
     }
@@ -67,6 +74,9 @@ fn a_freighter_carrying_latinum_is_slowed_by_its_load() {
     let got = caps(&sim);
     assert_eq!(got.len(), 1);
     assert!(near(got[0].1.0, max * Fixed::from_f64(0.8)), "{got:?}");
+    // The cap bounds warp too: a laden freighter cannot enter warp, and one in warp drops out.
+    assert!(got[0].1.1 <= got[0].1.0);
+    assert!(!crate::movement::approach::ceiling_allows_warp(sim.unit(miner).unwrap().stats.max_speed, Some(got[0].1)));
     // Other cargo is not.
     load(&mut sim, miner, DILITHIUM, 50);
     assert!(caps(&sim).is_empty());
@@ -229,4 +239,45 @@ fn a_roots_marker_freighter_goes_back_to_mining_when_stopped() {
     assert!(!stop_then_mining(Profile::FleetOps4, false));
     assert!(!stop_then_mining(Profile::Fo3, false));
     assert!(!stop_then_mining(Profile::Fo4, true));
+}
+
+#[test]
+fn a_destroyed_unit_with_a_dying_phase_pays_at_lethal_damage_once() {
+    let mut sim = game_with_content(db_dying(Profile::Fo3, true, |u| {
+        if u.odf == "fx_miner" {
+            u.destroyed_cost = Some(DestroyedCost { resources: [Fixed::from_int(30), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO });
+        }
+    }));
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    sim.economy.set_stock(owner, [Fixed::from_int(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    let lethal = Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Damage(miner, Fixed::from_int(100_000))) };
+    sim.step(&[lethal]);
+    // Hull 0: the dying phase started and the cost is paid now, with the unit still there.
+    assert!(sim.unit(miner).is_some_and(|u| u.flags.contains(crate::view::UnitFlags::DYING)));
+    assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(70));
+    for _ in 0..600 {
+        sim.step(&[]);
+    }
+    // Its removal at the end of the phase does not charge again.
+    assert!(sim.unit(miner).is_none());
+    assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(70));
+}
+
+#[test]
+fn a_roots_marker_freighter_with_no_node_stops() {
+    let mut sim = game_with_content(db(Profile::Fo4, |u| {
+        if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
+        }
+    }));
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    let to = v(2000, 0);
+    sim.step(&[Command { player: owner, seq: 1, kind: CommandKind::Order(Order::Move { units: vec![miner], to, queue: false, mode: None }) }]);
+    assert!(sim.unit(miner).unwrap().target.is_some());
+    let out = sim.step(&[Command { player: owner, seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![miner] }) }]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert!(!sim.economy.is_mining(miner));
+    assert!(sim.unit(miner).unwrap().target.is_none(), "it stops");
 }

@@ -927,6 +927,8 @@ impl Sim {
 
     /// Counts the tick and hands out its view and events.
     fn end_tick(&mut self) -> TickOutput {
+        // Fleet Operations `destroyed*Cost` of the units whose dying phase started this tick.
+        self.charge_costs_of_dying();
         self.check_armada_one_victory();
         self.tick += 1;
         if !self.script_paused {

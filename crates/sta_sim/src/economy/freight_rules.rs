@@ -3,13 +3,14 @@
 //!
 //! - Armada II family: a freighter carrying latinum has its speed capped at
 //!   `(1 + (speedFractionCarryingLatinum - 1) x load / capacity)` times its speed, applied only
-//!   when that cap is not negative and lower than the current one; dying with latinum aboard it
-//!   explodes with its self-destruct explosion over a radius of `load x explosionUnitsPerLatinum`
-//!   (`Sim::despawn_as`).
+//!   when that cap is not negative and lower than the current one; the cap bounds warp too.
+//!   Dying with latinum aboard, it explodes with its self-destruct explosion over a radius of
+//!   `load x explosionUnitsPerLatinum` (`Sim::despawn_as`).
 //! - Armada II family: a station's `<slot>ConversionRate` above zero banks an unloaded amount of
 //!   that slot as `amount x rate` biomatter (the unloading step in `economy`).
 //! - Fleet Operations: a destroyed unit costs its owner `destroyed<slot>Cost` of each resource and
-//!   `destroyedCrewCost` crew (negative values refund); a pool never goes below zero.
+//!   `destroyedCrewCost` crew at lethal damage (negative values refund); a pool never goes below
+//!   zero.
 //! - Fleet Operations Roots: a human player's stop order on a freighter whose
 //!   `explosionUnitsPerLatinum` holds the engine's marker value sends it back to mining.
 
@@ -28,8 +29,9 @@ impl Economy {
     }
 
     /// Speed caps of the freighters carrying latinum, `(craft, (impulse, warp))` ascending, merged
-    /// into `caps` (the nebula caps, ascending): each keeps the lower of the two. Only the impulse
-    /// cap is the engine's; warp is scaled by the same factor, STA64's interim rule (not measured).
+    /// into `caps` (the nebula caps, ascending): each keeps the lower of the two. The engine lowers
+    /// the craft's one speed cap, which bounds warp too, so a laden freighter whose fraction is
+    /// under one cannot enter warp and drops out of it (read from the executable, static).
     pub(crate) fn merge_latinum_speed_caps(&self, db: &ContentDb, units: &Entities, caps: &mut Vec<(EntityId, (Fixed, Fixed))>) {
         for (id, _) in self.miners.iter() {
             let Some(rule) = units.get(id).and_then(|u| db.unit(u.def)).and_then(|d| d.latinum_freighter) else { continue };
@@ -48,7 +50,7 @@ impl Economy {
             if cap < Fixed::ZERO || cap >= impulse {
                 continue;
             }
-            let row = (cap, warp.min(factor * u.stats.warp_speed));
+            let row = (cap, warp.min(cap));
             match i {
                 Ok(i) => caps[i].1 = row,
                 Err(i) => caps.insert(i, (id, row)),
@@ -98,7 +100,7 @@ impl crate::Sim {
     /// Fleet Operations Roots: the freighters among `ids` that a stop order sends back to mining
     /// instead (a craft of a seat no computer player runs, whose data carries the marker; read
     /// from the Roots executable, static). They are ordered to mine their nearest node and taken
-    /// out of `ids`.
+    /// out of `ids`; one with no node to mine stays in them and stops.
     pub(crate) fn resume_mining_on_stop(&mut self, ids: &mut Vec<EntityId>) {
         let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
         let resume: Vec<(EntityId, PlayerId)> = ids.iter().filter_map(|&id| {
@@ -106,8 +108,10 @@ impl crate::Sim {
             db.unit(u.def)?.latinum_freighter.filter(|l| l.stop_resumes_mining).map(|_| (id, u.owner))
         }).collect();
         for (id, owner) in resume {
-            ids.retain(|&other| other != id);
-            self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE);
+            // One with no node to mine stops as usual.
+            if !self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE).is_empty() {
+                ids.retain(|&other| other != id);
+            }
         }
     }
 }
