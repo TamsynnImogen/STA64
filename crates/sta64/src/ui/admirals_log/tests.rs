@@ -277,3 +277,17 @@ fn the_ratio_has_two_decimals_or_zero() {
     let none = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
     assert!(none.rows(Tab::Military, PlayerId(0))[0].1.contains("ratio 0.00"));
 }
+
+#[test]
+fn races_given_without_a_replay_select_the_biomatter_path() {
+    // A networked match keeps no replay: its seats' races come from the setup instead.
+    let db = fixture();
+    let before = WorldView { players: vec![seat(0, false), seat(1, false)], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    report.build(&mut BTreeMap::new());
+    assert_ne!(report.rows(Tab::Economy, PlayerId(0))[0].1, "-");
+    report.set_races(&[(PlayerId(0), "species8472".into()), (PlayerId(1), "fx".into())]);
+    report.build(&mut BTreeMap::new());
+    assert_eq!(report.rows(Tab::Economy, PlayerId(0))[0].1, "-");
+    assert_ne!(report.rows(Tab::Economy, PlayerId(1))[0].1, "-");
+}

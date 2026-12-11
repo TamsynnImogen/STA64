@@ -136,6 +136,13 @@ impl Report {
         report
     }
 
+    /// The seats' races when no replay names them.
+    pub(super) fn set_races(&mut self, races: &[(PlayerId, String)]) {
+        for (id, race) in races {
+            if let Some(seat) = self.players.get_mut(id) { seat.race.clone_from(race); }
+        }
+    }
+
     fn name_def(&mut self, db: &ContentDb, key: ContentKey) {
         self.names.entry(key).or_insert_with(|| db.unit(key).and_then(|d| d.raw.str("unitName"))
             .filter(|s| !s.trim().is_empty()).or_else(|| db.name(key)).unwrap_or("Unit").to_owned());

@@ -86,6 +86,7 @@ fn start(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     mounted: Option<Res<crate::viewer::Mounted>>,
+    net: Option<Res<crate::game::net_match::NetGame>>,
     editing: Option<Res<crate::editor::Editing>>,
     authoring: Option<Res<crate::editor::AuthoringRun>>,
 ) {
@@ -102,7 +103,12 @@ fn start(
     let cfg = mounted.and_then(|v| sta_content::layered::cfg_h(&v.0, RULES_CONFIG));
     let replay = link.replay();
     let title = replay.map_or_else(|| "Match".to_owned(), |r| r.map.name.clone());
-    log.current = Some(Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref()));
+    let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
+    if replay.is_none() && let Some(net) = net {
+        // A networked link keeps no replay; the seats' races come from the match setup.
+        report.set_races(&net.read(|n| n.races.clone()));
+    }
+    log.current = Some(report);
 }
 
 /// Whether the match that ends now opens no log: a tutorial, or a game left to load another (the

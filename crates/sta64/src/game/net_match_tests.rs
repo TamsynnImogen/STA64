@@ -399,6 +399,20 @@ fn two_clients_play_three_thousand_ticks_in_step_with_scripted_orders() {
 }
 
 #[test]
+fn a_networked_link_has_no_replay_and_carries_the_seats_races_from_the_setup() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("races"));
+    let apps = launch(&r, 1, 0, &[], &opts(&dir));
+    for a in &apps {
+        assert!(a.world().resource::<SimLink>().replay().is_none());
+        let setup = &a.world().resource::<ActiveMatch>().setup;
+        let want: Vec<_> = setup.players.iter().map(|p| (p.id, p.race.clone())).collect();
+        assert!(!want.is_empty() && want.iter().all(|(_, race)| !race.is_empty()));
+        assert_eq!(game(a).read(|s| s.races.clone()), want);
+    }
+}
+
+#[test]
 fn three_clients_play_in_step() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("three"));
