@@ -314,8 +314,9 @@ impl Sim {
     }
 
     /// Fleet Operations `destroyed*Cost`: the owner pays when its craft or station is destroyed
-    /// (the hooks' destroy routine, static). Whether a capture or a decommission pays is not
-    /// established; neither does here.
+    /// (the hooks' destroy routine, static). Interim (not measured): charged here, when the unit
+    /// leaves the world, not at lethal damage as the hooks do. Whether a capture, a decommission
+    /// or a scripted removal pays is not established; none does here.
     fn charge_destroyed_cost(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
         let Some(u) = self.units.get(id).filter(|u| {
