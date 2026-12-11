@@ -13,6 +13,16 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
+## PR #1718: info bar special energy text follows FO's display mode
+
+Evidence grade for every row: read from the executable and the Fleet
+Operations hooks, static.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `specialEnergyDisplayMode` = 1 | Fo3, FleetOps4, Fo4 | info bar special energy shown as a percentage | `now / max`, rounded half to even | the FO hooks' info-bar text rule |
+| `specialEnergyDisplayMode` = 2 | Fo3, FleetOps4, Fo4 | percentage | ready text / empty text / seconds until full | the FO hooks' info-bar text rule |
+
 ## PR #1717: smooth flight, at-rest turn fractions and Fleet Operations braking
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the
