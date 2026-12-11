@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #TBD: HUD officer text keys, hover-bar percent sign and trade label follow each game
+## PR #1745: HUD officer text keys, hover-bar percent sign and trade label follow each game
 
 Evidence grade for every row: read from the executable, static (Armada I, stock Armada II; the Fleet
 Operations engines and hooks leave the routines unchanged, except where a row says otherwise). The
