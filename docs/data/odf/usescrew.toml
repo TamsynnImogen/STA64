@@ -1,0 +1,6 @@
+key = "usesCrew"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "If false the faction ignores crew costs and hides them in tooltips"

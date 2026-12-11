@@ -1,0 +1,6 @@
+key = "fallDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the ordnance remains visible after the stay time ends"

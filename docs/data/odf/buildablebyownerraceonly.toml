@@ -1,0 +1,6 @@
+key = "buildableByOwnerRaceOnly"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Restricts building to the owning faction and hides build buttons otherwise (removed in 3.2.6)"

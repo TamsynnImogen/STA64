@@ -1,0 +1,6 @@
+key = "ship#ClassData"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: area of the first class data row (N=1)"

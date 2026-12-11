@@ -1,0 +1,10 @@
+key = "transportToEnemyOnHard"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether AI uses transport actions on enemy objects on hard difficulty"
+
+[support]
+status = "parsed"
+note = "Read into the race's boarding rules; nothing uses it yet."

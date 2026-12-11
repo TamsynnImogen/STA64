@@ -1,0 +1,9 @@
+key = "velocWhenCoeffHalf"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: speed at which in-place turn coefficient falls to half"
+
+[support]
+status = "yes"

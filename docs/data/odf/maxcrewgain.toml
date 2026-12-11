@@ -1,0 +1,9 @@
+key = "maxCrewGain"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Crew cap increase from this object"
+
+[support]
+status = "yes"

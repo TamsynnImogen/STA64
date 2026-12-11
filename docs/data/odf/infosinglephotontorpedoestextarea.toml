@@ -1,0 +1,9 @@
+key = "infoSinglePhotonTorpedoesTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h of the selected-panel photon torpedo row"
+
+[support]
+status = "yes"

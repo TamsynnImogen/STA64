@@ -1,0 +1,10 @@
+key = "turret#"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Turret object ODF basename mounted at index # (0..64)"
+
+[support]
+status = "partial"
+note = "Mounts are placed; only their presence is checked."

@@ -1,0 +1,9 @@
+key = "fusingMetalCost"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Metal charged when fusion succeeds"
+
+[support]
+status = "yes"

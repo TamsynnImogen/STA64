@@ -1,0 +1,6 @@
+key = "systemicon_default"
+
+[manual]
+engine = "FO"
+kind = "sprite"
+purpose = "Default icon used when no explicit system icon is defined"

@@ -1,0 +1,6 @@
+key = "topEdgeModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "How far inward the upper and lower wave edges start; 0 flat, 1 fully separate rings"

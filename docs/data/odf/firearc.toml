@@ -1,0 +1,9 @@
+key = "fireArc"
+
+[manual]
+engine = "A2;EXT"
+kind = "float"
+purpose = "Firing arc in radians around the hardpoint facing; 0 means full circle"
+
+[support]
+status = "yes"

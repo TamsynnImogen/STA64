@@ -1,0 +1,9 @@
+key = "disableEnginesTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the target engines subsystem stays disabled"
+
+[support]
+status = "yes"

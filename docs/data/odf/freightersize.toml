@@ -1,0 +1,12 @@
+key = "freighterSize"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "AI-only size weight of a freighter against the per-moon freighter allowance"
+
+[support]
+status = "no"
+note = "Fleet Operations computer-player freighter cap weight; left to the AI package."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

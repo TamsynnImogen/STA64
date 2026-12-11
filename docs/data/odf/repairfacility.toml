@@ -1,0 +1,9 @@
+key = "repairFacility"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the shipyard can repair objects"
+
+[support]
+status = "yes"

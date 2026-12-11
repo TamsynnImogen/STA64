@@ -1,0 +1,6 @@
+key = "breederSeed"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Seed ODF spawned at the Mother when this unit is chosen"

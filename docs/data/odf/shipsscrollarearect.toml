@@ -1,0 +1,6 @@
+key = "shipsScrollAreaRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Ships tab scrollbar: track area"

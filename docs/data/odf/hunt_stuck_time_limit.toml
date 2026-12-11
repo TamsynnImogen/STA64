@@ -1,0 +1,6 @@
+key = "HUNT_STUCK_TIME_LIMIT"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Seconds a pursuing unit may make no progress before giving up, default 6"

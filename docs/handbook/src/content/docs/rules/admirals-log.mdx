@@ -6,7 +6,7 @@ sources:
   - crates/sta64/src/ui/admirals_log/scoring.rs
   - crates/sta64/src/ui/admirals_log/report.rs
   - crates/sta64/src/ui/admirals_log/mod.rs
-  - docs/data/cfg_support.csv
+  - docs/data/cfg/
 adr:
   - "0004 D9"
 ---
@@ -53,7 +53,7 @@ created times a fixed factor. The total is the winners' bonus, military, economy
 
 The biomatter race's economy total is never reset: it grows from the total of the previous
 log built for the same seat slot (a bug of the original, kept; see
-[BEHAVIOUR_CHANGES](https://github.com/TamsynnImogen/STA64/blob/main/docs/BEHAVIOUR_CHANGES.md)).
+[the behaviour changes of PR 1746](https://github.com/TamsynnImogen/STA64/blob/main/docs/behaviour-changes/admirals-log-scoring.md)).
 
 ## When the log opens
 

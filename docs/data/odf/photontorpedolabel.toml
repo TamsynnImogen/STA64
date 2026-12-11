@@ -1,0 +1,9 @@
+key = "photonTorpedoLabel"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom label for the photon torpedo row (string or localization key)"
+
+[support]
+status = "yes"

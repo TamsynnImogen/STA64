@@ -1,0 +1,9 @@
+key = "wormholeID"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Wormhole ODF the quantum singularity opens"
+
+[support]
+status = "yes"

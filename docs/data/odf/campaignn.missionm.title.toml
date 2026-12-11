@@ -1,0 +1,6 @@
+key = "campaignN.missionM.title"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Displayed mission name"

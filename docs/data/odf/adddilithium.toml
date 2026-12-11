@@ -1,0 +1,9 @@
+key = "addDilithium"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Dilithium granted on use (with optional threshold cap)"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "shieldVerboseTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Verbose tooltip prefix text for selected shield bar"

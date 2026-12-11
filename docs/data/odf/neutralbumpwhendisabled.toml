@@ -1,0 +1,6 @@
+key = "NeutralBumpWhenDisabled"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Keeps DOT3 fast path with flat normal when bump disabled"

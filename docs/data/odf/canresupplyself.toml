@@ -1,0 +1,9 @@
+key = "canResupplySelf"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether a provider may resupply its own stores (default 1)"
+
+[support]
+status = "yes"

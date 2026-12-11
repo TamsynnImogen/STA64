@@ -1,0 +1,9 @@
+key = "craft_max_speed_fraction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of maximum impulse speed allowed inside"
+
+[support]
+status = "yes"

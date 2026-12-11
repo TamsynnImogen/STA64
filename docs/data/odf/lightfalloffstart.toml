@@ -1,0 +1,9 @@
+key = "lightFalloffStart"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Distance where the glow begins to fade"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "timeLineBattlesArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: battles text area of an entry"

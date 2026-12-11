@@ -1,0 +1,9 @@
+key = "workerBeeHardpoints"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Rig hardpoint each worker bee leaves from and returns to"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "ghostAmbient"
+
+[manual]
+engine = "A2"
+kind = "rgb;array"
+purpose = "Ghost (placement preview) object ambient light tint"
+
+[support]
+status = "yes"

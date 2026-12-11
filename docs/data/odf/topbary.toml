@@ -1,0 +1,6 @@
+key = "topBarY"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Ships tab: Y position of the top bar"

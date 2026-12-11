@@ -1,0 +1,11 @@
+key = "officerRes"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Tooltip key for the per-object officer capacity icon"
+
+[support]
+status = "yes"
+note = "The officer word of a cost or requirement text, from the race ODF (default key when absent): Armada I its build cost; Armada II family the requirement text, and the build tooltip's cost glyph from the player's race."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

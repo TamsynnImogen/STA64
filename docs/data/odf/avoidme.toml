@@ -1,0 +1,9 @@
+key = "avoidMe"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If false, other units path straight through the object as if empty"
+
+[support]
+status = "yes"

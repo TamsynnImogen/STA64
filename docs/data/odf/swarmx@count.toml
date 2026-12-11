@@ -1,0 +1,6 @@
+key = "swarmX#Count"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Visual instance count, default 1, max 256"

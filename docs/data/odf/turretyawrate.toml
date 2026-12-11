@@ -1,0 +1,9 @@
+key = "turretYawRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret yaw turn rate (deg/s)"
+
+[support]
+status = "yes"

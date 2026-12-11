@@ -1,0 +1,6 @@
+key = "swarmXScale"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Uniform scale of swarm models"

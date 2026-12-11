@@ -1,0 +1,6 @@
+key = "unlocked"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether a custom campaign or mission can be started; default unlocked"

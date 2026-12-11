@@ -1,0 +1,9 @@
+key = "isResearchedByYard"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Pod is researched by a yard"
+
+[support]
+status = "yes"

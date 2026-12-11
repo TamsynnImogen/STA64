@@ -1,0 +1,6 @@
+key = "infoSingleDirectionalShieldsPortStarboardTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h for the port/starboard numeric fallback row"

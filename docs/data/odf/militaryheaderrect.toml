@@ -1,0 +1,6 @@
+key = "militaryHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: military column header area"

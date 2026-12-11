@@ -1,0 +1,9 @@
+key = "latinumTransferRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Latinum per second moved from a freighter to the station; 0 hides the order"
+
+[support]
+status = "yes"

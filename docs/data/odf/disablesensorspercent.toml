@@ -1,0 +1,9 @@
+key = "disableSensorsPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit disables the target sensors subsystem"
+
+[support]
+status = "yes"

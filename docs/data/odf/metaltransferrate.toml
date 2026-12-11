@@ -1,0 +1,9 @@
+key = "metalTransferRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Metal units per second a freighter can deposit at this station; 0 hides the mine order"
+
+[support]
+status = "yes"

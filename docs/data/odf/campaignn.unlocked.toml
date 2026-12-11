@@ -1,0 +1,6 @@
+key = "campaignN.unlocked"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether the campaign is unlocked; custom ones default to unlocked"

@@ -1,0 +1,9 @@
+key = "maxShuttleCraft"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Capacity of the shuttle craft store (0 or missing disables it)"
+
+[support]
+status = "yes"

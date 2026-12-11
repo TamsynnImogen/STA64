@@ -1,0 +1,9 @@
+key = "boardingDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds between boarding events"
+
+[support]
+status = "yes"

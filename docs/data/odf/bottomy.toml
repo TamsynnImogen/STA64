@@ -1,0 +1,6 @@
+key = "bottomY"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Ships tab: lowest Y that entries may be drawn to"

@@ -1,0 +1,9 @@
+key = "maxLatinum"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Latinum/tritanium carrying capacity"
+
+[support]
+status = "yes"

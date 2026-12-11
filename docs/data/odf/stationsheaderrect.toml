@@ -1,0 +1,6 @@
+key = "stationsHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Military tab: stations column header area"

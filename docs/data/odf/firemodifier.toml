@@ -1,0 +1,9 @@
+key = "fireModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on weapon fire rate for affected objects"
+
+[support]
+status = "yes"

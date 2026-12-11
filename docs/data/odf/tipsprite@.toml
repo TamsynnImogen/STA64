@@ -1,0 +1,6 @@
+key = "tipSprite#"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: horizontal position of the tip image"

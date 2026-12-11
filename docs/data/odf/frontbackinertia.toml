@@ -1,0 +1,10 @@
+key = "frontBackInertia"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: forward/backward inertia; higher overshoots and turns sluggishly"
+
+[support]
+status = "yes"
+note = "Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control."

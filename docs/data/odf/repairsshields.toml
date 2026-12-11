@@ -1,0 +1,9 @@
+key = "repairsShields"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Repair ship also restores shields of damaged vessels"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "maxShields"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Shield hitpoints at construction (planets: cap once a shield upgrade is researched)"
+
+[support]
+status = "yes"

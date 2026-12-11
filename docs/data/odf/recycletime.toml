@@ -1,0 +1,9 @@
+key = "recycleTime"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Seconds needed to decommission the craft"
+
+[support]
+status = "yes"

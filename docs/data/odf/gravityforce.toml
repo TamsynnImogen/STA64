@@ -1,0 +1,9 @@
+key = "gravityForce"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Strength of the pull on units with dead engines"
+
+[support]
+status = "yes"

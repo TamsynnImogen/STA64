@@ -1,0 +1,9 @@
+key = "forceToNeutral"
+
+[manual]
+engine = "A2;EXT"
+kind = "bool"
+purpose = "Place the listed items as team 0, neutral and not capturable"
+
+[support]
+status = "yes"

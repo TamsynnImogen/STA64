@@ -1,0 +1,9 @@
+key = "partySize"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Colonists landed on the planet per pod hit"
+
+[support]
+status = "yes"

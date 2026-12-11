@@ -1,0 +1,9 @@
+key = "damageModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on damage dealt by affected objects"
+
+[support]
+status = "yes"

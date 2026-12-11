@@ -1,0 +1,11 @@
+key = "rays"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Must be present or selecting the owner crashes; the effective value comes from the wave ODF"
+
+[support]
+status = "partial"
+note = "The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "FORMATIONS_RELATIVE_TO_SHIP"
+status = "yes"
+note = "Formation rules."

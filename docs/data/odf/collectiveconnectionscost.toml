@@ -1,0 +1,6 @@
+key = "collectiveconnectionsCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cost in the added collective-connections pool; default 0"

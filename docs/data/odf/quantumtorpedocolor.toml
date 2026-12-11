@@ -1,0 +1,6 @@
+key = "quantumTorpedoColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the quantum torpedo row when healthy"

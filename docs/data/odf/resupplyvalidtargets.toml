@@ -1,0 +1,9 @@
+key = "resupplyValidTargets"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Whitespace separated rules (type:, odf:, !, *) selecting which craft are supplied or reacted to"
+
+[support]
+status = "yes"

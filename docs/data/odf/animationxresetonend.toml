@@ -1,0 +1,6 @@
+key = "animationXresetonend"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Return to start pose when a one-shot clip completes instead of holding the last pose"

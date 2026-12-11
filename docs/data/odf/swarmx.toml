@@ -1,0 +1,6 @@
+key = "swarmX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Model (SOD name) of ambient visual swarm definition X, indices 0-63"

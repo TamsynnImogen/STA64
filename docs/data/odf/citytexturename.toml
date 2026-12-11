@@ -1,0 +1,9 @@
+key = "cityTextureName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "City texture name for planets of this faction; empty for none"
+
+[support]
+status = "yes"

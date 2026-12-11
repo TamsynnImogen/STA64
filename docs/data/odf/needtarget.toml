@@ -1,0 +1,9 @@
+key = "needTarget"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Special weapon requires the player to pick a target after clicking"
+
+[support]
+status = "yes"

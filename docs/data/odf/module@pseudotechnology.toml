@@ -1,0 +1,9 @@
+key = "module#PseudoTechnology"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Older alias of module#TechnologyEntry"
+
+[support]
+status = "yes"

@@ -1,0 +1,12 @@
+key = "boardingCrewSubtract"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "If true, crew used for boarding is taken from the firing owner"
+
+[support]
+status = "yes"
+note = "Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+key = "swarmX#Interaction"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Interaction hardpoint names"

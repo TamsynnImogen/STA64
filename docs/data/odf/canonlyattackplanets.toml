@@ -1,0 +1,9 @@
+key = "canOnlyAttackPlanets"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Restricts regular-weapon attack orders to planets only"
+
+[support]
+status = "yes"

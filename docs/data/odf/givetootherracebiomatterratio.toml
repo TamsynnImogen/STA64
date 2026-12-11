@@ -1,0 +1,6 @@
+key = "giveToOtherRaceBiomatterRatio"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Fraction of biomatter the receiver gets when given by this faction"

@@ -1,0 +1,12 @@
+key = "extraWeaponHardpoints"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Hardpoints that weapons added in play fire from"
+
+[support]
+status = "partial"
+note = "Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

@@ -1,0 +1,9 @@
+key = "transferTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Time over which the colonist transfer completes; shorter beam life sends fewer per shot"
+
+[support]
+status = "yes"

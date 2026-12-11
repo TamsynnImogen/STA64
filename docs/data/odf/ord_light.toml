@@ -1,0 +1,6 @@
+key = "ord_light"
+
+[manual]
+engine = "A2?"
+kind = "string"
+purpose = "Probably only a script/label reference, not a real command"

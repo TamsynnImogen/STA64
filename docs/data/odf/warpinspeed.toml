@@ -1,0 +1,9 @@
+key = "warpInSpeed"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Warp speed of a unit brought in by warpIn; physics max speed ignored while warping"
+
+[support]
+status = "yes"

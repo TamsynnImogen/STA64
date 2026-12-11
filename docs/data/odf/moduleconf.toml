@@ -1,0 +1,9 @@
+key = "moduleConf"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Configuration ODF supplying extra build options in this object's build menu"
+
+[support]
+status = "yes"

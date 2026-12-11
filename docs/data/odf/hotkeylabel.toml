@@ -1,0 +1,9 @@
+key = "hotkeyLabel"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Hotkey label looked up in the input map for this object"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "researchItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Build list entry produced through research-station method"

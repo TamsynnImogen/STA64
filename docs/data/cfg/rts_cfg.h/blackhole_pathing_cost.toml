@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "BLACKHOLE_PATHING_COST"
+status = "yes"
+note = "Path planner terrain cost; an invalid value falls back to impassable."

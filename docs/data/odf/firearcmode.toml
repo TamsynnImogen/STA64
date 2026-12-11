@@ -1,0 +1,9 @@
+key = "fireArcMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Selects extension firing-arc shape such as box"
+
+[support]
+status = "yes"

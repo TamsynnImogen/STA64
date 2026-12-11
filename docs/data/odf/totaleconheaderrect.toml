@@ -1,0 +1,6 @@
+key = "totalEconHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: total column header area"

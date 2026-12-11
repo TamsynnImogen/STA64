@@ -1,0 +1,9 @@
+key = "reflectionRatio"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of incoming eligible shots that get reflected"
+
+[support]
+status = "yes"

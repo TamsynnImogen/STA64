@@ -1,0 +1,6 @@
+key = "swarmX#MinRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Minimum roaming distance"

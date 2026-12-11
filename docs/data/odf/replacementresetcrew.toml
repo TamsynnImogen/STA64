@@ -1,0 +1,9 @@
+key = "replacementResetCrew"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement starts with default crew rather than the original's crew ratio"
+
+[support]
+status = "yes"

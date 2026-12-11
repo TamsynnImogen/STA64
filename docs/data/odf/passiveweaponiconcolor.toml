@@ -1,0 +1,6 @@
+key = "passiveWeaponIconColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Fixed colour for passive utility weapon icons"

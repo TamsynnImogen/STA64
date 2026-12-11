@@ -1,0 +1,6 @@
+key = "directionalShieldDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Ring style: proportional drain or full arcs that change colour"

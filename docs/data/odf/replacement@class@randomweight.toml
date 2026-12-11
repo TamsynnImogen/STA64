@@ -1,0 +1,9 @@
+key = "replacement#Class#RandomWeight"
+
+[manual]
+engine = "FO"
+kind = "int;indexed"
+purpose = "Relative weight for picking this class in a random replacement slot"
+
+[support]
+status = "yes"

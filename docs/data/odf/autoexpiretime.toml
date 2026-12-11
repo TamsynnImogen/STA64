@@ -1,0 +1,9 @@
+key = "autoExpireTime"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Seconds after which the craft vanishes; 0 disables"
+
+[support]
+status = "yes"

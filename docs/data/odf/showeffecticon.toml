@@ -1,0 +1,6 @@
+key = "showEffectIcon"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "If false, hide the effect icon this weapon puts on the target"

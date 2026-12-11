@@ -1,0 +1,9 @@
+key = "timeUntilTakeoff"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds from construction start until bees launch"
+
+[support]
+status = "yes"

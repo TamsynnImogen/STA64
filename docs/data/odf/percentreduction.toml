@@ -1,0 +1,9 @@
+key = "percentReduction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fractional change to hit chance of ordnance aimed at affected craft (affectorType 2)"
+
+[support]
+status = "yes"

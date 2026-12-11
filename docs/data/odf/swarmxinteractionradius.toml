@@ -1,0 +1,6 @@
+key = "swarmXInteractionRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Random offset radius around an interaction point"

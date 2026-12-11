@@ -1,0 +1,9 @@
+key = "isColonizable"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the planet can be colonised; false hides the colonize command"
+
+[support]
+status = "yes"

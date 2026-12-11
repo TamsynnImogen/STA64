@@ -1,0 +1,6 @@
+key = "tallyDestroyedHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: destroyed column header area"

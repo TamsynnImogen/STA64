@@ -1,0 +1,9 @@
+key = "Standalone"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Total conversion flag; skips parent mod and base game files"
+
+[support]
+status = "yes"

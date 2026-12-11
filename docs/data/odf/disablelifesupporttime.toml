@@ -1,0 +1,9 @@
+key = "disableLifeSupportTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the target life support subsystem stays disabled"
+
+[support]
+status = "yes"

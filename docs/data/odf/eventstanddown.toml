@@ -1,0 +1,12 @@
+key = "eventStandDown"
+
+[manual]
+engine = "A2?"
+kind = "event"
+purpose = "Stand-down event; read but never played in Armada I or II"
+
+[support]
+status = "no"
+note = "Read by the engines but never played in Armada I or II. Fleet Operations is not settled."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

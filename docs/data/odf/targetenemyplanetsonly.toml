@@ -1,0 +1,9 @@
+key = "targetEnemyPlanetsOnly"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Weapon may target enemy planets only"
+
+[support]
+status = "yes"

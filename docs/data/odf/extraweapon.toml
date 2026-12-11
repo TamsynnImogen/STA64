@@ -1,0 +1,11 @@
+key = "extraWeapon"
+
+[manual]
+engine = "FO"
+kind = "string;weapon-odf"
+purpose = "Weapon ODF that the target may be given temporarily by the hit"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+key = "usesDilithium"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "If false the faction ignores dilithium costs and hides them in tooltips"

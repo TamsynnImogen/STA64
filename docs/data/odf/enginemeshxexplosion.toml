@@ -1,0 +1,6 @@
+key = "engineMeshXexplosion"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Optional explosion ODF built at the paired engine mesh node when it is lost"

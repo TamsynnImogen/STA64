@@ -1,0 +1,9 @@
+key = "tip#Sprite"
+
+[manual]
+engine = "FO"
+kind = "sprite;array"
+purpose = "Loading screen: image shown with tip number X, counting from 0"
+
+[support]
+status = "yes"

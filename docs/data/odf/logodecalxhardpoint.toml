@@ -1,0 +1,6 @@
+key = "logoDecalXHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Required attachment hardpoint for ship-name logo decal (X 1..64)"

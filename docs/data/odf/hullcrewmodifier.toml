@@ -1,0 +1,9 @@
+key = "hullCrewModifier"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Multiplier turning hull damage into crew loss"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "replacementKeepName"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement vessel keeps the original's name"
+
+[support]
+status = "yes"

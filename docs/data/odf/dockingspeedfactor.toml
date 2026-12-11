@@ -1,0 +1,7 @@
+key = "dockingspeedfactor"
+
+[support]
+status = "parsed"
+note = "Armada I docking move speed factor; read into the unit's stats, not applied yet. No effect in the Armada II family."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

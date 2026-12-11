@@ -1,0 +1,9 @@
+key = "repairRate"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Repair speed of the repair unit"
+
+[support]
+status = "yes"

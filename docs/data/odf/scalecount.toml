@@ -1,0 +1,12 @@
+key = "scaleCount"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Apparently unused scaling count"
+
+[support]
+status = "partial"
+note = "Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

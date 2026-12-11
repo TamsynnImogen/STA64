@@ -1,0 +1,11 @@
+key = "energyDrainRate"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Special energy drained per second while active"
+
+[support]
+status = "yes"
+note = "Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

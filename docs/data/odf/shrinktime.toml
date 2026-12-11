@@ -1,0 +1,9 @@
+key = "shrinkTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds for the spawned object to shrink back before being removed"
+
+[support]
+status = "yes"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "BASE_CREW_PER_SEC"
+status = "yes"
+note = "Crew regeneration base rate."

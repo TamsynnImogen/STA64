@@ -1,0 +1,9 @@
+key = "disableLifeSupportPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit disables the target life support subsystem"
+
+[support]
+status = "yes"

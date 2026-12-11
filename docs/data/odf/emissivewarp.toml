@@ -1,0 +1,9 @@
+key = "emissiveWarp"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Emissive map for warp subsystem on single-texture model"
+
+[support]
+status = "yes"

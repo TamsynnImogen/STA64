@@ -1,0 +1,9 @@
+key = "canAttackStations"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If false the shot cannot attack starbase-flagged objects"
+
+[support]
+status = "yes"

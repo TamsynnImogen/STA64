@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "NORMAL_WEAPON_TEAM_COLOR"
+status = "partial"
+note = "Absent-value default is interim."

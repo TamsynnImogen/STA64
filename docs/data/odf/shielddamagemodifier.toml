@@ -1,0 +1,9 @@
+key = "shieldDamageModifier"
+
+[manual]
+engine = "EXT"
+kind = "float;table"
+purpose = "Multiplier on damage dealt to shields, with optional per-target-ODF overrides"
+
+[support]
+status = "yes"

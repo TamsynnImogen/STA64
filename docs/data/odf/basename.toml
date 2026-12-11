@@ -1,0 +1,9 @@
+key = "baseName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model (SOD) the object uses; also selects matching build button and ship images"
+
+[support]
+status = "yes"

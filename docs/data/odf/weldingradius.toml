@@ -1,0 +1,6 @@
+key = "weldingRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Size of the build spark effect"

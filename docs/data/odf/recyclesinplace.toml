@@ -1,0 +1,9 @@
+key = "recyclesInPlace"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows decommissioning where the craft stands"
+
+[support]
+status = "yes"

@@ -1,0 +1,11 @@
+key = "rotationSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Spin speed"
+
+[support]
+status = "yes"
+note = "No effect on the latinum nebula (Roots reuses that slot for lifeTimer); planets, scrap and asteroid fields spin by it."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

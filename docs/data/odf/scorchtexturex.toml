@@ -1,0 +1,6 @@
+key = "scorchTextureX"
+
+[manual]
+engine = "EXT?"
+kind = "string;array"
+purpose = "Legacy damage decal texture, converted to automatic entries"

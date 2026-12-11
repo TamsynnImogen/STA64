@@ -1,0 +1,6 @@
+key = "evolveItemX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Evolver transformation list items"

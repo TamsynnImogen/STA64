@@ -1,0 +1,9 @@
+key = "capTooltip"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Tooltip format with two %d for used and maximum cap"
+
+[support]
+status = "yes"

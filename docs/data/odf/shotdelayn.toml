@@ -1,0 +1,6 @@
+key = "shotDelayN"
+
+[manual]
+engine = "EXT"
+kind = "float;array"
+purpose = "Per-success firing delay cycle, N 0..63"

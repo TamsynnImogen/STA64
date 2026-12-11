@@ -1,0 +1,9 @@
+key = "maxSpecialEnergy"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum and starting special energy; negative gives effectively unlimited"
+
+[support]
+status = "yes"

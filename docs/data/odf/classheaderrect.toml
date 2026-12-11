@@ -1,0 +1,6 @@
+key = "classHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: class column header area"

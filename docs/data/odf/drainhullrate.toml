@@ -1,0 +1,9 @@
+key = "drainHullRate"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Hull points drained per second during the effect; negative repairs"
+
+[support]
+status = "yes"

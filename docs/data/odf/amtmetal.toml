@@ -1,0 +1,9 @@
+key = "amtMetal"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Amount of metal contained in the resource; also hints bar colour"
+
+[support]
+status = "yes"

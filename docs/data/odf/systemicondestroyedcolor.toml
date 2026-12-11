@@ -1,0 +1,11 @@
+key = "systemIconDestroyedColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Subsystem icon colour when destroyed or zero value"
+
+[support]
+status = "yes"
+note = "A2FOExtensions key; no engine reads it. In Roots only where the layout states it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

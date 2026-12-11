@@ -1,0 +1,6 @@
+key = "battlesArrowUpRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab scrollbar: up arrow area"

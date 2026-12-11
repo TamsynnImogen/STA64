@@ -1,0 +1,6 @@
+key = "<prefix>TargetHardpoints"
+
+[manual]
+engine = "EXT?"
+kind = "list"
+purpose = "Legacy hardpoints used with scorchTextureX (sensors engines weapons lifeSupport shieldGenerator hull)"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "USE_PATH_PLANNING"
+status = "yes"
+note = "Path planner switch."

@@ -1,0 +1,6 @@
+key = "swarmXMinSpeed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Slowest swarm member speed"

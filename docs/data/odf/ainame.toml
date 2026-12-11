@@ -1,0 +1,10 @@
+key = "aiName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Selects the AI process the object runs; case sensitive, required for commandable craft"
+
+[support]
+status = "partial"
+note = "Only used to tag trader and scavenger AI roles."

@@ -1,0 +1,6 @@
+key = "animationXdirection"
+
+[manual]
+engine = "EXT"
+kind = "enum;1 forward 0 reverse"
+purpose = "Playback direction of clip X, default forward"

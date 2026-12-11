@@ -1,0 +1,7 @@
+key = "biomatterconversionrate"
+
+[support]
+status = "yes"
+note = "Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is."
+ignored = ["A1"]
+verified = { A1 = "exe" }

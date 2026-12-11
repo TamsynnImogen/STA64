@@ -1,0 +1,12 @@
+key = "destroyedMetalCost"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Metal deducted from owner's pool when craft is lost or captured"
+
+[support]
+status = "partial"
+note = "Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

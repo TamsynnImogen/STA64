@@ -1,0 +1,6 @@
+key = "betweenPlayerSpace"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Vertical spacing between player entries"

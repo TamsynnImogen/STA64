@@ -1,0 +1,11 @@
+key = "systemIconDisabledColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Subsystem icon colour when disabled"
+
+[support]
+status = "yes"
+note = "Roots reads it (repair icon); A2FOExtensions surface elsewhere."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

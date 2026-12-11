@@ -1,0 +1,6 @@
+key = "fireEventID"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event triggered each time the weapon fires"

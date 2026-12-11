@@ -1,0 +1,9 @@
+key = "interfaceSprites"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sprite file used by the faction's interface"
+
+[support]
+status = "yes"

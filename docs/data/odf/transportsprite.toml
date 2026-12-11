@@ -1,0 +1,10 @@
+key = "transportSprite"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Texture used for the faction animated transport effect"
+
+[support]
+status = "parsed"
+note = "Read into the race's boarding rules; nothing uses it yet."

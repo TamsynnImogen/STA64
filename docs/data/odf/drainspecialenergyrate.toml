@@ -1,0 +1,9 @@
+key = "drainSpecialEnergyRate"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Special energy drained per second during the effect; negative recharges"
+
+[support]
+status = "yes"

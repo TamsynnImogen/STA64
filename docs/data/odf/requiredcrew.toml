@@ -1,0 +1,6 @@
+key = "requiredCrew"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Crew that must be available; checked, not spent"

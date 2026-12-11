@@ -1,0 +1,6 @@
+key = "classLabel=wingman"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Class label alias to craft when A1Compat is active"

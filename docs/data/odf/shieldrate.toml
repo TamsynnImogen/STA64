@@ -1,0 +1,9 @@
+key = "shieldRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Shield hitpoints regenerated per second; also drives hull repair default"
+
+[support]
+status = "yes"

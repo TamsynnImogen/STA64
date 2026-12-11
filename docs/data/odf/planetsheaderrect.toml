@@ -1,0 +1,6 @@
+key = "planetsHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Military tab: planets column header area"

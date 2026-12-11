@@ -1,0 +1,6 @@
+key = "researchItemX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Research-station production list items"

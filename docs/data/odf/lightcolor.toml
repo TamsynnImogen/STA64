@@ -1,0 +1,11 @@
+key = "lightColor"
+
+[manual]
+engine = "A2;FO"
+kind = "rgb"
+purpose = "Glow color emitted from the object centre"
+
+[support]
+status = "partial"
+note = "Used as the fallback colour of a weapon without an authored recipe."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

@@ -1,0 +1,6 @@
+key = "logoDecalXFlipU"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Mirrors sampled logo texture horizontally"

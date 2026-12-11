@@ -1,0 +1,6 @@
+key = "shieldGeometryName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Shield impact model shown on the target; limited to a fixed list, no extension"

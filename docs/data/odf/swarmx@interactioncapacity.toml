@@ -1,0 +1,6 @@
+key = "swarmX#InteractionCapacity"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Concurrent visits per interaction point"

@@ -1,0 +1,6 @@
+key = "showOnlyIfHasTech"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Hide the special weapon button entirely until tech requirements are met"

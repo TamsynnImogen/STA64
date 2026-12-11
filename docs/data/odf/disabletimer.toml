@@ -1,0 +1,6 @@
+key = "disableTimer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Unknown stock key, purpose not known; may be non-functional"

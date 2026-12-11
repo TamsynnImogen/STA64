@@ -1,0 +1,9 @@
+key = "multiReqMax#"
+
+[manual]
+engine = "A2"
+kind = "int;array"
+purpose = "Maximum unit count per required class for multi-unit weapons"
+
+[support]
+status = "yes"

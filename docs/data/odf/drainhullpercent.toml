@@ -1,0 +1,9 @@
+key = "drainHullPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit drains the target hull"
+
+[support]
+status = "yes"

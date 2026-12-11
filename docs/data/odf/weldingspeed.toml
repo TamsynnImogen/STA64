@@ -1,0 +1,6 @@
+key = "weldingSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed of the build spark effect moving over the model"

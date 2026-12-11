@@ -1,0 +1,6 @@
+key = "footprintAligned"
+
+[manual]
+engine = "FO;FO4"
+kind = "bool"
+purpose = "Station snaps to the grid when placed by a construction rig"

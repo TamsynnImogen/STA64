@@ -1,0 +1,9 @@
+key = "shuttleCraftIconPos"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Source rect x y w h of the icon crop for the shuttle craft row"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "formationRadius"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Spacing between the charging units in the multi-unit formation"

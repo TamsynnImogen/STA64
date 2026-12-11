@@ -1,0 +1,9 @@
+key = "impulseSpeed"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Craft speed on move orders without targets or when chasing moving targets; needs combatSpeed above 0"
+
+[support]
+status = "yes"

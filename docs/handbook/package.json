@@ -4,7 +4,10 @@
   "type": "module",
   "version": "0.0.1",
   "scripts": {
+    "data": "python3 ../../tools/odf_data.py render",
+    "predev": "npm run data",
     "dev": "astro dev",
+    "prebuild": "npm run data",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro"

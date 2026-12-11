@@ -1,0 +1,10 @@
+key = "transportToFriendsOnNotEasy"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether AI uses transport actions on friendly objects when difficulty is above lowest"
+
+[support]
+status = "parsed"
+note = "Read into the race's boarding rules; nothing uses it yet."

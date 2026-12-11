@@ -1,0 +1,6 @@
+# Backward compatibility gaps (Armada I, Armada II, Fleet Operations): Weapon for ships and bio pulse (#1723, read from the executable, static)
+
+- [ ] `[A1]` `weaponIndexForShips` (not compared yet): Armada I's freighter class was not searched; STA64 keeps ignoring the key there.
+- [ ] `[A2]` `weaponIndexForShips` on a regular weapon (STA64's own, interim): the original gives the freighter an attack order that names the weapon, but a freighter's own regular-fire routine does nothing, so whether a regular weapon fires at all is not established; STA64 gives a plain attack with every weapon. A special is cast as itself.
+- [ ] `[A2]` Bio pulse formation (not implemented yet): the original builds a ring of radius `formationRadius`, `formationBehind` behind the main unit, flies the group to the target, takes the supporters' movement and special autonomy away at red alert, and starts `mainDelay` only when every supporter sits in its slot. STA64 counts supporters within the weapon's range of the main unit (interim) and starts `mainDelay` at the cast. Needs the group movement work.
+- [ ] `[A2]` Bio pulse beams (not implemented yet): each supporter fires `battleOrdnance` at the main unit and the main unit fires `frigateOrdnance` at the target, as real ordnance (a mod may give them damage). STA64 fires neither; only the special's own beam is drawn.

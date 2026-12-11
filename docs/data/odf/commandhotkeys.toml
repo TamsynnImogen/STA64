@@ -1,0 +1,6 @@
+key = "commandHotkeys"
+
+[manual]
+engine = "FO?"
+kind = "string;array"
+purpose = "Pairs command ODFs with input-map hotkey labels"

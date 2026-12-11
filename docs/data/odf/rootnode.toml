@@ -1,0 +1,6 @@
+key = "rootNode"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Place the explosion at the object root instead of the hit hardpoint"

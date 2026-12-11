@@ -1,0 +1,9 @@
+key = "shieldProtection"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of incoming damage absorbed by shields before the hull"
+
+[support]
+status = "yes"

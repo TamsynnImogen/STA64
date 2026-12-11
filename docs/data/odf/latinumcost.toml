@@ -1,0 +1,9 @@
+key = "latinumCost"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Build cost in the latinum/tritanium resource; negative values pay into the pool"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "hitCondition"
+
+[manual]
+engine = "A2"
+kind = "enum"
+purpose = "Which side the area weapon affects (all, allies, enemies)"
+
+[support]
+status = "yes"

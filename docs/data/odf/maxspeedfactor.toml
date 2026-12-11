@@ -1,0 +1,9 @@
+key = "maxSpeedFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed multiplier reached at the wormhole centre"
+
+[support]
+status = "yes"

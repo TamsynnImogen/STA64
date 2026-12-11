@@ -1,0 +1,6 @@
+key = "renderIgnoreCameraDistance"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "Object is drawn at any camera distance (behind other objects)"

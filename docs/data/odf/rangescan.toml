@@ -1,0 +1,9 @@
+key = "rangeScan"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Sensor line-of-sight radius while sensors work; also drives target facing and some weapon energy logic"
+
+[support]
+status = "yes"

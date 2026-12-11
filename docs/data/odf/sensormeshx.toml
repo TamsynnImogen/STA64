@@ -1,0 +1,6 @@
+key = "sensorMeshX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Numbered SOD node (1-64) hidden when the sensors subsystem is destroyed"

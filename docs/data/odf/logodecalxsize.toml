@@ -1,0 +1,6 @@
+key = "logoDecalXSize"
+
+[manual]
+engine = "EXT"
+kind = "vector"
+purpose = "Plane width and height of logo decal"

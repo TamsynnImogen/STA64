@@ -1,0 +1,6 @@
+key = "refitItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Destination classes this ship can be refitted into"

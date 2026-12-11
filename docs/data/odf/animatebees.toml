@@ -1,0 +1,6 @@
+key = "animateBees"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Plays bee animations if present"

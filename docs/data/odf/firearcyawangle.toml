@@ -1,0 +1,9 @@
+key = "fireArcYawAngle"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Full yaw width of the extension arc, degrees"
+
+[support]
+status = "yes"

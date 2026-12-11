@@ -1,0 +1,9 @@
+key = "maxTargets"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum number of simultaneous targets"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "returnSpeed"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Speed when returning to its build location"

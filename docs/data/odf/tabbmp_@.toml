@@ -1,0 +1,6 @@
+key = "tabBmp_#"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap for tab number N in its unselected state"

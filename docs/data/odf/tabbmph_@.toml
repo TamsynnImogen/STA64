@@ -1,0 +1,6 @@
+key = "tabBmpH_#"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap for tab number N while it is clicked"

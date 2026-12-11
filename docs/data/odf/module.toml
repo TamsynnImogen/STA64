@@ -1,0 +1,6 @@
+key = "MODULE"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Declares a symbolic module gate in a tech tree instead of a real ODF"

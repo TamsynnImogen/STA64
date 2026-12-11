@@ -1,0 +1,6 @@
+key = "ShieldSub"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Shield effect model for shield-inversion ordnance hits"

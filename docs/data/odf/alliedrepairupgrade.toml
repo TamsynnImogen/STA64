@@ -1,0 +1,9 @@
+key = "alliedRepairUpgrade"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Buildable object that, once built, lets allies repair at this shipyard"
+
+[support]
+status = "yes"

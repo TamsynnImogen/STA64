@@ -1,0 +1,9 @@
+key = "scaleSOD"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scales the object model size"
+
+[support]
+status = "yes"

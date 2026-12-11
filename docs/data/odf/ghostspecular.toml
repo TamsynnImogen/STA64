@@ -1,0 +1,9 @@
+key = "ghostSpecular"
+
+[manual]
+engine = "A2"
+kind = "rgb;array"
+purpose = "Ghost (placement preview) object specular colour (no description given)"
+
+[support]
+status = "yes"

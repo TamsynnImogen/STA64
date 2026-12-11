@@ -1,0 +1,11 @@
+key = "directorRadiusScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Camera radius scale for the director view"
+
+[support]
+status = "partial"
+note = "Read for the action camera; a parent class's value is not inherited yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

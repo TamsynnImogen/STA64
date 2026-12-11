@@ -1,0 +1,12 @@
+key = "eventSelectAfterCombat"
+
+[manual]
+engine = "FO"
+kind = "event"
+purpose = "Select event shortly after combat ends"
+
+[support]
+status = "partial"
+note = "Fleet Operations: said on select shortly after the unit last fired or was hit (enemies around it are not tracked yet)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

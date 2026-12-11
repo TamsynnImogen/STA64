@@ -1,0 +1,227 @@
+# Later
+
+- [ ] Smooth physics: the `physics` selector (its three control models and the model taken when the key is absent; the `combatSpeed > 0` gate and the parent-class fallback) and the Armada II Borg control model; FO Borg units fly the smooth model today.
+- [ ] Smooth physics: pitch and roll attitude (`pitchOmega`, `pitchAlpha`, the pitch at-rest fractions, `pitchDefault`, `pitchDefaultSpeed`, `rollCoupling`); heights still move as in the native model.
+- [ ] Smooth physics: the TrekPhysics match option (`trekPhysicsFile`, lobby toggle, the FO 4 RTS_CFG visibility key).
+- [ ] Smooth physics: `combatPhysicsFile` as the second parameter set (dogfight maneuvers, Borg spin).
+- [ ] ODF inventory: docs-only reclassification of the physics group (Armada I servo keys, leftover keys of older engines, special-weapon and mine keys filed under physics) in `odf_support.csv`.
+- [ ] Fleet Operations: the hooks' forward/back speed servo (requested speed never negative); not implemented.
+- [ ] Smooth physics: the speed-zero brake of the by-distance branch (nothing ahead to cover) also fires on an intermediate leg whose chase point lies abeam or behind the craft inside its turning circle, braking at the FO brake acceleration there; the original's own servo for that case is not ported (see the line above).
+- [ ] Replays: the content digest carries only switches that are on, so a rule change for a profile whose digest does not move (e.g. Sta2Classic movement) is only caught by `replay::FORMAT_VERSION`; bump it with the change (done for #1717's follow-up, 23). No sim-rules version of its own exists.
+- [ ] `production::deploy_reach` still blends `turnOmegaFractionAtRest` as the native model reads it; re-check for the smooth profiles, where the fraction has no effect below impulse speed.
+- [ ] Borg lattice groups (`basic_borg_alpha`): lit or self-illuminated? (your call from the game)
+- [ ] Star Trek: Legacy LOD (type 11) and effect (type 2) nodes; M3D 1.93 layout
+- [ ] glTF/GLB models in the viewer and maps
+- [ ] Mission scripts: integrated MMM Lua 5.3 runtime, most-used API first ([docs/MISSIONS.md](docs/MISSIONS.md), [docs/MMM_API.md](docs/MMM_API.md))
+- [ ] A2 `SetImpulseSpeed`/alert/`DisableShieldGenerator` edits are rejected by the sim until SIM applies them; re-check the counted rejections then. (#532)
+- [ ] A2 nearest searches: skip derelicts once the view carries derelict state; measure mask and tie order on the bench. (#532)
+- [ ] A2 `BuildObject` object form: measure the rotation convention to accept non-zero offsets. (#532)
+- [ ] Client consumer (UI-30/MED) answers `A2.EnterKeyDone`, `AudioMessageDone`, `MovieDone`, `CineractiveStartDone` and handles the new `Call` events. (#532)
+- [x] A converted-mission step machine polls `A2.ScriptWaits(script)`. (#532) (done: the converter's step-machine prelude polls it, `tools/dsl_to_lua.py` `runScripts`)
+- [ ] SIM-40 follow-ups: the dock point on the yard model (`repairHardpoint`, `repairSide`, `a2_dock_offset`), Roots priority repair (the queue entry 50 further is done), special energy refilled on completion, the HUD repair button (UI-04) and AI use; a paired scene timing one repair on stock A2.
+- [ ] Seams still needed (ranked list in the follow-up docs PR): Patrol, SearchAndDestroy, Scout, Colonize, warp Goto, PointAt, SetCrew, SetRace, SetPosition, AllowAsTarget, shield edits, targeted specials, unit command record. (#532)
+- [ ] LUA-05 follow-ups (#149 closed with 0 missing A2 calls): three bound A2 calls still always raise for want of a world-view field (`IsShipAliveAndOffMap` now reads the map bounds, `CountCapitalShips` the `shipType` letter): `IsCargoShipFullAndReadyToSend`, `IsCargoShipReadyToLoad`, `GetLatinumTraded`. Headless a2_fed01 (6,000 ticks) issues its 5 objectives at 72 s; the sim rejects its `A2.SetCrew` (UnitCrew) and `A2.SetRace` (UnitRace) edits, and `DisableSave`/`EnableSave` have no seam. AIP execution (`Player.loadAIP` only recorded) waits on the decision whether AIPs run through `sta_ai`. 9 A1 callables still raise.
+- [ ] Front end on Refit's 3D menu scene (M4)
+- [ ] LCARS widget gallery looks right: `cargo run -p sta64 -- --ui-gallery` (pills, elbows, hover/press, slider drag); screenshot it as the local baseline ([STYLE.md](crates/sta64/src/ui/theme/STYLE.md))
+- [ ] Notices and tooltips look right: in a bench match a destroyed own unit shows a red "<Unit> destroyed" line at the top centre that fades after 5 s, an enemy loss a plain one, and a `Tooltip` node shows its text 0.35 s after the pointer rests ([notices.rs](crates/sta64/src/ui/notices.rs), UI-10)
+- [ ] In-match text (UI-15): start a skirmish as a non-default race and kill a ship; the notice appears top centre, clear of the info text at the top left, and the info panel's race field names the race you play, not the map's default ([notices.rs](crates/sta64/src/ui/notices.rs), [map/mod.rs](crates/sta64/src/map/mod.rs))
+- [ ] Engine measurements, not measured yet: where stock and Roots choose impulse vs combat speed for an attack order (only the effect is measured; SIM-36)
+- [ ] Engine measurements, not measured yet: M1, M2 and M4 on Roots + FO 4.0 (only M3 measured; FO `ordnancedefenseweapon` decompiled only; SIM-34)
+- [x] LUA-11: bind `GetHandle`, `AudioMessage`, `PlayMusic`, `CineractiveStart/End`, `ShowTitle`/`RemoveTitle`, `SetPosition`, `BuildObject`, `Stop`, `Goto` on `A2` so converted a2_fed01 passes its intro (LUA-05) (#534) (done: bound on `A2`; `mission_dll_inventory.py` reports 0 missing A2 calls since #893)
+- [ ] LUA-11: script waits (FadeIn/FadeOut/Cineractive/AudioMessage/PlayMusic/WaitForEnterKey hold the calling script) in the converted runtime once the bindings report completion (#534)
+- [ ] LUA-11: engine-owned variables strength/moons/tried_warp_team_N written from the sim (AIP switching rules) (#534)
+- [ ] LUA-11: A1 front end for the lifter (stack-depth argument tracking, DllMain registration/init), 20 campaign missions (#534)
+- [ ] RND-23: stock nebula strength on `a2_borg01`. (#527)
+- [ ] RND-23: Armada I's star sprites (the `ART_CFG.h` starfield, drawn after the sky) are not drawn; its maps name no starfield ODF. (#1491)
+- [ ] RND-23: texture-material names the engine does not define (mod data): the engine's fallback is not traced; drawn opaque. (#1491)
+- [ ] RND-23: Armada I skies with quads on the star sphere's own radius: check in a frame for depth fighting (the original draws them after the sphere). (#1491)
+- [ ] UI-29: with no `settings.cfg`, a Refit install's `RefitPlayer.ini` `MaxSelection` seeds the cap (install-gated check on a Refit install) (#526)
+- [ ] UI-29: Windows and macOS: the file appears under `%APPDATA%\sta64` / `~/Library/Application Support/sta64` after a rebind (needs a windowed run on each OS) (#526)
+- [ ] UI-30: a converted A2 mission hosted in the client shows its opening camera and titles in a headless frame (needs the mission host) (#533)
+- [ ] UI-30: `ScriptReply` becomes a command in the shared stream (seam) so movie/message/skip answers replay (#533)
+- [ ] UI-30: `SetCameraZoom`, `CineractiveCameraOffset`, `CineractiveShot` meanings measured on the bench, then consumed (#533)
+- [x] UI-30: map loader fills `ScenePaths` so path-point shots resolve (#533) (done: the mission host inserts `ScenePaths` from the map's paths, `game/mission_host.rs`)
+- [x] LUA-11: read the A2 BZN path list (sta_bzn) and fill `A2.paths`, then `Goto`/`BuildObject`/`GetDistance` by path run (19-22 missions) (#550) (done: `campaign::read_map_paths` fills `A2.paths`, CON-47)
+- [ ] LUA-11: engine-owned team variables (strength/moons/tried_warp) written from the sim for the AIP switching rules; fleet objects (`CreateNew*Fleet`) (#550)
+- [ ] LUA-11: measure what releases a cineractive start and Enter waits in the original (stand-in values today) (#550)
+- [ ] LUA-11: `IsCompromised` meaning (27 missions) and `AI_Team_Load_AIP` (30) once SIM rows land (#550)
+- [ ] INT-M6 campaign: from a running client, Single player -> a campaign card -> mission -> Start plays the mission with its script (a human checks the first minute of FO Roots mission 1 on a real GPU). (#551)
+- [ ] UI-25: a human checks the mission list, briefing and debrief regions on the user's monitor at 21:9. (#551)
+- [ ] SIM-61: presentation-done command (the host-side reply function goes). (#551)
+- [ ] `sta-bench desync` on two real peers' desync replays from an A2/FO install game (install-gated, not measured here) (#549)
+- [ ] NET-03 transport carries `Sections` end to end (relay forwards tag 21) (#549)
+- [ ] RND-23: stock nebula puffs are sharper and more saturated than the original's smooth haze (lowfreq 40..62); test the occlusion-cull and gamma-space additive hypotheses. (#557)
+- [ ] RND-23: planet in view (`pb_clss*`): original draws none at a2_borg01 1527 292 1748; find why before matching. (#557)
+- [ ] CON-47: measure what the original does for a path name the map lacks (10 names in 8 stock missions) (#554)
+- [ ] CON-47: meaning of `pathType` 2 (patrol-like in fed03 `pat_1`, `pat_2`) once SIM-56 patrol lands (#554)
+- [ ] LUA-11: a2_tutorial6 `Run_Tutorial` holds on a wait the stand-in host does not report; find which (#554)
+- [ ] SIM-39 hull-hit crew law, low-hull life-support drain and boarding losses measured on stock A2 (paired scene), then implemented (#548)
+- [ ] SIM-29 unfinished-child capture and research attachments measured per profile (#548)
+- [ ] SIM-54 Player/Entity race and crew clamps (MAX_CREW, officer cap) measured on stock A2 and Roots, then applied (#548)
+- [ ] SIM-55 effect of a disabled/damaged shield generator, life support and sensors measured on stock A2 (#548)
+- [ ] `cargo test -p sta_net --test rejoin` stays green 5 times in a row on a loaded machine (socket tests wait on conditions, never on sleeps). (#564)
+- [ ] After SIM changes to movement or the roster: `STA64_BLESS_NET_FIXTURE=1 cargo test -p sta_net --test snapshot_fixture` and say so in the PR. (#564)
+- [ ] Lobby (UI-11/INT) must: store the `rejoin_token` from `Welcome` and the new one from every rejoin; call `Peer::serve_rejoins` and `set_departure_source` on the host; show `ResyncEvent`s; not drop a seat while `rejoin_in_progress`; kick on `SeatAbuse`; fill `Start` seat lineage and pack names from the host's `ContentDb` (the snapshot's provenance is checked against them). (#564)
+- [x] LUA-12: bind A2 `FailMission` / `SucceedMission` (unbound; missions cannot end). (#567) (done: bound, `api/a2/mission_end.rs`)
+- [ ] SIM-59: derelict latch and original owner as view fields; then `IsCompromised` is exact. (#567)
+- [ ] AI-06 / INT-M6: the client's mission host takes `take_aip_requests` and seats `MissionAiHub` controllers. (#565)
+- [ ] AI-06: watch a Roots mission AI (build list then priorities file) build and attack on a real run. (#565)
+- [ ] UI-11: INT-M5 starts the map view from `NetLaunch` (`NetMatch::into_peer`), and turns `RouterEvent::Protocol` into a kick. (#566)
+- [ ] UI-11: rejoin (enable the button): `NetTransport::rejoin` + `Rejoiner`, host `Peer::serve_rejoins`, `set_departure_source`, resync messages, `SeatAbuse` kick, `last_seq`. (#566)
+- [ ] UI-11: decide kick policy (`Session::after_kick`) and AI seating (`place_computers_around_humans`). (#566)
+- [ ] UI-11: measure Armada I's and Fleet Operations' multiplayer Game Setup columns. (#566)
+- [ ] SIM-57: measure `SetPosition`/`PointAt` by path name on a bench set-up that loads the map's named paths (a2_borg01 `BORG_CRASH_PATH`), and the y clamp limits. (#570)
+- [ ] SIM-57: measure `PointAt` on Armada I by path and at another object (at itself, measured: its position turns non-finite and the game hangs; STA64 counts the call) and `SetAngularVelocity` on Roots. (#570)
+- [ ] LUA-11: converter passes `Vector3 const&` slots as `Ref` tables (`SetAngularVelocity`); unresolved `G[0x...]` operands to `PointAt`. (#570)
+- [ ] Check `Start.map.digest` against each peer's `map_digest` at start (NET). (#569)
+- [x] sta64 networked start: `Control::RemoteAi` must stay an AI seat (flow.rs). (#569) (done: `game/flow.rs` treats `RemoteAi` as an AI seat; `net_match.rs` gives it no local controller)
+- [ ] INT-M6/AI-06: a mission whose script loads an AIP at tick N has its AI seat act only from N (headless `game::mission_tests`); install-gated Roots and converted-A2 starts show no `Player.loadAIP` in `unsupported()`. (#575)
+- [ ] SIM-61: a save after a scripted AIP load keeps the plan (the plan is outside the snapshot today). (#575)
+- [ ] LUA-13: with a stock install, `tools/campaign_readiness.py --converted --ticks 9000` shows 0 wins, 0 losses that rest on a gap, and the blocked reasons fall as gaps close. (#577)
+- [ ] LUA-13: `A2.FailMission` / `SucceedMission` in a converted mission end the campaign mission once and a blocked end keeps the mission running. (#577)
+- [ ] LUA-13: a converted mission that reads a handle a failed call named never reports a loss; `readiness` lists it as blocked with the reason. (#585)
+- [ ] `python3 tools/campaign_readiness.py --converted --a2 <stock> --ticks 9000`: no first-problem call is a converter defect (SetAngularVelocity, GetNearestObjectNearPosition, G[...] operands gone); `engine_reads` non-empty for AIP missions. (#586)
+- [ ] A host binds `A2.EngineVariable(name)` for team strength / moons / warp tries. (#586)
+- [ ] SIM seam: synchronous spawn so queries (GetMaxHealth) work on a BuildObject handle in the same tick (tutorial4). (#586)
+- [x] LUA-14 follow-up: model `isCineractiveDone` (camera-shot completion) so A1 openings end (fed1, fed2, finale5) (#591) (done: the runtime writes `isCineractiveDone` / `isCineractiveCancel` while a cineractive runs, `sta_mission/src/cineractive.rs`)
+- [ ] LUA-14 follow-up: A1 `BuildObject` "neutral ownership requires a resource definition" (team mapping) (#591)
+- [ ] LUA-14 follow-up: engine behaviour of A1 calls on an invalid or dead handle (read from Armada.exe), as A2's object guard (#591)
+- [x] SIM-36 follow-up: join SIM-58's per-team targetable mask into `combat::targeting::candidate`. (done: `candidate` takes the switch table and skips `blocked_for` targets)
+- [ ] SIM-36 follow-up: run `sta-bench pair attack-approach` both sides (STA64 side on install content) and set its tolerances from the report.
+- [ ] SIM-36 follow-up: measure the Roots construction ship in transit, and the stock assist through the HUD autonomy buttons.
+- [ ] Referee: run `relay`, `netplay host --referee`, `netplay join` and `referee` as in the recipe on a second machine over a real network.
+- [ ] Referee against real content: wire `Referee::new` into the game's referee entry point once INT has a headless content loader.
+- [ ] Mission Lua across a host resync (`RefereePolicy::resync_host`), then flip the default.
+- [ ] Late referee (needs the relay to keep a room open to `RefereeHello` and a snapshot kind for it).
+- [ ] check: `STA64_TEST_A2_STOCK_INSTALL=... STA64_TEST_A1_INSTALL=... python3 tools/test_mission_oracle.py` passes
+- [ ] check: converted a2_fed02 RaidCargo_step exercised in a running mission (decoded, not run in the campaign runner)
+- [ ] check: a confined craft resting on a map-border field obeys a new move order (`avoid::tests::a_confined_craft_resting_on_a_border_field_leaves_it`).
+- [ ] check: a move order to a point just beyond a map-border field edge ends (no orbit).
+- [ ] INT-M5: rejoin from the Join form: keep token + relay + seat after launch, `NetTransport::rejoin` + `Rejoiner` in the app, `SimLink` from `RejoinDone`, seq from `router().last_seq`; then enable the entry.
+- [ ] INT-M5: a stalled-but-connected seat has no host action yet (drop now / wait / AI takeover vote per NET.md section 8).
+- [ ] INT-M5: decide what happens to a dropped player's forces (NET.md open question 9); `DropChoice::Eliminate` has no sim effect today.
+- [ ] INT-M5: Lua mission in a networked match; install-gated two-process run.
+- [ ] Classic: with a Roots install started without `--mod`, choose STA2 Classic Mod in the front end, start an Instant Action skirmish as Federation, select a ship and move it: voice lines play (also Borg, and after switching back to the base game).
+- [ ] check: a move order that gets no nearer for a minute ends with `OrderBlocked` (`an_order_into_a_wall_is_reported_at_once_even_from_rest_and_ends_after_a_minute`).
+- [ ] Stock A2 menu: start each campaign's first mission from the menu after `tools/convert_install_missions.py` and play 5 minutes
+- [ ] Mod chains: convert/mount per mod chain (D6) if wanted
+- [ ] Front end: select Fleet Ops 4.0 then back to the base, no crash; menu scene shows ships as models, no grid or icons; after switching to Classic the overlay says Classic and `PA_ECFR0` resolves in a match.
+- [ ] Play an Armada I campaign mission from the menu after conversion
+- [ ] check: a slow craft flying round a long wall keeps its order (`a_slow_craft_flying_round_a_long_wall_is_not_cut_off`).
+- [ ] `STA64_TEST_A1_INSTALL=<A1 root> cargo test -p sta_mission --test a1_objective_text` passes (67 texts resolve, 0 unresolved).
+- [ ] Playtest: on STA2 Classic `4alliance`, click each visible dilithium moon, right-click it with a miner selected, and use the Mine command's target click; if one fails, press Ctrl+F12 and read `Click pick` / `Pointer over HUD` in capture.md.
+- [ ] Planet ghosts (Classic tritanium planets) that start in sight are selectable and right-click Mine targets.
+- [ ] RND-24: Borg cube is 1.1-1.2x too bright and its dark faces show detail the original does not; check the engine's vertex normals (smoothing at hard edges).
+- [ ] RND-24: A1, FO 3.2.7 and Dominion War hulls are not measured against the original (the bench has no A1 profile); `alpha`/`atmosphere`/`phong`/`lambert` SOD blends are drawn as `default`.
+- [ ] RND-24: the original's player colour in the A2 bench is white; STA64's pair colour is not read from the install's settings.
+- [ ] Manual (user): with the game running and music playing, switch the PipeWire/default output device (and unplug/replug headphones). Expect at most a short dropout, then sound and music return, and the log shows at most a handful of `audio:` lines, never a flood.
+- [ ] Manual (user): `grep -c rodio` in the log during a play session is 0; `cargo tree -p sta64 -i rodio` finds nothing.
+- [ ] In a real match (windowed, 21:9 and 16:9): Esc opens the menu over the HUD, the match is frozen, Resume continues; Options sliders change the music volume audibly and survive a restart.
+- [ ] Exit to main menu from Instant Action, then Instant Action again, a campaign mission, and a mod switch: no leftover ships, fog, particles or titles.
+- [ ] Multiplayer (after INT-M5 merges): the menu does not pause; Exit leaves the session cleanly.
+- [ ] Armada I, Fleet Operations, Roots: Esc menu captions come from the install's `label.map` (`return`, `options`).
+- [ ] Roots "Politics by Other Means": with `STA64_TEST_ROOTS_INSTALL`, `install_gated_roots_politics_by_other_means_plays_its_intro_and_never_holds_the_camera` passes.
+- [ ] Cineractive hold: Space/Esc skips a skippable one, a non-skippable one after 10 s, any after 180 s; verify in a real client on a Roots intro.
+- [ ] A loss after an unsupported call shows "cannot be finished yet" and changes no progress (debrief "Mission abandoned").
+- [ ] Unify the Roots (this PR) and A2 (LUA-13 #577) blocked-end paths in one outcome type.
+- [ ] RND-23 planets: lock-in pairs `bench/pairs/planet.ini`, `planet-far.ini` (`sta-bench pair bench/pairs/planet.ini --game a2|roots --install ...`), exit 0 needs the original's frames (local).
+- [ ] RND-23 planets: match the original's planet lighting and cloud bands (second PR); compare background `map_planet_*` planets on FO/DW/FO4.
+- [ ] Bench planets hold shield 10000 where the original's hold 0 (hence `hull=10000` in the planet pairs).
+- [ ] After a front-end mod switch the map view's texture cache must not keep misses from the base mount (`TextureCache`).
+- [ ] Bench: measure the original's orbital placement ghost (snap position, bearing source, facing side, `orbitTime`) and implement orbiting (SIM-62 follow-up).
+- [ ] NET: a stopped peer that cannot reach the differing tick (records missing) writes its report after 10 s, but the match then still waits for `RepairOverdue`; consider the host ending the match with a reason when no repair request comes.
+- [ ] Armada I fed1 in a real window: intro plays its shots, Space jumps to the zoom-out, camera control returns, start view at the original's height.
+- [ ] Wire `SetCameraZoom` and `OVERVIEW_MIN/MAX_HEIGHT` zoom limits to the orbit camera.
+- [ ] Audio lane: play cineractive voice/music so A1 intros keep their original length in the client.
+- [ ] Graphics section in the options screen for `RenderQuality` (shadows, MSAA, nebula steps), persisted in the UI-29 store.
+- [ ] Options -> Graphics on a real desktop: change Windowed size, toggle Fullscreen (monitor resolution), Vertical sync and Show FPS, then restart and confirm the choices persist. Repeat from an in-game Options menu, including a match launched directly, and check returning from fullscreen after manually resizing/maximizing the window. Window-component tests and windowless GPU captures cover these display controls; compositor/HiDPI behavior still needs manual acceptance. Android retains its native window size/mode.
+- [ ] Nebula march at half resolution with depth-aware upsample (RND-31 follow-up); measure with `sta-bench perf ... --variants base,no-nebula`.
+- [ ] Sprite animation cost (#1236, #1249): `animate` skips nodes whose inputs did not change; nodes under a hidden ancestor, colour-cycling nodes and nodes with a changing fade still run every frame (see the #1236 lines in the follow-ups).
+- [ ] Shroud art: original games draw unexplored space black; `Gshroud.tga` is drawn as-is (fog owner).
+- [ ] check: a stock A2 mission with `Patrol` on a real path loops it from the first point (needs the A2 path reader).
+- [ ] check: `AllowAsTarget` blocks automatic fire at a unit but not an explicit attack, on the bench (static only today).
+- [ ] check: measure scout and search-and-destroy on stock A2 (Refit `measure/sim57-cmds` has `setpos`/`paths`).
+- [ ] Roots "Politics by Other Means": with `STA64_TEST_ROOTS_INSTALL` the test passes; confirm in a real client that the "N Minutes Remaining" subtitle shows a countdown that drops once a minute.
+- [ ] A mission that renames a unit with `Entity.name` shows it in the HUD (the view carries `attrs.names`; the HUD does not read it yet).
+- [ ] Politics by Other Means (Roots, tutorials 4): the mission opens black and fades in on the Federation fleet (camera on a path, no HUD, no shroud), a voice line plays at 3 s, cuts to the Dominion relay at 26 s, fades out and the game appears with HUD and the objectives panel (never black, never an empty panel)
+- [ ] A1 converter: resolve string arguments held in registers (`CountUnits(team, R.eax)` in rom5/finale4, `CountUnitsNearPoint` in borg3/borg5/rom3)
+- [ ] Carry the LUA-17 converter-runtime guard (`is not alive` answers 0) into the LUA-15 Rust port
+- [ ] View order state (moving / attacking) to replace the A1 `InAttackMode` approximation
+- [ ] Wormhole links: Armada II map pairing (partner pointers of A2 binary maps), A2 `LinkWormholes` (unlinks the old partner), `StuffIntoWormhole` (the Armada I links landed with #1480)
+- [ ] Playthrough plan and reference for A2 a2_fed01 once SetRelation and Colonize land
+- [ ] Smooth the quarter-size gas (a small blur or temporal accumulation as Refit has) and a graphics-menu choice of nebula resolution.
+- [ ] Skip march steps outside the envelope before the flow/swirl reads (per-step cost, ~20 texture reads).
+- [ ] RND-23 planets: confirm in a real window whether planet lighting/texture still misbehaves (see Not verified).
+- [ ] `bench_cli`: `STA64_GPU_TESTS=1 cargo test -p sta64 --test bench_cli session_frames_equal_the_frames_option shot_steps_run_at_tier_two`
+- [ ] Classic 3peace: hover and click a latinum nebula, right-click it with a freighter (mines).
+- [ ] Check at 3440x1440 in game: minimap shroud edge follows the blips/background across the whole display area, and the camera outline sits on the same box.
+- [ ] A1 Instant Action: with stock A1 the HUD shows dilithium 3500, crew 4000 and officers 0/100 for the player; the build menu is not empty.
+- [ ] A1 player move: ships go to warp on long moves as stock A1 does (measure first).
+- [ ] SIM-39: station RECREW toggle (`recrewRate`, 10 s pause after damage, off when full; needs an order seam) and shipyard recrew 20/s from the team pool (with SIM-40). Not measured on the bench.
+- [ ] SIM-46: boarding strength rules (`BoardingParty`, `boardingStrength`, derelict capture, transporter) per the research notes.
+- [ ] SIM-39: facing-weight hardpoint blend when target hardpoint positions reach the sim (Armada II family; in the Fleet Operations profiles the `criticalTargetHardpoints` nodes join it for the hull location, the crew list never does), and the location rolled when the shot is made, carried on the shot so sim and drawing aim at it.
+- [ ] `extraWeaponHardpoints` in Fleet Operations 3 with the key absent: the hook reads no valid list; bench what the weapon then does (it keeps the stock first-slot fallback for now). Only the first name of the list is used for the firing node.
+- [ ] Random target hardpoints (construction drone weld spots, the team-change visual) are not modelled with the aim lists.
+- [ ] SIM-39: expose derelict/system state in `UnitView` (view seam) for the HUD.
+- [ ] SIM-39: bench check that Classic inside Roots hits like stock (one scene on Roots with `STA2 Classic Mod`).
+- [ ] SIM-39: yard crew refill consuming `yard_crew_per_sec`; `Uni*` hook weapon effects are separate.
+- [ ] check: stock A2 `CenterCamera(path, point)` centres the strategy camera on the path point in the client.
+- [ ] check: a siege fleet and a move fleet of a stock A2 mission reach their destination on the bench (static only today).
+- [ ] check: A1 `fed1` playthrough still 0 differences against its reference.
+- [ ] A1 playtest: scout across a 2deadzone-size map takes about 30-40 s; battleship about 50 s; a short hop stays slow.
+- [ ] A1 playtest: a ship turning to a far goal turns at impulse first, warps once within 30 degrees of the goal.
+- [ ] Bench: confirm the stock A1 objectives panel shows a single OBJECTIVES heading and no BRIEFING SUMMARY heading; A2 shows both.
+- [ ] In game: placing an orbital station by click snaps to the planet's orbit and is refused in open space.
+- [ ] Refit look: infinite moons (purple nimbus) still get blue cracks; colour them purple (not done here).
+- [ ] Stock look (A2 stock and Classic): dilithium moons show a blue pulsing halo and blue glowing cracks; infinite moons purple.
+- [ ] Refit look: moons unchanged (no round halo, light in the cracks).
+- [ ] Stock look: asteroids look exactly as before (stock texture).
+- [ ] A1 fed1 opening: title 'PREMONITIONS' fades out at 10 s over 1 s; voice line plays out before the zoom-out; control returns after the 5 s zoom-out (playtest with sound).
+- [ ] A1 title font (title.spr) and size: measure on the original-game bench.
+- [ ] Shipyard repair-dock animation (`repairAnimation`, flags 2/4 at `SetRepairDock`) once the sim has a repair dock.
+- [ ] A windowless GPU frame of a stock mining station docked and undocked.
+- [ ] Units with `animation` off that are not transfer stations: the engine rests their ambient tracks; decide after a visual check.
+- [ ] check: repair time, mining rate modifier, recycle fractions and crew-status thresholds read the unit's effective race (`Sim::unit_race`) when those systems land
+- [ ] check: `latinumCostModifier` documented as an STA64 race ODF key in the modding docs
+- [ ] check: research pod attachments (design on #539)
+- [ ] check: refund of a queued item uses the latinum factor paid under; AI and HUD apply the seat's latinum factor
+- [ ] A1 HUD: dilithium, crew and officers (used/cap) readouts appear top right, update live, for all four races.
+- [ ] SIM-63: A1/A2 `SetRelation` and Roots `setRelation` honoured in a playthrough (a2_fed01 opening loses no ship)
+- [ ] SIM-63 follow-up: silent removal vs destroyed for scripted `Entity.remove` / `RemoveObject` (monitors' view unmeasured)
+- [ ] SIM-63 follow-up: point-defence cover, repair, trade and boarding by relation
+- [ ] LUA-18: install-gated check that every path name the converted stock missions pass to Goto/Patrol/PointAt/GetLocation/BuildObject is either in the mission's map or reported as absent (counts), so a map-fill regression is told from an absent name
+- [ ] Armada I `Goto`/`Patrol`/`PointAt`/`GetLocation` on an absent name: read the A1 executable's script functions (now the A2 rule, not measured)
+- [ ] `GetLocation` default vector value (not measured, zero)
+- [ ] `SetPosition`, `CountUnitsNearPoint`, A1 `BuildObject` on an absent path: engine behaviour is a no-op / 0 for SetPosition and BuildObject (A2 static); still raise here. `A1.GetDistance` returns 1e30 for an absent path.
+- [ ] A1 `finale6`: transwarp-link query (`GetTranswarpExitWormhole`), and make a failed overload parse report the closest overload
+- [ ] SIM-30: Borg colonizing beam (`colonybm`, `cleansingWeaponIndex`, ion beam on an owned planet, 25 colonists/s, full special energy, ship survives); order is rejected for those ships.
+- [ ] SIM-30: ship crew moves to the planet on finish (planets have no crew pool), planet max crew from population level (1000/2000/3000/5000).
+- [ ] SIM-30: pod flight time and pods in flight on STOP; landing spiral and `Destroyed` event; pod vs planet shields (`ignoreShield`).
+- [ ] SIM-30: shield and crew interaction of the 0.1 x damage rule on planets not measured; planet hull value when no row exists is unchanged (takes hull damage).
+- [ ] SIM-30: planets' shields/atmosphere persistence and orbital links; AI planet choice; SimEvents for colonization start/finish/cancel; map-load owner without population; forced cancel when a script changes the planet owner mid-colonization.
+- [ ] SIM-30: bench scenes of research note (pod timeline, growth curve, Borg beam, stop mid-run, steal attempt, SetPlanetCivPop extremes) to move grades from static to measured.
+- [ ] SIM-30: a derelict (crewless) colony ship can still colonize: main has no derelict gate on orders in general (known gap, no gate added).
+- [ ] SIM-30: a people-lost field on the Hit event for planets (the event now reports hull 0).
+- [ ] SIM-30: populated planets show no hull impact spark because the hit event reports hull 0.
+- [ ] `AllStationsDestroyed`/`CountStations` engine parity: team -1 matches nothing and derelicts are not counted in the engine; STA64's CountStations differs (not hit by stock). Bench-check or fix with the derelict latch.
+- [ ] `CommandAllShips` first bool (per-craft state byte not identified) and commands other than STOP/ATTACK: identify the byte; the others need targets or seams.
+- [ ] `GetNextCraft`/`GetFirstCraft` list membership of dying and unfinished objects: not measured.
+- [ ] LUA-20: a disabled seat in a stock mission (A2 borg07 mid-mission `DisableAllAITeams`) stops building and sending waves but still defends its base; a re-enable or plan load brings it back (game check, original not measured).
+- [ ] LUA-20 follow-up: defend-only / wave-upkeep subset for a disabled seat once the distress-call rule is read (known deviation).
+- [ ] LUA-20 / SIM-61: mission save must carry per seat `ai`, `enabled` and the plan.
+- [ ] UI-38: right-click colonize (default-mode vote, priority 5; refusal red cursor and voice) in `sta_sim::context` and the bench `rclick`.
+- [ ] UI-38: stock command hotkeys from `Input.map` (colonize = GreyInsert, harvest = H, rally = P, ...), none wired in the HUD today.
+- [ ] UI-38: `c_colonize` / `c_nocolonize` sprite cursors while a COLONIZE pick is armed.
+- [ ] UI-38: planet readout of population, cap and colonizer in the info bar (`WorldView.colonies`), after #681.
+- [ ] UI-38: `OrderKind::Colonize` and the colony ship's `eventAcknowledge` voice for the HUD order.
+- [ ] UI-38: COLONIZE for the Borg beam colony ship once the simulation models the beam (stock shows the button).
+- [ ] UI-38: bench check of the original's COLONIZE availability for mixed selections and of which planets the cursor accepts.
+- [ ] Player check: converted A1 rom3 no longer fires the four wormhole-switch rules every tick once wormhole objects exist; A1 fed5's opening survives Worf (currently ends lost at ~45 s in the stand-in run).
+- [x] Both Armada I `GetDistance` overloads use X and Z. The path form clamps out-of-range point indices.
+- [ ] RND-12: a bench verb for planet population, then a pair of a colonized planet against the original (Stock look, both hemispheres).
+- [ ] RND-12: whether the original keeps drawing a planet's old cities when its owner becomes neutral (not established; they stay drawn here).
+- [ ] RND-12 (see #545): the planet hemisphere meshes face inward, so a planet draws the far wall of its sphere; check the cloud shell and halo against the original.
+- [ ] RND-12: measure the 16x16 alloc picture's filtering, the drawn population at map load and the pass's night-side lighting on the original.
+- [ ] LUA-20: a2_borg01 / a2_borg10 end near a `DisableAllAITeams`; check in the original whether a disabled team's distress responses and running waves change what `IsCompromised`/`CountStations` see there (not measured).
+- [ ] LUA-20: player check in game: a mission with `DisableAllAITeams` in a cineractive (borg01) and its AI waves afterwards.
+- [ ] SIM-61: mission-save blob carries per seat `ai`, `enabled`, plan; host-side requests outside `think` (replies) in the command stream.

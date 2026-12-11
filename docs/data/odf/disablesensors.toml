@@ -1,0 +1,9 @@
+key = "disableSensors"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Disables sensors of units inside"
+
+[support]
+status = "yes"

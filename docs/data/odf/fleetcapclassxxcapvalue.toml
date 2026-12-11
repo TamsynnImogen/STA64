@@ -1,0 +1,6 @@
+key = "fleetcapclassXXcapvalue"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Cap value for the matching fleetcapclassXX entry"

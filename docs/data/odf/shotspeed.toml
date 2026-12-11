@@ -1,0 +1,9 @@
+key = "shotSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum speed of the ordnance; beams use a hardcoded speed"
+
+[support]
+status = "yes"

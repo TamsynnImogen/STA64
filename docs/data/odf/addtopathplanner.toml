@@ -1,0 +1,9 @@
+key = "addToPathPlanner"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "When false no footprint is made and units path straight through, allowing building inside"
+
+[support]
+status = "yes"

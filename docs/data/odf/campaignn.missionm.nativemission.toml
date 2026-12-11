@@ -1,0 +1,6 @@
+key = "campaignN.missionM.nativeMission"
+
+[manual]
+engine = "EXT"
+kind = "int;0-9"
+purpose = "Borrowed native mission slot used for launching"

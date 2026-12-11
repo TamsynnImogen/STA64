@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "DEFAULT_TERRAIN_VALUE"
+status = "yes"
+note = "Path planner terrain value."

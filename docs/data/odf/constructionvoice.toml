@@ -1,0 +1,11 @@
+key = "constructionVoice"
+
+[manual]
+engine = "FO"
+kind = "enum"
+purpose = "Selects the hardcoded construction begin/complete/cancel event set"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

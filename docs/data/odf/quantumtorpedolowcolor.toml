@@ -1,0 +1,6 @@
+key = "quantumTorpedoLowColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the quantum torpedo row at low level"

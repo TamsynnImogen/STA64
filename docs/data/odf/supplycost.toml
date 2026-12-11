@@ -1,0 +1,6 @@
+key = "supplyCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cost in the added supply pool; default 0"

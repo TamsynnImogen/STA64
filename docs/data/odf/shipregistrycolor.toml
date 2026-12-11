@@ -1,0 +1,9 @@
+key = "shipRegistryColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Registry text colour"
+
+[support]
+status = "yes"

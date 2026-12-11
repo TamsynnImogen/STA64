@@ -1,0 +1,12 @@
+key = "mStar.#"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of stars of type X in the middle layer"
+
+[support]
+status = "partial"
+note = "As bstar.#: the medium layer (drawn with the background layer's sizes for now)."
+ignored = ["A1"]
+verified = { A1 = "exe" }

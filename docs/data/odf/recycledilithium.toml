@@ -1,0 +1,9 @@
+key = "recycleDilithium"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Dilithium refunded on decommissioning"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "shieldgeneratorCrewLoss"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percent of remaining crew lost when the shieldgenerator subsystem is destroyed"
+
+[support]
+status = "yes"

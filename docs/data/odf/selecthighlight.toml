@@ -1,0 +1,6 @@
+key = "selectHighlight"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Selection highlight flag (description absent in the guide)"

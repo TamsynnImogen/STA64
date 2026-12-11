@@ -1,0 +1,9 @@
+key = "ignoreParentMaps"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Show only this mod's own maps, not the parent's"
+
+[support]
+status = "yes"

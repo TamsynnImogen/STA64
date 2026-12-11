@@ -1,0 +1,6 @@
+key = "battleEnemyHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab: enemy column header area"

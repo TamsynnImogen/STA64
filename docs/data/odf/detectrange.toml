@@ -1,0 +1,6 @@
+key = "detectRange"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance within which the mine array detects and chases foes"

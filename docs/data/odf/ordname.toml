@@ -1,0 +1,9 @@
+key = "ordName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Ordnance ODF the weapon launches; an invalid file crashes the game"
+
+[support]
+status = "yes"

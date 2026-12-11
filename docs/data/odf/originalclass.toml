@@ -1,0 +1,6 @@
+key = "originalClass"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Name used to group ships for double-click selection"

@@ -1,0 +1,9 @@
+key = "shipType"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Letter code placing the craft in an AI formation"
+
+[support]
+status = "yes"

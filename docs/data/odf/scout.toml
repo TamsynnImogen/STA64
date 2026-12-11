@@ -1,0 +1,9 @@
+key = "scout"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "AI uses it as a scout that explores the map"
+
+[support]
+status = "yes"

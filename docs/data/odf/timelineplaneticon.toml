@@ -1,0 +1,6 @@
+key = "timelinePlanetIcon"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Timeline tab: icon bitmap for planet events"

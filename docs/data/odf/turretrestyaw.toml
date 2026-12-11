@@ -1,0 +1,9 @@
+key = "turretRestYaw"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret yaw the turret idles at (deg)"
+
+[support]
+status = "yes"

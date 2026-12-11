@@ -1,0 +1,9 @@
+key = "shuttleCraftTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom tooltip text for the shuttle craft row"
+
+[support]
+status = "yes"

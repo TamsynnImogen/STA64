@@ -1,0 +1,9 @@
+key = "shieldDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds before shield regeneration resumes after shields drop or are disabled"
+
+[support]
+status = "yes"

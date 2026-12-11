@@ -1,0 +1,12 @@
+key = "explosionSprite"
+
+[manual]
+engine = "A2;FO"
+kind = "string;sprite"
+purpose = "Sprite for the detonation"
+
+[support]
+status = "no"
+note = "Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet."
+ignored = ["A2"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -1,0 +1,9 @@
+key = "commandNames"
+
+[manual]
+engine = "FO?"
+kind = "string;array"
+purpose = "Lists command ODFs available in the command interface"
+
+[support]
+status = "yes"

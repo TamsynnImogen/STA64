@@ -1,0 +1,9 @@
+key = "alwaysActivePlayer"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Weapon is always active while held by a human player"
+
+[support]
+status = "yes"

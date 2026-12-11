@@ -1,0 +1,9 @@
+key = "recycleExchangeRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Metal/dilithium exchange ratio used when converting one into the other, per 100 units"
+
+[support]
+status = "yes"

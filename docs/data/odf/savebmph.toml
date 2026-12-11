@@ -1,0 +1,6 @@
+key = "saveBmpH"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap of the Save button, pressed state"

@@ -1,0 +1,6 @@
+key = "moduleXTechnologyEntry"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Names a MODULE entry in tech tree gating module X"

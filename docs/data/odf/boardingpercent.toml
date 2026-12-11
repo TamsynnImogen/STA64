@@ -1,0 +1,9 @@
+key = "boardingPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance that the hit boards the target; allies gain crew, enemies lose it"
+
+[support]
+status = "yes"

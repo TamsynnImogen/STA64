@@ -1,0 +1,9 @@
+key = "closedScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Size multiplier when fully closed"
+
+[support]
+status = "yes"

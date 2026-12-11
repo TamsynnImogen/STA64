@@ -1,0 +1,6 @@
+key = "economyHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: economy column header area"

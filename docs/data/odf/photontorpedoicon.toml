@@ -1,0 +1,9 @@
+key = "photonTorpedoIcon"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Sprite or stock atlas name for photon icon mode"
+
+[support]
+status = "yes"

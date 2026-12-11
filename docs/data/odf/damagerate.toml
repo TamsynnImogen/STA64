@@ -1,0 +1,10 @@
+key = "damageRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Damage per second while active, increased per supporting unit"
+
+[support]
+status = "yes"
+note = "Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent."

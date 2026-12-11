@@ -1,0 +1,6 @@
+key = "swarmX#MaxSpeed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum member speed, default 10"

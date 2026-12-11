@@ -1,0 +1,9 @@
+key = "colorDisabled"
+
+[manual]
+engine = "A2"
+kind = "rgb;float-array"
+purpose = "Colour of buttons when unavailable"
+
+[support]
+status = "yes"

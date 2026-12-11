@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "TRANSPORTER_RANGE"
+status = "yes"
+note = "Transporter rules."

@@ -1,0 +1,6 @@
+key = "selectPodsTogether"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Clicking a station or attached yard selects the whole complex"

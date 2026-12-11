@@ -1,0 +1,9 @@
+key = "weaponsRepairTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds to repair one hitpoint of this subsystem"
+
+[support]
+status = "yes"

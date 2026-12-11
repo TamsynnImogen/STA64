@@ -1,0 +1,6 @@
+key = "infoSingle<Element><Property>"
+
+[manual]
+engine = "EXT"
+kind = "table"
+purpose = "Family of independent per-element selected-panel controls for medium panel"

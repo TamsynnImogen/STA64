@@ -1,0 +1,6 @@
+key = "replacementOdf"
+
+[manual]
+engine = "EXT?"
+kind = "string"
+purpose = "Field a module requests for destroyed-object replacement policy; appears as example module"

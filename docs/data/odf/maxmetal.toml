@@ -1,0 +1,9 @@
+key = "maxMetal"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Metal/connections carrying capacity"
+
+[support]
+status = "yes"

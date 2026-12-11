@@ -1,0 +1,9 @@
+key = "drainTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds over which the total drain is delivered; must exceed zero"
+
+[support]
+status = "yes"

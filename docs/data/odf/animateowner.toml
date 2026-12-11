@@ -1,0 +1,9 @@
+key = "animateOwner"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Owner plays its animation when the weapon fires; only some weapon classes support it"
+
+[support]
+status = "yes"

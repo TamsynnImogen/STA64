@@ -1,0 +1,9 @@
+key = "fleetCapClass#capValue"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Cap slots the matching class occupies; negative raises the cap instead"
+
+[support]
+status = "yes"

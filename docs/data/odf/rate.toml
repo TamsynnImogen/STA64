@@ -1,0 +1,9 @@
+key = "rate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Expansion speed of the shockwave ring"
+
+[support]
+status = "yes"

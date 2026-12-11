@@ -1,0 +1,6 @@
+key = "pitchDefaultSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: speed of returning to resting pitch"

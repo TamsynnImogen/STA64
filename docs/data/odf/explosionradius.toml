@@ -1,0 +1,6 @@
+key = "explosionRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance the wave travels before fading out and ceasing to act"

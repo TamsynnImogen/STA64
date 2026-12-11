@@ -1,0 +1,9 @@
+key = "lightFalloffRange"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Extra distance over which the glow fades to zero"
+
+[support]
+status = "yes"

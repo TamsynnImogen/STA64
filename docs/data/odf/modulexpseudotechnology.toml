@@ -1,0 +1,6 @@
+key = "moduleXPseudoTechnology"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Compatibility alias of moduleXTechnologyEntry"

@@ -1,0 +1,6 @@
+key = "latinumHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: latinum column header area"

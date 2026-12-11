@@ -1,0 +1,9 @@
+key = "repairModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on subsystem repair rate for affected objects"
+
+[support]
+status = "yes"

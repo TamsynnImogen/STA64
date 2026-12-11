@@ -1,0 +1,6 @@
+file = "ADLOG_CFG.h"
+entry = "cfgTradeStations"
+status = "no"
+note = "Parsed by the Armada II family and read by nothing: no effect on the Admiral's Log score; STA64 does not read it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

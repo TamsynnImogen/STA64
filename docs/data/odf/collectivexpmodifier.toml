@@ -1,0 +1,6 @@
+key = "collectiveXPModifier"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Scale applied to the pooled next-rank threshold (default 1)"

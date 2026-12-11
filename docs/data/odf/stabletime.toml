@@ -1,0 +1,9 @@
+key = "stableTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the spawned object stays at full size"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "directionalShieldColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB 0..1 for the normal ring colour"

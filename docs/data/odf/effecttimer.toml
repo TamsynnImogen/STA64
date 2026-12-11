@@ -1,0 +1,11 @@
+key = "effectTimer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Cloak cooldown/cycle duration in seconds"
+
+[support]
+status = "yes"
+note = "Cloak classes: absent means the engines' default (not 0)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

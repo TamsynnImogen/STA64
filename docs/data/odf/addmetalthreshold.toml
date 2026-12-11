@@ -1,0 +1,6 @@
+key = "addMetalThreshold"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Cap on metal obtainable through addMetal; zero disables the cap"

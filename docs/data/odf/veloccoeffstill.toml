@@ -1,0 +1,9 @@
+key = "velocCoeffStill"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: turning speed when stopped, as fraction of combat speed"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "buildArrowDownRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab scrollbar: down arrow area"

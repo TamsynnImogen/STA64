@@ -1,0 +1,6 @@
+key = "file"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "BZN filename launched for a custom mission or replacing a native slot"

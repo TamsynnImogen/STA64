@@ -1,0 +1,6 @@
+key = "emissiveXLifeSupport"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Indexed emissive map for life support"

@@ -1,0 +1,6 @@
+key = "usesBiomatter"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "If false the faction ignores biomatter costs and hides them in tooltips"

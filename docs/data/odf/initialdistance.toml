@@ -1,0 +1,9 @@
+key = "initialDistance"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance from the craft at which the warp sprite appears"
+
+[support]
+status = "yes"

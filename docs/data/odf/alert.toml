@@ -1,0 +1,12 @@
+key = "alert"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Relay enabling the formation/AI alert command menus for this object"
+
+[support]
+status = "yes"
+note = "Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

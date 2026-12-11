@@ -1,0 +1,9 @@
+key = "detectRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance from the mine within which it detects and chases foes"
+
+[support]
+status = "yes"

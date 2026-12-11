@@ -1,0 +1,12 @@
+key = "validTargets"
+
+[manual]
+engine = "FO"
+kind = "bool;pair-array"
+purpose = "Per-target-type filter of what the weapon may hit"
+
+[support]
+status = "yes"
+note = "Read by every Fleet Operations hook; the sim runs the Fleet Operations point-defence path under Fleet Operations 4 only until the combat claim opens it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

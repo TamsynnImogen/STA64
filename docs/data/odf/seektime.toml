@@ -1,0 +1,9 @@
+key = "seekTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the missile obeys its turn limit after firing before flying straight"
+
+[support]
+status = "yes"

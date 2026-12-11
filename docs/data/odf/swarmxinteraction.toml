@@ -1,0 +1,6 @@
+key = "swarmXInteraction"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Hardpoints members may visit and linger at"

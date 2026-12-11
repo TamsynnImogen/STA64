@@ -1,0 +1,9 @@
+key = "specialEnergyRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Special weapon energy regenerated per second"
+
+[support]
+status = "yes"

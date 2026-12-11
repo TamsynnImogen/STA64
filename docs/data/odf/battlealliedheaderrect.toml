@@ -1,0 +1,6 @@
+key = "battleAlliedHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab: allied column header area"

@@ -1,0 +1,6 @@
+key = "infoSingle<Element>BackgroundColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Tint of the empty bar track"

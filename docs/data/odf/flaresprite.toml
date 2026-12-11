@@ -1,0 +1,9 @@
+key = "flareSprite"
+
+[manual]
+engine = "A2"
+kind = "string;sprite"
+purpose = "Sprite for the muzzle flare at the firing hardpoint"
+
+[support]
+status = "yes"

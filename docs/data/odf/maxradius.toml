@@ -1,0 +1,9 @@
+key = "maxRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Outer search distance for the emerged vessel; leaving it undefined crashes"
+
+[support]
+status = "yes"

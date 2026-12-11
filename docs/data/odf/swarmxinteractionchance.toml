@@ -1,0 +1,6 @@
+key = "swarmXInteractionChance"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Probability of choosing an interaction point after each roaming leg"

@@ -1,0 +1,6 @@
+key = "replacementFractionSOD"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Model that is created and fragmented when the weapon activates"

@@ -1,0 +1,6 @@
+key = "menuView"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Named Refit backdrop scene for the campaign or mission; mission wins"

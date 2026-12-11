@@ -1,0 +1,9 @@
+key = "SHOWMETHEMONEY_DILITHIUM"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cheat grant amount of dilithium (0..100000000, default 10000)"
+
+[support]
+status = "yes"

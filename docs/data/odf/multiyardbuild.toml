@@ -1,0 +1,6 @@
+key = "MultiYardBuild"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Opts the mod into distributing builds across several selected identical yards"

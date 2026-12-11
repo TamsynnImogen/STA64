@@ -1,0 +1,9 @@
+key = "shotAccel"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Acceleration from firing up to the shot maximum speed"
+
+[support]
+status = "yes"

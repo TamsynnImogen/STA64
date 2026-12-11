@@ -1,0 +1,6 @@
+key = "minTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Minimum seconds a panel moves in one direction"

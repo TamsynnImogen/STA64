@@ -1,0 +1,9 @@
+key = "healthRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hull hitpoints regenerated per second; 0 blocks repair"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "detectClass"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Detection class value, must be 3"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

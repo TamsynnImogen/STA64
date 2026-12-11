@@ -1,0 +1,9 @@
+key = "race"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Faction the object belongs to; sets its global attributes and must name a valid faction"
+
+[support]
+status = "yes"

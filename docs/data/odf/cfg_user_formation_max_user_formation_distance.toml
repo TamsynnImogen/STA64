@@ -1,0 +1,6 @@
+key = "cfg_USER_FORMATION_MAX_USER_FORMATION_DISTANCE"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "AI tuning constant, hardcoded default exposed as a config key; user formations: largest allowed spread"

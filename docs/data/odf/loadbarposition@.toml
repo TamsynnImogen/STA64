@@ -1,0 +1,6 @@
+key = "loadbarPosition#"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: horizontal screen position of the loading bar"

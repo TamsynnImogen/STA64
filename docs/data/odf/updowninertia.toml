@@ -1,0 +1,9 @@
+key = "upDownInertia"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: inertia of vertical motion causing skid"
+
+[support]
+status = "yes"

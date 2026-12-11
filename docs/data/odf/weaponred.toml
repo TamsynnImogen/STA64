@@ -1,0 +1,9 @@
+key = "weaponRed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on weapon shot delay while the unit is at red crew status"
+
+[support]
+status = "yes"

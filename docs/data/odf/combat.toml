@@ -1,0 +1,9 @@
+key = "COMBAT"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows and enables the Attack command"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "rotationRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Rotation rate of the ordnance while falling off the target"

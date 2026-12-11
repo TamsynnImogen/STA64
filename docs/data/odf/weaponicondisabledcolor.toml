@@ -1,0 +1,9 @@
+key = "weaponIconDisabledColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Weapon icon colour when disabled"
+
+[support]
+status = "yes"

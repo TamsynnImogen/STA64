@@ -1,0 +1,6 @@
+key = "adLogBG"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Background bitmap of the Admiral's Log window"

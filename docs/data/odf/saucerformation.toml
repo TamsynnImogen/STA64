@@ -1,0 +1,9 @@
+key = "saucerFormation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Uses a hardcoded formation suited to saucer/stardrive merging"
+
+[support]
+status = "yes"

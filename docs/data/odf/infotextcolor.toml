@@ -1,0 +1,11 @@
+key = "infoTextColor"
+
+[manual]
+engine = "EXT?"
+kind = "rgb"
+purpose = "Shared fallback text colour for selected panel"
+
+[support]
+status = "yes"
+note = "Selected-panel name, class and population text and the info-bar name in the Armada II family; the Fleet Operations hooks and Roots override name and class with their own keys."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

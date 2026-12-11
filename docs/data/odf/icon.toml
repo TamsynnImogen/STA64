@@ -1,0 +1,6 @@
+key = "Icon"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Icon file used for window, shortcut and mod settings"

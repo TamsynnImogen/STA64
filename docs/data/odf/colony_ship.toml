@@ -1,0 +1,9 @@
+key = "COLONY_SHIP"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Colonize command"
+
+[support]
+status = "yes"

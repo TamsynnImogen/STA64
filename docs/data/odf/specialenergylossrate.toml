@@ -1,0 +1,10 @@
+key = "specialEnergyLossRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Rate at which special energy is consumed during use of the weapon"
+
+[support]
+status = "yes"
+note = "The bio pulse drains the main unit from its shot on and ends when the energy is gone, with no time limit; the engine's own default when absent. Until #1723 STA64 drained from the cast, ended the pulse after a fixed time and used zero when absent."

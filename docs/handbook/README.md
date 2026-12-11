@@ -20,7 +20,10 @@ location, e.g. `HANDBOOK_BASE=/ npm run build` for a root-hosted preview.
   sit beside it. The sidebar is generated from the folders.
 - `src/content.config.ts` the `docs` collection (Starlight schema plus
   `status`, `sources`, `adr`) and data collections. `odfKeys` reads
-  `../data/odf_keys.csv` in place; nothing is copied.
+  `../data/generated/odf_keys.csv`, which `npm run dev` and `npm run build`
+  render first from the per-key files in `../data/odf/` (`npm run data`, which
+  runs `python3 ../../tools/odf_data.py render`; Python 3.11 or newer). The
+  rendered file is not committed.
 - `src/components/` `KeyTable` (filterable table of a data collection),
   `StatusBadge`, `SubsystemCard`, `Footer` (shows the "Documents:" aside).
 - `src/styles/theme.css` the palette and fonts.
@@ -54,4 +57,4 @@ Tables rendered from data (<KeyTable />) or short prose rules.
 - Reference tables are edited at their data source, not in the page.
 - Clean-room (ADR 0003): no stock unit, file or lookup names, no values, counts or
   samples from game files, no franchise symbols or fonts. The ODF table's
-  CSV carries presence flags and STA64 grades only, no counts or samples.
+  data carries presence flags and STA64 grades only, no counts or samples.

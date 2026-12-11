@@ -1,0 +1,6 @@
+key = "horizontalOverlay"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap used for horizontal overlay lines on log screens"

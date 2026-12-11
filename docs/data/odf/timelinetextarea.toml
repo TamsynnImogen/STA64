@@ -1,0 +1,6 @@
+key = "timeLineTextArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: text area of an entry"

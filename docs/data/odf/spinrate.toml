@@ -1,0 +1,6 @@
+key = "spinRate"
+
+[manual]
+engine = "A2"
+kind = "vector"
+purpose = "Spin applied to affected craft per axis"

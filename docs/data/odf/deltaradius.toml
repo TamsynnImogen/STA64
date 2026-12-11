@@ -1,0 +1,9 @@
+key = "deltaRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Step between search circles when scanning from min to max radius"
+
+[support]
+status = "yes"

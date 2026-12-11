@@ -1,0 +1,9 @@
+key = "item#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Third-level map editor entries: objects that can be placed on the map"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "groundTextureName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Texture name (no extension) for the ground layer"
+
+[support]
+status = "yes"

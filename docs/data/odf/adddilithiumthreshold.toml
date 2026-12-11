@@ -1,0 +1,6 @@
+key = "addDilithiumThreshold"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Cap on dilithium obtainable through addDilithium; zero disables the cap"

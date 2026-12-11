@@ -1,0 +1,9 @@
+key = "shieldgeneratorHitPercent"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percent chance a hit lands on this subsystem; all sum to 100"
+
+[support]
+status = "yes"

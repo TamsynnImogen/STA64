@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "HIGHEST_QUADTREE_GRID_RESOLUTION"
+status = "yes"
+note = "Path planner grid resolution."

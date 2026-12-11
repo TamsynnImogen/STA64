@@ -1,0 +1,6 @@
+key = "animationX#event"
+
+[manual]
+engine = "EXT"
+kind = "event"
+purpose = "Binds an SOD animation clip to a lifecycle event (family animationXevent; acceptance pending)"

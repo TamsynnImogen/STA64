@@ -1,0 +1,6 @@
+key = "minimumShotInterval"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds between banked shots"

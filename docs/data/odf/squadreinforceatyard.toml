@@ -1,0 +1,6 @@
+key = "squadReinforceAtYard"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether lost members are replaced during repair visits (default 1)"

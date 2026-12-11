@@ -1,0 +1,9 @@
+key = "torpedoResupplyRange"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Resupply provider range in world units (default 200)"
+
+[support]
+status = "yes"

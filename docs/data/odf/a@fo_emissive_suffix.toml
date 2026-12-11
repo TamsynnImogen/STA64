@@ -1,0 +1,6 @@
+key = "A2FO_EMISSIVE_SUFFIX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Naming suffix for auto-discovered emissive maps"

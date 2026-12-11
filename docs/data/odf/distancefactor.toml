@@ -1,0 +1,11 @@
+key = "distanceFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Meters per map unit for the 3D sound environment"
+
+[support]
+status = "parsed"
+note = "Read into the audio settings; not applied to playback yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

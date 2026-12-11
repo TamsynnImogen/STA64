@@ -1,0 +1,6 @@
+key = "shieldTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Short tooltip prefix text for selected shield bar"

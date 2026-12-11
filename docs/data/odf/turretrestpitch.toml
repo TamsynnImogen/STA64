@@ -1,0 +1,9 @@
+key = "turretRestPitch"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret pitch the turret idles at (deg)"
+
+[support]
+status = "yes"

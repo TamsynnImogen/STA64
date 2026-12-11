@@ -1,0 +1,9 @@
+key = "multiReqMin#"
+
+[manual]
+engine = "A2"
+kind = "int;array"
+purpose = "Minimum unit count per required class for multi-unit weapons"
+
+[support]
+status = "yes"

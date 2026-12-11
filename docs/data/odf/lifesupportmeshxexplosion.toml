@@ -1,0 +1,6 @@
+key = "lifeSupportMeshXexplosion"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Optional explosion ODF built at the paired life-support mesh node when it is lost"

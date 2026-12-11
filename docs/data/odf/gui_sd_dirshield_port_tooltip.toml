@@ -1,0 +1,6 @@
+key = "GUI_SD_DIRSHIELD_PORT_TOOLTIP"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Short tooltip for the port shield facing"

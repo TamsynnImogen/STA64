@@ -1,0 +1,6 @@
+key = "battlesArrowDownRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab scrollbar: down arrow area"

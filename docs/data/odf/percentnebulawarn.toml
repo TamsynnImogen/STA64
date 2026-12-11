@@ -1,0 +1,10 @@
+key = "percentNebulaWarn"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Health/crew fraction below which the nebula-death-imminent event fires"
+
+[support]
+status = "parsed"
+note = "Read into the unit's stats; no system uses it yet."

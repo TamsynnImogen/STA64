@@ -1,0 +1,9 @@
+key = "invalidAsTarget"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Ignored by default; ordered attackers fire only once"
+
+[support]
+status = "yes"

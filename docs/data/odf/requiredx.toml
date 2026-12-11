@@ -1,0 +1,6 @@
+key = "requiredX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Slot naming a module the mod demands to be loaded"

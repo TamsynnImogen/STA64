@@ -1,0 +1,6 @@
+key = "turretX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Child turret ODF basename for slot X (0..64)"

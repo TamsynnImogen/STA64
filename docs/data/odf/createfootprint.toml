@@ -1,0 +1,12 @@
+key = "createFootprint"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Stations only: whether a footprint is created"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks: 0 builds without a footprint. On destruction of a unit whose ODF has destroyFootprint the footprint is released only when createFootprint = 1 (absent counts as 0)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

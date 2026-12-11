@@ -1,0 +1,6 @@
+key = "rollCoupling"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: amount of roll while turning"

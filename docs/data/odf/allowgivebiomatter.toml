@@ -1,0 +1,11 @@
+key = "allowGiveBiomatter"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether this faction may gift biomatter to allies via the comms menu"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

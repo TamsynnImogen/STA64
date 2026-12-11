@@ -1,0 +1,9 @@
+key = "turretPitchRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret pitch turn rate (deg/s)"
+
+[support]
+status = "yes"

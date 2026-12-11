@@ -1,0 +1,6 @@
+key = "animationXspeed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Playback speed multiplier for clip X, positive up to 10000"

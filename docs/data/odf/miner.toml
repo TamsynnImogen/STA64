@@ -1,0 +1,10 @@
+key = "MINER"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Mine command for freighters"
+
+[support]
+status = "yes"
+note = "Armada II family command palette flag (command source); off when absent. Armada I does not read it."

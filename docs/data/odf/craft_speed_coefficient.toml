@@ -1,0 +1,9 @@
+key = "craft_speed_coefficient"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Controls how rapidly craft are slowed to the speed fraction"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "shipID"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Craft ODF that emerges from the singularity (spawned neutral); invalid value crashes"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "formationBehind"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Distance the central firing unit sits ahead of the charging units"

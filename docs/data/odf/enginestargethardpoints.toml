@@ -1,0 +1,10 @@
+key = "enginesTargetHardpoints"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Model hardpoints where fire aimed at the engines lands"
+
+[support]
+status = "partial"
+note = "Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."

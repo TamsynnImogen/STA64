@@ -1,0 +1,9 @@
+key = "reflectHitOwnerRatio"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of reflected shots that strike the shooter"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "overview"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Descriptive text for a campaign"

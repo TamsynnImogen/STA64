@@ -1,0 +1,9 @@
+key = "craft_speed_limit"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Absolute speed cap inside; -1 means unlimited"
+
+[support]
+status = "yes"

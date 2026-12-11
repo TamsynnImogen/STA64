@@ -1,0 +1,9 @@
+key = "infoSingleShieldBarArea"
+
+[manual]
+engine = "EXT?"
+kind = "table;rect"
+purpose = "Existing shield bar rect; A2FO adds hover region on it"
+
+[support]
+status = "yes"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSTRATEGIC_GRID_RENDER"
+status = "yes"
+note = "Grid in the normal view."

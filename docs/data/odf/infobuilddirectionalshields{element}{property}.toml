@@ -1,0 +1,6 @@
+key = "infoBuildDirectionalShields<Element><Property>"
+
+[manual]
+engine = "EXT"
+kind = "list;rgb;sprite"
+purpose = "Same element/property set for the tall panel; each omitted property inherits the infoSingle value"

@@ -1,0 +1,6 @@
+key = "infestationDelay"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Seconds until infestation hatches (default 10)"

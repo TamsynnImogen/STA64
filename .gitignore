@@ -5,3 +5,4 @@
 __pycache__/
 *.pyc
 /tools/gated.local
+/docs/data/generated/

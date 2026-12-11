@@ -1,0 +1,6 @@
+key = "FastAlphaMeshVB"
+
+[manual]
+engine = "EXT"
+kind = "enum;0-2"
+purpose = "How the bump-off DXVK path handles sorted transparent materials"

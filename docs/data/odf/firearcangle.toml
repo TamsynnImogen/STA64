@@ -1,0 +1,9 @@
+key = "fireArcAngle"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Total diameter of cone volume"
+
+[support]
+status = "yes"

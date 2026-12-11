@@ -1,0 +1,9 @@
+key = "canPlayColonizePlanets"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the faction is allowed in the colonise-planets multiplayer mode"
+
+[support]
+status = "yes"

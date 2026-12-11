@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "STARTING_CREW_CAPACITY"
+status = "yes"
+note = "Starting crew capacity."

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SHIP_COMBAT_FLOOR"
+status = "yes"
+note = "Lowest height of the combat camera band."

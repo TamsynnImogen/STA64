@@ -1,0 +1,9 @@
+key = "cargoKey#"
+
+[manual]
+engine = "A2"
+kind = "string;indexed"
+purpose = "Name or localisation key of a cargo item; numbered entries must be unique"
+
+[support]
+status = "yes"

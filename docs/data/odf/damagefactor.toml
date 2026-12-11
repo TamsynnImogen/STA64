@@ -1,0 +1,9 @@
+key = "damageFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fractional change to damage dealt by allied craft in the area (affectorType 1)"
+
+[support]
+status = "yes"

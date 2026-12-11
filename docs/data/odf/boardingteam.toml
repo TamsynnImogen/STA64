@@ -1,0 +1,6 @@
+key = "boardingTeam"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Listed under FO commands with no function"

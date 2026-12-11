@@ -1,0 +1,6 @@
+key = "buildItemX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "In the map editor menu, a target may itself hold buildItemX entries to nest submenus"

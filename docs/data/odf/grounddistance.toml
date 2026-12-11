@@ -1,0 +1,6 @@
+key = "groundDistance"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Gap between ground and atmosphere layers; 0 hides atmosphere, below -1 hides ground"

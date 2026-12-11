@@ -1,0 +1,6 @@
+key = "photonTorpedoColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the photon torpedo row when healthy"

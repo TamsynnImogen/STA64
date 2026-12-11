@@ -1,0 +1,10 @@
+key = "maxAsteroids"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum count of visual asteroids; below 1 crashes"
+
+[support]
+status = "partial"
+note = "Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original."

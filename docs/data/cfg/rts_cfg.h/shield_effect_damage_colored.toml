@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SHIELD_EFFECT_DAMAGE_COLORED"
+status = "yes"
+note = "Shield hit colouring switch."

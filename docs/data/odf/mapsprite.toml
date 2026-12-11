@@ -1,0 +1,9 @@
+key = "mapSprite"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Minimap sprite scaling with map size; visible through fog but not shroud"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "alwaysActiveAI"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Weapon is always active while held by an AI player"
+
+[support]
+status = "yes"

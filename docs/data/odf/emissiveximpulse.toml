@@ -1,0 +1,6 @@
+key = "emissiveXImpulse"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Indexed emissive map for impulse"

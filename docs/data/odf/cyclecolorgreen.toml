@@ -1,0 +1,6 @@
+key = "cycleColorGreen"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Green intensity of the colour cycling on units hit by the waves"

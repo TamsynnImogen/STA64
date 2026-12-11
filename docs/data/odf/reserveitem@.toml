@@ -1,0 +1,9 @@
+key = "reserveItem#"
+
+[manual]
+engine = "A2"
+kind = "bool;indexed"
+purpose = "Gives buildItem# priority over the first build slot and reserves that location for it"
+
+[support]
+status = "yes"

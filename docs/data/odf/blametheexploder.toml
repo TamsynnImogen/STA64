@@ -1,0 +1,6 @@
+key = "blameTheExploder"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If set, the exploding object is credited for kills caused in the admiral's log"

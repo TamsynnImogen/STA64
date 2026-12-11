@@ -1,0 +1,9 @@
+key = "ignoreValidAsTarget"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "AI and autonomy ignore target invalidation (e.g. by beaming) for this weapon"
+
+[support]
+status = "yes"

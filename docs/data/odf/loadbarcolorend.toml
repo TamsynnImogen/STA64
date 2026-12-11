@@ -1,0 +1,11 @@
+key = "loadbarColorEnd"
+
+[manual]
+engine = "FO"
+kind = "rgb"
+purpose = "Loading screen: colour of the loading bar at its end, blended gradually"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

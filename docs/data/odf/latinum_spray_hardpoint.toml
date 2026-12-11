@@ -1,0 +1,12 @@
+key = "latinum_spray_hardpoint"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model hardpoint where the latinum spray emerges"
+
+[support]
+status = "no"
+note = "Armada II family freighter latinum spray node (render, not yet)."
+ignored = ["A1"]
+verified = { A1 = "exe" }

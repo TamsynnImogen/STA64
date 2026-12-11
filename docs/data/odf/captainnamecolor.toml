@@ -1,0 +1,11 @@
+key = "captainNameColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Captain name colour"
+
+[support]
+status = "yes"
+note = "No original engine or hook reads it (layout files set it). STA64 colours an A2FOExtensions captain name with it and nothing else."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,9 @@
+key = "green_glow"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Green glow intensity, 0 to 1"
+
+[support]
+status = "yes"

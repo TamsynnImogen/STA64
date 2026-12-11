@@ -1,0 +1,12 @@
+key = "hitModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Listed but non-functional"
+
+[support]
+status = "no"
+note = "Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

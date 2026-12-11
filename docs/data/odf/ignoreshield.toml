@@ -1,0 +1,9 @@
+key = "ignoreShield"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Visual only: hide shield impact so the shot appears to hit the hull"
+
+[support]
+status = "yes"

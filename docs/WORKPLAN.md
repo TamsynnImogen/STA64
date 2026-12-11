@@ -282,8 +282,8 @@ pub struct OdfIndex { /* stem -> (path, layer), duplicates */ }
 - Profile defaults first, then per-ODF keys switch features per unit.
 - `ContentDb` is immutable after load and shared as `Arc`.
 - Evolution: new defs and fields freely; renaming a field is breaking. Keys
-  STA64 reads are marked in `docs/data/odf_keys.csv` by
-  `tools/data_inventory.py`.
+  STA64 reads are graded in the key files of `docs/data/odf/`
+  (`tools/odf_data.py`).
 
 ### S6. Maps — `sta_content::map`
 
@@ -441,9 +441,9 @@ Every package owns the paths in its *owns* column. Hotspots and their rules:
 | Workspace `Cargo.toml` | Members written once in R0-2. A new external dependency is one line appended to `[workspace.dependencies]`, named in the PR description. A new crate needs a seam PR. |
 | `sta64/Cargo.toml`, `Cargo.lock` | Append one dependency per line. Never hand-merge `Cargo.lock`: rebase, then `cargo update -w`. |
 | `.github/workflows/*` | TOOL lane. Others request a job in their PR description; TOOL-06 adds it. |
-| `docs/ROADMAP.md`, `TODO.md` | Ticked only by INT packages and the user. `TODO.md` stays the user's eye-check list; packages add `[?]` lines only under "Needs your check", append-only. |
+| `docs/ROADMAP.md`, `TODO.md`, `docs/todo/` | Ticked only by INT packages and the user. The TODO list stays the user's eye-check list; a package adds its `[?]` and follow-up lines in its own `docs/todo/<branch>.md` (see `TODO.md`), never in another file. |
 | `docs/NATIVE_FEATURES.md` | A package may change the Status cell of the rows it implements, nothing else. |
-| `docs/data/*` | Generated. Never hand-edited or hand-merged; rerun `tools/data_inventory.py`. |
+| `docs/data/*` | `odf/` and `cfg/`: one hand-edited file per key or entry, a package edits the ones it implements. `odf_scan.csv`: written only by `tools/data_inventory.py` from the installs. The key table and counts are generated (`tools/odf_data.py render`), never committed. See `docs/data/README.md`. |
 | `bench/scenes/`, `bench/scenarios/`, `fixtures/` | New files only; a package edits only files it added. Shared fixtures (`fixtures/content/`) are CON-04's; others append new files. |
 | Existing `sta64` modules after R0-3 | Owned as listed per package below; one owner each. |
 
@@ -1039,7 +1039,7 @@ hold to the ADR as written until then.
   `seam/<slug>`. Never commit to `main` directly.
 - **One package per PR.** Title `[SIM-04] Weapons and fire arcs`. Body: the
   done-when evidence, files touched outside *owns* (should be none besides
-  `plugins.rs` and appended deps), new `TODO.md` check lines.
+  `plugins.rs` and appended deps), new TODO check lines (`docs/todo/`).
 - **Seam changes** go in their own small PR touching only seam files (plus
   the mechanical caller fixes of AGENTS.md "Idle claims and mechanical
   edits"), with the reason, the callers affected, and updated fakes. Within a milestone
@@ -1100,7 +1100,7 @@ Risks:
 - **R0-3 is a big move on a moving `main`.** Freeze other `sta64` work while
   it runs (one or two days).
 - **Content DB scope (CON-03).** FO has 9,355 ODFs and 893 keys; the package
-  must stop at what M3 needs and list the rest from `docs/data/odf_keys.csv`.
+  must stop at what M3 needs and list the rest from the key files in `docs/data/odf/`.
 - **Interpretation drift.** Movement and weapon timings are our reading of ODF
   keys (`units.rs` notes "our reading"); TOOL-08 parity runs are the check,
   and they need Refit's bench and an install, so they run locally.

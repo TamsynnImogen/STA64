@@ -1,0 +1,6 @@
+key = "<prefix>ScorchXHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Hardpoint where the damage decal attaches"

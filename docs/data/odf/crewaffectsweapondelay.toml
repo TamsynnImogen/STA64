@@ -1,0 +1,9 @@
+key = "crewAffectsWeaponDelay"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If false, crew loss does not slow this weapon's reload"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "eventRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Event horizon radius where pulled units are destroyed silently; also sizes the footprint"
+
+[support]
+status = "yes"

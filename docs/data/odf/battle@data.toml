@@ -1,0 +1,6 @@
+key = "battle#Data"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab: area of the first battle row (N=1)"

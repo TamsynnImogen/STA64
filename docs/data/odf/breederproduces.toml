@@ -1,0 +1,6 @@
+key = "breederProduces"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Unit the committed Breeder repeatedly produces"

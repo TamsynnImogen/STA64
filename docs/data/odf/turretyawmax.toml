@@ -1,0 +1,9 @@
+key = "turretYawMax"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret maximum yaw (deg)"
+
+[support]
+status = "yes"

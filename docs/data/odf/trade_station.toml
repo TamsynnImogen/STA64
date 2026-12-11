@@ -1,0 +1,12 @@
+key = "TRADE_STATION"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the trade station Trade commands"
+
+[support]
+status = "yes"
+note = "Armada II family command palette flag (command source and target); off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

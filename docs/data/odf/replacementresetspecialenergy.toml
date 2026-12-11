@@ -1,0 +1,9 @@
+key = "replacementResetSpecialEnergy"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement gets default special energy instead of the original's ratio"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "maxHits"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum number of targets the chain hits"
+
+[support]
+status = "yes"

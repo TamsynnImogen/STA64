@@ -1,0 +1,9 @@
+key = "recycleMetalFraction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of metal refunded on decommission when the craft defines no recycle costs"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "maxShots"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum number of banked shots"

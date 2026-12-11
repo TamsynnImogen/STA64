@@ -1,0 +1,12 @@
+key = "destroyedCrewCost"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Crew deducted from owner's pool when craft is lost or captured"
+
+[support]
+status = "partial"
+note = "Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

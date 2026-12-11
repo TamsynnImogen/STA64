@@ -1,0 +1,9 @@
+key = "targetAlliedBuildings"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows firing at allied stations"
+
+[support]
+status = "yes"

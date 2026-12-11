@@ -1,0 +1,9 @@
+key = "addCrew"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Crew granted on use (with optional threshold cap)"
+
+[support]
+status = "yes"

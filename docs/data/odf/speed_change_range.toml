@@ -1,0 +1,6 @@
+key = "speed_change_range"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Added to the minimum to give the maximum light-change rate"

@@ -1,0 +1,9 @@
+key = "shieldDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the target's shield animation shows after a hit; 0 is endless"
+
+[support]
+status = "yes"

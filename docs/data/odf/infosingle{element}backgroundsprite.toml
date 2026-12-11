@@ -1,0 +1,6 @@
+key = "infoSingle<Element>BackgroundSprite"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Interface SPR id used as the empty bar track"

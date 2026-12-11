@@ -1,0 +1,6 @@
+key = "replacementChance"
+
+[manual]
+engine = "EXT?"
+kind = "int"
+purpose = "Companion chance field in the example module for destroyed-object replacement"

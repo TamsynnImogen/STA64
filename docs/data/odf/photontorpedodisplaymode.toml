@@ -1,0 +1,9 @@
+key = "photonTorpedoDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "How the photon torpedo row is drawn: 1 label+value, 2 icon+compact value"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "buildAnimation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the shipyard plays an animation while constructing"

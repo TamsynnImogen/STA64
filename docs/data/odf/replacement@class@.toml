@@ -1,0 +1,9 @@
+key = "replacement#Class#"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Candidate replacement class; first index is group, second is choice"
+
+[support]
+status = "yes"

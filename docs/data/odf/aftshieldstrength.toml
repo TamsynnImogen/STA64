@@ -1,0 +1,9 @@
+key = "aftShieldStrength"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum shield capacity of the aft facing (0 or omitted = automatic share)"
+
+[support]
+status = "yes"

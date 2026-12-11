@@ -1,0 +1,6 @@
+key = "centerEffectOnTarget"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If true a targeted detonation happens at the target centre instead of the owner"

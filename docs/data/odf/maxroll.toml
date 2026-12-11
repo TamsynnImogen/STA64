@@ -1,0 +1,9 @@
+key = "maxRoll"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: maximum roll while turning; must be nonzero"
+
+[support]
+status = "yes"

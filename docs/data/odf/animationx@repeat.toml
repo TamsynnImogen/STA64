@@ -1,0 +1,6 @@
+key = "animationX#repeat"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Repeat behavior of the animation for slot X"

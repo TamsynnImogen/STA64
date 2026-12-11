@@ -1,0 +1,10 @@
+key = "isTranswarpGate"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Sensor array relays wormhole-enter commands, showing the enter icon when hovered"
+
+[support]
+status = "partial"
+note = "A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet."

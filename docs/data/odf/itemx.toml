@@ -1,0 +1,6 @@
+key = "itemX"
+
+[manual]
+engine = "EXT?"
+kind = "string;array"
+purpose = "Placeable object in an edit-menu leaf"

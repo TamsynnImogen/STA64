@@ -1,0 +1,9 @@
+key = "name"
+
+[manual]
+engine = "A2;FO;EXT"
+kind = "string"
+purpose = "Identifier of the faction used by code and scripts; relays the race key"
+
+[support]
+status = "yes"

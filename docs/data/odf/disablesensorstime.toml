@@ -1,0 +1,9 @@
+key = "disableSensorsTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the target sensors subsystem stays disabled"
+
+[support]
+status = "yes"

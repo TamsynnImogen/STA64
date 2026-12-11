@@ -1,0 +1,9 @@
+key = "numDrones"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of drones launched"
+
+[support]
+status = "yes"

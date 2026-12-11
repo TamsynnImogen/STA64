@@ -1,0 +1,6 @@
+key = "techFile#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Techtree file listed at slot X in the game setup dropdown"

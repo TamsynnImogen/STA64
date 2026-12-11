@@ -1,0 +1,10 @@
+key = "eventYellowAlert"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on yellow alert, overriding the built-in label"
+
+[support]
+status = "yes"
+note = "Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x)."

@@ -1,0 +1,6 @@
+key = "b_construct"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Sprite used for the dedicated Construction button on hybrid builders"

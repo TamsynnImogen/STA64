@@ -1,0 +1,6 @@
+key = "infoSingle<Element>Color"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Tint of the element in the medium panel"

@@ -1,0 +1,9 @@
+key = "damageVariance"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Random plus/minus damage variation, with optional overrides"
+
+[support]
+status = "yes"

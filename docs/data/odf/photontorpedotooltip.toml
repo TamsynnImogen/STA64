@@ -1,0 +1,9 @@
+key = "photonTorpedoTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom tooltip text for the photon torpedo row"
+
+[support]
+status = "yes"

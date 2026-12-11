@@ -1,0 +1,6 @@
+key = "logoDecalXRotation"
+
+[manual]
+engine = "EXT"
+kind = "vector"
+purpose = "XYZ rotation degrees of logo decal"

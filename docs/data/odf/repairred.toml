@@ -1,0 +1,9 @@
+key = "repairRed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Repair delay multiplier while in red crew status"
+
+[support]
+status = "yes"

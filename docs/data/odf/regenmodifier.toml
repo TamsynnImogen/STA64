@@ -1,0 +1,9 @@
+key = "regenModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on the owner's regeneration rate while active"
+
+[support]
+status = "yes"

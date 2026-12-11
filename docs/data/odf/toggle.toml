@@ -1,0 +1,6 @@
+key = "toggle"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Unknown toggle flag; appears non-functional"

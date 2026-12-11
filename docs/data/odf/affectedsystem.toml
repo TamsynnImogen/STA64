@@ -1,0 +1,9 @@
+key = "affectedSystem"
+
+[manual]
+engine = "A2"
+kind = "enum;int"
+purpose = "Which pool the effect hits: hull or special energy"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "swarmXHostClearance"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extra gap beyond host and member radii when avoiding the host"

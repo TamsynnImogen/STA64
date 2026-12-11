@@ -1,0 +1,10 @@
+key = "Screenshot"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Preview image file for the mod options screen"
+
+[support]
+status = "parsed"
+note = "Read from the mod manifest into a typed value; nothing shows it yet."

@@ -1,0 +1,6 @@
+key = "hullTooltip"
+
+[manual]
+engine = "FO4"
+kind = "string"
+purpose = "Overrides unit name in the single-select unit display"

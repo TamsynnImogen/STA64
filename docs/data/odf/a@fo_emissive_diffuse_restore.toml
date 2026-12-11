@@ -1,0 +1,6 @@
+key = "A2FO_EMISSIVE_DIFFUSE_RESTORE"
+
+[manual]
+engine = "EXT"
+kind = "float;0-2"
+purpose = "Restores unlit diffuse beneath emissive pixels; default 0"

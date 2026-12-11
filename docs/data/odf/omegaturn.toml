@@ -1,0 +1,9 @@
+key = "omegaTurn"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Turn radius once the shot reaches terminal velocity"
+
+[support]
+status = "yes"

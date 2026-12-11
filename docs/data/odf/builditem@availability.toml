@@ -1,0 +1,9 @@
+key = "buildItem#Availability"
+
+[manual]
+engine = "FO"
+kind = "int;flags"
+purpose = "Conditionally hides a build button via combined flag values"
+
+[support]
+status = "yes"

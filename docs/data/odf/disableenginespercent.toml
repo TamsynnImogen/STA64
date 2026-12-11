@@ -1,0 +1,9 @@
+key = "disableEnginesPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit disables the target engines subsystem"
+
+[support]
+status = "yes"

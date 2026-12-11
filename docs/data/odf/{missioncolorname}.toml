@@ -1,0 +1,6 @@
+key = "<missionColorName>"
+
+[manual]
+engine = "A2?"
+kind = "rgb"
+purpose = "Single-player mission colors by name (e.g. one entry per faction or plain color)"

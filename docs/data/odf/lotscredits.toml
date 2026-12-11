@@ -1,0 +1,6 @@
+key = "lotsCredits"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting credits in lots mode"

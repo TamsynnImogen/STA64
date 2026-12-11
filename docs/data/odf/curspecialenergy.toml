@@ -1,0 +1,6 @@
+key = "curSpecialEnergy"
+
+[manual]
+engine = "FO4"
+kind = "int"
+purpose = "Special energy the object spawns with; may be negative or above the maximum"

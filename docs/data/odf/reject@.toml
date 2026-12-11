@@ -1,0 +1,6 @@
+key = "reject#"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Excludes a module from the mod"

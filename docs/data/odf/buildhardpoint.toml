@@ -1,0 +1,9 @@
+key = "buildHardpoint"
+
+[manual]
+engine = "A2;EXT"
+kind = "string"
+purpose = "Model hardpoint units spawn from when built"
+
+[support]
+status = "yes"

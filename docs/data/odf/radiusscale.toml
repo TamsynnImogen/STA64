@@ -1,0 +1,9 @@
+key = "radiusScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale of the beam model radius, varying with target distance"
+
+[support]
+status = "yes"

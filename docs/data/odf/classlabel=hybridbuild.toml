@@ -1,0 +1,6 @@
+key = "classLabel=hybridbuild"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Class label for stations with several production methods"

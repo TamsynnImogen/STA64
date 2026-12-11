@@ -1,0 +1,10 @@
+key = "turnOmegaFractionAtRest"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: turn rate while at rest as fraction"
+
+[support]
+status = "yes"
+note = "Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. The native model keeps its own reading."

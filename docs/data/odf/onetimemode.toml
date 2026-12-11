@@ -1,0 +1,9 @@
+key = "oneTimeMode"
+
+[manual]
+engine = "FO?"
+kind = "bool"
+purpose = "One-shot mode flag"
+
+[support]
+status = "yes"

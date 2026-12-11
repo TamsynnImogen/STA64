@@ -1,0 +1,6 @@
+key = "waveRange"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Radius of the wave; falls back to the weapon's range when unset"

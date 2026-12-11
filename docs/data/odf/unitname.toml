@@ -1,0 +1,9 @@
+key = "unitName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Display name used in tooltips, unit list and map editor"
+
+[support]
+status = "yes"

@@ -1,0 +1,12 @@
+key = "hitMode"
+
+[manual]
+engine = "FO"
+kind = "enum"
+purpose = "Which relations the weapon may pick as targets (0 default through 6 owner team)"
+
+[support]
+status = "yes"
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

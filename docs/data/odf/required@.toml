@@ -1,0 +1,6 @@
+key = "required#"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Forces a module on for the mod (locked selection)"

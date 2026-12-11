@@ -1,0 +1,6 @@
+key = "menuNameX"
+
+[manual]
+engine = "EXT?"
+kind = "string;array"
+purpose = "Edit-menu category name (existing vocabulary, recursion extended)"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgTACTICAL_SNAP_DISTANCE"
+status = "yes"
+note = "Tactical camera snap distance."

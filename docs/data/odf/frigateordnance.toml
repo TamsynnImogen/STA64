@@ -1,0 +1,6 @@
+key = "frigateOrdnance"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Ordnance used for the main unit's charged shot"

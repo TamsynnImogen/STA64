@@ -1,0 +1,6 @@
+key = "rumbleDuration"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Seconds the screen-shake lasts"

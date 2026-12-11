@@ -1,0 +1,9 @@
+key = "targetLocation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Weapon targets a ground position rather than the object itself"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "weaponHardpoints#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Model hardpoint(s) from which the matching weapon fires, numbered in order"
+
+[support]
+status = "yes"

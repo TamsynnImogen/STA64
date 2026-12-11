@@ -1,0 +1,9 @@
+key = "maxQuantumTorpedoes"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Capacity of the quantum torpedo store (0 or missing disables it)"
+
+[support]
+status = "yes"

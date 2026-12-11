@@ -1,0 +1,9 @@
+key = "hitChance"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Hit probability 0..1 with optional per-ordnance overrides"
+
+[support]
+status = "yes"

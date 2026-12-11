@@ -1,0 +1,6 @@
+key = "muzzleFlashColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Three 0-1 colour multipliers for the muzzle flash"

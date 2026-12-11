@@ -1,0 +1,6 @@
+key = "replacementIgnoreSameClass"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Skips replacement when the chosen class equals the original's class"

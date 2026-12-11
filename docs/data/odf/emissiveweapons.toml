@@ -1,0 +1,6 @@
+key = "emissiveWeapons"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Emissive map for weapons"

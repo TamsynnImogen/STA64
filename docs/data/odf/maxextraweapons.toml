@@ -1,0 +1,9 @@
+key = "maxExtraWeapons"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Cap on extra weapons the craft may take over or carry"
+
+[support]
+status = "yes"

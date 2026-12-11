@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "BLACKHOLE_PATHING_SAFETY_COEFFICIENT"
+status = "yes"
+note = "Path planner safety margin."

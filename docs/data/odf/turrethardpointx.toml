@@ -1,0 +1,6 @@
+key = "turretHardpointX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Parent SOD hardpoint where turret X mounts"

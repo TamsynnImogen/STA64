@@ -1,0 +1,9 @@
+key = "replacementMode"
+
+[manual]
+engine = "FO"
+kind = "enum"
+purpose = "Replacement logic: direct, by faction, by class, by map label, or next rank"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "eventSelect"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Sound/voice event on selecting the craft"
+
+[support]
+status = "yes"
+note = "Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it."

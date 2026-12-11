@@ -1,0 +1,12 @@
+key = "detectCloak"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Probe torpedo cloak-detection value; no effect in the stock engines"
+
+[support]
+status = "no"
+note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

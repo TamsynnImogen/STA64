@@ -1,0 +1,6 @@
+key = "filterButtonSpace"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Ships tab: gap between filter buttons"

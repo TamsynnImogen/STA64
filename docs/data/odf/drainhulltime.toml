@@ -1,0 +1,9 @@
+key = "drainHullTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds over which the target hull is drained"
+
+[support]
+status = "yes"

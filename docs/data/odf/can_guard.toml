@@ -1,0 +1,12 @@
+key = "CAN_GUARD"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Guard command"
+
+[support]
+status = "yes"
+note = "Armada II family command palette flag (command source); on when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

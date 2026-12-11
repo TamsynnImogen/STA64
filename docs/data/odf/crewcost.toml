@@ -1,0 +1,9 @@
+key = "crewCost"
+
+[manual]
+engine = "A2;FO"
+kind = "int"
+purpose = "Crew needed to build; also starting crew when maximumCrew is unset"
+
+[support]
+status = "yes"

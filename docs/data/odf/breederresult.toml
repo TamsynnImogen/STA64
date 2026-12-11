@@ -1,0 +1,6 @@
+key = "breederResult"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Committed Breeder ODF the Breeder becomes"

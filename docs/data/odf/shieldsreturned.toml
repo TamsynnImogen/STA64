@@ -1,0 +1,9 @@
+key = "shieldsReturned"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of shields restored; no change if already above it"
+
+[support]
+status = "yes"

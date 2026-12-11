@@ -1,0 +1,6 @@
+key = "logoDecalXOffset"
+
+[manual]
+engine = "EXT"
+kind = "vector"
+purpose = "Local XYZ offset of logo decal"

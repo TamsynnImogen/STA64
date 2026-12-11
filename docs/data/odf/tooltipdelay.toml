@@ -1,0 +1,11 @@
+key = "tooltipDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds from hover to showing the tooltip"
+
+[support]
+status = "yes"
+note = "Component definition, every game, applied under every stock look; absent: the engine default. STA64's own look and Native keep STA64's delays."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

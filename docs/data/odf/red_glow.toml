@@ -1,0 +1,9 @@
+key = "red_glow"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Red glow intensity, 0 to 1"
+
+[support]
+status = "yes"

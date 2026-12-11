@@ -5,7 +5,7 @@
 //! table is one ODF, keyed by ODF name, with the game's own keys and units
 //! (`maxHealth`, `shieldRate` per second, `shotDelay` in seconds, `weapon1` /
 //! `weaponHardPoints1`, `builditem1`, `physicsFile`, `ordName`, ...; see
-//! `docs/data/odf_keys.csv`). [`load_str`] renders each entry as ODF text and
+//! the key files in `docs/data/odf/`). [`load_str`] renders each entry as ODF text and
 //! hands the lot to [`crate::odf::load_with`], so conversion, class handling
 //! and profile rules are CON-03's and cannot drift from what installed ODFs
 //! get. `#include` works between entries. The schema is in

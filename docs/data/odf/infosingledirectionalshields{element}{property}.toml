@@ -1,0 +1,6 @@
+key = "infoSingleDirectionalShields<Element><Property>"
+
+[manual]
+engine = "EXT"
+kind = "list;rgb;sprite"
+purpose = "Per-element area/colour/sprite override; elements are ring, text rows, per-facing bars and value texts"

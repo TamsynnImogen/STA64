@@ -1,0 +1,12 @@
+key = "eventSelectEasyCombat"
+
+[manual]
+engine = "FO"
+kind = "event"
+purpose = "Select event when winning a fight comfortably"
+
+[support]
+status = "parsed"
+note = "Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

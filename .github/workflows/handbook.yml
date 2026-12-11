@@ -5,12 +5,16 @@ on:
     paths:
       - 'docs/handbook/**'
       - 'docs/data/**'
+      - 'tools/odf_data.py'
+      - 'tools/odf_progress.py'
       - '.github/workflows/handbook.yml'
   push:
     branches: [main]
     paths:
       - 'docs/handbook/**'
       - 'docs/data/**'
+      - 'tools/odf_data.py'
+      - 'tools/odf_progress.py'
       - '.github/workflows/handbook.yml'
   workflow_dispatch:
 
@@ -33,6 +37,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: docs/handbook/package-lock.json
+      # npm run build renders the ODF key table first (tools/odf_data.py, Python 3.11+).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: npm ci
         working-directory: docs/handbook
       - run: npm run build

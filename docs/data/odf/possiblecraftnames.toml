@@ -1,0 +1,9 @@
+key = "possibleCraftNames"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Pool of display names given randomly to newly built craft; repeats get a letter suffix"
+
+[support]
+status = "yes"

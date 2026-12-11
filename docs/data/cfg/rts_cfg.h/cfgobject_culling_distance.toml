@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgOBJECT_CULLING_DISTANCE"
+status = "yes"
+note = "Distance past which a model becomes its icon."

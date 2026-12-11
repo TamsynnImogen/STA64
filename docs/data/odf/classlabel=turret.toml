@@ -1,0 +1,6 @@
+key = "classLabel=turret"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Class label for child turret ODFs"

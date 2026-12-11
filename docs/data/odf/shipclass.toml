@@ -1,0 +1,6 @@
+key = "shipClass"
+
+[manual]
+engine = "A2"
+kind = "enum"
+purpose = "Class word used for the Admiral's Log statistics"

@@ -1,0 +1,9 @@
+key = "activateOnTeamChange"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Sends the weapon one activation request when its owner changes team"
+
+[support]
+status = "yes"

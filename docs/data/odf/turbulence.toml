@@ -1,0 +1,6 @@
+key = "turbulence"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Warps the atmosphere texture to look turbulent"

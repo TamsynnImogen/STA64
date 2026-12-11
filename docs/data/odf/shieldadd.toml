@@ -1,0 +1,6 @@
+key = "ShieldAdd"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Shield effect model for energy-converter ordnance hits"

@@ -1,0 +1,9 @@
+key = "replacementFindOpenSpot"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacements are placed in a free spot on the map"
+
+[support]
+status = "yes"

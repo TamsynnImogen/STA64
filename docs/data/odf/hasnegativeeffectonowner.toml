@@ -1,0 +1,6 @@
+key = "hasNegativeEffectOnOwner"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Cosmetic: show the extra-weapon buff icon in red instead of green"

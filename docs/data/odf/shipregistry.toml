@@ -1,0 +1,6 @@
+key = "shipRegistry"
+
+[manual]
+engine = "EXT?"
+kind = "table;rect"
+purpose = "Legacy fallback rectangle for registry text"

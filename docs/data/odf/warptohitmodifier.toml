@@ -1,0 +1,6 @@
+key = "warptohitmodifier"
+
+[support]
+status = "parsed"
+note = "Read; hit rolls use only the impulse and stop modifiers."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

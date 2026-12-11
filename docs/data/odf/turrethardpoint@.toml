@@ -1,0 +1,9 @@
+key = "turretHardpoint#"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Parent hardpoint name where turret # is attached"
+
+[support]
+status = "yes"

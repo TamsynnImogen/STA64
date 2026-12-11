@@ -1,0 +1,6 @@
+key = "beneficialBuildForce"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Craft can only be placed near beneficialBuild objects (AI cannot build it)"

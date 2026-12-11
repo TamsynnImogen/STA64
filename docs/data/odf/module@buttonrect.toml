@@ -1,0 +1,9 @@
+key = "module#ButtonRect"
+
+[manual]
+engine = "A2"
+kind = "int;array"
+purpose = "Button position and size for the module"
+
+[support]
+status = "yes"

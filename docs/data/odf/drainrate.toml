@@ -1,0 +1,10 @@
+key = "drainRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hull points drained from the target per second"
+
+[support]
+status = "yes"
+note = "Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it."

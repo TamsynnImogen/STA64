@@ -1,0 +1,6 @@
+key = "<prefix>VerboseTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Per-resource verbose tooltip (key or literal), ten resource prefixes"

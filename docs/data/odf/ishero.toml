@@ -1,0 +1,9 @@
+key = "isHero"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Marks a hero craft: no commission entry, longer death sequence"
+
+[support]
+status = "yes"

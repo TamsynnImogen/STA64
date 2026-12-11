@@ -1,0 +1,9 @@
+key = "amtBiomatter"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Amount of biomatter contained in the resource; also hints bar colour"
+
+[support]
+status = "yes"

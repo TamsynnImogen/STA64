@@ -1,0 +1,6 @@
+key = "swarmXHardpointCapacity"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Simultaneous returns allowed per launch hardpoint; 0 unlimited"

@@ -1,0 +1,10 @@
+key = "disableWeapons"
+
+[manual]
+engine = "A2;FO"
+kind = "bool"
+purpose = "If false, weapons stay enabled while cloaked"
+
+[support]
+status = "yes"
+note = "A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it."

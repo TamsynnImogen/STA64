@@ -1,0 +1,9 @@
+key = "quantumTorpedoCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Units of the quantum torpedo store each projectile consumes (use only one cost per weapon)"
+
+[support]
+status = "yes"

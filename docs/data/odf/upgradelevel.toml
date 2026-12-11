@@ -1,0 +1,9 @@
+key = "upgradeLevel"
+
+[manual]
+engine = "A2;EXT"
+kind = "int"
+purpose = "Upgrade tier; only 2 or 3 are supported and missing value crashes"
+
+[support]
+status = "yes"

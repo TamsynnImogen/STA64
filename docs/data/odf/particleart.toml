@@ -1,0 +1,6 @@
+key = "particleArt"
+
+[manual]
+engine = "A2"
+kind = "string;model"
+purpose = "Model shown after impact while the target is affected"

@@ -1,0 +1,9 @@
+key = "AssetVersion"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Fleet Ops asset version the mod targets, checked for compatibility"
+
+[support]
+status = "yes"

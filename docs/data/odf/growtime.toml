@@ -1,0 +1,9 @@
+key = "growTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds for the spawned object to grow to its stable size"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "eventAttack"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on attack order"
+
+[support]
+status = "yes"
+note = "Unit voice on attack orders; absent means silent."

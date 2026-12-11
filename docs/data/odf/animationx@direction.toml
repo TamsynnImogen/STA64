@@ -1,0 +1,6 @@
+key = "animationX#direction"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Playback direction of the animation for slot X"

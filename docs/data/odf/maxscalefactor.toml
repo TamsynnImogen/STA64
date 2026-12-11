@@ -1,0 +1,9 @@
+key = "maxScaleFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum stretch factor reached at the centre"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "infestationSpawnRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Radius spreading multiple larvae around the victim (default 20)"

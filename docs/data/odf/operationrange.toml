@@ -1,0 +1,9 @@
+key = "operationRange"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Maximum distance a fighter strays from its carrier"
+
+[support]
+status = "yes"

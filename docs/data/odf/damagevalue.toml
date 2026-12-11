@@ -1,0 +1,11 @@
+key = "damageValue"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Damage per second dealt to affected objects"
+
+[support]
+status = "partial"
+note = "Ion storm damage. On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

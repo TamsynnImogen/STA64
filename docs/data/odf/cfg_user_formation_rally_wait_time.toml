@@ -1,0 +1,6 @@
+key = "cfg_USER_FORMATION_RALLY_WAIT_TIME"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "AI tuning constant, hardcoded default exposed as a config key; user formations: wait time while rallying"

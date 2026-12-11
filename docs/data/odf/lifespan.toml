@@ -1,0 +1,9 @@
+key = "lifeSpan"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum seconds the ordnance exists; also lingers this long after a miss"
+
+[support]
+status = "yes"

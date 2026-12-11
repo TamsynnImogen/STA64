@@ -1,0 +1,6 @@
+key = "affectsAI"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "If 0 the cap does not limit AI players"

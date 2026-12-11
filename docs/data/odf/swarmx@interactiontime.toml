@@ -1,0 +1,6 @@
+key = "swarmX#InteractionTime"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Dwell seconds at interaction point"

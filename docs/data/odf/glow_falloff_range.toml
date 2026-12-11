@@ -1,0 +1,9 @@
+key = "glow_falloff_range"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance beyond falloff start at which glow reaches zero"
+
+[support]
+status = "yes"

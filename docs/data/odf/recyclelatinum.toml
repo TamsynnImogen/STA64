@@ -1,0 +1,9 @@
+key = "recycleLatinum"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Latinum/tritanium refunded on decommissioning"
+
+[support]
+status = "yes"

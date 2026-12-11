@@ -1,0 +1,6 @@
+key = "swarmXRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum roaming distance beyond the host's exclusion surface"

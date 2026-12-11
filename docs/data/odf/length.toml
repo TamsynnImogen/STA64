@@ -1,0 +1,11 @@
+key = "length"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum seconds the explosion visual and sound last"
+
+[support]
+status = "yes"
+note = "The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

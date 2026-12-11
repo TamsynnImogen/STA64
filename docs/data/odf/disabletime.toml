@@ -1,0 +1,9 @@
+key = "disableTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the chosen weapon stays disabled"
+
+[support]
+status = "yes"

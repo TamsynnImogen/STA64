@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "MP_OFFICER_LIST_SIZE"
+status = "yes"
+note = "Officer list size in multiplayer."

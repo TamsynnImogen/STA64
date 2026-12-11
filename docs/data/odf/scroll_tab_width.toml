@@ -1,0 +1,6 @@
+key = "SCROLL_TAB_WIDTH"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Scrollbar slider width in pixels"

@@ -1,0 +1,9 @@
+key = "lifeTimer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds before the object is removed; 0 means permanent"
+
+[support]
+status = "yes"

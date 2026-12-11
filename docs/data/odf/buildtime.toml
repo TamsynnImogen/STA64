@@ -1,0 +1,9 @@
+key = "buildTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds needed to construct the object"
+
+[support]
+status = "yes"

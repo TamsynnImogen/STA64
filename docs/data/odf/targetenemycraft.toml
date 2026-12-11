@@ -1,0 +1,9 @@
+key = "targetEnemyCraft"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows or forbids firing at enemy ships"
+
+[support]
+status = "yes"

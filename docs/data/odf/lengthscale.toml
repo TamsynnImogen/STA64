@@ -1,0 +1,9 @@
+key = "lengthScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale of the beam model length, which stretches with target distance"
+
+[support]
+status = "yes"

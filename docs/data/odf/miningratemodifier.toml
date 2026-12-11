@@ -1,0 +1,9 @@
+key = "miningRateModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Faction-wide multiplier on resource mining speed"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "maxCap"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Maximum total cap value of this fleet cap"
+
+[support]
+status = "yes"

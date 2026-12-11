@@ -1,0 +1,9 @@
+key = "weaponIconColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Weapon icon colour when weapons system healthy"
+
+[support]
+status = "yes"

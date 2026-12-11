@@ -1,0 +1,9 @@
+key = "numSections"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "How many slices the search circle is divided into; leaving it unset can crash"
+
+[support]
+status = "yes"

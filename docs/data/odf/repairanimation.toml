@@ -1,0 +1,9 @@
+key = "repairAnimation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the shipyard plays its repair animation"
+
+[support]
+status = "yes"

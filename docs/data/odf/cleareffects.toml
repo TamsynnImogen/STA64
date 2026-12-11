@@ -1,0 +1,6 @@
+key = "clearEffects"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Removes timed non-subsystem-disabling effects from objects inside"

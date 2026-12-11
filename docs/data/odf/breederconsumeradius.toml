@@ -1,0 +1,6 @@
+key = "breederConsumeRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Distance at which the Seed is consumed (default 40)"

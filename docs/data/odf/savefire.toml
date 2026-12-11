@@ -1,0 +1,6 @@
+key = "saveFire"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Weapon may bank shots and fire them in a burst"

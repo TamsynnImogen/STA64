@@ -1,0 +1,6 @@
+key = "repellIfWithin"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Visual equilibrium spacing between asteroids as fraction of field radius"

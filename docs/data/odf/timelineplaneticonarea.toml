@@ -1,0 +1,6 @@
+key = "timeLinePlanetIconArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: area of the planet icon"

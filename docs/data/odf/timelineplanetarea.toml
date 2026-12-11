@@ -1,0 +1,6 @@
+key = "timeLinePlanetArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: planet text area of an entry"

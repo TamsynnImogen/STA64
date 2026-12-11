@@ -1,0 +1,6 @@
+key = "addLatinumThreshold"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Cap on latinum obtainable through addLatinum; zero disables the cap"

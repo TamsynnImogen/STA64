@@ -1,0 +1,11 @@
+key = "pitchAlphaFractionAtRest"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: pitch acceleration while at rest"
+
+[support]
+status = "no"
+note = "Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

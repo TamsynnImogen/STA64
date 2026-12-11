@@ -1,0 +1,6 @@
+key = "metalHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: metal column header area"

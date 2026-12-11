@@ -1,0 +1,1330 @@
+key,A1,A2,FO,kind
+accelBrake,1,1,0,float
+accelConst,0,1,0,float
+accelDragFull,1,1,0,float
+accelDragStop,1,1,0,float
+acceleration,0,1,0,int
+accelJump,1,1,0,float
+accelThrust,1,1,0,float
+addbiomatter,0,0,1,float
+addDilithium,0,0,1,float
+addlatinum,0,0,1,float
+addMetal,0,0,1,float
+addToPathPlanner,0,1,1,int
+addToPlanner,0,1,1,int
+adLogBG,0,1,1,string
+affectedbypsionicinsanity,0,1,1,int
+affectedsystem,0,1,1,int
+affectedsystems,0,0,1,int
+affectorType,0,1,1,int
+affectsai,0,0,1,int
+AIFreightersPerMoon,0,0,1,int
+ainame,1,1,1,string
+aiName#,1,1,0,string
+aitargetlocation,1,1,1,int
+alert,0,1,1,int
+alien,0,1,0,3 numbers
+alliedrepairupgrade,0,0,1,string
+allowbuildqueuepop,0,0,1,int
+allowgivebiomatter,0,0,1,int
+allowgivecrew,0,0,1,int
+allowgivedilithium,0,0,1,int
+allowgivelatinum,0,0,1,int
+allowgivemetal,0,0,1,int
+alphaDamp,1,1,0,float
+alphaSteer,1,1,0,float
+alphaTrack,1,1,0,float
+alwaysactiveai,0,0,1,int
+alwaysactiveplayer,0,0,1,int
+alwaysDeductValues,0,0,1,int
+AlwaysFireSpecialWeapons,0,0,1,int
+alwaysRecomputeRallyPoint,0,1,0,int
+alwaysUseSpecialWeapons,1,0,1,int
+ambientMaximumDistance,0,1,0,float
+ambientMaximumFactor,0,1,0,int
+ambientMinimumDistance,0,1,0,float
+ambientMinimumFactor,0,1,0,float
+ambientSound,1,1,0,string
+AmimDuration,1,1,0,float
+ammoCost,1,1,0,int
+amplitude,1,1,0,int
+amtBiomatter,0,1,1,int
+amtdilithium,0,1,1,int
+amtLatinum,0,1,1,int
+amtMetal,0,1,1,int
+animatebees,0,1,0,int
+animateowner,0,1,1,int
+animation,1,1,1,int
+AnimationTime,1,1,1,float
+AnimFrames,1,1,0,int
+AnimTexture,1,1,0,string
+assault,0,1,1,int
+assignClass#,0,1,0,string
+assimilatable,0,1,0,string
+assimilationTime,0,1,0,float
+atmosphereTextureName,0,1,0,string
+atmospheretint,0,1,1,3 numbers
+attack_path#,1,1,0,string
+attackMsg,1,1,0,string
+attackpower,1,1,1,float
+attackrange,1,1,1,int
+attackspeech,0,1,1,int
+atypeallowed,0,0,1,int
+autoexpiretime,0,0,1,float
+autotargetclosest,0,0,1,int
+avatarboxicon,0,0,1,string
+avatarboxtooltip,0,0,1,string
+avioidanceClass,1,0,0,int
+avoidanceclass,1,1,1,int
+avoidme,1,1,1,int
+background_#,0,1,1,string
+backwardaccel,0,1,1,int
+barHeight,0,1,1,int
+basename,1,1,1,string
+basetargets,0,0,1,int
+battle#Data,0,1,1,4 numbers
+battleAlliedHeaderRect,0,1,1,4 numbers
+battleEnemyHeaderRect,0,1,1,4 numbers
+battleFleetsHeaderRect,0,1,1,4 numbers
+battleOrdnance,0,1,0,string
+battlesArrowDownRect,0,1,1,4 numbers
+battlesArrowUpRect,0,1,1,4 numbers
+battlesScrollAreaRect,0,1,1,4 numbers
+battleTitleHeaderRect,0,1,1,4 numbers
+battleTopY,0,1,1,int
+beneficial,1,1,1,int
+beneficialbuild,0,0,1,int
+beneficialbuildradius,0,0,1,int
+betweenPlayerSpace,0,1,1,int
+betweenTabSpace,0,1,1,int
+biomattercost,0,1,1,int
+biomattertransferrate,0,1,1,float
+bitsPerSample,1,1,1,int
+black,1,1,0,3 numbers
+blameTheExploder,0,1,1,int
+blametheshooter,0,1,1,int
+blastradius,1,1,1,int
+blockedGeyserMsg,1,0,0,string
+blue,1,1,0,3 numbers
+blue_glow,1,1,1,float
+blue_glow_range,1,1,1,float
+boardingdelay,1,1,1,int
+boardinginterval,1,1,1,int
+boardingpartystrength,0,1,1,float
+boardingpercent,0,0,1,int
+boardingrate,0,0,1,int
+boardingsize,1,1,1,int
+boardingStrength,1,1,1,float
+boardingtime,0,0,1,float
+bombMsg,1,0,0,string
+bordername,0,1,1,string
+borg,1,1,1,3 numbers
+borgPhysics,1,0,0,int
+borgRaceIcon,0,1,1,string
+borgRaceIconH,0,1,1,string
+bottomY,0,1,1,int
+braccelcontrolstiffness,1,1,1,float
+breen,1,1,0,3 numbers
+brickred,1,1,0,3 numbers
+brown,1,1,0,3 numbers
+bstar.#,0,1,1,int
+bstar.#.scale,0,1,1,float
+btypeallowed,0,0,1,int
+buildablebyownerraceonly,0,0,1,int
+buildanimation,1,1,1,int
+buildArrowDownRect,0,1,1,4 numbers
+buildArrowUpRect,0,1,1,4 numbers
+builder_facility,0,1,1,int
+builder_ship,0,1,1,int
+buildhardpoint,1,1,1,string
+builditem#,1,1,1,string
+builditem#availability,0,0,1,int
+builditem#availabilityparent,0,0,1,int
+builditem#code,0,0,1,string
+builditem#provided,0,0,1,int
+buildMsg,1,0,0,string
+buildName,1,0,0,string
+buildScrollAreaRect,0,1,1,4 numbers
+buildtime,1,1,1,int
+buildTopY,0,1,1,int
+builtHeaderRect,0,1,1,4 numbers
+builtHeaderX,0,1,1,int
+burntsienna,0,1,0,3 numbers
+buttonBorder,1,1,1,int
+buttonName,0,1,1,string
+buttonPriority,1,1,1,int
+buttonslot,1,1,1,int
+buttonTextColor,0,1,1,3 numbers
+cameraMsg,1,0,0,string
+can_attack,0,0,1,int
+can_explore,0,1,1,int
+can_guard,0,1,1,int
+can_repair,0,1,1,int
+can_sandd,0,1,1,int
+canattack,1,1,1,int
+canAttackPlanets,0,1,0,int
+canattackstations,0,1,1,int
+canbecommandeered,0,1,1,int
+cancommandeer,0,1,1,int
+cangainxp,0,0,1,int
+canhaveorbitalstation,0,1,1,int
+canOnlyAttackPlanets,0,1,0,int
+canplaycapturetheflag,0,1,1,int
+canplaycollectlatinum,0,1,1,int
+canplaycolonizeplanets,0,1,1,int
+canrepairshiprepair,0,0,1,int
+canshipyardrepair,0,0,1,int
+cantrade,0,1,1,int
+canwebuildinhere,0,1,1,int
+captooltip,0,0,1,string
+captooltipreached,0,0,1,string
+cardassian,1,1,0,3 numbers
+cardassianRaceIcon,0,1,0,string
+cardassianRaceIconH,0,1,0,string
+Cardraceicon,0,0,1,string
+Cardraceiconh,0,0,1,string
+cargo_ship,0,1,1,int
+cargoKey#,0,1,0,string
+cargoTransferRate,0,1,0,float
+cargoValue#,0,1,0,float
+centerEffectOnTarget,0,1,1,int
+ceruleanblue,0,1,0,3 numbers
+chainDamageModifier,1,1,1,float
+chainRadius,1,1,1,float
+chargeDelay,0,1,0,int
+checkvalidresourceinterval,0,1,1,float
+ciadan,0,0,1,3 numbers
+citytexturename,0,1,1,string
+civilianPopulationModifier,0,1,0,float
+classHeaderRect,0,1,1,4 numbers
+classHeaderX,0,1,1,int
+classlabel,1,1,1,string
+cleansingWeaponIndex,0,1,0,int
+clearFog,0,0,1,int
+clearsfog,0,0,1,int
+cloakenable,1,1,1,int
+ClosedScale,1,1,1,float
+closeSound,1,1,0,string
+collisionRadius,1,0,1,float
+colonists,0,1,0,int
+colony_ship,0,1,0,int
+color,1,1,1,3 numbers
+coloractive,1,1,1,3 numbers
+colorBorderDisabled,1,1,0,3 numbers
+colorBorderMouseOver,1,1,0,3 numbers
+colorBorderNormal,1,1,0,3 numbers
+colordisabled,1,1,1,3 numbers
+colormouseover,1,1,1,3 numbers
+colornormal,1,1,1,3 numbers
+colorpressed,1,1,1,3 numbers
+combat,0,1,1,int
+combatphysicsfile,0,1,1,string
+combatspeed,0,1,1,int
+commandHotkeys,0,1,1,empty
+commandName,0,1,1,string
+commandNames,0,1,1,empty
+computerEnginesOffline#,1,1,0,string
+computerFacilityConstructionBegin#,1,1,0,string
+computerFacilityConstructionComplete#,1,1,0,string
+computerLifeSupportOffline#,1,1,0,string
+computerSensorsOffline#,1,1,0,string
+computerShieldGeneratorOffline#,1,1,0,string
+computerShipConstructionBegin#,1,1,0,string
+computerShipConstructionComplete#,1,1,0,string
+computerUnderAttack#,1,1,0,string
+computerWeaponsOffline#,1,1,0,string
+concurrentchilds,0,0,1,int
+ConstantlyCloaked,0,1,0,int
+constructionvoice,0,0,1,int
+continueButtonRect,0,1,1,4 numbers
+conversionRate,0,1,0,float
+countconstructions,0,0,1,int
+craft_max_speed_fraction,0,1,0,float
+craft_speed_coefficient,1,1,1,float
+craft_speed_limit,1,1,1,int
+createfootprint,0,0,1,int
+createObject,0,0,1,string
+creationlabel,0,1,1,string
+crewaccumulationrate,1,1,1,float
+crewAffectsWeaponDelay,1,1,1,int
+crewAssignedData,0,1,1,4 numbers
+crewAssignedLabel,0,1,1,4 numbers
+crewcost,1,1,1,int
+crewHeaderRect,0,1,1,4 numbers
+crewhitpercent,0,1,1,float
+crewKilledData,0,1,1,4 numbers
+crewKilledLabel,0,1,1,4 numbers
+crewModifier,1,1,0,float
+crewRecruitedData,0,1,1,4 numbers
+crewRecruitedLabel,0,1,1,4 numbers
+crewRedStatus,1,1,1,float
+crewretreatratio,1,1,1,float
+crewYellowStatus,1,1,1,float
+criticalHitPercent,1,0,0,float
+criticaltargethardpoints,1,1,1,string list
+cstar.#,0,1,0,int
+cstar.#.scale,0,1,0,float
+ctfunits#,0,1,1,string
+curhealth,0,0,1,int
+curshields,0,0,1,int
+cyan,1,1,0,3 numbers
+cycleColorBlue,0,1,1,int
+cycleColorGreen,0,1,1,int
+cycleColorRed,0,1,1,int
+damage,0,1,0,int
+damage_range,0,1,0,int
+damageBallistic,1,1,0,int
+damagebase,1,1,1,float
+damageConcussion,1,1,0,int
+damagedscan,1,1,1,float
+damageFactor,0,1,1,float
+damageFlame,1,1,0,int
+damageImpact,1,1,0,int
+damagemode,0,0,1,int
+damagemodifier,1,1,1,int
+damageRate,0,1,0,int
+damagethreshold,1,1,1,int
+damageValue,1,1,1,int
+damagevariance,1,1,1,int
+dbname,1,1,1,string
+decloakshielddelay,0,0,1,int
+decommissionfacility,0,1,1,int
+decommissionValue,1,0,0,int
+defaultgreenalert,0,1,1,int
+defaultSpecialWeaponAutonomy,0,0,1,int
+deltaRadius,0,1,0,int
+deployedMsg,1,0,0,string
+dest,0,1,1,string
+destroyedbiomattercost,0,0,1,float
+destroyedDilithiumCost,0,0,1,int
+destroyedmetalcost,0,0,1,int
+destroyfootprint,0,0,1,int
+destroymewithresearchstation,0,0,1,int
+destructionprobability,0,0,1,float
+destructRadius,0,1,0,int
+detectClass,1,1,1,int
+detectcloak,0,0,1,int
+detectradius,1,1,1,float
+detectRange,0,1,0,int
+detectTimer,1,1,1,float
+dialogWinRect,0,1,1,4 numbers
+diedMsg,1,1,0,string
+dilithiumCollectedData,0,1,1,4 numbers
+dilithiumCollectedLabel,0,1,1,4 numbers
+dilithiumConversionRate,0,1,0,float
+dilithiumcost,1,1,1,int
+dilithiumHeaderRect,0,1,1,4 numbers
+dilithiumPurchasedData,0,1,1,4 numbers
+dilithiumPurchasedLabel,0,1,1,4 numbers
+dilithiumRecyclingFraction,0,1,0,int
+dilithiumSoldData,0,1,1,4 numbers
+dilithiumSoldLabel,0,1,1,4 numbers
+dilithiumSpentData,0,1,1,4 numbers
+dilithiumSpentLabel,0,1,1,4 numbers
+dilithiumtransferrate,1,1,1,float
+directorRadiusScale,0,1,0,float
+disablecloak,1,1,1,int
+disablecrew,1,1,1,int
+disableenginespercent,0,0,1,float
+disableenginestime,0,0,1,int
+disablelifesupportpercent,0,0,1,float
+disablelifesupporttime,0,0,1,int
+disablesensors,1,1,1,int
+disablesensorspercent,0,0,1,float
+disablesensorstime,0,0,1,int
+disableshield,0,0,1,int
+disableshields,1,1,1,int
+disableShieldsOnTransport,0,0,1,int
+disableShieldsPercent,0,0,1,float
+disableShieldsTime,0,0,1,int
+disableTime,1,1,1,int
+DisableTimer,1,1,1,int
+disableWeapon,0,1,1,int
+disableweapons,1,1,1,int
+disableweaponspercent,0,0,1,float
+disableweaponstime,0,0,1,int
+displaykey,0,1,1,string
+displayName,1,0,0,string
+displayTrade,0,1,1,int
+distanceBelowGrid,1,1,1,int
+distanceFactor,1,1,1,float
+dockingBuffer,1,0,0,float
+dockinghardpoint,0,1,0,string
+dockingSpeedFactor,1,0,0,float
+dominion,1,1,1,3 numbers
+dominionraceicon,0,0,1,string
+dominionraceiconh,0,0,1,string
+domraceicon,0,0,1,string
+domraceiconh,0,0,1,string
+doneBmp,0,1,1,string
+doneBmpH,0,1,1,string
+doneButtonRect,0,1,1,4 numbers
+dont_load_sod,1,1,1,int
+dopplerFactor,1,1,1,float
+downbuffer,0,0,1,int
+drag,0,1,0,int
+drainrate,1,1,1,int
+drainspecialenergypercent,0,0,1,float
+drainspecialenergyrate,0,0,1,int
+drainspecialenergytime,0,0,1,int
+draintime,0,1,1,int
+dtypeallowed,0,0,1,int
+duration,1,1,1,int
+eastbuffer,0,1,1,int
+economyHeaderRect,0,1,1,4 numbers
+effectRadius,1,1,1,int
+effectTexture,1,1,1,string
+effecttimer,1,1,1,int
+empty,1,1,1,3 numbers
+energydrainrate,1,1,1,float
+enginescrewloss,1,1,1,float
+engineshitpercent,1,1,1,float
+engineshitpoints,1,1,1,int
+enginesrepairtime,1,1,1,float
+enginestargethardpoints,1,1,1,string list
+enhancedCloakTime,0,0,1,int
+entity,1,0,0,3 numbers
+etypeallowed,0,0,1,int
+eventacknowledge,1,1,1,string
+eventattack,1,1,1,string
+eventCancel,0,1,0,string
+eventcloakdisengage,1,0,1,string
+eventcloakengage,1,0,1,string
+eventdecommission,1,1,1,string
+eventfire,0,1,1,string
+eventgreenalert,1,1,1,string
+eventmove,1,1,1,string
+eventMoveFleeCombat,0,0,1,string
+EventRadius,1,1,0,int
+eventRedAlert,1,1,1,string
+eventrepair,1,1,1,string
+eventRepairCombat,0,0,1,string
+eventrepairtargetship,0,1,1,string
+eventrepairtargetstation,0,1,1,string
+eventselect,1,1,1,string
+eventselectaftercombat,0,0,1,string
+eventselectcombat,0,0,1,string
+eventselecteasycombat,0,0,1,string
+eventselecthardcombat,0,0,1,string
+eventSelfDestruct,1,1,1,string
+eventstop,1,1,1,string
+eventtransport,1,1,1,string
+eventyellowalert,1,1,1,string
+evolve,0,1,1,int
+expansionTime,1,1,1,float
+expireOnClose,0,1,1,int
+explosionhit,0,0,1,string
+explosionRadius,1,0,0,int
+explosionshieldhit,0,0,1,string
+explosionSprite,1,1,0,string
+explosionSpriteRadius,1,1,0,float
+explosionunitsperlatinum,0,1,1,int
+explsound,1,1,1,string
+extractionInterval,0,1,0,int
+extraweapon,0,0,1,string
+extraweaponhardpoints,0,0,1,string
+extraweaponpercent,0,0,1,int
+extraweapontime,0,0,1,int
+facility,0,1,1,int
+fadeFactor,1,1,1,float
+fallDuration,1,1,0,int
+fallRate,1,1,0,int
+federation,1,1,1,3 numbers
+federationRaceIcon,0,1,0,string
+federationRaceIconH,0,1,0,string
+fedraceicon,0,0,1,string
+fedraceiconh,0,0,1,string
+ferengi,1,1,0,3 numbers
+fieldRadius,1,1,1,int
+filterButton,0,1,1,string
+filterButtonH,0,1,1,string
+filterButtonSpace,0,1,1,int
+finalDistance,0,1,1,int
+firearc,0,1,1,float
+fireball,1,1,1,string
+firemodifier,1,1,1,float
+firesound,1,1,1,string
+flareradiusmultiplier,0,1,1,int
+flaresprite,0,0,1,string
+fleetcapclass#,0,0,1,string
+fleetcapclass#capvalue,0,0,1,int
+fleetcapfile,0,0,1,string
+followMeMsg,1,1,0,string
+followMsg,1,1,0,string
+footprintAligned,0,0,1,int
+footprintbuffer,1,1,1,float
+forceaudiovisual,0,0,1,int
+forceinvalidatetarget,0,1,1,int
+forceToNeutral,1,1,1,int
+formationBehind,0,1,0,int
+formationRadius,0,1,0,int
+forwardaccel,0,1,1,float
+forwardcontroldistance,0,1,1,int
+frameDelay,1,1,0,float
+freightername,1,1,1,string
+freighterSize,0,0,1,int
+frequency,1,1,0,int
+frigateOrdnance,0,1,0,string
+frontbackinertia,1,1,1,float
+fusedClass,0,1,1,string
+fusingMetalCost,0,1,1,int
+gamePtsHeaderRect,0,1,1,4 numbers
+generalTextColor,0,1,1,3 numbers
+ghostAmbient,1,1,1,3 numbers
+ghostDiffuse,1,1,1,3 numbers
+ghostSpecular,1,1,1,3 numbers
+ghostTeamColorFactor,0,1,1,float
+giveisallowed,0,0,1,int
+glow_falloff_range,1,1,1,float
+glow_falloff_start,1,1,1,float
+goGeyserMsg,1,0,0,string
+goMsg,1,1,0,string
+GravityRadius,1,1,0,int
+gray,1,1,0,3 numbers
+green,1,1,0,3 numbers
+green_flow,1,1,1,float
+green_glow,1,1,1,float
+green_glow_range,1,1,1,float
+groundDistance,0,1,0,int
+groundTextureName,0,1,0,string
+growTime,0,1,0,int
+HardpointShift,0,0,1,int
+has_crew,0,1,1,int
+has_hitpoints,0,1,1,int
+has_resource,0,1,1,int
+hasNegativeEffectOnOwner,0,0,1,int
+headingCloseEnoughForWarp,1,0,0,int
+healthrate,0,0,1,float
+healthRepair,1,0,0,int
+heatSignature,1,1,0,float
+hidden,1,1,1,int
+hidecontents,1,1,1,int
+hisPilots,1,1,0,int
+hisScrap,1,1,0,int
+hitchance,1,1,1,int
+hitChanceMod,0,0,1,int
+hitcloaked,0,0,1,int
+hitCondition,1,1,1,int
+hitFriends,1,1,1,int
+hitinvalid,0,0,1,int
+hitmode,0,0,1,int
+hitmodifier,1,1,1,int
+hitPercent,0,1,0,float
+hitPoints,0,1,0,float
+hitsound,1,1,1,string
+horizontalOverlay,0,1,1,string
+horzOverlayRect_#,0,1,1,4 numbers
+hotkeylabel,0,1,1,string
+htypeallowed,0,0,1,int
+hullcrewmodifier,1,1,1,int
+hullhitpercent,1,1,1,float
+hulltargethardpoints,1,1,1,string list
+iamgametothedeathcondition,0,0,1,int
+iconian,0,0,1,3 numbers
+iconianraceicon,0,0,1,string
+iconianraceiconh,0,0,1,string
+ignoredAsTarget,0,0,1,int
+ignoreinterface,0,0,1,int
+ignoreshield,1,1,1,int
+ignoreShotDelayEffects,0,0,1,int
+ignoretechtree,0,0,1,int
+ignorevalidastarget,0,1,1,int
+imageSignature,1,1,0,float
+impulsespeed,1,1,1,int
+impulsetohitmodifier,0,1,1,int
+individualBarThin,0,1,1,string
+infinite,1,1,1,int
+initDelay,1,1,0,float
+initialcloak,0,0,1,int
+initialDistance,1,1,1,int
+initialScale,1,1,1,float
+initialShotDelayModifier,0,0,1,float
+initialshotmodifier,0,0,1,float
+instantactionslot,0,1,1,int
+insufficientofficersevent,0,1,1,string
+interfaceconfiguration,1,1,1,string
+interfacesprites,1,1,1,string
+interPlayerHeight,0,1,1,int
+intrinsicvalue,1,1,1,float
+invalidastarget,0,0,1,int
+invincible,0,0,1,int
+is_starbase,1,1,1,int
+is_station,0,1,0,int
+isBuy,0,1,1,int
+isColonizable,0,1,0,int
+isHero,1,1,1,int
+isinfinite,0,1,1,int
+isresearchedbyyard,0,0,1,int
+isshipupgrade,0,1,1,int
+isToggle,0,1,1,int
+istoggledon,0,0,1,int
+isTranswarpGate,1,1,0,int
+isUpgrade,1,0,0,int
+item#,0,1,1,string
+itypeallowed,0,0,1,int
+keymapLabel,1,1,1,string
+killedMsg,1,1,0,string
+klingon,1,1,1,3 numbers
+klingonempireraceicon,0,0,1,string
+klingonempireraceiconh,0,0,1,string
+klingonRaceIcon,0,1,0,string
+klingonRaceIconH,0,1,0,string
+label,1,1,1,string
+latinum_spray_emitter,0,1,1,string
+latinum_spray_hardpoint,0,1,0,string
+latinumCollectedData,0,1,1,4 numbers
+latinumCollectedLabel,0,1,1,4 numbers
+latinumConversionRate,0,1,0,float
+latinumcost,0,1,1,int
+latinumEarnedData,0,1,1,4 numbers
+latinumEarnedLabel,0,1,1,4 numbers
+latinumHeaderRect,0,1,1,4 numbers
+latinumSpentData,0,1,1,4 numbers
+latinumSpentLabel,0,1,1,4 numbers
+latinumtransferrate,0,1,1,float
+leftRightInertia,1,1,0,float
+length,1,1,1,int
+lengthscale,1,1,1,int
+lensflare,0,0,1,string
+lifespan,1,1,1,float
+lifesupportcrewloss,1,1,1,float
+lifesupporthitpercent,1,1,1,float
+lifesupporthitpoints,1,1,1,int
+lifesupportloss,1,1,1,int
+lifesupportrepairtime,1,1,1,float
+lifesupporttargethardpoints,1,1,1,string list
+lifetime,1,1,0,float
+lifetimer,1,1,1,int
+liftControlStiffness,1,0,0,int
+lightColor,1,1,1,3 numbers
+lightFalloffRange,1,1,1,float
+lightFalloffStart,1,1,1,float
+loadbarcolorend,0,0,1,3 numbers
+loadbarcolorstart,0,0,1,3 numbers
+loadbarheight,0,0,1,float
+loadbarinvert,0,0,1,int
+loadbarpositionx,0,0,1,float
+loadbarpositiony,0,0,1,float
+loadbartransparencyend,0,0,1,int
+loadbarvertical,0,0,1,int
+loadbarwidth,0,0,1,float
+lodShift,0,0,1,int
+logoFileNames,0,0,1,string list
+lostHeaderRect,0,1,1,4 numbers
+lostHeaderX,0,1,1,int
+lotsbiomatter,0,1,1,int
+lotscrew,0,1,1,int
+lotsdilithium,0,1,1,int
+lotslatinum,0,1,1,int
+lotsmetal,0,1,1,int
+ltypeallowed,0,0,1,int
+m_maxResource,0,1,1,int
+magenta,1,1,0,3 numbers
+mainDelay,0,1,0,int
+mapicon,1,1,1,string
+mapsize,1,1,1,int
+mapsprite,1,1,1,string
+markcolor,0,0,1,3 numbers
+markradius,0,0,1,int
+markshrink,0,0,1,float
+marktime,0,0,1,int
+maxAmmo,1,1,0,int
+maxAsteroids,1,1,1,int
+maxbiomatter,0,1,1,int
+maxcap,0,0,1,int
+MaxCiviliansKilled,0,1,0,int
+maxcrewgain,0,1,1,int
+MaxCrewMembersKilled,0,1,0,int
+maxdilithium,0,1,1,int
+maxExtraTargets,0,0,1,int
+maxextraweapons,0,1,1,int
+maxhealth,1,1,1,int
+maxHits,1,1,1,int
+maximumcrew,1,1,1,int
+maximumDistance#D,1,1,1,float
+maximumUpgrades,1,1,0,int
+maxlatinum,0,1,1,int
+maxmetal,0,1,1,int
+maxOfficerMultiplier,0,1,1,int
+maxPitch,1,1,0,int
+maxPopulation,0,1,0,string
+maxRadius,0,1,0,int
+maxReverseSpeed,1,1,0,float
+maxroll,1,1,1,int
+maxrotationspeed,1,1,1,float
+maxScale,1,1,1,float
+MaxScaleFactor,1,1,1,float
+maxScrap,1,0,0,int
+maxSeparation,1,0,0,int
+maxshields,0,0,1,int
+maxSize,0,1,0,int
+maxspecialenergy,1,1,1,int
+MaxSpeedFactor,1,1,1,float
+maxTargets,1,1,1,int
+maxTime,1,1,1,float
+maxVerticalSpeed,1,0,0,float
+menu,0,1,1,string
+menuName#,0,1,1,string
+menutitle,0,1,1,string
+metalCollectedData,0,1,1,4 numbers
+metalCollectedLabel,0,1,1,4 numbers
+metalConversionRate,0,1,0,float
+metalcost,0,1,1,int
+metalcostcost,0,0,1,int
+metalHeaderRect,0,1,0,4 numbers
+metalPurchasedData,0,1,1,4 numbers
+metalPurchasedLabel,0,1,1,4 numbers
+metalRecyclingFraction,0,1,0,int
+metalSoldData,0,1,1,4 numbers
+metalSoldLabel,0,1,1,4 numbers
+metalSpentData,0,1,1,4 numbers
+metalSpentLabel,0,1,1,4 numbers
+metaltransferrate,0,1,1,float
+militaryHeaderRect,0,1,1,4 numbers
+min_speed_change,1,1,1,float
+minAsteroids,1,1,1,int
+miner,0,1,1,int
+minimalunits#,1,1,1,string
+minimumDistance#D,1,1,1,float
+miningMultiplier,0,1,0,float
+miningrate,0,1,1,int
+miningratemodifier,0,1,1,float
+minRadius,0,1,0,int
+minTime,1,1,1,float
+missileDetonator,0,1,1,string
+module#buttonrect,0,0,1,4 numbers
+module#buttonsprite,0,0,1,string
+module#buttontooltip,0,0,1,string
+module#group,0,0,1,int
+module#type,0,0,1,string
+moduleconf,0,0,1,string
+moveBelowCombatArea,1,1,1,int
+movementSpeed,1,1,1,float
+mpcolor#,0,0,1,3 numbers
+mstar.#,0,1,0,int
+mstar.#.scale,0,1,0,float
+mtypeallowed,0,0,1,int
+multiplayermusic,0,1,1,string
+multiReqClass#,0,1,1,string
+multiReqMax#,0,1,0,int
+multiReqMin#,0,1,1,int
+myPilots,1,1,0,int
+myScrap,1,1,0,int
+name,1,1,1,string
+nameLabel,0,1,1,4 numbers
+nation,1,1,0,string
+nebulaID,0,1,0,string
+nebulatype,0,1,1,int
+needLocation,0,1,0,int
+needsTarget,0,1,1,int
+needtarget,1,1,1,int
+newRepulsiveCoefficient,1,0,0,int
+nextrankclass,0,0,1,string
+nextrankxp,0,0,1,int
+noGeyserMsg,1,0,0,string
+normalbiomatter,0,1,1,int
+normalcrew,0,1,1,int
+normaldilithium,0,1,1,int
+normallatinum,0,1,1,int
+normalmetal,0,1,1,int
+northbuffer,0,1,1,float
+noxter,0,0,1,3 numbers
+noxterraceicon,0,0,1,string
+noxterraceiconh,0,0,1,string
+npc_breenraceicon,0,0,1,string
+npc_breenraceiconh,0,0,1,string
+npc_wreckageraceicon,0,0,1,string
+npc_wreckageraceiconh,0,0,1,string
+ntypeallowed,0,0,1,int
+numberofmodules,0,0,1,int
+numberOfRaces,1,1,1,int
+numberoftips,0,0,1,int
+numberofworkerbees,1,1,1,int
+numcities,0,1,1,int
+numDrones,0,1,0,int
+numSections,0,1,0,int
+objectname,1,1,1,string
+obstacleAvoidenceRange,1,0,0,int
+officercost,1,1,1,int
+officerEndingData,0,1,1,4 numbers
+officerEndingLabel,0,1,1,4 numbers
+officerGain,1,1,0,int
+officerName,1,0,0,string
+officerOperate,1,0,0,string
+officerPeakData,0,1,1,4 numbers
+officerPeakLabel,0,1,1,4 numbers
+officerres,1,1,1,string
+officertooltip,0,1,1,string
+officerUpgradeODF,1,1,0,string
+officerverbosetooltip,0,1,1,string
+offsound,1,1,1,string
+omegaSpin,1,1,0,float
+omegaturn,1,1,1,int
+omegaType,1,1,0,int
+one_in_n_chance_of_light_source,1,1,1,int
+oneTimeMode,0,0,1,int
+OpenScale,1,1,1,float
+openSound,1,1,1,string
+operationRange,0,0,1,int
+orange,1,1,0,3 numbers
+orbitingSpeed,1,1,1,float
+orbitRange,0,1,0,float
+orbitTime,0,1,0,int
+ordname,1,1,1,string
+originalclass,0,0,1,string
+otherMsg,1,1,0,string
+otypeallowed,0,0,1,int
+overlaysod,0,0,1,string
+overrideceasefire,0,0,1,int
+overridesubsystem,0,0,1,int
+ownergainsxp,0,0,1,int
+ownerSystemDuration,1,1,1,int
+packedMsg,1,0,0,string
+param,0,1,1,int
+particleart,1,1,1,string
+particleFrames,1,1,0,int
+particleTexture,1,1,0,string
+partySize,1,1,0,int
+pathing_cost,1,1,1,int
+pathleaddistance,1,1,1,int
+perceivedneutral,0,0,1,int
+percentage,1,1,1,float
+percentNebulaWarn,0,0,1,float
+percentReduction,0,1,1,float
+percentTradeProfit,0,1,0,float
+periodScan,1,1,0,float
+physics,0,1,1,string
+physicsfile,1,1,1,string
+pilotHold,1,0,0,int
+pink,1,1,0,3 numbers
+pitchalpha,0,1,1,float
+pitchalphafractionatrest,0,1,1,int
+pitchControlStiffness,1,0,0,int
+pitchdefault,0,1,1,int
+pitchdefaultspeed,0,1,1,float
+pitchomega,0,1,1,float
+pitchomegafractionatrest,0,1,1,int
+pitchPitch,1,1,0,float
+pitchRotationSpeed,1,1,0,float
+pitchThrust,1,1,0,float
+planet,0,1,1,int
+planetcrewaccumulationmodifier,1,1,1,float
+planetsColonizedData,0,1,1,4 numbers
+planetsColonizedLabel,0,1,1,4 numbers
+planetsHeaderRect,0,1,0,4 numbers
+planetsLostData,0,1,1,4 numbers
+planetsLostLabel,0,1,1,4 numbers
+PlayAnimBackwards,1,1,0,float
+PlayAnimForwards,1,1,0,float
+player#DilData,0,1,1,4 numbers
+player#ScoreData,0,1,1,4 numbers
+player#ShipData,0,1,1,4 numbers
+playerButton,0,1,1,string
+playerButtonH,0,1,1,string
+playerButtonRect#,0,1,1,4 numbers
+podhardpoints,1,1,1,string list
+popupSlot,0,1,1,int
+possiblecraftnames,1,1,1,empty
+preferredPosition,0,1,1,4 numbers
+preferredselect,0,0,1,int
+preloadunits#,0,0,1,string
+preserveStatus,0,0,1,int
+prioritybuild,0,0,1,int
+propSpeed,0,1,0,float
+ptypeallowed,0,0,1,int
+purple,1,1,0,3 numbers
+pushbuilditem#,0,0,1,name
+quitButtonRect,0,1,1,4 numbers
+race,1,1,1,string
+race#,1,1,1,string
+raceLabel,0,1,1,4 numbers
+radarSignature,1,1,0,float
+radius,1,1,1,int
+radiusFactor,1,1,1,float
+radiusscale,1,1,1,float
+range,1,1,1,int
+rangeFactor,0,1,1,float
+rangescan,1,1,1,int
+rankupbiomatter,0,0,1,float
+rankupDilithium,0,0,1,int
+rankupMetal,0,0,1,int
+rate,1,1,1,int
+rays,1,1,1,int
+recrewRate,0,1,0,float
+recyclebiomatter,0,0,1,int
+recycledilithium,0,0,1,int
+recycledilithiumfraction,0,1,1,float
+recycledlabel,0,1,1,string
+recycleExchangeRate,0,1,0,float
+recyclelatinum,0,0,1,int
+recyclemetal,0,0,1,int
+recyclemetalfraction,0,1,1,float
+recycleMsg,1,1,0,string
+recycler,0,1,0,int
+recyclesInPlace,0,1,1,int
+recycletime,0,0,1,int
+red,1,1,0,3 numbers
+red_glow,1,1,1,float
+red_glow_range,1,1,1,float
+reflectBeam,1,1,1,int
+reflectHitOwnerRatio,0,1,1,float
+reflectionRatio,0,1,1,float
+reflectMissile,1,1,1,int
+regenmodifier,1,1,1,int
+regenvalue,1,1,1,int
+registertargethit,0,0,1,int
+regularWeaponDelay,1,1,1,float
+reloadMsg,1,1,0,string
+repair_ship,0,1,1,int
+repairanimation,0,1,1,int
+repairfacility,1,1,1,int
+repairhardpoint,0,1,1,string
+repairmodifier,1,1,1,int
+repairMsg,1,1,0,string
+repairrate,0,1,1,int
+repairred,1,1,1,float
+repairside,1,1,1,int
+repairsshields,0,0,1,int
+repairStrength,1,1,1,float
+repairvalue,1,1,1,int
+repairyellow,1,1,1,float
+repelIfWithin,1,1,1,float
+replacement#class#,0,0,1,string
+replacement#class#position,0,0,1,name
+replacement#class#randomweight,0,0,1,int
+replacement#condition,0,0,1,string
+replacementafterwarpin,0,0,1,int
+replacementanimate,0,0,1,int
+replacementcreationtype,0,0,1,int
+replacementdontremovefootprint,0,0,1,int
+replacementenemyofall,0,0,1,int
+replacementevent,0,0,1,string
+replacementfindopenspot,0,0,1,int
+replacementfractionsod,0,0,1,string
+replacementignorefleetcap,0,0,1,int
+replacementIgnoreSameClass,0,0,1,int
+replacementinstantai,0,0,1,int
+replacementinstantcycle,0,0,1,int
+replacementinstantdelay,0,0,1,int
+replacementinstantderelict,0,0,1,int
+replacementinstantplayer,0,0,1,int
+replacementkeepname,0,0,1,int
+replacementkeepowner,0,0,1,int
+replacementmaintainorders,0,0,1,int
+replacementmode,0,0,1,int
+replacementregisterasnew,0,0,1,int
+replacementresetcrew,0,0,1,int
+replacementresetspecialenergy,0,0,1,int
+repulsionForce,1,1,1,float
+requiredalliedrace,0,0,1,string
+requiredCrew,0,0,1,int
+requiredOfficers,0,0,1,int
+requiresTerraform,0,1,0,int
+rescueMsg,1,1,0,string
+research,0,1,1,int
+reserveItem#,0,1,0,int
+resource,0,1,1,string
+resourcescanhandle,0,1,1,string list
+restrictfirearc,1,1,1,int
+retractionTime,1,1,1,float
+retreatstrength,1,1,1,float
+returnSpeed,0,1,0,int
+rollcoupling,0,1,1,int
+rolloffFactor,1,1,1,float
+rollrate,1,1,1,int
+rollRotationRate,1,0,0,float
+rollRotationSpeed,1,1,0,float
+rollSteer,1,1,0,float
+rollStrafe,1,1,0,float
+romulan,1,1,1,3 numbers
+romulanempireraceicon,0,0,1,string
+romulanempireraceiconh,0,0,1,string
+romulanRaceIcon,0,1,0,string
+romulanRaceIconH,0,1,0,string
+rootnode,0,0,1,int
+Rotation,1,1,1,float
+rotationacceleration,1,1,1,float
+rotationRate,1,1,0,float
+rotationspeed,1,1,1,float
+rotationstiffness,1,1,1,float
+rtypeallowed,0,0,1,int
+rumblearea,0,0,1,float
+rumbleduration,0,0,1,float
+rumblestrength,0,0,1,int
+saclesod,0,0,1,float
+safe,1,1,0,int
+sampleRate,1,1,1,int
+saneCrewLossMethod,0,1,0,int
+saucerFormation,0,1,0,int
+saveBmp,0,1,1,string
+saveBmpH,0,1,1,string
+saveButtonRect,0,1,1,4 numbers
+savefirecyclepoint,0,0,1,int
+scalecount,1,1,1,int
+ScaleEffectRange,1,1,1,float
+scalesize,1,1,1,float
+scalesod,1,1,1,float
+scalevalue,1,1,1,int
+ScalingCount,1,1,1,float
+ScalingStepSize,1,1,1,float
+scanrange,0,0,1,int
+scienceHeaderRect,0,1,1,4 numbers
+scout,1,1,1,int
+scrapCost,1,1,0,int
+scrapHold,1,0,0,int
+scrapValue,1,1,0,int
+SCROLL_DOWN_BUTTON_DOWN,0,1,1,string
+SCROLL_DOWN_BUTTON_NORMAL,0,1,1,string
+SCROLL_DOWN_BUTTON_OVER,0,1,1,string
+SCROLL_TAB_DOWN,0,1,1,string
+SCROLL_TAB_HEIGHT,0,1,1,int
+SCROLL_TAB_NORMAL,0,1,1,string
+SCROLL_TAB_WIDTH,0,1,1,int
+SCROLL_UP_BUTTON_DOWN,0,1,1,string
+SCROLL_UP_BUTTON_NORMAL,0,1,1,string
+SCROLL_UP_BUTTON_OVER,0,1,1,string
+secondaryBuildItem#,0,1,0,string
+seektime,1,1,1,int
+segments,1,1,0,int
+selectAttackMsg,1,1,0,string
+selectFollowMsg,1,1,0,string
+selectGoMsg,1,1,0,string
+selecthighlight,0,0,1,int
+selectmode,0,0,1,int
+selectOtherMsg,1,1,0,string
+selectWaitMsg,1,1,0,string
+selfdestruct,0,1,1,string
+sensorscrewloss,1,1,1,float
+sensorshitpercent,1,1,1,int
+sensorshitpoints,1,1,1,int
+sensorsrepairtime,1,1,1,float
+sensorstargethardpoints,1,1,1,string list
+setAltitude,1,1,0,float
+shieldamount,0,0,1,int
+shieldcrewmodifier,1,1,1,int
+shielddelay,1,1,1,int
+shielddown,0,0,1,string
+shieldduration,1,1,1,float
+shieldgeneratorcrewloss,1,1,1,float
+shieldgeneratorhitpercent,1,1,1,float
+shieldgeneratorhitpoints,1,1,1,int
+shieldgeneratorrepairtime,1,1,1,float
+shieldgeneratortargethardpoints,1,1,1,string list
+shieldGeometryName,0,0,1,string
+shieldhit,0,0,1,string
+shieldhitcritical,0,0,1,string
+shieldpad,0,0,1,int
+shieldProtection,0,1,0,float
+shieldrate,1,1,1,float
+shieldscale,0,0,1,float
+ShieldSpecial#,0,0,1,string
+shieldsReturned,1,1,1,float
+ship,0,1,1,int
+ship#ClassData,0,1,1,4 numbers
+ship#Data,0,1,1,4 numbers
+ship#Image,0,1,1,4 numbers
+shipclass,0,1,1,string
+shipFilterButtonRect,0,1,1,4 numbers
+shipID,0,1,0,string
+shipInfoData,0,1,1,4 numbers
+shipInfoLabel,0,1,1,4 numbers
+shipIsBuiltByEvolution,0,1,1,int
+shipsArrowDownRect,0,1,1,4 numbers
+shipsArrowUpRect,0,1,1,4 numbers
+shipsHeaderRect,0,1,1,4 numbers
+shipsScrollAreaRect,0,1,1,4 numbers
+shiptype,0,1,1,string
+shockwave,1,1,1,string
+shockwaveDelay,1,1,1,float
+shockwaveMinimum,1,1,1,float
+shotaccel,1,1,1,float
+shotcolor,1,1,1,int
+shotcycleresettime,0,0,1,int
+shotdelay,1,1,1,float
+shotdelay#,0,0,1,float
+shotgeometry,1,1,1,string
+shotInfo,1,1,1,string
+shotSound,1,1,0,string
+shotspeed,1,1,1,float
+show_movement_autonomy,0,1,1,int
+show_sw_autonomy,0,1,1,int
+showchoicedialog,0,0,1,int
+showeffecticon,0,0,1,int
+showinmultiselect,0,0,1,int
+showonlyifhastech,0,0,1,int
+showrange,0,0,1,int
+shp_pitchAngleCoeff,1,0,0,float
+shp_pitchVelocCoeff,1,0,0,float
+shp_verticalPosCoeff,1,0,0,float
+shp_verticalVelocCoeff,1,0,0,float
+shrinkTime,0,1,0,int
+simplecapmode,0,0,1,int
+singleplayermusic,0,1,1,string
+slowdownDist,0,1,0,int
+slowPercent,1,1,1,int
+slowToHitModifier,1,0,0,float
+smokeBlack,1,1,0,string
+smokeBrown,1,1,0,string
+smokeDelay,1,1,0,float
+smokeFrames,1,1,1,int
+smokeInherit,1,1,1,float
+smokeLifespan,1,1,1,float
+smokeLifetime,1,1,0,float
+smokePause,1,1,1,float
+smokeRadius,1,1,1,float
+smokeScale,1,1,0,float
+smokeTan,1,1,0,string
+smokeTexture,1,1,1,string
+smokeVariance,1,1,1,float
+smokeWhite,1,1,0,string
+sona,1,1,0,3 numbers
+sortButton,0,1,1,string
+sortButtonH,0,1,1,string
+sortButtonRect,0,1,1,4 numbers
+soundBuild,1,0,0,string
+soundDeploy,1,0,0,string
+soundSteer,1,0,0,string
+soundThrust,1,1,0,string
+soundTurbo,1,1,0,string
+soundUndeploy,1,0,0,string
+source,0,1,1,string
+sourcenot,0,1,1,string
+sourceTypeOr,0,1,1,int
+southbuffer,0,1,1,float
+sp_pitchAngleCoeff,1,1,0,float
+sp_pitchVelocCoeff,1,0,0,float
+sp_velocAngleCoeff,1,1,0,float
+spatial_object,0,1,1,int
+speakonattack,0,1,1,int
+special,1,1,1,int
+specialenergycost,1,1,1,int
+specialEnergyDelay,1,0,0,int
+specialenergydisplaymode,0,0,1,int
+specialEnergyDrainRate,1,0,0,int
+specialEnergyLossRate,0,1,0,int
+specialenergyrate,1,1,1,float
+specialvalue,1,1,1,int
+species#,0,1,0,3 numbers
+species#RaceIcon,0,1,1,string
+species#RaceIconH,0,1,1,string
+species_mine,0,1,1,int
+speed_change_period_divisor,1,1,1,float
+speed_change_range,1,1,1,float
+SpeedEffectRange,1,1,1,float
+speedfractioncarryinglatinum,0,1,1,float
+speedmodifier,1,1,1,int
+spinRate,0,1,0,name
+spl_lvelocAngleCoeff,1,0,0,float
+spl_pitchAngleCoeff,1,0,0,float
+spl_pitchVelocCoeff,1,0,0,float
+spl_pvelocAngleCoeff,1,0,0,float
+spl_verticalVelocCoeff,1,0,0,float
+sprayFrames,1,1,0,int
+sprayLifetime,1,1,0,float
+sprayRadius,1,1,0,float
+sprayScale,1,1,0,float
+sprayTexture,1,1,0,string
+spreadSpeed,1,1,0,int
+sprite,1,1,1,string
+spriteduration,1,1,1,int
+stableTime,0,1,0,int
+standardunits#,1,1,1,string
+standbytime,0,0,1,int
+stardateHeaderRect,0,1,1,4 numbers
+stardateHeaderX,0,1,1,int
+startReturnTime,1,1,1,float
+stationsHeaderRect,0,1,1,4 numbers
+stayDuration,1,1,0,int
+steamFrames,1,1,0,int
+steamLifetime,1,1,0,float
+steamRadius,1,1,0,float
+steamScale,1,1,0,float
+steamTexture,1,1,0,string
+stepSize,1,1,1,float
+stoptohitmodifier,1,1,1,int
+streamBufferLength,1,1,1,float
+streamBufferSections,0,1,1,int
+streamChunkLength,1,0,0,float
+stypeallowed,0,0,1,int
+successchance,0,0,1,float
+superunits#,1,1,1,string
+supplyclasses,0,0,1,int
+switchtoattack,1,1,1,int
+sy_rollAngleCoeff,1,0,0,int
+sy_rollVelocCoeff,1,0,0,int
+sy_velocAngleCoeff,1,0,0,float
+sy_yawAngleCoeff,1,1,0,float
+sy_yawVelocCoeff,1,1,0,float
+tabBmp_#,0,1,1,string
+tabBmpH_#,0,1,1,string
+tabRect#,0,1,1,4 numbers
+tally#Data,0,1,1,4 numbers
+tallyBuiltHeaderRect,0,1,1,4 numbers
+tallyClassHeaderRect,0,1,1,4 numbers
+tallyDestroyedHeaderRect,0,1,1,4 numbers
+tallyEffectivenessRect,0,1,1,4 numbers
+tallyKillsHeaderRet,0,1,1,4 numbers
+tallyLostHeaderRect,0,1,1,4 numbers
+targetalliedbuildings,1,1,1,int
+targetalliedcraft,1,1,1,int
+targetenemybuildings,1,1,1,int
+targetenemycraft,1,1,1,int
+targetEnemyPlanets,0,1,0,int
+targetEnemyPlanetsOnly,0,1,0,int
+targetlocation,1,1,1,int
+targetloop,0,0,1,int
+targetRange,1,1,1,float
+targetself,0,0,1,int
+targetSystemDuration,1,1,1,int
+targetterrainonly,0,0,1,int
+techfile#,1,1,1,string
+texture,1,1,1,string
+timeAtMaxSize,1,1,1,float
+timeBetween,0,1,1,float
+timeBetweenSystems,1,1,1,int
+timeDelay,1,1,0,int
+timeDeploy,1,0,0,float
+timeLineArea,0,1,1,4 numbers
+timeLineBattlesArea,0,1,1,4 numbers
+timelineBattlesIcon,0,1,1,string
+timeLineBattlesIconArea,0,1,1,4 numbers
+timeLinePlanetArea,0,1,0,4 numbers
+timelinePlanetIcon,0,1,0,string
+timeLinePlanetIconArea,0,1,0,4 numbers
+timeLineTextArea,0,1,1,4 numbers
+timer,1,1,0,int
+timeRepair,1,0,0,float
+timeUndeploy,1,0,0,float
+timeuntilclosure,1,1,1,float
+timeuntiltakeoff,1,1,1,float
+timewelding,1,1,1,float
+tip#,0,0,1,string
+tip#sprite,0,0,1,string
+tippositionx,0,0,1,float
+tippositiony,0,0,1,float
+tipspritesize,0,0,1,float
+tipspritex,0,0,1,float
+tipspritey,0,0,1,float
+tipwidth,0,0,1,float
+titleLabelRect,0,1,1,4 numbers
+toggle,1,1,1,int
+toggleButtonRect,0,1,1,4 numbers
+tohitimpulsemodifier,0,1,1,int
+toHitSlowModifier,1,0,0,float
+tohitstopmodifier,1,1,1,int
+toHitWarpModifier,1,0,0,float
+tooCloseForWarp,1,0,0,int
+tooclosetoturn,1,1,1,int
+tooltip,1,1,1,string
+tooltipDelay,1,1,1,float
+tooslowtoturn,1,1,1,int
+topBarY,0,1,1,int
+topEdgeModifier,1,1,0,float
+totalEconHeaderRect,0,1,1,4 numbers
+totalMilHeaderRect,0,1,1,4 numbers
+totalScoreHeaderRect,0,1,1,4 numbers
+track#,1,1,0,string
+trade_station,0,1,0,int
+tradeHeaderRect,0,1,1,4 numbers
+transferAmount,0,1,0,int
+transferExtraWeapons,0,0,1,int
+transferstats,0,0,1,int
+transferTime,0,1,0,int
+transparency,1,1,1,float
+transporter,0,1,1,int
+transportsprite,0,1,1,string
+transporttoenemyonhard,0,1,1,int
+transporttofriendsonnoteasy,0,1,1,int
+traveltimefraction,0,1,1,float
+trekphysicsfile,0,1,1,string
+trickleAmount,0,1,0,int
+trickleMiningRateFraction,0,1,0,float
+ttypeallowed,0,0,1,int
+turbulence,0,1,0,int
+turnalpha,0,1,1,float
+turnalphafractionatrest,0,1,1,int
+turncontrolangle,0,1,1,int
+turnControlScaleType,0,1,0,int
+turncontrolsquared,0,1,1,int
+turnmodifier,1,1,1,int
+turnomega,0,1,1,float
+turnomegafractionatrest,0,1,1,int
+turnRadius,1,1,0,int
+turntofire,0,0,1,int
+unitedfederationraceicon,0,0,1,string
+unitedfederationraceiconh,0,0,1,string
+unitname,1,1,1,string
+unsafeCloakDistance,1,1,1,float
+upDownInertia,1,1,0,float
+upgradelevel,0,1,1,int
+upgrademultiplier,0,1,1,float
+upgradesystem,0,1,1,string
+useprimarytarget,0,0,1,int
+user#Msg,1,1,0,string
+validtargets,0,0,1,int
+velocCoeffStill,1,1,0,float
+velocForward,1,1,0,float
+velocJam,1,1,0,float
+velocReverse,1,1,0,float
+velocStrafe,1,1,0,float
+velocWhenCoeffHalf,1,1,0,float
+verbose,0,1,1,string
+verbosetooltip,1,1,1,string
+verbosetooltipdelay,0,0,1,float
+verticalOverlay,0,1,1,string
+vertOverlayRect_#,0,1,1,4 numbers
+visiblerange,0,0,1,int
+visualFactor,1,1,1,float
+vtypeallowed,0,0,1,int
+warpEnable,0,1,0,int
+warpin,0,0,1,int
+warpinspeed,0,0,1,int
+warpspeed,1,1,1,int
+warpToHitModifier,1,0,0,float
+wave_effect,0,1,1,string
+wave_name,0,1,0,string
+waveArc,1,1,0,int
+waveEffect,1,1,1,int
+waveHeight,1,1,0,float
+waveLength,1,1,0,int
+waveName,1,1,1,string
+waveRange,0,1,0,float
+waveSpeed,1,1,0,int
+weapon#,1,1,1,string
+weapon#iconpos,0,0,1,2 numbers
+weaponHard#,1,1,0,string
+weaponHardpoint#,1,1,0,string list
+weaponhardpoints#,1,1,1,string
+weaponIndexForShips,0,1,0,int
+weaponMask,1,1,0,int
+weaponMsg,1,0,0,string
+weaponName#,1,1,0,string
+weaponRed,1,1,1,float
+weaponscrewloss,1,1,1,float
+weaponshitpercent,1,1,1,float
+weaponshitpoints,1,1,1,int
+weaponsrepairtime,1,1,1,float
+weaponstargethardpoints,1,1,1,string list
+weaponYellow,1,1,1,float
+weldinganimspeed,0,0,1,float
+weldingbeamsprite,1,1,1,string
+weldingbeamwidth,1,1,1,float
+weldingradius,1,1,1,float
+westbuffer,0,1,1,int
+white,1,1,0,3 numbers
+workerbeehardpoints,1,1,1,string list
+workerbeename,1,1,1,string
+wormhole,0,1,1,string
+wormholeID,1,1,0,string
+worthxp,0,0,1,int
+wpnCategory,1,1,1,string
+wpnname,1,1,1,string
+wpnPriority,1,1,1,int
+wpnReticle,1,1,1,string
+xplBuilding,1,1,1,string
+xplevel,0,0,1,int
+xplGround,1,1,1,string
+xplVehicle,1,1,1,string
+yawRotationRate,1,0,0,float
+yellow,1,1,0,3 numbers
+ztypeallowed,0,0,1,int

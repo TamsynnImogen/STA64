@@ -1,0 +1,9 @@
+key = "photonTorpedoRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Units of photon torpedo store restored per second"
+
+[support]
+status = "yes"

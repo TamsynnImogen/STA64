@@ -1,0 +1,6 @@
+key = "<prefix>Tooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Per-resource short tooltip (key or literal), ten resource prefixes"

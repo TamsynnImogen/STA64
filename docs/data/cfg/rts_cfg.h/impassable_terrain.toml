@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "IMPASSABLE_TERRAIN"
+status = "yes"
+note = "Path planner terrain value."

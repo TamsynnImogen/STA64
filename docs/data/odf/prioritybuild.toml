@@ -1,0 +1,6 @@
+key = "priorityBuild"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Queues this item right after the active build, bumping the last if full"

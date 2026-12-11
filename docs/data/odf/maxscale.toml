@@ -1,0 +1,9 @@
+key = "maxScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Largest size of the effect model; sets final effect radius"
+
+[support]
+status = "yes"

@@ -1,0 +1,11 @@
+key = "XPlevel"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Current experience level (base 1); unset means no levelling; picks rank icon"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

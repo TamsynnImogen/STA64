@@ -1,0 +1,6 @@
+key = "buttonTextColor"
+
+[manual]
+engine = "A2"
+kind = "rgb"
+purpose = "Text color for log buttons"

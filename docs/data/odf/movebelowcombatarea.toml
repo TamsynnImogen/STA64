@@ -1,0 +1,9 @@
+key = "moveBelowCombatArea"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Places the object below the map plane (description absent in the guide)"
+
+[support]
+status = "yes"

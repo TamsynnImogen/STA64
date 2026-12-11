@@ -1,0 +1,6 @@
+key = "sparkTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds a damage spark lasts on damaged subsystem hardpoints"

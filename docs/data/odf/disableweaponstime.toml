@@ -1,0 +1,9 @@
+key = "disableWeaponsTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the target weapons subsystem stays disabled"
+
+[support]
+status = "yes"

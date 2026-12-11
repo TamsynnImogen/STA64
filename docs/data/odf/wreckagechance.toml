@@ -1,0 +1,6 @@
+key = "wreckageChance"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Percent chance 0-100 that the wreckage replacement appears; deterministic roll, default 100"

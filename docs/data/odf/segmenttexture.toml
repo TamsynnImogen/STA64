@@ -1,0 +1,6 @@
+key = "segmentTexture"
+
+[manual]
+engine = "A2"
+kind = "string;sprite"
+purpose = "Sprite used for the segments"

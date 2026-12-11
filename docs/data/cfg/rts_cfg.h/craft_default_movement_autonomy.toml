@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "CRAFT_DEFAULT_MOVEMENT_AUTONOMY"
+status = "yes"
+note = "Default movement autonomy of a new craft."

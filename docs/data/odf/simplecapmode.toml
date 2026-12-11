@@ -1,0 +1,6 @@
+key = "simpleCapMode"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Each craft kind may be built only up to the cap; kinds do not share the pool"

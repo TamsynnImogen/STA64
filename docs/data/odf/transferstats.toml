@@ -1,0 +1,9 @@
+key = "transferStats"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement inherits shield/hull ratios and crew level of the parent"
+
+[support]
+status = "yes"

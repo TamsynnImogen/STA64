@@ -1,0 +1,9 @@
+key = "boardingTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds over which the target is boarded"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "damageCrewModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Crew damage modifier"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

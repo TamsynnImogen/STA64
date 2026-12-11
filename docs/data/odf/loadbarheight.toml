@@ -1,0 +1,11 @@
+key = "loadbarHeight"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: height of the loading bar"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

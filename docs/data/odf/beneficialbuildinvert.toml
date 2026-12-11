@@ -1,0 +1,6 @@
+key = "beneficialBuildInvert"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "Inverts beneficialBuild rules so they forbid building instead of allowing it"

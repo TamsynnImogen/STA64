@@ -1,0 +1,6 @@
+key = "yardItemX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Shipyard production list items"

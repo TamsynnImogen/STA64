@@ -1,0 +1,6 @@
+key = "swarmX#Radius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Max roaming distance beyond host, default 50"

@@ -1,0 +1,12 @@
+key = "backwardAccel"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: deceleration as fraction of forward acceleration"
+
+[support]
+status = "partial"
+note = "Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it."
+ignored = ["A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

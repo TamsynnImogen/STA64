@@ -1,0 +1,12 @@
+key = "specialEnergyDisplayMode"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Special-energy display mode"
+
+[support]
+status = "yes"
+note = "Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "GAME_OPTIONS_WARP"
+status = "yes"
+note = "Content-level warp switch."

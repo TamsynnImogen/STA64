@@ -1,0 +1,6 @@
+key = "preloadUnits#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Objects whose build lists are preloaded into memory to avoid a stall when first placed"

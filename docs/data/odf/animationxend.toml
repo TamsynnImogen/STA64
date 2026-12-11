@@ -1,0 +1,6 @@
+key = "animationXend"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Last sample of clip X, not below start"

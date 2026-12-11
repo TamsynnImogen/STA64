@@ -1,0 +1,9 @@
+key = "module#Type"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Single-character module type installed when chosen"
+
+[support]
+status = "yes"

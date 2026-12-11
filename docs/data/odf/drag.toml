@@ -1,0 +1,6 @@
+key = "drag"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Repulsion force from the target; negative attracts; affects chase speed"

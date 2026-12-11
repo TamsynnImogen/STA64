@@ -1,0 +1,9 @@
+key = "flareRadiusMultiplier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale factor applied to the muzzle flare radius"
+
+[support]
+status = "yes"

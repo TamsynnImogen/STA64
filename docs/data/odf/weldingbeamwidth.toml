@@ -1,0 +1,9 @@
+key = "weldingBeamWidth"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Width of the welding beam"
+
+[support]
+status = "yes"

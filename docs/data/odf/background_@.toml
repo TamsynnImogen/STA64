@@ -1,0 +1,6 @@
+key = "background_#"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Frame bitmap behind log screen number N"

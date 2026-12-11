@@ -1,0 +1,11 @@
+key = "tipSpriteY"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: vertical position of the tip image"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

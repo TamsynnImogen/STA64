@@ -1,0 +1,9 @@
+key = "animation"
+
+[manual]
+engine = "A2;EXT"
+kind = "enum;int"
+purpose = "Plays the model animation: none, once, looping, or once then freeze"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "disableShields"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Disables shields of units inside"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "builtHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: built column header area"

@@ -1,0 +1,6 @@
+key = "swarmX#Hardpoint"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Launch/return hardpoint names"

@@ -1,0 +1,9 @@
+key = "alwaysShowShields"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Shield mesh stays drawn as long as the shield has strength left; off by default"
+
+[support]
+status = "yes"

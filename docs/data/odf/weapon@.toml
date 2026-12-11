@@ -1,0 +1,9 @@
+key = "weapon#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Weapon ODF carried, numbered from 1 with no gaps, paired with a hardpoint"
+
+[support]
+status = "yes"

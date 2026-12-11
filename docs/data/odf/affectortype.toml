@@ -1,0 +1,9 @@
+key = "affectorType"
+
+[manual]
+engine = "A2"
+kind = "enum"
+purpose = "Effect applied in range: fire while cloaked, damage boost, or sensor scramble"
+
+[support]
+status = "yes"

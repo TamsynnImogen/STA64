@@ -1,0 +1,6 @@
+key = "tallyKillsHeaderRet"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: kills column header area (spelled Ret in sample)"

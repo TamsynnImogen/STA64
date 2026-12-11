@@ -1,0 +1,9 @@
+key = "canBeCommandeered"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether objects of this faction can be captured by transporting"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "disableShieldsTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the target shields subsystem stays disabled"
+
+[support]
+status = "yes"

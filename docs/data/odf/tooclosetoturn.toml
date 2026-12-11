@@ -1,0 +1,9 @@
+key = "tooCloseToTurn"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Minimum move distance below which the craft refuses to move"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "collisionRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Collision radius; replaces the model's bounding-sphere radius when positive"
+
+[support]
+status = "yes"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

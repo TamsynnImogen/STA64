@@ -1,0 +1,9 @@
+key = "fireArcCenterColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Colour of fire-arc centre direction line"
+
+[support]
+status = "yes"

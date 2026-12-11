@@ -1,0 +1,9 @@
+key = "upgradePodMaximumTier"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Highest upgrade-pod tier, read from inherited config files by the feature pack"
+
+[support]
+status = "yes"

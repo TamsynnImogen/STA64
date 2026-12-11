@@ -1,0 +1,6 @@
+key = "directionalShieldLowColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB 0..1 for the low-capacity ring colour"

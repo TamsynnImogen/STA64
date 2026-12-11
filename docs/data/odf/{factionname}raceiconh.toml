@@ -1,0 +1,6 @@
+key = "<factionname>RaceIconH"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Faction logo bitmap, highlighted state"

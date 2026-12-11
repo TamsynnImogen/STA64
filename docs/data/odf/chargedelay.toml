@@ -1,0 +1,12 @@
+key = "chargeDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds before the supporting ships fire in the multi-unit weapon"
+
+[support]
+status = "no"
+note = "Until #1723 STA64 added it to mainDelay as the bio pulse's wait before the main unit's shot. The Armada II engine reads it in the constructor only, so it has no effect there; Armada I has no bio pulse."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

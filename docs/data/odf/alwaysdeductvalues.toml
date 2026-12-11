@@ -1,0 +1,6 @@
+key = "alwaysDeductValues"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Costs, energy and cooldown are charged even if nothing was hit"

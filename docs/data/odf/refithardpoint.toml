@@ -1,0 +1,6 @@
+key = "refitHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Hardpoint where a yard performs refits (must equal buildHardpoint)"

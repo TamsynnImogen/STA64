@@ -1,0 +1,9 @@
+key = "RESEARCH"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Research menu, replacing Build"
+
+[support]
+status = "yes"

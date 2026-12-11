@@ -1,0 +1,9 @@
+key = "m_maxResource"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Maximum cargo the cargo ship carries"
+
+[support]
+status = "yes"

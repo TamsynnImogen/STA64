@@ -1,0 +1,52 @@
+name: docs check
+
+# The hand-edited docs data: one file per ODF key and config entry (docs/data/odf/, docs/data/cfg/),
+# the install scan, and the per-PR behaviour-change and TODO fragments. Python only, no build;
+# runs on docs-only pull requests too (the main CI workflow skips docs/**).
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'TODO.md'
+      - 'tools/odf_data.py'
+      - 'tools/odf_progress.py'
+      - 'tools/data_inventory.py'
+      - 'tools/doc_fragments.py'
+      - 'tools/test_odf_data.py'
+      - 'tools/test_doc_fragments.py'
+      - '.github/workflows/docs-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'TODO.md'
+      - 'tools/odf_data.py'
+      - 'tools/odf_progress.py'
+      - 'tools/data_inventory.py'
+      - 'tools/doc_fragments.py'
+      - 'tools/test_odf_data.py'
+      - 'tools/test_doc_fragments.py'
+      - '.github/workflows/docs-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('docs-check-pr-{0}', github.event.pull_request.number) || format('docs-check-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 tools/test_odf_data.py
+      - run: python3 tools/test_doc_fragments.py
+      - run: python3 tools/odf_data.py check
+      - run: python3 tools/doc_fragments.py check
+      - run: python3 tools/odf_data.py render && python3 tools/odf_progress.py

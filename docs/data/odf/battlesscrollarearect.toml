@@ -1,0 +1,6 @@
+key = "battlesScrollAreaRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab scrollbar: track area"

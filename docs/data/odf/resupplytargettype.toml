@@ -1,0 +1,9 @@
+key = "resupplyTargetType"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Type tag a receiver carries so a provider type: rule can match it"
+
+[support]
+status = "yes"

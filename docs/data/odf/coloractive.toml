@@ -1,0 +1,9 @@
+key = "colorActive"
+
+[manual]
+engine = "A2"
+kind = "rgb;float-array"
+purpose = "Colour of buttons in the active state"
+
+[support]
+status = "yes"

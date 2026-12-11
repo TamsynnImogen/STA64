@@ -1,0 +1,11 @@
+key = "dockingHardpoint"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model hardpoint where freighters dock and mining-station units appear"
+
+[support]
+status = "partial"
+note = "Used for the dock point; a missing node falls back to a fixed interim distance."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

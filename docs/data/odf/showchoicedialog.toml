@@ -1,0 +1,9 @@
+key = "showChoiceDialog"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Shows the command-info-bar dialog, used for avatar selection"
+
+[support]
+status = "yes"

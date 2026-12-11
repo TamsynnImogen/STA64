@@ -1,0 +1,6 @@
+key = "blameTheShooter"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If set, the killer of the exploding unit is credited for resulting kills"

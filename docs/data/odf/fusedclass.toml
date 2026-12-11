@@ -1,0 +1,9 @@
+key = "fusedClass"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Unit created when fusion completes, inheriting the fused units' state"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "squadMemberCount#"
+
+[manual]
+engine = "EXT"
+kind = "int;array"
+purpose = "Number of ships of member row # in the squad"

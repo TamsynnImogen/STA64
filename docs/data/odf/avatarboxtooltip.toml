@@ -1,0 +1,6 @@
+key = "avatarBoxTooltip"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Tooltip for the avatar box icon"

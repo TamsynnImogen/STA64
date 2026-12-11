@@ -1,0 +1,4 @@
+key = "sta64_queuelimit"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "numberOfTips"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Loading screen: total count of tips that can be shown"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "officerGain"
+
+[manual]
+engine = "EXT?"
+kind = "int"
+purpose = "A1 starbase officer gain, handled by A1 compat"
+
+[support]
+status = "yes"

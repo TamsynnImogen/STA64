@@ -1,0 +1,9 @@
+key = "BUILDER_FACILITY"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Build Options button for structures"
+
+[support]
+status = "yes"

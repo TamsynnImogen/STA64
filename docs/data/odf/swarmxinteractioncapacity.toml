@@ -1,0 +1,6 @@
+key = "swarmXInteractionCapacity"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Simultaneous visitors per interaction hardpoint; 0 unlimited"

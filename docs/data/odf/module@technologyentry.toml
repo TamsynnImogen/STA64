@@ -1,0 +1,9 @@
+key = "module#TechnologyEntry"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Symbolic technology gate name for a BuildYard module, defined with MODULE= in the tech tree"
+
+[support]
+status = "yes"

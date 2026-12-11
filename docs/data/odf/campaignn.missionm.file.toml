@@ -1,0 +1,6 @@
+key = "campaignN.missionM.file"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "BZN filename for a mission; required for custom missions"

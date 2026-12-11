@@ -1,0 +1,6 @@
+key = "refitItemN"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Destination ships for refit yards (N 0..15)"

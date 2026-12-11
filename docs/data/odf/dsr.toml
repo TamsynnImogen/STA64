@@ -1,0 +1,6 @@
+key = "dsr"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Interface sprite for the right curved shield ring segment (texture shield_right)"

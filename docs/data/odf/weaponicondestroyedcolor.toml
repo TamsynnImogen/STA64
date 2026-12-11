@@ -1,0 +1,9 @@
+key = "weaponIconDestroyedColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Weapon icon colour when destroyed"
+
+[support]
+status = "yes"

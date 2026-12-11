@@ -1,0 +1,6 @@
+key = "timeLineArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: overall drawing area"

@@ -1,0 +1,11 @@
+key = "ambientSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Looping sound file played near the object (short name limit)"
+
+[support]
+status = "parsed"
+note = "Read into the unit's stats; no system uses it yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

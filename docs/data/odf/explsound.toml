@@ -1,0 +1,9 @@
+key = "explSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound file played when the explosion fires (short filename limit)"
+
+[support]
+status = "yes"

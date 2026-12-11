@@ -1,0 +1,10 @@
+key = "countConstructions"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Whether queued builds count toward the cap"
+
+[support]
+status = "parsed"
+note = "Read into the tech-tree data; nothing applies it yet."

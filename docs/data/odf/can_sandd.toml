@@ -1,0 +1,12 @@
+key = "CAN_SANDD"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Search and Destroy command"
+
+[support]
+status = "yes"
+note = "Armada II family command palette flag (command source); off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

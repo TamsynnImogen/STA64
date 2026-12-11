@@ -1,0 +1,12 @@
+key = "maxDilithium"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Dilithium carrying capacity"
+
+[support]
+status = "yes"
+note = "Armada II family freighter hold; Armada I reads maxScrap instead."
+ignored = ["A1"]
+verified = { A1 = "exe" }

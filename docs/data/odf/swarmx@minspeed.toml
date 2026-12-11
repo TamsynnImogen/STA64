@@ -1,0 +1,6 @@
+key = "swarmX#MinSpeed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Minimum member speed, default 6"

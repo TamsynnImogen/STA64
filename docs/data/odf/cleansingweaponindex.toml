@@ -1,0 +1,9 @@
+key = "cleansingWeaponIndex"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Index of the weapon# slot used for the colonizing action"
+
+[support]
+status = "yes"

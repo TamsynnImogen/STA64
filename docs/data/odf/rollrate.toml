@@ -1,0 +1,11 @@
+key = "rollRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Roll rate of the nanite effect"
+
+[support]
+status = "no"
+note = "Has effect on nanites in Armada II and Fleet Operations. Not read yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

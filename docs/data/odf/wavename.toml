@@ -1,0 +1,6 @@
+key = "waveName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Explosion ODF used for the wave effect"

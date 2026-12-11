@@ -1,0 +1,9 @@
+key = "toHitStopModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hit-chance adjustment applied when the target is stationary"
+
+[support]
+status = "yes"

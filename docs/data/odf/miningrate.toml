@@ -1,0 +1,9 @@
+key = "miningRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed at which resources are mined from this object (no description given)"
+
+[support]
+status = "yes"

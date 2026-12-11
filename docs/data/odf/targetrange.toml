@@ -1,0 +1,9 @@
+key = "targetRange"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Extra active range beyond weapon range for the holding beam"
+
+[support]
+status = "yes"

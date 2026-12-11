@@ -1,0 +1,9 @@
+key = "glow_falloff_start"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance from centre where glow begins to fade"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "quantumTorpedoIcon"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Sprite or atlas name used as icon for the quantum torpedo row in display mode 2"
+
+[support]
+status = "yes"

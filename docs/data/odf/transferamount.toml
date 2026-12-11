@@ -1,0 +1,9 @@
+key = "transferAmount"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Colonists added to the planet per hit"
+
+[support]
+status = "yes"

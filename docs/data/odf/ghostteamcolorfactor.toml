@@ -1,0 +1,9 @@
+key = "ghostTeamColorFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Ghost (placement preview) object darkness of team colours"
+
+[support]
+status = "yes"

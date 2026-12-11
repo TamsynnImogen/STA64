@@ -1,0 +1,9 @@
+key = "restrictFireArc"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Enables the fireArc limit on this weapon"
+
+[support]
+status = "yes"

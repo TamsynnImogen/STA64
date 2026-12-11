@@ -1,0 +1,6 @@
+key = "squadMember#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Member ship ODF in squad row # (0..15)"

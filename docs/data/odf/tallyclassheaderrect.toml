@@ -1,0 +1,6 @@
+key = "tallyClassHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: class column header area"

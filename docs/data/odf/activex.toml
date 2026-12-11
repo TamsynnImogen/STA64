@@ -1,0 +1,6 @@
+key = "activeX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Slot selecting an optional A2FO module by name; index just needs to be free"

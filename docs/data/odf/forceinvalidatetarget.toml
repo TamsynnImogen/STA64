@@ -1,0 +1,10 @@
+key = "forceInvalidateTarget"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Target is ignored by default while hit by this ordnance; manual attack orders still fire once"
+
+[support]
+status = "parsed"
+note = "Read into the weapon's data; no system uses it yet."

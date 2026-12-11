@@ -1,0 +1,11 @@
+key = "explosionSpriteRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Radius scale for the explosion sprite"
+
+[support]
+status = "no"
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

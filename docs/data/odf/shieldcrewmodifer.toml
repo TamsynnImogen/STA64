@@ -1,0 +1,6 @@
+key = "shieldCrewModifer"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Multiplier turning excess damage into crew loss with shields up"

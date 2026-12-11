@@ -1,0 +1,9 @@
+key = "timeUntilClosure"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds from bees landing until they vanish"
+
+[support]
+status = "yes"

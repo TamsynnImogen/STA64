@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_SHELL_BUTTON_HOVER"
+status = "yes"
+note = "Menu hover sound."

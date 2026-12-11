@@ -1,0 +1,9 @@
+key = "atmosphereTextureName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Texture name (no extension) for the atmosphere layer"
+
+[support]
+status = "yes"

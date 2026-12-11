@@ -1,0 +1,6 @@
+key = "rejectX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Names a module declared incompatible with this mod chain; inherited"

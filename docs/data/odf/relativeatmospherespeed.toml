@@ -1,0 +1,6 @@
+key = "relativeAtmosphereSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Spin speed of the atmosphere layer relative to the ground texture"

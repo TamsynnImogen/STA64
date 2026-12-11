@@ -1,0 +1,9 @@
+key = "shuttleCraftLabel"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom label for the shuttle craft row (string or localization key)"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "requiredAlliedRace"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Faction name that must be allied before the unit can be built (removed in 3.2.6)"

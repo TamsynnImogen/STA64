@@ -1,0 +1,6 @@
+key = "logoDecalXColourKey"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "0..255 colour turned transparent for loose logo files"

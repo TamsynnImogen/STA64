@@ -1,0 +1,9 @@
+key = "queueInstantDeduct"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "Resources are deducted when a build is ordered or queued, refunded if the producer dies"
+
+[support]
+status = "yes"

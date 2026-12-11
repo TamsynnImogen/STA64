@@ -1,0 +1,9 @@
+key = "addMetal"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Metal granted on use (with optional threshold cap)"
+
+[support]
+status = "yes"

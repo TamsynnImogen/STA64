@@ -1,0 +1,12 @@
+key = "crewModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Legacy Armada I crew-gain modifier; no effect in stock Armada II"
+
+[support]
+status = "parsed"
+note = "Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

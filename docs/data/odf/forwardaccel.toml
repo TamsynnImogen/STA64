@@ -1,0 +1,9 @@
+key = "forwardAccel"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: forward acceleration, scales with combat speed"
+
+[support]
+status = "yes"

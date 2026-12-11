@@ -1,0 +1,6 @@
+key = "title"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Display title of a campaign or mission in the combined browser"

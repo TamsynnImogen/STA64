@@ -1,0 +1,6 @@
+key = "fallRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed at which the ordnance drops away from the target"

@@ -1,0 +1,12 @@
+key = "pushBuildItem#"
+
+[manual]
+engine = "FO"
+kind = "string;indexed"
+purpose = "Objects queued automatically when the shipyard is built, in numeric order, ignoring the tech tree"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks only: the shipyard and starbase and research station classes queue them when construction completes. Armada I and stock Armada II do not read it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

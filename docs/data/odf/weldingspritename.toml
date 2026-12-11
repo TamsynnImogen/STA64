@@ -1,0 +1,6 @@
+key = "weldingSpriteName"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Sprite for build/decommission spark effect on the object"

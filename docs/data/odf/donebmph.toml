@@ -1,0 +1,6 @@
+key = "doneBmpH"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap of the Done button, pressed state"

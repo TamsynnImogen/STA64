@@ -1,0 +1,9 @@
+key = "canDamageHull"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Set false to discard hull damage and spillover from this weapon"
+
+[support]
+status = "yes"

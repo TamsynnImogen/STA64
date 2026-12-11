@@ -1,0 +1,30 @@
+# Later: Follow-ups from the 2026-12-06 playtest fixes (#1635 to #1649)
+
+- [ ] Station zero-shield hold (#1635, #1601): interim; stations get the hold by the coordinator's decision, not measured on the original for stations.
+- [ ] Planet drawn extent (#1635, #1598): the planet's radius rule is interim; compare the drawn planet extent with the solid it covers.
+- [ ] German text files (#1635, #1589): the text readers in `ui/i18n.rs` may still decode German files lossily; check.
+- [ ] Dying ships (#1638, #1620): the ghosting of moving dying ships (position extrapolation) is not traced, and the Remaster-look shield effects (`impacts.rs`) are not checked against the new dying rule.
+- [ ] Formations menu (#1638, #1593): which install menu name carries formations on the reporting installs is not verified; the fix keys on a menu named formations.
+- [ ] Wormhole helper objects (#1638, #1633): helpers with the hidden flag are not verified to still work after losing their root.
+- [ ] Recrew highlight (#1644, #1591): the rule for a mixed selection (lit only when every selected station recrews) is not established.
+- [ ] Warp with a mixed selection (#1639, #1704): the warp order and cursor are offered when any selected craft can warp; the rest take the command as a plain move at impulse speed (read from the executable, static, stock Armada II; order dispatch identical in Roots, the per-craft check in the Roots executable not re-read; not measured on the bench). How the group paces a mixed warp is the group record's.
+- [ ] Objectives panel art under the Roots profile (#1640, #1632): not verified; the `objectives panel:` warning from a Roots run is still to read and the art fixed separately (the issue stays open).
+- [ ] Planet vote refusal (#1640, #1597): the original's refusal behaviour and cursor over an ineligible planet are not measured (STA64 shows the move cursor); the same vote in Armada I is not established.
+- [ ] Opening cutscene end music (#1640, #1603): what the original does when the opening cutscene ends (cut, fade or wait) is not measured; the fade is interim and covers Armada II `PlayMusic` tracks only. The centring test tolerance change is verified by CI only.
+- [ ] Roots overlays and cursor (#1641, #1629, #1630, #1631): the damage-bar rule (always for damaged units, plus hover), the hover frame (the install's selection marker sprite, also on selected units) and the unscaled cursor are all interim; the bar size is the readout's constants, not measured for Roots. Needs a capture of stock Roots.
+- [ ] Function key delivery on macOS (#1642, #1592): not checked; needs the reporter's machine. The Armada II fixed-layout options sheet has no row for the build menu key or the strategic icons toggle.
+- [ ] Model size when zoomed out (#1642, #1594): the stock-frame comparison and the question of model size growth when zoomed out are not done; `sta64` tests were verified by CI only.
+- [ ] Alpha ship colouring (#1642, #1595): not fixed, needs a capture; candidates are alpha self-illumination combined with team colour, the seat colour in that mission, and the projection child's owner.
+- [ ] Roots Options picture (#1643, #1616): not verified on a real install frame (diagnosis by code and data reading; a stand-in test covers it).
+- [ ] Menu layout on the fitted picture (#1643): controls are laid out on the box, not on the fitted picture rectangle (main-menu layout issue); region pictures (mission list, map picker) are not aspect-fitted.
+- [ ] Starbase commands (#1644, #1626): which commands and slots are the three extra starbase commands is not established; needs a frame or a data read of station command filtering (specials have no command record and skip the source filter).
+- [ ] System icon blue (#1644, #1628): the exact blue and which icons take it are not established; the install HUD data has no key for it under Fleet Operations 4.0 or the base game; measure a stock frame.
+- [ ] Mission AI waves (#1645, #1634): no parity run against stock Roots for the same Allied campaign mission (wave sizes and timing of each attack order, within a stated tolerance).
+- [ ] Mission AI defence (#1645, #1634): the rule sends every free warship (each new one too) at the nearest threat on its own and blocks waves while any enemy is near any station; replace with the fleet distress response once its range and selection are read.
+- [ ] Mission AI wave speed (#1645, #1634): waves do not move at the slowest member's speed, and a blocked ship can hold a wave back (no stuck check for the rally point).
+- [ ] Same-tick ties at shared services (#1646): check station berths and trade berths for ties on one tick that entity order decides. `cargo check --workspace --all-targets` was not run locally for #1646.
+- [ ] Loading screen (#1647, #1617): not started; needs a capture of the original to compose the picture; tips are not strings.
+- [ ] Menu font (#1647, #1614): the stock font rule is HUD-gated (Armada II only); a menu path for the install's menu font is needed.
+- [ ] Main menu pictures (#1647): the picture panel fractions are arranged, not measured; check against a Roots frame. A picture-less Roots mount still hides the title (decided by profile, not by picture presence). Version corner placement and a mod's own declaration of it are open. The map editor entry is still on the stock main menu (only the mod manager moved).
+- [ ] Sensor range disc (#1649, #1624): when it shows (selected, hovered, always, placing), its colour and opacity, and whether other stations get one are not measured; the radius is the unit's sensor value and the original may use another key.
+- [ ] Rank (#1649, #1625): the "(Rank N)" text on the info panel name is interim; badge art, placement and which units show one are not established.

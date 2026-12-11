@@ -1,0 +1,6 @@
+key = "swarmX#InteractionChance"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Chance of visiting after a roaming leg, default 0.35"

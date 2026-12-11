@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "REPAIR_SHIP_DISTANCE"
+status = "yes"
+note = "Repair distance."

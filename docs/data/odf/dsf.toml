@@ -1,0 +1,6 @@
+key = "dsf"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Interface sprite for the forward curved shield ring segment (texture shield_forward)"

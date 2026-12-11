@@ -1,0 +1,9 @@
+key = "SHOWMETHEMONEY_CREW"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cheat grant amount of crew"
+
+[support]
+status = "yes"

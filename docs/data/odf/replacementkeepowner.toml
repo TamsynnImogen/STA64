@@ -1,0 +1,9 @@
+key = "replacementKeepOwner"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Original vessel is kept rather than deleted on replacement"
+
+[support]
+status = "yes"

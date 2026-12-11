@@ -1,0 +1,6 @@
+key = "GUI_SD_DIRSHIELD_STRENGTH"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Label text placed before live current/max shield values in tooltips"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "DECONSTRUCT_PERCENT_TIME"
+status = "yes"
+note = "Deconstruction time share."

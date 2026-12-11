@@ -1,0 +1,9 @@
+key = "boardingStrength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Strength multiplier of the faction's crew when boarding or defending"
+
+[support]
+status = "yes"

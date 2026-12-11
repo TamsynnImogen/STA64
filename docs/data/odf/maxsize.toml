@@ -1,0 +1,9 @@
+key = "maxSize"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale factor applied to the spawned object's model at full size"
+
+[support]
+status = "yes"

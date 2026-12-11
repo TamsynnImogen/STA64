@@ -1,0 +1,9 @@
+key = "officerIconColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Fixed colour of officer icon and value"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "waveEffect"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Use an explosion wave effect instead of a model or sprite"

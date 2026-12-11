@@ -1,0 +1,12 @@
+key = "PLANET"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Hides Decommission and blocks shipyard repair"
+
+[support]
+status = "partial"
+note = "Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

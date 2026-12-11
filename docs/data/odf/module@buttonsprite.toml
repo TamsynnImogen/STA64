@@ -1,0 +1,9 @@
+key = "module#ButtonSprite"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "GUI icon name used for the module button"
+
+[support]
+status = "yes"

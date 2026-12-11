@@ -1,0 +1,6 @@
+key = "targetSystemDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the affected hardpoint plays its animation after the preceding delays"

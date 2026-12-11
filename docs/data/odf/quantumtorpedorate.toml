@@ -1,0 +1,9 @@
+key = "quantumTorpedoRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Units of quantum torpedo store restored per second"
+
+[support]
+status = "yes"

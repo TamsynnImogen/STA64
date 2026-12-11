@@ -1,0 +1,6 @@
+key = "infoSingleDirectionalShieldsStarboardValueTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h of the starboard value label"

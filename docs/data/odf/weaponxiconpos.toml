@@ -1,0 +1,6 @@
+key = "weaponXIconPos"
+
+[manual]
+engine = "A2;EXT"
+kind = "vector"
+purpose = "X Y position of weapon X's small icon on the selection image"

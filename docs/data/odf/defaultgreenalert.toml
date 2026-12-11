@@ -1,0 +1,9 @@
+key = "defaultGreenAlert"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "New craft start at green alert instead of inheriting builder settings"
+
+[support]
+status = "yes"

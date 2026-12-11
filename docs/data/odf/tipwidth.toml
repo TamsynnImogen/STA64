@@ -1,0 +1,11 @@
+key = "tipWidth"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: width of the tip text box"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

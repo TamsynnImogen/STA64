@@ -1,0 +1,12 @@
+key = "bStar.#.scale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale of stars of type X in the background layer"
+
+[support]
+status = "partial"
+note = "Armada II family: the scale of the star entry of the same index. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }
