@@ -99,7 +99,7 @@ fn explosion_def() -> ExplosionDef {
 }
 
 fn shockwave_def() -> ShockwaveDef {
-    ShockwaveDef { name: "ring".into(), class: "shockwavexplode".into(), rays: Some(6), color: Some([fx(1.0), fx(0.5), fx(0.25)]), texture: Some("ring_tex".into()), radius_factor: Some(fx(4.0)), fade_factor: Some(fx(0.5)), rate: Some(fx(10.0)) }
+    ShockwaveDef { name: "ring".into(), class: "shockwavexplode".into(), rays: Some(6), color: Some([fx(1.0), fx(0.5), fx(0.25)]), texture: Some("ring_tex".into()), radius_factor: Some(fx(4.0)), fade_factor: Some(fx(0.5)), rate: Some(fx(10.0)), sound: None }
 }
 
 /// The weapons (a beam, a pulse and a torpedo that flies) and the four kinds of craft of the battle.

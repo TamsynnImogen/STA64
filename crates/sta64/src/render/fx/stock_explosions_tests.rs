@@ -39,6 +39,7 @@ fn wave(name: &str) -> ShockwaveDef {
         radius_factor: Some(fx(4.0)),
         fade_factor: Some(fx(0.5)),
         rate: Some(fx(10.0)),
+        sound: Some("ring.wav".into()),
     }
 }
 
@@ -80,7 +81,7 @@ fn the_ring_grows_by_rate_and_its_outer_edge_twice_that_and_fades_to_nothing_at_
 #[test]
 fn a_ring_without_its_keys_takes_the_engine_defaults() {
     // Before: without `rate`, `radiusFactor` or `fadeFactor` there was no ring, and without `color` no tint.
-    let bare = ShockwaveDef { name: "bare".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None, fade_factor: None, rate: None };
+    let bare = ShockwaveDef { name: "bare".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None, fade_factor: None, rate: None, sound: None };
     assert_eq!(bare.ray_count(), 10);
     // Rate 10: the outer edge is at 20 t. Radius 30, factor 4: it ends at 120, so at t = 6; it fades from 0.8 of that.
     assert_eq!(ring_state(&bare, 30.0, 2.0), Some((20.0, 1.0)), "outer edge at 40");

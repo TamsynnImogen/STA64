@@ -7,3 +7,5 @@ purpose = "Sound file (with extension) played on closing"
 
 [support]
 status = "yes"
+note = "As openSound, when the gate starts closing: once per pair."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

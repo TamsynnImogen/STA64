@@ -3,7 +3,9 @@ key = "explSound"
 [manual]
 engine = "A2"
 kind = "string"
-purpose = "Sound file played when the explosion fires (short filename limit)"
+purpose = "Sound file played once when the explosion fires (at most 15 characters including the extension)"
 
 [support]
 status = "yes"
+note = "Every explosion object plays its explSound once, on its first tick, as a 3D sound at the explosion, whoever spawned it: a unit death (fireball or selfDestruct object), a weapon impact, an artillery or shockwave ring. Absent: the parent class value, none at the root; a file that does not exist is silent; 15 characters usable. Shockwave rings sound after their delay under every look (interim: real time, definition radius). Mines, omega and rumble explosions are not spawned by STA64 yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

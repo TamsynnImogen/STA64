@@ -13,7 +13,9 @@
 //! - `Hit`: [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`],
 //!   at the impact point. (`WeaponDef` has no `hitSound` yet; until CON-03 maps it these
 //!   are the stock `xhit_*` files.)
-//! - `Destroyed`: the unit's `sounds.explode`, at its last known position.
+//! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
+//!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
+//!   after `shockwaveDelay` (`ring_sound`; under every look).
 //! - A craft's warp row turning to entering or leaving: the stock warp sounds (`warp_sfx`).
 //! - `Built`: [`SfxNames::built_ship`] / [`SfxNames::built_facility`] (stock advisor events)
 //!   at the new unit, for the local player's own builds only.
@@ -115,6 +117,7 @@ impl VoiceLimiter {
 fn forget_units(mut st: ResMut<SfxState>) {
     st.seen.clear();
     st.warp = Default::default();
+    st.rings.clear();
 }
 
 #[derive(Resource, Default)]
@@ -125,6 +128,8 @@ struct SfxState {
     seen: HashMap<EntityId, (SimVec3, ContentKey, PlayerId)>,
     /// The warp phases of the units in view (the stock warp sounds, `warp_sfx`).
     warp: super::warp_sfx::WarpWatch,
+    /// Shockwave ring sounds waiting for their `shockwaveDelay`: due time (real seconds), name, place.
+    rings: Vec<(f64, String, SimVec3)>,
 }
 
 /// Adds the sim-event to [`PlaySound`] mapping with its config and voice limits.
@@ -149,6 +154,27 @@ fn camera_map_pos(cam: &Query<&GlobalTransform, crate::map::MainCamera>) -> Opti
         let p = t.translation();
         Vec3::new(p.x, p.y, -p.z)
     })
+}
+
+/// The sound of the shockwave ring `explosion` makes, and the seconds after the explosion it is made: the ring
+/// is made once the delay has passed and the craft's radius is above `shockwaveMinimum`, and as an explosion object
+/// it plays its own `explSound` then, whatever look draws it (read from the executable, static). INTERIM: the radius
+/// is the definition's bounding radius, where the Stock look's ring uses the drawn unit's measured one; the delay runs
+/// in real time.
+fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef, radius: f32) -> Option<(f32, String)> {
+    let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w))?;
+    let name = wave.sound.as_deref().map(str::trim).filter(|n| !n.is_empty())?;
+    (radius > explosion.minimum().to_f32()).then(|| (explosion.delay().to_f32(), name.to_owned()))
+}
+
+/// The sound a unit's destruction plays: its fireball's `explSound`. A self-destruct spawns the unit's `selfDestruct`
+/// explosion object instead when it names one, and that object's `explSound` is the sound, none when it has none (every
+/// explosion class plays its own once on its first simulate; read from the executable, static).
+fn death_sound(db: &sta_content::ContentDb, unit: &sta_content::UnitDef, self_destructed: bool) -> Option<String> {
+    match db.self_destruct_explosion_of(unit).filter(|_| self_destructed) {
+        Some(explosion) => explosion.sound.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned),
+        None => unit.sounds.explode.clone(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,6 +223,7 @@ fn run_sfx(
     };
 
     let mut want: Vec<(String, SimVec3)> = Vec::new();
+    let mut rings: Vec<(f32, String, SimVec3)> = Vec::new();
     for SimMsg(ev) in msgs.read() {
         match ev {
             SimEvent::RankPromoted { owner, .. } if me == Some(*owner) => {
@@ -212,6 +239,11 @@ fn run_sfx(
                 }
             }
             SimEvent::GroundImpact { weapon, at } => {
+                if let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
+                    && let Some((delay, name)) = db.explosions().explosion(&ground.explosion).and_then(|x| ring_sound(db, x, ground.radius.to_f32()))
+                {
+                    rings.push((delay, name, *at));
+                }
                 if let Some(sound) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
                     .and_then(|ground| db.explosions().explosion(&ground.explosion))
                     .and_then(|definition| definition.sound.clone())
@@ -227,11 +259,26 @@ fn run_sfx(
                         if *shield > Fixed::ZERO { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
                     }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_ref());
                     want.push((authored.unwrap_or(name).clone(), *at));
+                    if let Some(gun) = db.weapon(*weapon)
+                        && let Some(impact) = if *shield > Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }
+                        && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.look.radius.unwrap_or(8.0).max(1.0)))
+                    {
+                        rings.push((delay, ring, *at));
+                    }
                 }
             }
-            SimEvent::Destroyed { id, cause, .. } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
+            SimEvent::Destroyed { id, by, cause } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
                 let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
-                if let Some(name) = db.unit(def).and_then(|u| u.sounds.explode.clone())
+                let blast = db.unit(def).and_then(|u| crate::render::fx::stock_explosions::self_destruct_radius(db, link.prev(), u, *id, *by));
+                let self_destructed = blast.is_some();
+                if let Some(u) = db.unit(def)
+                    && sees(*id, owner)
+                    && let Some(x) = db.self_destruct_explosion_of(u).filter(|_| self_destructed).or_else(|| db.explosion_of(u))
+                    && let Some((delay, name)) = ring_sound(db, x, blast.unwrap_or_else(|| u.radius.to_f32()))
+                {
+                    rings.push((delay, name, pos));
+                }
+                if let Some(name) = db.unit(def).and_then(|u| death_sound(db, u, self_destructed))
                     && sees(*id, owner)
                 {
                     want.push((name, pos));
@@ -273,6 +320,11 @@ fn run_sfx(
             want.push((name, pos));
         }
     }
+    let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
+    st.rings.extend(rings.into_iter().map(|(delay, name, at)| (now + f64::from(delay), name, at)));
+    let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut st.rings).into_iter().partition(|r| r.0 <= now);
+    st.rings = waiting;
+    want.extend(due.into_iter().map(|(_, name, at)| (name, at)));
     if want.is_empty() {
         return;
     }
@@ -280,7 +332,6 @@ fn run_sfx(
     let cam_pos = camera_map_pos(&cam);
     let dist = |p: &SimVec3| cam_pos.map_or(0.0, |c| Vec3::from(p.to_f32()).distance(c));
     want.sort_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1)));
-    let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     for (name, at) in want {
         if dist(&at) > cfg.max_distance || !st.limiter.admit(now, &name, &cfg) {
             continue;
@@ -404,6 +455,75 @@ mod tests {
         assert!(sta_content::fake::db().weapon(sta_content::fake::db().key("fx_pd").unwrap()).unwrap().fire_sound.is_none());
         mining_shot(&mut app, "fx_pd");
         assert!(run(&mut app, &log, 4).is_empty());
+    }
+
+    fn explosion(name: &str, sound: Option<&str>) -> sta_content::ExplosionDef {
+        sta_content::ExplosionDef {
+            name: name.into(), class: "fireballexplode".into(), sound: sound.map(str::to_owned), model: None, length: None,
+            shockwave: None, shockwave_delay: None, shockwave_minimum: None,
+        }
+    }
+
+    /// The fake content with the frigate's fireball naming a ring that plays `ring.wav`, made after `delay` seconds
+    /// for craft above `minimum`; the frigate's radius is 40.
+    fn ringing(delay: f64, minimum: f64, ring_sound: Option<&str>) -> sta_content::ContentDb {
+        let fx = Fixed::from_f64;
+        let wave = sta_content::ShockwaveDef {
+            name: "ring".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None,
+            fade_factor: None, rate: None, sound: ring_sound.map(str::to_owned),
+        };
+        let mut boom = explosion("boom", Some("fireball.wav"));
+        (boom.shockwave, boom.shockwave_delay, boom.shockwave_minimum) = (Some("ring".into()), Some(fx(delay)), Some(fx(minimum)));
+        let db = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for w in db.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in db.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_frigate" {
+                u.fx.explosion = Some("boom".into());
+                u.sounds.explode = Some("fireball.wav".into());
+                u.radius = Fixed::from_int(40);
+            }
+            b = b.unit(u);
+        }
+        b.build().unwrap().with_explosions(sta_content::ExplosionTable::from_parts([boom], [wave], sta_content::ChunkCfg::default()))
+    }
+
+    #[test]
+    fn a_shockwave_rings_its_explsound_once_after_its_delay_under_any_look() {
+        // No render profile resources are present: not the Stock look.
+        let (mut app, log) = scene_in(ringing(0.1, 10.0, Some("ring.wav")), FIRING, Some(PlayerId(0)));
+        let got: Vec<_> = run(&mut app, &log, 60).into_iter().map(|(name, _, at)| (name, at)).collect();
+        let rings: Vec<_> = got.iter().filter(|(n, _)| n == "ring.wav").collect();
+        assert_eq!(rings.len(), 1, "once, got {got:?}");
+        assert_eq!(rings[0].1, Some([0.0, 0.0, 600.0]), "at the explosion");
+        let dies = got.iter().position(|(n, _)| n == "fireball.wav").expect("the fireball sound");
+        assert!(got.iter().position(|(n, _)| n == "ring.wav") > Some(dies), "the ring sounds after the delay, behind the death sound");
+    }
+
+    #[test]
+    fn a_ring_below_the_minimum_or_without_a_sound_is_silent() {
+        for db in [ringing(0.0, 50.0, Some("ring.wav")), ringing(0.0, 10.0, None)] {
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let got = run(&mut app, &log, 60);
+            assert!(got.iter().all(|(n, _, _)| n != "ring.wav"), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn a_self_destruct_sounds_its_own_explosion_object_and_a_plain_death_the_fireball() {
+        let mut ship = sta_content::UnitDef::new("sd_ship", "cruiser");
+        ship.sounds.explode = Some("fireball.wav".into());
+        ship.stats.self_destruct = Some("selfboom".into());
+        let table = |own: Option<&str>| sta_content::ExplosionTable::from_parts([explosion("selfboom", own)], [], sta_content::ChunkCfg::default());
+        let db = |own| sta_content::fake::db().with_explosions(table(own));
+        assert_eq!(death_sound(&db(Some("self.wav")), &ship, true).as_deref(), Some("self.wav"));
+        assert_eq!(death_sound(&db(Some("self.wav")), &ship, false).as_deref(), Some("fireball.wav"), "a plain death is the fireball's");
+        assert_eq!(death_sound(&db(None), &ship, true), None, "the self-destruct object names none: silent");
+        ship.stats.self_destruct = None;
+        assert_eq!(death_sound(&db(None), &ship, true).as_deref(), Some("fireball.wav"), "no selfDestruct object: the fireball's");
     }
 
     #[test]

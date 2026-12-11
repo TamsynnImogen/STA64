@@ -7,3 +7,5 @@ purpose = "Sound file (with extension) played on opening"
 
 [support]
 status = "yes"
+note = "A gate sounds its openSound where it stands when it starts opening, once per pair: only the end whose own simulate switched the pair sounds (Armada I and II: INTERIM, the lower id stands in for that end). Fleet Operations maps run no stock gate cycle yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

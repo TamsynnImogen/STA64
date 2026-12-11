@@ -545,24 +545,39 @@ impl Sim {
         for row in &self.wormhole_transit.stuffed {
             gates.entry(row.gate).or_insert_with(|| self.gate_params(row.gate));
         }
+        let mut partners = BTreeMap::new();
         for (gate, partner) in pairs {
+            partners.insert(gate, partner);
+            partners.insert(partner, gate);
             gates.entry(gate).or_insert_with(|| self.gate_params(gate));
             gates.entry(partner).or_insert_with(|| self.gate_params(partner));
             if occupied.contains(&gate) || occupied.contains(&partner) {
                 open.extend([gate, partner]);
             }
         }
+        // The original switches the partner by writing its state, so only the gate whose simulate
+        // changed the pair sounds (read from the executable, static). INTERIM: which end that is depends on
+        // the original's update order and queue, not established; here the first end in id order, and an end
+        // whose partner switched this tick leaves the sound to it.
+        let mut switched = BTreeSet::new();
         for (&gate, params) in &gates {
             let anim = self.wormhole_transit.gates.entry(gate).or_insert(GateAnim { state: GateState::Closed, scale: params.closed });
             let busy = open.contains(&gate);
+            let sounds = !partners.get(&gate).is_some_and(|partner| switched.contains(partner));
             match anim.state {
                 GateState::Closed if busy => {
                     anim.state = GateState::Opening;
-                    self.events.push(crate::SimEvent::WormholeOpening { gate });
+                    switched.insert(gate);
+                    if sounds {
+                        self.events.push(crate::SimEvent::WormholeOpening { gate });
+                    }
                 }
                 GateState::Open if !busy => {
                     anim.state = GateState::Closing;
-                    self.events.push(crate::SimEvent::WormholeClosing { gate });
+                    switched.insert(gate);
+                    if sounds {
+                        self.events.push(crate::SimEvent::WormholeClosing { gate });
+                    }
                 }
                 _ => {}
             }
