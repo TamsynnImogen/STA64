@@ -661,6 +661,7 @@ impl EntityRec {
                 warp_speed: Fixed::ZERO,
                 too_close_for_warp: Fixed::ZERO,
                 heading_close_for_warp: Fixed::ZERO,
+                backward_accel: Fixed::ZERO,
             },
             hull: self.hull,
             crew: None,
@@ -1316,8 +1317,8 @@ impl Sim {
         }
         let black_hole_drift = crate::movement::gravity::BlackHoleDrift::from_rows(black_hole_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("black-hole drift rows"))?;
-        // `warpSpeed` is a per-definition stat that a spawn copies and the
-        // snapshot does not carry: re-read it (typed `UnitDef` field) so a
+        // `warpSpeed` (and `backwardAccel`) are per-definition stats that a spawn copies and the
+        // snapshot does not carry: re-read them (typed `UnitDef` field) so a
         // restored sim equals a live one.
         if let Some(db) = content.as_deref() {
             let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
@@ -1329,6 +1330,7 @@ impl Sim {
                     unit.stats.warp_speed = def.movement.warp_speed;
                     unit.stats.too_close_for_warp = def.movement.too_close_for_warp;
                     unit.stats.heading_close_for_warp = def.movement.heading_close_for_warp;
+                    unit.stats.backward_accel = def.movement.backward_accel;
                 }
             }
         }

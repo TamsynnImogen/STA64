@@ -7,8 +7,8 @@ Profile FO4, the smooth movement model, on craft with the install's physics
 values: escort (FO 4.0 `smooth_physics_150`, cruise 180), cruiser
 (`smooth_physics_100`, cruise 120), battle (`smooth_physics_60`, cruise 72).
 Each is sent to a point 300 to its right. `turnOmegaFractionAtRest` and
-`turnAlphaFractionAtRest` decide whether a craft can turn before it moves
-(stock: 0, a car; FO: 1). Pins the heading after 1, 15 and 30 ticks and how
+`turnAlphaFractionAtRest` change nothing at or below impulse speed, so every
+craft turns from rest at its full rate. Pins the heading after 1, 15 and 30 ticks and how
 far it has run forward by then.
 
 1. Scene "goto escort 300 0 0"

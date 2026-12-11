@@ -229,11 +229,20 @@ pub struct Features {
     /// Native: a warp leg is planned like any move, flies into the field and drops out of warp
     /// there.
     pub warp_routing: bool,
+    /// A craft under the smooth model brakes to a stop at `backwardAccel` times its forward
+    /// acceleration (`sta_sim::kinematics`): when the speed it asks for this tick is zero (no
+    /// target, arrival, turning to face a target, or past its last point); slowing to a lower
+    /// speed that is not zero keeps the forward acceleration. On for the Fleet Operations
+    /// family, whose hooks patch the stock controller so (read from the hook, static); off
+    /// elsewhere: stock Armada II reads `backwardAccel` and never uses it (read from the
+    /// executable, static), so it brakes at its forward acceleration; the loader clears the
+    /// key where this is off.
+    pub brake_accel: bool,
 }
 
 impl Features {
     /// Every switch, in declaration order, for the content hash.
-    pub(crate) fn bits(&self) -> [bool; 49] {
+    pub(crate) fn bits(&self) -> [bool; 50] {
         [
             self.weapon_damage_controls,
             self.point_defense_cycles,
@@ -284,6 +293,7 @@ impl Features {
             self.warp_shape,
             self.ordnance_flight,
             self.warp_routing,
+            self.brake_accel,
         ]
     }
 }

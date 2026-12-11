@@ -7,6 +7,8 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 
 ## Needs your check
 
+- [?] Smooth flight, turning from rest (smooth turn factor PR): on stock Armada II order a capital ship whose physics file sets `turnOmegaFractionAtRest` below 1 to a point behind it from a standstill. STA64 now turns it at its full rate at once (read from the executable, static); compare the yaw rate with the original's. Also compare the turn rate at warp, which the fractions now raise above impulse speed.
+- [?] Fleet Operations braking (smooth turn factor PR): in an FO profile, stop a ship flying at impulse and compare its braking distance with the original's; STA64 brakes at `backwardAccel` times the forward acceleration (read from the hook, static). Stock Armada II keeps braking at the forward acceleration.
 - [?] SIM-82 mounted combat (#1673): inspect a glTF turret tracking with separate yaw and elevation, then hit a unit with unequal quad shields from two sides. Check that physical armour uses the hull impact while ordinary shields show the struck facing.
 - [?] SIM-82 mounted projectiles (#1673): automated coverage verifies both glTF muzzle positions, hull rotation, elevation and deterministic continuation. In a windowed run, compare the visible barrel, muzzle flash and projectile at firing in Stock and Remaster. Repeat with an above-plane target and with the hull turned.
 
@@ -390,6 +392,13 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 
 ## Later
 
+- [ ] Smooth physics: the `physics` selector (smooth, borg, hover; default hover; the `combatSpeed > 0` gate and the parent-class fallback) and the Armada II Borg control model; FO Borg units fly the smooth model today.
+- [ ] Smooth physics: pitch and roll attitude (`pitchOmega`, `pitchAlpha`, the pitch at-rest fractions, `pitchDefault`, `pitchDefaultSpeed`, `rollCoupling`); heights still move as in the native model.
+- [ ] Smooth physics: the TrekPhysics match option (`trekPhysicsFile`, lobby toggle, the FO 4 RTS_CFG visibility key).
+- [ ] Smooth physics: `combatPhysicsFile` as the second parameter set (dogfight maneuvers, Borg spin).
+- [ ] ODF inventory: docs-only reclassification of the physics group (Armada I servo keys, leftover keys of older engines, special-weapon and mine keys filed under physics) in `odf_support.csv`.
+- [ ] Fleet Operations: the hooks' forward/back speed servo (requested speed never negative); not implemented.
+- [ ] `production::deploy_reach` still blends `turnOmegaFractionAtRest` as the native model reads it; re-check for the smooth profiles, where the fraction has no effect below impulse speed.
 - [ ] Borg lattice groups (`basic_borg_alpha`): lit or self-illuminated? (your call from the game)
 - [ ] Star Trek: Legacy LOD (type 11) and effect (type 2) nodes; M3D 1.93 layout
 - [ ] glTF/GLB models in the viewer and maps
