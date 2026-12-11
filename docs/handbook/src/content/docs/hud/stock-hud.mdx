@@ -53,6 +53,7 @@ The local player's race ODF selects both files, independently:
 ```ini title="race ODF"
 interfaceConfiguration = "my_race_gui.cfg"
 interfaceSprites       = "my_race_gui.spr"
+interfaceSpritesOverrideGlobal = 1   // optional: my_race_gui.spr beats the global table
 ```
 
 ## Reference
@@ -113,8 +114,15 @@ it is a candidate like any other. This follows ADR 0008, whose status is
 ### Sprites
 
 The race ODF's `interfaceSprites` selects a sprite table (and its includes,
-through the layered files). STA64 searches that table first and a global
-fallback table second. It never scans other races' tables and never derives
+through the layered files). The mount's global GUI sprite table is searched
+first and the race's table second, and the first definition of a name wins, so
+a name both tables define comes from the global table, as in the original
+games (Armada II family); the race table supplies the names the global one
+lacks. Armada I keeps the race table first. A race that wants its own art for
+names the global table also defines sets `interfaceSpritesOverrideGlobal = 1`
+in its ODF: its table then wins for those names. The original engines do not
+read that key, so a mod that sets it still runs on them (with the global art).
+STA64 never scans other races' tables and never derives
 a file name from the race or config name. Missing art leaves a readable text
 button, not a crash. A mount or skin change invalidates cached art.
 

@@ -4,7 +4,7 @@ Status: implemented; the UI-18 issue is closed, as is UI-26 (live station queues
 
 Implements accepted modding decisions D1/D2/D3/D5. UI-17 (#370) is merged.
 The stock renderer consumes the mounted local race's interface CFG and selected
-GUI SPR table, falling back to gui_global.spr. LCARS restores the existing
+GUI SPR table (the global gui_global.spr table first, then the race table; see GUI_BUTTON_SPRITES.md). LCARS restores the existing
 Refit layout/grid. Gameplay/capability/command handling remains shared.
 
 Which cfg keys the HUD code uses by name, panel by panel, is in the generated
@@ -262,7 +262,7 @@ The selected panel's variant determines the origin:
 `hull`, `shields`, `crew_amt`, `energy_amt` and `shipName`; icon rectangles
 are `icon_hull`, `icon_shields`, `icon_crew_amt` and `icon_energy_amt`.
 Their GUI SPR names are `hull`, `shields`, `crew_amt` and `energy_amt`, resolved
-through the selected GUI table then `gui_global.spr`. Zero-area rectangles
+through `gui_global.spr` then the selected GUI table. Zero-area rectangles
 suppress their own element. The authored CFG scales independently on both axes.
 
 Hull, shields and energy show rounded whole percentages as bare numbers,

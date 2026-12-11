@@ -471,7 +471,7 @@ mod tests {
             display_key: None,
             slot: Some(0),
             interface: None,
-            interface_sprites: None,
+            interface_sprites: None, interface_sprites_override_global: false,
             single_player_music: None,
             multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: Vec::new(),

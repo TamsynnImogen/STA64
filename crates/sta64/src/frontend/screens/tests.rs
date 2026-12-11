@@ -341,7 +341,7 @@ fn authored_preview_refreshes_on_remount() {
 
 fn race(name: &str, slot: Option<i64>) -> RaceDef {
     RaceDef {
-        stem: name.into(), name: name.into(), display_key: None, slot, interface: None, interface_sprites: None,
+        stem: name.into(), name: name.into(), display_key: None, slot, interface: None, interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
         standard_units: Vec::new(), minimal_units: Vec::new(), stock: [0; 4],
         lots_stock: [0; 4], normal_crew: None, lots_crew: None,

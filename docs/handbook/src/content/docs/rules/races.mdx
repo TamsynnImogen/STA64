@@ -57,6 +57,7 @@ campaigns and scripts).
 | `displayKey` | caption: looked up in the mount's string table, else shown as written; falls back to the race key if absent or blank. Armada I's `displayName` is read the same way |
 | `instantActionSlot` | zero or more: playable in skirmish, in this order. Missing or invalid: not playable. A malformed value produces a warning |
 | `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
+| `interfaceSpritesOverrideGlobal` | STA64 extension, not read by the original engines. `1`: this race's sprite table wins over the global GUI sprite table for names both define. Default `0`: the global table wins, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
 | `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
 | `track0`, `track1`, ... | Armada I playlist, read only when neither key above names a file |
 | `standardUnits1`, ... | what a normal start places, in order; duplicates are kept; unknown entries are skipped |

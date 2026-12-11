@@ -253,6 +253,7 @@ impl MissionLaunch {
             interface: def.interface.clone(),
             interface_sprites: def.interface_sprites.clone(),
             music: def.playlist(false),
+            sprites_override_global: def.interface_sprites_override_global,
         })
     }
 }
