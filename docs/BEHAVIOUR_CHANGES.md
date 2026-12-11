@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: FO hook keys apply in all three FO profiles
+## PR #1780: FO hook keys apply in all three FO profiles
 
 Evidence grade for every row: read from the hooks, static (each key has its string and a code
 reference in the 3.x, Evolution and Roots hooks; no string in the Armada I or stock Armada II
