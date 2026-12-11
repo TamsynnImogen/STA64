@@ -296,7 +296,8 @@ impl Report {
     }
 
     /// The seats that won, from the result: the local team on a victory, the standing seats of the
-    /// other teams on a defeat, nobody when the game was abandoned.
+    /// other teams on a defeat, nobody when the game was abandoned. INTERIM: STA64's own derivation; the
+    /// engine asks its own winner flag per team, which is not mapped yet.
     pub(super) fn mark_winners(&mut self, local_won: Option<bool>) {
         let local_team = self.players.get(&self.local).map(|s| s.team);
         for seat in self.players.values_mut() {

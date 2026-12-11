@@ -20,8 +20,8 @@ const PAGE_ROWS: usize = 8;
 /// The rules file the Armada II family parses for the scoring weights; its own includes bring in the
 /// scoring header (read from the executable, static, and from data).
 const RULES_CONFIG: &str = "RTS_CFG.h";
-/// The campaign whose missions end without the log (the original skips it after a tutorial; the id is
-/// the campaign table's slot name, a lookup name used in code only).
+/// The campaign whose missions end without the log (the original skips the log after a tutorial: read
+/// from the executable, static; the id is STA64's campaign table slot name, a lookup name used in code only).
 const TUTORIAL_CAMPAIGN: &str = "tutorials";
 
 #[derive(Component, Clone, Copy)]
