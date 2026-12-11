@@ -1,0 +1,9 @@
+key = "scaleValue"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Size factor applied to the spawned object model"
+
+[support]
+status = "yes"

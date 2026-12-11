@@ -1,0 +1,6 @@
+key = "animationX#speed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Playback speed of the animation for slot X"

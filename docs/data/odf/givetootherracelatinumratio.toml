@@ -1,0 +1,6 @@
+key = "giveToOtherRaceLatinumRatio"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Fraction of latinum the receiver gets when given by this faction"

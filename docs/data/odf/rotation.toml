@@ -1,0 +1,11 @@
+key = "rotation"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Model spin speed, sign gives direction"
+
+[support]
+status = "no"
+note = "Has effect on ion storms, black holes and background planets in every game (spin); none on the utritium ball or wormhole. Not read yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

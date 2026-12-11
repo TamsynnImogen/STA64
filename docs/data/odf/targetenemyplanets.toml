@@ -1,0 +1,9 @@
+key = "targetEnemyPlanets"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Lets a special weapon target enemy planets"
+
+[support]
+status = "yes"

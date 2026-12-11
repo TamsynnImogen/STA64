@@ -1,0 +1,6 @@
+key = "infoSingleExperienceBarArea"
+
+[manual]
+engine = "EXT"
+kind = "table;rect"
+purpose = "Rectangle for ranked-craft XP bar"

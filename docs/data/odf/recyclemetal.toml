@@ -1,0 +1,9 @@
+key = "recycleMetal"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Metal refunded on decommissioning"
+
+[support]
+status = "yes"

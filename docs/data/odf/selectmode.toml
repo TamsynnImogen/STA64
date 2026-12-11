@@ -1,0 +1,9 @@
+key = "selectMode"
+
+[manual]
+engine = "FO"
+kind = "enum"
+purpose = "Cursor selection state after replacement: like original, selected or unselected"
+
+[support]
+status = "yes"

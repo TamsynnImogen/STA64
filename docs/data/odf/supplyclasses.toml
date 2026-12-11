@@ -1,0 +1,9 @@
+key = "supplyClasses"
+
+[manual]
+engine = "FO"
+kind = "float;pair-array"
+purpose = "Per ship class preference (0-1) for use as a carrier"
+
+[support]
+status = "yes"

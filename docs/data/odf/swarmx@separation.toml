@@ -1,0 +1,6 @@
+key = "swarmX#Separation"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extra spacing between swarm members"

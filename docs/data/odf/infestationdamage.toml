@@ -1,0 +1,6 @@
+key = "infestationDamage"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Direct damage pulse at hatching (default 0)"

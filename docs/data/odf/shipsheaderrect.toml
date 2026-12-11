@@ -1,0 +1,6 @@
+key = "shipsHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Military tab: ships column header area"

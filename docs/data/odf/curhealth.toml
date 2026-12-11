@@ -1,0 +1,9 @@
+key = "curHealth"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Starting hull strength (template line)"
+
+[support]
+status = "yes"

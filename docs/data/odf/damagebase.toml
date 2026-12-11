@@ -1,0 +1,9 @@
+key = "damageBase"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Base damage, with optional per-target overrides"
+
+[support]
+status = "yes"

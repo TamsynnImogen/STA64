@@ -13,12 +13,14 @@ then pass <dir> as a second FO root. Earlier roots win when the same relative
 path exists twice (so list the loose install first).
 
 usage:
-  data_inventory.py --out docs/data --repo . \
-      --game "A1=<A1 install>" --game "A2=<A2 install>" \
+  data_inventory.py --game "A1=<A1 install>" --game "A2=<A2 install>" \
       --game "FO=<FO>/Data,<fpq extract dir>"
 
-The committed ODF reports record key names and presence only (no counts, no samples:
-ADR 0003); the other reports (`--reports`) still carry counts and samples, do not commit them.
+It writes `docs/data/odf_scan.csv`: per ODF key (digit runs collapsed) whether each game's data
+sets it and the value kind seen. That is the only committed output; it records key names and
+presence only (no counts, no samples: ADR 0003). The joined key table is rendered from the scan
+and the hand-edited key files by `tools/odf_data.py render`. The other reports (`--reports`,
+written to `--out`) still carry counts and samples: do not commit them.
 """
 
 import argparse
@@ -30,15 +32,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import odf_progress  # noqa: E402
+import odf_data  # noqa: E402
 
-HERE = Path(__file__).resolve().parent.parent / "docs" / "data"
-STATUSES = ("yes", "partial", "parsed")
-# Games of the `ignored` and `verified` columns of odf_support.csv: the Fleet Operations builds
-# are told apart (FO3 = 3.x / Dominion War, FO4 = 4.0 / Evolution, Roots) because their engines
-# differ.
-IGNORED_GAMES = ("A1", "A2", "FO3", "FO4", "Roots")
-FO_BUILDS = ("FO3", "FO4", "Roots")
+SCAN_GAMES = ("A1", "A2", "FO")
 TYPES = ("odf", "tt", "xml", "cfg", "aip")
 DEFAULT_EXCLUDE = ("/mods/", "reshade-shaders", "_backup", "/backups/", "/save/")
 
@@ -468,48 +464,7 @@ def used(key: str, lits) -> bool:
 # ---------------------------------------------------------------- output
 
 
-def norm_key(k: str) -> str:
-    """Join key of the key tables: lower case, digit runs collapsed to `#` (`STA64_` kept)."""
-    k = k.lower()
-    return k if k.startswith("sta64_") else re.sub(r"\d+", "#", k)
-
-
-def load_manual(path: Path):
-    """odf_manual.csv: key, engine tags (A2, FO, FO4, EXT, `;` joined, `?` unsure), kind, purpose."""
-    out = {}
-    for r in csv.DictReader(open(path, newline="")):
-        out[norm_key(r["key"])] = dict(key=r["key"], tags=set(r["engine"].split(";")), kind=r["kind"], purpose=r["purpose"])
-    return out
-
-
-def parse_ignored(path: Path, key: str, cell) -> set:
-    """The `ignored` cell: games where the key has no effect in the original and STA64 ignores it on
-    purpose, `;`-joined from IGNORED_GAMES."""
-    out = set()
-    for g in filter(None, (cell or "").split(";")):
-        if g in IGNORED_GAMES:
-            out.add(g)
-        else:
-            sys.exit(f"{path}: bad ignored game {g!r} for {key} (use {', '.join(IGNORED_GAMES)})")
-    return out
-
-
-def ignored_text(games: set) -> str:
-    """`ignored` set back to its cell: the game tokens in IGNORED_GAMES order."""
-    return ";".join(g for g in IGNORED_GAMES if g in games)
-
-
-def load_support(path: Path):
-    """odf_support.csv: normalised key, status (yes/partial/parsed, or no for a row that only
-    documents), note and the `ignored` games (see parse_ignored; a row may leave that last column
-    out). A key not listed is `no`."""
-    out = {}
-    for r in csv.DictReader(open(path, newline="")):
-        if r["status"] not in STATUSES + ("no",):
-            sys.exit(f"{path}: bad status {r['status']!r} for {r['key']}")
-        odf_progress.parse_verified(r.get("verified", ""), f"{path}: {r['key']}")  # validates the grades
-        out[norm_key(r["key"])] = (r["status"], r["note"], parse_ignored(path, r["key"], r.get("ignored")))
-    return out
+norm_key = odf_data.norm_key
 
 
 def md_cell(s) -> str:
@@ -528,18 +483,18 @@ def write(path: Path, lines):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", action="append", required=True, help="NAME=root[,root...]")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--scan", default=str(odf_data.SCAN), help="where to write the ODF key scan")
+    ap.add_argument("--out", default="/tmp/sta64-data-reports", help="folder of the --reports output")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--exclude", action="append", default=list(DEFAULT_EXCLUDE))
-    ap.add_argument("--manual", default=str(HERE / "odf_manual.csv"), help="hand-maintained key attribution")
-    ap.add_argument("--support", default=str(HERE / "odf_support.csv"), help="hand-maintained STA64 support grades")
     ap.add_argument("--reports", action="store_true",
                     help="also write the class, techtree, cfg and aip reports (they carry counts and samples from "
                          "game files: do not commit them)")
     a = ap.parse_args()
 
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    if a.reports:
+        out.mkdir(parents=True, exist_ok=True)
     lits = sta64_literals(Path(a.repo)) if a.reports else set()
     games = []
     data = {}
@@ -561,11 +516,13 @@ def main():
     gh = " | ".join(G)
     gs = "|".join("---:" for _ in G)
 
-    # ---- ODF keys
-    # One row per key: presence flags from the scan (A1, A2, FO) and from the
-    # modding-manual inventory (A2, FO, FO 4.0, A2FOExtensions), STA64's graded
-    # support from odf_support.csv. No counts and no sample values: both come
-    # from game files and stay out of the repository (ADR 0003).
+    # ---- ODF key scan
+    # One row per key: whether each game's data sets it and the most common value kind. No counts
+    # and no sample values: both come from game files and stay out of the repository (ADR 0003).
+    # The manual attribution and STA64's support are joined in by `tools/odf_data.py render`.
+    missing = set(SCAN_GAMES) - set(G)
+    if missing:
+        sys.exit(f"the scan needs every game of {', '.join(SCAN_GAMES)}; missing {', '.join(sorted(missing))}")
     scan = {}
     for g in G:
         for k, st in data[g]["odf"]["keys"].items():
@@ -573,63 +530,11 @@ def main():
             e["spell"].update(st.spell)
             e["kinds"].update(st.kinds)
             e["seen"].add(g)
-    manual = load_manual(Path(a.manual))
-    support = load_support(Path(a.support))
-    rows = []
-    for nk in sorted(set(scan) | set(manual) | set(support)):
-        sc, mn = scan.get(nk), manual.get(nk)
-        flags = {}
-        for g in ("A1", "A2", "FO"):
-            flags[g] = "1" if sc and g in sc["seen"] else "0"
-        tags = mn["tags"] if mn else set()
-        for g in ("A2", "FO"):
-            if flags[g] == "0":
-                flags[g] = "1" if g in tags else ("?" if g + "?" in tags else "0")
-        if flags["FO"] == "0" and ("FO4" in tags or "FO4?" in tags):
-            flags["FO"] = "4"
-        flags["EXT"] = "1" if "EXT" in tags else ("?" if "EXT?" in tags else "0")
-        name = mn["key"] if mn else (sc["spell"].most_common(1)[0][0] if sc else nk)
-        kind = (mn["kind"] if mn and mn["kind"] else (sc["kinds"].most_common(1)[0][0] if sc else ""))
-        st, note, ignored = support.get(nk, ("no", "", set()))
-        # `x`: the key has no effect in that game and STA64 ignores it there on purpose. The FO
-        # column takes it only when every Fleet Operations build ignores the key; the `ignored`
-        # column carries the builds otherwise.
-        for g in ("A1", "A2"):
-            if g in ignored:
-                flags[g] = "x"
-        if set(FO_BUILDS) <= ignored:
-            flags["FO"] = "x"
-        rows.append([name, flags["A1"], flags["A2"], flags["FO"], flags["EXT"], kind,
-                     mn["purpose"] if mn else "", st, note, ignored_text(ignored)])
-    rows.sort(key=lambda r: r[0].lower())
-    with open(out / "odf_keys.csv", "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["key", "A1", "A2", "FO", "EXT", "kind", "purpose", "sta64", "sta64_note", "ignored"])
-        w.writerows(rows)
-    lines = [
-        "# ODF keys",
-        "",
-        "Every ODF key known from the game-data scan or the modding-manual inventory, one row per key.",
-        "Digit runs are collapsed to `#` (`weapon#Name`, `buildItem#`). Game columns: `1` the key",
-        "exists there, `4` Fleet Operations 4.0 only, `?` the source is unsure, `.` not known, `x` the key",
-        "has no effect in that game and STA64 ignores it there on purpose (FO: in every Fleet Operations",
-        "build; a key ignored in some builds only names them in the note, e.g. `x: Roots`). *EXT* is the",
-        "A2FOExtensions engine extension. *STA64* is graded from code review (see",
-        "[odf_support.csv](odf_support.csv)): `yes` read and applied, `partial` applied with limits,",
-        "`parsed` read into a typed value but nothing uses it yet, `no` not read. A `no` without `x`",
-        "is not implemented yet; with `x` it is the original's behaviour.",
-        "Generated by `tools/data_inventory.py`; edit `odf_support.csv` and `odf_manual.csv`, not this file.",
-        "",
-        "| key | A1 | A2 | FO | EXT | kind | STA64 | note | purpose |",
-        "|---|:-:|:-:|:-:|:-:|---|---|---|---|",
-    ]
-    for r in rows:
-        f = [("." if x == "0" else x) for x in r[1:5]]
-        partial = r[9] and r[3] != "x" and any(g in r[9].split(";") for g in FO_BUILDS)
-        note = (f"x: {r[9]}. " if partial else "") + r[8]
-        lines.append(f"| `{md_cell(r[0])}` | " + " | ".join(f) + f" | {md_cell(r[5])} | {r[7]} | {md_cell(note.strip())} | {md_cell(r[6])} |")
-    write(out / "odf_keys.md", lines)
-    nstat = Counter(r[7] for r in rows)
+    odf_data.write_scan({nk: dict(key=e["spell"].most_common(1)[0][0],
+                                  **{g: "1" if g in e["seen"] else "0" for g in SCAN_GAMES},
+                                  kind=e["kinds"].most_common(1)[0][0])
+                         for nk, e in scan.items()}, Path(a.scan))
+    print(f"wrote {a.scan} ({len(scan)} keys); render the key table with tools/odf_data.py render")
 
     if a.reports:
         # ---- ODF classes
@@ -727,65 +632,6 @@ def main():
                 for (gr, sh), n in oth.most_common(60):
                     lines.append(f"| `{gr}` | `{md_cell(sh)}` | {n} | `{md_cell(ex[(gr, sh)])}` |")
             write(out / f"{t}.md", lines)
-
-
-    # ---- README / summary
-    lines = ["# Data feature inventory", "",
-             "ODF keys of Armada I, Armada II and Fleet Operations, and what STA64 reads of them.",
-             "Game files are scanned for key names only; no counts or sample values are recorded here",
-             "(ADR 0003).", "",
-             "| file | contents |", "|---|---|",
-             "| [odf_keys.md](odf_keys.md) ([csv](odf_keys.csv)) | every ODF key: games it exists in, value kind, purpose, STA64 support |",
-             "| [odf_support.csv](odf_support.csv) | hand-maintained: STA64's graded support per key, from code review, the games where it is ignored on purpose, and the games where its rule is verified, with the kind of evidence |",
-             "| [cfg_support.csv](cfg_support.csv) | hand-maintained: the same for the config-file entries (`RTS_CFG.h`, `ART_CFG.h`, ...) that ODF keys depend on |",
-             "| [odf_manual.csv](odf_manual.csv) | hand-maintained: per key the engine it belongs to, value kind and a short purpose |",
-             "", "The other reports in this folder (`odf_classes.md`, `techtree.md`, `cfg.md`, `aip.md`) are",
-             "older output of this script; they carry game-file counts and sample values and are not",
-             "regenerated by default (`--reports`). They are to be reduced the same way (see `TODO.md`).",
-             "", "## STA64 support", "",
-             "| status | keys |", "|---|---:|"]
-    for s in ("yes", "partial", "parsed"):
-        lines.append(f"| {s} | {nstat[s]} |")
-    nign = sum(1 for r in rows if r[9])
-    lines += ["", "`yes` the key is read and its value is applied; `partial` applied with a stated limit, or only",
-              "for some profiles or classes; `parsed` read into a typed value that nothing uses yet; a key",
-              "in none of these rows is not read.", "",
-              f"{nign} keys have no effect in at least one of the original games and are ignored there on",
-              "purpose (`ignored` in `odf_support.csv`, `x` in the game columns of `odf_keys`): STA64 takes",
-              "no behaviour from them in that game's profile. This is not the same as \"not implemented yet\".", "",
-              "## Columns of `odf_support.csv` and `cfg_support.csv`", "",
-              "`cfg_support.csv` has the columns `file,entry,status,note,ignored,verified`; `odf_support.csv`",
-              "has `key,status,note,ignored,verified`. Entry and key names only, never values from game files.", "",
-              "- `ignored`: the profiles where the key has no effect in the original and STA64 takes nothing",
-              "  from it, `;`-joined from `A1`, `A2`, `FO3`, `FO4`, `Roots` (Armada I, stock Armada II, Fleet",
-              "  Operations 3.x, Fleet Operations 4.0, Roots).",
-              "- `verified`: per profile, how the rule was checked against the original, `<profile>:<grade>`",
-              "  `;`-joined, e.g. `A1:exe;A2:exe;FO3:derived`. A profile that is not listed is not verified.",
-              "  Grades: `exe` read from the executable or its hooks (static), `data` read from data, `derived`",
-              "  carried over from another game by a scripted check, `bench` measured in the running game.",
-              "  The strongest grade is kept (`bench` over `exe` over `data` over `derived`). A key is verified in",
-              "  a profile when it was found to read the key, to ignore it, or to lack it; a key not yet compared",
-              "  is not verified.", "",
-              "## Progress", "",
-              "Keys STA64 reads (status `yes`, `partial` or `parsed`), per profile. Each key counts once, in the",
-              "first column that applies: *ignored* (the profile is in `ignored`), *verified* (it has a grade",
-              "there), *not in game* (the data scan of that game does not know the key), *unverified*.",
-              "Regenerate with `python3 tools/odf_progress.py --write` (and `tools/data_inventory.py`).", "",
-              *odf_progress.lines(Path(a.support), out / "odf_keys.csv"), "",
-              "## ODF syntax notes", "",
-              "- Some games' ODFs chain a base with `#include`; others are flat.",
-              "- A leading `#` starts a comment line; only `#include` and `#define` are directives.",
-              "- Some keys are followed by indented table rows (a quoted name and a value per row).",
-              "- Some ODFs are block formats (`Name{ ... }` with `Sound <race> \"file\"` lines) and need their own parser.",
-              "- Digit runs in key names are collapsed to `#` in these reports.",
-              "", "## Regeneration", "",
-              "The game columns need the installs (Fleet Operations' `ODF.fpq` extracted first with",
-              "`sta_fpq`'s example). `--manual` and `--support` default to the two hand-maintained files.",
-              "", "```sh",
-              "cargo run -p sta_fpq --release --example fpq -- \"$FO/Data/ODF.fpq\" extract /tmp/fpq/odf",
-              "python3 tools/data_inventory.py --out docs/data --repo . \\",
-              "    --game \"A1=$A1\" --game \"A2=$A2\" --game \"FO=$FO/Data,/tmp/fpq\"", "```"]
-    write(out / "README.md", lines)
 
 
 if __name__ == "__main__":

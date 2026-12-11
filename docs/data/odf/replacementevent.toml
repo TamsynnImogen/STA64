@@ -1,0 +1,9 @@
+key = "replacementEvent"
+
+[manual]
+engine = "FO"
+kind = "event"
+purpose = "Event triggered when the replacement activates (needs a craft involved)"
+
+[support]
+status = "yes"

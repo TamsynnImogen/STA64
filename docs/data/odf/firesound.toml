@@ -1,0 +1,10 @@
+key = "fireSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound file (with extension) played when the weapon fires"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

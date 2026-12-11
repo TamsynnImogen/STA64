@@ -1,0 +1,9 @@
+key = "explosionChunks"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "If false, destroying the craft leaves no wreckage"
+
+[support]
+status = "yes"

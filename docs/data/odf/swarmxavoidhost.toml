@@ -1,0 +1,6 @@
+key = "swarmXAvoidHost"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Keep members outside the host's bounding sphere"

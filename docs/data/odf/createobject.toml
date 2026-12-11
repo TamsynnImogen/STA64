@@ -1,0 +1,6 @@
+key = "createObject"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "ODF of an object spawned when the explosion occurs"

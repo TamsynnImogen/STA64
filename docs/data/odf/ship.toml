@@ -1,0 +1,10 @@
+key = "SHIP"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows Formations and Orders menus"
+
+[support]
+status = "partial"
+note = "Armada II family: opens the orders and formations menus, command source and target; off when absent. The game-setup build-time modifier it selects is not applied. Armada I does not read it."

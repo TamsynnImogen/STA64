@@ -1,0 +1,9 @@
+key = "damageDecalPreview"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Shows every configured decal for authoring"
+
+[support]
+status = "yes"

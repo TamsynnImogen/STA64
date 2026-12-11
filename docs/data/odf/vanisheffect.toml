@@ -1,0 +1,9 @@
+key = "vanishEffect"
+
+[manual]
+engine = "FO"
+kind = "enum;int"
+purpose = "How the build yard disappears after constructing its object (fragment, disassemble, nothing)"
+
+[support]
+status = "yes"

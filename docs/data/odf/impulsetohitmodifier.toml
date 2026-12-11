@@ -1,0 +1,10 @@
+key = "impulseToHitModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hit-chance adjustment applied when the owner moves at impulse or warp"
+
+[support]
+status = "yes"
+verified = { A1 = "exe" }

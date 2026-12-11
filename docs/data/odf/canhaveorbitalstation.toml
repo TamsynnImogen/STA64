@@ -1,0 +1,9 @@
+key = "canHaveOrbitalStation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether a planet mining base may be built on the resource"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "regularWeaponDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Delay imposed on regular weapons after this one fires"
+
+[support]
+status = "parsed"
+note = "Read into the weapon's data; no system uses it yet."

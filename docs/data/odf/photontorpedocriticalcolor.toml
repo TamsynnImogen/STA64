@@ -1,0 +1,6 @@
+key = "photonTorpedoCriticalColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the photon torpedo row at critical level"

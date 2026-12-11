@@ -1,0 +1,6 @@
+key = "replacementAnimate"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Plays the model's animation on the replacement"

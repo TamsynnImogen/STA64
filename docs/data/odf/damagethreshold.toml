@@ -1,0 +1,9 @@
+key = "damageThreshold"
+
+[manual]
+engine = "A2;EXT"
+kind = "float;pair-array"
+purpose = "Per-shot damage needed to cause crew casualties through shields"
+
+[support]
+status = "yes"

@@ -1,0 +1,10 @@
+key = "hitPoints"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Hit points of the planet's shield generator after construction, overriding the craft value"
+
+[support]
+status = "no"
+note = "planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet."

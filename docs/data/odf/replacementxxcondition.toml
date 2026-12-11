@@ -1,0 +1,6 @@
+key = "replacementXXcondition"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Class that triggers replacement number XX on rank-up"

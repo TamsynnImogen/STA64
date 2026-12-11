@@ -1,0 +1,6 @@
+key = "directionalShieldValueDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "How per-facing value labels show: hidden, percent, or current/max"

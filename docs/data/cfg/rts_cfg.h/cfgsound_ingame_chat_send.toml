@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_INGAME_CHAT_SEND"
+status = "yes"
+note = "Chat send sound."

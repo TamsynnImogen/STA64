@@ -1,0 +1,6 @@
+key = "replacementXXclass0"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Class that replaces the unit for replacement number XX"

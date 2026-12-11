@@ -1,0 +1,6 @@
+key = "AISpecialWeaponRange"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Distance at which ship AI starts using special weapons, default 750"

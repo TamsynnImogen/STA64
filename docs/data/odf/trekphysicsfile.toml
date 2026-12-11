@@ -1,0 +1,6 @@
+key = "trekPhysicsFile"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Physics ODF used when the TrekPhysics setup option is on"

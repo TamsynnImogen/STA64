@@ -1,0 +1,12 @@
+key = "upBuffer"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Placement clearance buffer above the object"
+
+[support]
+status = "no"
+note = "Has effect in Armada II, Fleet Operations 3.x and 4.0 (placement clearance); not read yet. No effect in Roots, which reuses its slot for shieldScale."
+ignored = ["Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

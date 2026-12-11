@@ -1,0 +1,6 @@
+key = "raceLabel"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Area of the first player's race in the debriefing"

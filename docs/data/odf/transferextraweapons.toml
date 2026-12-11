@@ -1,0 +1,6 @@
+key = "transferExtraWeapons"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "If false, extra weapons added by a replacement are not carried to the next replacement"

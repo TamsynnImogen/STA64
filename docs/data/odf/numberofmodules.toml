@@ -1,0 +1,9 @@
+key = "numberOfModules"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Total number of module choices displayed"
+
+[support]
+status = "yes"

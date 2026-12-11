@@ -1,0 +1,9 @@
+key = "#TypeAllowed"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of modules of the given type letter that may be chosen"
+
+[support]
+status = "yes"

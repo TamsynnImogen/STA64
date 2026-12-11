@@ -1,0 +1,9 @@
+key = "shotGeometry"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model used for the ordnance (only some ordnance classes use it)"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "swarmX#AvoidHost"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Avoid the host bounding sphere"

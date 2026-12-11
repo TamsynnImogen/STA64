@@ -1,0 +1,6 @@
+key = "buildItem#Refit#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Child entries expanded into a submenu under parent buildItem # (indices 0..56)"

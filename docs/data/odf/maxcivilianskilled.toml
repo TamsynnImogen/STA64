@@ -1,0 +1,9 @@
+key = "maxCiviliansKilled"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Upper limit of colonists killed on a planet hit, scaled by a random 0-1 factor"
+
+[support]
+status = "yes"

@@ -1,0 +1,11 @@
+key = "SELF_DESTRUCT"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: self-destruct command requirement flag (no stock command uses it)"
+
+[support]
+status = "no"
+note = "Has effect: a generic command-requirement flag in Armada II and Fleet Operations (no stock command uses it). Not read yet."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -1,0 +1,6 @@
+key = "campaignN.missionM.thumbnail"
+
+[manual]
+engine = "EXT"
+kind = "string;path"
+purpose = "Preview image path for the mission"

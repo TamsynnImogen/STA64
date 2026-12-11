@@ -1,0 +1,9 @@
+key = "canAttackPlanets"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows ordering regular-weapon attacks on planets"
+
+[support]
+status = "yes"

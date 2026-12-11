@@ -1,0 +1,12 @@
+key = "latinum_spray_emitter"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Emitter sprite entry for the latinum spray"
+
+[support]
+status = "no"
+note = "Armada II family freighter latinum spray emitter (render, not yet)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

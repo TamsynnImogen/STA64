@@ -1,0 +1,9 @@
+key = "replacementIgnoreFleetCap"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacements are spawned even when fleet caps would forbid them"
+
+[support]
+status = "yes"

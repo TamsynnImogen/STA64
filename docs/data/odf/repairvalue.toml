@@ -1,0 +1,9 @@
+key = "repairValue"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on craft subsystem repair rates inside"
+
+[support]
+status = "yes"

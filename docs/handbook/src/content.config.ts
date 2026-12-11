@@ -21,7 +21,9 @@ const docs = defineCollection({
   }),
 });
 
-// Single source of truth: docs/data/odf_keys.csv, read in place, not copied.
+// The key table is rendered from the per-key files in docs/data/odf/ and the install scan
+// docs/data/odf_scan.csv by `tools/odf_data.py render`, which `npm run dev` and `npm run build`
+// run first (predev/prebuild); the rendered docs/data/generated/odf_keys.csv is not committed.
 // Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note,ignored. Game columns hold
 // 1 (key exists there), 4 (Fleet Operations 4.0 only), ? (source unsure), 0, or
 // x (no effect in that game, so STA64 ignores it there on purpose; FO only when
@@ -30,7 +32,7 @@ const docs = defineCollection({
 // purpose, from A1, A2, FO3, FO4, Roots (the cell is not read by the table when the FO column is x).
 const presence = z.enum(['0', '1', '?', '4', 'x']);
 const odfKeys = defineCollection({
-  loader: file('../data/odf_keys.csv', {
+  loader: file('../data/generated/odf_keys.csv', {
     parser: (text) =>
       (parse(text, { columns: true, skip_empty_lines: true }) as Record<string, string>[]).map((r) => ({
         id: r.key,

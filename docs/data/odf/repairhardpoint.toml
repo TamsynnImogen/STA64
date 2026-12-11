@@ -1,0 +1,9 @@
+key = "repairHardpoint"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model hardpoint where units dock for repair; repair strips timed non-subsystem effects"
+
+[support]
+status = "yes"

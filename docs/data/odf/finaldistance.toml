@@ -1,0 +1,9 @@
+key = "finalDistance"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Distance units close to before being replaced by the fused unit"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "cargoTransferRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Units per second of cargo moved from a cargo ship into this station"
+
+[support]
+status = "yes"

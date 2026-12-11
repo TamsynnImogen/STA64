@@ -1,0 +1,9 @@
+key = "turretReturnToRest"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether an idle turret swings back to its rest orientation"
+
+[support]
+status = "yes"

@@ -1,0 +1,7 @@
+key = "officeroperate"
+
+[support]
+status = "yes"
+note = "Armada I only: the 'to operate' text of the officer requirement tooltip. Not read in the Armada II family (fixed key)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

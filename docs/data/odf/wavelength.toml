@@ -1,0 +1,11 @@
+key = "waveLength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Wave length; scales the repulsion wave shape"
+
+[support]
+status = "no"
+note = "Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

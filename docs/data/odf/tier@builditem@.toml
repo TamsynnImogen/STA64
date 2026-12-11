@@ -1,0 +1,9 @@
+key = "tier#BuildItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Upgrade station pod list entry for command tier # (pod upgradeLevel = tier+2)"
+
+[support]
+status = "yes"

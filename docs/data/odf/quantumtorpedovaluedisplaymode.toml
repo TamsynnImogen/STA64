@@ -1,0 +1,9 @@
+key = "quantumTorpedoValueDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Value format for quantum torpedo: percent, current/max, ready/reload status, or capacity bar"
+
+[support]
+status = "yes"

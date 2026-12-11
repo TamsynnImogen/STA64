@@ -1,0 +1,11 @@
+key = "shockwaveDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Delay before the shockwave is created"
+
+[support]
+status = "yes"
+note = "Delay before the shockwave ring; absent: zero (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

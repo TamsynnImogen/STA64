@@ -1,0 +1,9 @@
+key = "damage_range"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Range within the nebula over which damage applies"
+
+[support]
+status = "yes"

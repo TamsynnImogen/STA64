@@ -1,0 +1,6 @@
+key = "emissiveXWarp"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Indexed emissive map for warp, material X"

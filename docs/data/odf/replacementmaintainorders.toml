@@ -1,0 +1,9 @@
+key = "replacementMaintainOrders"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement inherits and carries out the original's orders"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "muzzleFlashSprite"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Registered sprite id drawn at the firing hardpoint on each shot; empty disables"

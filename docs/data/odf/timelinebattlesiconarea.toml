@@ -1,0 +1,6 @@
+key = "timeLineBattlesIconArea"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Timeline tab: area of the battle icon"

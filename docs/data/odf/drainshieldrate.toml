@@ -1,0 +1,9 @@
+key = "drainShieldRate"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Shield points drained per second during the effect; negative repairs"
+
+[support]
+status = "yes"

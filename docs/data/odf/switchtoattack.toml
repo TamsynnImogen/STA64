@@ -1,0 +1,10 @@
+key = "switchToAttack"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "After firing, owner attacks target with its other weapons"
+
+[support]
+status = "parsed"
+note = "Read into the weapon's data; no system uses it yet."

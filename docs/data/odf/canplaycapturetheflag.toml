@@ -1,0 +1,9 @@
+key = "canPlayCaptureTheFlag"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the faction is allowed in capture-the-flag multiplayer mode"
+
+[support]
+status = "yes"

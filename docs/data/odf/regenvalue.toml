@@ -1,0 +1,9 @@
+key = "regenValue"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on craft shield regeneration inside"
+
+[support]
+status = "yes"

@@ -1,0 +1,11 @@
+key = "fadeFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fade of the shockwave ring; no effect on the nebula creator"
+
+[support]
+status = "yes"
+note = "Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

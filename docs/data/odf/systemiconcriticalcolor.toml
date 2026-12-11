@@ -1,0 +1,11 @@
+key = "systemIconCriticalColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Subsystem icon colour at 25% or lower"
+
+[support]
+status = "yes"
+note = "Roots: readout tier colour on the owner race's crew thresholds, zero included. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

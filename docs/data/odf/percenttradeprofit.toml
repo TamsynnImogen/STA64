@@ -1,0 +1,10 @@
+key = "percentTradeProfit"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percentage modifier on the profit per cargo unit delivered"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

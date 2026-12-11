@@ -1,0 +1,9 @@
+key = "decommissionFacility"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the shipyard can decommission objects"
+
+[support]
+status = "yes"

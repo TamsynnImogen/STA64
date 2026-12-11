@@ -1,0 +1,9 @@
+key = "possibleCaptainNames"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Captain names aligned with possibleCraftNames"
+
+[support]
+status = "yes"

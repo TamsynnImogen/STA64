@@ -1,0 +1,6 @@
+key = "<prefix>ScorchXSize"
+
+[manual]
+engine = "EXT"
+kind = "vector"
+purpose = "Plane width and height of damage decal"

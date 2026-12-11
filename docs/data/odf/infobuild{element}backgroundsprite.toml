@@ -1,0 +1,6 @@
+key = "infoBuild<Element>BackgroundSprite"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Empty track sprite for the tall panel"

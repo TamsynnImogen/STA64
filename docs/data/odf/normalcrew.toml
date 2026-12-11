@@ -1,0 +1,9 @@
+key = "normalCrew"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting crew at Normal resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

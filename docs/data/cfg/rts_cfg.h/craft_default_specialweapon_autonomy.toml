@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY"
+status = "yes"
+note = "Default special-weapon autonomy of a new craft."

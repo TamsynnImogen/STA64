@@ -1,0 +1,6 @@
+key = "verticalOverlay"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap used for vertical overlay lines on log screens"

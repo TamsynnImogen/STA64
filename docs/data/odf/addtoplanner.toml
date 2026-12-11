@@ -1,0 +1,9 @@
+key = "addToPlanner"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the craft leaves a footprint that pathing plans around"
+
+[support]
+status = "yes"

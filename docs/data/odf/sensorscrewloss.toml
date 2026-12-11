@@ -1,0 +1,9 @@
+key = "sensorsCrewLoss"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percent of remaining crew lost when the sensors subsystem is destroyed"
+
+[support]
+status = "yes"

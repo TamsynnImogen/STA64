@@ -1,0 +1,6 @@
+key = "swarmXMaxRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Explicit maximum roaming distance, overrides radius"

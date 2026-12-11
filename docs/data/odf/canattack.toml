@@ -1,0 +1,9 @@
+key = "canAttack"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If false the craft will not pursue or turn to engage enemies"
+
+[support]
+status = "yes"

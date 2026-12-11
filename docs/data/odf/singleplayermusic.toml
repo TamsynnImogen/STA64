@@ -1,0 +1,9 @@
+key = "singlePlayerMusic"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Music file for the faction in missions"
+
+[support]
+status = "yes"

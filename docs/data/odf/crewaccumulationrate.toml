@@ -1,0 +1,9 @@
+key = "crewAccumulationRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Crew gained per second per starbase"
+
+[support]
+status = "yes"

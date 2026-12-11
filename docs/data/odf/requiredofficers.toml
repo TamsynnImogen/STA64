@@ -1,0 +1,9 @@
+key = "requiredOfficers"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Officers (credits) that must be available to use it; checked, not spent"
+
+[support]
+status = "yes"

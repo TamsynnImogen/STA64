@@ -1,0 +1,11 @@
+key = "downBuffer"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Placement clearance buffer below the object"
+
+[support]
+status = "no"
+note = "Has effect (placement clearance); not read yet. Roots raises its engine default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

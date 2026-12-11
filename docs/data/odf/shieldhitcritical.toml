@@ -1,0 +1,10 @@
+key = "shieldHitCritical"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Shield effect model when shields are low but not zero"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

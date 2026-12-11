@@ -1,0 +1,10 @@
+key = "brAccelControlStiffness"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: response stiffness for turn exit, braking and acceleration from rest"
+
+[support]
+status = "yes"
+note = "Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control."

@@ -1,0 +1,6 @@
+key = "individualBarThin"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap of the horizontal bar on individual screens"

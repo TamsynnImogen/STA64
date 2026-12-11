@@ -1,0 +1,9 @@
+key = "BUILDER_SHIP"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Build Options button; rally point for non-SHIP"
+
+[support]
+status = "yes"

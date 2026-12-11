@@ -1,0 +1,6 @@
+key = "assignClass#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Craft classes that receive assimilated special weapons as extra weapons"

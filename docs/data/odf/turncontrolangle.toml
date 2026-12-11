@@ -1,0 +1,9 @@
+key = "turnControlAngle"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Smooth physics: controls when damping starts while turning to face target"
+
+[support]
+status = "yes"

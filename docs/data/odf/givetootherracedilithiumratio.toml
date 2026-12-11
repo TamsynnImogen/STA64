@@ -1,0 +1,6 @@
+key = "giveToOtherRaceDilithiumRatio"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Fraction of dilithium the receiver gets when given by this faction"

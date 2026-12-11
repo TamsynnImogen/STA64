@@ -1,0 +1,9 @@
+key = "chainDamageModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Extra damage added per successive target hit in the chain"
+
+[support]
+status = "yes"

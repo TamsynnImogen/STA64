@@ -1,0 +1,6 @@
+key = "hitSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound played on impact (extension required)"

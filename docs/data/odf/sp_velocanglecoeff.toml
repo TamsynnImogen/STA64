@@ -1,0 +1,9 @@
+key = "sp_velocAngleCoeff"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: servo pitch velocity damping coefficient"
+
+[support]
+status = "yes"

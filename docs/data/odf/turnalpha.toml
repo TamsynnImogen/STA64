@@ -1,0 +1,9 @@
+key = "turnAlpha"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: turn acceleration (no description given)"
+
+[support]
+status = "yes"

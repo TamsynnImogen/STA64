@@ -1,0 +1,6 @@
+key = "breederMother"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Marks an object as a Mother that spawns Seeds for Breeders (also used by infestation)"

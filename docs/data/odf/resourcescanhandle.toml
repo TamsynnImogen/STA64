@@ -1,0 +1,9 @@
+key = "resourcesCanHandle"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Undocumented (no description given)"
+
+[support]
+status = "yes"

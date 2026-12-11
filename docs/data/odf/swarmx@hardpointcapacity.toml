@@ -1,0 +1,6 @@
+key = "swarmX#HardpointCapacity"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Concurrent returns per launch point; 0 unlimited"

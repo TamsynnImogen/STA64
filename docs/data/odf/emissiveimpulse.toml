@@ -1,0 +1,6 @@
+key = "emissiveImpulse"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Emissive map for impulse subsystem"

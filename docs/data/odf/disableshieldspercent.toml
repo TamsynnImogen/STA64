@@ -1,0 +1,9 @@
+key = "disableShieldsPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit disables the target shields subsystem"
+
+[support]
+status = "yes"

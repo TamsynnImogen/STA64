@@ -1,0 +1,9 @@
+key = "EVOLVE"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Evolve menu, replacing Build"
+
+[support]
+status = "yes"

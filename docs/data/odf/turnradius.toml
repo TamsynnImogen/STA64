@@ -1,0 +1,9 @@
+key = "turnRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: radius the craft can turn in"
+
+[support]
+status = "yes"

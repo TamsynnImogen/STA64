@@ -1,0 +1,6 @@
+key = "campaignN.missionM.objectives"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Objective text with \\n line breaks"

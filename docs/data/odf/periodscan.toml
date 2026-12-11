@@ -1,0 +1,6 @@
+key = "periodScan"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Interval between shroud and fog reveals at the probe position"

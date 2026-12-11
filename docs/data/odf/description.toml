@@ -1,0 +1,9 @@
+key = "Description"
+
+[manual]
+engine = "FO;EXT"
+kind = "string"
+purpose = "Mod description shown in the mod options screen"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "ignoreShotDelayEffects"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "Weapon ignores effects that alter its shot delay"
+
+[support]
+status = "yes"

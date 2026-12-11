@@ -1,0 +1,12 @@
+key = "SPATIAL_OBJECT"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: free-space target type for commands (does not remove the palette)"
+
+[support]
+status = "yes"
+note = "Armada II family command target flag (dest); empty space under the cursor counts as one; off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

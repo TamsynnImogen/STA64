@@ -1,0 +1,9 @@
+key = "infoSingleCaptainTextArea"
+
+[manual]
+engine = "EXT"
+kind = "table;rect"
+purpose = "Captain text rectangle; also anchor for other added rows"
+
+[support]
+status = "yes"

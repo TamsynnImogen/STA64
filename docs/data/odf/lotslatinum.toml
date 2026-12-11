@@ -1,0 +1,9 @@
+key = "lotsLatinum"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting latinum at Lots/Double resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

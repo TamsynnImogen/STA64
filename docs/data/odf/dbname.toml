@@ -1,0 +1,11 @@
+key = "dbName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Model used for the explosion"
+
+[support]
+status = "yes"
+note = "The fireball's model; absent: the engine's default model (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

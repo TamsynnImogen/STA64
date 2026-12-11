@@ -1,0 +1,9 @@
+key = "drainSpecialEnergyPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance the hit drains the target special energy"
+
+[support]
+status = "yes"

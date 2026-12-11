@@ -1,0 +1,6 @@
+key = "ignoreFleetCap"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Let replacement skip fleet caps; listed as removed in FO4.0"

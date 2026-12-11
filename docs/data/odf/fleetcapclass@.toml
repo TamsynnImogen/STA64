@@ -1,0 +1,9 @@
+key = "fleetCapClass#"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Craft class counted against this cap; index # selects the entry"
+
+[support]
+status = "yes"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgTACTICAL_GRID_RENDER"
+status = "yes"
+note = "Grid in the tactical view."

@@ -1,0 +1,6 @@
+key = "startReturnTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds before effect end when panels begin returning to place"

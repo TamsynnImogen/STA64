@@ -1,0 +1,9 @@
+key = "photonTorpedoValueDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Value format for photon torpedo: percent, current/max, ready/reload status, or capacity bar"
+
+[support]
+status = "yes"

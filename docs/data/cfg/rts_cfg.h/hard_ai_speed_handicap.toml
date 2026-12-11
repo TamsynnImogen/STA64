@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "HARD_AI_SPEED_HANDICAP"
+status = "yes"
+note = "Computer player speed handicap on the hard level."

@@ -1,0 +1,9 @@
+key = "ghostDiffuse"
+
+[manual]
+engine = "A2"
+kind = "rgb;array"
+purpose = "Ghost (placement preview) object diffuse colour"
+
+[support]
+status = "yes"

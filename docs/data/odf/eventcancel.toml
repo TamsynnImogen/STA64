@@ -1,0 +1,11 @@
+key = "eventCancel"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Event played when fusion is cancelled"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

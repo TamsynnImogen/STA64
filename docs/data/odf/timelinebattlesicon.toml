@@ -1,0 +1,6 @@
+key = "timelineBattlesIcon"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Timeline tab: icon bitmap for battle events"

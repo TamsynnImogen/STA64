@@ -1,0 +1,12 @@
+key = "logoFileNames"
+
+[manual]
+engine = "FO4;EXT"
+kind = "list"
+purpose = "Pool of logo textures applied to the model mesh group reserved for the craft logo"
+
+[support]
+status = "partial"
+note = "Fleet Operations: drawn through STA64's logoDecal# keys, not yet on the model's logo mesh group as the hooks do. Not read by the Armada I or stock Armada II engine (read from the executable, static)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

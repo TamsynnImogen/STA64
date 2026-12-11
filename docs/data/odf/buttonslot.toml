@@ -1,0 +1,9 @@
+key = "buttonSlot"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Special-weapon button position and order; 0 or negative hides the button"
+
+[support]
+status = "yes"

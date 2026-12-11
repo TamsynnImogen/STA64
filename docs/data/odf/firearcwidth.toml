@@ -1,0 +1,9 @@
+key = "fireArcWidth"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Legacy alias of fireArcYawAngle"
+
+[support]
+status = "yes"

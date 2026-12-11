@@ -1,0 +1,6 @@
+key = "m_canBeDerelictEvenIfCannotDie"
+
+[manual]
+engine = "A2?"
+kind = "bool"
+purpose = "Internal flag name noted without explanation"

@@ -1,0 +1,9 @@
+key = "repairSide"
+
+[manual]
+engine = "A2"
+kind = "enum;int"
+purpose = "Which side of the shipyard (centre, left, right, aft variants, below) the ship docks at for repair"
+
+[support]
+status = "yes"

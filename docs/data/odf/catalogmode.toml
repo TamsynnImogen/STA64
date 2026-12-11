@@ -1,0 +1,6 @@
+key = "catalogMode"
+
+[manual]
+engine = "EXT"
+kind = "enum;ini"
+purpose = "Let the INI alone define which campaign entries are shown"

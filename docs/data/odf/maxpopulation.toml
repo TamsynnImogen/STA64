@@ -1,0 +1,9 @@
+key = "maxPopulation"
+
+[manual]
+engine = "A2"
+kind = "enum"
+purpose = "Population density class of the planet (unpopulated through heavy), caps are set in the config header"
+
+[support]
+status = "yes"

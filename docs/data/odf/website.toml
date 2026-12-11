@@ -1,0 +1,9 @@
+key = "Website"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Mod web address, opened from the version label"
+
+[support]
+status = "yes"

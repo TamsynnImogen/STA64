@@ -1,0 +1,6 @@
+key = "animationXevent"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Trigger for clip X: built-in event name or a weapon ODF basename"

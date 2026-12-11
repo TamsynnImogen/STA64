@@ -1,0 +1,6 @@
+key = "tierTBuildItemX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Build-menu row used instead of the normal one once the upgrade tier is two above T (T from 0 to 14)"

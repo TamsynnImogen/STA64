@@ -1,0 +1,11 @@
+key = "eventMove"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on move order"
+
+[support]
+status = "yes"
+note = "Unit voice on move-type orders."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

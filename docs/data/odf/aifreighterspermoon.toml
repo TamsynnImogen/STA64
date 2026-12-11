@@ -1,0 +1,12 @@
+key = "AIFreightersPerMoon"
+
+[manual]
+engine = "A2;FO?"
+kind = "int"
+purpose = "Number of freighters the AI assigns per resource object for mining; works with freighterSize"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations hooks and never used: the computer player's freighter cap is the RTS_CFG value."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

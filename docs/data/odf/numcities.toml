@@ -1,0 +1,9 @@
+key = "numCities"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Number of city entries in the city texture"
+
+[support]
+status = "yes"

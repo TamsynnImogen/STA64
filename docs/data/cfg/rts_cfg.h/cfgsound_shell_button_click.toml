@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_SHELL_BUTTON_CLICK"
+status = "yes"
+note = "Menu click sound."

@@ -1,0 +1,6 @@
+key = "battleFleetsHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab: fleets column header area"

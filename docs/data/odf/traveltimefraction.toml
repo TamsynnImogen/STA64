@@ -1,0 +1,9 @@
+key = "travelTimeFraction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scales the observed shot speed of lifespan-driven beams without changing the lifespan"
+
+[support]
+status = "yes"

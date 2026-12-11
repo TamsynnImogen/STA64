@@ -1,0 +1,9 @@
+key = "factionTextureSuffix"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars"
+
+[support]
+status = "yes"

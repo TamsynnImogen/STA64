@@ -1,0 +1,12 @@
+key = "nextRankClass"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "ODF of the craft this one is replaced by on rank-up"
+
+[support]
+status = "yes"
+note = "Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

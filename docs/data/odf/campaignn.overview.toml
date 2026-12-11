@@ -1,0 +1,6 @@
+key = "campaignN.overview"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Campaign summary text"

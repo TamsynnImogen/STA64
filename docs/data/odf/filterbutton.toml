@@ -1,0 +1,6 @@
+key = "filterButton"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Ships tab: filter button bitmap, normal state"

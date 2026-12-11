@@ -1,0 +1,6 @@
+key = "directionalShieldPortPosition"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Screen position (0 top,1 right,2 bottom,3 left) of the port facing arc"

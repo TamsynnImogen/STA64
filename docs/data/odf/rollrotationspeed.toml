@@ -1,0 +1,9 @@
+key = "rollRotationSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: how fast the craft rolls"
+
+[support]
+status = "yes"

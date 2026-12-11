@@ -1,0 +1,11 @@
+key = "segments"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Vertex count along the repulsion wave"
+
+[support]
+status = "no"
+note = "Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

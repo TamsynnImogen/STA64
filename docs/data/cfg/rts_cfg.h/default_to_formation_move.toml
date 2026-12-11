@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "DEFAULT_TO_FORMATION_MOVE"
+status = "yes"
+note = "Formation rules."

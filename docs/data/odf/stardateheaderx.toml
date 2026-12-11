@@ -1,0 +1,6 @@
+key = "stardateHeaderX"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Build tab: X position of the stardate header button"

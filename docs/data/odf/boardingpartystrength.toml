@@ -1,0 +1,9 @@
+key = "boardingPartyStrength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on crew strength in boarding actions"
+
+[support]
+status = "yes"

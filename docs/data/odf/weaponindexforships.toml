@@ -1,0 +1,10 @@
+key = "weaponIndexForShips"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Gives a mining cursor on enemy craft and selects the weapon used against them"
+
+[support]
+status = "partial"
+note = "Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I is not compared yet and ignores it."

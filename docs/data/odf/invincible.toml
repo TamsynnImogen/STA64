@@ -1,0 +1,6 @@
+key = "invincible"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Can be fired at but takes no damage"

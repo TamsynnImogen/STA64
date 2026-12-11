@@ -1,0 +1,10 @@
+key = "damageHullModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Modifies damage that kills crew inside the nebula"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

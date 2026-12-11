@@ -1,0 +1,9 @@
+key = "recycleDilithiumFraction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of dilithium refunded on decommission when the craft defines no recycle costs"
+
+[support]
+status = "yes"

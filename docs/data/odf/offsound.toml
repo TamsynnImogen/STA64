@@ -1,0 +1,6 @@
+key = "offSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound file (with extension) played when the weapon stops after firing"

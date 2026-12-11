@@ -1,0 +1,6 @@
+key = "muzzleFlashSize"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Particle size of the muzzle flash in scene units, default 8"

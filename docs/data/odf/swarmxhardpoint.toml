@@ -1,0 +1,6 @@
+key = "swarmXHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Hardpoints members launch from and return to"

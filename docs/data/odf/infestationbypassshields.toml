@@ -1,0 +1,6 @@
+key = "infestationBypassShields"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Hatch damage ignores shields (default 1)"

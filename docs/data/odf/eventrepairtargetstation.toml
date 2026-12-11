@@ -1,0 +1,12 @@
+key = "eventRepairTargetStation"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event when a repair ship is told to repair a station"
+
+[support]
+status = "parsed"
+note = "Read as a voice topic; no repair-ship order says it yet."
+ignored = ["A1"]
+verified = { A1 = "exe" }

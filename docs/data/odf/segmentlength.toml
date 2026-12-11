@@ -1,0 +1,6 @@
+key = "segmentLength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Length of each visual segment of the shot"

@@ -1,0 +1,9 @@
+key = "Version"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Mod version shown on the main and options screens"
+
+[support]
+status = "yes"

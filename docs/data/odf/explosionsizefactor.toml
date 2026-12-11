@@ -1,0 +1,6 @@
+key = "explosionSizeFactor"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Scales radius to give the impact explosion size"

@@ -1,0 +1,6 @@
+key = "directionalShieldValueCriticalColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB 0..1 for the critical value label colour"

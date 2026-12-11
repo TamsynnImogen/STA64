@@ -1,0 +1,11 @@
+key = "eventTransport"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on transport order"
+
+[support]
+status = "yes"
+note = "Unit voice on a transport order, ships only."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+key = "saveBmp"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap of the Save button, normal state"

@@ -1,0 +1,9 @@
+key = "orbitRange"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Height above the planet centre at which the colony ship orbits while using the pod"
+
+[support]
+status = "yes"

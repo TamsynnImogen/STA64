@@ -1,0 +1,9 @@
+key = "fireArcPitch"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extension arc centre offset in pitch, degrees"
+
+[support]
+status = "yes"

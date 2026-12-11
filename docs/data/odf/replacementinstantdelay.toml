@@ -1,0 +1,9 @@
+key = "replacementInstantDelay"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Delay before instant replacements take effect (overridden by shotDelay)"
+
+[support]
+status = "yes"

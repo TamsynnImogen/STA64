@@ -1,0 +1,9 @@
+key = "infoSingleShuttleCraftTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h of the selected-panel shuttle craft row"
+
+[support]
+status = "yes"

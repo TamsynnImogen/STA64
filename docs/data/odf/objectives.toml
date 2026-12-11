@@ -1,0 +1,6 @@
+key = "objectives"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Mission objectives text with \\n line breaks"

@@ -18,7 +18,7 @@
 //! nebulae, ...) stays with [`crate::legacy`] until the map loader (CON-07).
 //!
 //! Only what Milestone 3 needs is typed. The other keys of each class are in
-//! `docs/data/odf_keys.csv` (its `sta64` column says which are read) and stay
+//! `docs/data/odf/`, one file per key (its `[support]` status says which are read), and stay
 //! reachable through [`crate::UnitDef::raw`] and [`crate::WeaponDef::raw`].
 
 use std::collections::{BTreeMap, BTreeSet};

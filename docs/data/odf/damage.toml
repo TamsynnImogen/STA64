@@ -1,0 +1,9 @@
+key = "damage"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Damage dealt to objects within range inside the nebula"
+
+[support]
+status = "yes"

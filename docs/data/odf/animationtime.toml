@@ -1,0 +1,9 @@
+key = "animationTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Time the wormhole takes to open fully"
+
+[support]
+status = "yes"

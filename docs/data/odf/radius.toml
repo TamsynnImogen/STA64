@@ -1,0 +1,10 @@
+key = "radius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Radius; on a self-destruct weapon the blast radius (no effect on the utritium ball)"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

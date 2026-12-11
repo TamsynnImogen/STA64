@@ -1,0 +1,9 @@
+key = "boardingSize"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Crew sent per boarding event, removed from the owner crew"
+
+[support]
+status = "yes"

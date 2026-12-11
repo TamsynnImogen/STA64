@@ -1,0 +1,6 @@
+key = "infoBuild<Element>Sprite"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Bar fill sprite for the tall panel"

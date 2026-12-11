@@ -1,0 +1,6 @@
+key = "campaignN.missionM.description"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Mission narrative text"

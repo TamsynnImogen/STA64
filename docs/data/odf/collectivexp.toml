@@ -1,0 +1,6 @@
+key = "collectiveXP"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Opts a faction into the pooled per-player XP system"

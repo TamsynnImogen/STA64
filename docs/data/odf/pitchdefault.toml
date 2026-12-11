@@ -1,0 +1,6 @@
+key = "pitchDefault"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: resting pitch in degrees when idle"

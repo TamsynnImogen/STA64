@@ -1,0 +1,6 @@
+key = "missLifeTime"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "How long a beam that missed keeps existing, measured from firing"

@@ -1,0 +1,11 @@
+key = "speedModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on the owner's impulse speed; not applied during combat"
+
+[support]
+status = "partial"
+note = "Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

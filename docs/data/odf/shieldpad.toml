@@ -1,0 +1,9 @@
+key = "shieldPad"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Padding altering collision area and shield bubble radius"
+
+[support]
+status = "yes"

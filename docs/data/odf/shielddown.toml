@@ -1,0 +1,6 @@
+key = "shieldDown"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Shield effect model when shields are depleted"

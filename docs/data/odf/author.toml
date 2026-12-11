@@ -1,0 +1,9 @@
+key = "Author"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Mod author shown in the mod options screen"
+
+[support]
+status = "yes"

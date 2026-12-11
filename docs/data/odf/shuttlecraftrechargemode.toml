@@ -1,0 +1,9 @@
+key = "shuttleCraftRechargeMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Shuttle craft recharge: 0 none, 1 automatic, 2 only near same-team resupply provider"
+
+[support]
+status = "yes"

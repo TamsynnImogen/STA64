@@ -1,0 +1,9 @@
+key = "shockwave"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "ODF of the shockwave spawned by this explosion"
+
+[support]
+status = "yes"

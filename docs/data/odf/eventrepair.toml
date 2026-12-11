@@ -1,0 +1,11 @@
+key = "eventRepair"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on repair order"
+
+[support]
+status = "yes"
+note = "Unit voice on a repair order when the team has a shipyard; else the fixed cannot-repair line."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

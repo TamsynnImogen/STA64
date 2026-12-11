@@ -1,0 +1,9 @@
+key = "mapIcon"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Minimap icon of constant size; hidden by fog until first explored"
+
+[support]
+status = "yes"

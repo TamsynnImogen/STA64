@@ -1,0 +1,9 @@
+key = "photonTorpedoCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Units of the photon torpedo store each projectile consumes (use only one cost per weapon)"
+
+[support]
+status = "yes"

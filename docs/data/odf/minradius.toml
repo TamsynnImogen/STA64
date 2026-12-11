@@ -1,0 +1,9 @@
+key = "minRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Inner distance from the singularity within which the emerged vessel searches for targets"
+
+[support]
+status = "yes"

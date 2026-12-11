@@ -1,0 +1,10 @@
+key = "specialEnergyCost"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Special-weapon energy consumed per use"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+key = "addBiomatterThreshold"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Cap on the biomatter obtainable via addBiomatter; 0 ignores the cap"

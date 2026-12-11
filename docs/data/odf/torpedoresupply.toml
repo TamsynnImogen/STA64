@@ -1,0 +1,9 @@
+key = "torpedoResupply"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Enables or disables a craft as an ammunition resupply provider"
+
+[support]
+status = "yes"

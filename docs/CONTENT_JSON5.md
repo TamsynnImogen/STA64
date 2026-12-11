@@ -41,8 +41,8 @@ when no install is present: the units and weapons of `sta_content::fake::db()`.
 ```
 
 - `odf` maps an ODF name to an object of ODF keys. Keys are written exactly as
-  in the ODF (`docs/data/odf_keys.csv` lists them; the `sta64` column says
-  which the loader reads) and values keep the ODF's units: seconds for
+  in the ODF (`docs/data/odf/` has one file per key; its `[support]` status
+  says whether the loader reads it) and values keep the ODF's units: seconds for
   `shotDelay`, `lifespan`, `buildTime`; per second for `shieldRate`; radians
   for `fireArc`.
 - Value rendering: number as written, string quoted, `true`/`false` as `1`/`0`,

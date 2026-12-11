@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "ANCHOR_PURSUIT_POINT_ANGLE"
+status = "yes"
+note = "Anchor pursuit rule."

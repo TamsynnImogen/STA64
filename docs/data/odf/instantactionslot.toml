@@ -1,0 +1,9 @@
+key = "instantActionSlot"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Position of the faction in game-setup lists; negative hides it"
+
+[support]
+status = "yes"

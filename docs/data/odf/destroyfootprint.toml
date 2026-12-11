@@ -1,0 +1,12 @@
+key = "destroyFootprint"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Stations only: whether footprint is cleared on destruction"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks: only its presence counts, its value is never read. Present: the footprint is kept on destruction unless createFootprint = 1."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

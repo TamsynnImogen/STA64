@@ -1,0 +1,9 @@
+key = "addLatinum"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Latinum (tritanium) granted on use (with optional threshold cap)"
+
+[support]
+status = "yes"

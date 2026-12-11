@@ -1,0 +1,6 @@
+key = "battleTitleHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Battles tab: title column header area"

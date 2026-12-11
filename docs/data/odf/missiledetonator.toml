@@ -1,0 +1,12 @@
+key = "missileDetonator"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Weapon used for a self-destructing missile-like attack; changes attack behaviour to close in"
+
+[support]
+status = "partial"
+note = "An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there."
+ignored = ["A1"]
+verified = { A1 = "exe" }

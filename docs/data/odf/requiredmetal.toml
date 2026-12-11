@@ -1,0 +1,6 @@
+key = "requiredMetal"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Metal that must be available; checked, not spent"

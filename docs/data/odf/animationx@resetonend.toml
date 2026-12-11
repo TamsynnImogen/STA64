@@ -1,0 +1,6 @@
+key = "animationX#resetonend"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether the animation resets when it ends, slot X"

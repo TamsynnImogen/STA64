@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgINTRO_MOVIE_NAME"
+status = "yes"
+note = "Intro movie name."

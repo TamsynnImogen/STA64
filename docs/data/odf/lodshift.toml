@@ -1,0 +1,6 @@
+key = "lodShift"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Undocumented level-of-detail shift value"

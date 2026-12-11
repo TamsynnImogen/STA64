@@ -1,0 +1,6 @@
+key = "swarmXSeparation"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extra spacing kept between members of one definition"

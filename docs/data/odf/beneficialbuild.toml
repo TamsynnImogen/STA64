@@ -1,0 +1,6 @@
+key = "beneficialBuild"
+
+[manual]
+engine = "FO"
+kind = "bool;pair-array"
+purpose = "Objects near which the build placement indicator turns blue (visual only)"

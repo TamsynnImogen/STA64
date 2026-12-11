@@ -1,0 +1,9 @@
+key = "buildItem#Provided"
+
+[manual]
+engine = "FO"
+kind = "int;indexed"
+purpose = "Whether buildItem# must be researched or is attached at completion (for player, AI or both)"
+
+[support]
+status = "yes"

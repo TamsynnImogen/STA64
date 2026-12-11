@@ -1,0 +1,6 @@
+key = "SafeMode"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Withholds riskier executable and officer-quarter hooks of the A1 compatibility module"

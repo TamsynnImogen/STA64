@@ -1,0 +1,6 @@
+key = "label"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Overrides editor name; used to refer to hero ships from scripts"

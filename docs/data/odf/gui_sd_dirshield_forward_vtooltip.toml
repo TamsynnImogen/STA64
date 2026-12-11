@@ -1,0 +1,6 @@
+key = "GUI_SD_DIRSHIELD_FORWARD_VTOOLTIP"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Verbose tooltip for the forward shield facing"

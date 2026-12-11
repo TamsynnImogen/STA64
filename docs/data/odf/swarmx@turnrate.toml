@@ -1,0 +1,6 @@
+key = "swarmX#TurnRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Direction blend rate per second, default 2"

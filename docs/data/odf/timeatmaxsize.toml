@@ -1,0 +1,12 @@
+key = "timeAtMaxSize"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds held at maximum size"
+
+[support]
+status = "partial"
+note = "Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

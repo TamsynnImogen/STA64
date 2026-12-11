@@ -1,0 +1,9 @@
+key = "damagedScan"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Sensor radius when the sensor subsystem is destroyed"
+
+[support]
+status = "yes"

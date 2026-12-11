@@ -1,0 +1,9 @@
+key = "maxOfficerMultiplier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier on the player's officer capacity"
+
+[support]
+status = "yes"

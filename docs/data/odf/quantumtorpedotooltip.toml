@@ -1,0 +1,9 @@
+key = "quantumTorpedoTooltip"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom tooltip text for the quantum torpedo row"
+
+[support]
+status = "yes"

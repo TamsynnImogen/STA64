@@ -1,0 +1,9 @@
+key = "concurrentChilds"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Maximum number of units this weapon may have alive at once"
+
+[support]
+status = "yes"

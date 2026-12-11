@@ -1,0 +1,6 @@
+key = "<prefix>ScorchXOffset"
+
+[manual]
+engine = "EXT"
+kind = "vector"
+purpose = "Local XYZ offset of damage decal"

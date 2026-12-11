@@ -1,0 +1,6 @@
+key = "swarmX#HostClearance"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extra gap between host and swarmer surfaces"

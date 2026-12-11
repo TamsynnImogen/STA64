@@ -1,0 +1,10 @@
+key = "alwaysUseSpecialWeapons"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "AI special weapon use flag"
+
+[support]
+status = "yes"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

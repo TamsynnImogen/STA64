@@ -1,0 +1,11 @@
+key = "avoidanceClass"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Avoidance priority class used in collision avoidance; max about 1000"
+
+[support]
+status = "parsed"
+note = "Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

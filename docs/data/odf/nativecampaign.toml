@@ -1,0 +1,6 @@
+key = "nativeCampaign"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Advanced: native campaign cell 0-3 borrowed temporarily for a custom mission"

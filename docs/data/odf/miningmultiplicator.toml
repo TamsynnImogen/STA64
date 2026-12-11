@@ -1,0 +1,6 @@
+key = "miningMultiplicator"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scales the resource mining rate for the mining beam"

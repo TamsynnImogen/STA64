@@ -1,0 +1,6 @@
+key = "emissiveXSensors"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Indexed emissive map for sensors"

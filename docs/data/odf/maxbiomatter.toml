@@ -1,0 +1,9 @@
+key = "maxBiomatter"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Biomatter/supply carrying capacity"
+
+[support]
+status = "yes"

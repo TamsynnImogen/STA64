@@ -1,0 +1,9 @@
+key = "multiReqClass#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Unit classes needed for multi-unit weapons, listed in index order"
+
+[support]
+status = "yes"

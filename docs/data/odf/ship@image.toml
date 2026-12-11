@@ -1,0 +1,6 @@
+key = "ship#Image"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Ships tab: area of the first ship's image (N=1)"

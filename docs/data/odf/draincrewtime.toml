@@ -1,0 +1,9 @@
+key = "drainCrewTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds over which the target crew is drained"
+
+[support]
+status = "yes"

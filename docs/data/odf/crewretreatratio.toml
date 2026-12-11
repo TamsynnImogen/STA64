@@ -1,0 +1,10 @@
+key = "crewRetreatRatio"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Remaining crew fraction at which ships retreat"
+
+[support]
+status = "parsed"
+note = "Read into the race's boarding rules; nothing uses it yet."

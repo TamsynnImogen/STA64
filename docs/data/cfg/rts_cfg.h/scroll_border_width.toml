@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SCROLL_BORDER_WIDTH"
+status = "yes"
+note = "Edge scrolling border."

@@ -1,0 +1,6 @@
+key = "isToggledOn"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Visual only: makes the special button look toggled on"

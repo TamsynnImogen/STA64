@@ -1,0 +1,9 @@
+key = "forwardShieldStrength"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum shield capacity of the forward facing (0 or omitted = automatic share)"
+
+[support]
+status = "yes"

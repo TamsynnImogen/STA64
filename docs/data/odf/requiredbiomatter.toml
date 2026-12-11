@@ -1,0 +1,6 @@
+key = "requiredBiomatter"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Biomatter (supply) that must be available; checked, not spent"

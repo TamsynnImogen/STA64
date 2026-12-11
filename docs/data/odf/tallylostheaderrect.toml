@@ -1,0 +1,6 @@
+key = "tallyLostHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: lost column header area"

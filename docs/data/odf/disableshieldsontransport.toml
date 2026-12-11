@@ -1,0 +1,9 @@
+key = "disableShieldsOnTransport"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether shields drop while transporters are in use"
+
+[support]
+status = "yes"

@@ -1,0 +1,11 @@
+key = "loadbarPositionY"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Loading screen: vertical screen position of the loading bar (no description given)"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

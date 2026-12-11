@@ -1,0 +1,9 @@
+key = "drainCrewRate"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Crew drained per second while the drain-time effect lasts; negative adds crew"
+
+[support]
+status = "yes"

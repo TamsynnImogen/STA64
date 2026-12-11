@@ -1,0 +1,9 @@
+key = "is_starbase"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Creates a footprint buffer after construction and a placement ghost"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "replacementInstantDerelict"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement fires automatically when the craft becomes team 0 (derelict); no costs"
+
+[support]
+status = "yes"

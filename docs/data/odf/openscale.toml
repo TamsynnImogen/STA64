@@ -1,0 +1,9 @@
+key = "openScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Size multiplier when fully open"
+
+[support]
+status = "yes"

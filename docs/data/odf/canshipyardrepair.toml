@@ -1,0 +1,9 @@
+key = "canShipyardRepair"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Whether a shipyard can repair the craft"
+
+[support]
+status = "yes"

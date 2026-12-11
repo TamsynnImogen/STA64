@@ -1,0 +1,6 @@
+key = "giveToOtherRaceMetalRatio"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Fraction of metal the receiver gets when given by this faction"

@@ -1,0 +1,6 @@
+key = "creditsCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cost in the added credits pool; default 0"

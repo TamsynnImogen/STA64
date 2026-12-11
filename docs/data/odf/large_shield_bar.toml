@@ -1,0 +1,6 @@
+key = "large_shield_bar"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Sprite required for ammunition capacity bar mode"

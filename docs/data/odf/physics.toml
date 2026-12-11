@@ -1,0 +1,11 @@
+key = "physics"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Flight control class of a physics file: smooth, borg or hover"
+
+[support]
+status = "partial"
+note = "Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

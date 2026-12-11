@@ -1,0 +1,6 @@
+key = "capTooltipOver"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Tooltip shown when the cap is exceeded"

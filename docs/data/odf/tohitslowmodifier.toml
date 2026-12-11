@@ -1,0 +1,6 @@
+key = "tohitslowmodifier"
+
+[support]
+status = "parsed"
+note = "Read; hit rolls use only the impulse and stop modifiers."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

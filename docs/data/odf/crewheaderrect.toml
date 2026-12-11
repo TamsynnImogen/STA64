@@ -1,0 +1,6 @@
+key = "crewHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: crew column header area"

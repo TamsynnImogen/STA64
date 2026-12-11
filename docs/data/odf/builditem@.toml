@@ -1,0 +1,9 @@
+key = "buildItem#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Second-level map editor menu entries pointing to child config files"
+
+[support]
+status = "yes"

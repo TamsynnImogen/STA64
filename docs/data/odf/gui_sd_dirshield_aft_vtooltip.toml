@@ -1,0 +1,6 @@
+key = "GUI_SD_DIRSHIELD_AFT_VTOOLTIP"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Verbose tooltip for the aft shield facing"

@@ -1,0 +1,5 @@
+key = "dest"
+
+[support]
+status = "yes"
+note = "Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once."

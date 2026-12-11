@@ -1,0 +1,9 @@
+key = "blastRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Base radius of the explosion"
+
+[support]
+status = "yes"

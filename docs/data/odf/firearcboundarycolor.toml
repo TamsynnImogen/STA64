@@ -1,0 +1,9 @@
+key = "fireArcBoundaryColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Colour of fire-arc preview boundary"
+
+[support]
+status = "yes"

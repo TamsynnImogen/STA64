@@ -1,0 +1,6 @@
+key = "moduleXButtonTooltip"
+
+[manual]
+engine = "EXT?"
+kind = "string"
+purpose = "Tooltip key to which missing requirements are appended"

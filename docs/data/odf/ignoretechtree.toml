@@ -1,0 +1,9 @@
+key = "ignoreTechtree"
+
+[manual]
+engine = "FO4"
+kind = "bool"
+purpose = "Replacement ignores tech tree requirements"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "noxterInfestation"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Marks a special weapon as an infestation weapon"

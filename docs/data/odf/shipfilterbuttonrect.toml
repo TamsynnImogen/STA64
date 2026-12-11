@@ -1,0 +1,6 @@
+key = "shipFilterButtonRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Ships tab: position and size of the first filter button"

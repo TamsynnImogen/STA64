@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "OVERVIEW_MIN_HEIGHT"
+status = "yes"
+note = "Lowest zoom-in height."

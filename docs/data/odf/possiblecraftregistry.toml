@@ -1,0 +1,9 @@
+key = "possibleCraftRegistry"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Registry strings aligned with possibleCraftNames"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "SCROLL_DOWN_BUTTON_NORMAL"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Scrollbar down arrow bitmap, normal"

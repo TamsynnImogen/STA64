@@ -1,0 +1,6 @@
+key = "lifeSupportMeshX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Numbered SOD node (1-64) hidden when life support is destroyed"

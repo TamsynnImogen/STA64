@@ -1,0 +1,6 @@
+key = "infestationLarva"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Craft ODF released on hatching"

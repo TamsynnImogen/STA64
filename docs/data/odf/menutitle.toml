@@ -1,0 +1,9 @@
+key = "menuTitle"
+
+[manual]
+engine = "A2;EXT"
+kind = "string"
+purpose = "In-game title of a map editor menu (child config files)"
+
+[support]
+status = "yes"

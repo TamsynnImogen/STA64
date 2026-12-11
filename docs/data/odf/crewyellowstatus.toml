@@ -1,0 +1,11 @@
+key = "crewYellowStatus"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Crew fraction at which an object enters yellow status"
+
+[support]
+status = "yes"
+note = "Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it."
+verified = { Roots = "exe" }

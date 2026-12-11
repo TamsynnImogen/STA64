@@ -1,0 +1,9 @@
+key = "selfDestruct"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Explosion ODF used on self-destruction (observed to matter for freighters and mine arrays)"
+
+[support]
+status = "yes"

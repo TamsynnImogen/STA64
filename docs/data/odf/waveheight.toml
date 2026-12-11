@@ -1,0 +1,6 @@
+key = "waveHeight"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Height of the shockwave"

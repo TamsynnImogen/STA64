@@ -1,0 +1,9 @@
+key = "wormhole"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Wormhole object ODF placed on the shipyard through which finished builds emerge"
+
+[support]
+status = "yes"

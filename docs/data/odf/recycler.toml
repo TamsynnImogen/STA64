@@ -1,0 +1,12 @@
+key = "RECYCLER"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows shipyard Recycle resource conversion commands"
+
+[support]
+status = "partial"
+note = "Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

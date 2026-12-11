@@ -1,0 +1,6 @@
+key = "infestationLarvaCount"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Number of larvae released (0..64, default 1)"

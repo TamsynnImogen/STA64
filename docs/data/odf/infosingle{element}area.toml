@@ -1,0 +1,6 @@
+key = "infoSingle<Element>Area"
+
+[manual]
+engine = "EXT"
+kind = "list;int;x y w h"
+purpose = "Rectangle of a named identity/ammo/shield/XP element in the medium info panel; zero size hides it"

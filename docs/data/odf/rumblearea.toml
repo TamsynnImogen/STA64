@@ -1,0 +1,6 @@
+key = "rumbleArea"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Radius around the exploded object within which the shake is felt"

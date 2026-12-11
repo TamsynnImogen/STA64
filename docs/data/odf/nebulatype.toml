@@ -1,0 +1,6 @@
+key = "nebulaType"
+
+[manual]
+engine = "A2"
+kind = "enum;int"
+purpose = "Nebula kind used for pathing and AI avoidance and for danger events"

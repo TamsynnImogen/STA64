@@ -1,0 +1,6 @@
+key = "timeBetweenSystems"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Delay between the owner animation ending and the target hardpoint animation starting"

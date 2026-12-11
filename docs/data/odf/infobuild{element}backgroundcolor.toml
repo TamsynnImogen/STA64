@@ -1,0 +1,6 @@
+key = "infoBuild<Element>BackgroundColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Empty bar track tint for the tall panel"

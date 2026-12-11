@@ -1,0 +1,9 @@
+key = "disableCrew"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Disables life support of units inside, causing crew loss"
+
+[support]
+status = "yes"

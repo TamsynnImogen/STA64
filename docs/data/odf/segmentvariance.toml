@@ -1,0 +1,6 @@
+key = "segmentVariance"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Vibration rate and allowed offset of segments across their length"

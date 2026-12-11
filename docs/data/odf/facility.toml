@@ -1,0 +1,12 @@
+key = "FACILITY"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Recrew command (needs HAS_CREW)"
+
+[support]
+status = "yes"
+note = "Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

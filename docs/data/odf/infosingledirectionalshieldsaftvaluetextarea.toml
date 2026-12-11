@@ -1,0 +1,6 @@
+key = "infoSingleDirectionalShieldsAftValueTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h of the aft value label"

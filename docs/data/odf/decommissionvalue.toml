@@ -1,0 +1,5 @@
+key = "decommissionvalue"
+
+[support]
+status = "parsed"
+note = "Read into the unit's stats; no system uses it yet."

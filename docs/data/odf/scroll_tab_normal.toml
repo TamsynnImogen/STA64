@@ -1,0 +1,6 @@
+key = "SCROLL_TAB_NORMAL"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Scrollbar slider bitmap, normal"

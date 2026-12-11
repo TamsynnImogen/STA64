@@ -1,0 +1,9 @@
+key = "objectName"
+
+[manual]
+engine = "A2"
+kind = "string;odf-name"
+purpose = "GameObject spawned by the shot (a wormhole the owner then enters)"
+
+[support]
+status = "yes"

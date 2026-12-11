@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "OVERVIEW_PARABOLA_FOCUS"
+status = "partial"
+note = "Read for the start camera; the zoom curve is not the original parabola."

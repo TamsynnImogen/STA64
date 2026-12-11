@@ -1,0 +1,6 @@
+key = "SCROLL_TAB_DOWN"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Scrollbar slider bitmap, pressed"

@@ -1,0 +1,6 @@
+key = "textureX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Identifies diffuse texture of material X for indexed emissive mode"

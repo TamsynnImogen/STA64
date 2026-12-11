@@ -1,0 +1,9 @@
+key = "workerBeeName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Worker bee object name"
+
+[support]
+status = "yes"

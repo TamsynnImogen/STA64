@@ -1,0 +1,9 @@
+key = "replacement#Condition"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Faction, class or label a vessel must match for group # to apply"
+
+[support]
+status = "yes"

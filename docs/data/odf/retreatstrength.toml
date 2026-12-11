@@ -1,0 +1,6 @@
+key = "retreatStrength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Remaining shield (or hull) fraction at which ships retreat"

@@ -1,0 +1,9 @@
+key = "spriteDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds per sprite animation cycle, repeated while the ordnance lives"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "physicsFile"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Physics ODF governing movement, repulsion and collision"
+
+[support]
+status = "yes"

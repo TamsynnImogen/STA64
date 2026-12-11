@@ -1,0 +1,6 @@
+key = "dsb"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Interface sprite for the back curved shield ring segment (texture shield_back)"

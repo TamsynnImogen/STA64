@@ -1,0 +1,9 @@
+key = "preferredSelect"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Craft with this set are preferred in box selection"
+
+[support]
+status = "yes"

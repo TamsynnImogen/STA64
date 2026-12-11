@@ -1,0 +1,9 @@
+key = "saneCrewLossMethod"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Reduces crew loss from ordnance crew modifiers"
+
+[support]
+status = "yes"

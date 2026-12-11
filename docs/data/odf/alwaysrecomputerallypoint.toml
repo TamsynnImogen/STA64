@@ -1,0 +1,6 @@
+key = "alwaysRecomputeRallyPoint"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Rally point is recomputed relative to the shipyard's current position, tracking its movement"

@@ -1,0 +1,9 @@
+key = "replacement#Class#Position"
+
+[manual]
+engine = "FO"
+kind = "vector"
+purpose = "Offset x,y,z of the replacement relative to the original"
+
+[support]
+status = "yes"

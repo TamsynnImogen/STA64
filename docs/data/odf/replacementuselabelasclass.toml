@@ -1,0 +1,6 @@
+key = "replacementUseLabelAsClass"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Treat the replacement label as a class name; meant for map object replacement only"

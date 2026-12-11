@@ -1,0 +1,9 @@
+key = "percentage"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of the target current crew that is killed"
+
+[support]
+status = "yes"

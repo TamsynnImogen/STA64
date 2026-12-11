@@ -1,0 +1,6 @@
+key = "interPlayerHeight"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Vertical gap value between player buttons (sample only)"

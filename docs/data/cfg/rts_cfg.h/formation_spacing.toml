@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "FORMATION_SPACING"
+status = "yes"
+note = "Formation rules."

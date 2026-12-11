@@ -1,0 +1,6 @@
+key = "fleetcapclassXX"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Craft class counted against the veteran rank fleet cap"

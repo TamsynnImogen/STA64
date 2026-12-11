@@ -1,0 +1,11 @@
+key = "explosionDuration"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Seconds the sprite explosion lasts"
+
+[support]
+status = "no"
+note = "Has effect in Fleet Operations (beam impact effect duration). Not read yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

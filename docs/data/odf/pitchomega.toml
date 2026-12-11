@@ -1,0 +1,6 @@
+key = "pitchOmega"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: maximum pitch rate, 1 = full circle per second"

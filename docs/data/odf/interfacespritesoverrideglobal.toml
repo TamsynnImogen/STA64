@@ -1,0 +1,9 @@
+key = "interfaceSpritesOverrideGlobal"
+
+[manual]
+kind = "int"
+purpose = "STA64 extension: 1 lets the race's sprite table win over the global GUI sprite file (default 0)"
+
+[support]
+status = "yes"
+note = "STA64 extension, not read by the original engines: 1 = this race's interfaceSprites table wins over the global GUI sprite file"

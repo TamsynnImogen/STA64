@@ -1,0 +1,6 @@
+key = "infoBuild<Element>LowColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Low-level tint for the tall panel"

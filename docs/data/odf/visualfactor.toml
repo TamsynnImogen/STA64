@@ -1,0 +1,6 @@
+key = "visualFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Visual-only scale of the effect model"

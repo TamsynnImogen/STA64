@@ -1,0 +1,6 @@
+key = "swarmXInteractionTime"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Seconds a member lingers at an interaction point"

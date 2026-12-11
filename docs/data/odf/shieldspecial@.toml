@@ -1,0 +1,6 @@
+key = "ShieldSpecial1"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Shield effect model for reflect-weapon effect"

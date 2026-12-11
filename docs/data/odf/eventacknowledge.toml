@@ -1,0 +1,10 @@
+key = "eventAcknowledge"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event on autonomy change or special-weapon order"
+
+[support]
+status = "yes"
+note = "Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders)."

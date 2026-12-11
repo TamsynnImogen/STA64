@@ -1,0 +1,6 @@
+key = "blue_glow_range"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Random variance of the blue glow"

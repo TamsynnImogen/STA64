@@ -1,0 +1,6 @@
+key = "addCrewThreshold"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Cap on crew obtainable through addCrew; zero disables the cap"

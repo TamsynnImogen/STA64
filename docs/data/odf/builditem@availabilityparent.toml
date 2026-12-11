@@ -1,0 +1,6 @@
+key = "buildItem#AvailabilityParent"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Overrides availability by checking another build button's state"

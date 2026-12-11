@@ -1,0 +1,6 @@
+key = "lotsTritanium"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting tritanium in lots-of-resources mode"

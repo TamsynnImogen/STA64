@@ -1,0 +1,6 @@
+key = "A2FO_BUMP_SUFFIX"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Naming suffix for auto-discovered bump maps"

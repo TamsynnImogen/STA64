@@ -1,0 +1,6 @@
+key = "animationX#end"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "End frame/time of the SOD animation clip for slot X"

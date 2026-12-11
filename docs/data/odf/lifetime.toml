@@ -1,0 +1,12 @@
+key = "lifetime"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Wormhole gate duration in Armada I; no effect in Armada II and FO"
+
+[support]
+status = "partial"
+note = "Until #1709 STA64 closed the wormhole gate after this time in every profile. Armada II and Fleet Operations never test it, so there the gate stays open until it is switched off or drainRate empties the special energy. Armada I keeps the timed gate."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

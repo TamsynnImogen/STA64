@@ -1,0 +1,6 @@
+key = "SHOWMETHEMONEY_SUPPLIES"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cheat grant amount of supplies"

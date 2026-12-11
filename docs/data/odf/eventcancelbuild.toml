@@ -1,0 +1,12 @@
+key = "eventCancelBuild"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event when construction is halted"
+
+[support]
+status = "no"
+note = "Read by the engines but never played in Armada I or II. Fleet Operations is not settled."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

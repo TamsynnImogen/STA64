@@ -1,0 +1,6 @@
+key = "ship#Data"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Ships tab: area of the first ship's text entry (N=1)"

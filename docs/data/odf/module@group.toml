@@ -1,0 +1,9 @@
+key = "module#Group"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Row the module belongs to; only one per row can be chosen"
+
+[support]
+status = "yes"

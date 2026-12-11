@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SHIELD_DAMAGE_PROTECTION"
+status = "yes"
+note = "Shield damage protection rule."

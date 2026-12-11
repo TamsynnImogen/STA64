@@ -1,0 +1,6 @@
+key = "resupplyWeaponIconColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Selected-panel icon colour of an active resupply weapon (default green)"

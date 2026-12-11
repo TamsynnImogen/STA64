@@ -1,0 +1,9 @@
+key = "freighterName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Object spawned alongside the station that auto-mines the nearest resource"
+
+[support]
+status = "yes"

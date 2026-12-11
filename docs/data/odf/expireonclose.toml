@@ -1,0 +1,12 @@
+key = "expireOnClose"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Wormhole closes permanently the first time it closes"
+
+[support]
+status = "yes"
+note = "Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

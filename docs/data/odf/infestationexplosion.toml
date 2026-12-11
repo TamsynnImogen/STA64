@@ -1,0 +1,6 @@
+key = "infestationExplosion"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Optional explosion ODF or project id on hatching"

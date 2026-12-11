@@ -1,0 +1,6 @@
+key = "swarmXReturnToHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Allow occasional returns to the launch hardpoint"

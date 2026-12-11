@@ -1,0 +1,6 @@
+key = "background"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Image path shown behind the selector for that campaign"

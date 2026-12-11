@@ -1,0 +1,9 @@
+key = "timeBetween"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds between successive wave explosions"
+
+[support]
+status = "yes"

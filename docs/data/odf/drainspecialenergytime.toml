@@ -1,0 +1,9 @@
+key = "drainSpecialEnergyTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds over which the target special energy is drained"
+
+[support]
+status = "yes"

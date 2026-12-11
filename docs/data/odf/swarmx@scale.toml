@@ -1,0 +1,6 @@
+key = "swarmX#Scale"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Uniform model scale, default 1.0"

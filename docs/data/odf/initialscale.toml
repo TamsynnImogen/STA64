@@ -1,0 +1,6 @@
+key = "initialScale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Starting size of the effect model; sets initial effect radius"

@@ -1,0 +1,9 @@
+key = "lotsSupply"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting supply in lots mode"
+
+[support]
+status = "yes"

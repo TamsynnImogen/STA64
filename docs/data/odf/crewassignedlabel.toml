@@ -1,0 +1,6 @@
+key = "crewAssignedLabel"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Label area for a debriefing statistic row"

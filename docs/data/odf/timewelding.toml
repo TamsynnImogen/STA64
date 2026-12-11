@@ -1,0 +1,9 @@
+key = "timeWelding"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds bees spend at each weld point"
+
+[support]
+status = "yes"

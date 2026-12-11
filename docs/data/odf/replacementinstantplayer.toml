@@ -1,0 +1,9 @@
+key = "replacementInstantPlayer"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement fires automatically when a human player takes ownership; no costs"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "numberOfRaces"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Total number of factions available in game setup"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "playerButtonRect1"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Position and size of the first player's button"

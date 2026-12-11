@@ -1,0 +1,12 @@
+key = "HAS_CREW"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows Recrew and permits transporting onto it"
+
+[support]
+status = "yes"
+note = "Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

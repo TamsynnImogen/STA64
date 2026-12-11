@@ -1,0 +1,6 @@
+key = "requiredLatinum"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Latinum (tritanium) that must be available; checked, not spent"

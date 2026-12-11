@@ -1,0 +1,6 @@
+key = "swarmXCount"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Number of visual swarm members, default 1"

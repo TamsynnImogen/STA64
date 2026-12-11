@@ -1,0 +1,6 @@
+key = "stardateHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: stardate column header area"

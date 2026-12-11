@@ -1,0 +1,6 @@
+key = "SCROLL_TAB_HEIGHT"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Scrollbar slider height in pixels"

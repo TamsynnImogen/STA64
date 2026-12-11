@@ -1,0 +1,6 @@
+key = "disbandTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds allowed to gather before fusion is cancelled"

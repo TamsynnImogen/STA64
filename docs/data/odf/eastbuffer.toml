@@ -1,0 +1,9 @@
+key = "eastBuffer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Per-direction adjustment of the footprint buffer on the east side"
+
+[support]
+status = "yes"

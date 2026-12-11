@@ -1,0 +1,10 @@
+key = "maxReverseSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: reverse speed as fraction of combat speed"
+
+[support]
+status = "yes"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -1,0 +1,6 @@
+key = "logoDecalXSuffix"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Split-art suffix inserted in logo filename"

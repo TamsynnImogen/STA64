@@ -1,0 +1,9 @@
+key = "special"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Marks the weapon as a player-triggered special weapon with a button"
+
+[support]
+status = "yes"

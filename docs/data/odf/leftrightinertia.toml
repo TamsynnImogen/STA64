@@ -1,0 +1,9 @@
+key = "leftRightInertia"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: inertia of sideways motion causing skid"
+
+[support]
+status = "yes"

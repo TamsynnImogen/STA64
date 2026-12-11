@@ -1,0 +1,6 @@
+key = "tally#Data"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: area of the first data row (N=1)"

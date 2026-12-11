@@ -1,0 +1,9 @@
+key = "fleetCapFile"
+
+[manual]
+engine = "FO?"
+kind = "string"
+purpose = "Fleet cap file applied to replacement"
+
+[support]
+status = "yes"

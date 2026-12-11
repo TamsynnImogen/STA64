@@ -1,0 +1,11 @@
+key = "tooSlowToTurn"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Close-pursuit speed threshold compared with the craft's speed"
+
+[support]
+status = "yes"
+note = "Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

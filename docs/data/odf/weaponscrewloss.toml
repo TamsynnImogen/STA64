@@ -1,0 +1,9 @@
+key = "weaponsCrewLoss"
+
+[manual]
+engine = "A2?"
+kind = "float"
+purpose = "Crew lost when weapons are destroyed (template spells weaponscrewloss)"
+
+[support]
+status = "yes"

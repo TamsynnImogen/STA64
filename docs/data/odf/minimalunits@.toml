@@ -1,0 +1,9 @@
+key = "minimalUnits#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Objects a player starts with in skirmish/multiplayer for this faction (minimal-units mode); list begins at 1"
+
+[support]
+status = "yes"

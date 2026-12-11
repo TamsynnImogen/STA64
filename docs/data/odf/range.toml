@@ -1,0 +1,9 @@
+key = "range"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum firing range in map units; needed for self-targeting weapons"
+
+[support]
+status = "yes"

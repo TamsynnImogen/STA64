@@ -1,0 +1,6 @@
+key = "ownerSystemDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the firing hardpoint plays its effect animation after the hit"

@@ -1,0 +1,9 @@
+key = "canDamageShields"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Set false so shields stop this weapon completely (no pass-through)"
+
+[support]
+status = "yes"

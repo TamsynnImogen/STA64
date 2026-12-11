@@ -1,0 +1,6 @@
+key = "turnToFire"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Whether the craft turns to face enemies when idle or attacking"

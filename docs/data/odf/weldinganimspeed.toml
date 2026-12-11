@@ -1,0 +1,10 @@
+key = "weldingAnimSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed of the build spark flash animation"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

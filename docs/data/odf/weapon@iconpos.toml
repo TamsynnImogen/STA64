@@ -1,0 +1,12 @@
+key = "weapon#iconpos"
+
+[manual]
+engine = "FO"
+kind = "vector"
+purpose = "X Y position (0-100) of weapon icon on the wireframe; Fleet Operations hooks, one per weapon key, no fixed cap"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks only (Roots included): weapon pictures on the selected panel. No reader in stock Armada II or Armada I."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

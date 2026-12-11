@@ -1,0 +1,6 @@
+key = "shuttleCraftLowColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the shuttle craft row at low level"

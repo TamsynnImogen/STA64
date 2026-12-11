@@ -1,0 +1,6 @@
+key = "planetsColonizedData"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Value area for a debriefing statistic row"

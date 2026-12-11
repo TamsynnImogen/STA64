@@ -1,0 +1,9 @@
+key = "specialValue"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Class-specific ordnance parameter, usually an effect duration in seconds"
+
+[support]
+status = "yes"

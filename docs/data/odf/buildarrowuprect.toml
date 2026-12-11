@@ -1,0 +1,6 @@
+key = "buildArrowUpRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab scrollbar: up arrow area"

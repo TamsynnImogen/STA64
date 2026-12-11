@@ -1,0 +1,6 @@
+key = "muzzleFlashDuration"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Lifetime of the muzzle flash in seconds, default 0.12"

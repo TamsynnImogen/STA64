@@ -1,0 +1,6 @@
+key = "campaignN.missionM.nativeCampaign"
+
+[manual]
+engine = "EXT"
+kind = "int;0-3"
+purpose = "Borrowed native campaign used when launching a custom mission"

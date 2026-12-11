@@ -1,0 +1,6 @@
+key = "playerButtonH"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Bitmap of the per-player button, pressed state"

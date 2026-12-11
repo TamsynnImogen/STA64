@@ -1,0 +1,12 @@
+key = "cStar.#.scale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scale of stars of type X in the foreground layer"
+
+[support]
+status = "partial"
+note = "As bstar.#.scale."
+ignored = ["A1"]
+verified = { A1 = "exe" }

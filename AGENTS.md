@@ -101,7 +101,8 @@ paths fall under an open freeze wait; ones elsewhere carry on.
 
 - PR title as the issue (`[SIM-04] Weapons and fire arcs`), body starting
   `Closes #NN`, then the *done when* evidence, files touched outside *owns*,
-  decisions the plan did not dictate, and new `TODO.md` check lines.
+  decisions the plan did not dictate, and the PR's new TODO lines (the same
+  lines as its `docs/todo/` file, below).
 - Open it as a draft until the *done when* check passes on your branch; mark
   it ready after that. The user merges; agents never merge their own PRs.
 - CI on a PR runs `core crates` on `ubuntu-latest` always, and `sta64` on
@@ -109,7 +110,9 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   `bench/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or the CI
   workflow. `core crates` runs the tests, clippy and the `sta-bench` report;
   `sta64` runs `cargo check --all-targets`, clippy, the sim-only bench smoke
-  and the release tests (a PR that only touches `docs/` runs no CI). Linux
+  and the release tests (a PR that only touches `docs/` runs only the Python
+  `docs check`, and the handbook build when it touches `docs/handbook/` or
+  `docs/data/`). Linux
   only is the default for a pull request, and is enough to merge. The full
   4-OS matrix (Linux x86-64 and ARM, macOS, Windows) runs on every
   non-docs-only push to `main`, one run at a time (later pushes collapse into
@@ -126,9 +129,24 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   changed locally before pushing (see "Builds"), whatever CI will run.
 - Rebase on `origin/main` before asking for review. Regenerate `Cargo.lock`
   (`cargo update -w`), never hand-merge it.
-- A PR that removes or changes existing behaviour (not a pure addition)
-  appends its rows to [docs/BEHAVIOUR_CHANGES.md](docs/BEHAVIOUR_CHANGES.md)
-  and carries the same table in its PR body.
+- A PR writes its records into files of its own, never into a file another
+  PR also appends to, so parallel PRs do not conflict. Each file is named
+  after the branch without `wp/`, any other `/` written `-`
+  (`wp/SIM-04-weapons` → `SIM-04-weapons.md`):
+  - A PR that removes or changes existing behaviour (not a pure addition)
+    adds `docs/behaviour-changes/<branch>.md`, starting
+    `# PR #<number>: <title>` (put the number in once the draft is open), and
+    carries the same table in its PR body. Format:
+    [docs/BEHAVIOUR_CHANGES.md](docs/BEHAVIOUR_CHANGES.md).
+  - Its `[?]` checks and follow-up `[ ]` lines go into `docs/todo/<branch>.md`
+    (format: [TODO.md](TODO.md)). Ticking or rewording an existing item edits
+    it where it is.
+  - ODF key grades and attribution are edited in that key's own file,
+    `docs/data/odf/<key>.toml`, config entries in `docs/data/cfg/`; the key
+    table and the progress counts are generated and never committed
+    ([docs/data/README.md](docs/data/README.md)).
+  - Before pushing, `python3 tools/odf_data.py check` and
+    `python3 tools/doc_fragments.py check` (CI runs both).
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
 
@@ -197,7 +215,7 @@ deterministic simulation rules, the modding rules.
 
 A decision that is easy to reverse needs no ADR. Try it, measure it, and back
 it out if it is wrong: a small PR that can be reverted on its own, the
-evidence in the PR body, open points as `TODO.md` lines. Fail fast; do not
+evidence in the PR body, open points as TODO lines (`docs/todo/`). Fail fast; do not
 wait for a decision record. An experiment is still ordinary work: claims,
 freezes, review, evidence grades, the content rules and every accepted ADR
 apply to it. It skips only the record, not the process.
@@ -237,7 +255,7 @@ stop; changing a decision is a PR to that file approved by Tammy and Cedric.
 - A change that affects what modders can do or how (file formats, keys, loading, the Lua API, HUD or menu config, ADR 0004 decisions) updates the matching page under `docs/handbook/src/content/docs/` in the same PR.
 - Pages list the code they document in `sources:` frontmatter: `grep -rn "<path you changed>" docs/handbook/src/content/docs`.
 - A new modding surface gets a page, or a stub with a TODO line.
-- Data-driven reference tables are edited at their data source (for example `docs/data/odf_keys.csv`), not in the page.
+- Data-driven reference tables are edited at their data source (for example the key files in `docs/data/odf/`, which `tools/odf_data.py` renders into the ODF key table at build time), not in the page.
 - Clean-room rules apply to the handbook: no stock names, values, counts or lookup names; examples use invented names.
 
 ## Research and game files
@@ -267,7 +285,7 @@ Recorded as [ADR 0003](docs/adr/0003-clean-room-content-policy.md); the rules be
   evidence grade); a mod may define the entry under that name. Lookup names
   only: definitions, values and every other name from game assets stay under
   the rules above, and these names appear in code only, never in issues, PR
-  bodies, review comments, commit messages, docs, WORKPLAN or TODO.md. The
+  bodies, review comments, commit messages, docs, WORKPLAN or the TODO files. The
   same holds for a fixed file path by which the original engine opens data the
   player's install provides (a shell background picture, an intro movie): a
   named constant in code only, with a one-line comment (rule and evidence

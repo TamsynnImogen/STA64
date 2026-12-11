@@ -1,0 +1,6 @@
+key = "active#"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Selects an optional extension module by name for the mod"

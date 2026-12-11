@@ -1,0 +1,9 @@
+key = "empty"
+
+[manual]
+engine = "A2"
+kind = "rgb;array"
+purpose = "Entry with no description given in the TeamColor configuration"
+
+[support]
+status = "yes"

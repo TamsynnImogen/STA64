@@ -1,0 +1,9 @@
+key = "CARGO_SHIP"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the cargo ship Trade menu"
+
+[support]
+status = "yes"

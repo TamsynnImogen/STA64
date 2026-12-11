@@ -1,0 +1,6 @@
+key = "lostHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: lost column header area"

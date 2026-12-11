@@ -1,0 +1,9 @@
+key = "classLabel"
+
+[manual]
+engine = "A2;FO;EXT"
+kind = "string"
+purpose = "Selects the ODF class that parses the file"
+
+[support]
+status = "yes"

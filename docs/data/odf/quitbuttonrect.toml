@@ -1,0 +1,6 @@
+key = "quitButtonRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Position and size of a bottom-row debriefing button"

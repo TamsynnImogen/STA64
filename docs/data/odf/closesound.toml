@@ -1,0 +1,9 @@
+key = "closeSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound file (with extension) played on closing"
+
+[support]
+status = "yes"

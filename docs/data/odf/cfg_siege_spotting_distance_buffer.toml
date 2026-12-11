@@ -1,0 +1,6 @@
+key = "cfg_SIEGE_SPOTTING_DISTANCE_BUFFER"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "AI tuning constant, hardcoded default exposed as a config key; siege fleets: extra spotting distance margin"

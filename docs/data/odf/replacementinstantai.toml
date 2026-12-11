@@ -1,0 +1,9 @@
+key = "replacementInstantAI"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement fires automatically when an AI player takes ownership; no costs"
+
+[support]
+status = "yes"

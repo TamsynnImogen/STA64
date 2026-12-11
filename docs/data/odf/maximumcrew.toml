@@ -1,0 +1,9 @@
+key = "maximumCrew"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Crew cap, separate from starting crew"
+
+[support]
+status = "yes"

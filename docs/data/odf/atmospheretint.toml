@@ -1,0 +1,6 @@
+key = "atmosphereTint"
+
+[manual]
+engine = "A2"
+kind = "rgb"
+purpose = "Tint applied to planet atmosphere for this faction"

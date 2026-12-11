@@ -1,0 +1,9 @@
+key = "orbitTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds for one orbit around the planet"
+
+[support]
+status = "yes"

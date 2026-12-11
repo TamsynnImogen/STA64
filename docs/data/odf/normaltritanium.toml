@@ -1,0 +1,6 @@
+key = "normalTritanium"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting tritanium in normal start mode"

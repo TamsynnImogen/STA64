@@ -1,0 +1,9 @@
+key = "isUpgrade"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Nonzero makes the pod an invisible root-built upgrade that merges its health into the producer"
+
+[support]
+status = "yes"

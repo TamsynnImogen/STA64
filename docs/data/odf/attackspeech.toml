@@ -1,0 +1,11 @@
+key = "attackSpeech"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Special-weapon order says the attack line if set, the acknowledge line if not"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

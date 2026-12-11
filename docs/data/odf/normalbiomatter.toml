@@ -1,0 +1,9 @@
+key = "normalBiomatter"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting biomatter at Normal resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

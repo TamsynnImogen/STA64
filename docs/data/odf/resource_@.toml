@@ -1,0 +1,6 @@
+key = "resource_6"
+
+[manual]
+engine = "EXT"
+kind = "table;rect"
+purpose = "Rectangle for the tritanium entry in the second resource row"

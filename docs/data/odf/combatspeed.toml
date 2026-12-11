@@ -1,0 +1,9 @@
+key = "combatSpeed"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Craft speed when engaging a stationary target or in attack patterns"
+
+[support]
+status = "yes"

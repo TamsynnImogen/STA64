@@ -1,0 +1,9 @@
+key = "turnControlSquared"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Smooth physics: squares the damping curve when turning (values over 1 count as 1)"
+
+[support]
+status = "yes"

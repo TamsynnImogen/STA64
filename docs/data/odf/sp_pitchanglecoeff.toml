@@ -1,0 +1,9 @@
+key = "sp_pitchAngleCoeff"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: servo pitch angle correction coefficient"
+
+[support]
+status = "yes"

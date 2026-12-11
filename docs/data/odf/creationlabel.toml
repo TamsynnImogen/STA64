@@ -1,0 +1,6 @@
+key = "creationLabel"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Admiral's-log text key used when an object is commissioned"

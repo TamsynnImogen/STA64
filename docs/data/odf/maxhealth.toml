@@ -1,0 +1,9 @@
+key = "maxHealth"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum hull hitpoints (description absent in the guide)"
+
+[support]
+status = "yes"

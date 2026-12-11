@@ -1,0 +1,9 @@
+key = "officerCost"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Officers occupied while the object exists; returned on removal"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "isShipUpgrade"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Upgrade applies to all craft and uses the ship-upgrade event labels"
+
+[support]
+status = "yes"

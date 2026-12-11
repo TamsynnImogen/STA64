@@ -1,0 +1,12 @@
+key = "defaultSpecialWeaponAutonomy"
+
+[manual]
+engine = "FO4"
+kind = "enum"
+purpose = "Per-craft default special-weapon autonomy (0-2), -1 inherits"
+
+[support]
+status = "yes"
+note = "Fleet Operations 4.0 and Roots: 0 to 2 sets a new craft's special-weapon autonomy; -1 (or an unknown value, with a warning) keeps the RTS_CFG.h default. No effect in Armada I, II and Fleet Operations 3.x."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

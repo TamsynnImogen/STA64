@@ -1,0 +1,6 @@
+key = "canWeBuildInHere"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "When true no footprint is made so structures may be built inside"

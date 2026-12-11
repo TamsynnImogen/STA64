@@ -1,0 +1,9 @@
+key = "race#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Faction config file for race slot X, counting from 0"
+
+[support]
+status = "yes"

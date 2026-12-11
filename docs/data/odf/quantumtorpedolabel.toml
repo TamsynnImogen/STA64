@@ -1,0 +1,9 @@
+key = "quantumTorpedoLabel"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Custom label for the quantum torpedo row (string or localization key)"
+
+[support]
+status = "yes"

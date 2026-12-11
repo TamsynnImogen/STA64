@@ -1,0 +1,11 @@
+key = "eventCloakEngage"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event when cloak is engaged"
+
+[support]
+status = "no"
+note = "Said when a cloak engage is accepted, in every game; not played yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

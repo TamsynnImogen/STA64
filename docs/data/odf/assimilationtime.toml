@@ -1,0 +1,9 @@
+key = "assimilationTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds needed to assimilate a special weapon"
+
+[support]
+status = "yes"

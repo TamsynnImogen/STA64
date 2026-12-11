@@ -1,0 +1,5 @@
+# Later: Follow-ups from the nebula routing fix (#1543, #1502, 2026-12-04)
+
+- [ ] Armada I group lanes (#1543): measured on stock Armada I, a group move closes its columns to `FORMATION_SPACING` apart within seconds and flies its lane offset sideways from the straight line near a nebula; STA64 keeps the start spacing and does not offset the lane. Whether the offset comes from the planner's cell centres or from wider clearance for the group is not established.
+- [ ] Group move near hazard nebulae is stricter than stock (#1543): STA64 leaves out a follower's route points in the planned area round a hazard nebula and the follower plans round it, so no member enters; stock Armada I's outer column grazes the edge (measured). A destination slot in a nebula is flown into in both (measured).
+- [ ] Formation move near hazard nebulae (#1543) not measured: the slot falls back to the leader's aim point while the leader goes round something and the slot lies in the planned area round a hazard nebula; a follower whose leg to its slot crosses a hazard nebula plans that leg (STA64's own). The bench sends no held modifier key, so the original's formation move was not driven.

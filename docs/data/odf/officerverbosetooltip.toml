@@ -1,0 +1,12 @@
+key = "officerVerboseTooltip"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Longer tooltip key for the global officer icon, replacing the short one"
+
+[support]
+status = "yes"
+note = "Armada II family: the officer readout's verbose tooltip, from the player's race ODF. Armada I reads it from the race's GUI cfg, not the race ODF, and so does STA64."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

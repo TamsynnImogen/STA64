@@ -1,0 +1,6 @@
+key = "beneficialBuildRadius"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Radius within which beneficialBuild objects count; AI builds only there"

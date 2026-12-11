@@ -1,0 +1,6 @@
+key = "classHeaderX"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Build tab: X position of the class header button"

@@ -1,0 +1,9 @@
+key = "wpnName"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Display name used in tooltip and tech-requirement text"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "sortButtonRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Build tab: position and size of the sort button"

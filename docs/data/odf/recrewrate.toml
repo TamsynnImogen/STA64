@@ -1,0 +1,9 @@
+key = "recrewRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Crew per second restored by the recrew command"
+
+[support]
+status = "yes"

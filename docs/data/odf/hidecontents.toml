@@ -1,0 +1,9 @@
+key = "hideContents"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Hides contents of the nebula"
+
+[support]
+status = "yes"

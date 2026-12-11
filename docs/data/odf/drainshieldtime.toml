@@ -1,0 +1,9 @@
+key = "drainShieldTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds over which the target shield is drained"
+
+[support]
+status = "yes"

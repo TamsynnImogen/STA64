@@ -1,0 +1,12 @@
+key = "cStar.#"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of stars of type X in the foreground layer"
+
+[support]
+status = "partial"
+note = "As bstar.#: the close layer (drawn with the background layer's sizes for now)."
+ignored = ["A1"]
+verified = { A1 = "exe" }

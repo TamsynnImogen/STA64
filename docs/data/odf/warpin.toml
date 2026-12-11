@@ -1,0 +1,9 @@
+key = "warpIn"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "New unit arrives from off-map at warp speed; shared hardcoded warp effect"
+
+[support]
+status = "yes"

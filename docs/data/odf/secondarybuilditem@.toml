@@ -1,0 +1,9 @@
+key = "secondaryBuildItem#"
+
+[manual]
+engine = "A2"
+kind = "string;indexed"
+purpose = "Object that replaces buildItem# after it is built, used for second-tier universal upgrades"
+
+[support]
+status = "yes"

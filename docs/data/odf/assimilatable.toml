@@ -1,0 +1,9 @@
+key = "assimilatable"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Special weapon may be assimilated by assimilation ordnance; names the pod/weapon entry"
+
+[support]
+status = "yes"

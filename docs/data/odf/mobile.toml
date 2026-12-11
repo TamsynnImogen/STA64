@@ -1,0 +1,5 @@
+key = "mobile"
+
+[support]
+status = "partial"
+note = "Read as a command-button source flag; when absent it is derived from the object's class."

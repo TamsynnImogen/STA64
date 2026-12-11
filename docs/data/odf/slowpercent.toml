@@ -1,0 +1,9 @@
+key = "slowPercent"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Target speed after the hit as a percent of normal; above 100 speeds up"
+
+[support]
+status = "yes"

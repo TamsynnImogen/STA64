@@ -1,0 +1,6 @@
+key = "ctfunitsX"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Starting units in Capture the Flag games, numbered from 1"

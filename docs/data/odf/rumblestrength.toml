@@ -1,0 +1,6 @@
+key = "rumbleStrength"
+
+[manual]
+engine = "FO"
+kind = "int"
+purpose = "Intensity of the screen shake"

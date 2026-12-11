@@ -1,0 +1,9 @@
+key = "directionalShields"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Selects how shield facings are arranged: 0 original, 1 four sectors, 2 three sectors with one forward, 3 three sectors with one aft"
+
+[support]
+status = "yes"

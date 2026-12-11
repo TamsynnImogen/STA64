@@ -1,0 +1,6 @@
+key = "classLabel=resupplyweapon"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Weapon acting as resupply-range indicator"

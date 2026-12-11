@@ -1,0 +1,6 @@
+key = "horzOverlayRect_#"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Placement of horizontal overlay line number N"

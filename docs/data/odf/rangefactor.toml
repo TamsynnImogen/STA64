@@ -1,0 +1,9 @@
+key = "rangeFactor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fractional change to weapon range of affected craft (affectorType 1)"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "infoBuild<Element><Property>"
+
+[manual]
+engine = "EXT"
+kind = "table"
+purpose = "Family of tall build-panel controls inheriting medium values"

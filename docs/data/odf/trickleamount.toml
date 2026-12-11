@@ -1,0 +1,9 @@
+key = "trickleAmount"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Remaining amount at which the resource turns infinite with reduced mining"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "recycleBiomatter"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Biomatter refunded on decommissioning (default from global config fraction)"
+
+[support]
+status = "yes"

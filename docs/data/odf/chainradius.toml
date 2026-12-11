@@ -1,0 +1,9 @@
+key = "chainRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Search radius around the previous hit target for choosing the next chain target"
+
+[support]
+status = "yes"

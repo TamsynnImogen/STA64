@@ -1,0 +1,9 @@
+key = "attackPower"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Strength rating the AI uses to compare craft and pick attack priorities"
+
+[support]
+status = "yes"

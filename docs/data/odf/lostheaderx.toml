@@ -1,0 +1,6 @@
+key = "lostHeaderX"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Build tab: X position of the lost header button"

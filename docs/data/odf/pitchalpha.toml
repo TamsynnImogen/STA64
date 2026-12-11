@@ -1,0 +1,6 @@
+key = "pitchAlpha"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Smooth physics: pitch acceleration and deceleration"

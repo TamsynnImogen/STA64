@@ -1,0 +1,6 @@
+key = "A2FO_BUMP_LIGHT_BIAS"
+
+[manual]
+engine = "EXT"
+kind = "float;0-1"
+purpose = "Ambient bias added to DOT3 bump lighting; default 0.2"

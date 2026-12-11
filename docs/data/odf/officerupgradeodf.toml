@@ -1,0 +1,9 @@
+key = "officerUpgradeODF"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "ODF used for the starbase officer upgrade"
+
+[support]
+status = "yes"

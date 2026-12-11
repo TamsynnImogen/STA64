@@ -1,0 +1,9 @@
+key = "stopToHitModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hit-chance adjustment applied when the owner is stationary"
+
+[support]
+status = "yes"

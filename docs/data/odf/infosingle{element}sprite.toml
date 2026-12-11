@@ -1,0 +1,6 @@
+key = "infoSingle<Element>Sprite"
+
+[manual]
+engine = "EXT"
+kind = "sprite"
+purpose = "Interface SPR id used as the bar fill"

@@ -1,0 +1,9 @@
+key = "warpSpeed"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Craft speed at warp; must exceed impulse speed to allow warp"
+
+[support]
+status = "yes"

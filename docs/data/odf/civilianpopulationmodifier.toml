@@ -1,0 +1,9 @@
+key = "civilianPopulationModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scales the global civilian growth rate for this planet"
+
+[support]
+status = "yes"

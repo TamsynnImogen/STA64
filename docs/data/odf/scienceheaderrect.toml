@@ -1,0 +1,6 @@
+key = "scienceHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: science column header area"

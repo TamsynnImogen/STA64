@@ -1,0 +1,6 @@
+key = "experienceBarBackgroundColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "XP bar empty-track colour"

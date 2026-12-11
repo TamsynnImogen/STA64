@@ -1,0 +1,12 @@
+key = "shipNameColor"
+
+[manual]
+engine = "EXT?"
+kind = "rgb"
+purpose = "Selected ship-name colour in Roots (single and builder panel); A2FOExtensions CraftIdentity uses it too. Not the info-bar name"
+
+[support]
+status = "yes"
+note = "Roots only: the selected unit's name (single and builder panel). Stock layout files set it with no reader; no game uses it for the info-bar name."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

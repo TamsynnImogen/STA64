@@ -1,0 +1,6 @@
+key = "nativeMission"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Advanced: native mission cell 0-9 borrowed for a custom mission"

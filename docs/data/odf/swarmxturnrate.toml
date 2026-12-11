@@ -1,0 +1,6 @@
+key = "swarmXTurnRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "How fast members blend toward a new direction per second"

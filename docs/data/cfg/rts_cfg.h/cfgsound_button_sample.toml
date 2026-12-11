@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_BUTTON_SAMPLE"
+status = "yes"
+note = "HUD click sound."

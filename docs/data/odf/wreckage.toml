@@ -1,0 +1,6 @@
+key = "wreckage"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "ODF spawned in place of a destroyed object (documented just before this slice, shown on p571)"

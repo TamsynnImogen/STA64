@@ -1,0 +1,9 @@
+key = "canTrade"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether faction may use trading stations and cargo ship trade menus"
+
+[support]
+status = "yes"

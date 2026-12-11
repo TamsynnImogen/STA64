@@ -1,0 +1,6 @@
+key = "betweenTabSpace"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Spacing between tab buttons"

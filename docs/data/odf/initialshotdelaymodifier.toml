@@ -1,0 +1,12 @@
+key = "initialShotDelayModifier"
+
+[manual]
+engine = "FO4"
+kind = "float"
+purpose = "Scales shotDelay for the first shot after spawn; negative means random"
+
+[support]
+status = "yes"
+note = "Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

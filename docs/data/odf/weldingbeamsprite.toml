@@ -1,0 +1,9 @@
+key = "weldingBeamSprite"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Sprite for the worker bee welding beam"
+
+[support]
+status = "yes"

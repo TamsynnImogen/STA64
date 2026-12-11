@@ -1,0 +1,9 @@
+key = "normalMetal"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting metal at Normal resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

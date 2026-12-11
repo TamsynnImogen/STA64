@@ -1,0 +1,6 @@
+key = "campaignN.missionM.unlocked"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Whether the mission is unlocked; custom default unlocked"

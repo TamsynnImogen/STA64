@@ -1,0 +1,6 @@
+key = "barHeight"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Ships tab: height of the divider line between entries"

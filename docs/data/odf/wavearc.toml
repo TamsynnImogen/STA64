@@ -1,0 +1,10 @@
+key = "waveArc"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Must be present or loading freezes; the effective value comes from the wave ODF"
+
+[support]
+status = "yes"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

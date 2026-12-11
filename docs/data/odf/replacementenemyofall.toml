@@ -1,0 +1,6 @@
+key = "replacementEnemyOfAll"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Spawned vessel is hostile to everyone while still controlled by its team"

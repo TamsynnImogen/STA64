@@ -1,0 +1,9 @@
+key = "ParentMod"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Folder name of the parent mod this mod builds on"
+
+[support]
+status = "yes"

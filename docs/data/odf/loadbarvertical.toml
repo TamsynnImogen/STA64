@@ -1,0 +1,11 @@
+key = "loadbarVertical"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Loading screen: make the bar fill vertically instead of horizontally"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

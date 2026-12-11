@@ -1,0 +1,6 @@
+key = "stayDuration"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds the ordnance appears attached to the target after impact"

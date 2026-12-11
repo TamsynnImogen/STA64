@@ -1,0 +1,6 @@
+key = "vertOverlayRect_#"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Placement of vertical overlay line number N"

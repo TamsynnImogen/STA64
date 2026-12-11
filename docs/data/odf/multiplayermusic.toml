@@ -1,0 +1,9 @@
+key = "multiPlayerMusic"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Music file for the faction in skirmish and multiplayer"
+
+[support]
+status = "yes"

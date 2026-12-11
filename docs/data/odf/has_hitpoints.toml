@@ -1,0 +1,12 @@
+key = "HAS_HITPOINTS"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Lets units attack it via the Attack hotkey"
+
+[support]
+status = "yes"
+note = "Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

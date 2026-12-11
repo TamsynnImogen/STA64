@@ -1,0 +1,9 @@
+key = "crewHitPercent"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percent chance a hit kills crew directly; all sum to 100"
+
+[support]
+status = "yes"

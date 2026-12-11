@@ -1,0 +1,11 @@
+key = "Email"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Author e-mail, stored but not used by the game"
+
+[support]
+status = "parsed"
+note = "A Fleet Operations mod-manifest field, not an ODF key. Read from the manifest into a typed value; nothing shows it yet."
+verified = { A1 = "exe", A2 = "exe" }

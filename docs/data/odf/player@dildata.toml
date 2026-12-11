@@ -1,0 +1,6 @@
+key = "player#DilData"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: area of the first player's data row (N=1)"

@@ -1,0 +1,6 @@
+key = "colorBorderNormal"
+
+[manual]
+engine = "A2"
+kind = "rgb;float-array"
+purpose = "Colour of button borders when available"

@@ -1,0 +1,6 @@
+key = "battleOrdnance"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Ordnance used for the supporting units' charging shots"

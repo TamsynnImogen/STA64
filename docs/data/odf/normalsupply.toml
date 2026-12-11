@@ -1,0 +1,9 @@
+key = "normalSupply"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting supply in normal start mode"
+
+[support]
+status = "yes"

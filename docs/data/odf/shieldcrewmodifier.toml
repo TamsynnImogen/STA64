@@ -1,0 +1,9 @@
+key = "shieldCrewModifier"
+
+[manual]
+engine = "A2"
+kind = "float;pair-array"
+purpose = "Scales excess damage into percent crew lost while shields hold"
+
+[support]
+status = "yes"

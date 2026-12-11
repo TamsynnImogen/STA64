@@ -1,0 +1,9 @@
+key = "tip#"
+
+[manual]
+engine = "FO"
+kind = "string;array"
+purpose = "Loading screen: text (or string key) of tip number X, counting from 0"
+
+[support]
+status = "yes"

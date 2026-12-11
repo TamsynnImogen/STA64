@@ -1,0 +1,6 @@
+key = "showAsEffectIcon"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Show this weapon as an effect icon on the owner's buff bar"

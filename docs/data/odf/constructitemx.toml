@@ -1,0 +1,6 @@
+key = "constructItemX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Constructor placement list items (0..56)"

@@ -1,0 +1,6 @@
+key = "tabRect1"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Position and size of the first tab button"

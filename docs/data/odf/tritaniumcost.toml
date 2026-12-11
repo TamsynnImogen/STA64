@@ -1,0 +1,6 @@
+key = "tritaniumCost"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cost in the added tritanium pool; default 0"

@@ -1,0 +1,6 @@
+key = "shipsArrowDownRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Ships tab scrollbar: down arrow area"

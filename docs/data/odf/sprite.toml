@@ -1,0 +1,9 @@
+key = "sprite"
+
+[manual]
+engine = "A2"
+kind = "sprite"
+purpose = "Sprite used for the ordnance; missing value crashes"
+
+[support]
+status = "yes"

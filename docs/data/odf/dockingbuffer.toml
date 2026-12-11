@@ -1,0 +1,7 @@
+key = "dockingbuffer"
+
+[support]
+status = "no"
+note = "Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

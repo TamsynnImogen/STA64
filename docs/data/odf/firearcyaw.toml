@@ -1,0 +1,9 @@
+key = "fireArcYaw"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extension arc centre offset in yaw, degrees"
+
+[support]
+status = "yes"

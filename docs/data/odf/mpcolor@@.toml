@@ -1,0 +1,6 @@
+key = "mpColor##"
+
+[manual]
+engine = "A2"
+kind = "rgb;array"
+purpose = "Player colour slot XX in game setup, in selection order"

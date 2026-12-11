@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "OVERVIEW_MAX_HEIGHT"
+status = "yes"
+note = "Highest zoom-out height."

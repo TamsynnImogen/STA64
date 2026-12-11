@@ -1,0 +1,6 @@
+key = "animationXstart"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "First SOD animation sample of clip X (zero based)"

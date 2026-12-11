@@ -1,0 +1,6 @@
+key = "thumbnail"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Image path for a mission thumbnail"

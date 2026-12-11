@@ -1,0 +1,9 @@
+key = "cargoValue#"
+
+[manual]
+engine = "A2"
+kind = "float;indexed"
+purpose = "Latinum paid for fully delivering the matching numbered cargo item, further scaled by distance"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "infoBuild<Element>Area"
+
+[manual]
+engine = "EXT"
+kind = "list;int;x y w h"
+purpose = "Rectangle of the element in the tall panel; inherits medium value when omitted"

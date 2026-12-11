@@ -1,0 +1,6 @@
+key = "canRepairshipRepair"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Whether repair ships may repair this craft"

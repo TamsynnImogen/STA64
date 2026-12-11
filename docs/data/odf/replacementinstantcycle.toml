@@ -1,0 +1,9 @@
+key = "replacementInstantCycle"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Seconds between repeated activations when the owner is kept; 0 disables"
+
+[support]
+status = "yes"

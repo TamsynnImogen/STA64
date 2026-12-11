@@ -1,0 +1,10 @@
+key = "timeDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Delay between impact and the boarding taking effect"
+
+[support]
+status = "yes"
+note = "Commando team ordnance: the team boards this many seconds after the hit (absent: at once). Armada I and the Armada II family alike."

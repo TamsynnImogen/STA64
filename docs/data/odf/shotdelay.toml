@@ -1,0 +1,9 @@
+key = "shotDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Reload time between shots"
+
+[support]
+status = "yes"

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "MP_OFFICER_LIMIT"
+status = "yes"
+note = "Officer limit in multiplayer."

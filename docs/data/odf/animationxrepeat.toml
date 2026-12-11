@@ -1,0 +1,6 @@
+key = "animationXrepeat"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Loop clip X until replaced instead of playing once"

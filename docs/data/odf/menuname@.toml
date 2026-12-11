@@ -1,0 +1,9 @@
+key = "menuName#"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Top-level map editor menu entries: child config files, only in editmenu file"
+
+[support]
+status = "yes"

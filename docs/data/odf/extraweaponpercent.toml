@@ -1,0 +1,9 @@
+key = "extraWeaponPercent"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Chance that the hit grants the target the extra weapon"
+
+[support]
+status = "yes"

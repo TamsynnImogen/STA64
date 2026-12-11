@@ -1,0 +1,6 @@
+key = "SHOWMETHEMONEY_TRITANIUM"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Cheat grant amount of tritanium"

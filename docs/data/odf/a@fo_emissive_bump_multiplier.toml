@@ -1,0 +1,6 @@
+key = "A2FO_EMISSIVE_BUMP_MULTIPLIER"
+
+[manual]
+engine = "EXT"
+kind = "float;0-8"
+purpose = "Scales emissive RGB in the combined bump/emissive shader"

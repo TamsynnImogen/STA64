@@ -1,0 +1,12 @@
+key = "bStar.#"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of stars of type X in the background layer"
+
+[support]
+status = "partial"
+note = "Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet."
+ignored = ["A1"]
+verified = { A1 = "exe" }

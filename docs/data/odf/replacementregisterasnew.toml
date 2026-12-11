@@ -1,0 +1,11 @@
+key = "replacementRegisterAsNew"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Replacement gets its own new log entry rather than continuing the original's"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

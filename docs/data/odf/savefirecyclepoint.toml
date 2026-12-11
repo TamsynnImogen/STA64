@@ -1,0 +1,12 @@
+key = "saveFireCyclePoint"
+
+[manual]
+engine = "FO;EXT"
+kind = "int"
+purpose = "Cycle index looped back to when in battle"
+
+[support]
+status = "yes"
+note = "Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,9 @@
+key = "timer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds before the self-destruct fires"
+
+[support]
+status = "yes"

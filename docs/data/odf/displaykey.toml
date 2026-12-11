@@ -1,0 +1,9 @@
+key = "displayKey"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Localised string key for the faction name shown in the interface"
+
+[support]
+status = "yes"

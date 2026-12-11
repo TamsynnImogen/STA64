@@ -1,0 +1,6 @@
+key = "insufficientOfficersEvent"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Event played when player lacks officers to build an object"

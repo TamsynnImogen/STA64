@@ -1,0 +1,9 @@
+key = "isInfinite"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Resource never depletes; changes the resource bar tooltip"
+
+[support]
+status = "yes"

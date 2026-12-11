@@ -1,0 +1,6 @@
+key = "experienceBarColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "XP bar fill colour"

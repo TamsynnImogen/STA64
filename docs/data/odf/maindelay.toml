@@ -1,0 +1,10 @@
+key = "mainDelay"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds after supporters fire before the main unit fires"
+
+[support]
+status = "yes"
+note = "The bio pulse's wait from the cast to the main unit's shot; the engine's own default when absent. Until #1723 STA64 waited chargeDelay plus mainDelay."

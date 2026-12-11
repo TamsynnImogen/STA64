@@ -1,0 +1,6 @@
+key = "shotInfo"
+
+[manual]
+engine = "A2"
+kind = "event"
+purpose = "Effect event triggered on impact of the ordnance"

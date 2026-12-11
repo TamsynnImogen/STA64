@@ -1,0 +1,9 @@
+key = "maximumUpgrades"
+
+[manual]
+engine = "EXT?"
+kind = "int"
+purpose = "A1 starbase upgrade count, handled by A1 compat"
+
+[support]
+status = "yes"

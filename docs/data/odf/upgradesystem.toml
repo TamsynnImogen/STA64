@@ -1,0 +1,9 @@
+key = "upgradeSystem"
+
+[manual]
+engine = "A2"
+kind = "enum;string"
+purpose = "Which subsystem the upgrade affects (weapon control, sensors, shields, engines, life support)"
+
+[support]
+status = "yes"

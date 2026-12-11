@@ -1,0 +1,9 @@
+key = "fireArcPitchAngle"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Full pitch width of the extension arc, degrees"
+
+[support]
+status = "yes"

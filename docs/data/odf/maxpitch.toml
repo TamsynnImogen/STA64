@@ -1,0 +1,9 @@
+key = "maxPitch"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: maximum pitch angle in degrees"
+
+[support]
+status = "yes"

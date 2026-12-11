@@ -1,0 +1,9 @@
+key = "sy_yawAngleCoeff"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: servo yaw angle correction coefficient"
+
+[support]
+status = "yes"

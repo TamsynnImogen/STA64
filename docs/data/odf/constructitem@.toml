@@ -1,0 +1,6 @@
+key = "constructItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Station build list entry using constructor placement"

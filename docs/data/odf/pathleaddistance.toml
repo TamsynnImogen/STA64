@@ -1,0 +1,9 @@
+key = "pathLeadDistance"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Distance to destination at which the craft stops path-following and aims straight at it"
+
+[support]
+status = "yes"

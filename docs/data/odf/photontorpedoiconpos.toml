@@ -1,0 +1,9 @@
+key = "photonTorpedoIconPos"
+
+[manual]
+engine = "EXT"
+kind = "vector;4 ints"
+purpose = "Source crop x y w h in the icon texture"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "requiredDilithium"
+
+[manual]
+engine = "FO"
+kind = "float"
+purpose = "Dilithium that must be available to use it; checked, not spent"

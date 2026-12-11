@@ -1,0 +1,9 @@
+key = "pushBuildItem#"
+
+[manual]
+engine = "FO"
+kind = "string;indexed"
+purpose = "Objects queued automatically when the shipyard is built, in numeric order, ignoring the tech tree"
+
+[support]
+status = "yes"

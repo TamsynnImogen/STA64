@@ -1,0 +1,9 @@
+key = "specialEnergyIconColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Fixed colour of special-energy icon and value"
+
+[support]
+status = "yes"

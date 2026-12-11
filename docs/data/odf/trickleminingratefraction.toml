@@ -1,0 +1,9 @@
+key = "trickleMiningRateFraction"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Mining rate multiplier once the trickle threshold is reached"
+
+[support]
+status = "yes"

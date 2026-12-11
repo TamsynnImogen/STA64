@@ -1,0 +1,11 @@
+key = "verboseTooltip"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Longer description shown after hovering for a while"
+
+[support]
+status = "yes"
+note = "Unit and weapon definitions only; command definitions read verbose instead."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

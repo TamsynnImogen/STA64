@@ -1,0 +1,6 @@
+key = "wave_name"
+
+[manual]
+engine = "A2"
+kind = "string;explosion-odf"
+purpose = "Explosion ODF used when the shot hits; invalid value crashes the game"

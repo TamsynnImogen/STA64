@@ -1,0 +1,6 @@
+key = "healthBeamRatio"
+
+[manual]
+engine = "FO4"
+kind = "float"
+purpose = "Hull fraction that must remain before boarding may start (shields must be zero)"

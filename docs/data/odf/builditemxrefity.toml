@@ -1,0 +1,6 @@
+key = "buildItemXRefitY"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Makes buildItemX a presentation-only submenu parent with child Y"

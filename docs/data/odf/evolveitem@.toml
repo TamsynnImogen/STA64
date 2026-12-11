@@ -1,0 +1,6 @@
+key = "evolveItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Build list entry produced through evolver transformation"

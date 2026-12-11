@@ -1,0 +1,11 @@
+key = "color"
+
+[manual]
+engine = "A2"
+kind = "rgb;float-array"
+purpose = "Tint applied to the shockwave texture"
+
+[support]
+status = "yes"
+note = "The shockwave ring's tint; absent: the engine's default (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

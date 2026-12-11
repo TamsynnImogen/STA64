@@ -1,0 +1,9 @@
+key = "canPlayCollectLatinum"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether the faction is allowed in the collect-currency multiplayer mode"
+
+[support]
+status = "yes"

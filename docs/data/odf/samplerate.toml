@@ -1,0 +1,12 @@
+key = "sampleRate"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Sample rate of the primary sound buffer"
+
+[support]
+status = "parsed"
+note = "Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it."
+ignored = ["FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

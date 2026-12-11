@@ -1,0 +1,9 @@
+key = "weaponYellow"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Weapon shot delay multiplier while in yellow crew status"
+
+[support]
+status = "yes"

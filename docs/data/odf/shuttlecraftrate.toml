@@ -1,0 +1,9 @@
+key = "shuttleCraftRate"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Units of shuttle craft store restored per second"
+
+[support]
+status = "yes"

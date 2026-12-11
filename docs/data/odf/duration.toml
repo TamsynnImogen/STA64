@@ -1,0 +1,9 @@
+key = "duration"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "How long the effect lasts"
+
+[support]
+status = "yes"

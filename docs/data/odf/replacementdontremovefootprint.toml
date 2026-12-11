@@ -1,0 +1,6 @@
+key = "replacementDontRemoveFootprint"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Keeps the station's building-blocking area instead of removing it on replacement"

@@ -1,0 +1,6 @@
+key = "yardItem#"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Build list entry produced through shipyard method"

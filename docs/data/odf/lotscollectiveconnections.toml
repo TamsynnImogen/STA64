@@ -1,0 +1,6 @@
+key = "lotsCollectiveConnections"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting collective connections in lots mode"

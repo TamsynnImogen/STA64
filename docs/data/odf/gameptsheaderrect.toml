@@ -1,0 +1,6 @@
+key = "gamePtsHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: game points column header area"

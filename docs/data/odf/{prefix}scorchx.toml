@@ -1,0 +1,6 @@
+key = "<prefix>ScorchX"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Decal texture; prefixes sensors engines weapons lifeSupport shieldGenerator hull (X 1..64)"

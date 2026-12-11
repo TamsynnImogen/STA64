@@ -1,0 +1,6 @@
+key = "cocoon"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Evolver cocoon ODF command registered by modules through API v4"

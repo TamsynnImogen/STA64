@@ -1,0 +1,6 @@
+key = "infoSingleDirectionalShieldsForwardAftTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h for the forward/aft numeric fallback row"

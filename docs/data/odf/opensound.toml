@@ -1,0 +1,9 @@
+key = "openSound"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Sound file (with extension) played on opening"
+
+[support]
+status = "yes"

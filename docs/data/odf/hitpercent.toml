@@ -1,0 +1,10 @@
+key = "hitPercent"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Undocumented percentage value of the planet shield"
+
+[support]
+status = "no"
+note = "planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet."

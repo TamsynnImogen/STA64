@@ -1,0 +1,9 @@
+key = "shuttleCraftValueDisplayMode"
+
+[manual]
+engine = "EXT"
+kind = "enum"
+purpose = "Value format for shuttle craft: percent, current/max, ready/reload status, or capacity bar"
+
+[support]
+status = "yes"

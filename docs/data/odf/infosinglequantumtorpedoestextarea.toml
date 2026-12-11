@@ -1,0 +1,9 @@
+key = "infoSingleQuantumTorpedoesTextArea"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rect x y w h of the selected-panel quantum torpedo row"
+
+[support]
+status = "yes"

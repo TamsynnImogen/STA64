@@ -1,0 +1,6 @@
+key = "builtHeaderX"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Build tab: X position of the built header button"

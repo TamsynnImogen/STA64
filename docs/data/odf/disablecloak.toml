@@ -1,0 +1,10 @@
+key = "disableCloak"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Disables cloaking of units inside"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

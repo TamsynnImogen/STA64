@@ -1,0 +1,6 @@
+key = "starboardShieldPos"
+
+[manual]
+engine = "EXT"
+kind = "list"
+purpose = "Rectangle x y w h for the starboard facing graphic, in UI units from the graphic origin"

@@ -1,0 +1,9 @@
+key = "reflectMissile"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether missile ordnance is reflected"
+
+[support]
+status = "yes"

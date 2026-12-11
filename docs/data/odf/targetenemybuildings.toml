@@ -1,0 +1,9 @@
+key = "targetEnemyBuildings"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows or forbids firing at enemy stations"
+
+[support]
+status = "yes"

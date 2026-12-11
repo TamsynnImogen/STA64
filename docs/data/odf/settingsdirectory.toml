@@ -1,0 +1,10 @@
+key = "SettingsDirectory"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Redirects the mod's user settings directory"
+
+[support]
+status = "parsed"
+note = "Read from the mod manifest into a typed value; nothing applies it yet."

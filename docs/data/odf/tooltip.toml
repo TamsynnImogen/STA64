@@ -1,0 +1,11 @@
+key = "tooltip"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Short hover text, replacing the unit name"
+
+[support]
+status = "yes"
+note = "Unit, weapon and command definitions."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

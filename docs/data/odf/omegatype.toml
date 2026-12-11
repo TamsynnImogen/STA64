@@ -1,0 +1,9 @@
+key = "omegaType"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "If true the beam may latch onto the special omega-particle object"
+
+[support]
+status = "yes"

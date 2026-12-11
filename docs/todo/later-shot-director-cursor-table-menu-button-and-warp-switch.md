@@ -1,0 +1,21 @@
+# Later: Follow-ups from the shot director, cursor table, menu button and warp switch wave (2026-11-28)
+
+- [ ] Armada II shot director (#1167, #1371): the far-plane call of the window's render is not settled (the main view's camera or the window's own); STA64 does neither; read it or compare a frame.
+- [ ] Armada II shot director (#1167): the durations of the weapon-fire shots are not confirmed against an independent source; confirm.
+- [ ] Armada II shot director (#1167): the stay rule is implemented as read (static): the current scene is kept only while it is on top. Still open: a beam's size case (medium or extreme long); the bounding radius is the selection radius.
+- [ ] Armada II shot director (#1167): the remaining rules of the director are not read.
+- [ ] Armada II shot director (#1167): event sources not built: wormhole open, close and enter, docks, construction cancelled, producer build in progress; the special-weapon flag of a weapon class; missile and beam shot priorities; the death-sequence shot (the removal stands in for the fireball shot).
+- [ ] Armada II shot director (#1167): the `directorRadiusScale` default (the parent class's value) is not read; the viewer is the local player (spectating and allied views not read).
+- [ ] Armada II shot director (#1167): the mapping from weapon class labels to the ordnance branches of the shot rules is INTERIM (marked in code).
+- [ ] Armada II shot director (#1167): with nothing in sight the window keeps its last pose; a default shot is the rule read from the executable (static); INTERIM in code.
+- [ ] Cursor table (#1172, #1376): Armada I's mapping, the Fleet Operations and Roots tables and the race-variant lookup are not read: those contents keep the arrow fallback and today's mapping.
+- [ ] Cursor table (#1172): the armed rally and decommission refusals show the move refusal; for Armada II content they should draw the first row's cursor (rule read from the executable, static). Needs the content's profile in `input/context.rs` (claim #960): coordinate.
+- [ ] Cursor table (#1172): the armed special-weapon pick keeps the attack pair; Armada II content should have a pair of its own (read from the executable, static), while other games' special abilities share the mode: split by profile.
+- [ ] Menu buttons (#1147, #1379) INTERIM: where two top-level menu buttons that are on sit is ambiguous in the read (separate cells, or one cell holding several modes with one winning); needs the install's button-location keys (`RTS_CFG.h`, read from data) and one frame of the original.
+- [ ] Menu buttons (#1147): the remaining rules of the menu button placement are not read; STA64 keeps its interim slots.
+- [ ] Menu buttons (#1147): enemy and allied planets, and Armada I and Fleet Operations packed data are not read.
+- [ ] Menu buttons (#1147): with several selected units the first unit's class flags decide Research and Build's keys; the handling of a mixed selection beyond the one-class test for Evolve is not read.
+- [ ] Menu buttons (#1147, #1379) INTERIM: a top-level menu button whose own state is off (Build over several builders, Evolve over several classes) is not drawn; whether the original draws it greyed is not established (needs a frame of the original with two builders selected); marked in `ui/hud/model.rs`, opener block.
+- [ ] Stock text (#1160, #1380): for a character past the font's last range the stock text routine draws nothing and advances no space (read from the executable, static); STA64 draws it in the TTF (ADR 0007 T4, proposed); needs the ADR owners' decision. Not read or unchanged: the subtitle role, long-name overflow in the info panel, the briefing and name/class text at a second size, popup and chat labels.
+- [ ] Stock text (#1160, #1380): the code comment at the control-code skip in `ui/sprite_font.rs` (`layout_xy`) should say that keeping the line break is STA64's own choice: the rule skips every code below the space, and multi-line text comes from the callers (comment-only fix, to ride with the next change to that file).
+- [ ] Converter tests (#1352, #1375, #1377): the Armada I playthrough tests still select their mission by map stem and check briefing file names; rework with that install at hand.

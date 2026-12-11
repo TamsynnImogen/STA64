@@ -1,0 +1,9 @@
+key = "module#RequiredTechnology"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "ODF that must be built before the module can be selected"
+
+[support]
+status = "yes"

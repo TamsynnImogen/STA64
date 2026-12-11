@@ -1,0 +1,9 @@
+key = "upgradeMultiplier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Multiplier applied to the upgraded characteristic; linked second upgrades overwrite the first"
+
+[support]
+status = "yes"

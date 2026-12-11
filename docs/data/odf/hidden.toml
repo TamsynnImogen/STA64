@@ -1,0 +1,9 @@
+key = "hidden"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Makes the object untargetable, unselectable and invisible outside the editor"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "avatarBoxIcon"
+
+[manual]
+engine = "FO"
+kind = "sprite"
+purpose = "Sprite shown in the avatar box GUI once the craft has appeared"

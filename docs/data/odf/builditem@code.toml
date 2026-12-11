@@ -1,0 +1,9 @@
+key = "buildItem#Code"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Suffix used to match a build item once module choices are made"
+
+[support]
+status = "yes"

@@ -1,0 +1,6 @@
+key = "player#ScoreData"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: area of the first player's data row (N=1)"

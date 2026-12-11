@@ -1,0 +1,12 @@
+key = "forceAudioVisual"
+
+[manual]
+engine = "FO"
+kind = "bool"
+purpose = "Play the fire sound and owner animation even when a fire cycle fires nothing"
+
+[support]
+status = "no"
+note = "Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

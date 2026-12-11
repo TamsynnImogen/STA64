@@ -1,0 +1,10 @@
+key = "AItargetLocation"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "AI uses the weapon on areas only"
+
+[support]
+status = "parsed"
+note = "Read into the weapon's data; no system uses it yet."

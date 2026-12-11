@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SINGLE_PLAYER_OFFICER_LIMIT"
+status = "yes"
+note = "Officer limit in single player."

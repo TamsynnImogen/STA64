@@ -1,0 +1,6 @@
+key = "defaultAlertStatus"
+
+[manual]
+engine = "FO4"
+kind = "enum"
+purpose = "Per-craft default alert status override (0-3), -1 inherits from producer"

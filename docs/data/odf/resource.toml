@@ -1,0 +1,9 @@
+key = "resource"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Resource object whose resource config this object relays; makes it minable"
+
+[support]
+status = "yes"

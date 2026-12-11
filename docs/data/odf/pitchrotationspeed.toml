@@ -1,0 +1,9 @@
+key = "pitchRotationSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Hover physics: how fast the craft changes pitch; must be defined"
+
+[support]
+status = "yes"

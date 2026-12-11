@@ -1,0 +1,6 @@
+key = "directionalShieldValueColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB 0..1 for the normal value label colour"

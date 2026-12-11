@@ -1,0 +1,6 @@
+key = "sortButtonH"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Build tab: sort button bitmap, pressed state"

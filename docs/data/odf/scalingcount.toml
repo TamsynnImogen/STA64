@@ -1,0 +1,11 @@
+key = "scalingCount"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Number of growth steps to reach full size (ion storm; no effect on the utritium ball)"
+
+[support]
+status = "no"
+note = "Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

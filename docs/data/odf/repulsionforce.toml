@@ -1,0 +1,9 @@
+key = "repulsionForce"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Strength of the push on a hit craft, independent of its physics"
+
+[support]
+status = "yes"

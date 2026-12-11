@@ -1,0 +1,9 @@
+key = "fireArcCenter"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Legacy alias of fireArcYaw"
+
+[support]
+status = "yes"

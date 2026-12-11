@@ -1,0 +1,6 @@
+key = "nameLabel"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Area of the first player's name in the debriefing"

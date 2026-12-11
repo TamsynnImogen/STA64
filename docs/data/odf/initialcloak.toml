@@ -1,0 +1,11 @@
+key = "initialCloak"
+
+[manual]
+engine = "FO;FO4"
+kind = "bool"
+purpose = "Cloak is enabled at creation once tech requirements are met"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

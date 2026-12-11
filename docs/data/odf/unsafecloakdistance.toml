@@ -1,0 +1,12 @@
+key = "unsafeCloakDistance"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Required distance from hostiles before cloaking; reported non-functional"
+
+[support]
+status = "no"
+note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a nonzero value makes the stock cloaking device drop shields while cloaked and 0 keeps them up; not implemented yet."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

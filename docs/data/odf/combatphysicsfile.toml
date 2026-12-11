@@ -1,0 +1,11 @@
+key = "combatPhysicsFile"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Physics file swapped in on entering combat"
+
+[support]
+status = "partial"
+note = "Armada II and Fleet Operations: read for Borg craft; its spin keys are applied (a key it leaves out comes from the physics file). Not yet: its linear Borg keys and the smooth model's switch to it in dogfight maneuvers."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

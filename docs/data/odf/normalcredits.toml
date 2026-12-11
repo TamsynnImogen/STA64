@@ -1,0 +1,6 @@
+key = "normalCredits"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting credits in normal start mode"

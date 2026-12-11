@@ -1,0 +1,6 @@
+key = "<factionname>RaceIcon"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Faction logo bitmap, picked by the faction's name value"

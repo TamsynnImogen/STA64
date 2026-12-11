@@ -1,0 +1,9 @@
+key = "fireball"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Explosion ODF spawned when the craft is destroyed"
+
+[support]
+status = "yes"

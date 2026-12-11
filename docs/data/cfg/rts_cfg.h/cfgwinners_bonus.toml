@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "cfgWINNERS_BONUS"
+status = "yes"
+note = "Admiral's Log points of a winning seat; a missing or non-numeric entry keeps the engine's own value (zero)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

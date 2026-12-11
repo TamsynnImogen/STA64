@@ -1,0 +1,9 @@
+key = "intrinsicValue"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Target worth used by AI global goal evaluation"
+
+[support]
+status = "yes"

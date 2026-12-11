@@ -1,0 +1,9 @@
+key = "weaponIconCriticalColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Weapon icon colour at critical health"
+
+[support]
+status = "yes"

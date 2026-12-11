@@ -1,0 +1,6 @@
+key = "accelCont"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Initial acceleration value; takes over if higher than acceleration"

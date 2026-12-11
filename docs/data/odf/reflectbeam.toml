@@ -1,0 +1,9 @@
+key = "reflectBeam"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Whether beam ordnance is reflected"
+
+[support]
+status = "yes"

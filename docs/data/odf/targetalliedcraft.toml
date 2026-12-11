@@ -1,0 +1,9 @@
+key = "targetAlliedCraft"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Allows firing at allied ships"
+
+[support]
+status = "yes"

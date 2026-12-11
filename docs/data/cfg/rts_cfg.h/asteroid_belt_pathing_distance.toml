@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "ASTEROID_BELT_PATHING_DISTANCE"
+status = "yes"
+note = "Path planner distance."

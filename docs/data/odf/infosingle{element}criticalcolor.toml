@@ -1,0 +1,6 @@
+key = "infoSingle<Element>CriticalColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Tint used at or below 25 percent for ammo and shield elements"

@@ -1,0 +1,9 @@
+key = "warpEnable"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Weapon may fire while owner is at warp"
+
+[support]
+status = "yes"

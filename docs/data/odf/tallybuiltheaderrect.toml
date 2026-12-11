@@ -1,0 +1,6 @@
+key = "tallyBuiltHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Tally tab: built column header area"

@@ -1,0 +1,6 @@
+key = "dilithiumHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: dilithium column header area"

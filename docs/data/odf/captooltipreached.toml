@@ -1,0 +1,9 @@
+key = "capTooltipReached"
+
+[manual]
+engine = "FO"
+kind = "string"
+purpose = "Tooltip shown on build buttons whose cap is full"
+
+[support]
+status = "yes"

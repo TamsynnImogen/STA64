@@ -1,0 +1,9 @@
+key = "ASSAULT"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Commands-config relay: Shows the Assault Transport command"
+
+[support]
+status = "yes"

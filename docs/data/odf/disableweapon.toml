@@ -1,0 +1,9 @@
+key = "disableWeapon"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Index of the owner's weapon slot that this ordnance disables"
+
+[support]
+status = "yes"

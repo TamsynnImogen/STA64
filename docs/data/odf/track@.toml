@@ -1,0 +1,9 @@
+key = "track#"
+
+[manual]
+engine = "FO4"
+kind = "string"
+purpose = "In-game music track for the faction; index sets play order"
+
+[support]
+status = "yes"

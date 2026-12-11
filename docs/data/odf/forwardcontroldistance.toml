@@ -1,0 +1,10 @@
+key = "forwardControlDistance"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Smooth physics: controls when deceleration damping starts near target"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

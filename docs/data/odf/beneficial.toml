@@ -1,0 +1,9 @@
+key = "beneficial"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Weapon helps allies, so owner does not attack the target with other weapons"
+
+[support]
+status = "yes"

@@ -1,0 +1,9 @@
+key = "biomatterCost"
+
+[manual]
+engine = "A2;FO"
+kind = "float"
+purpose = "Build cost in the biomatter/supply resource; negative values pay into the pool"
+
+[support]
+status = "yes"

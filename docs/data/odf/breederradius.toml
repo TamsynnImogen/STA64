@@ -1,0 +1,6 @@
+key = "breederRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Range within which a Mother serves a Breeder"

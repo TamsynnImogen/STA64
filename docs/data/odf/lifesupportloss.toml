@@ -1,0 +1,9 @@
+key = "lifesupportLoss"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Percent of remaining crew lost per second while life support is down"
+
+[support]
+status = "yes"

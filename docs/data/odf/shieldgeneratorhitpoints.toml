@@ -1,0 +1,9 @@
+key = "shieldGeneratorHitpoints"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Subsystem hitpoints; 0 means the craft lacks this subsystem"
+
+[support]
+status = "yes"

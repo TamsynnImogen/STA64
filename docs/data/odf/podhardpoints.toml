@@ -1,0 +1,9 @@
+key = "podHardpoints"
+
+[manual]
+engine = "A2"
+kind = "string;array"
+purpose = "Hardpoints on the model where research pods are built"
+
+[support]
+status = "yes"

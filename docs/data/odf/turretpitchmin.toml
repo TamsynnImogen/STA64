@@ -1,0 +1,9 @@
+key = "turretPitchMin"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Turret minimum pitch (deg)"
+
+[support]
+status = "yes"

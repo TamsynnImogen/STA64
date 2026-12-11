@@ -1,0 +1,6 @@
+key = "acceleration"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Acceleration up to the maximum chase speed"

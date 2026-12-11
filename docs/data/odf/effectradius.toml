@@ -1,0 +1,9 @@
+key = "effectRadius"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Radius of the area effect, independent of the model size"
+
+[support]
+status = "yes"

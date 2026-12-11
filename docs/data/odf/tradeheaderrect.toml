@@ -1,0 +1,6 @@
+key = "tradeHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Economy tab: trade column header area"

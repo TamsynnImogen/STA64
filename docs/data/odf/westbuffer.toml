@@ -1,0 +1,9 @@
+key = "westBuffer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Per-direction adjustment of the footprint buffer on the west side"
+
+[support]
+status = "yes"

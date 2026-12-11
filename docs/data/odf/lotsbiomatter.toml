@@ -1,0 +1,9 @@
+key = "lotsBiomatter"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting biomatter at Lots/Double resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

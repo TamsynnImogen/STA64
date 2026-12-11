@@ -1,0 +1,6 @@
+key = "emissiveLifeSupport"
+
+[manual]
+engine = "EXT"
+kind = "string"
+purpose = "Emissive map for life support"

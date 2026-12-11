@@ -1,0 +1,6 @@
+key = "totalScoreHeaderRect"
+
+[manual]
+engine = "A2"
+kind = "rect"
+purpose = "Score tab: total score column header area"

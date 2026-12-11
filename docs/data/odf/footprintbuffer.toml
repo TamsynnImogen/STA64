@@ -1,0 +1,6 @@
+key = "footPrintBuffer"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Rectangular footprint size blocking nearby building"

@@ -1,0 +1,9 @@
+key = "infoSingleRegistryTextArea"
+
+[manual]
+engine = "EXT"
+kind = "table;rect"
+purpose = "Registry text rectangle"
+
+[support]
+status = "yes"

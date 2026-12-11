@@ -1,0 +1,6 @@
+key = "cfg_SIEGE_RECOMPUTE_DEFENSES_TIME"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "AI tuning constant, hardcoded default exposed as a config key"

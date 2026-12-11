@@ -1,0 +1,9 @@
+key = "scaleEffectRange"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance from centre at which entering craft begin to stretch"
+
+[support]
+status = "yes"

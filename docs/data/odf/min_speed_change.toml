@@ -1,0 +1,6 @@
+key = "min_speed_change"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Minimum rate at which the nebula's pulsating light changes"

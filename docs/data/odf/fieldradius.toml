@@ -1,0 +1,9 @@
+key = "fieldRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Radius of the field and its impassable footprint"
+
+[support]
+status = "yes"

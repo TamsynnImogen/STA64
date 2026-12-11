@@ -1,0 +1,6 @@
+key = "defaultMovementAutonomy"
+
+[manual]
+engine = "FO4"
+kind = "enum"
+purpose = "Per-craft default movement autonomy (0-2), -1 inherits"

@@ -1,0 +1,9 @@
+key = "numberOfWorkerbees"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Number of worker bees the rig carries"
+
+[support]
+status = "yes"

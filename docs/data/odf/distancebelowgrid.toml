@@ -1,0 +1,9 @@
+key = "distanceBelowGrid"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Depth below the map plane when moved below the combat area"
+
+[support]
+status = "yes"

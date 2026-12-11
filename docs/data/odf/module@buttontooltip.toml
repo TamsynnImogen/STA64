@@ -1,0 +1,9 @@
+key = "module#ButtonTooltip"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Tooltip shown for the module button"
+
+[support]
+status = "yes"

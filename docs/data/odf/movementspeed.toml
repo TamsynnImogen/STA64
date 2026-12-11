@@ -1,0 +1,6 @@
+key = "movementSpeed"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Speed at which scrambled interface panels move"

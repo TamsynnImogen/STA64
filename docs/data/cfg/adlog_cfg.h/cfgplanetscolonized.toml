@@ -1,0 +1,5 @@
+file = "ADLOG_CFG.h"
+entry = "cfgPlanetsColonized"
+status = "yes"
+note = "Admiral's Log score weight (Armada II family): read through RTS_CFG.h and its includes; a missing or non-numeric entry keeps the engine's own value."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

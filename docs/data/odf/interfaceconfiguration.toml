@@ -1,0 +1,9 @@
+key = "interfaceConfiguration"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "GUI configuration file used by the faction"
+
+[support]
+status = "yes"

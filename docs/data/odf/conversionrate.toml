@@ -1,0 +1,9 @@
+key = "conversionRate"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Fraction of drained hull points converted into biomatter"
+
+[support]
+status = "yes"

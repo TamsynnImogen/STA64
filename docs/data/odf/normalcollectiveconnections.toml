@@ -1,0 +1,6 @@
+key = "normalCollectiveConnections"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Starting collective connections in normal mode"

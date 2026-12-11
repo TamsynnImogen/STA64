@@ -1,0 +1,6 @@
+key = "wave_Effect"
+
+[manual]
+engine = "A2"
+kind = "string"
+purpose = "Explosion ODF used for the wave visual (24 character limit); must exist or crash"

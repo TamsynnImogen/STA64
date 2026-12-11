@@ -1,0 +1,90 @@
+"""Tests of tools/odf_data.py (the per-key ODF data) and the committed data itself."""
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+
+import odf_data as o
+
+
+def write(path: Path, text: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class Names(unittest.TestCase):
+    def test_digit_runs_collapse_and_file_names_are_portable(self):
+        self.assertEqual(o.norm_key("weapon12Name"), "weapon#name")
+        self.assertEqual(o.norm_key("STA64_fireArc2"), "sta64_firearc2")
+        self.assertEqual(o.file_name("weapon#name"), "weapon@name.toml")
+        self.assertEqual(o.file_name("<prefix>tooltip"), "{prefix}tooltip.toml")
+        with self.assertRaises(o.DataError):
+            o.file_name("bad/key")
+
+
+class RoundTrip(unittest.TestCase):
+    def test_import_then_load_keeps_every_cell(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            sup, man, cfg = d / "s.csv", d / "m.csv", d / "c.csv"
+            with open(sup, "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["key", "status", "note", "ignored", "verified"])
+                w.writerow(["weapon#name", "partial", 'a "quoted", comma\\note', "FO4;A1", "A2:exe;A1:bench"])
+                w.writerow(["onlysupport", "no", "", "", ""])
+            with open(man, "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["key", "engine", "kind", "purpose"])
+                w.writerow(["weapon1Name", "A2;FO4?", "string", "Ünïcode purpose"])
+            with open(cfg, "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["file", "entry", "status", "note", "ignored", "verified"])
+                w.writerow(["RTS_CFG.h", "SOME_ENTRY", "yes", "x", "A1", "A2:exe"])
+            o.import_csv(sup, man, cfg, odf_dir=d / "odf", cfg_dir=d / "cfg")
+            keys = o.load_keys(d / "odf")
+            k = keys["weapon#name"]
+            self.assertEqual(k["key"], "weapon1Name")
+            self.assertEqual(k["manual"], dict(engine="A2;FO4?", kind="string", purpose="Ünïcode purpose"))
+            self.assertEqual(k["support"], dict(status="partial", note='a "quoted", comma\\note',
+                                                ignored=["A1", "FO4"], verified={"A1": "bench", "A2": "exe"}))
+            self.assertIsNone(keys["onlysupport"]["manual"])
+            [c] = o.load_cfg(d / "cfg")
+            self.assertEqual((c["file"], c["entry"], c["ignored"], c["verified"]),
+                             ("RTS_CFG.h", "SOME_ENTRY", ["A1"], {"A2": "exe"}))
+            self.assertTrue((d / "cfg" / "rts_cfg.h" / "some_entry.toml").exists())
+
+    def test_bad_cells_are_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            write(d / "odf" / "k.toml", 'key = "k"\n[support]\nstatus = "maybe"\n')
+            with self.assertRaises(o.DataError):
+                o.load_keys(d / "odf")
+            write(d / "odf" / "k.toml", 'key = "k"\n[support]\nstatus = "yes"\nignored = ["FO"]\n')
+            with self.assertRaises(o.DataError):
+                o.load_keys(d / "odf")
+            write(d / "odf" / "k.toml", 'key = "K2"\n[manual]\nkind = "int"\n')
+            with self.assertRaisesRegex(o.DataError, "belongs in k@.toml"):
+                o.load_keys(d / "odf")
+
+
+class Join(unittest.TestCase):
+    def test_manual_tags_scan_and_ignored_make_the_game_columns(self):
+        keys = {
+            "a": dict(key="aKey", manual=dict(engine="A2;FO4", kind="", purpose="p"), support=None),
+            "b": dict(key="b", manual=None,
+                      support=dict(status="yes", note="n", ignored=["A1", "FO3", "FO4", "Roots"], verified={})),
+        }
+        scan = {"a": dict(key="akey", A1="1", A2="0", FO="0", kind="int"),
+                "b": dict(key="bKey", A1="1", A2="1", FO="1", kind="bool")}
+        rows = {r[0]: r for r in o.key_rows(keys, scan)}
+        self.assertEqual(rows["aKey"], ["aKey", "1", "1", "4", "0", "int", "p", "no", "", ""])
+        self.assertEqual(rows["bKey"], ["bKey", "x", "1", "x", "0", "bool", "", "yes", "n", "A1;FO3;FO4;Roots"])
+
+
+class CommittedData(unittest.TestCase):
+    def test_the_committed_data_passes_the_check(self):
+        self.assertEqual(o.check(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

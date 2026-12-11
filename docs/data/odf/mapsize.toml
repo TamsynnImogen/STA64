@@ -1,0 +1,9 @@
+key = "mapSize"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Scale factor for the minimap sprite"
+
+[support]
+status = "yes"

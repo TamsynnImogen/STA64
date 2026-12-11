@@ -1,0 +1,6 @@
+key = "speed_change_period_divisor"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Divisor for the light-change step"

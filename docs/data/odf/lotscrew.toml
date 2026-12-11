@@ -1,0 +1,9 @@
+key = "lotsCrew"
+
+[manual]
+engine = "A2"
+kind = "int"
+purpose = "Starting crew at Lots/Double resource setting; defaults from RTS_CFG.h"
+
+[support]
+status = "yes"

@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "NEAR_CLIPPING_PLANE"
+status = "parsed"
+note = "Read and marked; not applied to the camera."

@@ -60,7 +60,7 @@ Clarification: a fixed lookup name by which the original engine selects an entry
 Limits:
 
 - This covers lookup names and fixed file paths only (see the extension below). It does not cover the definitions themselves, values, or any other names from game assets (units, maps, missions, files, textures); those stay under the rules above.
-- The names and paths appear in code only: not in issues, pull request bodies, review comments, commit messages, docs, WORKPLAN or TODO.md.
+- The names and paths appear in code only: not in issues, pull request bodies, review comments, commit messages, docs, WORKPLAN or the TODO list (`TODO.md`, `docs/todo/`).
 
 Extension, same day (the same decider): the same exception holds for a fixed file path by which the original engine opens data that the player's install provides (by kind: a shell background picture, an intro movie). It may be a named constant in STA64's code only, where the code needs it to open that file at run time. Each such constant has a one-line comment with the rule and the evidence grade. Where the path is specific to one game or profile, it must be identifiable which one, by the constant's name, its module or the comment. The file itself and anything read from it are never committed, and a mod may provide its own file under that path. `main` already carries such constants for the intro movies, and the campaign-screen work (draft PR #1374) depends on this extension.
 

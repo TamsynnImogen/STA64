@@ -1,0 +1,9 @@
+key = "boardingInterval"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds each boarding event lasts"
+
+[support]
+status = "yes"

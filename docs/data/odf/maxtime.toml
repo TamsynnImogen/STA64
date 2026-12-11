@@ -1,0 +1,6 @@
+key = "maxTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Maximum seconds a panel moves in one direction"

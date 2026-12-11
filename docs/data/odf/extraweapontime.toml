@@ -1,0 +1,9 @@
+key = "extraWeaponTime"
+
+[manual]
+engine = "FO"
+kind = "float;multirow"
+purpose = "Seconds the granted extra weapon remains"
+
+[support]
+status = "yes"

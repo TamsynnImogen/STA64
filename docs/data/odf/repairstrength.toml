@@ -1,0 +1,9 @@
+key = "repairStrength"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Scales faction repair speed; larger means slower repair"
+
+[support]
+status = "yes"

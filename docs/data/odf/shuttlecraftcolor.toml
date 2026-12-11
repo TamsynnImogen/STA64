@@ -1,0 +1,6 @@
+key = "shuttleCraftColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "RGB colour of the shuttle craft row when healthy"

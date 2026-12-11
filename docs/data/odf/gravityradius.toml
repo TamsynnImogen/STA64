@@ -1,0 +1,9 @@
+key = "gravityRadius"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Distance within which units with dead engines are pulled in"
+
+[support]
+status = "yes"

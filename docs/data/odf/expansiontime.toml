@@ -1,0 +1,9 @@
+key = "expansionTime"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Seconds to grow from minimum to maximum size"
+
+[support]
+status = "yes"

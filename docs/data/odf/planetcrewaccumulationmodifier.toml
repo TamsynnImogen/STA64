@@ -1,0 +1,12 @@
+key = "planetCrewAccumulationModifier"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Crew gain modifier for a starbase near a planet; no effect in stock"
+
+[support]
+status = "parsed"
+note = "Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

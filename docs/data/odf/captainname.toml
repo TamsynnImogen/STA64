@@ -1,0 +1,6 @@
+key = "captainName"
+
+[manual]
+engine = "EXT?"
+kind = "table;rect"
+purpose = "Legacy fallback rectangle for captain text"

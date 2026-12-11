@@ -1,0 +1,6 @@
+key = "animationX#start"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Start frame/time of the SOD animation clip for slot X (name listed only in module table)"

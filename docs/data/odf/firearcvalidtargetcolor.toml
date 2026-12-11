@@ -1,0 +1,9 @@
+key = "fireArcValidTargetColor"
+
+[manual]
+engine = "EXT"
+kind = "rgb"
+purpose = "Preview colour while target is inside the arc"
+
+[support]
+status = "yes"
