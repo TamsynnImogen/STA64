@@ -7,8 +7,8 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 
 ## Needs your check
 
-- [?] Smooth flight, turning from rest (smooth turn factor PR): on stock Armada II order a capital ship whose physics file sets `turnOmegaFractionAtRest` below 1 to a point behind it from a standstill. STA64 now turns it at its full rate at once (read from the executable, static); compare the yaw rate with the original's. Also compare the turn rate at warp, which the fractions now raise above impulse speed.
-- [?] Fleet Operations braking (smooth turn factor PR): in an FO profile, stop a ship flying at impulse and compare its braking distance with the original's; STA64 brakes at `backwardAccel` times the forward acceleration (read from the hook, static). Stock Armada II keeps braking at the forward acceleration.
+- [?] Smooth flight, turning from rest (#1717): on stock Armada II order a capital ship whose physics file sets `turnOmegaFractionAtRest` below 1 to a point behind it from a standstill. STA64 now turns it at its full rate at once (read from the executable, static); compare the yaw rate with the original's. Also compare the turn rate at warp, which the fractions now raise above impulse speed.
+- [?] Fleet Operations braking (#1717): in an FO profile, stop a ship flying at impulse and compare its braking distance with the original's; STA64 brakes at `backwardAccel` times the forward acceleration (read from the hook, static). Stock Armada II keeps braking at the forward acceleration.
 - [?] SIM-82 mounted combat (#1673): inspect a glTF turret tracking with separate yaw and elevation, then hit a unit with unequal quad shields from two sides. Check that physical armour uses the hull impact while ordinary shields show the struck facing.
 - [?] SIM-82 mounted projectiles (#1673): automated coverage verifies both glTF muzzle positions, hull rotation, elevation and deterministic continuation. In a windowed run, compare the visible barrel, muzzle flash and projectile at firing in Stock and Remaster. Repeat with an above-plane target and with the hull turned.
 

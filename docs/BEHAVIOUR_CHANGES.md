@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: smooth flight, at-rest turn fractions and Fleet Operations braking
+## PR #1717: smooth flight, at-rest turn fractions and Fleet Operations braking
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the
 Fleet Operations engines are the same routine; the braking row from the three FO hooks).
