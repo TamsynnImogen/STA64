@@ -1,4 +1,4 @@
-# PR #0: Borg resource costs per game; unread resource key spellings ignored
+# PR #1799: Borg resource costs per game; unread resource key spellings ignored
 
 Evidence grade for every row: read from the executables and hooks, static (stock Armada II's cost
 getters, the 3.x hook's patch of the latinum getter, the Evolution and Roots hooks' replacement
