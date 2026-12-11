@@ -1,4 +1,4 @@
-# PR #0: Effects per game: default death explosion, unibeam drawn as a phaser, FO impact explosion choice and size
+# PR #1802: Effects per game: default death explosion, unibeam drawn as a phaser, FO impact explosion choice and size
 
 Evidence grades: the default death explosion and the classes that read it, read from the executable, static (Armada I,
 stock Armada II, Roots' engine; the Dominion War and Evolution engines derived); the craft-derived classes read from
