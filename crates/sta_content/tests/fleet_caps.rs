@@ -1,11 +1,12 @@
-//! SIM-44: a unit's `fleetCapFile` is a capacity list the build gate applies like the XML tech
-//! tree's `<capacitylist>`, where no XML list of that name exists.
+//! SIM-44: a unit's `fleetCapFile` is a cap list the build gate applies by the Dominion War
+//! hook's rule. Only that hook reads the file (read from the executable, static): Fo3, and
+//! Native content, load it; every other profile ignores the key.
 
-use sta_content::{Availability, ContentDb, Overrides, Owned, Profile, TechTree, Unmet, odf::load_with};
+use sta_content::{Availability, ContentDb, Overrides, Owned, Profile, TechState, TechTree, Unmet, odf::load_with};
 
-const CAP: &str = "fleetCapClass0 = \"cruiser\"\nfleetCapClass0CapValue = 2\nfleetCapClass1 = \"frigate\"\nmaxCap = 4\ncapTooltip = \"Cruisers ( %d / %d )\"\n";
+const CAP: &str = "fleetCapClass0 = \"cruiser\"\nfleetCapClass0capValue = 2\nfleetCapClass1 = \"frigate\"\nmaxCap = 4\ncapTooltip = \"Cruisers ( %d / %d )\"\n";
 
-fn load(cap: &str) -> ContentDb {
+fn load_as(profile: Profile, cap: &str) -> ContentDb {
     let files = [
         ("yard", "classLabel = \"shipyard\"\nbuildItem0 = \"cruiser\"\nbuildItem1 = \"frigate\"\n".to_owned()),
         ("cruiser", "classLabel = \"craft\"\nfleetCapFile = \"capfile.odf\"\n".to_owned()),
@@ -13,7 +14,7 @@ fn load(cap: &str) -> ContentDb {
         ("capfile", cap.to_owned()),
     ];
     let stems: Vec<String> = ["yard", "cruiser", "frigate"].iter().map(|s| s.to_string()).collect();
-    let (db, warnings) = load_with(Profile::Fo4, &Overrides::default(), &stems, &mut |name, version| {
+    let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, version| {
         (version == 0).then(|| files.iter().find(|(s, _)| name.eq_ignore_ascii_case(&format!("{s}.odf"))).map(|(_, t)| t.clone())).flatten()
     })
     .unwrap();
@@ -21,49 +22,136 @@ fn load(cap: &str) -> ContentDb {
     db
 }
 
+fn load(cap: &str) -> ContentDb {
+    load_as(Profile::Fo3, cap)
+}
+
 fn owning(cruisers: u32, frigates: u32) -> Owned {
     Owned::new("fx").with("cruiser", cruisers).with("frigate", frigates)
 }
 
+fn full() -> Availability {
+    Availability::Locked { unmet: vec![Unmet::CapacityFull("capfile".into())], hidden: false }
+}
+
+fn gate(db: &ContentDb, state: &dyn TechState, what: &str, ai: bool) -> Availability {
+    TechTree::default().availability_for_builder(db, what, "yard", state, ai)
+}
+
 #[test]
-fn the_cap_file_is_read_as_a_capacity_list() {
+fn the_cap_file_is_read_as_the_dominion_war_hook_reads_it() {
     let db = load(CAP);
     let cap = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.clone().unwrap();
     assert_eq!(cap.name, "capfile");
     assert_eq!(cap.max, 4);
     assert_eq!(cap.members, [("cruiser".to_owned(), 2), ("frigate".to_owned(), 1)], "capValue defaults to 1");
+    assert!(cap.count_constructions, "countConstructions defaults to on");
+    assert!(!cap.simple_mode && !cap.refuses_ai);
+    // Reached falls back to the plain text, Over to Reached.
     assert_eq!(cap.tooltip, "Cruisers ( %d / %d )");
+    assert_eq!(cap.tooltip_reached, "Cruisers ( %d / %d )");
+    assert_eq!(cap.tooltip_over, "Cruisers ( %d / %d )");
+    let db = load(&format!("{CAP}capTooltipReached = \"Full\"\n"));
+    let cap = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.clone().unwrap();
+    assert_eq!((cap.tooltip_reached.as_str(), cap.tooltip_over.as_str()), ("Full", "Full"));
+    let db = load(&format!("{CAP}capTooltipReached = \"Full\"\ncapTooltipOver = \"Too many\"\n"));
+    let cap = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.clone().unwrap();
+    assert_eq!(cap.tooltip_over, "Too many");
     // Both units share the one list.
     assert!(std::sync::Arc::ptr_eq(&cap, db.unit(db.key("frigate").unwrap()).unwrap().fleet_cap.as_ref().unwrap()));
 }
 
 #[test]
-fn the_build_gate_refuses_once_the_weighted_count_reaches_the_cap() {
-    let db = load(CAP);
-    let tree = TechTree::default();
-    let gate = |o: &Owned, what: &str| tree.availability_for_builder(&db, what, "yard", o, false);
-    // 1 cruiser (2) + 1 frigate (1) = 3 < 4: room.
-    assert_eq!(gate(&owning(1, 1), "cruiser"), Availability::Available);
-    // 2 cruisers = 4: full, for every member.
-    for what in ["cruiser", "frigate"] {
-        assert_eq!(gate(&owning(2, 0), what), Availability::Locked { unmet: vec![Unmet::CapacityFull("capfile".into())], hidden: false }, "{what}");
+fn only_the_dominion_war_profile_and_native_content_read_the_cap_file() {
+    for profile in Profile::ALL {
+        let db = load_as(profile, CAP);
+        let capped = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.is_some();
+        assert_eq!(capped, matches!(profile, Profile::Fo3 | Profile::Native), "{profile:?}");
+        if !capped {
+            assert_eq!(gate(&db, &owning(9, 9), "cruiser", false), Availability::Available, "{profile:?}");
+        }
     }
 }
 
 #[test]
-fn an_xml_list_of_the_same_name_governs_and_no_max_means_no_limit() {
+fn the_build_counts_its_own_weight_against_the_cap() {
+    let db = load(CAP);
+    // 1 cruiser (2) + 1 frigate (1) = 3: a frigate fits (4), a cruiser does not (5).
+    assert_eq!(gate(&db, &owning(1, 1), "frigate", false), Availability::Available);
+    assert_eq!(gate(&db, &owning(1, 1), "cruiser", false), full());
+    // 2 cruisers = 4: full for every member.
+    for what in ["cruiser", "frigate"] {
+        assert_eq!(gate(&db, &owning(2, 0), what, false), full(), "{what}");
+    }
+}
+
+#[test]
+fn a_cap_file_without_max_cap_allows_one_unit() {
+    let db = load(&CAP.replace("maxCap = 4\n", ""));
+    assert_eq!(gate(&db, &owning(0, 0), "frigate", false), Availability::Available);
+    assert_eq!(gate(&db, &owning(0, 1), "frigate", false), full());
+}
+
+#[test]
+fn the_class_list_stops_at_the_first_missing_index() {
+    let db = load("fleetCapClass0 = \"cruiser\"\nfleetCapClass2 = \"frigate\"\nmaxCap = 2\n");
+    let cap = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.clone().unwrap();
+    assert_eq!(cap.members, [("cruiser".to_owned(), 1)]);
+    // Frigates are not counted, and a frigate weighs nothing.
+    assert_eq!(gate(&db, &owning(1, 5), "cruiser", false), Availability::Available);
+    assert_eq!(gate(&db, &owning(2, 5), "frigate", false), Availability::Available);
+}
+
+#[test]
+fn simple_mode_caps_each_class_on_its_own() {
+    let db = load(&format!("{CAP}simpleCapMode = 1\n"));
+    let cap = db.unit(db.key("cruiser").unwrap()).unwrap().fleet_cap.clone().unwrap();
+    assert!(cap.simple_mode && cap.members.is_empty(), "the class list is not read");
+    // 3 frigates and 4 cruisers: each class is counted alone, weight 1, against maxCap 4.
+    assert_eq!(gate(&db, &owning(3, 3), "frigate", false), Availability::Available);
+    assert_eq!(gate(&db, &owning(4, 3), "cruiser", false), full());
+    assert_eq!(gate(&db, &owning(4, 3), "frigate", false), Availability::Available);
+}
+
+#[test]
+fn affects_ai_off_refuses_the_classes_to_ai_players() {
+    let db = load(&format!("{CAP}affectsAI = 0\n"));
+    assert_eq!(gate(&db, &owning(0, 0), "frigate", false), Availability::Available);
+    assert_eq!(gate(&db, &owning(0, 0), "frigate", true), full());
+    let db = load(CAP);
+    assert_eq!(gate(&db, &owning(0, 0), "frigate", true), Availability::Available);
+}
+
+/// Owned units plus builds in progress.
+struct Building(Owned, u32);
+
+impl TechState for Building {
+    fn count(&self, odf: &str) -> u32 { self.0.count(odf) }
+    fn construction_count(&self, odf: &str) -> u32 { if odf == "frigate" { self.1 } else { 0 } }
+    fn race(&self) -> &str { self.0.race() }
+    fn has_ally(&self, race: &str) -> bool { self.0.has_ally(race) }
+}
+
+#[test]
+fn builds_in_progress_count_unless_count_constructions_is_off() {
+    // 1 cruiser (2) + 1 frigate owned + 1 in the queue = 4: full.
+    let db = load(CAP);
+    assert_eq!(gate(&db, &Building(owning(1, 1), 1), "frigate", false), full());
+    let db = load(&format!("{CAP}countConstructions = 0\n"));
+    assert_eq!(gate(&db, &Building(owning(1, 1), 1), "frigate", false), Availability::Available);
+}
+
+#[test]
+fn an_xml_list_of_the_same_name_governs() {
     // The XML tree defines `capfile` itself: the ODF's maxCap 4 is not applied a second time.
     let db = load(CAP);
     let (tree, _) = TechTree::parse("t.xml", "<techtree><capacitylist name=\"capfile\" maxCapValue=\"100\"><obj capValue=\"1\">cruiser.odf</obj></capacitylist></techtree>");
     assert!(tree.capacity_list("capfile").is_some());
-    assert_ne!(tree.availability_for_builder(&db, "cruiser", "yard", &owning(5, 0), false), Availability::Locked { unmet: vec![Unmet::CapacityFull("capfile".into())], hidden: false });
-    // A cap file without maxCap (FO's veteran slots rely on the XML list): no limit of its own.
-    let db = load(&CAP.replace("maxCap = 4\n", ""));
-    assert_eq!(TechTree::default().availability_for_builder(&db, "cruiser", "yard", &owning(50, 0), false), Availability::Available);
+    assert_ne!(tree.availability_for_builder(&db, "cruiser", "yard", &owning(5, 0), false), full());
 }
 
-/// Install-gated (STA64_TEST_INSTALL + STA64_TEST_MOD, empty for none; skipped otherwise): every
-/// unit that names a cap file gets its list, and the lists with no XML counterpart carry a limit.
+/// Install-gated (STA64_TEST_INSTALL + STA64_TEST_MOD, empty for none; skipped otherwise): in a
+/// Fo3 install every unit that names a cap file gets its list; elsewhere none does.
 #[test]
 fn installed_cap_files_load() {
     let (Ok(root), Ok(m)) = (std::env::var("STA64_TEST_INSTALL"), std::env::var("STA64_TEST_MOD")) else { return };
@@ -71,16 +159,8 @@ fn installed_cap_files_load() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let named = db.units().filter(|u| u.raw.str("fleetCapFile").is_some()).count();
-    let capped: Vec<_> = db.units().filter_map(|u| u.fleet_cap.as_ref()).collect();
-    let mut names: Vec<&str> = capped.iter().map(|c| c.name.as_str()).collect();
-    names.sort();
-    names.dedup();
-    let xml: Vec<&str> = names.iter().copied().filter(|n| db.tech_tree().is_some_and(|t| t.capacity_list(n).is_some())).collect();
-    eprintln!("{named} units name a cap file, {} carry one; {} lists, {} also in the XML tree", capped.len(), names.len(), xml.len());
-    assert_eq!(named, capped.len(), "every named cap file loads");
-    for n in &names {
-        if !xml.contains(n) && capped.iter().any(|c| c.name == *n && c.max == i64::MAX) {
-            eprintln!("note: {n} has no maxCap and no XML list: no limit");
-        }
-    }
+    let capped = db.units().filter(|u| u.fleet_cap.is_some()).count();
+    eprintln!("{:?}: {named} units name a cap file, {capped} carry one", db.profile());
+    let reads = matches!(db.profile(), Profile::Fo3 | Profile::Native);
+    assert_eq!(capped, if reads { named } else { 0 });
 }

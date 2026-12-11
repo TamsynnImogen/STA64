@@ -117,6 +117,12 @@ pub struct CapacityList {
     pub tooltip_over: String,
     /// `(odf, capValue)` in file order.
     pub members: Vec<(String, i64)>,
+    /// A `fleetCapFile` only (`simpleCapMode`): each class naming the file is counted on its
+    /// own against `max`, weight 1, and `members` is not read.
+    pub simple_mode: bool,
+    /// A `fleetCapFile` only (`affectsAI = 0`): an AI-controlled player may not build a class
+    /// naming the file at all (read from the executable, static).
+    pub refuses_ai: bool,
 }
 
 impl CapacityList {
@@ -132,6 +138,26 @@ impl CapacityList {
             if total > self.max { return false; }
         }
         true
+    }
+
+    /// The Dominion War hook's `fleetCapFile` gate for one more `me` (read from the executable,
+    /// static): the weighted count of what the player owns (with builds in progress when
+    /// `count_constructions`) plus `me`'s own weight must not pass `max`; negative weights raise
+    /// the limit. A class the list does not name weighs 0. In simple mode only `me` is counted,
+    /// weight 1. An AI player is refused outright where `refuses_ai`.
+    pub fn fleet_cap_allows(&self, state: &dyn TechState, me: &str, ai: bool) -> bool {
+        if ai && self.refuses_ai {
+            return false;
+        }
+        let count = |odf: &str| owned_for_cap(state, odf, self.count_constructions);
+        let (used, own) = if self.simple_mode {
+            (count(me), 1)
+        } else {
+            let used = self.members.iter().map(|(odf, weight)| count(odf).saturating_mul(*weight))
+                .fold(0i64, i64::saturating_add);
+            (used, self.members.iter().find(|(odf, _)| odf == me).map_or(0, |(_, weight)| *weight))
+        };
+        used.saturating_add(own) <= self.max
     }
 }
 
@@ -607,11 +633,9 @@ impl TechTree {
         if check_capacity && a == Availability::Available
             && let Some(cap) = db.key(&stem(odf)).and_then(|k| db.unit(k)).and_then(|u| u.fleet_cap.as_deref())
             && !self.caps.contains_key(&cap.name)
+            && !cap.fleet_cap_allows(state, &stem(odf), ai)
         {
-            let used: i64 = cap.members.iter().map(|(o, v)| v.saturating_mul(i64::from(state.capacity_count(o)))).fold(0i64, i64::saturating_add);
-            if used >= cap.max {
-                return Availability::Locked { unmet: vec![Unmet::CapacityFull(cap.name.clone())], hidden: false };
-            }
+            return Availability::Locked { unmet: vec![Unmet::CapacityFull(cap.name.clone())], hidden: false };
         }
         a
     }
@@ -660,9 +684,9 @@ impl TechTree {
         if let Some(cap) = db.key(&me).and_then(|k| db.unit(k)).and_then(|u| u.fleet_cap.as_deref())
             && !self.caps.contains_key(&cap.name)
         {
-            let used = cap.members.iter().map(|(o, v)| v.saturating_mul(i64::from(state.capacity_count(o))))
-                .fold(0i64, i64::saturating_add);
-            return used < cap.max;
+            // The replacement path asks for a human player: the replace weapon's own reading of
+            // `affectsAI` was not traced.
+            return cap.fleet_cap_allows(state, &me, false);
         }
         true
     }
@@ -1233,6 +1257,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
         tooltip_over: n.attr("tooltipOver").unwrap_or("").to_owned(),
         members: Vec::new(),
+        ..CapacityList::default()
     };
     for m in &n.children {
         if !m.name.eq_ignore_ascii_case("obj") {

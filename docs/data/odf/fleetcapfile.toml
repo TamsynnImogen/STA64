@@ -7,3 +7,6 @@ purpose = "Fleet cap file applied to replacement"
 
 [support]
 status = "yes"
+note = "Read only where the Dominion War hook reads it (Fleet Operations 3.x profile, and Native content): the named cap file limits building and replacing the classes that name it. The Armada engines and the Fleet Operations 4.0 and Roots hooks have no reader; their caps come from the tech tree's capacity lists, so the key is ignored there."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1633,7 +1633,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // SIM-44: the cap file the build gate reads, only when set.
     if let Some(cap) = &u.fleet_cap {
         let members: Vec<String> = cap.members.iter().map(|(o, v)| format!("{o}:{v}")).collect();
-        c.raw("fleet_cap", &format!("{} {} [{}]", cap.name, cap.max, members.join(" ")));
+        c.raw("fleet_cap", &format!("{} {} [{}] simple:{} constructions:{} refuses_ai:{}", cap.name, cap.max,
+            members.join(" "), cap.simple_mode, cap.count_constructions, cap.refuses_ai));
     }
     // CON-52: the Borg spin keys, only when set (other content keeps its text).
     if let Some(b) = &u.a1_borg {

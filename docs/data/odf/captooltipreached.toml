@@ -6,4 +6,7 @@ kind = "string"
 purpose = "Tooltip shown on build buttons whose cap is full"
 
 [support]
-status = "yes"
+status = "parsed"
+note = "Cap file only (Fleet Operations 3.x, Native): read; absent falls back to capTooltip, as in the Dominion War hook. Not shown yet."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

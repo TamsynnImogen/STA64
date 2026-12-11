@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/techtree.rs
   - crates/sta_content/src/db.rs
+  - crates/sta_content/src/odf.rs
   - docs/data/techtree.md
 adr:
   - "0004 D10"
@@ -128,6 +129,40 @@ Operations XML tree behaves exactly as the engine's does has not been checked
 here. If a tree builds differently from what you expect, run the coverage report
 and open an issue.
 :::
+
+### Fleet cap files
+
+A unit ODF can name a cap file with `fleetCapFile`. Only the Fleet Operations
+3.x (Dominion War) profile and Native content read it; Armada I, Armada II,
+Fleet Operations 4.0 and Roots ignore the key, as their originals do (caps there
+come from the XML capacity lists above). The file is an ODF (names invented):
+
+```ini title="mymod_cap_escorts.odf"
+maxCap = 6
+fleetCapClass0 = "mymod_escort_a"
+fleetCapClass0capValue = 2
+fleetCapClass1 = "mymod_escort_b"
+capTooltip = "Escorts ( %d / %d )"
+```
+
+- A unit may be built while the weighted count of what the player owns, plus
+  the new unit's own weight, stays at or below `maxCap`. A file without
+  `maxCap` allows one unit.
+- `fleetCapClass0`, `fleetCapClass1`, ... list the counted classes; the list
+  stops at the first missing index. Each weighs `fleetCapClass<n>capValue`
+  (default 1); a negative weight raises the limit. A class that names the file
+  but is not listed weighs nothing.
+- `simpleCapMode = 1` ignores the list: each class naming the file is counted
+  on its own, weight 1, against `maxCap`.
+- `countConstructions = 0` leaves builds in progress out of the count (default:
+  they count).
+- `affectsAI = 0` keeps AI players from building the classes at all (default
+  1: the cap applies to them as to anyone).
+- `capTooltip`, `capTooltipReached` (default: `capTooltip`) and
+  `capTooltipOver` (default: `capTooltipReached`) are read; the build button
+  does not show them yet.
+- A replacement weapon with `replacementIgnoreFleetCap = 1` skips the cap.
+- An XML capacity list of the same name, where one exists, governs instead.
 
 ## Reference
 

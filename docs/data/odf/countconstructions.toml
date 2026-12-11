@@ -6,5 +6,7 @@ kind = "bool"
 purpose = "Whether queued builds count toward the cap"
 
 [support]
-status = "parsed"
-note = "Read into the tech-tree data; nothing applies it yet."
+status = "yes"
+note = "Cap file only (Fleet Operations 3.x, Native): builds in progress count toward the cap unless set to 0 (default on). The XML tech tree's attribute of the same name is a separate reading."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
