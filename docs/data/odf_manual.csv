@@ -179,7 +179,7 @@ buildTopY,A2,int,Build tab: Y position of the top of the list
 builtHeaderRect,A2,rect,Build tab: built column header area
 builtHeaderX,A2,int,Build tab: X position of the built header button
 buttonBorder,A2,enum,Legacy button border style from Armada I; no effect in A2/FO
-buttonPriority,A2,int,Picks which button wins when two share a slot (A2 only; FO uses craft weapon order)
+buttonPriority,A2,int,Armada I: order of the special-weapon rail. The Armada II family does not read it
 buttonSlot,A2,int,Special-weapon button position and order; 0 or negative hides the button
 buttonTextColor,A2,rgb,Text color for log buttons
 campaignN.background,EXT,string;path,Image shown behind selector for this campaign
@@ -1207,7 +1207,7 @@ shipInfoData,A2,rect,Value area for a debriefing statistic row
 shipInfoLabel,A2,rect,Label area for a debriefing statistic row
 shipIsBuiltByEvolution,A2,bool,AI may build it by evolving another object
 shipIsBuiltByShips,A2,bool,AI may build it with construction rig workers
-shipNameColor,EXT?,rgb,Selected ship-name colour (native low-strip colour; extended by CraftIdentity)
+shipNameColor,EXT?,rgb,Selected ship-name colour in Roots (single and builder panel); A2FOExtensions CraftIdentity uses it too. Not the info-bar name
 shipRegistry,EXT?,table;rect,Legacy fallback rectangle for registry text
 shipRegistryColor,EXT,rgb,Registry text colour
 shipsArrowDownRect,A2,rect,Ships tab scrollbar: down arrow area
@@ -1505,7 +1505,7 @@ waveName,A2,string,Explosion ODF used for the wave effect
 waveRange,A2,float,Radius of the wave; falls back to the weapon's range when unset
 waveSpeed,A2,float,Wave up-down cycle speed; non-functional
 weapon#,A2,string;array,"Weapon ODF carried, numbered from 1 with no gaps, paired with a hardpoint"
-weapon#iconpos,FO,vector,X Y position (0-100) of weapon icon on the wireframe; max 32 icons
+weapon#iconpos,FO,vector,"X Y position (0-100) of weapon icon on the wireframe; Fleet Operations hooks, one per weapon key, no fixed cap"
 weaponHardpoints#,A2,string;array,"Model hardpoint(s) from which the matching weapon fires, numbered in order"
 weaponIconColor,EXT,rgb,Weapon icon colour when weapons system healthy
 weaponIconCriticalColor,EXT,rgb,Weapon icon colour at critical health

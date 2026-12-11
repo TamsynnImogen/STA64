@@ -100,7 +100,7 @@ buildmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 buildtime,yes,,,
 buttonborder,no,Armada I draws the weapon button border from it (not implemented). No effect in Armada II and Fleet Operations; Roots reuses its slot for hitChanceMod.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 buttonname,yes,,,
-buttonpriority,yes,,,
+buttonpriority,yes,Armada I only: the order of the special-weapon rail. No reader in the Armada II family.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 buttonslot,yes,,,
 cameramsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 can_explore,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
@@ -123,7 +123,7 @@ canplaycolonizeplanets,yes,,,
 canresupplyself,yes,,,
 canshipyardrepair,yes,,,
 cantrade,yes,,,
-captainnamecolor,yes,,,
+captainnamecolor,yes,No original engine or hook reads it (layout files set it). STA64 colours an A2FOExtensions captain name with it and nothing else.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 captooltip,yes,,,
 captooltipreached,yes,,,
 cargo_ship,yes,,,
@@ -182,9 +182,9 @@ crewaffectsweapondelay,yes,,,
 crewcost,yes,,,
 crewhitpercent,yes,,,
 crewmodifier,parsed,"Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
-crewredstatus,yes,,,
+crewredstatus,yes,Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it.,,Roots:exe
 crewretreatratio,parsed,Read into the race's boarding rules; nothing uses it yet.,,
-crewyellowstatus,yes,,,
+crewyellowstatus,yes,Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it.,,Roots:exe
 criticalhitpercent,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 criticaltargethardpoints,partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2,A1:exe;A2:exe
 cstar.#,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1,A1:exe
@@ -454,7 +454,7 @@ infosinglequantumtorpedoestextarea,yes,,,
 infosingleregistrytextarea,yes,,,
 infosingleshieldbararea,yes,,,
 infosingleshuttlecrafttextarea,yes,,,
-infotextcolor,yes,,,
+infotextcolor,yes,"Selected-panel name, class and population text and the info-bar name in the Armada II family; the Fleet Operations hooks and Roots override name and class with their own keys.",,A2:exe;FO3:derived;FO4:derived;Roots:derived
 initdelay,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 initialcloak,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 initialdistance,yes,,,
@@ -859,7 +859,7 @@ ship,partial,"Armada II family: opens the orders and formations menus, command s
 shipid,yes,,,
 shipisbuiltbyevolution,parsed,Read into the unit's stats; no system uses it yet.,,
 shipisbuiltbyships,parsed,Read into the unit's stats; no system uses it yet.,,
-shipnamecolor,yes,,,
+shipnamecolor,yes,Roots only: the selected unit's name (single and builder panel). Stock layout files set it with no reader; no game uses it for the info-bar name.,A1;A2;FO3;FO4,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shipregistrycolor,yes,,,
 shiptype,yes,,,
 shockwave,yes,,,
@@ -978,11 +978,11 @@ sy_rollanglecoeff,yes,,,
 sy_rollveloccoeff,yes,,,
 sy_yawanglecoeff,yes,,,
 sy_yawveloccoeff,yes,,,
-systemiconcriticalcolor,yes,,,
-systemicondestroyedcolor,yes,,,
-systemicondisabledcolor,yes,,,
-systemiconhealthycolor,yes,,,
-systemiconlowcolor,yes,,,
+systemiconcriticalcolor,yes,"Roots: readout tier colour on the owner race's crew thresholds, zero included. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+systemicondestroyedcolor,yes,A2FOExtensions key; no engine reads it. In Roots only where the layout states it.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+systemicondisabledcolor,yes,Roots reads it (repair icon); A2FOExtensions surface elsewhere.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+systemiconhealthycolor,yes,Roots: readout tier colour on the owner race's crew thresholds. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+systemiconlowcolor,yes,Roots: readout tier colour on the owner race's crew thresholds. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 targetalliedbuildings,yes,,,
 targetalliedcraft,yes,,,
 targetenemybuildings,yes,,,
@@ -1019,8 +1019,8 @@ tohitstopmodifier,yes,,,
 tohitwarpmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A2:exe;FO3:exe;FO4:exe;Roots:exe
 toocloseforwarp,yes,,,
 tooclosetoturn,yes,,,
-tooltip,yes,,,
-tooltipdelay,yes,,,
+tooltip,yes,"Unit, weapon and command definitions.",,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
+tooltipdelay,yes,"Component definition, every game, applied under every stock look; absent: the engine default. STA64's own look and Native keep STA64's delays.",,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:exe
 tooslowtoturn,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,,A2:exe;FO3:exe;FO4:exe
 torpedoresupply,yes,,,
 torpedoresupplyrange,yes,,,
@@ -1072,9 +1072,9 @@ validtargets,yes,Read by every Fleet Operations hook; the sim runs the Fleet Ope
 vanisheffect,yes,,,
 veloccoeffstill,yes,,,
 velocwhencoeffhalf,yes,,,
-verbose,yes,,,
-verbosetooltip,yes,,,
-verbosetooltipdelay,yes,,,
+verbose,yes,Command definitions only (Armada II family); unit and weapon definitions never read it.,,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
+verbosetooltip,yes,Unit and weapon definitions only; command definitions read verbose instead.,,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
+verbosetooltipdelay,yes,"Component definition, every game, applied under every stock look; absent: the engine default (Armada I's is shorter). STA64's own look and Native keep STA64's delays.",,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:exe
 version,yes,,,
 visiblerange,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 vtypeallowed,yes,,,
@@ -1087,7 +1087,7 @@ wavearc,yes,,,A2:exe;FO3:exe;FO4:exe
 wavelength,no,Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet.,,A2:exe;FO3:exe;FO4:exe
 wavespeed,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 weapon#,yes,,,
-weapon#iconpos,yes,,,
+weapon#iconpos,yes,Fleet Operations hooks only (Roots included): weapon pictures on the selected panel. No reader in stock Armada II or Armada I.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 weaponhardpoints#,yes,,,
 weaponiconcolor,yes,,,
 weaponiconcriticalcolor,yes,,,

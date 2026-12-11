@@ -196,7 +196,9 @@ impl NativeCommands {
                     display_trade: odf.get_bool("displayTrade").unwrap_or(false),
                     is_buy: odf.get_bool("isBuy").unwrap_or(false),
                     tooltip: odf.get_str("tooltip").map(str::to_owned),
-                    verbose: odf.get_str("verbose").or_else(|| odf.get_str("verboseTooltip")).map(str::to_owned),
+                    // A command definition's verbose text is `verbose`; it never reads `verboseTooltip`
+                    // (read from the executable, static).
+                    verbose: odf.get_str("verbose").map(str::to_owned),
                     normal: colour(&odf, "colorNormal"),
                     hovered: colour(&odf, "colorMouseOver"),
                     pressed: colour(&odf, "colorPressed"),
@@ -356,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn command_tooltips_keep_empty_values_and_accept_verbose_tooltip_alias() {
+    fn command_tooltips_keep_empty_values_and_ignore_the_unit_verbose_key() {
         let install = Install::new("tooltip_alias");
         install.file("Data/odf/commands/allcommands.odf", "commandNames = \"stop\" \"attack\"\n")
             .file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\ntooltip = \"\"\nverboseTooltip = \"GUI_STOP_DETAILS\"\n")
@@ -364,7 +366,8 @@ mod tests {
         let loaded = NativeCommands::load(&install.mount(None));
         let stop = loaded.get("stop").unwrap();
         assert_eq!(stop.tooltip.as_deref(), Some(""));
-        assert_eq!(stop.verbose.as_deref(), Some("GUI_STOP_DETAILS"));
+        // A command definition reads `verbose` only; `verboseTooltip` is the unit and weapon key.
+        assert_eq!(stop.verbose, None);
         let attack = loaded.get("attack").unwrap();
         assert_eq!(attack.tooltip, None);
         assert_eq!(attack.verbose.as_deref(), Some(""));

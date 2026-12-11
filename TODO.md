@@ -1599,6 +1599,16 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] Fighter tether, allied repair upgrades, build-yard rule and the FO cease-fire edit (`sta_sim/src/fleet_ops4.rs`, `tech.rs`, `context.rs`, `repair/service.rs`, `db.rs` `is_single_use_yard`): still FleetOps4-only; `operationRange` and `isResearchedByYard` have their strings in every hook, the rest is not compared per hook.
 - [ ] Gift menu under Fo3 and Fo4 (`sta64/src/ui/hud/model.rs` `communications`): the sim accepts unit and resource gifts in every FO profile, but the HUD communications menu opens under FleetOps4 only, so Fo3 and Fo4 players cannot give anything yet. The `lib.rs` victory re-check shortcuts (killed units, `Edit::Hull`) also stay FleetOps4-only; victory itself honours `IamGameToTheDeathCondition` in every profile.
 
+### Follow-ups from the HUD name colours, status tiers and tooltip delays (#PRNUM, #1782; read from the executable and hooks, static)
+- [ ] Special weapons with `buttonSlot` 0 or absent (Armada II family, #1782): the engine gives them no palette button; STA64 still shows one. Check each class's own menu (colonize, cloak detection, self-destruct) before removing buttons.
+- [ ] Button colours (#1782, #1754, #1784): the five `button.odf` colours tint every standard button in every game; STA64 reads them per command ODF, gives special buttons only the active colour and the panel group a constant.
+- [ ] `infoSingleCaptainTextArea` content (#1782): stock Armada II prints a planet's population there; STA64 draws the A2FOExtensions captain row and the construction rig's job text. Where the original draws the rig job is a bench question (#1772).
+- [ ] Fleet-cap tooltips (#1782, with `fleetCapFile`, #1779): in Fo3 an absent `capTooltipReached` falls back to `capTooltip` and an absent `capTooltipOver` to `capTooltipReached`; STA64 reads the wrong key for the over text. FleetOps4 and Fo4 have no reader of `capTooltip*`.
+- [ ] Roots `buttonSlot` special values (#1782): one value removes the weapon from the engagement range (`movement/approach.rs`, SIM-36; not for the first weapon), another gives the weapon icon the healthy colour (consumer not traced).
+- [ ] Roots subsystem and weapon icons (#1782): the repair icon uses the healthy, critical and disabled colours on thresholds not traced; STA64 keeps the A2FOExtensions tiers for subsystem and weapon icons in every profile. The Roots readers of `weaponIconColor` are not traced.
+- [ ] Roots colour loader quirks (#1782, dormant in Roots data): the loader never stores the blue channel of `systemIconLowColor` (always zero), and an all-zero colour keeps the built-in one. STA64 takes the layout's colour as written.
+- [ ] Bench (#1772): Roots name colours (info bar `infoTextColor`, selected name `shipNameColor`); FO and Armada I tooltip delays; Roots tier colours on a race's thresholds.
+
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
 What the original games read or do that STA64 does not yet, so original

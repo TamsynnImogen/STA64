@@ -645,7 +645,9 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
                 act: Act::Build { builder: b.id, what: it.key, odf: it.odf.clone(), site },
                 look: it.look,
                 tip: definition.and_then(|d| d.raw.str("tooltip")).map(str::to_owned).unwrap_or_else(|| format!("Build {}", it.odf)),
-                verbose: Some(definition.and_then(|d| d.raw.str("verboseTooltip").or_else(|| d.raw.str("verbose"))).map_or(verbose, str::to_owned)),
+                // A unit or weapon class reads `verboseTooltip` only; `verbose` is a command definition's key
+                // (read from the executable, static).
+                verbose: Some(definition.and_then(|d| d.raw.str("verboseTooltip")).map_or(verbose, str::to_owned)),
                 requirements: it.requirements.clone(),
                 sprite_names: definition.map_or_else(Vec::new, |def| build_sprite_names(&def.model, &it.odf)),
                 keep_label: false,
@@ -699,7 +701,7 @@ pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: imp
 }
 
 /// What the Armada II stock tooltip of a build item is made of: the class's `tooltip`, `verboseTooltip`
-/// (else `verbose`) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
+/// (never `verbose`, a command definition's key) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
 /// size). The officer word is the text of the player's race's `officerRes` key.
 pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[Unmet]) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
@@ -724,7 +726,7 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     };
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
-        verbose: key("verboseTooltip").or_else(|| key("verbose")),
+        verbose: key("verboseTooltip"),
         hotkey: key("hotkeyLabel"),
         requirements: requirements.to_vec(),
         build_seconds,
@@ -1142,7 +1144,8 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             if let Some(tip) = weapon.raw.str("tooltip") {
                 b.tip = tip.to_owned();
             }
-            b.verbose = weapon.raw.str("verboseTooltip").or_else(|| weapon.raw.str("verbose")).map(str::to_owned);
+            // The weapon class reads `verboseTooltip` only (read from the executable, static).
+            b.verbose = weapon.raw.str("verboseTooltip").map(str::to_owned);
         }
         out.push(b);
     }
@@ -2265,6 +2268,29 @@ mod tests {
         assert_eq!(officers_key(&f), "GUI_CP_OFFICERS_RES", "no seat race: the default key");
         Arc::make_mut(&mut f.view).attrs.seats.push(sta_sim::attrs::SeatView { player: PlayerId(1), race: Some("PlayerRace".into()), ..Default::default() });
         assert_eq!(officers_key(&f), "K_PLAYER");
+    }
+
+    #[test]
+    fn a_build_items_verbose_text_is_its_verbose_tooltip_key_only() {
+        let fake = sta_content::fake::db();
+        let with = |odf: &'static str| {
+            let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+            for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+            for unit in fake.units() {
+                let mut unit = unit.clone();
+                if unit.odf == "fx_cruiser" {
+                    unit.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some(odf.to_owned())).unwrap());
+                }
+                b = b.unit(unit);
+            }
+            let db = b.build().unwrap();
+            let key = db.key("fx_cruiser").unwrap();
+            let f = HudFeed { content: Some(Arc::new(db)), player: PlayerId(1), ..Default::default() };
+            build_tip_parts(&f, key, &[]).unwrap().verbose
+        };
+        // `verbose` is a command definition's key: a unit class never reads it.
+        assert_eq!(with("tooltip = \"Hull\"\nverbose = \"Command text\"\n"), None);
+        assert_eq!(with("verboseTooltip = \"Unit text\"\nverbose = \"Command text\"\n").as_deref(), Some("Unit text"));
     }
 
     #[test]

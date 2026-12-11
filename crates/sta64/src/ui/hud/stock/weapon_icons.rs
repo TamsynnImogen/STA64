@@ -92,6 +92,14 @@ fn icon_rect(
     )
 }
 
+/// Whether the profile places weapon pictures by `weapon<n>IconPos`: only the three Fleet Operations
+/// hooks read the key (Roots included); stock Armada II, Armada I and Native have no reader (read from
+/// the executable and the hooks, static).
+fn reads_icon_positions(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+}
+
 fn weapon_stem(name: &str) -> &str {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     file.strip_suffix(".odf").unwrap_or(file)
@@ -105,6 +113,9 @@ pub(super) fn spawn(
     unit: &UnitView,
     db: &ContentDb,
 ) {
+    if !reads_icon_positions(db.profile()) {
+        return;
+    }
     let Some(def) = db.unit(unit.def) else { return };
 
     let mut mount = 0;
@@ -132,11 +143,8 @@ pub(super) fn spawn(
         image.names.push("systemicon_default".to_owned());
         let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
         let mut tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(tip));
-        if let Some(verbose) = weapon
-            .raw
-            .str("verboseTooltip")
-            .or_else(|| weapon.raw.str("verbose"))
-        {
+        // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
+        if let Some(verbose) = weapon.raw.str("verboseTooltip") {
             tooltip = tooltip.verbose(crate::ui::i18n::tooltip_key(verbose));
         }
         commands.spawn((
@@ -265,6 +273,69 @@ mod tests {
         // No key anywhere: vanilla.
         assert_eq!(ready_tint(Some(&sheet("")), Fixed::ONE, true), vanilla);
         assert_eq!(ready_tint(None, f(0.1), false), vanilla);
+    }
+
+    /// The fake content under `profile`, its cruiser carrying `odf` as its resolved definition.
+    fn cruiser_content(profile: sta_content::Profile, odf: &str) -> ContentDb {
+        let fake = sta_content::fake::db();
+        let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for weapon in fake.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in fake.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_cruiser" {
+                unit.raw = std::sync::Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some(odf.to_owned())).unwrap());
+            }
+            builder = builder.unit(unit);
+        }
+        builder.build().unwrap()
+    }
+
+    fn spawned_icons(db: &ContentDb) -> Vec<Tooltip> {
+        use sta_sim::WorldSource;
+        let mut source = sta_sim::fake::ScriptedSource::from_json5(
+            "{ units: [{ id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }",
+            db,
+        )
+        .unwrap();
+        let view = source.step(&[]).view;
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        let backdrop = world.spawn_empty().id();
+        let rect = R::new(0.0, 0.0, 200.0, 100.0);
+        spawn(&mut world.commands(), root, (rect, R::new(0.0, 0.0, 34.0, 34.0)), backdrop, &view.units[0], db);
+        world.flush();
+        world.query_filtered::<&Tooltip, With<WeaponIcon>>().iter(&world).cloned().collect()
+    }
+
+    #[test]
+    fn icon_positions_are_read_by_the_fleet_operations_profiles_only() {
+        use sta_content::Profile;
+        let odf = "weapon1 = fx_beam\nweapon1IconPos = 40 60\n";
+        for profile in Profile::ALL {
+            let fo = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
+            assert_eq!(spawned_icons(&cruiser_content(profile, odf)).len(), usize::from(fo), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_weapon_icon_reads_only_the_weapon_classes_verbose_key() {
+        let db = cruiser_content(sta_content::Profile::Fo3, "weapon1 = fx_beam\nweapon1IconPos = 40 60\n");
+        let mut weapons = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+        for weapon in db.weapons() {
+            let mut weapon = weapon.clone();
+            if weapon.odf == "fx_beam" {
+                weapon.raw = std::sync::Arc::new(sta_odf::resolve("fx_beam", &mut |_| Some("tooltip = \"Lance\"\nverbose = \"Command text\"\n".to_owned())).unwrap());
+            }
+            weapons = weapons.weapon(weapon);
+        }
+        for unit in db.units() {
+            weapons = weapons.unit(unit.clone());
+        }
+        let tips = spawned_icons(&weapons.build().unwrap());
+        assert_eq!(tips.len(), 1);
+        assert_eq!(tips[0].verbose, None, "`verbose` belongs to command definitions; a weapon has no verbose text without `verboseTooltip`");
     }
 
     #[test]

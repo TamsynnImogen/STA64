@@ -743,6 +743,32 @@ pub(super) fn rank_label(level: i32) -> Option<String> {
     (level > 0).then(|| format!("Rank {level}"))
 }
 
+/// The game's keys for the selected unit's name text (single and builder panel), after STA64's own
+/// `infoSingleNameTextColor`. Stock Armada II colours it with `infoTextColor` only; the Fleet
+/// Operations 3.x and 4 hooks let `nameTextColor` replace it; the Roots hook reads `shipNameColor`
+/// in that place and never `nameTextColor` (read from the executable and the hooks, static).
+/// Native keeps STA64's chain; Armada I has its own panel.
+fn name_colour_keys(profile: sta_content::Profile) -> &'static [&'static str] {
+    use sta_content::Profile;
+    match profile {
+        Profile::Sta2Classic => &["infoTextColor"],
+        Profile::Fo4 => &["shipNameColor", "infoTextColor"],
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Native | Profile::Sta1Classic => &["nameTextColor", "infoTextColor"],
+    }
+}
+
+/// The game's keys for the selected unit's class text, after STA64's own `infoSingleClassTextColor`.
+/// `classTextColor` is read by the three Fleet Operations hooks (Roots included) only; stock Armada II
+/// uses `infoTextColor` (read from the executable and the hooks, static).
+fn class_colour_keys(profile: sta_content::Profile) -> &'static [&'static str] {
+    if profile == sta_content::Profile::Sta2Classic { &["infoTextColor"] } else { &["classTextColor", "infoTextColor"] }
+}
+
+/// The first colour the sheet states among `own` (an STA64 key) and then the game's `keys`.
+fn panel_text_colour(layout: &StockLayout, own: &str, keys: &[&str]) -> Option<Color> {
+    std::iter::once(own).chain(keys.iter().copied()).find_map(|key| layout.colour(key))
+}
+
 fn single_name_with_rank(name: &str, def: Option<&sta_content::UnitDef>) -> String {
     match def.and_then(|d| d.rank.as_ref()).and_then(|r| rank_label(r.level)) {
         Some(label) => format!("{name} ({label})"),
@@ -760,6 +786,7 @@ fn spawn_single(
     single: &model::Single,
 ) {
     let builder = layout.info_uses_builder(single);
+    let profile = feed.content.as_deref().map_or_else(sta_content::Profile::default, sta_content::ContentDb::profile);
     let unit = feed.view.unit(single.id);
     let def = unit.and_then(|u| feed.content.as_deref().and_then(|db| db.unit(u.def)));
     if let Some(def) = def {
@@ -790,11 +817,7 @@ fn spawn_single(
             root,
             r,
             single_name_with_rank(&single.name, def),
-            layout
-                .colour("infoSingleNameTextColor")
-                .or_else(|| layout.colour("nameTextColor"))
-                .or_else(|| layout.colour("infoTextColor"))
-                .unwrap_or(theme.text),
+            panel_text_colour(layout, "infoSingleNameTextColor", name_colour_keys(profile)).unwrap_or(theme.text),
             theme.small_size,
             None,
         );
@@ -812,11 +835,7 @@ fn spawn_single(
             root,
             r,
             single.class.clone(),
-            layout
-                .colour("infoSingleClassTextColor")
-                .or_else(|| layout.colour("classTextColor"))
-                .or_else(|| layout.colour("infoTextColor"))
-                .unwrap_or(theme.text_dim),
+            panel_text_colour(layout, "infoSingleClassTextColor", class_colour_keys(profile)).unwrap_or(theme.text_dim),
             theme.micro_size,
             None,
         );

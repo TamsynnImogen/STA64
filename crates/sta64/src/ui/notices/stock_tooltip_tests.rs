@@ -195,14 +195,14 @@ fn other_looks_and_profiles_keep_the_plain_box() {
 }
 
 /// The Armada II look without the stock font rule (Fleet Operations 3.x, Dominion War, another install)
-/// keeps today's behaviour: the plain box, STA64's delays and the name-only unit tooltip at once.
+/// keeps the plain box and the name-only unit tooltip at once; its delays are the game's.
 #[test]
 fn the_armada_ii_look_without_the_stock_font_rule_changes_nothing() {
     let size = Vec2::new(800.0, 600.0);
     let mut app = rig(UiProfile::Armada2, canvas(size, size, HudFit::Centred), size, Vec2::new(250.0, 180.0));
     app.world_mut().resource_mut::<SpriteFonts>().stock_family = false;
     app.update();
-    assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::default());
+    assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::STOCK);
     // A unit under the pointer: the plain name at once, not the composed text.
     app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1)), plain: "Plain".into(), parts: parts(), rest: 0.0 });
     app.update();
@@ -213,10 +213,13 @@ fn the_armada_ii_look_without_the_stock_font_rule_changes_nothing() {
     assert!(!app.world().resource::<TipStock>().0);
     assert_eq!(n.border, UiRect::left(Val::Px(4.0)));
     assert_eq!((px(n.left), px(n.top)), (266.0, 200.0));
-    // A button's tooltip takes the old delay, too.
+    // A button's tooltip waits for the game's delay.
     *app.world_mut().resource_mut::<UnitTip>() = UnitTip::default();
     let e = app.world_mut().spawn(Tooltip::new("Btn")).id();
     *app.world_mut().resource_mut::<TipHover>() = TipHover { target: Some(e), rest: 0.4 };
+    app.update();
+    assert_eq!(node(&mut app).display, Display::None);
+    app.world_mut().resource_mut::<TipHover>().rest = TipDelays::STOCK.short;
     app.update();
     assert_eq!(node(&mut app).display, Display::Flex);
 }
@@ -236,12 +239,15 @@ fn no_stock_tooltip_during_a_cutscene() {
 #[test]
 fn the_delays_come_from_the_component_definition_with_the_defaults_for_absent_keys() {
     let odf = |t: &str| sta_odf::resolve("component", &mut |_| Some(t.to_owned())).unwrap();
-    assert_eq!(delays_from(None), TipDelays::STOCK);
-    assert_eq!(delays_from(Some(&odf("other = 1\n"))), TipDelays::STOCK);
-    assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.25\n"))), TipDelays { short: 0.25, verbose: TipDelays::STOCK.verbose });
-    assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.1\nverboseTooltipDelay = 1.5\n"))), TipDelays { short: 0.1, verbose: 1.5 });
-    assert_eq!(delays_from(Some(&odf("tooltipDelay = -2\n"))).short, TipDelays::STOCK.short);
+    let stock = TipDelays::STOCK;
+    assert_eq!(delays_from(None, stock), TipDelays::STOCK);
+    assert_eq!(delays_from(Some(&odf("other = 1\n")), stock), TipDelays::STOCK);
+    assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.25\n")), stock), TipDelays { short: 0.25, verbose: TipDelays::STOCK.verbose });
+    assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.1\nverboseTooltipDelay = 1.5\n")), stock), TipDelays { short: 0.1, verbose: 1.5 });
+    assert_eq!(delays_from(Some(&odf("tooltipDelay = -2\n")), stock).short, TipDelays::STOCK.short);
     assert!(TipDelays::STOCK.short > 0.0 && TipDelays::STOCK.short < TipDelays::STOCK.verbose);
+    // Armada I's own verbose default.
+    assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.25\n")), TipDelays::ARMADA1), TipDelays { short: 0.25, verbose: 2.0 });
 }
 
 #[test]
@@ -249,8 +255,47 @@ fn the_delays_resource_follows_the_look() {
     let size = Vec2::new(800.0, 600.0);
     let app = rig(UiProfile::Armada2, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
     assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::STOCK);
+    // Every stock look takes the game's delays; STA64's own look keeps its own.
     let app = rig(UiProfile::FleetOps, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
+    assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::STOCK);
+    let app = rig(UiProfile::Armada1, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
+    assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::ARMADA1);
+    let app = rig(UiProfile::Lcars, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
     assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::default());
+}
+
+/// Each game reads its component definition for the delays under its own look, an absent key taking
+/// that engine's default; Native content keeps STA64's delays.
+#[test]
+fn every_game_profile_reads_the_component_definitions_delays() {
+    use sta_content::Profile;
+    let size = Vec2::new(800.0, 600.0);
+    for (profile, look, component, expected) in [
+        (Profile::Fo3, UiProfile::FleetOps, "tooltipDelay = 0.75\nverboseTooltipDelay = 0.8\n", TipDelays { short: 0.75, verbose: 0.8 }),
+        (Profile::FleetOps4, UiProfile::FleetOps, "tooltipDelay = 0.75\n", TipDelays { short: 0.75, verbose: TipDelays::STOCK.verbose }),
+        (Profile::Fo4, UiProfile::FleetOps, "verboseTooltipDelay = 1.25\n", TipDelays { short: TipDelays::STOCK.short, verbose: 1.25 }),
+        (Profile::Sta2Classic, UiProfile::Armada2, "tooltipDelay = 0.75\n", TipDelays { short: 0.75, verbose: TipDelays::STOCK.verbose }),
+        (Profile::Sta1Classic, UiProfile::Armada1, "tooltipDelay = 0.75\n", TipDelays { short: 0.75, verbose: TipDelays::ARMADA1.verbose }),
+        (Profile::Native, UiProfile::FleetOps, "tooltipDelay = 0.75\n", TipDelays::default()),
+    ] {
+        let dir = std::env::temp_dir().join(format!("sta64-tip-profile-{}-{}", std::process::id(), profile.name()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("Data/odf/other/component.odf");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, component).unwrap();
+        std::fs::write(dir.join("Data/info.ini"), format!("[Mod]\nProfile={}\n", profile.name())).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        assert_eq!(Profile::detect(&vfs), profile);
+        let mut app = rig(look, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
+        app.insert_resource(crate::viewer::Mounted(vfs));
+        app.update();
+        assert_eq!(*app.world().resource::<TipDelays>(), expected, "{profile:?}");
+        // STA64's own look keeps its delays on any content.
+        app.insert_resource(UiProfile::Lcars);
+        app.update();
+        assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::default(), "{profile:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]
@@ -371,10 +416,12 @@ fn plain_box_keeps_build_composition_and_an_existing_verbose_lock_reason() {
         ..default()
     };
     app.insert_resource(crate::ui::i18n::Strings::from_game("english", "\"BUILD_KEY\", \"Native build\""));
-    hover(&mut app, Tooltip::new("BUILD_KEY").verbose("Locked: missing tech").stock_build(parts), TipDelays::default().short);
+    // The Fleet Operations look takes the game's delays.
+    let delays = *app.world().resource::<TipDelays>();
+    hover(&mut app, Tooltip::new("BUILD_KEY").verbose("Locked: missing tech").stock_build(parts), delays.short);
     let short = words(&mut app);
     assert!(short.starts_with("Native build:") && short.contains("125"), "{short:?}");
-    app.world_mut().resource_mut::<TipHover>().rest = TipDelays::default().verbose;
+    app.world_mut().resource_mut::<TipHover>().rest = delays.verbose;
     app.update();
     assert_eq!(words(&mut app), "Locked: missing tech");
 }
@@ -583,7 +630,8 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
     let active_mod = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
     let component = read_component(&vfs).expect("the mounted component definition");
-    let d = delays_from(Some(&component));
+    let d = mount_delays(&vfs);
+    assert_eq!(d, delays_from(Some(&component), TipDelays::engine(sta_content::Profile::detect(&vfs)).unwrap_or_default()));
     eprintln!("mounted delays: short {} verbose {}", d.short, d.verbose);
     assert!(d.short > 0.0 && d.verbose > 0.0 && d.short < d.verbose, "{d:?}");
 

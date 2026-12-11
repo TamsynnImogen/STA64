@@ -55,6 +55,27 @@ pub(super) struct InfoStyle {
     races: Races,
     thresholds: BTreeMap<String, (f32, f32)>,
     healthy: Option<Color>,
+    /// The sheet's `systemIcon*Color` keys colour the race-threshold tiers (Roots); else they follow
+    /// the A2FOExtensions tiers of [`percent_colour`].
+    race_tiers: bool,
+}
+
+/// The status tier of a percentage readout by the owner race's crew thresholds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tier {
+    /// No value, or a negative one: the grey of the native readouts.
+    None,
+    Healthy,
+    Low,
+    Critical,
+}
+
+/// Whether the profile colours the readout tiers with the sheet's `systemIconHealthyColor`,
+/// `systemIconLowColor` and `systemIconCriticalColor` on the race's thresholds: the Roots engine does
+/// (read from the executable, static); the other games have no reader of these keys, where STA64 keeps
+/// them as the A2FOExtensions surface.
+pub(super) fn race_tiers(profile: Profile) -> bool {
+    profile == Profile::Fo4
 }
 
 /// The healthy colour of the crew, energy and system icons where no HUD sheet states one: the last
@@ -88,34 +109,47 @@ impl InfoStyle {
             });
             thresholds.insert(race.stem.clone(), (yellow, red));
         }
-        Self { races, thresholds, healthy: Some(healthy_colour()) }
+        Self { races, thresholds, healthy: Some(healthy_colour()), race_tiers: race_tiers(Profile::detect(vfs)) }
+    }
+
+    pub(super) fn race_tiers(&self) -> bool {
+        self.race_tiers
     }
 
     pub(super) fn healthy(&self) -> Color {
         self.healthy.unwrap_or_else(healthy_colour)
     }
 
-    pub(super) fn color(&self, race: &str, ratio: Option<f32>) -> Color {
-        if ratio.is_none_or(|ratio| ratio < 0.0) {
-            return Color::srgb(0.2, 0.2, 0.2);
-        }
+    /// The tier of `ratio` for a unit of `race`: none (grey) without a value or below zero, healthy
+    /// above the race's `crewYellowStatus` or without a known race, low above its `crewRedStatus`,
+    /// else critical, zero included.
+    pub(super) fn tier(&self, race: &str, ratio: Option<f32>) -> Tier {
+        let Some(ratio) = ratio.filter(|ratio| ratio.is_nan() || *ratio >= 0.0) else {
+            return Tier::None;
+        };
         let Some(race) = self.races.get(race) else {
-            return self.healthy();
+            return Tier::Healthy;
         };
         let (yellow, red) = self
             .thresholds
             .get(&race.stem)
             .copied()
             .unwrap_or((0.5, 0.25));
-        let Some(ratio) = ratio else {
-            return Color::srgb(0.2, 0.2, 0.2);
-        };
         if ratio > yellow {
-            self.healthy()
+            Tier::Healthy
         } else if ratio > red {
-            Color::srgb(1.0, 1.0, 0.0)
+            Tier::Low
         } else {
-            Color::srgb(1.0, 0.0, 0.0)
+            Tier::Critical
+        }
+    }
+
+    pub(super) fn color(&self, race: &str, ratio: Option<f32>) -> Color {
+        match self.tier(race, ratio) {
+            Tier::None => Color::srgb(0.2, 0.2, 0.2),
+            Tier::Healthy => self.healthy(),
+            Tier::Low => Color::srgb(1.0, 1.0, 0.0),
+            Tier::Critical => Color::srgb(1.0, 0.0, 0.0),
         }
     }
 }
@@ -371,8 +405,11 @@ fn value_color(
 
 /// The colour of a percentage value and its icon (hull, shields, crew, special energy, officers):
 /// the field's own key, else a fixed-colour key (`specialEnergyIconColor`, `officerIconColor`), else
-/// for a percentage the `systemIcon*Color` of its tier (destroyed at zero, healthy above 50%, low
-/// above 25%, critical below), else the faction's palette (`InfoStyle`).
+/// for a percentage the `systemIcon*Color` of its tier, else the faction's palette (`InfoStyle`).
+/// The tiers: in Roots the race's thresholds of [`InfoStyle::tier`], with zero critical (read from the
+/// executable, static) unless the sheet states the A2FOExtensions `systemIconDestroyedColor`;
+/// elsewhere the A2FOExtensions tiers (destroyed at zero, healthy above 50%, low above 25%, critical
+/// below), which no original engine reads.
 pub(super) fn percent_colour(
     layout: Option<&StockLayout>,
     explicit: Option<&str>,
@@ -387,6 +424,17 @@ pub(super) fn percent_colour(
         }
         let key = if fixed.is_some() {
             fixed
+        } else if style.race_tiers {
+            match style.tier(race, status) {
+                Tier::None => None,
+                Tier::Healthy => Some("systemIconHealthyColor"),
+                Tier::Low => Some("systemIconLowColor"),
+                // The A2FOExtensions destroyed tier only where a sheet asks for it (no Roots sheet does).
+                Tier::Critical if status == Some(0.0) && layout.colour("systemIconDestroyedColor").is_some() => {
+                    Some("systemIconDestroyedColor")
+                }
+                Tier::Critical => Some("systemIconCriticalColor"),
+            }
         } else {
             status.filter(|ratio| ratio.is_finite()).map(|ratio| {
                 if ratio <= 0.0 {
@@ -448,8 +496,11 @@ pub(in crate::ui::hud) fn update(
         });
         let (label, status) = shown.unwrap_or_default();
         let color = if *field == InfoBarField::Name {
+            // Every engine draws the strip in `infoTextColor` (the strip takes it when it is made);
+            // `shipNameColor` is not read for it in any game (read from the executable and the
+            // hooks, static).
             layout
-                .and_then(|layout| layout.colour("shipNameColor"))
+                .and_then(|layout| layout.colour("infoTextColor"))
                 .unwrap_or(theme.text)
         } else {
             let race = unit
@@ -777,5 +828,49 @@ mod tests {
         assert_eq!(crew(Some(&layout), 0.4), Color::srgb(0.9, 0.5, 0.1));
         assert_eq!(crew(Some(&layout), 0.1), style.color("", Some(0.1)), "no Critical key: the palette");
         assert_eq!(crew(None, 1.0), healthy_colour(), "no sheet: vanilla green");
+    }
+
+    /// Roots picks the sheet's tier colour on the owner race's crew thresholds, with zero critical and
+    /// no destroyed tier; the other profiles keep the A2FOExtensions tiers.
+    #[test]
+    fn roots_tiers_follow_the_races_crew_thresholds() {
+        let sheet = |text: &str| StockLayout::new(&sta_content::GuiCfg::parse("tiers.cfg", text).0.layout_auto(), Vec2::new(1600.0, 1200.0));
+        let roots = sheet("systemIconHealthyColor=0.1 0.2 0.9\nsystemIconLowColor=0.9 0.5 0.1\nsystemIconCriticalColor=0.8 0.1 0.3\n");
+        let layout = sheet("systemIconHealthyColor=0.1 0.2 0.9\nsystemIconLowColor=0.9 0.5 0.1\nsystemIconCriticalColor=0.8 0.1 0.3\nsystemIconDestroyedColor=0.4 0.4 0.4\n");
+        let (healthy, low, critical, destroyed) = (
+            Color::srgb(0.1, 0.2, 0.9),
+            Color::srgb(0.9, 0.5, 0.1),
+            Color::srgb(0.8, 0.1, 0.3),
+            Color::srgb(0.4, 0.4, 0.4),
+        );
+        let mut style = InfoStyle {
+            races: Races::from_defs(vec![sta_content::RaceDef {
+                stem: "zeta".into(), name: "zeta".into(), display_key: None, slot: Some(0), interface: None,
+                interface_sprites: None, interface_sprites_override_global: false, single_player_music: None,
+                multiplayer_music: None, music_tracks: Vec::new(), standard_units: Vec::new(), minimal_units: Vec::new(),
+                stock: [0; 4], lots_stock: [0; 4], normal_crew: None, lots_crew: None,
+            }]),
+            ..Default::default()
+        };
+        style.thresholds.insert("zeta".into(), (0.8, 0.4));
+        let colour = |style: &InfoStyle, race, ratio| percent_colour(Some(&roots), None, None, style, race, Some(ratio));
+        let a2fo = |style: &InfoStyle, race, ratio| percent_colour(Some(&layout), None, None, style, race, Some(ratio));
+        // Elsewhere: fixed A2FOExtensions tiers, whatever the race.
+        assert_eq!(a2fo(&style, "zeta", 0.6), healthy);
+        assert_eq!(a2fo(&style, "zeta", 0.0), destroyed);
+        style.race_tiers = true;
+        assert_eq!(colour(&style, "zeta", 0.81), healthy);
+        assert_eq!(colour(&style, "zeta", 0.6), low, "between the race's thresholds");
+        assert_eq!(colour(&style, "zeta", 0.8), low, "strictly above the yellow threshold for healthy");
+        assert_eq!(colour(&style, "zeta", 0.4), critical);
+        assert_eq!(colour(&style, "zeta", 0.0), critical, "zero is critical: no destroyed tier");
+        assert_eq!(a2fo(&style, "zeta", 0.0), destroyed, "unless an A2FOExtensions sheet asks for it");
+        assert_eq!(a2fo(&style, "zeta", 0.6), low);
+        assert_eq!(colour(&style, "zeta", -0.5), Color::srgb(0.2, 0.2, 0.2), "negative: grey");
+        assert_eq!(colour(&style, "unknown", 0.1), healthy, "no race: healthy");
+        assert!(race_tiers(Profile::Fo4));
+        for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Fo4) {
+            assert!(!race_tiers(profile), "{profile:?}");
+        }
     }
 }

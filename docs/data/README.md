@@ -58,11 +58,11 @@ Regenerate with `python3 tools/odf_progress.py --write` (and `tools/data_invento
 
 | profile | verified | ignored | not in game | unverified | keys read (967) |
 |---|---:|---:|---:|---:|---:|
-| A1 | 58 | 146 | 480 | 283 | 967 |
-| A2 | 70 | 114 | 289 | 494 | 967 |
-| FO3 | 155 | 16 | 267 | 529 | 967 |
-| FO4 | 155 | 12 | 264 | 536 | 967 |
-| Roots | 132 | 12 | 274 | 549 | 967 |
+| A1 | 70 | 148 | 470 | 279 | 967 |
+| A2 | 82 | 117 | 280 | 488 | 967 |
+| FO3 | 168 | 18 | 259 | 522 | 967 |
+| FO4 | 168 | 14 | 256 | 529 | 967 |
+| Roots | 148 | 13 | 266 | 540 | 967 |
 
 <!-- progress:end -->
 

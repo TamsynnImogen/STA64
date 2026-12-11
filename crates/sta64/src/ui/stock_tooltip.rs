@@ -1,7 +1,8 @@
 //! The Armada II stock tooltip: the box, where it sits and when it shows (issue 1045).
-//! Applies to the Armada II stock look only (profile [`UiProfile::Armada2`] with the stock font
-//! rule available, as the other stock text); STA64's own HUD, Fleet Operations, Roots, Armada I
-//! and every other look keep the box and delays of [`notices`](super::notices).
+//! The box applies to the Armada II stock look only (profile [`UiProfile::Armada2`] with the stock
+//! font rule available, as the other stock text); STA64's own HUD, Fleet Operations, Roots, Armada I
+//! and every other look keep the box of [`notices`](super::notices). The delays follow the game in
+//! every stock look (see "Delays").
 //!
 //! Rules (grades per item; "static" is read from the Armada II executable):
 //! - The box is a plain opaque rectangle in the layout's `tooltipBackgroundColor` with the text in
@@ -32,17 +33,21 @@
 //! - The drawn box sits [`TIP_BOX_SHIFT`] and the text pen [`TIP_TEXT_SHIFT`] whole pixels off the
 //!   rule's origin (grades on the constants: the text's is the engine's quad shift, the box's is
 //!   measured at one size with its cause not determined).
-//! - One gate ([`stock_tip`]) serves the box, the delays and the world text: the Armada II look with
-//!   the stock font rule (`SpriteFonts::stock_family`) and a stock HUD canvas. Fleet Operations 3.x,
-//!   Dominion War and any other look that shares the Armada II look but not the font rule keep today's
-//!   box, delays and name-only world tooltip (not examined).
+//! - One gate ([`stock_tip`]) serves the box and the world text: the Armada II look with the stock
+//!   font rule (`SpriteFonts::stock_family`) and a stock HUD canvas. Fleet Operations 3.x, Dominion War
+//!   and any other look that shares the Armada II look but not the font rule keep today's box and
+//!   name-only world tooltip (not examined); the delays have their own gate ([`game_delays`]).
 //!
-//! Delays: `tooltipDelay` and `verboseTooltipDelay` of the component definition file
-//! (`odf/other/component.odf`), the defaults [`TipDelays::STOCK`] when a key is absent. Keys read from
-//! data; defaults read from the executable, static, and measured once (short after about half a
-//! second, verbose after about three). Both count from the start of the hover; the verbose text
-//! replaces the short one; a target without verbose text keeps its short text. One real-time clock
-//! serves every kind of target: interim, the original has two clocks that agree at normal game speed.
+//! Delays: every game reads `tooltipDelay` and `verboseTooltipDelay` of the component definition file
+//! (`odf/other/component.odf`; read from the executable, static, for Armada I and Armada II; the Fleet
+//! Operations engines and Roots keep the Armada II reader unchanged). They apply under every stock look
+//! (Armada I, Armada II, Fleet Operations) of a game profile; STA64's own look and the Native profile
+//! keep STA64's delays. A key that is absent takes the engine's default: [`TipDelays::STOCK`] in the
+//! Armada II family (read from the executable, static, and measured once on Armada II: short after
+//! about half a second, verbose after about three), [`TipDelays::ARMADA1`] in Armada I (static, not
+//! measured). Both count from the start of the hover; the verbose text replaces the short one; a target
+//! without verbose text keeps its short text. One real-time clock serves every kind of target: interim,
+//! the original has two clocks that agree at normal game speed.
 //!
 //! Buttons (the same gate; text in [`tooltip_text`](super::hud::stock::tooltip_text)): the hotkey
 //! marker `^` is consumed and the character after it drawn underlined, in a command's name and again
@@ -170,7 +175,7 @@ pub fn wrap_logical(hud: Vec2) -> f32 {
 
 /// The one condition for the stock tooltip: the Armada II look, the stock font rule of the mounted
 /// install and a stock HUD on screen. Everything else (STA64's own HUD, Fleet Operations, Dominion War,
-/// other installs, no HUD) keeps the plain box, STA64's delays and the name-only unit tooltip.
+/// other installs, no HUD) keeps the plain box and the name-only unit tooltip.
 pub fn stock_tip(profile: Option<&UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
     profile == Some(&UiProfile::Armada2) && fonts.is_some_and(|f| f.stock_family) && canvas.is_some_and(|c| c.0.is_some())
 }
@@ -187,9 +192,23 @@ pub struct TipDelays {
 }
 
 impl TipDelays {
-    /// The stock look's delays when the component definition names none. Read from the
-    /// executable, static; measured once.
+    /// The Armada II family's delays when the component definition names none. Read from the
+    /// executable, static; measured once on Armada II.
     pub const STOCK: TipDelays = TipDelays { short: 0.5, verbose: 3.0 };
+    /// Armada I's delays when the component definition names none: its verbose default is shorter
+    /// than Armada II's. Read from the executable, static; not measured.
+    pub const ARMADA1: TipDelays = TipDelays { short: 0.5, verbose: 2.0 };
+
+    /// The engine's built-in delays for a content profile, `None` for Native (no original engine:
+    /// STA64's own delays, and no component definition is read).
+    pub fn engine(profile: sta_content::Profile) -> Option<TipDelays> {
+        use sta_content::Profile;
+        match profile {
+            Profile::Native => None,
+            Profile::Sta1Classic => Some(Self::ARMADA1),
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(Self::STOCK),
+        }
+    }
 }
 
 impl Default for TipDelays {
@@ -200,10 +219,24 @@ impl Default for TipDelays {
 }
 
 /// The delays the component definition gives; a key it lacks (or a value that is not a finite,
-/// non-negative number) takes the stock default.
-pub fn delays_from(component: Option<&sta_odf::Odf>) -> TipDelays {
+/// non-negative number) takes the engine's default from `defaults`.
+pub fn delays_from(component: Option<&sta_odf::Odf>, defaults: TipDelays) -> TipDelays {
     let read = |key: &str, default: f32| component.and_then(|o| o.f32(key)).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
-    TipDelays { short: read("tooltipDelay", TipDelays::STOCK.short), verbose: read("verboseTooltipDelay", TipDelays::STOCK.verbose) }
+    TipDelays { short: read("tooltipDelay", defaults.short), verbose: read("verboseTooltipDelay", defaults.verbose) }
+}
+
+/// The delays of a mounted install or mod: its component definition over its engine's defaults, or
+/// STA64's own delays for Native content.
+pub fn mount_delays(vfs: &sta_vfs::Vfs) -> TipDelays {
+    match TipDelays::engine(sta_content::Profile::detect(vfs)) {
+        Some(defaults) => delays_from(read_component(vfs).as_ref(), defaults),
+        None => TipDelays::default(),
+    }
+}
+
+/// Whether the look takes the game's delays: every stock look does; STA64's own look keeps its own.
+pub fn game_delays(look: Option<&UiProfile>) -> bool {
+    look.is_some_and(|look| look.is_stock())
 }
 
 /// The resolved component definition of a mounted install or mod, `None` without one.
@@ -229,13 +262,11 @@ pub struct TipDelayCache {
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct TipMarks(pub Vec<usize>);
 
-/// Keep [`TipDelays`] in step with the mounted install: under the Armada II stock look the delays
-/// of its component definition, else STA64's own.
+/// Keep [`TipDelays`] in step with the mounted install: under a stock look the game's delays
+/// ([`mount_delays`]; without a mount the look's engine defaults), else STA64's own.
 pub fn load_tip_delays(
     vfs: Option<Res<Mounted>>,
     profile: Option<Res<UiProfile>>,
-    fonts: Option<Res<SpriteFonts>>,
-    canvas: Option<Res<StockTextCanvas>>,
     mut cache: ResMut<TipDelayCache>,
     mut delays: ResMut<TipDelays>,
 ) {
@@ -243,22 +274,21 @@ pub fn load_tip_delays(
     if mounted && cache.delays.is_some() {
         cache.delays = None;
     }
-    let changed = mounted
-        || profile.as_ref().is_some_and(|p| p.is_changed())
-        || fonts.as_ref().is_some_and(|f| f.is_changed())
-        || canvas.as_ref().is_some_and(|c| c.is_changed());
+    let changed = mounted || profile.as_ref().is_some_and(|p| p.is_changed());
     if !changed {
         return;
     }
-    let want = if stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref()) {
-        match cache.delays {
-            Some(d) => d,
-            None => {
-                let d = delays_from(vfs.as_deref().and_then(|v| read_component(&v.0)).as_ref());
-                cache.reads += u32::from(vfs.is_some());
+    let want = if game_delays(profile.as_deref()) {
+        match (cache.delays, vfs.as_deref()) {
+            (Some(d), _) => d,
+            (None, Some(vfs)) => {
+                let d = mount_delays(&vfs.0);
+                cache.reads += 1;
                 cache.delays = Some(d);
                 d
             }
+            (None, None) if profile.as_deref() == Some(&UiProfile::Armada1) => TipDelays::ARMADA1,
+            (None, None) => TipDelays::STOCK,
         }
     } else {
         TipDelays::default()

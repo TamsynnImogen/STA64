@@ -180,9 +180,10 @@ pub(in crate::ui::hud) fn update(
                         Field::Crew => None,
                     };
                     // Crew takes the sheet's `systemIcon*Color` tier; energy and officers their fixed keys.
+                    // Roots has no destroyed tier: zero is critical there.
                     let colour = if let Some(fixed) = fixed {
                         fixed
-                    } else if share > 0.0 {
+                    } else if share > 0.0 || state.info_style.race_tiers() {
                         let layout = layout.filter(|_| field == Field::Crew);
                         super::infobar::percent_colour(layout, None, None, &state.info_style, &def.race, Some(share))
                     } else {

@@ -214,11 +214,8 @@ pub(super) fn refresh(
     for (index, (slot, weapon)) in choices(db, def).enumerate() {
         let caption = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
         let mut tip = Tooltip::new(caption);
-        if let Some(verbose) = weapon
-            .raw
-            .str("verboseTooltip")
-            .or_else(|| weapon.raw.str("verbose"))
-        {
+        // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
+        if let Some(verbose) = weapon.raw.str("verboseTooltip") {
             tip = tip.verbose(verbose);
         }
         let node = if let Some(geometry) = geometry {

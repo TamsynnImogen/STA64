@@ -147,6 +147,7 @@ fn legacy_areas_and_colour_fallbacks_are_independent() {
         let registry = row(&mut app, info::IdentityField::Registry).unwrap();
         assert_rect(&app, &captain.2, 11.0, 21.0, 230.0, 19.0);
         assert_rect(&app, &registry.2, 12.0, 44.0, 220.0, 18.0);
+        // A captain name takes A2FOExtensions' `captainNameColor`.
         assert_eq!(captain.1, Color::srgba(1.0, 0.0, 0.0, 1.0));
         assert_eq!(
             registry.1,
@@ -268,4 +269,16 @@ fn construction_rig_caption_follows_the_active_job() {
     app.world_mut().resource_mut::<HudFeed>().production.clear();
     app.update();
     assert_eq!(label(&mut app), (entity, captain));
+}
+
+/// No engine reads `captainNameColor`; A2FOExtensions colours its captain name with it. The
+/// construction rig's job text in the same row keeps the row's own keys and `infoTextColor`.
+#[test]
+fn the_rig_job_row_does_not_take_the_captain_name_colour() {
+    let rig = sta_content::UnitDef::new("fx_cruiser", "constructionrig");
+    let db = Arc::new(ContentDb::builder().unit(rig).build().unwrap());
+    let cfg = inherited_config("", "infoSingleCaptainTextArea = 10 20 300 20\ncaptainNameColor = 1 0 0 1\ninfoTextColor = 0 1 0 1\n");
+    let mut app = app_with_content_and_config(db, cfg, UiProfile::Armada2);
+    let captain = row(&mut app, info::IdentityField::Captain).unwrap();
+    assert_eq!(captain.1, Color::srgba(0.0, 1.0, 0.0, 1.0));
 }
