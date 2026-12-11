@@ -545,7 +545,7 @@ fleetcapclassXXcapvalue,FO,int,Cap value for the matching fleetcapclassXX entry
 fleetCapFile,FO?,string,Fleet cap file applied to replacement
 footprintAligned,FO;FO4,bool,Station snaps to the grid when placed by a construction rig
 footPrintBuffer,A2,float,Rectangular footprint size blocking nearby building
-forceAudioVisual,FO,bool,Always play weapon sound and effect even without a hit
+forceAudioVisual,FO,bool,Play the fire sound and owner animation even when a fire cycle fires nothing
 forceInvalidateTarget,A2,bool,Target is ignored by default while hit by this ordnance; manual attack orders still fire once
 forceToNeutral,A2;EXT,bool,"Place the listed items as team 0, neutral and not capturable"
 formationBehind,A2,int,Distance the central firing unit sits ahead of the charging units

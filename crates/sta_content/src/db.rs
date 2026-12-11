@@ -1659,6 +1659,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     {
         c.fixed("distance_below_grid", tag);
     }
+    // `defaultSpecialWeaponAutonomy` sets a new craft's special-weapon autonomy (read by `sta_sim::spawn`); only when set.
+    if let Some(level) = u.stats.default_special_weapon_autonomy {
+        c.int("default_special_weapon_autonomy", level);
+    }
     // `canAttack = 0` keeps a class from taking up a fight by itself (read by `sta_sim::movement::approach`); only when set to 0.
     if matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic) {
         if u.stats.always_use_special_weapons == Some(true) {

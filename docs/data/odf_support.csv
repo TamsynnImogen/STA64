@@ -209,6 +209,7 @@ decommissionfacility,yes,
 decommissionvalue,parsed,Read into the unit's stats; no system uses it yet.
 defaultgamespeed,parsed,Read from the mod manifest into a typed value; nothing applies it yet.
 defaultgreenalert,yes,
+defaultspecialweaponautonomy,yes,"Fleet Operations 4.0 and Roots: 0 to 2 sets a new craft's special-weapon autonomy; -1 (or an unknown value, with a warning) keeps the RTS_CFG.h default. No effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
 deltaradius,yes,
 deployedmsg,no,,A1;A2;FO
 description,yes,
@@ -371,6 +372,7 @@ fleetcapclass#capvalue,yes,
 fleetcapfile,yes,
 followmemsg,no,,A1;A2;FO
 followmsg,no,,A1;A2;FO
+forceaudiovisual,no,"Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II.",A1;A2
 forceinvalidatetarget,parsed,Read into the weapon's data; no system uses it yet.
 forcetoneutral,yes,
 forwardaccel,yes,
@@ -445,7 +447,7 @@ infotextcolor,yes,
 initdelay,no,,A1;A2;FO
 initialcloak,yes,
 initialdistance,yes,
-initialshotdelaymodifier,yes,
+initialshotdelaymodifier,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
 instantactionslot,yes,
 interfaceconfiguration,yes,
 interfacesprites,yes,

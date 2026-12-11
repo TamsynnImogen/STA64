@@ -539,6 +539,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         });
     }
     d.stats = stats(odf, &file, warnings);
+    // `defaultSpecialWeaponAutonomy`: only the Evolution and Roots hooks read it; Armada I,
+    // stock Armada II and the 3.x hook do not (read from the executable, static).
+    if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+        d.stats.default_special_weapon_autonomy = default_special_weapon_autonomy(odf, &file, warnings);
+    }
     if profile == crate::Profile::Sta1Classic {
         let (movement, dynamics, borg) = crate::a1_physics::craft_physics(odf, phys, &file, warnings);
         d.movement = movement;
@@ -602,6 +607,21 @@ fn names(raw: &str) -> Vec<String> {
     out
 }
 
+/// `defaultSpecialWeaponAutonomy`: 0, 1 or 2 overrides the new craft's special-weapon
+/// autonomy; -1 is the hook's "no override" (read from the executable, static). Any other
+/// value warns and reads as no override (interim: what the hook does with it is not traced).
+fn default_special_weapon_autonomy(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> Option<u8> {
+    let raw = odf.raw("defaultSpecialWeaponAutonomy")?;
+    match odf.i64("defaultSpecialWeaponAutonomy") {
+        Some(-1) => None,
+        Some(level @ 0..=2) => Some(level as u8),
+        _ => {
+            warnings.push(Warning::new(file, format!("defaultSpecialWeaponAutonomy = {raw} is not -1, 0, 1 or 2; treated as unset")));
+            None
+        }
+    }
+}
+
 /// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {
     let mut r = Reader { odf, file, warnings };
@@ -622,6 +642,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         missile_detonator: name(&r, "missileDetonator"),
         default_green_alert: r.flag("defaultGreenAlert"),
         always_use_special_weapons: r.flag("alwaysUseSpecialWeapons"),
+        default_special_weapon_autonomy: None,
         damaged_scan: signed(&mut r, "damagedScan"),
         avoidance_class: whole(&mut r, "avoidanceClass"),
         collision_radius: signed(&mut r, "collisionRadius"),
@@ -701,6 +722,26 @@ maxRotationSpeed = 0.5
         // The Armada I compatibility feature reads none of them either, under any profile.
         let compat = unit_def_for_profile("base", &station, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
         assert_eq!((compat.facility, compat.has_crew), (None, None));
+    }
+
+    #[test]
+    fn default_special_weapon_autonomy_is_read_only_by_the_evolution_and_roots_hooks() {
+        use crate::Profile::*;
+        let ship = |value: &str| odf(&format!("classLabel = \"craft\"\ndefaultSpecialWeaponAutonomy = {value}\n"));
+        let read = |profile, value: &str| {
+            let mut w = Vec::new();
+            let d = unit_def_for_profile("ship", &ship(value), None, profile, &mut w);
+            (d.stats.default_special_weapon_autonomy, w.len())
+        };
+        for profile in [FleetOps4, Fo4] {
+            assert_eq!(read(profile, "0"), (Some(0), 0));
+            assert_eq!(read(profile, "2"), (Some(2), 0));
+            assert_eq!(read(profile, "-1"), (None, 0), "-1 is no override");
+            assert_eq!(read(profile, "5"), (None, 1), "an unknown level warns and reads as unset");
+        }
+        for profile in [Sta1Classic, Sta2Classic, Fo3, Native] {
+            assert_eq!(read(profile, "2"), (None, 0), "{profile:?} has no effect");
+        }
     }
 
     #[test]

@@ -211,7 +211,11 @@ impl Sim {
                 unit.kind == EntityKind::Craft && self.computer_seat(unit.owner)
                     && db.unit(unit.def).is_some_and(|def| crate::specials::specials_of(db, def).next().is_some())
             });
-        let special = if computer_craft { 2 } else { a.special_weapon };
+        // Fleet Operations 4 and Roots: the class's `defaultSpecialWeaponAutonomy` overrides
+        // the default (read from the executable, static; the content layer sets it only there).
+        let class_default = self.units.get(id).and_then(|unit| db.unit(unit.def))
+            .and_then(|def| def.stats.default_special_weapon_autonomy);
+        let special = if computer_craft { 2 } else { class_default.unwrap_or(a.special_weapon) };
         self.autonomy.spawned(&self.units, id, [a.movement, special]);
     }
 

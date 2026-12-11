@@ -179,3 +179,39 @@ fn spawned_crafts_and_stations_take_the_content_default_as_explicit_rows() {
     assert_eq!(plain.autonomy.levels(s), [1, 0]);
     assert!(plain.autonomy.to_rec().is_empty());
 }
+
+/// Fleet Operations 4 and Roots: a class's `defaultSpecialWeaponAutonomy` overrides the
+/// `RTS_CFG.h` default for a new craft (read from the executable, static). The content
+/// layer sets it only in those profiles; absent, the header default stays.
+#[test]
+fn a_class_default_special_weapon_autonomy_overrides_the_header_default() {
+    use sta_content::{ContentDb, Profile, UnitDef};
+    let craft = |odf: &str, level: Option<u8>| {
+        let mut u = UnitDef::new(odf, "craft");
+        u.race = "fx".into();
+        u.hull = Fixed::from_int(100);
+        u.stats.default_special_weapon_autonomy = level;
+        u
+    };
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let rules = sta_content::Rules::default().with_autonomy(sta_content::AutonomyRules { movement: 1, special_weapon: 2 });
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(craft("low", Some(0))).unit(craft("medium", Some(1))).unit(craft("plain", None))
+            .build().expect("consistent").with_rules(rules));
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5,
+            map: Arc::new(sta_content::MapDef::empty()),
+            content: Arc::clone(&db),
+            players: vec![seat(1), seat(2)],
+            options: GameOptions::default(),
+        });
+        let mut spawn = |name: &str, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(1), at(x), AHEAD).unwrap();
+        let (low, medium, plain) = (spawn("low", 0), spawn("medium", 500), spawn("plain", 1000));
+        assert_eq!(sim.autonomy.levels(low), [1, 0], "{profile:?}");
+        assert_eq!(sim.autonomy.levels(medium), [1, 1], "{profile:?}");
+        assert_eq!(sim.autonomy.levels(plain), [1, 2], "{profile:?}");
+        let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(back.digest(), sim.digest());
+    }
+}
