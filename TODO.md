@@ -340,7 +340,7 @@ Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[?]` done, needs your
 
 - [?] Info bar special-energy text (`specialEnergyDisplayMode`, Fleet Operations profiles): hover a ship whose ODF sets mode 1 and one with mode 2 in a Fo3, FleetOps4 and Roots skirmish. Mode 1 shows "now / max"; mode 2 shows the install's ready text when full, its empty text at zero, else the seconds until full with one decimal. Compare with the original: the half-to-even rounding of mode 1 (e.g. 2.5 shows 2), the one-decimal rounding of mode 2, and whether the ready text appears when the energy only nearly reaches the class maximum (all read from the hooks, static; not measured in-game).
 - [ ] Info bar special-energy text, mode 2: with `specialEnergyRate` 0 or absent, or no string for the ready/empty keys in the install, STA64 shows the percentage (INTERIM); what the original shows there is not measured.
-- [ ] Info bar percentages: stock Armada II appends a percent sign to the hull, shields and special-energy values of the hover info bar (read from the executable, static); STA64 shows the bare number in every profile. Check in-game and add it if the original shows it.
+- [ ] Info bar percent sign: stock Armada II appends a percent sign to the hull, shields and special-energy values of the hover info bar (read from the executable, static; the Fleet Operations hooks keep it for hull, shields and special-energy mode 0). STA64 shows the bare number in every profile, so the stock HUD does not match the original: add the sign in the Armada II family profiles (including the mode-0 and interim fallback percentages of `specialEnergyDisplayMode`). Armada I's info bar is not read yet; check it before changing Sta1Classic.
 
 ## Checked earlier (morning list)
 
