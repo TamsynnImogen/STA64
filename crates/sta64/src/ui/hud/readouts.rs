@@ -25,6 +25,16 @@ pub(super) struct ReadoutTarget(pub EntityId, pub Readout);
 pub(crate) struct ReadoutText {
     label: (&'static str, &'static str),
     value: Value,
+    /// The string-table keys of the officer requirement text (only for the officer readout).
+    officer: Option<OfficerWords>,
+}
+
+/// The keys the "requires n ... to operate" text is made of: the race's officer word (the Armada II family
+/// only) and the "to operate" key (Armada I: the race's `officerOperate`). Read from the executables, static.
+#[derive(Clone, Debug, PartialEq)]
+struct OfficerWords {
+    word: Option<String>,
+    operate: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,10 +90,17 @@ impl ReadoutText {
                     format!("{label} {details}")
                 }
             }
-            Value::RequiredOfficers(count) => format!(
-                "{label} {count} {}",
-                localize(look, ("GUI_SD_TEXT_OFF_OP", "officers to operate"))
-            ),
+            Value::RequiredOfficers(count) => {
+                let (word, operate) = match &self.officer {
+                    // The Armada II family puts the race's officer word between the count and "to operate".
+                    Some(OfficerWords { word: Some(word), operate }) => {
+                        (format!("{} ", localize(look, (word.as_str(), "officers"))), localize(look, (operate.as_str(), "to operate")))
+                    }
+                    Some(OfficerWords { word: None, operate }) => (String::new(), localize(look, (operate.as_str(), "officers to operate"))),
+                    None => (String::new(), localize(look, ("GUI_SD_TEXT_OFF_OP", "officers to operate"))),
+                };
+                format!("{label} {count} {word}{operate}")
+            }
             Value::Progress(share) => format!("{label} {}", percent(share)),
             Value::Infinite => format!("{label}: {}", localize(look, ("Unlimited", "Unlimited"))),
             Value::System { health, enabled } if verbose => {
@@ -196,7 +213,16 @@ fn readout(
             )
         }
     };
-    Some(ReadoutText { label, value })
+    let officer = matches!(kind, Readout::Officers).then(|| {
+        let db = feed.content.as_deref();
+        let race = feed.def(unit).map_or("", |def| def.race.as_str());
+        let a1 = db.is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+        OfficerWords {
+            word: (!a1).then(|| super::officer_text::res_key(db, race)),
+            operate: super::officer_text::operate_key(db, race),
+        }
+    });
+    Some(ReadoutText { label, value, officer })
 }
 
 pub(super) fn bind(id: EntityId, kind: Readout) -> (ReadoutTarget, Tooltip) {
@@ -282,5 +308,48 @@ mod tests {
         assert_eq!(text(Readout::System(4), false), "Localized sensors");
         assert_eq!(text(Readout::System(4), true), "Localized sensors: 35%");
         assert_eq!(text(Readout::System(1), true), "Weapon control: disabled.");
+    }
+
+    fn officer_text_for(profile: sta_content::Profile) -> String {
+        let fake = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_cruiser" {
+                u.build.officers = Fixed::from_int(3);
+            }
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap().with_race_officer_text(vec![(
+            "fx".into(),
+            sta_content::RaceOfficerText { res: Some("K_RES".into()), operate: Some("K_OP".into()), ..Default::default() },
+        )]));
+        let mut source = ScriptedSource::from_json5(
+            "{units:[{id:1,def:'fx_cruiser',owner:0,rails:[{at:0,pos:{x:0,y:0,z:0}}]}]}",
+            &db,
+        )
+        .unwrap();
+        let view = source.step(&[]).view;
+        let feed = HudFeed { view, player: PlayerId(0), content: Some(db), ..default() };
+        let look = |key: &str| match key {
+            "GUI_SD_TEXT_OFF_REQ" => "needs".into(),
+            "GUI_SD_TEXT_OFF_OP" => "to run".into(),
+            "K_RES" => "officers".into(),
+            "K_OP" => "crew-ops".into(),
+            key => key.into(),
+        };
+        readout(&feed, None, ReadoutTarget(EntityId(1), Readout::Officers)).unwrap().text(false, &look)
+    }
+
+    #[test]
+    fn the_officer_requirement_text_follows_each_games_keys() {
+        // Armada II family: the race's officer word, then the fixed "to operate" key.
+        assert_eq!(officer_text_for(sta_content::Profile::Sta2Classic), "needs 3 officers to run");
+        assert_eq!(officer_text_for(sta_content::Profile::Fo4), "needs 3 officers to run");
+        // Armada I: no officer word; the race's own `officerOperate`.
+        assert_eq!(officer_text_for(sta_content::Profile::Sta1Classic), "needs 3 crew-ops");
     }
 }

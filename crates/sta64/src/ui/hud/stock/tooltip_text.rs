@@ -166,7 +166,7 @@ pub fn hotkey_text(text: &str, bound: Option<char>) -> (String, Vec<usize>) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CostPart {
     /// The string-table key of the resource's name (`GUI_CP_DILITHIUM_RES`, ...).
-    pub key: &'static str,
+    pub key: std::borrow::Cow<'static, str>,
     /// The name used when the table lacks the key: STA64's own.
     pub fallback: String,
     pub amount: f32,
@@ -239,7 +239,7 @@ fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
         .iter()
         .filter(|c| c.amount > 0.0)
         .map(|c| {
-            let name = look(c.key);
+            let name = look(&c.key);
             let name = if name == c.key { c.fallback.clone() } else { name };
             let name = if full { name } else { name.chars().next().map(String::from).unwrap_or_default() };
             format!("{} {name}", c.amount as i64)
@@ -454,7 +454,7 @@ mod tests {
     }
 
     fn part(key: &'static str, amount: f32) -> CostPart {
-        CostPart { key, fallback: format!("fb-{key}"), amount }
+        CostPart { key: key.into(), fallback: format!("fb-{key}"), amount }
     }
 
     fn build_parts() -> BuildTipParts {

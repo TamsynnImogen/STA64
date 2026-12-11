@@ -612,15 +612,15 @@ fn spawn_button(
     // The Armada II stock look composes a build item from its definition's keys and costs, and fills a
     // command's hotkey slot with the key bound for it where STA64 has a binding (interim: Stop only).
     match &b.act {
-        Act::Build { builder, what, .. } => {
-            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *builder, *what, &b.requirements)) {
+        Act::Build { what, .. } => {
+            if let Some(parts) = feed.and_then(|f| model::build_tip_parts(f, *what, &b.requirements)) {
                 tip = tip.stock_build(parts);
             }
         }
         Act::Stop => tip = tip.bound_to(crate::input::keys::Action::Stop),
         _ => {}
     }
-    commands.spawn((
+    let button = commands.spawn((
         GridCell(b.act.clone()),
         UiButton,
         state,
@@ -648,7 +648,17 @@ fn spawn_button(
                 SpriteTextStyle::default().centered().wrapped(rect.w).stock_fallback(),
             ),
         )],
-    ));
+    )).id();
+    // A trade command's exchange rate, white, at the button's right (read from the executable, static; the
+    // size and the exact place inside the button are STA64's own, INTERIM, not measured).
+    if let Some(label) = metadata(native, &b.act).and_then(NativeCommand::trade_label) {
+        commands.spawn((
+            Node { position_type: PositionType::Absolute, right: Val::Px(2.0), bottom: Val::Px(2.0), ..default() },
+            Pickable::IGNORE,
+            ChildOf(button),
+            children![sprite_text_styled(label, (rect.h * 0.22).clamp(18.0, 22.0), Color::WHITE, SpriteTextStyle::default().stock_fallback())],
+        ));
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

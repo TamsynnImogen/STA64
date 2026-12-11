@@ -38,6 +38,7 @@ pub mod instance_names;
 pub mod ghost;
 pub mod layout;
 pub mod model;
+pub(in crate::ui) mod officer_text;
 pub mod commands;
 mod panels;
 mod portrait;

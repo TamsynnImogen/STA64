@@ -13,6 +13,9 @@ sources:
   - crates/sta64/src/ui/hud/stock/commands.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
+  - crates/sta64/src/ui/hud/stock/info.rs
+  - crates/sta64/src/ui/hud/officer_text.rs
+  - crates/sta64/src/ui/hud/readouts.rs
   - docs/STOCK_HUD_CFG.md
   - docs/STOCK_HUD_CFG_AUDIT.md
   - docs/GUI_BUTTON_SPRITES.md
@@ -114,8 +117,11 @@ it is a candidate like any other. This follows ADR 0008, whose status is
 
 ### Info bar: special-energy text
 
-The info bar shows the unit under the pointer. Its special-energy value is a
-percentage, except in the Fleet Operations profiles, where the unit's ODF can
+The info bar shows the unit under the pointer. In the Armada II family (stock
+Armada II and the Fleet Operations profiles) its hull, shields and
+special-energy values are percentages followed by a percent sign; Armada I's
+info bar keeps the bare number (its own rule is not read yet). Its
+special-energy value is a percentage, except in the Fleet Operations profiles, where the unit's ODF can
 choose another form with `specialEnergyDisplayMode` (default 0):
 
 | value | text |
@@ -127,11 +133,38 @@ choose another form with `specialEnergyDisplayMode` (default 0):
 Only the text changes; the bar and its colour stay as they are. Armada I and
 stock Armada II have no reader for the key and keep the percentage. If the
 install has no string for the ready or empty text, or the unit has no positive
-`specialEnergyRate`, mode 2 shows the percentage instead.
+`specialEnergyRate`, mode 2 shows the percentage instead (with its percent
+sign; what the original shows there is not measured). Modes 1 and 2 show no
+percent sign.
 
 ```ini title="ship ODF"
 specialEnergyDisplayMode = 2
 ```
+
+### Officer text
+
+The race ODF's officer keys hold string-table keys; the HUD reads them per game:
+
+| key | where | effect |
+|---|---|---|
+| `officerRes` | race ODF, every game | the officer word: Armada I's cost line; in the Armada II family the "requires n ... to operate" tooltip (the selected object's race) and the glyph after the officer cost of a build tooltip (the player's race, not the builder's). The engine's default key stands when it is absent. |
+| `officerTooltip`, `officerVerboseTooltip` | Armada II family: race ODF of the player; Armada I: the race's GUI cfg (not its race ODF) | the tooltips of the officer readout in the resource strip. The engine's default keys stand when they are absent. |
+| `officerOperate` | race ODF, Armada I only | the "to operate" text of the requirement tooltip (the engine's default key when absent; the Armada II family always uses that default). |
+| `officerName` | race ODF, Armada I only | the label of Armada I's officer text widget; not drawn yet, so it has no effect. |
+
+```ini title="race ODF (Armada II family)"
+officerRes = "MY_OFFICER_WORD"
+officerTooltip = "MY_OFFICER_TIP"
+officerVerboseTooltip = "MY_OFFICER_TIP_LONG"
+```
+
+### Trade buttons
+
+A command ODF with `displayTrade = 1` shows the exchange rate of its `param`
+resource (dilithium or metal) as a whole percentage on its button; `isBuy = 1`
+shows the inverse rate. Any other resource shows zero. STA64's exchange has one
+fixed rate, so the label follows it. The label's size and place inside the
+button are STA64's own for now.
 
 ### Sprites
 

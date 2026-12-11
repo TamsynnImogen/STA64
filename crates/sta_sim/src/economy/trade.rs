@@ -15,8 +15,8 @@ use crate::world::{Entities, Entity, Fnv, Table};
 use crate::{Rng, Sim};
 
 const LATINUM: u8 = 1;
-const LOT: Fixed = Fixed::from_int(100);
-const SALE_PRICE: Fixed = Fixed::from_int(70);
+pub(crate) const LOT: Fixed = Fixed::from_int(100);
+pub(crate) const SALE_PRICE: Fixed = Fixed::from_int(70);
 const BUY_PRICE: Fixed = Fixed::from_bits((1000i64 << 32) / 7);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

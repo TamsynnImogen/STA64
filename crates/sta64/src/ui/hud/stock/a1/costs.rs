@@ -4,7 +4,7 @@
 //! station) carry a `needs:` line in their tooltip: the item's cost for each resource slot and the
 //! officers it takes, read from the unit definition's `build` data (the same cost the sim charges),
 //! with the words from the mounted string table: `GUI_CP_REQUIRE`, `GUI_CP_DILITHIUM_RES`,
-//! `GUI_CP_OFFICERS_RES` and the race variants (`GUI_CP_BORGOFF_RES`, `GUI_CP_ROMOFF_RES`).
+//! `GUI_CP_OFFICERS_RES`, or the race's own `officerRes` key.
 //! Evidence: the keys are read from data (`Dynamic_Localized_Strings.h`); that the original lists
 //! them behind "needs:" for build and research buttons is read from the executable's string
 //! table, static. Its output order, whether it shows build time, and where it draws it are NOT
@@ -37,8 +37,8 @@ pub struct Needs {
     pub officers: i64,
     /// Crew consumed by an A1 officer-quarter upgrade only.
     pub crew: i64,
-    /// The unit's race name, for the officers word.
-    pub race: String,
+    /// The string-table key of the officers word: the unit's race's `officerRes`, else the default.
+    pub officers_key: String,
 }
 
 /// The amount shown for a cost the sim charges as it stands: rounded up to the next whole unit, so
@@ -62,7 +62,7 @@ pub(in crate::ui::hud) fn needs(db: &ContentDb, key: ContentKey) -> Option<Needs
             .collect(),
         officers: whole(def.build.officers.to_f32().max(0.0)),
         crew: if db.a1_officers() && def.a1_officer_upgrade_gain.is_some() { whole(def.crew.to_f32().max(0.0)) } else { 0 },
-        race: def.race.clone(),
+        officers_key: crate::ui::hud::officer_text::res_key(Some(db), &def.race),
     })
 }
 
@@ -81,23 +81,17 @@ fn slot_word(strings: Option<&Strings>, resources: &ResourceModel, slot: usize) 
     if slot == sta_content::resources::DILITHIUM { game_word(strings, "GUI_CP_DILITHIUM_RES", own) } else { own }
 }
 
-/// The word for officers: the race's own key (`GUI_CP_<RACE>OFF_RES`, three or four letters of the
-/// race name) when the table has one, else `GUI_CP_OFFICERS_RES`.
-fn officers_word(strings: Option<&Strings>, race: &str) -> String {
-    let default = game_word(strings, "GUI_CP_OFFICERS_RES", tr("officers"));
-    let race = race.trim().to_ascii_uppercase();
-    [4, 3]
-        .into_iter()
-        .filter_map(|n| race.get(..n))
-        .map(|p| format!("GUI_CP_{p}OFF_RES"))
-        .find_map(|key| strings.map(|s| s.tooltip_text(&key)).filter(|t| *t != key && !t.is_empty()).map(str::to_owned))
-        .unwrap_or(default)
+/// The word for officers: the text of the race's `officerRes` key (default `GUI_CP_OFFICERS_RES`), else STA64's
+/// own word. Which race counts (the item's class or the player's) is not settled in the executable; the
+/// item's race stands in (INTERIM, read from the executable, static, low confidence).
+fn officers_word(strings: Option<&Strings>, key: &str) -> String {
+    game_word(strings, key, tr("officers"))
 }
 
 fn short_word(strings: Option<&Strings>, resources: &ResourceModel, needs: &Needs, shortfall: Shortfall) -> String {
     match shortfall {
         Shortfall::Resource(slot) => slot_word(strings, resources, slot),
-        Shortfall::Officers => officers_word(strings, &needs.race),
+        Shortfall::Officers => officers_word(strings, &needs.officers_key),
     }
 }
 
@@ -111,7 +105,7 @@ pub(in crate::ui::hud) fn line(
 ) -> String {
     let mut parts: Vec<String> = needs.slots.iter().map(|&(slot, n)| format!("{n} {}", slot_word(strings, resources, slot))).collect();
     if needs.officers > 0 {
-        parts.push(format!("{} {}", needs.officers, officers_word(strings, &needs.race)));
+        parts.push(format!("{} {}", needs.officers, officers_word(strings, &needs.officers_key)));
     }
     if needs.crew > 0 {
         parts.push(format!("{} {}", needs.crew, tr("crew")));
@@ -234,16 +228,30 @@ mod tests {
     }
 
     #[test]
-    fn the_words_come_from_the_string_table_with_race_variants() {
-        let table = "\"GUI_CP_REQUIRE\", \"requires\", \"GUI_CP_DILITHIUM_RES\", \"deut\", \"GUI_CP_OFFICERS_RES\", \"ofcr\", \"GUI_CP_ROMOFF_RES\", \"cent\"";
+    fn the_words_come_from_the_string_table_with_the_races_officer_res_key() {
+        let table = "\"GUI_CP_REQUIRE\", \"requires\", \"GUI_CP_DILITHIUM_RES\", \"deut\", \"GUI_CP_OFFICERS_RES\", \"ofcr\", \"K_ALT_RES\", \"cent\"";
         let strings = Strings::from_game("english", table);
         let res = ResourceModel::default();
-        let mut n = Needs { slots: vec![(0, 7)], officers: 2, crew: 0, race: "fed".into() };
+        let mut n = Needs { slots: vec![(0, 7)], officers: 2, crew: 0, officers_key: "GUI_CP_OFFICERS_RES".into() };
         assert_eq!(line(Some(&strings), &res, &n, None), "requires 7 deut, 2 ofcr");
-        n.race = "romulan".into();
+        n.officers_key = "K_ALT_RES".into();
         assert_eq!(line(Some(&strings), &res, &n, None), "requires 7 deut, 2 cent");
-        n.race = "é".into();
-        assert_eq!(line(Some(&strings), &res, &n, None), "requires 7 deut, 2 ofcr", "a non-ASCII race name does not panic");
+        n.officers_key = "K_UNKNOWN".into();
+        assert_eq!(line(Some(&strings), &res, &n, None), "requires 7 deut, 2 officers", "a key the table lacks falls back to STA64's own word");
+    }
+
+    #[test]
+    fn needs_read_the_officer_key_of_the_items_race_from_the_race_odf_not_from_its_name() {
+        let base = db(10, 1, "borg");
+        let plain = needs(&base, station(&base)).unwrap();
+        assert_eq!(plain.officers_key, "GUI_CP_OFFICERS_RES", "a race named like a Borg race gets no key by name");
+        let named = Arc::new(
+            ContentDb::clone(&base).with_race_officer_text(vec![(
+                "borg".into(),
+                sta_content::RaceOfficerText { res: Some("K_OWN_RES".into()), ..Default::default() },
+            )]),
+        );
+        assert_eq!(needs(&named, station(&named)).unwrap().officers_key, "K_OWN_RES");
     }
 
     #[test]

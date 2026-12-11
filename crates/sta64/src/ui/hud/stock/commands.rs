@@ -40,6 +40,10 @@ pub struct NativeCommand {
     pub needs_target: bool,
     /// Native integer argument used by resource trade commands.
     pub param: Option<i32>,
+    /// `displayTrade`: the button shows the exchange rate of its `param` resource (read from the executable, static).
+    pub display_trade: bool,
+    /// `isBuy`: that label shows the inverse rate; nothing else reads it.
+    pub is_buy: bool,
     pub tooltip: Option<String>,
     pub verbose: Option<String>,
     pub normal: Option<Color>,
@@ -50,6 +54,17 @@ pub struct NativeCommand {
 }
 
 impl NativeCommand {
+    /// The whole-percentage label of a trade button, `None` when the command does not set `displayTrade`. The
+    /// resource is the command's `param`; any resource but dilithium and metal reads zero (read from the
+    /// executable, static).
+    pub fn trade_label(&self) -> Option<String> {
+        use sta_sim::command::TradeResource;
+        self.display_trade.then(|| {
+            let resource = self.param.and_then(TradeResource::from_native);
+            resource.map_or(0, |r| r.exchange_rate_percent(self.is_buy)).to_string()
+        })
+    }
+
     /// Formation art is keyed by the command ODF, independent of buttonName.
     pub fn formation_sprite_names(&self) -> Vec<String> {
         vec![format!("b_{}", odf_stem(&self.odf))]
@@ -178,6 +193,8 @@ impl NativeCommands {
                     dest: odf.get_strs("dest").into_iter().map(str::to_ascii_lowercase).collect(),
                     needs_target: odf.get_bool("needsTarget").unwrap_or(false),
                     param: odf.get("param").and_then(|value| value.trim().parse().ok()),
+                    display_trade: odf.get_bool("displayTrade").unwrap_or(false),
+                    is_buy: odf.get_bool("isBuy").unwrap_or(false),
                     tooltip: odf.get_str("tooltip").map(str::to_owned),
                     verbose: odf.get_str("verbose").or_else(|| odf.get_str("verboseTooltip")).map(str::to_owned),
                     normal: colour(&odf, "colorNormal"),
@@ -388,5 +405,16 @@ mod tests {
         let second = NativeCommands::load(&second.mount(None));
         assert_eq!(second.formations().map(|r| r.odf.as_str()).collect::<Vec<_>>(), ["arc.odf"]);
         assert_eq!(second.get("arc").unwrap().formation_sprite_names(), ["b_arc"]);
+    }
+
+    #[test]
+    fn a_trade_button_shows_the_exchange_rate_of_dilithium_or_metal_and_the_inverse_when_buying() {
+        let command = |display_trade, is_buy, param| NativeCommand { display_trade, is_buy, param: Some(param), ..Default::default() };
+        assert_eq!(command(true, false, 2).trade_label().as_deref(), Some("70"));
+        assert_eq!(command(true, true, 2).trade_label().as_deref(), Some("143"));
+        assert_eq!(command(true, false, 4).trade_label().as_deref(), Some("70"));
+        assert_eq!(command(true, true, 3).trade_label().as_deref(), Some("0"), "latinum reads zero");
+        assert_eq!(command(true, false, 99).trade_label().as_deref(), Some("0"), "an unknown resource reads zero");
+        assert_eq!(command(false, false, 2).trade_label(), None, "no displayTrade, no label");
     }
 }

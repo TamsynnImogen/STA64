@@ -701,25 +701,18 @@ pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: imp
 /// What the Armada II stock tooltip of a build item is made of: the class's `tooltip`, `verboseTooltip`
 /// (else `verbose`) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
-/// size). The officer word is the builder's race's (interim: the builder's race stands in for the player's).
-pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKey, requirements: &[Unmet]) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
+/// size). The officer word is the text of the player's race's `officerRes` key.
+pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[Unmet]) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
     use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart};
     let db = feed.content.as_deref()?;
     let def = db.unit(what)?;
     let names = resource_model(feed);
     let key = |k: &str| def.raw.str(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
-    let race = feed.view.unit(builder).and_then(|u| db.unit(u.def)).map_or_else(String::new, |d| d.race.to_ascii_lowercase());
-    let officers = if race.contains("borg") {
-        "GUI_CP_BORG_OFF_RES"
-    } else if race.contains("rom") {
-        "GUI_CP_ROM_OFF_RES"
-    } else if race.contains("8472") {
-        "GUI_CP_8472_OFF_RES"
-    } else {
-        "GUI_CP_OFFICERS_RES"
-    };
+    // The officer word is the user team's race's `officerRes`, not the builder's (read from the executable, static).
+    let player_race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
+    let officers = crate::ui::hud::officer_text::res_key(Some(db), player_race);
     let slot = |slot: usize, key: &'static str| CostPart {
-        key,
+        key: key.into(),
         fallback: names.name(slot).to_lowercase(),
         amount: def.build.cost.get(slot).map_or(0.0, |c| c.to_f32()),
     };
@@ -740,8 +733,8 @@ pub(super) fn build_tip_parts(feed: &HudFeed, builder: EntityId, what: ContentKe
             slot(2, "GUI_CP_METAL_RES"),
             slot(1, "GUI_CP_LATINUM_RES"),
             slot(3, "GUI_CP_BIOMATTER_RES"),
-            CostPart { key: "GUI_CP_CREW_RES", fallback: "crew".into(), amount: def.crew.to_f32() },
-            CostPart { key: officers, fallback: "officers".into() /* STA64's own fallback word */, amount: def.build.officers.to_f32() },
+            CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32() },
+            CostPart { key: officers.into(), fallback: "officers".into() /* STA64's own fallback word */, amount: def.build.officers.to_f32() },
         ],
     })
 }
@@ -2244,12 +2237,34 @@ mod tests {
         let product_key = product.key;
         let seconds = (product.build.ticks as f64 / f64::from(sta_core::TICK_HZ)).round() as u32;
         let feed = feed(db, vec![row], &[2]);
-        let parts = build_tip_parts(&feed, EntityId(2), product_key, &[]).unwrap();
+        let parts = build_tip_parts(&feed, product_key, &[]).unwrap();
         let lookup = |key: &str| key.to_owned();
         assert_eq!(parts.build_seconds, Some(seconds));
         assert!(build_short(&parts, &lookup).contains(&format!("/{seconds} \u{160}")));
         let unit = if seconds == 1 { "second" } else { "seconds" };
         assert!(build_verbose(&parts, &lookup).contains(&format!("/{seconds} {unit}")));
+    }
+
+    #[test]
+    fn the_build_tooltips_officer_word_is_the_players_race_key_not_the_builders() {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(sta_content::Profile::Fo4).features(fake.features().clone());
+        for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+        for unit in fake.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_cruiser" { unit.build.officers = Fixed::from_int(2); }
+            b = b.unit(unit);
+        }
+        let db = b.build().unwrap().with_race_officer_text(vec![
+            ("playerrace".into(), sta_content::RaceOfficerText { res: Some("K_PLAYER".into()), ..Default::default() }),
+            ("fx".into(), sta_content::RaceOfficerText { res: Some("K_BUILDER".into()), ..Default::default() }),
+        ]);
+        let key = db.key("fx_cruiser").unwrap();
+        let mut f = HudFeed { content: Some(Arc::new(db)), player: PlayerId(1), ..Default::default() };
+        let officers_key = |f: &HudFeed| build_tip_parts(f, key, &[]).unwrap().cost.last().unwrap().key.to_string();
+        assert_eq!(officers_key(&f), "GUI_CP_OFFICERS_RES", "no seat race: the default key");
+        Arc::make_mut(&mut f.view).attrs.seats.push(sta_sim::attrs::SeatView { player: PlayerId(1), race: Some("PlayerRace".into()), ..Default::default() });
+        assert_eq!(officers_key(&f), "K_PLAYER");
     }
 
     #[test]

@@ -477,7 +477,7 @@ fn resource_text(feed: &HudFeed, id: usize) -> Option<String> {
 /// Resource IDs and keys are the branches the native resource readout takes for its short and
 /// verbose tooltips (read from the executable, static). Keep keys until display so the mounted
 /// native header wins, including blanks.
-fn resource_tip(feed: &HudFeed, id: usize) -> Option<Tooltip> {
+fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Option<Tooltip> {
     if id == 0 {
         let available = feed.view.player(feed.player).and_then(|p| p.crew);
         let capacity = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.crew_capacity);
@@ -486,15 +486,15 @@ fn resource_tip(feed: &HudFeed, id: usize) -> Option<Tooltip> {
             _ => Tooltip::new(""),
         });
     }
-    let officer_stem = feed.view.attrs.seats.iter().find(|s| s.player == feed.player)
-        .and_then(|s| s.race.as_deref()).map(str::to_ascii_lowercase).map_or("OFFICERS", |race| {
-            if race.contains("borg") { "BORG_OFF" }
-            else if race.contains("rom") { "ROM_OFF" }
-            else if race.contains("8472") { "8472_OFF" }
-            else { "OFFICERS" }
-        });
     let stem = match id {
-        1 => officer_stem,
+        1 => {
+            // The officer readout's tooltip keys: the player's race ODF in the Armada II family, the player
+            // race's GUI cfg in Armada I (read from the executables, static).
+            let race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
+            let cfg_name = |key: &str| layout.and_then(|l| l.name(key)).map(str::to_owned);
+            let (short, verbose) = crate::ui::hud::officer_text::tooltip_keys(feed.content.as_deref(), race, &cfg_name);
+            return Some(Tooltip::new(short).verbose(verbose));
+        }
         2 => "DILITHIUM",
         3 => "LATINUM",
         4 => "METAL",
@@ -688,7 +688,7 @@ fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &Stoc
         let value = resource_text(feed, id).unwrap_or_default();
         // The three readouts all draw in one colour of their own, not the theme's text
         // colour (read from the executable, static).
-        readout_tip(commands, root, r, value, SEPARATE_READOUT_TEXT, theme.small_size, Some(StockText::Resource(id)), resource_tip(feed, id));
+        readout_tip(commands, root, r, value, SEPARATE_READOUT_TEXT, theme.small_size, Some(StockText::Resource(id)), resource_tip(feed, Some(layout), id));
     }
 }
 
@@ -730,7 +730,7 @@ pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &Sto
             color,
             theme.small_size,
             Some(StockText::Resource(id)),
-            resource_tip(feed, id),
+            resource_tip(feed, Some(layout), id),
         );
     }
 }
@@ -1184,11 +1184,12 @@ pub(in crate::ui::hud) fn update(
             text.text = value;
         }
     }
+    let layout = state.as_deref().and_then(|st| st.layout.as_ref());
     for (entity, kind, mut text) in &mut texts {
         if let StockText::Resource(id) = *kind
             && let Ok(parent) = parents.get(entity)
             && let Ok(mut tip) = tips.get_mut(parent.parent())
-            && let Some(next) = resource_tip(&feed, id)
+            && let Some(next) = resource_tip(&feed, layout, id)
             && *tip != next
         {
             *tip = next;
@@ -1271,11 +1272,11 @@ mod tests {
             _ => key.to_owned(),
         };
         let delays = crate::ui::stock_tooltip::TipDelays::STOCK;
-        let crew = resource_tip(&feed, 0).unwrap();
+        let crew = resource_tip(&feed, None, 0).unwrap();
         assert_eq!(crew.stock_text_at(delays.short, &delays, &look).as_deref(), Some("Crew: 7/12"));
         assert_eq!(crew.stock_text_at(delays.verbose, &delays, &look).as_deref(), Some("Crew: 7/12 available"));
-        assert_eq!(resource_tip(&feed, 1).unwrap().short, "GUI_RD_BORG_OFF_TOOLTIP");
-        assert_eq!(resource_tip(&feed, 2).unwrap().verbose.as_deref(), Some("GUI_RD_DILITHIUM_VTOOLTIP"));
+        assert_eq!(resource_tip(&feed, None, 1).unwrap().short, "GUI_RD_OFFICERS_TOOLTIP", "a race name is no key: the default stands");
+        assert_eq!(resource_tip(&feed, None, 2).unwrap().verbose.as_deref(), Some("GUI_RD_DILITHIUM_VTOOLTIP"));
 
         let mut world = World::new();
         let root = world.spawn(Node::default()).id();
@@ -1292,20 +1293,56 @@ mod tests {
         assert!(world.query::<(&Tooltip, &Pickable)>().iter(&world).next().is_none(), "the tooltip wrapper remains pickable");
     }
 
+    fn officer_feed(profile: sta_content::Profile, race: &str) -> HudFeed {
+        let mut feed = HudFeed { player: PlayerId(1), ..default() };
+        Arc::make_mut(&mut feed.view).attrs.seats.push(sta_sim::attrs::SeatView {
+            player: PlayerId(1), race: Some(race.into()), ..default()
+        });
+        let db = sta_content::ContentDb::builder().profile(profile).build().unwrap().with_race_officer_text(vec![(
+            "alphan".into(),
+            sta_content::RaceOfficerText { tooltip: Some("K_TIP".into()), verbose_tooltip: Some("K_VTIP".into()), ..default() },
+        )]);
+        feed.content = Some(Arc::new(db));
+        feed
+    }
+
+    #[test]
+    fn the_officer_readout_tooltip_is_the_player_races_odf_keys_in_the_armada_ii_family() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::Fo4, sta_content::Profile::FleetOps4] {
+            let tip = resource_tip(&officer_feed(profile, "alphan"), None, 1).unwrap();
+            assert_eq!((tip.short.as_str(), tip.verbose.as_deref()), ("K_TIP", Some("K_VTIP")));
+            let other = resource_tip(&officer_feed(profile, "someone"), None, 1).unwrap();
+            assert_eq!((other.short.as_str(), other.verbose.as_deref()), ("GUI_RD_OFFICERS_TOOLTIP", Some("GUI_RD_OFFICERS_VTOOLTIP")));
+        }
+    }
+
+    #[test]
+    fn the_armada_one_officer_readout_tooltip_comes_from_the_gui_cfg_not_the_race_odf() {
+        let feed = officer_feed(sta_content::Profile::Sta1Classic, "alphan");
+        let mut cfg = GuiLayout { canvas: (640, 480), ..Default::default() };
+        cfg.names.insert("officerTooltip".into(), "C_TIP".into());
+        cfg.names.insert("officerVerboseTooltip".into(), "C_VTIP".into());
+        let layout = StockLayout::new(&cfg, Vec2::new(640.0, 480.0));
+        let tip = resource_tip(&feed, Some(&layout), 1).unwrap();
+        assert_eq!((tip.short.as_str(), tip.verbose.as_deref()), ("C_TIP", Some("C_VTIP")));
+        let bare = resource_tip(&feed, None, 1).unwrap();
+        assert_eq!((bare.short.as_str(), bare.verbose.as_deref()), ("GUI_RD_OFFICERS_TOOLTIP", Some("GUI_RD_OFFICERS_VTOOLTIP")));
+    }
+
     #[test]
     fn resource_tooltip_is_present_before_the_player_feed_and_recomposes_when_crew_arrives() {
         let mut feed = HudFeed { player: PlayerId(1), ..default() };
-        assert_eq!(resource_tip(&feed, 2).unwrap().short, "GUI_RD_DILITHIUM_TOOLTIP");
-        assert_eq!(resource_tip(&feed, 0).unwrap().short, "");
+        assert_eq!(resource_tip(&feed, None, 2).unwrap().short, "GUI_RD_DILITHIUM_TOOLTIP");
+        assert_eq!(resource_tip(&feed, None, 0).unwrap().short, "");
         Arc::make_mut(&mut feed.view).players.push(PlayerView {
             id: PlayerId(1), team: TeamId(1), resources: vec![Fixed::ZERO; 4],
             officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(), crew: Some(Fixed::from_int(4)),
         });
-        assert_eq!(resource_tip(&feed, 0).unwrap().short, "", "capacity is still absent");
+        assert_eq!(resource_tip(&feed, None, 0).unwrap().short, "", "capacity is still absent");
         Arc::make_mut(&mut feed.view).attrs.seats.push(sta_sim::attrs::SeatView {
             player: PlayerId(1), crew_capacity: Some(Fixed::from_int(9)), ..default()
         });
-        let tip = resource_tip(&feed, 0).unwrap();
+        let tip = resource_tip(&feed, None, 0).unwrap();
         assert_eq!(tip.short, "GUI_RD_CREW_TOOLTIP");
         assert_eq!(tip.stock_text_at(3.0, &crate::ui::stock_tooltip::TipDelays::STOCK, &|key| {
             if key == "GUI_RD_CREW_VTOOLTIP" { "Crew: %d/%d".into() } else { key.into() }
