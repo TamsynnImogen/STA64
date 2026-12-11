@@ -1339,6 +1339,15 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // elsewhere), so content without it digests as before.
     if m.backward_accel > Fixed::ZERO {
         c.fixed("backward_accel", m.backward_accel);
+    // The Armada II engine's control class and Borg keys: only where the class is not
+    // smooth, so content without them digests as before.
+    if m.control != crate::FlightControl::Smooth {
+        c.raw("flight_control", m.control.name());
+    }
+    if let Some(b) = &m.borg {
+        let linear = |l: &crate::BorgLinear| [l.braccel_control_stiffness, l.front_back_inertia, l.too_slow_to_turn];
+        c.list("borg", linear(&b.sets[0]).into_iter().chain(linear(&b.sets[1]))
+            .chain([b.max_rotation_speed, b.rotation_acceleration, b.rotation_stiffness]).map(fixed_text));
     }
     // Peers using the old constructor behavior would diverge on Evolution.
     if u.is_evolver() {

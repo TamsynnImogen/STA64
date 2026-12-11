@@ -1575,6 +1575,14 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] Bench: whether `one_in_n_chance_of_light_source` gates the nebula light anywhere (static: no gate found); the tumble's on-screen duty at usual camera views; the nebula voice wording per race; whether wormhole `Rotation` shows through the gate's animation; the asteroid force law beyond its square-of-speed stiffness.
 - [ ] `STAR_INDEX_LIMIT_FALLBACK` (interim): the starfield index limit used when `ART_CFG.h` has no `cfgSTARFIELD_NUM_*` entry; the engine's own fallback is not read yet.
 
+### Follow-ups from the physics selector and Borg flight keys (wp/physics-selector-borg-keys, 2026-12-11)
+- [ ] Borg flight model (not implemented yet): `physics = "borg"` units are read as Borg with their keys (both parameter sets), but the sim still flies them smooth with STA64's smooth defaults in `sta2classic`, `fo3` and `fo4` (`fleetops4` data has no Borg units). PR B: `sta_sim::kinematics::borg` (velocity servo independent of facing, nearest-side facing, spin from set 1, warp gate on the facing).
+- [ ] Hover control (interim, STA64's own): `physics` absent, unknown or `hover...` selects the Armada II hover control (read from the executable, static); STA64 has no hover model and flies such units smooth with a load warning. No shipped unit uses it; a port of the Armada I hover integrator scaled by `combatSpeed` would close it.
+- [ ] Absent Borg keys (interim, STA64's own): the original leaves a Borg key absent from both files undefined; STA64 uses the engine's unused initialiser values with a load warning. Bench: what the FO allocator leaves there (Roots data has a Borg physics file without `tooSlowToTurn`, read only near the goal).
+- [ ] `impulseSpeed` absent with a positive `combatSpeed` (not implemented yet): the Armada II engine keeps the parent class's impulse speed (root default read from the executable, static); STA64 makes the unit immobile. Mod-only.
+- [ ] TrekPhysics and Borg units (not implemented yet): a Borg unit whose `trekPhysicsFile` names a smooth file flies smooth with the option on, which stock Armada II data does (read from data; bench to confirm). Belongs with the TrekPhysics match option.
+- [ ] `combatPhysicsFile` dogfight switch (not implemented yet): the second parameter set is read for Borg units only; the smooth model's switch to it in dogfight maneuvers waits for the Armada II maneuver patterns.
+
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
 What the original games read or do that STA64 does not yet, so original

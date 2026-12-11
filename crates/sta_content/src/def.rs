@@ -99,6 +99,78 @@ pub struct MoveStats {
     /// then the unit brakes at its forward acceleration. Like `warp_speed` the sim reads it
     /// from the definition (not in the snapshot's stats mirror nor the movement digest).
     pub backward_accel: Fixed,
+    /// The Armada II engine's flight control class, from the physics file's
+    /// `physics` key (Armada II engine profiles only; `Smooth` elsewhere and
+    /// for things that never move). Like `warp_speed` the sim reads it from
+    /// the definition.
+    pub control: FlightControl,
+    /// The Borg control's keys, `Some` only when `control` is
+    /// [`FlightControl::Borg`]. Like `warp_speed` the sim reads it from the
+    /// definition.
+    pub borg: Option<BorgFlight>,
+}
+
+/// The control class an Armada II engine physics file names with `physics`:
+/// a case-insensitive prefix `smooth`, `borg` or `hover`; absent or any other
+/// value means hover (read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FlightControl {
+    #[default]
+    Smooth,
+    Borg,
+    /// Interim (STA64): no hover model yet, the sim flies these units smooth.
+    Hover,
+}
+
+impl FlightControl {
+    /// The control a `physics` value selects (`None`: the key is absent).
+    pub fn of_value(value: Option<&str>) -> FlightControl {
+        let value = value.map(str::trim).unwrap_or_default().as_bytes();
+        let starts = |prefix: &str| value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes());
+        if starts("smooth") {
+            FlightControl::Smooth
+        } else if starts("borg") {
+            FlightControl::Borg
+        } else {
+            FlightControl::Hover
+        }
+    }
+
+    /// Stable lower-case name for digests and messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            FlightControl::Smooth => "smooth",
+            FlightControl::Borg => "borg",
+            FlightControl::Hover => "hover",
+        }
+    }
+}
+
+/// The linear keys of one Borg parameter set, the ODF's own values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorgLinear {
+    /// `braccelControlStiffness`, 1/s^2: velocity and position servo stiffness.
+    pub braccel_control_stiffness: Fixed,
+    /// `frontBackInertia`: seconds times `combatSpeed`; sets the thrust limit's lag.
+    pub front_back_inertia: Fixed,
+    /// `tooSlowToTurn`, units per second: below it a craft near its goal holds its facing.
+    pub too_slow_to_turn: Fixed,
+}
+
+/// An Armada II engine Borg craft's flight keys. Set 0 is the physics file,
+/// set 1 the `combatPhysicsFile` over the physics file (a key the combat file
+/// leaves out comes from the physics file). The linear keys come from the
+/// active set; the spin keys always from set 1 (read from the executable,
+/// static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorgFlight {
+    pub sets: [BorgLinear; 2],
+    /// `maxRotationSpeed`, radians per second (set 1).
+    pub max_rotation_speed: Fixed,
+    /// `rotationAcceleration`, 1/s: the spin rate's lag (set 1).
+    pub rotation_acceleration: Fixed,
+    /// `rotationStiffness`, 1/s^2 (set 1).
+    pub rotation_stiffness: Fixed,
 }
 
 impl MoveStats {
@@ -176,6 +248,8 @@ const SMOOTH_DEFAULTS: MoveStats = MoveStats {
     too_close_for_warp: Fixed::ZERO,
     heading_close_for_warp: Fixed::ZERO,
     backward_accel: Fixed::ZERO,
+    control: FlightControl::Smooth,
+    borg: None,
 };
 
 impl Default for MoveStats {

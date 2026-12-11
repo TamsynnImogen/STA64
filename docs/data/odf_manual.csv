@@ -946,6 +946,7 @@ photonTorpedoRechargeMode,EXT,enum,"Photon torpedo recharge: 0 none, 1 automatic
 photonTorpedoTooltip,EXT,string,Custom tooltip text for the photon torpedo row
 photonTorpedoValueDisplayMode,EXT,enum,"Value format for photon torpedo: percent, current/max, ready/reload status, or capacity bar"
 photonTorpedoVerboseTooltip,EXT,string,Custom verbose tooltip text for the photon torpedo row
+physics,A2,string,"Flight control class of a physics file: smooth, borg or hover"
 physicsFile,A2,string,"Physics ODF governing movement, repulsion and collision"
 pitchAlpha,A2,float,Smooth physics: pitch acceleration and deceleration
 pitchAlphaFractionAtRest,A2,float,Smooth physics: pitch acceleration while at rest

@@ -501,7 +501,19 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
             None => None,
         };
-        let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), profile, a1_features, &mut warnings);
+        // The Armada II engine reads `combatPhysicsFile` from the physics file; STA64 uses
+        // its set only for the Borg control's keys, so it is looked up only there.
+        let combat = phys.as_deref().filter(|ph| profile.is_armada2()
+            && crate::FlightControl::of_value(ph.str("physics")) == crate::FlightControl::Borg)
+            .and_then(|ph| ph.str("combatPhysicsFile").map(str::trim).filter(|c| !c.is_empty()))
+            .and_then(|c| {
+                let found = get(c, &mut warnings, loader);
+                if found.is_none() {
+                    warnings.push(Warning::new(format!("{s}.odf"), format!("combatPhysicsFile {c} has no ODF; the physics file's keys are used")));
+                }
+                found
+            });
+        let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), combat.as_deref(), profile, a1_features, &mut warnings);
         // The explosion ODF a unit names (`fireball`) carries the sound of its death
         // (`explSound`, as stock `fireballexplode` / `rumbleexplode` ODFs set it).
         // Presentation only: sounds are not part of the content digest.
@@ -904,6 +916,41 @@ mod tests {
         }
     }
 
+    /// Armada II engine profiles look up a Borg craft's `combatPhysicsFile` for set 1 and
+    /// digest the control class and Borg keys; other profiles keep the smooth default and
+    /// their digest. Invented values.
+    #[test]
+    fn borg_keys_and_combat_file_per_profile() {
+        let files = [
+            ("rotor", "classLabel = \"craft\"\nphysicsFile = \"rotor_phys\"\n"),
+            ("rotor_phys", "impulseSpeed = 50\ncombatSpeed = 40\nphysics = \"Borg\"\nrotationStiffness = 2\nmaxRotationSpeed = 0.5\n\
+                rotationAcceleration = 1\nbraccelControlStiffness = 2\nfrontBackInertia = 3\ntooSlowToTurn = 4\ncombatPhysicsFile = \"rotor_fight\"\n"),
+            ("rotor_fight", "frontBackInertia = 12\nrotationStiffness = 6\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let load = |profile, files: &[(&str, &str)]| {
+            let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+            load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap()
+        };
+        for profile in Profile::ALL {
+            let (db, warnings) = load(profile, &files);
+            let m = db.unit(db.key("rotor").unwrap()).unwrap().movement;
+            let mut smooth = files;
+            smooth[1].1 = "impulseSpeed = 50\ncombatSpeed = 40\nphysics = \"smooth\"\n";
+            let (plain, _) = load(profile, &smooth);
+            if profile.is_armada2() {
+                assert!(warnings.is_empty(), "{profile:?} {warnings:?}");
+                assert_eq!(m.control, crate::FlightControl::Borg, "{profile:?}");
+                let b = m.borg.unwrap();
+                assert_eq!((b.sets[0].front_back_inertia, b.sets[1].front_back_inertia), (Fixed::from_int(3), Fixed::from_int(12)), "{profile:?}");
+                assert_eq!(b.rotation_stiffness, Fixed::from_int(6), "{profile:?}");
+                assert_ne!(db.hash(), plain.hash(), "{profile:?}");
+            } else {
+                assert_eq!((m.control, m.borg), (crate::FlightControl::Smooth, None), "{profile:?}");
+            }
+        }
+    }
+
     const FIXTURES: &[(&str, &str)] = &[
         (
             "fcruiser",
@@ -913,7 +960,7 @@ mod tests {
              dilithiumCost = 600\nlatinumCost = 100\nbiomatterCost = 5\nbuildTime = 30\nofficerCost = 4\n\
              maxSpecialEnergy = 500\nspecialEnergyRate = 10\neventSelect = \"CruiserSelect\"\neventAcknowledge = \"CruiserAck\"\nfireball = \"x_large_explosion\"\n",
         ),
-        ("smooth_100", "impulseSpeed = 140.0\nforwardAccel = 2;\nturnOmega = 1.2f\nturnAlpha = 0.8\nturnOmegaFractionAtRest = 0.3\n"),
+        ("smooth_100", "impulseSpeed = 140.0\ncombatSpeed = 140\nphysics = \"smooth\"\nforwardAccel = 2;\nturnOmega = 1.2f\nturnAlpha = 0.8\nturnOmegaFractionAtRest = 0.3\n"),
         (
             "fyard",
             "[GameObjectClass]\nclassLabel = \"shipyard\"\nunitName = \"Yard\"\nmaxHealth = 9000\nbuilditem1 = \"fcruiser\"\nbuilditem2 = \"fcruiser.odf\"\nbuilditem3 = \"fnothing\"\nbuilditem4 = \"NULL\"\n",
