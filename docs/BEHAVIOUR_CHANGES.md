@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: Recycling yards and build-item limits follow each game
+## PR #1792: Recycling yards and build-item limits follow each game
 
 Evidence grade for every row: read from the executable, static (Armada I and stock Armada II; the Dominion
 War and Evolution engines run the stock Armada II yard loader unchanged) and read from the hook, static
