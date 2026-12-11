@@ -24,7 +24,7 @@ Fleet Operations engines are the same routine; the braking row from the three FO
 | turn limits at warp | Sta2Classic, Fo3, FleetOps4, Fo4 | a craft at warp turned with its impulse-speed limits | the limits see the warp speed, so the fractions raise them | the original computes the factor from the craft's actual speed |
 | leftover turn with no turn acceleration at rest (#1038, #1310) | Sta2Classic, Fo3, FleetOps4, Fo4 | a craft with no turn acceleration at its speed braked a leftover turn at its full-speed turn acceleration and could not start a turn | removed: the turn acceleration no longer drops at rest, so the normal controller runs and a leftover turn is braked at the turn acceleration | the interim rule existed only because of the wrong factor |
 | held craft (a script's speed 0) | Sta2Classic, Fo3, FleetOps4, Fo4 | turned at its at-rest rate | turns at its impulse-speed limits | follows from the factor |
-| `backwardAccel` | Fo3, FleetOps4, Fo4 | ignored; braking to a stop at the forward acceleration | braking to a stop (no target, arrival, facing a target, past the last point) at `backwardAccel` times the forward acceleration (`brake_accel` switch) | the FO hooks patch the controller so; stock Armada II still ignores the key |
+| `backwardAccel` | Fo3, FleetOps4, Fo4 | ignored; braking to a stop at the forward acceleration | braking to a stop (no target, arrival, facing a target, nothing left ahead of the craft) at `backwardAccel` times the forward acceleration (`brake_accel` switch) | the FO hooks patch the controller so; stock Armada II still ignores the key |
 
 ## PR #1716: mining and economy keys follow each game's rule
 

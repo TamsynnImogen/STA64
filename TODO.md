@@ -392,7 +392,7 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 
 ## Later
 
-- [ ] Smooth physics: the `physics` selector (smooth, borg, hover; default hover; the `combatSpeed > 0` gate and the parent-class fallback) and the Armada II Borg control model; FO Borg units fly the smooth model today.
+- [ ] Smooth physics: the `physics` selector (its three control models and the model taken when the key is absent; the `combatSpeed > 0` gate and the parent-class fallback) and the Armada II Borg control model; FO Borg units fly the smooth model today.
 - [ ] Smooth physics: pitch and roll attitude (`pitchOmega`, `pitchAlpha`, the pitch at-rest fractions, `pitchDefault`, `pitchDefaultSpeed`, `rollCoupling`); heights still move as in the native model.
 - [ ] Smooth physics: the TrekPhysics match option (`trekPhysicsFile`, lobby toggle, the FO 4 RTS_CFG visibility key).
 - [ ] Smooth physics: `combatPhysicsFile` as the second parameter set (dogfight maneuvers, Borg spin).

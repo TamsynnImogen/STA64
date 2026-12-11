@@ -7,7 +7,8 @@ Profile FO4, the smooth movement model, on craft with the install's physics
 values: escort (FO 4.0 `smooth_physics_150`, cruise 180), cruiser
 (`smooth_physics_100`, cruise 120), battle (`smooth_physics_60`, cruise 72).
 Each is sent 1500 straight ahead from rest. Acceleration is `1.3 combatSpeed
-forwardAccel` and braking the same; a craft brakes to rest once inside
+forwardAccel` and braking the same (these fixtures set no `backwardAccel`, so
+the Fleet Operations braking to a stop, `brake_accel`, is not exercised); a craft brakes to rest once inside
 `tooCloseToTurn` of its point and below half its combat speed, so it may stop
 a little short. Pins the speed after 10 and 30 ticks, the tick it comes to
 rest and where.
