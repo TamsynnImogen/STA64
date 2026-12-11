@@ -70,6 +70,7 @@
 
 pub(crate) mod a1_scout;
 pub(crate) mod a1_special_attack;
+pub(crate) mod missile_detonator;
 pub use a1_scout::A1Scout;
 use a1_special_attack::SpecialAttack;
 mod guard;

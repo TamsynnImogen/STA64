@@ -97,7 +97,7 @@ assimilationTime,A2,float,Seconds needed to assimilate a special weapon
 atmosphereTextureName,A2,string,Texture name (no extension) for the atmosphere layer
 atmosphereTint,A2,rgb,Tint applied to planet atmosphere for this faction
 attackPower,A2,float,Strength rating the AI uses to compare craft and pick attack priorities
-attackRange,A2,float,Distance from owner to target at which the toggled beam switches itself off
+attackRange,A2,float,Longest crew-draining toggled beam, start to end; a longer beam is destroyed
 attackSpeech,A2,bool,"Special-weapon order says the attack line if set, the acknowledge line if not"
 Author,FO,string,Mod author shown in the mod options screen
 autoExpireTime,FO,float,Seconds after which the craft vanishes; 0 disables

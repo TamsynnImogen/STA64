@@ -698,7 +698,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         (_, Some("plasmacannon")) => A2Effect::Plasma,
         ("cannon", Some("phaser")) if l.flag("needTarget") == Some(true) => A2Effect::Damage,
         ("toggleweapon", Some("holding_bm")) => A2Effect::HoldingBeam { delay: 0, interval: 0, party: Fixed::ZERO },
-        ("toggleweapon", Some("borgbore")) => A2Effect::AutoAssimilator(Fixed::ZERO),
+        ("toggleweapon", Some("borgbore")) => A2Effect::AutoAssimilator { rate: Fixed::ZERO, attack_range: Fixed::ZERO },
         ("toggleweapon", Some("esconverter")) => A2Effect::ShieldProjector(Fixed::ZERO),
         ("toggleweapon", Some("shieldinv")) => A2Effect::ShieldInversion(Fixed::ZERO),
         (_, Some("deathchant")) => {
@@ -793,8 +793,11 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                     party: o.fixed("boardingSize").max(Fixed::ZERO),
                 };
             }
-            A2Effect::AutoAssimilator(_) => {
-                data.effect = A2Effect::AutoAssimilator(o.fixed("specialValue").max(Fixed::ZERO));
+            A2Effect::AutoAssimilator { .. } => {
+                data.effect = A2Effect::AutoAssimilator {
+                    rate: o.fixed("specialValue").max(Fixed::ZERO),
+                    attack_range: o.fixed("attackRange"),
+                };
                 if data.flight == 0 {
                     data.flight = o.ticks("duration");
                 }

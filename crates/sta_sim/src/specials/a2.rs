@@ -1275,7 +1275,7 @@ impl Sim {
             }
             A2Effect::SelfDestruct(_)
             | A2Effect::Regeneration(_)
-            | A2Effect::AutoAssimilator(_)
+            | A2Effect::AutoAssimilator { .. }
             | A2Effect::HoldingBeam { .. }
             | A2Effect::ShieldProjector(_)
             | A2Effect::ShieldInversion(_)

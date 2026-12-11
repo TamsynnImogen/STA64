@@ -1684,7 +1684,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 
 - [ ] [A1] craft (3): `criticalHitPercent`, `dockingSpeedFactor`, `yawRotationRate`
 - [ ] [A1 A2] craft (5): `intrinsicValue`, `damagedScan`, `isHero`, `selfDestruct`, `alwaysUseSpecialWeapons`
-- [ ] [A2] craft (28): `maxExtraWeapons`, `healthRate`, `shipType`, `trekPhysicsFile`, `footprintBuffer`, `northBuffer`, `physics`, `southBuffer`, `shipIsBuiltByEvolution`, `recyclesInPlace`, `addToPlanner`, `canAttackPlanets`, `eastBuffer`, `canOnlyAttackPlanets`, `downBuffer`, `missileDetonator`, `percentNebulaWarn`, `upBuffer`, `westBuffer`, `%sCrewLoss`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `%sSparkTime`, `D4p`, `shipIsBuiltByShips`, `xfireBal`, `xselfbal`
+- [ ] [A2] craft (27): `maxExtraWeapons`, `healthRate`, `shipType`, `trekPhysicsFile`, `footprintBuffer`, `northBuffer`, `physics`, `southBuffer`, `shipIsBuiltByEvolution`, `recyclesInPlace`, `addToPlanner`, `canAttackPlanets`, `eastBuffer`, `canOnlyAttackPlanets`, `downBuffer`, `percentNebulaWarn`, `upBuffer`, `westBuffer`, `%sCrewLoss`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `%sSparkTime`, `D4p`, `shipIsBuiltByShips`, `xfireBal`, `xselfbal`
 - [ ] [FO] craft (47): `SpecialEnergyDisplayMode`, `recycleBiomatter`, `recycleLatinum`, `recycleTime`, `worthXP`, `originalClass`, `XPlevel`, `nextrankXP`, `nextrankClass`, `giveIsAllowed`, `overlaySod`, `perceivedNeutral`, `destroyedBiomatterCost`, `rankupBiomatter`, `IamGameToTheDeathCondition`, `canRepairshipRepair`, `destroyMeWithResearchStation`, `avatarBoxIcon`, `avatarBoxTooltip`, `destroyFootprint`, `turnToFire`, `preferredSelect`, `constructionVoice`, `allowBuildQueuePop`, `createFootprint`, `beneficialBuild`, `beneficialBuildRadius`, `showChoiceDialog`, `freighterSize`, `beneficialBuildForce`, `beneficialBuildInvert`, `defaultAlertStatus`, `defaultMovementAutonomy`, `defaultSpecialWeaponAutonomy`, `destroyedCrewCost`, `destroyedDilithiumCost`, `destroyedLatinumCost`, `destroyedMetalCost`, `explosionChunks`, `footprintAligned`, `healthBeamRatio`, `moduleGroup`, `moduleType`, `rankupCrew`, `rankupDilithium`, `rankupLatinum`, `rankupMetal`
 - [ ] [A1] weapon (5): `buttonPriority`, `slowToHitModifier`, `toHitSlowModifier`, `toHitWarpModifier`, `warpToHitModifier`
 - [ ] [A1 A2] weapon (19): `hitChance`, `stopToHitModifier`, `toHitStopModifier`, `needTarget`, `buttonSlot`, `switchToAttack`, `targetLocation`, `beneficial`, `buttonBorder`, `AItargetLocation`, `targetAlliedCraft`, `cloakEnable`, `targetEnemyBuildings`, `targetEnemyCraft`, `targetAlliedBuildings`, `offSound`, `crewAffectsWeaponDelay`, `regularWeaponDelay`, `fireEventID`
@@ -1995,6 +1995,13 @@ FO total: 396 of 474 key names in its `gui_*.cfg` files and hook reads are not m
 - [ ] `[A2]` Latinum freighter. Bench: speed at a full latinum hold, no warp while laden, and the explosion size against the load.
 - [ ] `[FO]` Roots back-to-work marker. Bench: a human player's stopped marked freighter goes back to mining at once.
 - [ ] `[A1]` A freighter whose `maxScrap` is zero takes STA64's fixed hold fallback, not an empty hold.
+
+### Bore range and missile detonator (read from the executable, static)
+
+- [ ] `[A2 FO]` `missileDetonator`: no collision avoidance of the detonator weapon's current target (the craft flies into it); not modelled yet.
+- [ ] `[A2 FO]` `missileDetonator` (INTERIM): the craft runs the attack approach with the detonator's range; the original runs its commanded special-weapon task. What the craft does after the weapon fires depends on weapon flags not traced yet; STA64 ends the attack order. Bench: approach distance and post-fire behaviour.
+- [ ] `[A2 FO]` `missileDetonator` naming a regular (non-special) weapon: the original fires it through the commanded special-weapon task; STA64 only closes to its range and lets regular fire take over.
+- [ ] `[A1 A2 FO]` Bore `attackRange` (INTERIM): the beam start is the caster's centre, not its hardpoint's world position. Absent key: zero, inferred from the prototype class having no default.
 
 ## Done recently
 

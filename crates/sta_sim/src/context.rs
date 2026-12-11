@@ -86,9 +86,9 @@ fn is_cargo_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
 }
 
 /// Armed for the vote, as the sim's `Order::Attack` takes it
-/// ([`can_attack`](crate::combat::weapons::can_attack)).
+/// ([`can_attack`](crate::combat::weapons::can_attack), or a `missileDetonator` outside Armada I).
 fn is_armed(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| crate::combat::weapons::can_attack(db, d))
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| crate::orders::missile_detonator::can_order_attack(db, d))
 }
 
 /// The units of `order` that carry it out (the sim drops it for the rest):

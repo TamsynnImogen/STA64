@@ -1671,6 +1671,11 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if u.stats.can_attack == Some(false) {
         c.raw("can_attack", "0");
     }
+    // `missileDetonator` turns an attack order into that weapon's (read by `sta_sim::orders::missile_detonator`);
+    // Armada I has no such key.
+    if db.profile() != Profile::Sta1Classic && let Some(weapon) = &u.stats.missile_detonator {
+        c.text("missile_detonator", weapon);
+    }
     if db.a1_officers() {
         if let Some(base) = u.a1_base_officers {
             let upgrade = base.upgrade.and_then(|key| db.name(key)).map_or_else(|| "-".to_owned(), quoted);
@@ -1916,7 +1921,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             crate::A2Effect::PlasmaOverload { .. } => "plasma_overload",
             crate::A2Effect::Damage => "damage",
             crate::A2Effect::HoldingBeam { .. } => "holding_beam",
-            crate::A2Effect::AutoAssimilator(_) => "auto_assimilator",
+            crate::A2Effect::AutoAssimilator { .. } => "auto_assimilator",
             crate::A2Effect::ShieldProjector(_) => "shield_projector",
             crate::A2Effect::ShieldInversion(_) => "shield_inversion",
             crate::A2Effect::DeathChant { .. } => "death_chant",
@@ -1936,10 +1941,12 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             | crate::A2Effect::SelfDestruct(value)
             | crate::A2Effect::Commando(value)
             | crate::A2Effect::Regeneration(value)
-            | crate::A2Effect::AutoAssimilator(value)
             | crate::A2Effect::ShieldProjector(value)
             | crate::A2Effect::ShieldInversion(value)
             | crate::A2Effect::TractorBeam(value) => { special.fixed("value", value); }
+            crate::A2Effect::AutoAssimilator { rate, attack_range } => {
+                special.fixed("value", rate).fixed("attack_range", attack_range);
+            }
             crate::A2Effect::GalaxyIntegrate { initial, final_distance } => {
                 special.fixed("initial", initial).fixed("final", final_distance);
             }

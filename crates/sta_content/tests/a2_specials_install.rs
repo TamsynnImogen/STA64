@@ -82,10 +82,10 @@ fn the_installed_a2_specials_resolve_their_launcher_and_ordnance_keys() {
         weapon("gholdbm").a2_special.unwrap().effect,
         A2Effect::HoldingBeam { .. }
     ));
-    assert_eq!(
+    assert!(matches!(
         weapon("gborgbor").a2_special.unwrap().effect,
-        A2Effect::AutoAssimilator(Fixed::from_int(5))
-    );
+        A2Effect::AutoAssimilator { rate, attack_range } if rate == Fixed::from_int(5) && attack_range > Fixed::ZERO
+    ));
     assert_eq!(
         weapon("gshieldi").a2_special.unwrap().effect,
         A2Effect::ShieldInversion(Fixed::from_int(50))

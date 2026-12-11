@@ -1285,7 +1285,11 @@ pub enum A2Effect {
     PlasmaOverload { mount: u32, delay: Tick },
     Damage,
     HoldingBeam { delay: sta_core::Tick, interval: sta_core::Tick, party: Fixed },
-    AutoAssimilator(Fixed),
+    /// The borg bore: crew taken per second (`specialValue`) while the beam is no longer than
+    /// `attackRange`, start to end; a longer beam is destroyed. Every game (read from the
+    /// executables, static). Absent, the root class's value is zero (inferred: the prototype
+    /// class sets no default), so the beam ends at once.
+    AutoAssimilator { rate: Fixed, attack_range: Fixed },
     ShieldProjector(Fixed),
     ShieldInversion(Fixed),
     TranswarpGate,
@@ -1333,7 +1337,7 @@ impl A2Effect {
     }
 
     pub fn sustained_beam(self) -> bool {
-        matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator(_) | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_)
+        matches!(self, Self::HoldingBeam { .. } | Self::AutoAssimilator { .. } | Self::ShieldProjector(_) | Self::ShieldInversion(_) | Self::TractorBeam(_)
             | Self::Stock(crate::stock_special::StockSpecial::Beam { .. }))
     }
 }

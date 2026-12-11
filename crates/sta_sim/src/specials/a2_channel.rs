@@ -13,6 +13,12 @@ use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::Shields;
 
+/// The borg bore's beam length: three-dimensional, start to end.
+fn bore_length(from: sta_core::Vec3, to: sta_core::Vec3) -> Fixed {
+    use crate::combat::ordnance_motion::{difference, length};
+    length(difference(to, from))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) struct Channel {
     pub source: EntityId,
@@ -109,13 +115,20 @@ impl Sim {
                     channel.next_pulse = self.clock.saturating_add(interval.max(1));
                 }
             }
-            A2Effect::AutoAssimilator(rate) => {
+            A2Effect::AutoAssimilator { rate, attack_range } => {
                 let amount = rate.max(Fixed::ZERO) / per_tick;
                 let available = target.crew.map_or(Fixed::ZERO, |c| c[0]);
                 if amount <= Fixed::ZERO
                     || available <= Fixed::ZERO
                     || !self.a2_channel_energy(channel.source, w.energy_cost / per_tick)
                 {
+                    return false;
+                }
+                // The bore's hit measures the beam, start to end, after the tick's energy is
+                // paid; longer than `attackRange`, the beam is destroyed (every game, read from
+                // the executables, static). INTERIM: the start is the caster's centre, not
+                // its hardpoint.
+                if bore_length(source.pos, target.pos) > attack_range {
                     return false;
                 }
                 let taken = amount.min(available);
@@ -275,3 +288,7 @@ fn give_shields(shields: &mut Shields, mut amount: Fixed) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "a2_channel_tests.rs"]
+mod tests;
