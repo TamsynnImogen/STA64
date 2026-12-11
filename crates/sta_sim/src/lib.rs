@@ -874,7 +874,7 @@ impl Sim {
             combat::casualty::nebula_life_support(&mut self.units, &db, &mut casualties, &life_support_off);
             for (id, by) in killed {
                 if let Some(unit) = self.units.get(id).filter(|u| {
-                    db.profile() != sta_content::Profile::FleetOps4 || victory::Victory::counts_as_asset(Some(&db), u)
+                    !db.profile().has_fo_hook() || victory::Victory::counts_as_asset(Some(&db), u)
                 }) {
                     lost.push(unit.owner);
                     lost.extend(self.specials.temporarily_controlled_by(unit, self.clock));
@@ -1323,7 +1323,7 @@ impl WorldSource for Sim {
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
                         .map(|u| (u.owner, Some(*id))),
                 command::CommandKind::Edit(command::Edit::Hull(id, hull))
-                    if *hull <= Fixed::ZERO && self.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) =>
+                    if *hull <= Fixed::ZERO && self.content.as_ref().is_some_and(|db| db.profile().has_fo_hook()) =>
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
                         .map(|u| (u.owner, Some(*id))),
                 _ => None,

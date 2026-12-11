@@ -85,6 +85,12 @@ fn uses_fleet_ops_caps(profile: Profile) -> bool {
     matches!(profile, Profile::FleetOps4 | Profile::Fo4)
 }
 
+/// Every FO hook build picks a craft's `ShieldHit` / `ShieldHitCritical` model by the shield level
+/// (read from the hooks, static); the default cap stays per game.
+fn reads_cap_keys(profile: Profile) -> bool {
+    profile.has_fo_hook()
+}
+
 fn default_cap_model(profile: Profile) -> &'static str {
     if uses_fleet_ops_caps(profile) { FLEET_OPS_MODEL } else { DEFAULT_MODEL }
 }
@@ -95,7 +101,7 @@ fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
 }
 
 fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
-    uses_fleet_ops_caps(profile).then_some(())?;
+    reads_cap_keys(profile).then_some(())?;
     // The original stores the fraction as a float and compares it to a
     // wider 0.2 constant. Widening here preserves the same boundary.
     let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];
@@ -762,7 +768,7 @@ pub(super) fn load_assets(
     };
     state.loaded = true;
     cmds.insert_resource(assets);
-    if uses_fleet_ops_caps(profile) {
+    if reads_cap_keys(profile) {
         let names: BTreeSet<_> = content.0.units().flat_map(|unit| {
             FLEET_OPS_HIT_KEYS.into_iter().filter_map(|key| cap_model_name(unit, key))
         }).filter(|name| name != default).collect();

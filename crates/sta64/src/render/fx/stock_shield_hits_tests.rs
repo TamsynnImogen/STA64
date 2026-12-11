@@ -168,15 +168,20 @@ fn fleet_operations_selects_the_authored_critical_cap_at_or_below_twenty_percent
         "parent" | "parent.odf" => Some("ShieldHit = \"Normal\"".into()),
         _ => None,
     }).unwrap());
-    for profile in [Profile::Fo4, Profile::FleetOps4] {
+    // Every FO hook build reads the per-craft keys; the default cap differs per game.
+    for profile in [Profile::Fo4, Profile::FleetOps4, Profile::Fo3] {
         let just_below = f32::from_bits(0.2_f32.to_bits() - 1);
         for (fraction, expected) in [(1.0, "normal"), (0.2, "normal"), (just_below, "critical"), (0.01, "critical")] {
-            assert_eq!(impact_model(profile, Some(&unit), fraction).as_deref(), Some(expected));
+            assert_eq!(impact_model(profile, Some(&unit), fraction).as_deref(), Some(expected), "{profile:?}");
         }
+    }
+    for profile in [Profile::Fo4, Profile::FleetOps4] {
         assert_eq!(default_cap_model(profile), FLEET_OPS_MODEL);
     }
-    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Fo3, Profile::Native] {
+    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Native] {
         assert_eq!(impact_model(profile, Some(&unit), 0.01), None);
+    }
+    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Fo3, Profile::Native] {
         assert_eq!(default_cap_model(profile), DEFAULT_MODEL);
     }
 }
@@ -1253,7 +1258,7 @@ fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_dat
         panic!("the default shield-hit model {default} is not in the install at {root}");
     };
     eprintln!("the default shield-hit model resolved to {path}");
-    if uses_fleet_ops_caps(Profile::detect(&vfs)) {
+    if reads_cap_keys(Profile::detect(&vfs)) {
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let (content, _) = ContentDb::load(&vfs, &index).unwrap();
         let variants: Vec<_> = content.units().filter_map(|def| {

@@ -143,7 +143,7 @@ pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, targe
         let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
         let friendly = match db.profile() {
             sta_content::Profile::Sta1Classic => mutual(),
-            sta_content::Profile::FleetOps4 => yard.owner == player || mutual()
+            profile if profile.has_fo_hook() => yard.owner == player || mutual()
                 && view.allied_repair_yards.binary_search(&target).is_ok(),
             _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
         };

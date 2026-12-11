@@ -7,3 +7,6 @@ purpose = "Per ship class preference (0-1) for use as a carrier"
 
 [support]
 status = "yes"
+note = "Fighter class of every Fleet Operations hook; the carrier scan is the same routine in each."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

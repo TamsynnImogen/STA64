@@ -1,9 +1,10 @@
-//! Fleet Operations 4 per-shipyard upgrades and fighter carrier assignment.
+//! Fleet Operations per-shipyard upgrades and fighter carrier assignment, under every FO hook build
+//! (the routines are the same in the 3.x, Evolution and Roots hooks; read from the hooks, static).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Profile};
+use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, Tick, TICK_HZ};
 use crate::production::site::Bounds;
 
@@ -31,7 +32,7 @@ impl State {
 
     pub(crate) fn restore((fighters, yards): Record, db: Option<&ContentDb>, units: &Entities, now: Tick) -> Option<Self> {
         if fighters.is_empty() && yards.is_empty() { return Some(Self::default()); }
-        let db = db.filter(|db| db.profile() == Profile::FleetOps4)?;
+        let db = db.filter(|db| db.profile().has_fo_hook())?;
         if !fighters.windows(2).all(|rows| rows[0].0 < rows[1].0) || !yards.windows(2).all(|rows| rows[0] < rows[1])
             || !fighters.iter().all(|&(id, link)| link.since <= now
                 && units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| def.fighter.is_some())
@@ -121,7 +122,7 @@ impl Sim {
     }
 
     pub(crate) fn fleet_built(&mut self, db: &ContentDb, from: usize) {
-        if db.profile() != Profile::FleetOps4 { return; }
+        if !db.profile().has_fo_hook() { return; }
         for event in &self.events[from..] {
             let SimEvent::Built { builder, id } = *event else { continue };
             let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { continue };
@@ -132,7 +133,7 @@ impl Sim {
     }
 
     pub(crate) fn step_fighters(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile() == Profile::FleetOps4) else { return };
+        let Some(db) = self.content.clone().filter(|db| db.profile().has_fo_hook()) else { return };
         let fighters: Vec<_> = self.units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.fighter.is_some())).map(|u| u.id).collect();
         for id in fighters {
             let Some(unit) = self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)) else { continue };
@@ -179,7 +180,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::{WorldSource, setup::{Control, GameOptions, GameSetup, PlayerSetup}};
-    use sta_content::{Lookup, MapDef, UnitDef, def::FighterDef};
+    use sta_content::{Lookup, MapDef, Profile, UnitDef, def::FighterDef};
     use sta_core::{PlayerId, TeamId, Vec3};
     use std::sync::Arc;
 
@@ -241,8 +242,12 @@ mod tests {
             let base = spawn(&mut sim, "base", 10, PlayerId(1));
             spawn(&mut sim, "base", 300, PlayerId(1));
             assert_eq!(sim.perceived_owner(scout), Some(crate::world::NEUTRAL), "{profile:?}");
-            sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Hull(base, Fixed::ZERO)) }]);
+            sim.step(&[
+                Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Hull(base, Fixed::ZERO)) },
+                Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(Edit::FleetCeaseFire(100)) },
+            ]);
             assert_eq!(sim.view().retained_footprints.len(), 1, "{profile:?}");
+            assert_eq!(sim.view().cease_fire_until, 100, "{profile:?}: every hook patches the cease-fire checks");
             let restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).expect("restores");
             assert_eq!(restored.view().retained_footprints, sim.view().retained_footprints, "{profile:?}");
             assert_eq!(restored.digest(), sim.digest(), "{profile:?}");
@@ -250,8 +255,27 @@ mod tests {
     }
 
     #[test]
+    fn stock_armada_ii_has_no_fleet_operations_cease_fire() {
+        use crate::command::{Command, CommandKind, Edit};
+        let profile = Profile::Sta2Classic;
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).build().unwrap());
+        let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Human });
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: db, map: Arc::new(MapDef::empty()),
+            players: seats.to_vec(), options: GameOptions::default() });
+        sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::FleetCeaseFire(100)) }]);
+        assert_eq!(sim.view().cease_fire_until, 0);
+    }
+
+    #[test]
     fn fighters_keep_their_carrier_and_shipyard_upgrades_belong_to_one_yard() {
-        let profile = Profile::FleetOps4;
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
+            fighters_and_yard_upgrades(profile);
+        }
+    }
+
+    /// Every FO hook build runs the same fighter process and allied-repair upgrade rule (read from the
+    /// hooks, static); stock Armada II has neither.
+    fn fighters_and_yard_upgrades(profile: Profile) {
         let mut carrier = UnitDef::new("carrier", "shipyard");
         carrier.hull = Fixed::from_int(100);
         carrier.repair.allied_upgrade = Some("upgrade".into());
@@ -273,21 +297,32 @@ mod tests {
         let first = spawn(&mut sim, "carrier", 10, team);
         let fighter = spawn(&mut sim, "fixture_fighter", 50, team);
         sim.step_fighters();
+        if !profile.has_fo_hook() {
+            let project = spawn(&mut sim, "upgrade", 10, team);
+            let from = sim.events.len();
+            sim.events.push(SimEvent::Built { builder: first, id: project });
+            sim.fleet_built(&db, from);
+            assert!(sim.fleet_ops4.fighters.is_empty() && sim.fleet_ops4.ally_yards.is_empty(), "{profile:?}");
+            return;
+        }
         let second = spawn(&mut sim, "carrier", 45, team);
         sim.step_fighters();
-        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(first));
-        assert_eq!(sim.unit(fighter).unwrap().target, sim.unit(first).map(|u| u.pos));
+        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(first), "{profile:?}");
+        assert_eq!(sim.unit(fighter).unwrap().target, sim.unit(first).map(|u| u.pos), "{profile:?}");
         let project = spawn(&mut sim, "upgrade", 10, team);
         let from = sim.events.len();
         sim.events.push(SimEvent::Built { builder: first, id: project });
         sim.fleet_built(&db, from);
         let ally = PlayerId(1);
-        assert!(crate::context::repair_yard_for(&db, &sim.view(), ally, first));
-        assert!(!crate::context::repair_yard_for(&db, &sim.view(), ally, second));
+        assert!(crate::context::repair_yard_for(&db, &sim.view(), ally, first), "{profile:?}");
+        assert!(!crate::context::repair_yard_for(&db, &sim.view(), ally, second), "{profile:?}");
+        let upgrade = db.key("upgrade").unwrap();
+        assert!(!crate::tech::build_allowed(&db, &sim, first, upgrade), "{profile:?}: the upgrade is built once");
+        assert!(crate::tech::build_allowed(&db, &sim, second, upgrade), "{profile:?}");
         let resumed = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
-        assert_eq!(sim.digest(), resumed.digest());
+        assert_eq!(sim.digest(), resumed.digest(), "{profile:?}");
         sim.despawn_removed(first);
         sim.step_fighters();
-        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(second));
+        assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(second), "{profile:?}");
     }
 }

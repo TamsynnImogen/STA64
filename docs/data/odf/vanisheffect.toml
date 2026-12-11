@@ -7,3 +7,6 @@ purpose = "How the build yard disappears after constructing its object (fragment
 
 [support]
 status = "yes"
+note = "BuildYard class of every Fleet Operations hook; the yard disposes of itself after a launch in each."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

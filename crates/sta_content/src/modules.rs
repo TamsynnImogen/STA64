@@ -202,4 +202,26 @@ mod tests {
         assert!(modules.permits_product(ContentKey(2), unlocked));
         assert!(!modules.permits_product(ContentKey(3), unlocked));
     }
+
+    /// Every Fleet Operations hook build has the BuildYard class, reads its `moduleConf` and disposes of
+    /// the yard after a launch; the classic profiles have no such class (invented names).
+    #[test]
+    fn build_yard_modules_and_single_use_apply_under_every_fo_hook() {
+        use crate::{Overrides, Profile};
+        let definitions = [
+            ("yard", "classLabel = \"buildyard\"\nmaxHealth = 100\nmoduleConf = \"choices\"\nbuildItem0 = \"scout\""),
+            ("choices", "numberOfModules = 1\nModule0Type = \"a\"\naTypeAllowed = 1\nbuildItem0code = \"a\""),
+            ("scout", "classLabel = \"craft\"\nmaxHealth = 100"),
+        ];
+        let names: Vec<_> = definitions.iter().map(|(name, _)| name.to_string()).collect();
+        for profile in Profile::ALL {
+            let (db, _) = crate::odf::load_with(profile, &Overrides::default(), &names, &mut |key, _| {
+                definitions.iter().find(|(name, _)| *name == key.trim_end_matches(".odf")).map(|(_, text)| (*text).to_owned())
+            }).unwrap();
+            let yard = db.unit(db.key("yard").unwrap()).unwrap();
+            let fo = profile.has_fo_hook();
+            assert_eq!(db.is_single_use_yard(yard), fo, "{profile:?}");
+            assert_eq!(db.build_modules(yard).is_some(), fo, "{profile:?}");
+        }
+    }
 }

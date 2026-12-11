@@ -749,7 +749,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             *b = DefRef::new(n);
             true
         });
-        if profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+        if profile.has_fo_hook() && def.class.0 == "buildyard"
             && let Some(config) = odf.str("moduleConf").filter(|name| !name.trim().is_empty())
         {
             def.modules = get(config, &mut warnings, loader)

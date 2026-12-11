@@ -1220,7 +1220,8 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
 }
 
 fn communications(feed: &HudFeed, recipient: Option<PlayerId>, capacity: usize) -> Vec<Button> {
-    let Some(db) = feed.content.as_deref().filter(|db| db.profile() == sta_content::Profile::FleetOps4) else {
+    // Gifts and the vessel log: every FO hook build reads the race gift keys and the replace-weapon log keys.
+    let Some(db) = feed.content.as_deref().filter(|db| db.profile().has_fo_hook()) else {
         return Vec::new();
     };
     let allies = feed.view.players.iter().filter(|peer| peer.id != feed.player && !peer.eliminated
@@ -3149,6 +3150,16 @@ mod tests {
                 assert_eq!(count, expected, "{kind:?}: {expected} formations");
                 assert!(count > 0, "{kind:?} should have at least one formation");
             }
+        }
+    }
+
+    /// The communications menu (gifts, vessel log) opens under every FO hook build, not elsewhere.
+    #[test]
+    fn communications_open_under_every_fleet_operations_hook() {
+        for profile in sta_content::Profile::ALL {
+            let db = ContentDb::builder().profile(profile).features(profile.features()).build().unwrap();
+            let shown = grid(&feed(db, Vec::new(), &[]), Page::Communications(None));
+            assert_eq!(shown.iter().any(|b| matches!(b.act, Act::VesselLog)), profile.has_fo_hook(), "{profile:?}");
         }
     }
 }

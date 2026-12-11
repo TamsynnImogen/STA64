@@ -7,5 +7,6 @@ purpose = "Whether this faction may gift dilithium to allies via the comms menu"
 
 [support]
 status = "yes"
+note = "Every Fleet Operations hook. The 3.x hook leaves dilithium gifts off unless the race sets 1; Evolution and Roots leave them on."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
