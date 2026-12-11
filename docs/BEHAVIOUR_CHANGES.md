@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: cloaking core follows each game's rule
+## PR #1724: cloaking core follows each game's rule
 
 Evidence grade for every row: read from the executable, static (Armada I,
 stock Armada II, the Roots engine); the Fleet Operations decloak row is read
