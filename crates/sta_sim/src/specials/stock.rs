@@ -296,7 +296,8 @@ impl Sim {
             return false;
         }
         let ticks = Fixed::from_int(TICK_HZ as i32);
-        if !self.a2_channel_energy(source.id, drain / ticks) {
+        // The bio pulse drains its main unit only once that unit has fired (below).
+        if !matches!(beam, Beam::BioPulse { .. }) && !self.a2_channel_energy(source.id, drain / ticks) {
             return false;
         }
         let apply = |sim: &mut Sim, status, time| {
@@ -340,7 +341,16 @@ impl Sim {
                 if support < usize::from(min) {
                     return false;
                 }
+                // From the main unit's shot on, the original drains its special energy at
+                // `specialEnergyLossRate` a second and deals `damageRate` a second for every
+                // ship of the group, the main unit included; the pulse ends once the energy is
+                // gone (read from the executable, static).
                 if self.clock >= channel.next_pulse {
+                    let Some(pool) = self.specials.energy_mut(source.id) else {
+                        return false;
+                    };
+                    *pool = (*pool - drain / ticks).max(Fixed::ZERO);
+                    let spent = *pool <= Fixed::ZERO;
                     self.events.push(crate::event::SimEvent::Hit {
                         target: target.id,
                         by: source.id,
@@ -351,9 +361,12 @@ impl Sim {
                             source.pos,
                         ),
                         shield: Fixed::ZERO,
-                        hull: rate * Fixed::from_int(support as i32) / ticks,
+                        hull: rate * Fixed::from_int(support as i32 + 1) / ticks,
                         at: target.pos,
                     });
+                    if spent {
+                        return false;
+                    }
                 }
             }
             Beam::ResourceExtraction {

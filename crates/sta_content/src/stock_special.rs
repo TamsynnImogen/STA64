@@ -291,6 +291,14 @@ const TIME_AT_MAX_SIZE_SECONDS: f64 = 5.0;
 /// The utritium beam's constructor default for `scaleCount` (read from the executable, static).
 const UTRITIUM_SCALE_COUNT_DEFAULT: i32 = 5;
 
+/// The bio pulse's constructor default for `mainDelay`, the seconds from the cast to the main
+/// unit's shot (read from the executable, static).
+const BIO_PULSE_MAIN_DELAY_SECONDS: f64 = 1.0;
+
+/// The bio pulse's constructor default for `specialEnergyLossRate` and `damageRate`, per second
+/// (read from the executable, static).
+const BIO_PULSE_RATE_DEFAULT: f64 = 100.0;
+
 pub(crate) fn parse(
     launcher: &mut Reader<'_>,
     ordnance: Option<&sta_odf::Odf>,
@@ -354,22 +362,23 @@ pub(crate) fn parse(
             {
                 let min = launcher.odf.i64("multiReqMin1").unwrap_or(4).clamp(1, 32);
                 let max = launcher.odf.i64("multiReqMax1").unwrap_or(8).clamp(min, 32);
-                let charge = launcher
-                    .ticks("chargeDelay")
-                    .saturating_add(launcher.ticks("mainDelay"));
-                let drain = launcher.fixed("specialEnergyLossRate");
+                // `chargeDelay` is read by the constructor only and has no effect.
+                let value = |r: &mut Reader<'_>, key, default: f64| r.num(key).unwrap_or(default).max(0.0);
+                let charge = sta_core::seconds_to_ticks(value(launcher, "mainDelay", BIO_PULSE_MAIN_DELAY_SECONDS));
+                let drain = Fixed::from_f64(value(launcher, "specialEnergyLossRate", BIO_PULSE_RATE_DEFAULT));
                 return Some((
                     StockSpecial::Beam {
                         effect: Beam::BioPulse {
                             charge,
-                            rate: launcher.fixed("damageRate"),
+                            rate: Fixed::from_f64(value(launcher, "damageRate", BIO_PULSE_RATE_DEFAULT)),
                             min: min as u8,
                             max: max as u8,
                         },
                         drain,
                         reach: launcher.fixed("range"),
                     },
-                    charge.saturating_add(sta_core::seconds_to_ticks(15.0)),
+                    // No time limit: the pulse holds until the main unit's special energy runs out.
+                    sta_core::Tick::MAX,
                 ));
             }
             "drones_weapon" => {

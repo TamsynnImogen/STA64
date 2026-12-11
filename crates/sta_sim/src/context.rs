@@ -79,6 +79,18 @@ fn may_colonize(db: &ContentDb, view: &WorldView, id: EntityId, planet_owner: Pl
     })
 }
 
+/// A freighter whose `weaponIndexForShips` names a weapon mines an enemy craft or station by
+/// attacking it with that weapon (Armada II engine; see [`crate::economy`]'s ships module).
+pub fn mines_ships(db: &ContentDb, view: &WorldView, id: EntityId, target: EntityId) -> bool {
+    let (Some(u), Some(t)) = (view.unit(id), view.unit(target)) else { return false };
+    id != target
+        && !t.flags.contains(UnitFlags::DYING)
+        && t.hull[0] > Fixed::ZERO
+        && db.unit(t.def).is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
+        && db.unit(u.def).is_some_and(|d| d.weapon_for_ships.is_some())
+        && is_enemy(view, u.owner, t.owner)
+}
+
 fn is_cargo_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
         db.can_trade(&d.race) && d.trade_cargo_capacity.is_some_and(|v| v > Fixed::ZERO)
@@ -103,7 +115,7 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Mine { units, node } => {
             let slot = db.and_then(|db| mining_slot(db, view, *node));
             if db.is_some() && *node != EntityId::NONE && slot.is_none() {
-                return Vec::new();
+                return keep(units, &|db, id| mines_ships(db, view, id, *node));
             }
             keep(units, &|db, id| can_mine(db, view, id, slot))
         }
@@ -261,7 +273,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let vote = own
         .iter()
         .filter_map(|&id| {
-            if resource.is_some() && can_mine(db, view, id, resource) {
+            if resource.is_some() && can_mine(db, view, id, resource) || resource.is_none() && mines_ships(db, view, id, target) {
                 Some(Vote::Mine)
             } else if colonizable && may_colonize(db, view, id, t.owner) {
                 Some(Vote::Colonize)

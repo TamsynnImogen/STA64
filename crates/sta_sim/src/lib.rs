@@ -523,9 +523,10 @@ impl Sim {
                 {
                     return false;
                 }
+                let (unlocked, attacked) = self.mine_ships(&db, c, &unlocked, *node);
                 let takers = self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node);
                 self.clear_scripted(c.player, &takers);
-                !takers.is_empty()
+                attacked || !takers.is_empty()
             }
             Order::Stop { units } | Order::StandDown { units } => {
                 let stand_down = matches!(order, Order::StandDown { .. });

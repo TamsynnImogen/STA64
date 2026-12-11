@@ -60,6 +60,7 @@ pub mod recycle;
 #[cfg(test)]
 mod recycle_tests;
 mod seat;
+mod ships;
 pub(crate) mod trade;
 pub mod view;
 

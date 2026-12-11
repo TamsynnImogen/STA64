@@ -1389,6 +1389,27 @@ mod look_tests {
     }
 
     #[test]
+    fn bio_pulses_wait_main_delay_only_and_take_the_constructor_defaults() {
+        use crate::stock_special::{Beam, StockSpecial};
+        let group = "classLabel = \"biopulse\"\nspecial = 1\nmultiReqClass0 = \"f\"\nmultiReqClass1 = \"b\"\n";
+        let pulse = |profile, keys: &str| match special_for(profile, &format!("{group}{keys}"), "") {
+            (w, A2SpecialDef { effect: A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge, rate, .. }, drain, .. }), duration, .. }) =>
+                (charge, rate, drain, duration, w.duration),
+            other => panic!("{other:?}"),
+        };
+        let seconds = sta_core::seconds_to_ticks;
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            // chargeDelay has no effect; mainDelay alone counts.
+            let (charge, rate, drain, duration, beam) = pulse(profile, "chargeDelay = 5\nmainDelay = 2\ndamageRate = 30\nspecialEnergyLossRate = 7\n");
+            assert_eq!((charge, rate, drain), (seconds(2.0), Fixed::from_int(30), Fixed::from_int(7)), "{profile:?}");
+            // No time limit: the special energy ends the pulse.
+            assert_eq!((duration, beam), (sta_core::Tick::MAX, sta_core::Tick::MAX), "{profile:?}");
+            let (charge, rate, drain, ..) = pulse(profile, "");
+            assert_eq!((charge, rate, drain), (seconds(1.0), Fixed::from_int(100), Fixed::from_int(100)), "{profile:?}");
+        }
+    }
+
+    #[test]
     fn only_armada_ii_plasma_cannons_delay_a_caster_weapon() {
         let launch = sta_odf::resolve("w", &mut |_| Some(
             "classLabel = \"launcher\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n".to_owned()

@@ -1233,10 +1233,14 @@ fn target_order(
             let u = feed.view.unit(id)?;
             let db = feed.content.as_deref()?;
             let def = db.unit(u.def)?;
-            if u.flags.contains(UnitFlags::DYING) || !EntityKind::mineable_def(def) || def.fleet_policy.ignore_interface {
+            let miners = if !EntityKind::mineable_def(def) && !def.fleet_policy.ignore_interface {
+                // A freighter with a weapon for ships mines an enemy craft by attacking it.
+                ids.iter().copied().filter(|&m| sta_sim::context::mines_ships(db, &feed.view, m, id)).collect()
+            } else if u.flags.contains(UnitFlags::DYING) || !EntityKind::mineable_def(def) || def.fleet_policy.ignore_interface {
                 return None;
-            }
-            let miners = commands::miners(feed, &ids, sta_content::resources::def_node_slot(def));
+            } else {
+                commands::miners(feed, &ids, sta_content::resources::def_node_slot(def))
+            };
             if miners.is_empty() { return None; }
             // Only the miners take part: they are the units the order is reported for and whose targets are cleared.
             ids = miners.clone();

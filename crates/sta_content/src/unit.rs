@@ -221,6 +221,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
             .map(|name| stem(&name));
     }
+    // The Armada II engine's freighters read `weaponIndexForShips` (default -1, none); Armada I
+    // is not compared yet and keeps ignoring it (read from the executable, static).
+    if profile != crate::Profile::Sta1Classic && d.class.0 == "freighter" {
+        d.weapon_for_ships = odf.i64("weaponIndexForShips")
+            .filter(|&slot| (0..255).contains(&slot))
+            .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
+            .map(|name| stem(&name));
+    }
     if d.class.0 == "trading_station" {
         // Armada II's executable defaults: 15 units/s and ten percent profit.
         let transfer_rate = r.num("cargoTransferRate").unwrap_or(15.0).max(0.0);
@@ -742,6 +750,23 @@ maxRotationSpeed = 0.5
         for profile in [Sta1Classic, Sta2Classic, Fo3, Native] {
             assert_eq!(read(profile, "2"), (None, 0), "{profile:?} has no effect");
         }
+    }
+
+    #[test]
+    fn armada_two_engine_freighters_name_their_weapon_for_ships() {
+        let read = |class: &str, index: &str, profile| {
+            let text = format!("classLabel = \"{class}\"\nweapon1 = \"mine_a\"\nweapon2 = \"mine_b\"\nweapon3 = \"drain\"\nweaponIndexForShips = {index}\n");
+            unit_def_for_profile("f", &odf(&text), None, profile, &mut Vec::new()).weapon_for_ships
+        };
+        use crate::Profile::*;
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+            // Zero-based: index 2 is the third weapon.
+            assert_eq!(read("freighter", "2", profile).as_deref(), Some("drain"), "{profile:?}");
+            assert_eq!(read("freighter", "-1", profile), None, "{profile:?}");
+            assert_eq!(read("craft", "2", profile), None, "{profile:?}");
+        }
+        // Armada I is not compared yet and keeps ignoring the key.
+        assert_eq!(read("freighter", "2", Sta1Classic), None);
     }
 
     #[test]

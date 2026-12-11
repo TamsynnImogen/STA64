@@ -130,7 +130,7 @@ cargotransferrate,yes,
 cargovalue#,yes,
 chaindamagemodifier,yes,
 chainradius,yes,
-chargedelay,yes,
+chargedelay,no,"Until #1723 STA64 added it to mainDelay as the bio pulse's wait before the main unit's shot. The Armada II engine reads it in the constructor only, so it has no effect there; Armada I has no bio pulse.",A2;FO
 checkvalidresourceinterval,no,,A1;A2;FO
 citytexturename,yes,
 civilianpopulationmodifier,yes,
@@ -198,7 +198,7 @@ damagefactor,yes,
 damagehullmodifier,yes,
 damagemode,yes,
 damagemodifier,yes,
-damagerate,yes,
+damagerate,yes,"Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent."
 damagethreshold,yes,
 damagevalue,partial,Ion storm damage. On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them.
 damagevariance,yes,
@@ -516,7 +516,7 @@ lotssupply,yes,
 lotstritan,yes,
 ltypeallowed,yes,
 m_maxresource,yes,
-maindelay,yes,
+maindelay,yes,"The bio pulse's wait from the cast to the main unit's shot; the engine's own default when absent. Until #1723 STA64 waited chargeDelay plus mainDelay."
 mapicon,yes,
 mapsize,yes,
 mapsprite,yes,
@@ -910,7 +910,7 @@ specialenergydelay,yes,
 specialenergydisplaymode,yes,Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there.,A1;A2
 specialenergydrainrate,yes,
 specialenergyiconcolor,yes,
-specialenergylossrate,yes,
+specialenergylossrate,yes,"The bio pulse drains the main unit from its shot on and ends when the energy is gone, with no time limit; the engine's own default when absent. Until #1723 STA64 drained from the cast, ended the pulse after a fixed time and used zero when absent."
 specialenergyrate,yes,
 specialvalue,yes,
 species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1
@@ -1072,6 +1072,7 @@ weaponiconcriticalcolor,yes,
 weaponicondestroyedcolor,yes,
 weaponicondisabledcolor,yes,
 weaponiconlowcolor,yes,
+weaponindexforships,partial,"Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I is not compared yet and ignores it.",
 weaponmsg,no,,A1;A2;FO
 weaponred,yes,
 weaponscrewloss,yes,

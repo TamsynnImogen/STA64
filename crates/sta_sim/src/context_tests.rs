@@ -234,3 +234,33 @@ fn a_colony_ship_votes_colonize_on_a_colonizable_planet() {
     assert_eq!(ask(13), None, "a colonizer is already at work");
     assert_eq!(super::takers(Some(&db), &view, &ask(10).unwrap()), vec![EntityId(1)]);
 }
+
+#[test]
+fn a_freighter_with_a_weapon_for_ships_votes_mine_on_an_enemy_ship_only() {
+    let mut harvester = sta_content::UnitDef::new("harvester", "freighter");
+    harvester.weapon_for_ships = Some("drain".into());
+    let mut ship = sta_content::UnitDef::new("ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
+        .unit(harvester).unit(sta_content::UnitDef::new("plain", "freighter"))
+        .unit(ship).build().unwrap());
+    let setup = GameSetup {
+        seed: 5,
+        map: Arc::new(MapDef::empty()),
+        content: db.clone(),
+        players: [0, 1]
+            .map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle })
+            .to_vec(),
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let mut spawn = |odf: &str, owner: u8, x: f32| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner),
+        Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let (with, without) = (spawn("harvester", 0, 0.0), spawn("plain", 0, 50.0));
+    let (own, enemy) = (spawn("ship", 0, -500.0), spawn("ship", 1, 500.0));
+    let v = sim.view();
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], enemy), Some(Order::Mine { units: vec![with], node: enemy }));
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], own), None);
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[without], enemy), None);
+    assert_eq!(super::takers(Some(&db), &v, &Order::Mine { units: vec![with, without], node: enemy }), vec![with]);
+}
