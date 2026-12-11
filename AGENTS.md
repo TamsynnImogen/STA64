@@ -146,7 +146,9 @@ paths fall under an open freeze wait; ones elsewhere carry on.
     table and the progress counts are generated and never committed
     ([docs/data/README.md](docs/data/README.md)).
   - Before pushing, `python3 tools/odf_data.py check` and
-    `python3 tools/doc_fragments.py check` (CI runs both).
+    `python3 tools/doc_fragments.py check` (CI runs both). Before the draft
+    PR exists, a new behaviour-change file fails only its heading check:
+    push, open the draft, then put the number in.
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
 

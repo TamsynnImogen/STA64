@@ -1100,7 +1100,7 @@ Risks:
 - **R0-3 is a big move on a moving `main`.** Freeze other `sta64` work while
   it runs (one or two days).
 - **Content DB scope (CON-03).** FO has 9,355 ODFs and 893 keys; the package
-  must stop at what M3 needs and list the rest from `docs/data/odf_keys.csv`.
+  must stop at what M3 needs and list the rest from the key files in `docs/data/odf/`.
 - **Interpretation drift.** Movement and weapon timings are our reading of ODF
   keys (`units.rs` notes "our reading"); TOOL-08 parity runs are the check,
   and they need Refit's bench and an install, so they run locally.
