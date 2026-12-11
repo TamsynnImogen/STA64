@@ -18,6 +18,9 @@ sources:
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/specials/a2.rs
+
+  - crates/sta_sim/src/orders/missile_detonator.rs
+  - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta64/src/render/turrets.rs
   - docs/data/odf_keys.csv
   - docs/data/odf_support.csv
@@ -201,6 +204,28 @@ classLabel = "mining"
 dilithiumTransferRate = 20
 dilithiumConversionRate = 0.75
 ```
+
+### A ship that attacks with one weapon
+
+`missileDetonator` names one of the craft's own weapons. An attack order on a
+unit then uses that weapon: the craft closes to its range and fires it, and
+the attack cursor is offered on enemies even when the craft has no regular
+weapon. Once the weapon has fired, the attack order ends. Armada II and every
+Fleet Operations build read the key; Armada I has no such key and ignores it.
+
+```ini title="rammer.odf"
+weapon1 = "rammerCharge"
+weaponHardpoints1 = "hp01"
+missileDetonator = "rammerCharge"
+```
+
+### Beam length of a sustained crew drain
+
+The crew-draining toggled beam checks its own length
+every tick, from the caster to the target. A beam longer than the ordnance's
+`attackRange` is destroyed, in every game. Keep `attackRange` at or above the
+weapon's `range`, or the beam ends as soon as the target is farther away than
+`attackRange`; without the key it is zero and the beam ends at once.
 
 ## Reference
 

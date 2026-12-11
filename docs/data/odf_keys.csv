@@ -120,7 +120,7 @@ atmosphereTint,0,1,1,0,rgb,Tint applied to planet atmosphere for this faction,no
 attack_path#,1,1,0,0,string,,yes,,
 attackMsg,x,x,x,0,string,,no,,A1;A2;FO
 attackPower,1,1,1,0,float,Strength rating the AI uses to compare craft and pick attack priorities,yes,,
-attackRange,1,1,1,0,float,Distance from owner to target at which the toggled beam switches itself off,no,,
+attackRange,1,1,1,0,float,Longest crew-draining toggled beam, start to end; a longer beam is destroyed,yes,Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred).,
 attackSpeech,x,1,1,0,bool,"Special-weapon order says the attack line if set, the acknowledge line if not",no,,A1
 atypeallowed,0,0,1,0,int,,yes,,
 Author,0,0,1,0,string,Mod author shown in the mod options screen,yes,,
@@ -1001,7 +1001,7 @@ miningRate,0,1,1,0,float,Speed at which resources are mined from this object (no
 miningRateModifier,0,1,1,0,float,Faction-wide multiplier on resource mining speed,yes,,
 minRadius,0,1,0,0,float,Inner distance from the singularity within which the emerged vessel searches for targets,yes,,
 minTime,1,1,1,0,float,Minimum seconds a panel moves in one direction,no,,
-missileDetonator,0,1,1,0,string,Weapon used for a self-destructing missile-like attack; changes attack behaviour to close in,parsed,Read into the unit's stats; no system uses it yet.,
+missileDetonator,x,1,1,0,string,Weapon used for a self-destructing missile-like attack; changes attack behaviour to close in,partial,"An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there.",A1
 missLifeTime,0,0,1,0,float,"How long a beam that missed keeps existing, measured from firing",no,,
 mobile,0,0,0,0,,,partial,Read as a command-button source flag; when absent it is derived from the object's class.,
 MODULE,0,0,0,1,string,Declares a symbolic module gate in a tech tree instead of a real ODF,no,,

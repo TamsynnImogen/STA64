@@ -55,6 +55,7 @@ atmospheretexturename,yes,
 attack_path#,yes,
 attackmsg,no,,A1;A2;FO
 attackpower,yes,
+attackrange,yes,Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred).
 attackspeech,no,,A1
 atypeallowed,yes,
 author,yes,
@@ -573,7 +574,7 @@ miningmultiplier,yes,
 miningrate,yes,
 miningratemodifier,yes,
 minradius,yes,
-missiledetonator,parsed,Read into the unit's stats; no system uses it yet.
+missiledetonator,partial,"An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there.",A1
 mobile,partial,Read as a command-button source flag; when absent it is derived from the object's class.
 module#buttonrect,yes,
 module#buttonsprite,yes,

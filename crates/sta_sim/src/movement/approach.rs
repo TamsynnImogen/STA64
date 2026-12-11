@@ -647,7 +647,8 @@ impl Sim {
                 continue;
             }
             let Some(def) = db.unit(u.def) else { continue };
-            let Some(range) = attack_range(&db, def) else { continue };
+            // `missileDetonator` closes to its weapon's range instead (see `orders::missile_detonator`).
+            let Some(range) = crate::orders::missile_detonator::attack_order_range(&db, def) else { continue };
             let r_own = def.radius;
             let r_t = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
             let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);

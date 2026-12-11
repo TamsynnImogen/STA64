@@ -161,7 +161,7 @@ impl Sim {
                         if near_well { score * Fixed::from_int(2) } else { score }
                     }
                     A2Effect::Plasma | A2Effect::PlasmaOverload { .. } => shield_ratio(target, armada_one).max(hull_ratio(target)),
-                    A2Effect::AutoAssimilator(_) if !armada_one
+                    A2Effect::AutoAssimilator { .. } if !armada_one
                         && target.crew.is_some_and(|crew| crew[1] >= Fixed::ONE)
                         && !db.unit(target.def).is_some_and(|def| def.stats.is_hero == Some(true))
                         && self.is_derelict(target.id) != Some(true) => Fixed::from_f64(0.5),

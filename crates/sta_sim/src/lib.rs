@@ -600,9 +600,21 @@ impl Sim {
                 let Some(db) = self.content.clone() else { return false };
                 let tactical = matches!(order, Order::TacticalAttack { .. })
                     && db.profile() == sta_content::Profile::Sta1Classic;
-                let ok = self.weapons.order_attack(&db, &self.units, c.player, units, *target);
+                let mut ok = self.weapons.order_attack(&db, &self.units, c.player, units, *target);
+                // A craft without a regular weapon takes the order through its `missileDetonator`.
+                let detonators: Vec<EntityId> = units.iter().copied().filter(|&id| {
+                    !combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)
+                        && orders::missile_detonator::takes_attack(&db, &self.units, c.player, id, *target)
+                }).collect();
+                if !detonators.is_empty() && self.units.get(*target).is_some_and(|t| t.hull[1] > Fixed::ZERO && !t.flags.contains(view::UnitFlags::DYING)) {
+                    for &id in &detonators {
+                        self.weapons.set_attack(id, *target);
+                    }
+                    ok = true;
+                }
                 if ok {
-                    let takers: Vec<EntityId> = units.iter().copied().filter(|&id| combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)).collect();
+                    let takers: Vec<EntityId> = units.iter().copied().filter(|&id| combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)
+                        || detonators.contains(&id)).collect();
                     self.clear_scripted(c.player, &takers);
                     for &id in &takers {
                         self.a1_maneuvers.remove(id);
@@ -785,6 +797,7 @@ impl Sim {
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
+            self.step_missile_detonators(&db);
             self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
