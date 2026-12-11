@@ -141,27 +141,37 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
     native.get(code).or_else(|| native.get(stem))
 }
 
+/// Sprite name, tooltip key and verbose key of a menu opener. The engine fixes them per menu type in code,
+/// not from the menu's key: the same in every Armada II family profile (read from the executable, static).
+/// The sprite art itself is config, looked up by that name in the install's GUI sprite tables.
+fn opener_table(menu: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match menu.to_ascii_lowercase().as_str() {
+        "orders" => ("b_order", "GUI_CP_ORDER_TOOLTIP", "GUI_CP_ORDER_VTOOLTIP"),
+        "build" => ("b_build", "GUI_CP_BUILD_TOOLTIP", "GUI_CP_BUILD_VTOOLTIP"),
+        "research" => ("b_research", "GUI_CP_RESEARCH_TOOLTIP", "GUI_CP_RESEARCH_VTOOLTIP"),
+        "evolve" => ("b_evolve", "GUI_CP_EVOLVE_TOOLTIP", "GUI_CP_EVOLVE_VTOOLTIP"),
+        "trade" => ("b_trade", "GUI_CP_TRADE_MENU_TOOLTIP", "GUI_CP_TRADE_MENU_VTOOLTIP"),
+        // The formations tooltip key has no `_TOOLTIP` suffix in the engine's table.
+        "formations" => ("b_form", "GUI_CP_SET_FORMATION", "GUI_CP_SET_FORMATION_VTOOLTIP"),
+        "ai" => ("b_aiMenu", "GUI_CP_AI_MENU_TOOLTIP", "GUI_CP_AI_MENU_VTOOLTIP"),
+        _ => return None,
+    })
+}
+
 fn menu_button(id: u32, name: &str) -> Button {
-    let mut sprite_names = vec![format!("b_{name}"), name.to_owned()];
-    let (tip, verbose) = match name {
-        "orders" => {
-            sprite_names.insert(0, "b_order".into());
-            ("GUI_CP_ORDER_TOOLTIP", Some("GUI_CP_ORDER_VTOOLTIP"))
-        }
-        "ai" => {
-            sprite_names.insert(0, "b_aiMenu".into());
-            ("GUI_CP_AI_MENU_TOOLTIP", Some("GUI_CP_AI_MENU_VTOOLTIP"))
-        }
-        "trade" => ("GUI_CP_TRADE_MENU_TOOLTIP", Some("GUI_CP_TRADE_MENU_VTOOLTIP")),
-        _ => (name, None),
+    let (sprite_names, tip, verbose) = match opener_table(name) {
+        Some((sprite, tip, verbose)) => (vec![sprite.to_owned()], tip.to_owned(), Some(verbose.to_owned())),
+        // A menu name the engine has no opener for: STA64's own guess (not measured).
+        None => (vec![format!("b_{name}"), name.to_owned()], name.to_owned(), None),
     };
     Button {
         cell: 0,
-        label: name.to_uppercase(),
+        // The original draws an opener with a missing sprite as an empty cell, with no label.
+        label: if opener_table(name).is_some() { String::new() } else { name.to_uppercase() },
         act: Act::OpenNativeMenu(id),
         look: Look::Ready,
-        tip: tip.to_owned(),
-        verbose: verbose.map(str::to_owned),
+        tip,
+        verbose,
         sprite_names,
         keep_label: false,
         requirements: Vec::new(),
@@ -339,9 +349,12 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         }
     }
     for button in &mut buttons {
+        if matches!(button.act, Act::OpenFormations | Act::OpenBuild) {
+            button.label.clear();
+        }
         let tooltip = match button.act {
             Act::OpenBuild if button.tip == "Build" => Some(("GUI_CP_BUILD_TOOLTIP", "GUI_CP_BUILD_VTOOLTIP")),
-            Act::OpenFormations => Some(("GUI_CP_SET_FORMATION_TOOLTIP", "GUI_CP_SET_FORMATION_VTOOLTIP")),
+            Act::OpenFormations => opener_table("formations").map(|(_, tip, verbose)| (tip, verbose)),
             Act::Back => Some(("GUI_CP_BACK_TOOLTIP", "GUI_CP_BACK_VTOOLTIP")),
             _ => None,
         };

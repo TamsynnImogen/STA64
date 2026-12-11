@@ -161,6 +161,35 @@ fn the_orders_formations_and_ai_openers_follow_fixed_rules_not_the_menus_content
     assert_eq!(at(&[2, 4]), ["ai"], "the AI menu: any selected unit");
 }
 
+#[test]
+fn menu_openers_use_the_engines_fixed_sprite_and_tooltip_names_and_no_label() {
+    let native = NativeCommands { groups: vec!["ai".into(), "formations".into(), "orders".into()], ..Default::default() };
+    let defs = vec![legacy("pf_ship", "craft", "ship = 1\nalert = 1\n")];
+    let f = feed(Profile::Sta2Classic, defs, &[(1, "pf_ship", ME)], &[1]);
+    let top = buttons(&f, Page::Top, &native);
+    let opener = |menu: &str| {
+        top.iter()
+            .find(|b| matches!(b.act, Act::OpenNativeMenu(id) if native.menu_name(id) == Some(menu)))
+            .unwrap_or_else(|| panic!("{menu} opener"))
+    };
+    let formations = opener("formations");
+    assert_eq!(formations.sprite_names, ["b_form"]);
+    assert_eq!(formations.tip, "GUI_CP_SET_FORMATION");
+    assert_eq!(formations.verbose.as_deref(), Some("GUI_CP_SET_FORMATION_VTOOLTIP"));
+    assert_eq!(opener("orders").sprite_names, ["b_order"]);
+    assert_eq!(opener("ai").sprite_names, ["b_aiMenu"]);
+    // A missing sprite is an empty cell: the openers carry no text label.
+    assert!(["formations", "orders", "ai"].iter().all(|m| opener(m).label.is_empty()));
+    // The shared formations opener (no install menu) has the same sprite and tooltip.
+    let shared = buttons(&f, Page::Top, &NativeCommands::default());
+    let shared = shared.iter().find(|b| b.act == Act::OpenFormations);
+    if let Some(shared) = shared {
+        assert_eq!(shared.sprite_names, formations.sprite_names);
+        assert_eq!(shared.tip, formations.tip);
+        assert!(shared.label.is_empty());
+    }
+}
+
 fn key_app(f: HudFeed, native: NativeCommands, target: EntityId) -> App {
     let mut app = App::new();
     app.add_message::<OrderIssued>()
