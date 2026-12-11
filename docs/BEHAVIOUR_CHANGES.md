@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #PRNUM: HUD name colours, status tiers and tooltip delays follow each game
+## PR #1788: HUD name colours, status tiers and tooltip delays follow each game
 
 Evidence grade for every row: read from the executable and the hook DLLs, static (Armada I, stock
 Armada II, the Fleet Operations 3.x and 4 engines with their hooks, the Roots engine with its hook).

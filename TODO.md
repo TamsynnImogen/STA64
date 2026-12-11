@@ -1561,7 +1561,7 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] AI cloaking (sta_ai): the `RTS_CFG.h` cloak percents by difficulty and the minimum move distance, follower and spotter cloaking, Roots AI changes.
 - [ ] Bench: whether an Armada II ship fires regular weapons while engaging or disengaging; shield value after decloak against `shieldDelay` (Armada I too); FO cloak class shield restore with `decloakShieldDelay = 0`.
 
-### Planets, nebulae, asteroids, starfield (#PRNUM, read from the executable, static)
+### Planets, nebulae, asteroids, starfield (#1788, read from the executable, static)
 
 ### Planets, nebulae, asteroids, starfield (#1725, read from the executable, static)
 - [ ] R1 Starfield (render): three layers with their own `ART_CFG.h` size and distance rows; the per-detail-level MIN/MAX/SCALE count rule (`floor(count x factor + 0.5)` per entry); a world-fixed random shell at the map centre (parallax) with the star far clip; `.scale` checked against that sizing; `TILE_GAIN` dropped or marked Remaster. Armada I: one representation per layer, no scale (its counts already come from `ART_CFG.h`).
@@ -1599,7 +1599,7 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] Fighter tether, allied repair upgrades, build-yard rule and the FO cease-fire edit (`sta_sim/src/fleet_ops4.rs`, `tech.rs`, `context.rs`, `repair/service.rs`, `db.rs` `is_single_use_yard`): still FleetOps4-only; `operationRange` and `isResearchedByYard` have their strings in every hook, the rest is not compared per hook.
 - [ ] Gift menu under Fo3 and Fo4 (`sta64/src/ui/hud/model.rs` `communications`): the sim accepts unit and resource gifts in every FO profile, but the HUD communications menu opens under FleetOps4 only, so Fo3 and Fo4 players cannot give anything yet. The `lib.rs` victory re-check shortcuts (killed units, `Edit::Hull`) also stay FleetOps4-only; victory itself honours `IamGameToTheDeathCondition` in every profile.
 
-### Follow-ups from the HUD name colours, status tiers and tooltip delays (#PRNUM, #1782; read from the executable and hooks, static)
+### Follow-ups from the HUD name colours, status tiers and tooltip delays (#1788, #1782; read from the executable and hooks, static)
 - [ ] Special weapons with `buttonSlot` 0 or absent (Armada II family, #1782): the engine gives them no palette button; STA64 still shows one. Check each class's own menu (colonize, cloak detection, self-destruct) before removing buttons.
 - [ ] Button colours (#1782, #1754, #1784): the five `button.odf` colours tint every standard button in every game; STA64 reads them per command ODF, gives special buttons only the active colour and the panel group a constant.
 - [ ] `infoSingleCaptainTextArea` content (#1782): stock Armada II prints a planet's population there; STA64 draws the A2FOExtensions captain row and the construction rig's job text. Where the original draws the rig job is a bench question (#1772).
