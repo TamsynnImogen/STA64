@@ -9,7 +9,8 @@
 //! - **Which classes.** By ordnance class label: `phaser` and `warpcoreoverload` (Engine Overload, one beam per
 //!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
-//!   `chainpulsar` sprites (read from the executable, static). Every other class, and a shot
+//!   `chainpulsar` sprites (read from the executable, static). Under the Fleet Operations hooks `unibeam` is drawn as
+//!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static). Every other class, and a shot
 //!   whose ordnance lacks the keys below or whose sprite is not an additive sprite of the
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
@@ -125,6 +126,13 @@ pub fn takes_team_colour(class: &str) -> bool {
     matches!(class, "phaser" | "pphaser" | "photontorpedo" | "polerontorpedo" | "shieldremovingtorpedo")
 }
 
+/// The class whose stock drawing `def`'s shot uses: the engine class it is built on where that is not its ordnance's
+/// class label (`ShotLook::drawn_as`: a Fleet Operations `unibeam` is drawn as a phaser; read from the hooks, static),
+/// else the class label.
+pub fn drawing_class(def: &WeaponDef) -> &str {
+    def.look.drawn_as.as_deref().unwrap_or(&def.class.0)
+}
+
 /// Whether the original gives the class a muzzle flare (the phaser class only; read from the
 /// executable, static). Under the Stock look no other weapon gets STA64's muzzle flash.
 pub fn has_muzzle_flare(class: &str) -> bool {
@@ -155,7 +163,7 @@ pub fn shot_spec(def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
 
 /// [`shot_spec`], or why the class's shot keeps today's drawing.
 pub fn shot_spec_or_reason(def: &WeaponDef, table: &SpriteTable) -> Result<ShotSpec, &'static str> {
-    let path = class_path(&def.class.0).ok_or("its class has no stock drawing")?;
+    let path = class_path(drawing_class(def)).ok_or("its class has no stock drawing")?;
     let look = &def.look;
     let name = look.sprite.as_deref().ok_or("no Sprite key")?;
     let sprite = table.sprite(name).ok_or("its Sprite is in no sprite table")?;
@@ -730,7 +738,7 @@ impl StockShots<'_, '_> {
                 }),
             _ => None,
         };
-        let colour = if content.0.rules().shots.team_colour() && takes_team_colour(&def.class.0) {
+        let colour = if content.0.rules().shots.team_colour() && takes_team_colour(drawing_class(def)) {
             crate::viewer::owner_hull_colour(self.teams.as_deref(), self.map_teams.as_deref(), shooter_view.owner).map_or(Vec3::ONE, |c| {
                 let l = c.to_linear();
                 Vec3::new(l.red, l.green, l.blue)
@@ -748,7 +756,7 @@ impl StockShots<'_, '_> {
             .look
             .flare
             .as_ref()
-            .filter(|f| ribbon && has_muzzle_flare(&def.class.0) && self.flare_sprite_usable(&f.sprite))
+            .filter(|f| ribbon && has_muzzle_flare(drawing_class(def)) && self.flare_sprite_usable(&f.sprite))
             .map(|f| FlareSpec { sprite: f.sprite.to_ascii_lowercase(), half: spec.radius * f.radius_multiplier, life: stock_flares::muzzle_life(spec.life, spec.travel) * TICK_HZ as f32 });
         let impact_flare = (ribbon && self.flare_sprite_usable(stock_flares::IMPACT_SPRITE)).then(|| FlareSpec {
             sprite: stock_flares::IMPACT_SPRITE.to_owned(),

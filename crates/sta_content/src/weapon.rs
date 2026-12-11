@@ -282,6 +282,9 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
         }
     });
     ShotLook {
+        // Every ordnance class reads it under a hook; the reader is clamped to non-negative sizes like the other look keys.
+        drawn_as: None,
+        impact_size_factor: profile.has_fo_hook().then(|| look_num(o, "explosionSizeFactor").unwrap_or(ShotLook::DEFAULT_IMPACT_SIZE_FACTOR)),
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
@@ -529,7 +532,17 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         d.damage_variance = o.fixed("damageVariance");
         d.fx = o.text("shotGeometry").or_else(|| o.text("sprite"));
-        d.look = shot_look(&mut o, ord_class.as_deref().unwrap_or(""), profile);
+        // The hooks build `unibeam` on the engine's phaser class: it reads the phaser's look keys (the muzzle flare too)
+        // and is drawn as a phaser (read from the hooks, static).
+        let drawn_as = (fo_hook && class == "unibeam").then_some("phaser");
+        d.look = shot_look(&mut o, drawn_as.or(ord_class.as_deref()).unwrap_or(""), profile);
+        d.look.drawn_as = drawn_as.map(str::to_owned);
+        // The hooks raise the impact explosions only from the beam hit and the photon torpedo's hit (read from the
+        // hooks, static); the Uni torpedo is taken to do the same (INTERIM: its hit was not traced).
+        if !(BEAM_CLASSES.contains(&class.as_str()) || matches!(class.as_str(), "photontorpedo" | "unitorpedo")) {
+            d.hull_impact = None;
+            d.shield_impact = None;
+        }
         match kind {
             WeaponKind::Beam => d.duration = o.ticks("lifespan"),
             _ => {
@@ -1247,6 +1260,53 @@ mod look_tests {
         assert_eq!((f.sprite.as_str(), f.radius_multiplier), ("x", 2.0));
         assert_eq!(look("pdlbeam", "flareSprite = \"x\"\n").flare, None);
         assert_eq!(look("pphaser", "").flare, None);
+    }
+
+    fn def_in(profile: crate::Profile, class: &str, body: &str) -> WeaponDef {
+        let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
+        let o = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"{class}\"\n{body}"))).unwrap();
+        weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0
+    }
+
+    /// #1783: the hooks build `unibeam` on the engine's phaser class, so under them it has the phaser's muzzle flare
+    /// and drawing; Armada I and stock Armada II have no such class. Invented values.
+    #[test]
+    fn a_unibeam_is_drawn_as_a_phaser_with_its_flare_under_every_fo_hook() {
+        for profile in crate::Profile::ALL {
+            let fo = profile.has_fo_hook();
+            let d = def_in(profile, "unibeam", "flareSprite = \"x\"\nflareRadiusMultiplier = 2\nlifeSpan = 1\n");
+            // Before: no flare and its own class's drawing in every profile.
+            assert_eq!(d.look.flare.map(|f| (f.sprite, f.radius_multiplier)), fo.then(|| ("x".to_owned(), 2.0)), "{profile:?}");
+            assert_eq!(d.look.drawn_as.as_deref(), fo.then_some("phaser"), "{profile:?}");
+            assert_eq!(d.class.0, "unibeam", "{profile:?}: the class label stays");
+            assert_eq!(def_in(profile, "utribeam", "flareSprite = \"x\"\n").look.flare, None, "{profile:?}");
+        }
+    }
+
+    /// #1783: under the hooks the impact explosions are `Radius` times `explosionSizeFactor` (default 1), and only the
+    /// beam and photon torpedo hits (and the Uni torpedo's) raise them. Invented values.
+    #[test]
+    fn impact_explosions_are_sized_by_the_factor_and_kept_to_beams_and_photon_torpedoes() {
+        let keys = "explosionHit = \"bang\"\nexplosionShieldHit = \"fizz\"\nRadius = 6\n";
+        for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let d = def_in(profile, "photontorpedo", &format!("{keys}explosionSizeFactor = 2.5\n"));
+            // Before: `Radius` alone.
+            assert_eq!(d.impact_radius(), 15.0, "{profile:?}");
+            assert_eq!(def_in(profile, "photontorpedo", keys).impact_radius(), 6.0, "{profile:?}");
+            for class in ["phaser", "unibeam", "photontorpedo", "unitorpedo"] {
+                let d = def_in(profile, class, keys);
+                assert_eq!((d.impact_explosion(true), d.impact_explosion(false)), (Some("fizz"), Some("bang")), "{profile:?} {class}");
+            }
+            // Before: any class with the keys raised them.
+            for class in ["pphaser", "artillery", "plasmacannon", "polerontorpedo"] {
+                let d = def_in(profile, class, keys);
+                assert_eq!((d.impact_explosion(true), d.impact_explosion(false)), (None, None), "{profile:?} {class}");
+            }
+        }
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic] {
+            let d = def_in(profile, "photontorpedo", &format!("{keys}explosionSizeFactor = 2.5\n"));
+            assert_eq!((d.look.impact_size_factor, d.impact_explosion(false)), (None, None), "{profile:?}");
+        }
     }
 
     #[test]

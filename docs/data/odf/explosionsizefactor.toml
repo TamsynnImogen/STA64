@@ -4,3 +4,9 @@ key = "explosionSizeFactor"
 engine = "FO"
 kind = "float"
 purpose = "Scales radius to give the impact explosion size"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks only: the impact explosions (`explosionHit`, `explosionShieldHit`) are the ordnance's `Radius` times this; 1 when absent."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

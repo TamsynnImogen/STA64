@@ -7,5 +7,6 @@ purpose = "Explosion ODF shown when the shot strikes the target shield"
 
 [support]
 status = "yes"
+note = "Fleet Operations hooks only: the shield explosion, shown while the target still has shields after the hit; no fallback to the other key. Only beam hits and photon torpedo hits raise it (Uni torpedo taken to do the same, not traced). Size: `Radius` times `explosionSizeFactor`."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -318,7 +318,7 @@ pub(crate) fn spawn_fx(
                 // Refit's emitter flare: `Fx::flare` at the start, `Emitter` half widths.
                 let flare = Look::flare(recipe.col, FLARE_CORE, 3.5, recipe.star, FLARE_STAR_SHARP, 0.0, 20.0, seed);
                 // Under the Stock look only a class the original gives a muzzle flare gets one (`stock_shots`).
-                if stock.look() != crate::render::profile::RenderProfile::Stock || super::stock_shots::has_muzzle_flare(&def.class.0) || def.kind == WeaponKind::PointDefence {
+                if stock.look() != crate::render::profile::RenderProfile::Stock || super::stock_shots::has_muzzle_flare(super::stock_shots::drawing_class(def)) || def.kind == WeaponKind::PointDefence {
                     cmds.spawn((mk(FxKind::Flash, FLASH_TICKS as f32, flare), FxAlpha(1.0), Transform::from_translation(from)));
                 }
                 let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;

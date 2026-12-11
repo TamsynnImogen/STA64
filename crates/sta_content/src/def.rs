@@ -1630,15 +1630,25 @@ pub struct ShotLook {
     /// [`ShotLook::DEFAULT_TRAVEL_TIME_FRACTION`]. Other profiles read the authored key with
     /// the same default. `None` for other classes.
     pub travel_time_fraction: Option<f32>,
-    /// The muzzle flare, class `phaser` only.
+    /// The muzzle flare, class `phaser` only (and the classes drawn as it, [`ShotLook::drawn_as`]).
     pub flare: Option<ShotFlare>,
     /// The point light the shot carries (`lightColor`); `None` without that key.
     pub light: Option<ShotLight>,
+    /// The engine class whose drawing the shot uses when that is not its own class label: `phaser` for the
+    /// Fleet Operations hooks' `unibeam`, which they build on the engine's phaser class and give no drawing of its
+    /// own (read from the hooks, static). `None`: the class label's own drawing.
+    pub drawn_as: Option<String>,
+    /// `explosionSizeFactor` (Fleet Operations hooks only): the impact explosions (`explosionHit`,
+    /// `explosionShieldHit`) are `Radius` times this, else [`ShotLook::DEFAULT_IMPACT_SIZE_FACTOR`] (read from the
+    /// hooks, static). `None` in the profiles without a hook.
+    pub impact_size_factor: Option<f32>,
 }
 
 impl ShotLook {
     /// `travelTimeFraction` when the key is absent (read from the executable, static).
     pub const DEFAULT_TRAVEL_TIME_FRACTION: f32 = 0.1;
+    /// `explosionSizeFactor` when the key is absent (read from the hooks, static).
+    pub const DEFAULT_IMPACT_SIZE_FACTOR: f32 = 1.0;
 }
 
 /// A phaser's muzzle flare: `flareSprite` and `flareRadiusMultiplier` of the ordnance ODF.
@@ -1999,6 +2009,20 @@ pub struct ResourceWeaponDef {
 }
 
 impl WeaponDef {
+    /// The impact explosion the Fleet Operations hooks build for a hit: `explosionShieldHit` while the target's
+    /// shields are above zero after the hit, else `explosionHit`; no fallback between the two (read from the hooks,
+    /// static). Only the beam and photon torpedo hits build them, which the reader keeps to.
+    pub fn impact_explosion(&self, shields_after_hit: bool) -> Option<&str> {
+        if shields_after_hit { self.shield_impact.as_deref() } else { self.hull_impact.as_deref() }
+    }
+
+    /// The impact explosion's radius: the ordnance's `Radius` times `explosionSizeFactor` (read from the hooks,
+    /// static). INTERIM: an absent `Radius` reads as 8 and a smaller one as 1 (STA64's).
+    pub fn impact_radius(&self) -> f32 {
+        let factor = self.look.impact_size_factor.unwrap_or(ShotLook::DEFAULT_IMPACT_SIZE_FACTOR);
+        self.look.radius.unwrap_or(8.0).max(1.0) * factor
+    }
+
     /// The Federation campaign station mounts this ability directly. The
     /// stock tech trees omit it, including the mission's own tree.
     pub fn campaign_transwarp(&self) -> bool {
