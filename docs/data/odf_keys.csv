@@ -1547,7 +1547,7 @@ speakOnAttack,x,1,1,0,bool,"If false, a special-weapon order is silent",no,,A1
 special,1,1,1,0,bool,Marks the weapon as a player-triggered special weapon with a button,yes,,
 specialEnergyCost,1,1,1,0,float,Special-weapon energy consumed per use,yes,,
 specialEnergyDelay,1,0,0,0,int,,yes,,
-specialEnergyDisplayMode,0,0,1,0,int,Special-energy display mode,no,,
+specialEnergyDisplayMode,x,x,1,0,int,Special-energy display mode,yes,Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there.,A1;A2
 specialEnergyDrainRate,1,0,0,0,int,,yes,,
 specialEnergyIconColor,0,0,0,1,rgb,Fixed colour of special-energy icon and value,yes,,
 specialEnergyLossRate,0,1,0,0,float,Rate at which special energy is consumed during use of the weapon,yes,,
