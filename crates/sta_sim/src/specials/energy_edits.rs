@@ -56,14 +56,6 @@ fn invalid_energy_edits_leave_no_rows_or_other_state_changes() {
 #[test]
 fn tick_orders_energy_edits_before_regeneration_and_cloak_cost() {
     let (mut sim, id, _, _) = scene("fx_cloaker", 2000);
-    let rate = energy_def(
-        sim.content()
-            .unwrap()
-            .unit(sim.unit(id).unwrap().def)
-            .unwrap(),
-    )
-    .unwrap()
-    .rate;
     let mut order = cloak(254, id, true);
     order.seq = 3;
     let out = sim.step(&[
@@ -76,13 +68,9 @@ fn tick_orders_energy_edits_before_regeneration_and_cloak_cost() {
             .iter()
             .any(|e| matches!(e, SimEvent::Rejected { .. }))
     );
-    // The later edit supplies the cloak's 50-point activation cost. The
-    // normal 0.5-point drain and regeneration still run on this tick.
-    let drain = Fixed::from_f64(15.0) / Fixed::from_int(crate::TICK_HZ as i32);
-    assert_eq!(
-        sim.specials.energy_of(id),
-        Some(Fixed::from_int(30) + rate - drain)
-    );
+    // The later edit supplies the cloak's 50-point activation cost. An
+    // engaging cloak neither drains nor refills.
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(30)));
     assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Engaging(29)));
 }
 

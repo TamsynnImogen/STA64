@@ -7,7 +7,14 @@
 //! |---|---|
 //! | `fx_cloaker` | frigate with a beam and a cloak: 600 energy (+6/s), cost 50, drain 15/s, 1 s to engage and disengage, weapons off while cloaked |
 //! | `fx_cloaker_frail` | 100 energy, cost 10, drain 30/s, no regeneration: runs dry |
-//! | `fx_cloaker_loud` | instant cloak that leaves weapons on: firing decloaks it, a hit decloaks it |
+//! | `fx_cloaker_loud` | instant cloak that leaves weapons on: a hit decloaks it, firing does not |
+//!
+//! [`stock_defs`] (tests only, kept out of [`db`] so the bench goldens' content stays):
+//!
+//! | name | role |
+//! |---|---|
+//! | `fx_cloaker_plain` | as `fx_cloaker` on a stock `cloakingdevice` (no drain) |
+//! | `fx_cloaker_phase` | as `fx_cloaker` on a stock `phasecloakdevice` (drain 15/s) |
 
 use sta_content::{
     DefRef, FireArc, Fixed, Hardpoint, MoveStats, ShieldDef, UnitDef, WeaponDef, WeaponKind,
@@ -16,7 +23,11 @@ use sta_content::{
 /// A cloaking device: `effectTimer` seconds, `energyDrainRate`,
 /// `specialEnergyCost`, `disableWeapons`, `decloakOnHit`.
 fn device(name: &str, seconds: f64, drain: i32, cost: i32, disable_weapons: bool, decloak_on_hit: bool) -> WeaponDef {
-    let mut w = WeaponDef::new(name, "cloakingdeviceimp", WeaponKind::Beam);
+    device_of("cloakingdeviceimp", name, seconds, drain, cost, disable_weapons, decloak_on_hit)
+}
+
+fn device_of(class: &str, name: &str, seconds: f64, drain: i32, cost: i32, disable_weapons: bool, decloak_on_hit: bool) -> WeaponDef {
+    let mut w = WeaponDef::new(name, class, WeaponKind::Beam);
     w.effect_ticks = sta_core::seconds_to_ticks(seconds);
     w.energy_drain = Fixed::from_int(drain);
     w.energy_cost = Fixed::from_int(cost);
@@ -70,6 +81,21 @@ pub fn defs() -> (Vec<UnitDef>, Vec<WeaponDef>) {
         cloaker("fx_cloaker", "fx_cloak", (int(600), int(6))),
         cloaker("fx_cloaker_frail", "fx_cloak_frail", (int(100), Fixed::ZERO)),
         cloaker("fx_cloaker_loud", "fx_cloak_loud", (Fixed::ZERO, Fixed::ZERO)),
+    ];
+    (units, weapons)
+}
+
+/// Cloakers on the stock engines' own device classes, for the per-profile tests.
+#[cfg(test)]
+pub(crate) fn stock_defs() -> (Vec<UnitDef>, Vec<WeaponDef>) {
+    let int = Fixed::from_int;
+    let weapons = vec![
+        device_of("cloakingdevice", "fx_cloak_plain", 1.0, 0, 50, true, false),
+        device_of("phasecloakdevice", "fx_cloak_phase", 1.0, 15, 50, true, false),
+    ];
+    let units = vec![
+        cloaker("fx_cloaker_plain", "fx_cloak_plain", (int(600), int(6))),
+        cloaker("fx_cloaker_phase", "fx_cloak_phase", (int(600), int(6))),
     ];
     (units, weapons)
 }

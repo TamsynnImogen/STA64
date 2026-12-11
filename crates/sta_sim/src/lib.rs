@@ -881,7 +881,7 @@ impl Sim {
                 }
                 self.despawn(id, by);
             }
-            self.specials.react(&mut self.units, &db, &mut self.events, from, &cloak_enhanced);
+            self.specials.react(&mut self.units, &db, &mut self.events, from);
             self.step_rank_promotions(&db);
             self.victory.step(&self.units, Some(&db), &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
