@@ -39,6 +39,22 @@ pub enum StartingResources {
     Lots,
 }
 
+/// The officer text keys of one race ODF: string-table keys, as authored. Which of them a game reads,
+/// and from where, differs per profile (see the HUD's `officer_text`); the loader keeps what is written.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RaceOfficerText {
+    /// `officerRes`: the officer word of cost and requirement text.
+    pub res: Option<String>,
+    /// `officerTooltip`: the officer readout's short tooltip (Armada II family).
+    pub tooltip: Option<String>,
+    /// `officerVerboseTooltip`: its verbose tooltip (Armada II family).
+    pub verbose_tooltip: Option<String>,
+    /// `officerName`: the label of the officer readout (Armada I).
+    pub name: Option<String>,
+    /// `officerOperate`: the "to operate" word of the requirement text (Armada I).
+    pub operate: Option<String>,
+}
+
 /// One race ODF.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RaceDef {
@@ -231,6 +247,8 @@ pub struct Races {
     ctf_units: Vec<(String, Vec<String>)>,
     /// Race keys that explicitly opt out of Fleet Operations experience.
     xp_denied: Vec<String>,
+    /// The officer text keys of races that author any, by race key.
+    officer_text: Vec<(String, RaceOfficerText)>,
     gift_denied: Vec<(String, u8)>,
     /// Legacy profiles and loaded catalogues are authoritative. Only a bare
     /// native/fake database may infer its choices from unit definitions.
@@ -325,13 +343,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
         }
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -360,6 +378,7 @@ impl Races {
         let mut colonize_denied = Vec::new();
         let mut ctf_units = Vec::new();
         let mut xp_denied = Vec::new();
+        let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
         let mut gift_denied = Vec::new();
         for i in entries {
             let Some(file) = list.str(&format!("race{i}")) else {
@@ -529,6 +548,16 @@ impl Races {
                         repair_names.push((name.clone(), s.clone()));
                         repair_rules.push((s.clone(), repair));
                     }
+                    let officers = RaceOfficerText {
+                        res: text("officerres"),
+                        tooltip: text("officertooltip"),
+                        verbose_tooltip: text("officerverbosetooltip"),
+                        name: text("officername"),
+                        operate: text("officeroperate"),
+                    };
+                    if officers != RaceOfficerText::default() {
+                        officer_text.push((name.clone(), officers));
+                    }
                     races.push(RaceDef {
                         stem: s,
                         name,
@@ -582,11 +611,11 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, gift_denied, mining: mining_rates, authoritative }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, gift_denied, mining: mining_rates, authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -641,6 +670,17 @@ impl Races {
             crate::MapObjective::CaptureTheFlag => !self.ctf_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
             crate::MapObjective::ColonizePlanets | crate::MapObjective::DefendPlanet => !self.colonize_denied.iter().any(|race| race.eq_ignore_ascii_case(name)),
         }
+    }
+
+    /// The officer text keys the race ODF authors, by race key (any case).
+    pub fn officer_text(&self, name: &str) -> Option<&RaceOfficerText> {
+        let n = name.trim().to_ascii_lowercase();
+        self.officer_text.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    /// Every race's authored officer text keys, for the content database.
+    pub(crate) fn officer_texts(&self) -> &[(String, RaceOfficerText)] {
+        &self.officer_text
     }
 
     /// Race-specific starting forces authored for Capture the Flag.
@@ -1191,6 +1231,25 @@ mod tests {
         // No header keys: nothing is invented.
         let plain = races.loadout(&crate::fake::db(), "bare");
         assert_eq!((plain.stock, plain.crew), ([Fixed::ZERO; 4], None));
+    }
+
+    #[test]
+    fn officer_text_keys_are_kept_as_authored_per_race() {
+        let (races, warnings) = Races::load_with(&mut loader(&[
+            ("races", "race0=alpha\nrace1=beta\nrace2=plain"),
+            ("alpha", "name=Alphan\nofficerRes=\"K_RES\"\nofficerTooltip=\"K_TIP\"\nofficerVerboseTooltip=\"K_VTIP\""),
+            ("beta", "name=beta\nofficerName=K_NAME\nofficerOperate=K_OP\nofficerRes=K_BRES"),
+            ("plain", "name=plain"),
+        ]));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let alpha = races.officer_text("ALPHAN").unwrap();
+        assert_eq!(
+            (alpha.res.as_deref(), alpha.tooltip.as_deref(), alpha.verbose_tooltip.as_deref(), alpha.name.as_deref()),
+            (Some("K_RES"), Some("K_TIP"), Some("K_VTIP"), None)
+        );
+        let beta = races.officer_text("beta").unwrap();
+        assert_eq!((beta.name.as_deref(), beta.operate.as_deref(), beta.res.as_deref()), (Some("K_NAME"), Some("K_OP"), Some("K_BRES")));
+        assert_eq!(races.officer_text("plain"), None);
     }
 
     #[test]

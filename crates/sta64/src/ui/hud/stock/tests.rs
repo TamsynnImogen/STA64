@@ -690,7 +690,7 @@ fn native_hover_readouts_update_values_and_colours() {
     // The info bar follows the pointer: hover the selected ship to read its values there.
     app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(1));
     app.update();
-    assert_eq!(info_bar_label(&mut app, Hull).unwrap().1, "100");
+    assert_eq!(info_bar_label(&mut app, Hull).unwrap().1, "100%");
     let crew_node = info_bar_label(&mut app, Crew).unwrap().0;
     let mut feed = app.world().resource::<HudFeed>().clone();
     let mut view = (*feed.view).clone();
@@ -701,8 +701,8 @@ fn native_hover_readouts_update_values_and_colours() {
     *app.world_mut().resource_mut::<HudFeed>() = feed;
     app.update();
     for (field, text, colour) in [
-        (Hull, "50", Color::srgb(1.0, 1.0, 0.0)),
-        (Shields, "25", Color::srgb(1.0, 0.0, 0.0)),
+        (Hull, "50%", Color::srgb(1.0, 1.0, 0.0)),
+        (Shields, "25%", Color::srgb(1.0, 0.0, 0.0)),
         (Crew, "37", Color::srgb(1.0, 0.0, 0.0)),
     ] {
         let label = info_bar_label(&mut app, field).unwrap();
@@ -732,7 +732,7 @@ fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     assert_eq!(info_bar_label(&mut app, Name).unwrap().1, "", "the selection alone shows nothing: the bar follows the pointer");
     app.world_mut().resource_mut::<crate::input::hover::HoveredUnit>().0 = Some(EntityId(2));
     app.update();
-    for (field, expected) in [(Name,"Construction Ship"), (Hull,"50"), (Shields,"25"), (Crew,"73"), (Energy,"3")] {
+    for (field, expected) in [(Name,"Construction Ship"), (Hull,"50%"), (Shields,"25%"), (Crew,"73"), (Energy,"3%")] {
         let label = info_bar_label(&mut app, field).unwrap();
         assert_eq!(label.1, expected);
         assert_eq!(label.3, Visibility::Inherited, "bar must follow HUD root visibility");
@@ -1150,7 +1150,7 @@ fn numeric_values_patch_existing_stock_entities() {
     assert!(new.iter().any(|(_, id, text)| *id == 2 && text == "1234"));
     let updated = app.world().get::<SpriteText>(hull.0).unwrap();
     assert_ne!(updated.text, hull.1);
-    assert_eq!(updated.text, "60");
+    assert_eq!(updated.text, "60%");
 }
 
 #[test]
@@ -1394,7 +1394,7 @@ fn commands_follow_the_cells_their_data_names_before_the_special_weapons() {
     let feed = feed(&db);
     let record = |odf: &str, command: &str, cell: [usize; 2]| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some(cell), menu: None,
-        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
     };
     let position = |native: &NativeCommands, act: Act| buttons(&feed, Page::Top, native).iter().position(|b| b.act == act);
@@ -1424,7 +1424,7 @@ fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() 
     assert!(transport(&NativeCommands::default()).is_none());
     let record = |preferred| NativeCommand {
         odf: "transport.odf".into(), command: "TRANSPORT".into(), button: "b_transport".into(), preferred, menu: None,
-        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
         ..Default::default()
     };
@@ -1442,7 +1442,7 @@ fn patrol_and_guard_show_where_the_command_data_places_them_and_arm_their_picks(
     let feed = feed(&db);
     let record = |odf: &str, command: &str| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some([3, 1]), menu: None,
-        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
     };
     let acts = |native: &NativeCommands| buttons(&feed, Page::Top, native).into_iter().map(|b| b.act).collect::<Vec<_>>();

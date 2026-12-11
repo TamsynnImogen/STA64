@@ -485,7 +485,7 @@ disableWeaponsTime,0,0,1,0,float;multirow,Seconds the target weapons subsystem s
 disbandTime,0,1,0,0,float,Seconds allowed to gather before fusion is cancelled,no,,
 displayKey,0,1,1,0,string,Localised string key for the faction name shown in the interface,yes,,
 displayName,1,0,0,0,string,,yes,,
-displayTrade,x,1,1,0,int,,no,Armada II family trade button exchange-rate label (not yet).,A1
+displayTrade,x,1,1,0,int,,yes,"Armada II family: the command's button shows the exchange rate of its param resource (dilithium or metal) as a whole percentage, zero for any other resource. The rate is the station exchange's fixed one; the label's size and place are interim.",A1
 distanceBelowGrid,1,1,1,0,float,Depth below the map plane when moved below the combat area,yes,,
 distanceFactor,1,1,1,0,float,Meters per map unit for the 3D sound environment,parsed,Read into the audio settings; not applied to playback yet.,
 dockingBuffer,1,x,x,0,float,,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO3;FO4;Roots
@@ -822,7 +822,7 @@ invalidAsTarget,0,0,1,0,bool,Ignored by default; ordered attackers fire only onc
 invincible,0,0,1,0,bool,Can be fired at but takes no damage,no,,
 is_starbase,1,1,1,0,bool,Creates a footprint buffer after construction and a placement ghost,yes,,
 is_station,0,1,0,0,int,,no,,
-isBuy,x,1,1,0,int,,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1
+isBuy,x,1,1,0,int,,yes,Armada II family: the trade button's label shows the inverse rate; buy or sell comes from the command.,A1
 isColonizable,0,1,0,0,bool,Whether the planet can be colonised; false hides the colonize command,yes,,
 isHero,1,1,1,0,bool,"Marks a hero craft: no commission entry, longer death sequence",yes,,
 isInfinite,0,1,1,0,bool,Resource never depletes; changes the resource bar tooltip,yes,,
@@ -1085,14 +1085,14 @@ officerEndingData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 officerEndingLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 officerGain,1,1,0,?,int,"A1 starbase officer gain, handled by A1 compat",yes,,
 officerIconColor,0,0,0,1,rgb,Fixed colour of officer icon and value,yes,,
-officerName,1,0,0,0,string,,no,,
-officerOperate,1,0,0,0,string,,no,,
+officerName,1,x,x,0,string,,no,"Armada I only: the label of its officer text widget, which STA64 does not draw yet. Not read in the Armada II family.",A2;FO3;FO4;Roots
+officerOperate,1,x,x,0,string,,yes,Armada I only: the 'to operate' text of the officer requirement tooltip. Not read in the Armada II family (fixed key).,A2;FO3;FO4;Roots
 officerPeakData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 officerPeakLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-officerRes,1,1,1,0,string,Tooltip key for the per-object officer capacity icon,no,,
-officerTooltip,0,1,1,0,string,Tooltip key for the global officer capacity icon,no,,
+officerRes,1,1,1,0,string,Tooltip key for the per-object officer capacity icon,yes,"The officer word of a cost or requirement text, from the race ODF (default key when absent): Armada I its build cost; Armada II family the requirement text, and the build tooltip's cost glyph from the player's race.",
+officerTooltip,x,1,1,0,string,Tooltip key for the global officer capacity icon,yes,"Armada II family: the officer readout's tooltip, from the player's race ODF. Armada I reads it from the race's GUI cfg, not the race ODF, and so does STA64.",A1
 officerUpgradeODF,1,1,0,0,string,ODF used for the starbase officer upgrade,yes,,
-officerVerboseTooltip,0,1,1,0,string,"Longer tooltip key for the global officer icon, replacing the short one",no,,
+officerVerboseTooltip,x,1,1,0,string,"Longer tooltip key for the global officer icon, replacing the short one",yes,"Armada II family: the officer readout's verbose tooltip, from the player's race ODF. Armada I reads it from the race's GUI cfg, not the race ODF, and so does STA64.",A1
 offSound,1,1,1,0,string,Sound file (with extension) played when the weapon stops after firing,no,,
 omegaSpin,1,1,0,0,float,,no,,
 omegaTurn,1,1,1,0,float,Turn radius once the shot reaches terminal velocity,yes,,
