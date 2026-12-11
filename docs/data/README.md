@@ -58,7 +58,7 @@ Regenerate with `python3 tools/odf_progress.py --write` (and `tools/data_invento
 
 | profile | verified | ignored | not in game | unverified | keys read (967) |
 |---|---:|---:|---:|---:|---:|
-| A1 | 70 | 148 | 470 | 279 | 967 |
+| A1 | 69 | 149 | 470 | 279 | 967 |
 | A2 | 82 | 117 | 280 | 488 | 967 |
 | FO3 | 168 | 18 | 259 | 522 | 967 |
 | FO4 | 168 | 14 | 256 | 529 | 967 |

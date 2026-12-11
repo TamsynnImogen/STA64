@@ -1601,7 +1601,7 @@ Has effect, not implemented (the modding guide or the old key list called them d
 
 ### Follow-ups from the HUD name colours, status tiers and tooltip delays (#1788, #1782; read from the executable and hooks, static)
 - [ ] Special weapons with `buttonSlot` 0 or absent (Armada II family, #1782): the engine gives them no palette button; STA64 still shows one. Check each class's own menu (colonize, cloak detection, self-destruct) before removing buttons.
-- [ ] Button colours (#1782, #1754, #1784): the five `button.odf` colours tint every standard button in every game; STA64 reads them per command ODF, gives special buttons only the active colour and the panel group a constant.
+- [ ] Button colours (#1782, #1754, #1784): the five shared button colours tint every standard button in every game; STA64 reads them per command ODF, gives special buttons only the active colour and the panel group a constant.
 - [ ] `infoSingleCaptainTextArea` content (#1782): stock Armada II prints a planet's population there; STA64 draws the A2FOExtensions captain row and the construction rig's job text. Where the original draws the rig job is a bench question (#1772).
 - [ ] Fleet-cap tooltips (#1782, with `fleetCapFile`, #1779): in Fo3 an absent `capTooltipReached` falls back to `capTooltip` and an absent `capTooltipOver` to `capTooltipReached`; STA64 reads the wrong key for the over text. FleetOps4 and Fo4 have no reader of `capTooltip*`.
 - [ ] Roots `buttonSlot` special values (#1782): one value removes the weapon from the engagement range (`movement/approach.rs`, SIM-36; not for the first weapon), another gives the weapon icon the healthy colour (consumer not traced).

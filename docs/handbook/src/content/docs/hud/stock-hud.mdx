@@ -173,16 +173,17 @@ below, `systemIconDestroyedColor` at zero); a Roots layout that states
 absent keeps the faction palette.
 
 Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
-Operations profiles and Roots only; stock Armada II and Armada I have no reader.
+Operations profiles and Roots only; stock Armada II and Armada I have no reader,
+and Native content shows none.
 
 ```ini title="race layout file (Roots)"
 shipNameColor = 0.9 0.8 0.2
-systemIconLowColor = 1 1 0
+systemIconLowColor = 0.95 0.8 0.15
 ```
 
 ### Tooltips
 
-`odf/other/component.odf` sets the tooltip delays in seconds:
+The component definition ODF sets the tooltip delays in seconds:
 `tooltipDelay` (the short text) and `verboseTooltipDelay` (the verbose text that
 replaces it). Every game reads them, and STA64 applies them under every stock
 look; a key that is absent takes the engine's default (Armada I has its own,
@@ -193,7 +194,7 @@ Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
 command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
 `verbose` in a unit ODF, or a `verboseTooltip` in a command ODF, has no effect.
 
-```ini title="component.odf"
+```ini title="component definition ODF"
 tooltipDelay = 0.6
 verboseTooltipDelay = 2.5
 ```

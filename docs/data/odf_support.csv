@@ -683,7 +683,7 @@ photontorpedorechargemode,yes,,,
 photontorpedotooltip,yes,,,
 photontorpedovaluedisplaymode,yes,,,
 photontorpedoverbosetooltip,yes,,,
-physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+physics,partial,"Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 physicsfile,yes,,,
 pilothold,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",,A1:exe;A2:exe;FO3:exe
@@ -935,7 +935,7 @@ specialenergyrate,yes,,,
 specialvalue,yes,,,
 species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe
 speedeffectrange,yes,,,
-speedfractioncarryinglatinum,yes,Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+speedfractioncarryinglatinum,yes,"Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too, so a laden freighter under one cannot warp.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet).",,A1:exe;A2:exe;FO3:exe;FO4:exe
 sprayframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 spraylifetime,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
